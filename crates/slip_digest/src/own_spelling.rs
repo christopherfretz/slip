@@ -1573,8 +1573,11 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
                 // spelling while the qualified spelling targets the template
                 // itself (`kiln_sema/src/templ/subst/decls.rs:2301-2319`):
                 // normalise both to the representative's head (WP-211, MF-B).
-                let head_decl =
-                    if crate::templ::made_by_instantiation(w, d) { w.representative(t) } else { t };
+                let head_decl = if crate::templ::made_by_instantiation(w, d) {
+                    w.representative(w.entity(t))
+                } else {
+                    t
+                };
                 if let Some(info) = ast.template_info(head_decl) {
                     write_friend_heads_key(w, s, &[info.params]);
                 }
@@ -1731,7 +1734,7 @@ fn resolved_friend_fn_template(
         ast.lookup_local(ns, ast.decls.get(ft).name()).iter_with_flags().collect();
     let mut matched = false;
     for (cand, lf) in entries {
-        if ast.first(cand) == ast.first(ft) {
+        if ast.entity_key(cand) == ast.entity_key(ft) {
             continue;
         }
         if lf.contains(LookupFlags::VIA_INLINE)
@@ -1740,7 +1743,7 @@ fn resolved_friend_fn_template(
         {
             return false;
         }
-        let rep = w.representative(ast.first(cand));
+        let rep = w.representative(w.entity(cand));
         if !matched && fn_template_relative_sig(w, rep).as_deref() == Some(ft_sig.as_slice()) {
             matched = true;
         }

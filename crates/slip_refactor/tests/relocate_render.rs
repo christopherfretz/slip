@@ -3127,6 +3127,25 @@ fn wp304_non_dependent_pattern_ties_without_an_instance() {
 }
 
 #[test]
+fn wp434_pattern_friends_move_with_their_namespace_entities() {
+    let source = "namespace legacy {\n\
+                  template<class T> struct Expected {\n\
+                    template<class U> friend struct Expected;\n\
+                  };\n\
+                  template<class T> struct Owner {\n\
+                    template<class U> friend struct Later; private: int n = 3;\n\
+                  };\n\
+                  template<class U> struct Later { int get() { return Owner<U>{}.n; } };\n\
+                  }\n\
+                  int main() { $(legacy::Expected)<int> e; (void)e; \
+                    return $(legacy::Later)<int>{}.get() != 3; }\n";
+    let r = run("wp434_pattern_friends", &[("a.cpp", source)], &one("a.cpp"), "");
+    for name in ["legacy::Expected", "legacy::Owner", "legacy::Later"] {
+        assert!(!r.stays(name), "{name}: {}", r.summary());
+    }
+}
+
+#[test]
 fn wp304_deferred_friend_ties_union_the_instance_bindings() {
     let h = "#pragma once\n\
              namespace legacy { inline void f(int) {} }\n\

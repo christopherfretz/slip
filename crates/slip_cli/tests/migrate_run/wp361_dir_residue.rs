@@ -312,7 +312,7 @@ fn wp361_block_directive_in_a_moving_function_is_not_rooted() {
 }
 
 /// A round's `sites_by_reason` count.
-fn round_sites(summary: &Value, round: usize, reason: &str) -> u64 {
+pub(super) fn round_sites(summary: &Value, round: usize, reason: &str) -> u64 {
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{summary:?}") };
     get_field(&rounds[round - 1], "sites_by_reason").and_then(|s| get_u64(s, reason)).unwrap_or(0)
 }
@@ -565,6 +565,47 @@ fn wp361_retargeted_directive_is_not_kept_by_its_own_observer() {
         "{patch}"
     );
     wp343_verified("retarget", &report, &patch);
+}
+
+/// The observers of the same directive disagree about whether its old
+/// nomination remains valid. Only a.cpp sees a retained opening at the point.
+/// A single header edit cannot retain the old leg for a.cpp and drop it for
+/// b.cpp, so the plan pins the shared mover and still moves an independent one.
+#[test]
+fn header_pair_keeps_a_legal_old_nomination_in_every_observer() {
+    let (patch, report, summary) = wp343_run_summary(
+        "projected-old-leg-header",
+        &[
+            ("dep/retained.h", "namespace legacy { inline int kept() { return 1; } }\n"),
+            (
+                "using.h",
+                "namespace legacy { inline int moved() { return 2; } }\n\
+                 namespace legacy { inline int independent() { return 3; } }\n\
+                 using namespace legacy;\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/retained.h\"\n#include \"using.h\"\n\
+                 int from_a() { return kept() + moved(); }\n",
+            ),
+            ("b.cpp", "#include \"using.h\"\nint from_b() { return moved(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+    );
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(1), "{summary:?}");
+    assert!(!patch.contains("\n-namespace legacy { inline int moved()"), "{patch}");
+    assert!(
+        added(
+            &patch,
+            &[
+                "namespace acme { inline int independent() { return 3; } }",
+                "using namespace legacy; using namespace ::acme;",
+            ],
+        ),
+        "{patch}",
+    );
+    wp343_verified("projected-old-leg-header", &report, &patch);
 }
 
 /// Boundary: a kept follower whose target is spelled by a macro has no site to
@@ -1166,12 +1207,9 @@ fn wp361_shared_use_under_a_demoted_pair() {
 
 /// Review 3's ruling B, bounded: the fixture of
 /// `wp351_contested_header_target_pins_the_pair_subjects` with twelve more movers
-/// in `legacy::sys`. Two rounds grow the fallback set (no pins, not counted
-/// toward the round limit), `b.cpp`'s refusal at the fallen `using namespace
-/// sys;`, whose nominee its image no longer declares on the stayers' side, pins
-/// only that pair's subject `moving_sys` in the third, and nothing grows or pins
-/// after it: the fourth completes, within the test's limit of 4 rounds plus the
-/// 2 directives of the set, and the other movers move.
+/// in `legacy::sys`. Both directive contests grow the fallback set in round
+/// one. The fallen `using namespace sys;` then pins only `moving_sys`.
+/// The third round completes and the other movers move.
 #[test]
 fn wp361_fallback_refusal_with_many_movers_is_bounded() {
     let mut own = String::from(
@@ -1207,9 +1245,9 @@ fn wp361_fallback_refusal_with_many_movers_is_bounded() {
         |key: &str| -> Vec<u64> { rounds.iter().map(|r| get_u64(r, key).unwrap_or(0)).collect() };
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(per_round("fallback_added"), [1, 1, 0, 0], "{summary:?}");
-    assert_eq!(per_round("pins_added"), [0, 0, 1, 0], "{summary:?}");
-    assert_eq!(round_sites(&summary, 3, "directive_visibility_unknown"), 1, "{summary:?}");
+    assert_eq!(per_round("fallback_added"), [2, 0, 0], "{summary:?}");
+    assert_eq!(per_round("pins_added"), [0, 1, 0], "{summary:?}");
+    assert_eq!(round_sites(&summary, 2, "directive_visibility_unknown"), 1, "{summary:?}");
     assert_eq!(pin_none_sites(&summary), 0, "{summary:?}");
     let limit = get_u64(&summary, "max_rounds").unwrap();
     assert!(rounds.len() as u64 <= limit + fallback_total(&summary, rounds.len()), "{summary:?}");
@@ -1227,11 +1265,9 @@ fn wp361_fallback_refusal_with_many_movers_is_bounded() {
 
 /// Review 4 (F7), spec "The run ends" (`spec/landed/migrate/WP-361.md`): a
 /// round that grows the fallback set does not count toward `--max-rounds`.
-/// WP-351's contested header target under `--max-rounds 2`: its first two rounds
-/// grow the set and take no pin, the third takes `b.cpp`'s refusal's pin
-/// (`moving_sys`), and the fourth completes. Only the last two count, so the run
-/// completes within the limit. Counted, the limit would end the run after the
-/// second growth round with the plan incomplete. The run is the one
+/// WP-351's contested header target under `--max-rounds 2`: its first round
+/// grows the set by two and takes no pin, the second pins `moving_sys`,
+/// and the third completes. Only the last two count. The run is the one
 /// `wp351_contested_header_target_pins_the_pair_subjects` reads (shared, so its
 /// cost is paid once).
 #[test]
@@ -1242,12 +1278,12 @@ fn wp361_growth_rounds_do_not_count_toward_the_round_limit() {
     assert_eq!(get_u64(summary, "max_rounds"), Some(2), "{shown}");
     assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{shown}");
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{shown}");
-    assert_eq!(get_u64(summary, "rounds_run"), Some(4), "{shown}");
+    assert_eq!(get_u64(summary, "rounds_run"), Some(3), "{shown}");
     let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{shown}") };
     let per_round =
         |key: &str| -> Vec<u64> { rounds.iter().map(|r| get_u64(r, key).unwrap_or(0)).collect() };
-    assert_eq!(per_round("fallback_added"), [1, 1, 0, 0], "{shown}");
-    assert_eq!(per_round("pins_added"), [0, 0, 1, 0], "{shown}");
+    assert_eq!(per_round("fallback_added"), [2, 0, 0], "{shown}");
+    assert_eq!(per_round("pins_added"), [0, 1, 0], "{shown}");
     assert_eq!(pin_none_sites(summary), 0, "{shown}");
     assert!(
         patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
@@ -1255,23 +1291,10 @@ fn wp361_growth_rounds_do_not_count_toward_the_round_limit() {
     );
 }
 
-/// Known limit (review 4, F9), wanting a Kiln record: the openings of a
-/// namespace visible at a using-directive's position. The image test that
-/// decides how a directive is written (the openings' placement, which WP-351's
-/// rooted pair and WP-361's refusal at a fallen directive both use) asks whether
-/// the unit's image declares a stayers' opening of the nominee anywhere in the
-/// unit, not before the directive. WP-351's contested header target, with two
-/// second includers, `b.cpp` and `c.cpp`, that include the read-only header only
-/// after `uses.h`: their stayers' openings of `legacy` and `legacy::sys` follow
-/// both directives. The test finds them, so they write `uses.h` as `a.cpp` does
-/// (no contest, one round): `using namespace legacy;` kept beside its pair and
-/// `using namespace ::legacy::sys;`, both naming, where they stand, a namespace
-/// those images declare no opening of yet. Clang rejects both images, and so
-/// does verify (`not_parsed`). Kiln knows which openings precede the directive;
-/// Slip may not work it out from the unit's text (no second reader), so the fix
-/// waits on a Kiln record (WP-368). Until then such an image must never be
-/// accepted: each test fails if verify ever accepts its unit's observer. The two
-/// includers share one run (its cost paid once).
+/// Review 4 F9. Only `a.cpp` sees the read-only openings before the shared
+/// directives. `b.cpp` and `c.cpp` have a later retained opening, so Kiln
+/// withholds a whole-rename certificate. The shared edit requests both
+/// pins in the first round. They exceed the budget and no image is emitted.
 fn stayers_after_the_directives_run() -> &'static SoftRun {
     static RUN: std::sync::OnceLock<SoftRun> = std::sync::OnceLock::new();
     RUN.get_or_init(|| {
@@ -1299,78 +1322,36 @@ fn stayers_after_the_directives_run() -> &'static SoftRun {
     })
 }
 
-/// [`stayers_after_the_directives_run`] for `unit`: never accepted, and today's
-/// outcome (one refusal-free round, the plan complete, Clang rejecting `unit`'s
-/// image at `uses.h`'s `using namespace legacy;`, verify `not_parsed`).
 fn assert_stayers_after_the_directives(unit: &str) {
     let (patch, report, summary, clang) = stayers_after_the_directives_run();
     let shown =
         format!("{summary:?}\n--- report {report:?}\n--- clang {clang:?}\n--- patch\n{patch}");
     let Some(Value::Array(units)) = get_field(summary, "units") else { panic!("{shown}") };
-    let obs = units
+    let observer = units
         .iter()
         .find(|u| get_str(u, "main_path").is_some_and(|p| p.ends_with(&format!("/{unit}"))))
-        .and_then(|u| get_str(u, "observer"))
         .unwrap_or_else(|| panic!("{unit}: {shown}"));
-    // Never accepted (never wrong): the observer is selected, not among the
-    // accepting ones, and verify's verdict is not `verified`.
-    let ids = |key: &str| -> Vec<&str> {
-        match get_field(report, key) {
-            Some(Value::Array(a)) => a
-                .iter()
-                .filter_map(|v| if let Value::Str(s) = v { Some(s.as_str()) } else { None })
-                .collect(),
-            _ => panic!("{key}: {shown}"),
-        }
-    };
-    assert!(ids("selected_observers").contains(&obs), "{unit}: {shown}");
-    assert!(!ids("accepting_observers").contains(&obs), "WRONG: verify accepts {unit}: {shown}");
-    assert_ne!(get_str(report, "verdict"), Some("verified"), "WRONG: {shown}");
-    // Today's outcome.
-    assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{shown}");
-    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{shown}");
-    assert_eq!(get_u64(summary, "rounds_run"), Some(1), "{shown}");
-    assert_eq!(fallback_total(summary, 1), 0, "{shown}");
-    assert!(
-        added(
-            patch,
-            &[
-                "using namespace legacy; using namespace ::acme;",
-                "using namespace ::legacy::sys; using namespace ::acme::sys;"
-            ]
-        ),
-        "{patch}"
-    );
-    assert_eq!(clang.len(), 2, "only the late includers fail: {shown}");
-    assert!(
-        clang.iter().any(|c| c.starts_with(&format!("{unit}: "))
-            && c.contains("uses.h:2:17: error: expected namespace name")),
-        "{unit}: {shown}"
-    );
-    assert_eq!(get_str(report, "verdict"), Some("not_verified"), "{shown}");
-    let observers = get_field(report, "observers").unwrap();
-    assert_eq!(get_u64(observers, "verified"), Some(1), "{shown}");
-    assert_eq!(get_u64(observers, "not_parsed"), Some(2), "{shown}");
-    let Some(Value::Array(not_verified)) = get_field(report, "not_verified") else {
-        panic!("{shown}")
-    };
-    assert!(
-        not_verified
-            .iter()
-            .any(|o| get_str(o, "observer") == Some(obs)
-                && get_str(o, "state") == Some("not_parsed")),
-        "{unit}: {shown}"
-    );
+    assert_eq!(get_str(observer, "round0_status"), Some("ok"), "{shown}");
+    assert!(matches!(get_field(observer, "edited"), Some(Value::Bool(false))), "{shown}");
+    assert!(matches!(get_field(observer, "frozen"), Some(Value::Bool(false))), "{shown}");
+    assert_eq!(get_str(summary, "plan_state"), Some("refused"), "{shown}");
+    assert!(matches!(get_field(summary, "overlay"), Some(Value::Null)), "{shown}");
+    assert_eq!(round_sites(summary, 1, "directive_visibility_unknown"), 1, "{shown}");
+    assert_eq!(round_sites(summary, 2, "directive_visibility_unknown"), 0, "{shown}");
+    assert_eq!(fallback_total(summary, 2), 0, "{shown}");
+    assert_eq!(get_u64(summary, "pins_added"), Some(2), "{shown}");
+    assert!(matches!(get_field(summary, "pins_over_budget"), Some(Value::Bool(true))), "{shown}");
+    assert!(patch.is_empty() && matches!(report, Value::Null), "{shown}");
 }
 
-/// F9 with an includer that uses the movers' `moving_sys` only (`b.cpp`).
+/// F9 with an includer that uses the movers' `moving_sys` only.
 #[test]
-fn wp361_known_limit_stayers_opened_after_the_directives() {
+fn wp361_stayers_opened_after_the_directives_refuse_the_edit() {
     assert_stayers_after_the_directives("b.cpp");
 }
 
-/// F9 with an includer that also uses the stayer `stays_sys` (`c.cpp`).
+/// F9 with an includer that also uses the stayer `stays_sys`.
 #[test]
-fn wp361_known_limit_stayers_opened_after_the_directives_used() {
+fn wp361_late_stayers_used_by_the_includer_refuse_the_edit() {
     assert_stayers_after_the_directives("c.cpp");
 }

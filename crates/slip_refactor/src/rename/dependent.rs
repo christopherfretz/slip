@@ -305,12 +305,13 @@ fn record_captures(ctx: &mut Ctx<'_, '_, '_>, name: Span, found: &[Capture]) {
     let new_text = String::from_utf8_lossy(ctx.new);
     let mut seen = HashSet::new();
     for c in found {
+        let spec = ast.entity_key(c.spec);
         let key = match c.kind {
-            CaptureKind::Decl(d) => (ast.first(c.spec), 0u8, Some(ast.first(d))),
-            CaptureKind::InjectedClassName(cls) => (ast.first(c.spec), 1u8, Some(ast.first(cls))),
-            CaptureKind::ContextNotRecovered => (ast.first(c.spec), 2u8, None),
-            CaptureKind::WalkLimit => (ast.first(c.spec), 3u8, None),
-            CaptureKind::BaseDepthLimit => (ast.first(c.spec), 4u8, None),
+            CaptureKind::Decl(d) => (spec, 0u8, Some(ast.entity_key(d))),
+            CaptureKind::InjectedClassName(cls) => (spec, 1u8, Some(ast.entity_key(cls))),
+            CaptureKind::ContextNotRecovered => (spec, 2u8, None),
+            CaptureKind::WalkLimit => (spec, 3u8, None),
+            CaptureKind::BaseDepthLimit => (spec, 4u8, None),
         };
         if !seen.insert(key) {
             continue;
@@ -974,7 +975,7 @@ fn lookup_classes_in_spec(
     walk_limit: usize,
     unpeel_limit: u32,
 ) -> (Vec<DeclId>, bool) {
-    let target = ast.first(ast.strip_shadow(entity));
+    let target = ast.entity_key(ast.strip_shadow(entity));
     let mut stmts = Vec::new();
     let mut exprs = Vec::new();
     seed_spec_roots(ast, spec, &mut stmts, &mut exprs);
@@ -1119,7 +1120,7 @@ fn match_expr_class(
     }
     match (how, n.kind()) {
         (Lookup::Member, ExprKind::MemberExpr) => {
-            if ast.first(ast.strip_shadow(ast.exprs.decl(e))) != target {
+            if ast.entity_key(ast.strip_shadow(ast.exprs.decl(e))) != target {
                 return MatchClass::None;
             }
             if let Some(nns) = ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier) {
@@ -1134,7 +1135,7 @@ fn match_expr_class(
                 .map_or(MatchClass::None, MatchClass::Found)
         }
         (Lookup::Qualified, ExprKind::DeclRefExpr | ExprKind::MemberExpr) => {
-            if ast.first(ast.strip_shadow(ast.exprs.decl(e))) != target {
+            if ast.entity_key(ast.strip_shadow(ast.exprs.decl(e))) != target {
                 return MatchClass::None;
             }
             let Some(nns) = ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier) else {

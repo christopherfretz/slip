@@ -2154,7 +2154,7 @@ properties of the command line, and a digest is relative to its command
 | `arg_origins` | written | out | - | first spelling (§4.2 rule 1) |
 | `reflection_arg_keys` | bookkeeping | out | - | canonical reflected argument keys without typedef alignment (Kiln WP-4401/WP-4402) |
 | `expr_origins` | written | out | - | first spelling (§4.2 rule 1) |
-| `alias_converted` | written | out | - | converted arguments of alias specialisations, which are sugar (§4.2 rule 2) |
+| `alias_converted` | written | out | - | storage of `AliasConvertedArgs` for alias specialisations, which are sugar (§4.2 rule 2) |
 | `nns` | bookkeeping | out | - | arena of nested-name-specifiers |
 | `args` | bookkeeping | out | - | arena of template arguments |
 | `profiles` | bookkeeping | out | - | arena of profiles |
@@ -2166,6 +2166,15 @@ properties of the command line, and a digest is relative to its command
 | `pack_bounds` | bookkeeping | out | - | the constant array bounds as written that hold an unexpanded pack (Kiln WP-2720, `kiln_ast/src/types/context.rs:285`): the array type's `TypeFlags` carry it |
 | `inst_bounds` | bookkeeping | out | - | the constant array bounds as written that are instantiation-dependent (Kiln WP-2720, `context.rs:292`): the array type's `TypeFlags` carry it, and §4.4 "Spellings" rule 7 reads the bound itself (`ConstArray` `size_expr`) |
 | `param_abis` | bookkeeping | out | - | storage of `FuncProto` `abis` |
+
+### `kiln_ast::types::context::AliasConvertedArgs`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `args` | written | out | - | canonical converted arguments of an alias specialisation |
+| `written` | written | out | - | first defaulted slot in that tuple, excluding a trailing parameter pack |
 
 ### `kiln_ast::types::context::TypeOptions`
 

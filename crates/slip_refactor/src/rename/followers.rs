@@ -289,7 +289,7 @@ fn named_set(ctx: &mut Ctx<'_, '_, '_>, u: DeclId, shadows: &[DeclId]) -> (Vec<S
         let overrider = members.iter().copied().find(|&m| {
             let list = ast.decls.cold.overrides.get(ast.first(m)).copied();
             let list = list.unwrap_or(slip_kiln::kiln::ast::ListId::EMPTY);
-            ast.lists.iter::<DeclId>(list).any(|o| ast.first(o) == x)
+            ast.lists.iter::<DeclId>(list).any(|o| ast.entity_key(o) == ast.entity_key(x))
         });
         let entry = match overrider {
             Some(m) => Shadow {

@@ -277,7 +277,7 @@ fn bound_template(w: &Walk<'_>, e: ExprId) -> Option<DeclId> {
     if let Some(id) = refs.pattern_entry(PatternNode::Expr(e)) {
         let entry = refs.get(id);
         if entry.flags & REF_DEPENDENT != 0
-            || entry.entity.map(|x| ast.first(x)) != Some(ast.first(t))
+            || entry.entity.map(|x| ast.entity_key(x)) != Some(ast.entity_key(t))
         {
             return None;
         }
@@ -289,7 +289,7 @@ fn bound_template(w: &Walk<'_>, e: ExprId) -> Option<DeclId> {
 /// template parameter by depth, position and pack-ness (and a non-type
 /// one's type), a function parameter by position, pack-ness, whether it
 /// is a requires-expression's, its function-scope depth and its type,
-/// anything else as the `Ref` of its first declaration.
+/// anything else as a `Ref` to its entity.
 fn decl_words(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let ast = w.ast;
     let node = ast.decls.get(d);
@@ -299,7 +299,7 @@ fn decl_words(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         | DeclKind::TemplateTemplateParm => {
             let Some(p) = ast.template_parm(d) else {
                 s.uv(D_DECL);
-                w.write_ref(s, ast.first(d));
+                w.write_ref(s, ast.entity_key(d));
                 return;
             };
             let (depth, index, pack) = (p.depth, p.index, p.pack);
@@ -333,7 +333,7 @@ fn decl_words(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         }
         _ => {
             s.uv(D_DECL);
-            w.write_ref(s, ast.first(d));
+            w.write_ref(s, ast.entity_key(d));
         }
     }
 }
@@ -1074,7 +1074,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
                 }
                 Some(c) => {
                     s.uv(2);
-                    w.write_ref(s, ast.first(c));
+                    w.write_ref(s, ast.entity_key(c));
                 }
                 None => {
                     s.uv(0);
