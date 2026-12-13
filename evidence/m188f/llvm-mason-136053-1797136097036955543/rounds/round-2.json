@@ -1,0 +1,308 @@
+{
+  "round": 2,
+  "stop_reason": "refusal_free",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 1381,
+  "edit_set_state": "accepted",
+  "edit_set_id": "3e34f0374f0f46ddeeecf8afdb29572c749ff8d84bfcfebaa5b5f318e2377b42",
+  "basis_id": "c58fe4a25821aff0915a519fbd0a598ca10536a45d0d2163cf0903abb7f86a3d",
+  "basis_verified": true,
+  "stay_set_size": 20,
+  "pins_added": 0,
+  "pins_total": 6,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 2828,
+  "stayers": 14,
+  "stay_seeds_by_rule": {
+    "S1g": 2,
+    "S2": 1,
+    "S6": 6,
+    "S7": 11
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {},
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 0,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 4,
+  "macro_edited_t2": 1,
+  "block_refusals": {},
+  "requalify_refusals": {
+    "m4.rq.t2.declarative": 11
+  },
+  "contested": {},
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 118,
+  "wrap_causes": {},
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 35890485057,
+  "peak_rss_max": 330567680,
+  "peak_rss_sum": 3610558464,
+  "forced_sites": [
+    {
+      "class": "f5.macro_body",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/BitmaskEnum.h",
+      "lo": 4003,
+      "hi": 4033
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/BitmaskEnum.h",
+      "lo": 5398,
+      "hi": 5417
+    },
+    {
+      "class": "f5.macro_body",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/BitmaskEnum.h",
+      "lo": 7170,
+      "hi": 7208
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/BitmaskEnum.h",
+      "lo": 7362,
+      "hi": 7381
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/FoldingSet.h",
+      "lo": 32762,
+      "hi": 32781
+    },
+    {
+      "class": "f4.divergent",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 14364,
+      "hi": 14382
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+      "lo": 18538,
+      "hi": 18586
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 52646,
+      "hi": 52661
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 53131,
+      "hi": 53146
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 61582,
+      "hi": 61592
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+      "lo": 61952,
+      "hi": 61962
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/bit.h",
+      "lo": 8641,
+      "hi": 8658
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/bit.h",
+      "lo": 9092,
+      "hi": 9109
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/bit.h",
+      "lo": 9463,
+      "hi": 9480
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/bit.h",
+      "lo": 9844,
+      "hi": 9859
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/bit.h",
+      "lo": 10344,
+      "hi": 10359
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/bit.h",
+      "lo": 12013,
+      "hi": 12023
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/ADT/bit.h",
+      "lo": 12259,
+      "hi": 12269
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/BinaryStreamReader.h",
+      "lo": 3171,
+      "hi": 3198
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/BinaryStreamWriter.h",
+      "lo": 2529,
+      "hi": 2557
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/GraphWriter.h",
+      "lo": 12522,
+      "hi": 12538
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/GraphWriter.h",
+      "lo": 13397,
+      "hi": 13413
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h",
+      "lo": 4127,
+      "hi": 4137
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/Parallel.h",
+      "lo": 7651,
+      "hi": 7661
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+      "lo": 11008,
+      "hi": 11025
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/SwapByteOrder.h",
+      "lo": 2320,
+      "hi": 2334
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/include/llvm/Support/SwapByteOrder.h",
+      "lo": 2335,
+      "hi": 2354
+    },
+    {
+      "class": "f5.directive_visibility_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/AMDGPUMetadata.cpp",
+      "lo": 633,
+      "hi": 638
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/APFloat.cpp",
+      "lo": 128814,
+      "hi": 128826
+    },
+    {
+      "class": "f5.directive_visibility_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Atomic.cpp",
+      "lo": 572,
+      "hi": 577
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Atomic.cpp",
+      "lo": 1077,
+      "hi": 1090
+    },
+    {
+      "class": "f2.declarator_placement_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Atomic.cpp",
+      "lo": 1091,
+      "hi": 1110
+    },
+    {
+      "class": "f5.directive_visibility_unknown",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/DeltaAlgorithm.cpp",
+      "lo": 460,
+      "hi": 465
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1266,
+      "hi": 1271
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1345,
+      "hi": 1350
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1406,
+      "hi": 1411
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1474,
+      "hi": 1479
+    },
+    {
+      "class": "f1.admit_moved",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+      "lo": 1704,
+      "hi": 1709
+    },
+    {
+      "class": "f3.anchor_unnamed",
+      "path": "$CORPUS/llvm/src/llvm/lib/Support/SourceMgr.cpp",
+      "lo": 3943,
+      "hi": 3960
+    }
+  ],
+  "forced_sites_by_class": {
+    "f1.admit_moved": 6,
+    "f2.declarator_placement_unknown": 1,
+    "f3.anchor_unnamed": 26,
+    "f4.divergent": 1,
+    "f5.directive_visibility_unknown": 3,
+    "f5.macro_body": 2
+  },
+  "physical_friend_links": 153
+}
