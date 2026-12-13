@@ -1,0 +1,2 @@
+-167 F4 base: SupportTests at 737de6317 (Kiln 269127fe0) --keep: moved 1038/3891 26.7%, verified 15, vbo 142, vr 12, indet 115, refused 1, wrong 0. Extras: verify-store.tgz (verify-store + verify-observers + vfs.json), final.patch; rounds/ and summary as published.
+Paths: $CORPUS = corpus root, $WORKSPACE = checkout root. Each llvm-mason-* dir is one kept run (summary, verify report, rounds, explain); results/ holds the result JSONs.

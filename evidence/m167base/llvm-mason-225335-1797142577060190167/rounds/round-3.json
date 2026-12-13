@@ -1,0 +1,181 @@
+{
+  "round": 3,
+  "stop_reason": "continue",
+  "planned": 297,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "a2c3330e1606f29f780e0b244f3506861ee4ad657f19f911c07a837a8dbc0f92",
+  "basis_id": "4cd6ee08d08c65d00824c447b4aa48a8d960b8899a6e0675002504b2e6495092",
+  "basis_verified": true,
+  "stay_set_size": 2917,
+  "pins_added": 49,
+  "pins_total": 1171,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1102,
+  "stayers": 2789,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 210,
+    "S1g": 3,
+    "S2": 2,
+    "S4": 506,
+    "S6": 1726,
+    "S7": 470
+  },
+  "t2_entities": [
+    {
+      "key": "008a5aae8ec0e253b2495d5f7aa7a5d16d1fc474a7a3e224f75f483a2bd29a44",
+      "name": "llvm::Value::stripPointerCastsSameRepresentation() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "0fd98374242a77199d566642fc1af63214b0e8ea3f8061680bbadd6fc2db3e38",
+      "name": "llvm::Value::stripPointerCastsAndAliases() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "11eeabefe53f48e42f0c96b7860d1a8169b3358f6bd9cf9996e6e1be3dcc52c1",
+      "name": "llvm::User::operator new(unsigned long, unsigned int, unsigned int)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/User.h"
+    },
+    {
+      "key": "4b65cbff065c24d840308e11bcc0883675624d81bfb822a9273a6b0a12ae9360",
+      "name": "llvm::Value::stripInBoundsConstantOffsets() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "57626e38741daff747a1044e3e51c18cc78263dc1424d0760dec465977f87b74",
+      "name": "llvm::Value::Value(llvm::Type *, unsigned int)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "71fd36301b42fd4df38414e6832e9dacd7d6211946bcc7c9c57ce7835c57a18c",
+      "name": "llvm::Value::getSingleUndroppableUse()",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "8631dc58aa7b5555d1f831d304e7d5f447eed7aae6e49b41dcb776cfb4709b51",
+      "name": "llvm::Value::stripAndAccumulateConstantOffsets(const llvm::DataLayout &, llvm::APInt &, bool, bool, llvm::function_ref<bool (llvm::Value &, llvm::APInt &)>) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "865c910508465d08fd415f3de351bcbb9f57af4c2ce9c0d9ab9fc55c11424128",
+      "name": "llvm::Value::print(llvm::raw_ostream &, bool) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "8d65c8c65854cf33d0b58da7a834232e5e52fcc210fc6aed82756659653b6f16",
+      "name": "llvm::Value::~Value()",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "9bfcf83c213b2efc11bf4b05f4d4312cd1cf8d10d8dd66ce1bcfc35e9684a705",
+      "name": "llvm::Value::deleteValue()",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "a5ec0444b8cfdd53adfcc9d1363a049daf3986c8712438754839860568055d43",
+      "name": "llvm::Value::getMetadata(llvm::StringRef) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "b99dc8844a579246c5e374f98d7b079de3a0518eb2ab9c5f5fa65d8c963c183b",
+      "name": "llvm::User::operator new(unsigned long)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/User.h"
+    },
+    {
+      "key": "cbb1e8a0b51ec405ce9dfcd5efb50c4136280a1db83578b02dfcff0efe79a35f",
+      "name": "llvm::Value::stripPointerCasts() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "cd8c2715521bd798bf3a1552622fee9204f0a8537b66dda47c3438cc741964f3",
+      "name": "llvm::Value::DoPHITranslation(const llvm::BasicBlock *, const llvm::BasicBlock *) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "cea0e690075dbb331b27542345c498f0d8904ba1cd1f43af769064ebd7325b6e",
+      "name": "llvm::Value::getMetadataImpl(unsigned int) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "d0155ef1c7d45741360840058833d1d7f2f322a1e332ef1a4b51acbef90ca347",
+      "name": "llvm::Value::getUniqueUndroppableUser()",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "d274004e748865c280944a3517e26ccef24e27a05082c0043ba0d22e693b8e75",
+      "name": "llvm::User::operator new(unsigned long, unsigned int)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/User.h"
+    },
+    {
+      "key": "d7f4a20187dc344567a1a40cc80e99e08681477f7811276e9d8ba7506c1a252c",
+      "name": "llvm::Value::stripPointerCastsForAliasAnalysis() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "db13e132da9624350d989539b7f47f7103a488fc7d84f335f33c78894cc7e573",
+      "name": "llvm::User::operator delete(void *)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/User.h"
+    },
+    {
+      "key": "fddfae30acd56f3ef10ebed32ea35b722a1750d47c02209dde10d15eadaeb706",
+      "name": "llvm::Value::stripInBoundsOffsets(llvm::function_ref<void (const llvm::Value *)>) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    }
+  ],
+  "sites_by_reason": {
+    "contested": 1,
+    "declarator_placement_unknown": 7,
+    "spell_rejected": 73,
+    "spell_rejected:admit_image_lookup_failed": 73,
+    "stay_not_honoured": 5,
+    "tag_declares": 1,
+    "unnamed_view": 6
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 33,
+  "pins_hf_only": 16,
+  "hf_roots": 5,
+  "macro_held": 0,
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 7,
+    "spell_rejected": 73,
+    "stay_not_honoured": 5,
+    "tag_declares": 1,
+    "unnamed_view": 6
+  },
+  "requalify_refusals": {
+    "rq_unemitted": 2409
+  },
+  "contested": {
+    "contested": 1,
+    "rq_contested": 1
+  },
+  "indeterminate": {
+    "unaccounted": 86948
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 5,
+  "wraps": 0,
+  "wrap_causes": {
+    "cond_imbalance": 3,
+    "not_plain:anonymous": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 194911144005,
+  "peak_rss_max": 333029376,
+  "peak_rss_sum": 2681815040,
+  "physical_friend_links": 236
+}
