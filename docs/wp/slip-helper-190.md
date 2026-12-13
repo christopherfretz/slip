@@ -27,6 +27,17 @@ The first review round's unforced slice at `ce69214f1` matched main with
 938 of 2,842 movers, 133 reliable verdicts, zero verify rejections and zero
 wrong verdicts. The F5 run at `e404a0064` kept 2,828 movers and reduced
 Clang rejections from 121 to 107. The remaining reports were attributed to
-four forced ranges. The review round 2 product and F5 comparisons use
-separate freezes.
+four forced ranges.
 [First-round F5 evidence](https://github.com/christopherfretz/slip/tree/probes/190-m1-f5-measure)
+
+## Review round 2 measurements
+
+The unforced lib-support-slice at `d4145e6a25dd49407e81554421c6b8b7df4236e2`
+moved 938 of 2,842 entities (33.0%), matching main. It had 12 verified,
+121 verified by outcome, six indeterminate, and zero wrong verdicts. It
+adopted 567 pins, compared with 565 on main.
+
+The forced F5 run at `df81eae92d99d2520f0e1c508ab6d2cfac030bff` moved
+2,828 of 2,842 entities (99.5%). All 107 Clang rejections were attributed
+to exactly four forced ranges. The run had zero old-leg rejections,
+33 indeterminate, and zero wrong verdicts.
