@@ -67,7 +67,7 @@ fn residue_budget_zero_preserves_refusal_and_one_site_has_a_verify_veto() {
     }
     let summary = migrate(&root, 1, Some(1));
     assert_eq!(get_str(&summary, "stop_reason"), Some("residue"), "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("residue"), "{summary:?}");
     assert!(fs::read_to_string(root.join("final.patch")).unwrap().contains("namespace acme"));
     let sites = get_field(&summary, "residue").and_then(Value::as_array).unwrap();
     let [site] = sites else { panic!("expected one residue site: {sites:?}") };
