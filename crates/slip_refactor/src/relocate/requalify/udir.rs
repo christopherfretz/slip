@@ -256,12 +256,10 @@ pub(super) fn after_image<L: BasisPartLoader>(
             out.insert(d, Applied { after, edit });
         } else {
             read.unwritable += 1;
-            // The basis proposed one shared edit. An observer that cannot
-            // vote on that edit must prevent it from landing over its read.
-            if matches!(after, DirectiveAfter::Pair | DirectiveAfter::PairGuarded)
-                && rule.from.len() == 1
-                && rule.to.len() == 1
-            {
+            // A shared pair can otherwise land on the strength of a
+            // different reading. A sole unwritable reading has no competing
+            // edit and keeps the ordinary per-use fallback.
+            if decision.shared_pair && rule.from.len() == 1 && rule.to.len() == 1 {
                 let edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
                 out.insert(d, Applied { after: DirectiveAfter::RefuseVisibility, edit });
             }
