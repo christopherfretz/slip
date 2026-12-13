@@ -3,7 +3,7 @@ use slip_exec::worker::{
 };
 use slip_model::{Digest, Phase, Plan, Shard, declared::Declared, overlay::Overlay};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     os::unix::ffi::OsStrExt,
     path::Path,
@@ -17,6 +17,58 @@ fn object(store: &Path, dir: &str) -> Vec<u8> {
         .collect::<Vec<_>>();
     assert_eq!(entries.len(), 1);
     fs::read(&entries[0]).unwrap()
+}
+
+fn differences<K: Ord, V: PartialEq>(
+    label: &str,
+    old: BTreeMap<K, V>,
+    new: BTreeMap<K, V>,
+    mut show: impl FnMut(&K, Option<&V>, Option<&V>),
+) {
+    let mut changes = 0;
+    for key in old.keys().chain(new.keys()).collect::<BTreeSet<_>>() {
+        let a = old.get(key);
+        let b = new.get(key);
+        if a != b {
+            changes += 1;
+            if changes <= 16 {
+                show(key, a, b);
+            }
+        }
+    }
+    eprintln!("{label}: {} original, {} replay, {changes} differing", old.len(), new.len());
+}
+
+fn inputs(shard: &Shard) -> BTreeMap<&[u8], (u64, Digest)> {
+    shard.inputs.iter().flatten().map(|f| (f.path.as_slice(), (f.size, f.content))).collect()
+}
+
+fn group_sums(
+    shard: &Shard,
+) -> BTreeMap<(slip_model::digests::GroupClass, &[u8]), (u64, u64, Digest)> {
+    shard
+        .digests
+        .iter()
+        .flat_map(|d| &d.groups)
+        .map(|g| ((g.class, g.file.as_slice()), (g.count, g.indeterminate, g.digest)))
+        .collect()
+}
+
+fn diagnose(old: &Shard, new: &Shard) {
+    differences("inputs", inputs(old), inputs(new), |path, a, b| {
+        eprintln!("input {:?}: original={a:?}, replay={b:?}", String::from_utf8_lossy(path));
+    });
+    differences("group sums", group_sums(old), group_sums(new), |(class, path), a, b| {
+        eprintln!(
+            "group {class:?} {:?}: original={a:?}, replay={b:?}",
+            String::from_utf8_lossy(path)
+        );
+    });
+    eprintln!("verdict: original={:?}, replay={:?}", verdict_head(old), verdict_head(new));
+}
+
+fn verdict_head(shard: &Shard) -> Option<(Digest, Digest, u64, &str)> {
+    shard.verdict.as_ref().map(|v| (v.pre, v.rules, v.total, v.reason.as_str()))
 }
 
 fn main() {
@@ -90,11 +142,22 @@ fn main() {
         let new =
             Shard::from_bytes(&fs::read(base.join(format!("verify.{round}")).join(file)).unwrap())
                 .unwrap();
-        assert_eq!(new.outcome, old.outcome);
-        assert_eq!(new.digests.as_ref().map(|d| d.tu), old.digests.as_ref().map(|d| d.tu));
+        let old_tu = old.digests.as_ref().map(|d| d.tu);
+        let new_tu = new.digests.as_ref().map(|d| d.tu);
+        if new.outcome != old.outcome || new.inputs != old.inputs || new_tu != old_tu {
+            eprintln!("observer {observer}: original TU={old_tu:?}, replay TU={new_tu:?}");
+            diagnose(&old, &new);
+        }
+        assert_eq!(new.outcome, old.outcome, "{observer} outcome changed");
+        assert!(new.inputs == old.inputs, "{observer} input paths or bytes changed");
+        assert_eq!(new_tu, old_tu, "{observer} TU digest changed");
+        assert_eq!(new.binding, old.binding, "{observer} image binding changed");
         let new = new.verdict.unwrap();
         let old = old.verdict.unwrap();
-        assert_eq!((new.pre, new.rules, new.total), (old.pre, old.rules, old.total));
+        assert_eq!(
+            (new.pre, new.rules, new.total, &new.reason),
+            (old.pre, old.rules, old.total, &old.reason)
+        );
         let identity = |shard: &slip_model::verdict::Verdict| {
             shard
                 .findings
