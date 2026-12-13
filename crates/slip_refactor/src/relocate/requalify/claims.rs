@@ -1348,6 +1348,23 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 if deferred && keys_pinned.is_empty() {
                     continue;
                 }
+                // Counterfactual branch only. Leave the name as written and
+                // let the ordinary image judges grade the attempted migration.
+                if std::env::var_os("SLIP_PROBE_YAML_IO_UNPIN").is_some()
+                    && reason == Reason::DeclaratorPlacementUnknown
+                    && tier == tiers::T0
+                    && [1228, 1270, 1298, 1346, 1404].contains(&lo)
+                    && hi == lo + 2
+                    && unit
+                        .real_path(file)
+                        .is_some_and(|p| p.ends_with(b"/llvm/lib/Support/YAMLTraits.cpp"))
+                    && matches!(keys_pinned.as_slice(), [(key, _)] if key.to_string()
+                        == "add4c9c9391d0ffd9594591349739e812401f83973b01c577444ef4165daf616")
+                {
+                    eprintln!("yaml-io-unpin	{lo}	{hi}");
+                    *counters.entry("m4.rq.probe.yaml_io_unpin".to_owned()).or_default() += 1;
+                    continue;
+                }
                 let mut none_cause = None;
                 if keys_pinned.is_empty() {
                     // WP-300: a refusal whose only movers on its routes are no unit
