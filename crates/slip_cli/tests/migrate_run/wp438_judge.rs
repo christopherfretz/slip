@@ -69,15 +69,24 @@ fn wp438_post_parse_certifies_the_conditional_namespace_view() {
     let summary = run(&disabled, "0");
     assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
 
     let enabled = test_root("wp438-judge-enabled");
     let summary = run(&enabled, "4");
     let passes = count(&summary, "m4.rq.judge.passes");
     assert!((1..=4).contains(&passes), "{summary:?}");
     assert!(count(&summary, "m4.rq.cert.post") > 0, "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.judge.unobserved"), 0, "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let patch = fs::read_to_string(enabled.join("final.patch")).unwrap();
     assert!(patch.contains("acme::detail::hash_value"), "{patch}");
+    assert!(
+        !patch.lines().any(|line| {
+            (line.starts_with("--- ") || line.starts_with("+++ ")) && line.contains("dep/lookup.h")
+        }),
+        "{patch}"
+    );
     wp343_compile_image(
         "wp438",
         &enabled.join("src"),

@@ -163,13 +163,7 @@ pub fn build_counted(
         }
     }
     one_name_per_file(set, files)?;
-    let mut kept_by_file = BTreeMap::<u64, BTreeSet<(Place, Digest)>>::new();
-    for &(place, key) in kept_spellings {
-        if place.lo >= place.hi || set.kept.binary_search(&place).is_err() {
-            return Err(ApplyError::Invalid(format!("spelling site {place:?} was not kept")));
-        }
-        kept_by_file.entry(place.file).or_default().insert((place, key));
-    }
+    let kept_by_file = group_kept_spellings(set, kept_spellings)?;
     let heads_by_file = merge_heads(set, heads)?;
     let mut work = Work::new(&lay);
     let mut out_files = Vec::new();
@@ -249,17 +243,32 @@ pub fn build_counted(
         spellings.windows(2).all(|w| w[0] < w[1]),
         "two landings of spelled text are distinct ranges of a post-image"
     );
-    let residue = set.residue.clone();
     let overlay = Overlay {
         edits: set_id,
         files: out_files,
         spellings,
         heads: head_out,
         spelling_roles: Vec::new(),
-        residue,
+        residue: set.residue.clone(),
     };
     debug_assert_eq!(overlay.validate(), Ok(()), "build makes a valid overlay");
     Ok((overlay, line_counts))
+}
+
+type KeptSpellings = BTreeMap<u64, BTreeSet<(Place, Digest)>>;
+
+fn group_kept_spellings(
+    set: &EditSet,
+    spellings: &[(Place, Digest)],
+) -> Result<KeptSpellings, ApplyError> {
+    let mut by_file = KeptSpellings::new();
+    for &(place, key) in spellings {
+        if place.lo >= place.hi || set.kept.binary_search(&place).is_err() {
+            return Err(ApplyError::Invalid(format!("spelling site {place:?} was not kept")));
+        }
+        by_file.entry(place.file).or_default().insert((place, key));
+    }
+    Ok(by_file)
 }
 
 /// The head obligations by file and `hi`, each one's members by spelling

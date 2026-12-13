@@ -4180,6 +4180,10 @@ that prevents establishing valid edit geometry is a structural refusal.
 A semantic refusal within an otherwise admissible placement may defer only
 for the binding that the verifier can check. Macro ownership and the
 restrictions on written components apply to both certificates.
+The moved-view lookup can model cutting and re-homing all openings of one
+namespace. When it refuses such a cut at a child opening, the exact judge
+can instead check the written reference in the planned image. Every actual
+opening edit and namespace cut still requires its own placement evidence.
 
 For an out-of-line namespace definition at file scope, a moving view with
 single-component source and destination roots may use Kiln's

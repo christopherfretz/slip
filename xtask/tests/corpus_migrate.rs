@@ -2311,6 +2311,21 @@ fn migration_verdicts_grade_independent_observers_on_a_failed_run() {
         *edit_field(&mut report, "migration_verdicts") = Value::Array(rows);
         assert!(parse_fixture_verdicts(&report, &selected).is_none());
     }
+
+    let failure = object(&[
+        ("observer", Value::Str("a".into())),
+        ("state", Value::Str("unverifiable".into())),
+        ("message", Value::Str("worker evidence incomplete".into())),
+        ("findings", Value::Int(0)),
+        ("indeterminate", Value::Int(0)),
+    ]);
+    let mut incomplete = verify_report(&["a", "b", "c"], 3, 2, "incomplete", false, vec![failure]);
+    *edit_field(&mut incomplete, "migration_verdicts") = Value::Array(vec![
+        row("a", "unverified", &["coverage"]),
+        row("b", "verified", &[]),
+        row("c", "unverified", &["coverage"]),
+    ]);
+    assert!(parse_fixture_verdicts(&incomplete, &selected).is_none());
 }
 
 /// Malformed report contents on exit 0 certify no image.

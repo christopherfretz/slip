@@ -163,6 +163,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         (&declared, declared_id),
         &image,
         &selected,
+        0,
         migration,
         err,
     )?;
@@ -227,6 +228,7 @@ pub(crate) fn verify_pass(
     (declared, declared_id): (&Declared, Digest),
     image: &Image,
     selected: &[Observer],
+    pre_round: u64,
     migration: bool,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
@@ -243,7 +245,7 @@ pub(crate) fn verify_pass(
     }
     let extra = JobExtra {
         transform: None,
-        post: Some(Post { pre: 0, declared: declared_id, image: image.to_post() }),
+        post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
         files: None,
     };
 
@@ -282,6 +284,7 @@ pub(crate) fn verify_pass(
         run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
     };
     let mut report = Report::new(header, declared);
+    report.pre_round(pre_round);
     if migration {
         report.enable_migration_verdicts();
     }
@@ -309,7 +312,7 @@ pub(crate) fn verify_pass(
             || verify.as_ref().is_some_and(|s| {
                 matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
             }) {
-            map_status(store, &plan_id, 0, &o.id, Some(&mut report))?
+            map_status(store, &plan_id, pre_round, &o.id, Some(&mut report))?
         } else {
             None
         };

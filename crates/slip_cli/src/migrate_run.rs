@@ -380,7 +380,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_retained = RetainedSpellings::new();
     let mut final_heads = HeadObligations::new();
     let mut final_judged = None;
-    let mut next_judge_round = judge::FIRST_VERIFY_ROUND;
+    let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
     let file_source = DiskFileSource;
@@ -502,9 +502,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         )?;
 
         // Scratch directory for per-observer requalify site proposals (`ContestTally`).
-        let sites_dir =
-            store.root().join("tmp").join(format!("migrate-sites-{}-r{round}", std::process::id()));
-        fs::create_dir_all(&sites_dir)
+        let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
+        let sites_dir = scratch.join(format!("migrate-sites-r{round}"));
+        fs::create_dir(&sites_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", sites_dir.display())))?;
 
         let map_summary = run_plan_map(
@@ -721,7 +721,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &observed,
                 &proposals.dropped,
                 || build_declared(&rule, &ownership, &fold_out, &store, &survey_shards),
-                &mut next_judge_round,
+                &mut judge_driver,
                 err,
             )?;
             judge_counts = metrics;

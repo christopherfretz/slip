@@ -426,41 +426,39 @@ pub(super) fn choose<'a>(
     {
         return None;
     }
-    let start = offers.values().map(|offer| offer.start).max()?;
     let action_bytes = |action: &'a JudgeAction| match action {
         JudgeAction::Keep => &[][..],
         JudgeAction::Replace(bytes) => bytes.as_slice(),
     };
-    let mut candidates: Vec<_> = offers
+    // A reader can certify the same bytes at a lower rung than another.
+    // Use the highest of their required rungs for the physical action.
+    offers
         .values()
         .next()?
         .candidates
         .iter()
-        .filter(|c| {
-            c.rung >= start
-                && after.is_none_or(|after| c.rung > after)
-                && !tried.contains(&c.action)
-        })
-        .collect();
-    candidates.sort_unstable_by(|a, b| {
-        a.rung.cmp(&b.rung).then_with(|| action_bytes(&a.action).cmp(action_bytes(&b.action)))
-    });
-    for candidate in candidates {
-        let readings = offers
-            .iter()
-            .map(|(&id, offer)| {
-                let reading = offer
-                    .candidates
-                    .iter()
-                    .find(|c| c.rung == candidate.rung && c.action == candidate.action)?;
-                Some((id, reading))
+        .filter(|c| !tried.contains(&c.action))
+        .filter_map(|candidate| {
+            let readings: BTreeMap<_, _> = offers
+                .iter()
+                .map(|(&id, offer)| {
+                    let reading = offer
+                        .candidates
+                        .iter()
+                        .find(|c| c.rung >= offer.start && c.action == candidate.action)?;
+                    Some((id, reading))
+                })
+                .collect::<Option<_>>()?;
+            let rung = readings.values().map(|c| c.rung).max()?;
+            after.is_none_or(|after| rung > after).then_some(Joined {
+                rung,
+                action: &candidate.action,
+                readings,
             })
-            .collect::<Option<_>>();
-        if let Some(readings) = readings {
-            return Some(Joined { rung: candidate.rung, action: &candidate.action, readings });
-        }
-    }
-    None
+        })
+        .min_by(|a, b| {
+            a.rung.cmp(&b.rung).then_with(|| action_bytes(a.action).cmp(action_bytes(b.action)))
+        })
 }
 
 #[cfg(test)]
@@ -493,7 +491,7 @@ mod tests {
                 .collect(),
         };
         let offers = BTreeMap::from([
-            (a, offer(a, Reroot, &[(Reroot, b"n::x"), (Full, b"to::x"), (Rooted, b"::to::x")])),
+            (a, offer(a, Reroot, &[(Reroot, b"n::x"), (Relative, b"to::x"), (Rooted, b"::to::x")])),
             (b, offer(b, Relative, &[(Relative, b"m::x"), (Full, b"to::x"), (Rooted, b"::to::x")])),
         ]);
         let readers = BTreeSet::from([a, b]);
@@ -501,7 +499,9 @@ mod tests {
         assert_eq!(joined.rung, Full);
         assert_eq!(joined.action, &JudgeAction::Replace(b"to::x".to_vec()));
         assert_eq!(joined.readings[&a].expected.key, a);
+        assert_eq!(joined.readings[&a].rung, Relative);
         assert_eq!(joined.readings[&b].expected.key, b);
+        assert_eq!(joined.readings[&b].rung, Full);
         let mut choice = Choice { joined, readers: &readers, offers: &offers, tried: Vec::new() };
         assert!(!choice.plan_certified());
         assert!(choice.advance());

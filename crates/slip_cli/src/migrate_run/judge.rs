@@ -6,12 +6,14 @@ use std::io::Write;
 use std::sync::Arc;
 
 use slip_apply::{Blobs as _, LineCounts};
+use slip_exec::pool::{self, JobExtra};
+use slip_exec::process::ProcSampler;
 use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
-use slip_model::{Digest, Observer, Plan};
+use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 use slip_verify::run::migration::{JudgeInput, SiteAnswer};
 
 use super::judge_sites::{self, Offers, Site};
@@ -22,8 +24,19 @@ use crate::image::Image;
 use crate::transform::reduce::reduce_round_with_claims;
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
-/// Keeps internal judge shards outside normal standalone verify rounds.
-pub(super) const FIRST_VERIFY_ROUND: u64 = 1 << 63;
+/// Keeps internal judge map and verify shards outside ordinary rounds.
+const FIRST_JUDGE_ROUND: u64 = 1 << 63;
+
+pub(super) struct Driver {
+    next_round: u64,
+    pre_ready: Option<bool>,
+}
+
+impl Default for Driver {
+    fn default() -> Self {
+        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Counts {
@@ -66,7 +79,7 @@ impl Basis<'_> {
         observed: &BTreeSet<Digest>,
         remaining_dropped: &BTreeSet<slip_reduce::ResidueRange>,
         make_declared: impl FnOnce() -> Result<Declared>,
-        next_verify_round: &mut u64,
+        driver: &mut Driver,
         err: &mut dyn Write,
     ) -> Result<(Option<Winner>, Counts)> {
         let mut choices = offers.choices(observed, self.ordinary);
@@ -77,7 +90,7 @@ impl Basis<'_> {
         let mut make_declared = Some(make_declared);
         let mut declared = None;
         let blobs = StoreBlobs(self.store);
-        let spent = *next_verify_round - FIRST_VERIFY_ROUND;
+        let spent = driver.next_round - FIRST_JUDGE_ROUND;
         for _ in 0..self.args.judge_rounds.saturating_sub(spent) {
             let alternatives = offers.alternatives(&choices);
             let (set_id, set, _) = reduce_round_with_claims(
@@ -127,6 +140,9 @@ impl Basis<'_> {
                 .map_err(|e| commands::store_failure(self.store.root(), &e))?;
             let overlay = Arc::new(overlay);
             let image = Image::overlay(overlay_id, Arc::clone(&overlay));
+            if declared.is_none() && !self.ready_pre_image(driver, err)? {
+                break;
+            }
             if let Some(make) = make_declared.take() {
                 let decl = make()?;
                 let id = self
@@ -136,8 +152,8 @@ impl Basis<'_> {
                 declared = Some((id, decl));
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
-            let round = *next_verify_round;
-            *next_verify_round = round
+            let round = driver.next_round;
+            driver.next_round = round
                 .checked_add(1)
                 .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
             let args = VerifyArgs {
@@ -162,6 +178,7 @@ impl Basis<'_> {
                 (declared, *declared_id),
                 &image,
                 self.selected,
+                FIRST_JUDGE_ROUND,
                 true,
                 err,
             )?;
@@ -227,5 +244,60 @@ impl Basis<'_> {
             }
         }
         Ok((None, counts))
+    }
+
+    fn ready_pre_image(&self, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
+        // The survey has the forward namespace rule. Verify compares the
+        // post-image under its inverse rule against an ordinary unruled map.
+        if driver.pre_ready.is_none() {
+            let run = &self.args.run;
+            let tokens = commands::token_pool(run.jobs);
+            let options = commands::pool_options(run, tokens.jobs(), err);
+            let worker = commands::worker_command(run)?;
+            let summary = pool::run_with(
+                self.store,
+                &self.plan_id,
+                self.selected,
+                Phase::Map,
+                FIRST_JUDGE_ROUND,
+                &JobExtra::default(),
+                &worker,
+                &options,
+                &tokens,
+                &ProcSampler,
+            )
+            .map_err(|error| match error {
+                pool::PoolError::Cancelled => Failure::Interrupted,
+                pool::PoolError::Store(e) => commands::store_failure(self.store.root(), &e),
+                other => Failure::Input(format!("migration judge pre-image: {other}")),
+            })?;
+            let published = crate::verify_cmd::last_shards(&summary.run);
+            driver.pre_ready = Some(
+                self.selected.iter().all(|o| published.get(&o.id).is_some_and(Option::is_some)),
+            );
+        }
+        if driver.pre_ready == Some(false) {
+            return Ok(false);
+        }
+        for observer in self.selected {
+            let read = |round| -> Result<Option<Shard>> {
+                self.store
+                    .read_shard(&self.plan_id, Phase::Map, round, &observer.id)
+                    .map_err(|e| commands::store_failure(self.store.root(), &e))?
+                    .map(|bytes| Shard::from_bytes(&bytes))
+                    .transpose()
+                    .map_err(|e| Failure::Input(format!("migration judge pre-image: {e}")))
+            };
+            let (Some(pre), Some(basis)) = (read(FIRST_JUDGE_ROUND)?, read(self.round)?) else {
+                return Ok(false);
+            };
+            if pre.outcome.status != Status::Ok
+                || pre.inputs.is_none()
+                || pre.inputs != basis.inputs
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }

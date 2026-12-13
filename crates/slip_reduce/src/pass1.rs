@@ -267,7 +267,7 @@ fn checked_alternatives<'a>(
     for candidate in ctx.shards.claim_alternatives(index) {
         if Some(candidate.shard) != id
             || !ctx.request.indivisible
-            || !ctx.request.script.as_ref().is_some_and(|s| s.file == b"<migrate>")
+            || ctx.request.script.as_ref().is_none_or(|s| s.file != b"<migrate>")
             || edits.failure.is_some()
         {
             return Err("a judge alternative is not bound to this migration shard".into());

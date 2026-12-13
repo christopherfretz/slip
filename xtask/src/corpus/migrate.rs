@@ -2330,28 +2330,17 @@ fn parse_report_outcomes(
         4 if has_rejection || *run_wide_failure => return None,
         _ => {}
     }
-    // Status 4 preserves positive grades only when residue alone made the
-    // report incomplete. A residue marker can also hide an independent failure.
-    let residue_incomplete = !verdicts.is_empty()
-        && verdicts.values().all(|verdict| {
-            matches!(verdict, VerifyVerdict::UnverifiedResidue { independent: Some(v) }
-                if matches!(v.state.as_str(), "verified" | "unchanged"))
-        });
+    let residue_incomplete = residue_only_incomplete(&verdicts);
     if let Some(rows) = get_field(report, "migration_verdicts") {
-        let scoped =
-            parse_migration_verdicts(rows, &selected, &accepting_ids, &by_outcome, verdicts)?;
-        if status == 0 && scoped.values().any(|v| !matches!(v, VerifyVerdict::Accepted)) {
-            return None;
-        }
-        if status == 4
-            && !residue_incomplete
-            && scoped.values().any(|v| {
-                matches!(v, VerifyVerdict::Accepted | VerifyVerdict::AcceptedByOutcome { .. })
-            })
-        {
-            return None;
-        }
-        return Some(scoped);
+        return parse_migration_verdicts(
+            rows,
+            &selected,
+            &accepting_ids,
+            &by_outcome,
+            verdicts,
+            status,
+            residue_incomplete,
+        );
     }
     if (status != 4 || residue_incomplete) && !run_wide_failure {
         for observer in accepting_ids {
@@ -2369,6 +2358,14 @@ fn parse_report_outcomes(
     Some(verdicts)
 }
 
+fn residue_only_incomplete(verdicts: &BTreeMap<String, VerifyVerdict>) -> bool {
+    !verdicts.is_empty()
+        && verdicts.values().all(|verdict| {
+            matches!(verdict, VerifyVerdict::UnverifiedResidue { independent: Some(v) }
+                if matches!(v.state.as_str(), "verified" | "unchanged"))
+        })
+}
+
 /// Reads the per-observer verdicts for this exact migration image. The
 /// aggregate failure flag does not give or revoke a scoped grade.
 fn parse_migration_verdicts(
@@ -2377,6 +2374,8 @@ fn parse_migration_verdicts(
     accepting: &BTreeSet<&str>,
     by_outcome: &BTreeSet<&str>,
     mut comparisons: BTreeMap<String, VerifyVerdict>,
+    status: i32,
+    residue_incomplete: bool,
 ) -> Option<BTreeMap<String, VerifyVerdict>> {
     let mut verdicts = BTreeMap::new();
     for row in members(rows)? {
@@ -2440,7 +2439,15 @@ fn parse_migration_verdicts(
             },
             _ => return None,
         };
-        if verdicts.insert(observer.to_owned(), verdict).is_some() {
+        let consistent = match status {
+            0 => matches!(verdict, VerifyVerdict::Accepted),
+            4 if !residue_incomplete => !matches!(
+                verdict,
+                VerifyVerdict::Accepted | VerifyVerdict::AcceptedByOutcome { .. }
+            ),
+            _ => true,
+        };
+        if !consistent || verdicts.insert(observer.to_owned(), verdict).is_some() {
             return None;
         }
     }
@@ -2967,15 +2974,7 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
     }
     let pins = PinRecord::parse(v, members(&rounds_raw).unwrap_or(&[]))?;
-    let certified_sites = if let Some(round) = members(&rounds_raw).and_then(|rs| rs.last()) {
-        ["m4.rq.cert.plan", "m4.rq.cert.post"].into_iter().try_fold(0u64, |sum, field| {
-            let count = get_field(round, field).map_or(Ok(0), |_| summary_number(round, field))?;
-            sum.checked_add(count)
-                .ok_or_else(|| "migration summary certificate count exceeds u64".to_owned())
-        })?
-    } else {
-        0
-    };
+    let certified_sites = final_certificate_count(&rounds_raw)?;
     let s8_units = members(&rounds_raw)
         .and_then(|rounds| rounds.last())
         .filter(|round| get_field(round, "s8_units").is_some())
@@ -3025,6 +3024,15 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         coordinator: phase("coordinator")?,
         units,
         residue,
+    })
+}
+
+fn final_certificate_count(rounds: &Value) -> Result<u64, String> {
+    let Some(round) = members(rounds).and_then(|rounds| rounds.last()) else { return Ok(0) };
+    ["m4.rq.cert.plan", "m4.rq.cert.post"].into_iter().try_fold(0u64, |sum, field| {
+        let count = get_field(round, field).map_or(Ok(0), |_| summary_number(round, field))?;
+        sum.checked_add(count)
+            .ok_or_else(|| "migration summary certificate count exceeds u64".to_owned())
     })
 }
 

@@ -505,7 +505,7 @@ fn pieces_of(
                 (Ok(()), _) => None,
             };
             let (lead, path) =
-                image_spelling(ask, form, !unqualified && !global, image.components)?;
+                image_spelling(ask, form, !unqualified && !global, &image.components)?;
             (lead, path, post)
         }
     };
@@ -543,7 +543,7 @@ fn image_spelling(
     ask: &Ask<'_>,
     form: Form,
     has_relative_leader: bool,
-    components: Vec<ImageComponent>,
+    components: &[ImageComponent],
 ) -> Result<(bool, Vec<Vec<u8>>), Why> {
     let names: Vec<_> = components.iter().map(|c| c.text.clone()).collect();
     let (lead, dropped) = match form {
@@ -1080,7 +1080,18 @@ fn admit_moved(
         path.get(root_len).map(|child| vec![(child.ns, to_ref)]).unwrap_or_default();
     let expected = if path.len() == root_len { to_ref } else { target };
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
-    admit_verdict(resolve_ns_path(ast, &cf, tu, image), expected)
+    let result = resolve_ns_path(ast, &cf, tu, image);
+    // This lookup models a physical re-home of every opening of the child.
+    // An actual migration edits the individually planned openings in place.
+    // A refusal to cut a whole child opening supplies no lookup answer for
+    // that image. The reducer still requires all actual placement claims.
+    if let Err(NsViewError::NotPlainText(opening)) = result
+        && let [(child, _)] = rehome.as_slice()
+        && ast.primary_context(opening) == ast.primary_context(*child)
+    {
+        return Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
+    }
+    admit_verdict(result, expected)
 }
 
 /// WP-404: the anchor's name token where the site's tier allows it: a tier-0
