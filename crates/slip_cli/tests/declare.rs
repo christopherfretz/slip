@@ -1831,31 +1831,20 @@ fn friend_case(text: &str, facts: &Facts) -> (RuleTable, Vec<(FindingKind, Strin
     (r.rules, with.into_iter().filter(|(k, _)| real(*k)).collect())
 }
 
-// `docs/wp/WP-071.md` "Added after the review of WP-103" (the rules suite's
-// `kinds/function-first-declared-as-friend`): `relocate f(int) => :: g`
-// alone writes the friend declaration's rule too, and verifies. The pair:
-// the same line without the second rule (no facts) is a mismatch, `A`
-// changed; the suite's two lines give the same table, in either order.
-// A friend defined in the template is no undefined friend (it is followed).
+// WP-434: the declaration first written as a friend is bound to the
+// later namespace definition. A rule on that definition also maps the
+// friend grant, with or without facts.
 #[test]
-fn s2_3_undefined_friend_gets_its_rule() {
+fn s2_3_first_pattern_friend_uses_the_namespace_rule() {
     let f = with_input(FRIEND_PRE, |i| facts(i, slip_digest::ReadOnly::NO_FILE));
-    assert_eq!(f.undefined_friends.len(), 1, "{f:?}");
+    assert!(f.undefined_friends.is_empty(), "{f:?}");
     assert!(f.dependency.is_empty());
-    let (table, real_findings) = friend_case("relocate f(int) => :: g\n", &f);
-    assert_eq!(table.rules().len(), 2, "{table:?}");
-    assert_eq!(real_findings, [], "with the friend's rule");
-    let (one, without) = friend_case("relocate f(int) => :: g\n", &Facts::default());
-    assert_eq!(one.rules().len(), 1);
-    assert!(without.iter().any(|(_, n)| n.starts_with('A')), "{without:?}");
-    let both = "relocate f(int) => :: g\nrelocate A::friend f(int) => A :: g\n";
-    let reversed = "relocate A::friend f(int) => A :: g\nrelocate f(int) => :: g\n";
-    for text in [both, reversed] {
-        assert_eq!(friend_case(text, &f).0, table, "{text}");
-        assert_eq!(friend_case(text, &Facts::default()).0, table, "{text}");
-    }
-    // `=` where it is: a rule that changes nothing, refused (WP-111 review
-    // F1). With the name kept the friend would need no rule.
+    let rename = "relocate f(int) => :: g\n";
+    let (table, real_findings) = friend_case(rename, &f);
+    assert_eq!(table.rules().len(), 1, "{table:?}");
+    assert_eq!(real_findings, []);
+    assert_eq!(friend_case(rename, &Facts::default()), (table, Vec::new()));
+    // WP-111 review F1: `=` where it is is still refused.
     let empty = RuleTable::empty();
     let (pre, post) = (records_of(FRIEND_PRE, &empty), records_of(FRIEND_POST, &empty));
     let e = resolve_with(&read("relocate f(int) => :: =\n").unwrap(), &pre, &post, &f).unwrap_err();
@@ -1909,23 +1898,35 @@ fn s2_3_friend_class_in_a_merged_namespace() {
                      namespace n { template <class T> struct A { friend int g(int); }; A<int> a; int k; }\n";
     let post_p = "namespace p { int g(int) { return 1; } }\n\
                   namespace n { template <class T> struct A { friend int g(int); }; A<int> a; int k; }\n";
-    let facts_of = with_input(pre, |i| facts(i, slip_digest::ReadOnly::NO_FILE));
-    assert_eq!(facts_of.undefined_friends.len(), 1, "{facts_of:?}");
+    let mut facts_of = with_input(pre, |i| facts(i, slip_digest::ReadOnly::NO_FILE));
+    assert!(facts_of.undefined_friends.is_empty(), "{facts_of:?}");
     let empty = RuleTable::empty();
-    let pre_r = records_of(pre, &empty);
-    let class_a = pre_r.iter().find(|r| r.name == "n::A").unwrap();
-    // C7: the merge above, then the rename with no new parent.
+    let mut pre_r = records_of(pre, &empty);
+    let class_a = pre_r.iter().find(|r| r.name == "n::A").unwrap().id;
+    let lines = read("relocate x => :: n\nrelocate n::f(int) => :: g\n").unwrap();
     let post_r = records_of(post_root, &empty);
-    let resolved = resolve_with(
-        &read("relocate x => :: n\nrelocate n::f(int) => :: g\n").unwrap(),
-        &pre_r,
-        &post_r,
-        &facts_of,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
+    let resolved = resolve_with(&lines, &pre_r, &post_r, &facts_of).unwrap();
+    assert_eq!(resolved.rules.rules().len(), 2);
+    // The moved definition is at root, while the unqualified grant now
+    // declares n::g. The generated table must expose the split.
+    let found = named_findings(
+        &digest_of(pre, &empty),
+        &digest_of(post_root, &resolved.rules),
+        &Exemptions::none(),
+    );
+    assert!(found.iter().any(|(k, n)| real(*k) && n.starts_with("n::A")), "{found:?}");
+
+    // Exercise the resolver's undefined-friend path with a separate
+    // record and fact. This parse joined the grant to the definition.
+    let function = pre_r.iter().find(|r| r.name == "n::f(int)").unwrap().key.clone().unwrap();
+    let friend_key = Key { parent: Parent::Unit(class_a), ..function };
+    pre_r.push(rec(&friend_key, "n::A::friend n::f(int)"));
+    facts_of.undefined_friends.insert(friend_key.id());
+    // C7: the merge above, then the rename with no new parent.
+    let resolved = resolve_with(&lines, &pre_r, &post_r, &facts_of).unwrap();
     let rules = resolved.rules.rules();
     let friend =
-        rules.iter().find(|x| x.to_parent == Parent::Unit(class_a.id)).expect("a friend rule");
+        rules.iter().find(|x| x.to_parent == Parent::Unit(class_a)).expect("a friend rule");
     let key_of = |name: &str| post_r.iter().find(|x| x.name == name).unwrap().key.clone().unwrap();
     let ns = resolved.rules.map(key_of("n"));
     let class = resolved.rules.map(Key { parent: Parent::Unit(ns.id()), ..key_of("n::A") });

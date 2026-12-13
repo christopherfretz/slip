@@ -439,16 +439,20 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     )
     .unwrap();
 
-    // 4. `clang_rejected`: WP-320 SF-3's first nested opening moves, while
-    //    the paired directive still names legacy before its first retained
-    //    opening. Keep a real Clang rejection and an emitted reroot here.
+    // 4. `clang_rejected`: P13 moves the owned class template, leaving its
+    //    read-only member definition behind. Clang rejects the new image.
+    let clang_rej_def = dep.join("clang-rejected-impl.h");
+    fs::write(
+        &clang_rej_def,
+        "namespace legacy { template<class T> int CrClass<T>::get() { return 7; } }\n",
+    )
+    .unwrap();
     let clang_rej_tu = src.join("clang_rejected_tu.cpp");
     fs::write(
         &clang_rej_tu,
-        "namespace legacy::sys2 { constexpr int cr_nested() { return 7; } }\n\
-         using namespace legacy;\n\
-         namespace legacy { constexpr int cr_fn() { return 4; } }\n\
-         int cr_caller() { return cr_fn() + legacy::sys2::cr_nested() - 11; }\n",
+        "namespace legacy { template<class T> struct CrClass { int get(); }; }\n\
+         #include \"dep/clang-rejected-impl.h\"\n\
+         int cr_caller() { return legacy::CrClass<int>{}.get(); }\n",
     )
     .unwrap();
 
@@ -513,6 +517,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         &ok_tu,
         &unchanged_tu,
         &refused_tu,
+        &clang_rej_def,
         &clang_rej_tu,
         &certified_tu,
         &verify_rej_tu,
@@ -693,7 +698,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(clang_check(&clang_rej_tu, false).0, Some(0));
     let (status, diagnostic) = clang_check(&clang_rej_tu, true);
     assert_eq!(status, Some(1), "{diagnostic}");
-    assert!(diagnostic.contains("error: expected namespace name"), "{diagnostic}");
+    assert!(diagnostic.contains("error: no template named 'CrClass'"), "{diagnostic}");
 
     // Parse and verify the four edited observers. The migration survey already
     // checked the two unedited pre-images.
@@ -2030,7 +2035,8 @@ fn migrate_run_writes_stay_explanation() {
              struct P {};\n\
              int dead(P);\n}\n";
     let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
-             int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s(); }\n";
+             int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s()\n\
+                 + legacy::dead({}) + legacy::t<char>('x'); }\n";
     fs::write(src.join("h.h"), h).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
@@ -2971,3 +2977,9 @@ mod wp397_witness_e2e;
 
 #[path = "migrate_run/residue_budget.rs"]
 mod residue_budget;
+
+#[path = "migrate_run/wp406_paired_routes.rs"]
+mod wp406_paired_routes;
+
+#[path = "migrate_run/wp190_old_directive.rs"]
+mod wp190_old_directive;

@@ -13,10 +13,11 @@ use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
     BarrierKind, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, DefinedFact,
-    FACT_KIND_DEFINED, FACT_KIND_MACRO_NAMES, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_READING, FACT_KIND_UNCOVERED, FACT_KIND_USED_DECLARED_ONLY, FactBlob, LocalResident,
-    MacroNamesFact, MembersFact, MigrateRule, OwnershipFact, Policy, ReadingFact, RoleGap,
-    StayReason, UncoveredCause, UncoveredFact, UnnamedUnit, UsedDeclaredOnlyFact, local_unit_key,
+    FACT_KIND_DEFINED, FACT_KIND_MACRO_NAMES, FACT_KIND_MEMBERS, FACT_KIND_ODR_USES,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_UNCOVERED, FactBlob,
+    LocalResident, MacroNamesFact, MembersFact, MigrateRule, OdrUsesFact, OwnershipFact, Policy,
+    PrimariesFact, PrimaryLink, ReadingFact, RoleGap, StayReason, UncoveredCause, UncoveredFact,
+    UnnamedUnit, local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -113,6 +114,7 @@ fn extract_observer_as(
                 {
                     let mut opts = ParseOptions::default();
                     opts.pp_record = true;
+                    opts.odr_uses = true;
                     opts.written = true;
                     opts
                 },
@@ -339,10 +341,14 @@ fn fold_declared_only() {
                  void external_only(int);\n\
                  void defined_in_b(int);\n\
                  extern int ext_var;\n\
+                 extern int unused_var;\n\
                  void deleted_fn() = delete;\n\
                  }\n",
             ),
-            ("a.cpp", "#include \"api.h\"\n"),
+            (
+                "a.cpp",
+                "#include \"api.h\"\nnamespace legacy { void external_only(int); }\nint use() { legacy::external_only(1); legacy::defined_in_b(2); return legacy::ext_var; }\n",
+            ),
             ("b.cpp", "#include \"api.h\"\nnamespace legacy { void defined_in_b(int) {} }\n"),
         ],
         &[("a.cpp", &[]), ("b.cpp", &[])],
@@ -355,6 +361,11 @@ fn fold_declared_only() {
 
     assert_eq!(out.stay_set.get(&k_ext), Some(&[StayReason::S2DeclaredOnly][..]));
     assert_eq!(out.stay_set.get(&k_var), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert!(!out.stay_set.contains(&fx.key_named("legacy::unused_var")));
+    assert_eq!(
+        out.t2_entities.iter().map(|entity| entity.key).collect::<std::collections::BTreeSet<_>>(),
+        [k_ext, k_var].into_iter().collect()
+    );
     // Defined in b.cpp -> moves!
     assert!(!out.stay_set.contains(&k_def));
     // Deleted function counts as defined -> moves!
@@ -1089,17 +1100,16 @@ fn fold_s2_class_members_cxx_rules() {
     }
 }
 
-/// The used-declared-only rows of an extract, as `(file name, used keys, incomplete)`
-/// sorted by file name: where the S2 use scan (or the cross-check) recorded each use.
+/// Kiln's positive and unknown use evidence, grouped by declaration file.
 fn used_rows(f: &ObserverFacts) -> Vec<(String, usize, bool)> {
     let mut rows: Vec<(String, usize, bool)> = f
         .blobs
         .values()
         .filter_map(|(blob, _)| {
-            let payload = blob.row(FACT_KIND_USED_DECLARED_ONLY)?;
-            let fact = UsedDeclaredOnlyFact::from_bytes(payload).unwrap();
+            let payload = blob.row(FACT_KIND_ODR_USES)?;
+            let fact = OdrUsesFact::from_bytes(payload).unwrap();
             let name = String::from_utf8_lossy(&blob.file).rsplit('/').next()?.to_owned();
-            Some((name, fact.used.len(), fact.incomplete))
+            Some((name, fact.used.len(), !fact.unknown.is_empty()))
         })
         .collect();
     rows.sort();
@@ -1122,23 +1132,14 @@ fn m_stays(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])]) -> bool {
 
 const M_DTOR_DECLARED: &str = "namespace legacy { struct M { M() {} ~M(); }; }\n";
 
-/// WP-217 fix round 1 (review MF-1, ruling (a)): the S2 use scan is cross-checked
-/// against Kiln's `DeclFlags::USED`. `new legacy::M[2]` odr-uses `M`'s destructor
-/// ([expr.new]/28: the elements already built are destroyed if a constructor throws),
-/// which Kiln marks and the scan does not emulate. WP-217 refused the whole TU there
-/// (`use_unplaced`); now the member is recorded as used in the main file's blob and
-/// counted in `used_attributed`, and `M` stays by S2 as it would with the use placed.
-/// With `~M()` defined in another observer, `M` moves. `delete[]`, which the scan
-/// reads, places the same use with no attribution.
+/// Allocation of an array can ODR-use the element destructor during cleanup.
 #[test]
-fn fold_wp217_used_unplaced_attributed() {
+fn fold_wp429_array_cleanup_holds_its_destructor() {
     let u = "#include \"h.h\"\nvoid f() { legacy::M *p = new legacy::M[2]; (void)p; }\n";
     let (_f_scratch, _f_tree, f) =
         try_extract("wp217_unplaced", &[("h.h", M_DTOR_DECLARED), ("u.cpp", u)], "u.cpp");
     let f = f.expect("the extract does not refuse");
-    assert_eq!(f.used_attributed, 1);
-    assert_eq!(f.used_unconfirmed, 0);
-    assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "recorded in the main file");
+    assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)]);
     assert!(m_stays(
         "wp217_unplaced_fold",
         &[("h.h", M_DTOR_DECLARED), ("u.cpp", u)],
@@ -1154,8 +1155,7 @@ fn fold_wp217_used_unplaced_attributed() {
     let (_f_scratch, _f_tree, f) =
         try_extract("wp217_placed", &[("h.h", M_DTOR_DECLARED), ("u.cpp", placed)], "u.cpp");
     let f = f.expect("extract");
-    assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0));
-    assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)]);
+    assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)]);
 }
 
 /// Review MF-1 (`zz217_mf1_out_of_line_dtor_two_observers`): the pimpl idiom. `H::~H()`
@@ -1194,45 +1194,12 @@ fn fold_wp217_mf1_out_of_line_holder_dtor_shapes() {
         let files = [("h.h", h.as_str()), ("u.cpp", u.as_str())];
         let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_mf1_{tag}"), &files, "u.cpp");
         let f = f.expect(tag);
-        assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
         assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)], "{tag}");
         assert!(m_stays(&format!("wp217_mf1_{tag}_fold"), &files, &[("u.cpp", &[])]), "{tag}");
     }
 }
 
-/// Review SF-2 (X6): a translation unit whose use record is incomplete (here an error
-/// after the use, and an `#include` that is not found) already counts every
-/// declared-only member it sees as used, so `new legacy::M[2]`, which Kiln marks, is
-/// neither attributed nor refused. The control without the error attributes it.
-#[test]
-fn fold_wp217_incomplete_record_not_attributed() {
-    let use_ = "#include \"h.h\"\nvoid f() { auto *p = new legacy::M[2]; (void)p; }\n";
-    for (tag, tail) in [
-        ("error", "int broken = not_declared_anywhere;\n"),
-        ("missing_include", "#include \"missing.h\"\n"),
-    ] {
-        let u = format!("{use_}{tail}");
-        let (_f_scratch, _f_tree, f) = try_extract(
-            &format!("wp217_x6_{tag}"),
-            &[("h.h", M_DTOR_DECLARED), ("u.cpp", &u)],
-            "u.cpp",
-        );
-        let f =
-            f.unwrap_or_else(|e| panic!("{tag}: an incomplete use record does not refuse: {e}"));
-        assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
-        assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 0, true)], "{tag}");
-    }
-    let (_f_scratch, _f_tree, f) =
-        try_extract("wp217_x6_control", &[("h.h", M_DTOR_DECLARED), ("u.cpp", use_)], "u.cpp");
-    let f = f.expect("extract");
-    assert_eq!(f.used_attributed, 1);
-}
-
-/// WP-217 fix round 1: the variants of review MF-1's class (an implicit use that Kiln
-/// marks and the scan might miss), each checked against clang++-19's object for
-/// `u.cpp` when written. Each places its use (`attributed == 0`) except where the scan
-/// emulates nothing (`new M[2]`), which is attributed to the main file. None refuses.
-/// `(tag, h.h, u.cpp, where the uses are recorded, attributed)`.
+/// Inspect Kiln ODR-use evidence for implicit calls in the original WP-217 fixtures.
 #[test]
 #[allow(clippy::type_complexity, clippy::too_many_lines, reason = "a table of cases")]
 fn fold_wp217_fr1_implicit_use_variants() {
@@ -1410,15 +1377,13 @@ fn fold_wp217_fr1_implicit_use_variants() {
             1,
         ),
     ];
-    for (tag, h, body, want, attributed) in cases {
+    for (tag, h, body, want, _) in cases {
         let u = format!("#include \"h.h\"\n{body}");
         let (_f_scratch, _f_tree, f) =
             try_extract(&format!("wp217v_{tag}"), &[("h.h", &h), ("u.cpp", &u)], "u.cpp");
         let f = f.unwrap_or_else(|e| panic!("{tag}: {e}"));
-        let want: Vec<(String, usize, bool)> =
-            want.iter().map(|&(n, k)| (n.to_owned(), k, false)).collect();
-        assert_eq!(used_rows(&f), want, "{tag}");
-        assert_eq!((f.used_attributed, f.used_unconfirmed), (attributed, 0), "{tag}");
+        let expected: usize = want.iter().map(|&(_, count)| count).sum();
+        assert_eq!(used_rows(&f), [("h.h".to_owned(), expected, false)], "{tag}");
     }
 }
 
@@ -1445,23 +1410,18 @@ fn fold_wp217_fr1_holder_dtor_in_another_header() {
         );
         let f = f.unwrap_or_else(|e| panic!("{tag}: {e}"));
         assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)], "{tag}");
-        assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
     }
 }
 
-/// Review N-1, follow-up "constant-expression reads": `legacy::M::K` read in a constant
-/// expression is no odr-use ([basic.def.odr]/5), and clang++-19 needs no symbol. The
-/// scan records it (Kiln does not mark it: `used_unconfirmed`), so `M` is kept
-/// needlessly. Pins today's over-pin; it never fails open.
+/// A constant-expression read of the static member requires no external symbol.
 #[test]
 fn fold_wp217_n1_followup_constant_static_read() {
     let h = "namespace legacy { struct M { static const int K = 3; }; }\n";
     let u = "#include \"h.h\"\nint f() { return legacy::M::K; }\n";
     let (_f_scratch, _f_tree, f) = try_extract("wp217_n1_k", &[("h.h", h), ("u.cpp", u)], "u.cpp");
     let f = f.expect("extract");
-    assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 1));
-    assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)]);
-    assert!(m_stays("wp217_n1_k_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
+    assert_eq!(used_rows(&f), [("h.h".to_owned(), 0, false)]);
+    assert!(!m_stays("wp217_n1_k_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
 }
 
 /// FT1: the hidden friend belongs to the class's text. Its name alone
@@ -1535,12 +1495,7 @@ fn fold_wp304_hidden_declaration_without_a_definition_or_redeclaration_has_no_ed
     let (_scratch, _tree, facts) =
         try_extract("wp304_hidden_declaration", &[("a.cpp", source)], "a.cpp");
     let facts = facts.expect("a hidden friend declaration is a valid observer");
-    assert!(
-        facts
-            .blobs
-            .values()
-            .all(|(blob, _)| { blob.row(slip_model::migrate::FACT_KIND_PRIMARIES).is_none() })
-    );
+    assert!(facts.blobs.values().all(|(blob, _)| blob.row(FACT_KIND_PRIMARIES).is_none()));
 }
 
 /// Kiln WP-4560: the instantiated binding ties the class even when the
@@ -1565,23 +1520,71 @@ fn fold_wp291_instantiated_class_friend_ties_the_class() {
     }
 }
 
-/// The same pattern has no S7 edge until Kiln records an instance binding.
+/// WP-5134 provides the later written declaration of this pattern friend,
+/// including when an instantiation declares the namespace entity first.
 #[test]
-fn fold_wp291_uninstantiated_class_friend_leaves_the_class_unpinned() {
+fn fold_wp434_class_friend_uses_the_recorded_binding() {
+    for (tag, demand) in [("pattern", ""), ("instance_first", "static_assert(sizeof(C<int>) > 0);")]
+    {
+        let source = format!(
+            "namespace legacy {{\n\
+             template<class T> struct C {{ template<class U> friend struct F; private: int p = 3; }};\n\
+             {demand}\n\
+             template<class U> struct F;\n\
+             template<class U> struct F {{ int get() {{ return C<U>{{}}.p; }} }};\n\
+             }}\n"
+        );
+        let fx = Fixture::build(
+            &format!("wp434_class_friend_{tag}"),
+            &[("a.cpp", &source)],
+            &[("a.cpp", &[])],
+        );
+        let mut opts = fx.opts();
+        opts.policy = Policy::parse("stay legacy::F\n").unwrap();
+        let out = fx.fold_with(&mut opts).unwrap();
+        assert_eq!(
+            out.stay_set.get(&fx.key_named("legacy::C")),
+            Some([StayReason::S7Primary].as_slice()),
+            "{tag}"
+        );
+        assert_eq!(out.physical_friend_links, 0, "{tag}");
+    }
+}
+
+#[test]
+fn fold_wp434_instantiation_only_friend_chain_is_not_a_pattern_binding() {
     let source = "namespace legacy {\n\
-                  template<class T> struct C { template<class U> friend struct F; private: int p = 3; };\n\
-                  template<class U> struct F { int get() { return C<U>{}.p; } };\n\
+                  template<class T> struct Owner { template<class U> friend struct F; };\n\
+                  Owner<int> instance;\n\
                   }\n";
-    let fx = Fixture::build(
-        "wp291_class_friend_uninstantiated",
-        &[("a.cpp", source)],
-        &[("a.cpp", &[])],
+    let (_scratch, _tree, facts) =
+        try_extract("wp434_instantiation_only", &[("a.cpp", source)], "a.cpp");
+    let facts = facts.expect("the instantiation-only friend is a valid observer");
+    assert!(
+        facts.blobs.values().all(|(blob, _)| blob.row(FACT_KIND_PRIMARIES).is_none()),
+        "a namespace chain created only by instantiation cannot be tied to the pattern"
     );
-    let mut opts = fx.opts();
-    opts.policy = Policy::parse("stay legacy::F\n").unwrap();
-    let out = fx.fold_with(&mut opts).unwrap();
-    assert_eq!(out.stay_set.get(&fx.key_named("legacy::C")), None);
-    assert_eq!(out.physical_friend_links, 0);
+}
+
+#[test]
+fn fold_wp434_unbound_redeclaring_friend_ties_the_second_pattern() {
+    let source = "namespace legacy {\n\
+                  template<class T> struct First { template<class U> friend struct F; };\n\
+                  template<class T> struct Second { template<class U> friend struct F; };\n\
+                  template<class U> struct F;\n\
+                  }\n";
+    let fx = Fixture::build("wp434_redeclaring_pattern", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let friend = fx.key_named("legacy::F");
+    let first = fx.key_named("legacy::First");
+    let second = fx.key_named("legacy::Second");
+    let links: Vec<_> = fx.extracted[0]
+        .blobs
+        .values()
+        .filter_map(|(blob, _)| blob.row(FACT_KIND_PRIMARIES))
+        .flat_map(|row| PrimariesFact::from_bytes(row).unwrap().links)
+        .collect();
+    assert!(links.contains(&PrimaryLink { dependent: friend, primary: first }), "{links:?}");
+    assert!(links.contains(&PrimaryLink { dependent: friend, primary: second }), "{links:?}");
 }
 
 #[test]
@@ -1620,11 +1623,7 @@ fn fold_wp291_function_pattern_does_not_tie_other_overloads() {
     }
 }
 
-/// Review N-1, follow-up "unselected overloads": `h.update(s)` selects `update(S)`
-/// (defined), and the scan also records the declared-only `update(A)`, which is not
-/// selected and which clang++-19 does not need (LLVM: `MD5::update`). Kiln does not
-/// mark it (`used_unconfirmed`), and `M` is kept needlessly. Pins today's over-pin; it
-/// never fails open.
+/// The selected overload is defined and the unused overload needs no symbol.
 #[test]
 fn fold_wp217_n1_followup_unselected_overload() {
     let h = "namespace legacy { struct A { A(const unsigned char *); };\nstruct S { S(const char *); };\n\
@@ -1632,26 +1631,32 @@ fn fold_wp217_n1_followup_unselected_overload() {
     let u = "#include \"h.h\"\nvoid k(legacy::S s) { legacy::M h; h.update(s); }\n";
     let (_f_scratch, _f_tree, f) = try_extract("wp217_n1_ov", &[("h.h", h), ("u.cpp", u)], "u.cpp");
     let f = f.expect("extract");
-    assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 1));
-    assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)]);
-    assert!(m_stays("wp217_n1_ov_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
+    assert_eq!(used_rows(&f), [("h.h".to_owned(), 0, false)]);
+    assert!(!m_stays("wp217_n1_ov_fold", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]));
 }
 
-/// WP-217: a use the scan finds and Kiln does not mark odr-used (an unevaluated
-/// operand) is counted in `used_unconfirmed`, not refused; an evaluated use is not.
+/// Only the evaluated use reads the member value.
 #[test]
-fn fold_wp217_used_unconfirmed_counted() {
+fn fold_wp429_odr_use_in_an_evaluated_operand() {
     let h = "namespace legacy { struct M { static int s; }; }\n";
     let count = |tag: &str, body: &str| {
         let u = format!("#include \"h.h\"\nint f() {{ return {body}; }}\n");
         let (scratch, tree, facts) = try_extract(tag, &[("h.h", h), ("u.cpp", &u)], "u.cpp");
-        (scratch, tree, facts.map(|f| f.used_unconfirmed))
+        (scratch, tree, facts.map(|f| used_rows(&f).iter().map(|row| row.1).sum::<usize>()))
     };
     let (_uneval_scratch, _uneval_tree, uneval) =
         count("wp217_unevaluated", "sizeof(legacy::M::s)");
-    assert_eq!(uneval, Ok(1));
+    assert_eq!(uneval, Ok(0));
     let (_eval_scratch, _eval_tree, eval) = count("wp217_evaluated", "legacy::M::s");
-    assert_eq!(eval, Ok(0));
+    assert_eq!(eval, Ok(1));
+    let u = r#"#include "h.h"
+int f() { return legacy::M::s; }
+"#;
+    let fx =
+        Fixture::build("wp429_report_member_name", &[("h.h", h), ("u.cpp", u)], &[("u.cpp", &[])]);
+    let out = fx.fold_default();
+    assert_eq!(out.t2_entities.len(), 1);
+    assert_eq!(out.t2_entities[0].name, "legacy::M::s");
 }
 
 // ---------------------------------------------------------------------------
@@ -1704,8 +1709,7 @@ fn fold_wp217_fr2_extern_template_in_class_member_stays() {
         // nothing is attributed (the scan places it).
         let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_fr2_{tag}"), &files, "u.cpp");
         let f = f.expect(tag);
-        assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "{tag}");
-        assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
+        assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)], "{tag}");
         let (_fixture, stays) =
             stay_of(&format!("wp217_fr2_{tag}_fold"), &files, &[("u.cpp", &[])], "legacy::TM");
         assert_eq!(stays, Some(vec![StayReason::S2DeclaredOnly]), "{tag}");
@@ -1903,25 +1907,13 @@ fn declared_only_members(f: &ObserverFacts) -> usize {
         .sum()
 }
 
-/// Re-check b's SF-1 (`zz217b_q1_no_main_file`): with no main file that is a file path
-/// (here the main file's subject path is `<stdin>`), a use only Kiln sees
-/// (`new legacy::M[2]`'s destructor) has nowhere to be recorded, so the extract refuses
-/// (`use_unplaced`) rather than drop it. Kills mutant Y1nomain (no main file read as
-/// an empty path).
+/// Migration extraction requires a file-backed main observer.
 #[test]
-fn fold_wp217_fr2_no_main_file_refuses() {
+fn fold_wp429_reports_migration_main_path_requirement() {
     let u = "#include \"h.h\"\nvoid f() { auto *p = new legacy::M[2]; (void)p; }\n";
     let files = [("h.h", M_DTOR_DECLARED), ("u.cpp", u)];
-    let (_r_scratch, _r_tree, r) = try_extract_as("wp217_fr2_nomain", &files, "u.cpp", true);
-    assert!(
-        matches!(&r, Err(e) if e.starts_with("unit_unknown: use_unplaced: legacy::M::~M()")),
-        "{:?}",
-        r.as_ref().map(|f| (used_rows(f), f.used_attributed))
-    );
-    // The same translation unit with its main file named attributes the use.
-    let (_f_scratch, _f_tree, f) = try_extract_as("wp217_fr2_nomain_named", &files, "u.cpp", false);
-    let f = f.expect("extract");
-    assert_eq!(f.used_attributed, 1);
+    let (_scratch, _tree, facts) = try_extract_as("wp429-stdin", &files, "u.cpp", true);
+    assert_eq!(facts.unwrap_err(), "the unit's main file has no path");
 }
 
 /// Re-check b's SF-4 (`zz217b_used_probes`): the deleting destructor of a class with a
@@ -1947,8 +1939,11 @@ fn fold_wp217_fr2_deleting_dtor_shapes() {
         let files = [("h.h", h), ("u.cpp", u)];
         let (_f_scratch, _f_tree, f) = try_extract(&format!("wp217_fr2_dd_{tag}"), &files, "u.cpp");
         let f = f.expect(tag);
-        assert_eq!(f.used_attributed, 1, "{tag}");
-        assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 1, false)], "{tag}");
+        assert_eq!(
+            used_rows(&f),
+            [("h.h".to_owned(), if tag == "keyfn" { 2 } else { 1 }, false)],
+            "{tag}"
+        );
         assert!(m_stays(&format!("wp217_fr2_dd_{tag}_fold"), &files, &[("u.cpp", &[])]), "{tag}");
     }
 }
@@ -1971,8 +1966,7 @@ fn fold_wp217_fr2_throw_use_in_header_blob() {
         let (_f_scratch, _f_tree, f) =
             try_extract(&format!("wp217_fr2_throw_{tag}"), &files, "u.cpp");
         let f = f.expect(tag);
-        assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
-        assert_eq!(used_rows(&f), [("t.h".to_owned(), 1, false)], "{tag}");
+        assert_eq!(used_rows(&f), [("h.h".to_owned(), 1, false)], "{tag}");
         assert!(
             m_stays(&format!("wp217_fr2_throw_{tag}_fold"), &files, &[("u.cpp", &[])]),
             "{tag}"
@@ -2660,6 +2654,7 @@ fn mf2_perf_benchmark_std_headers_and_openings() {
         let obs = tree.observer("unit.cpp", "c++20", &extra);
         let mut opts = ParseOptions::default();
         opts.pp_record = true;
+        opts.odr_uses = true;
         opts.written = true;
         let r = rule();
         let key_rules = slip_model::keys::RuleTable::new(vec![r.to_key_rule()]).unwrap();
@@ -2868,7 +2863,7 @@ fn fold_w1_n2_member_level_includes() {
         &[
             ("inner.h", "namespace a {\nvoid sfn();\nstruct Mover {};\n}\n"),
             ("h.h", "namespace legacy {\n#include \"inner.h\"\n}\n"),
-            ("m.cpp", "#include \"h.h\"\n"),
+            ("m.cpp", "#include \"h.h\"\nvoid use() { legacy::a::sfn(); }\n"),
         ],
         &[("m.cpp", &[])],
     );
@@ -2929,7 +2924,7 @@ fn fold_w2_n3_macro_openings_and_braces() {
             "#define DECL_BOTH(s, m) namespace a { void s(); struct m {}; }\n\
              namespace legacy {\n\
              DECL_BOTH(sfn, Mover)\n\
-             }\n",
+             }\nvoid use() { legacy::a::sfn(); }\n",
         )],
         &[("a.cpp", &[])],
     );
@@ -2960,7 +2955,7 @@ fn fold_w2_n3_macro_openings_and_braces() {
                  struct Mine {};\n\
                  }\n",
             ),
-            ("m.cpp", "#include \"h.h\"\n"),
+            ("m.cpp", "#include \"h.h\"\nvoid use() { legacy::a::sfn(); }\n"),
         ],
         &[("m.cpp", &[])],
     );
@@ -3150,7 +3145,7 @@ fn fold_w3_unnamed_nested_namespace_and_ro_internal_s1() {
                  struct Mine {};\n\
                  }\n",
             ),
-            ("m.cpp", "#include \"h.h\"\n"),
+            ("m.cpp", "#include \"h.h\"\nvoid use() { legacy::sfn(); legacy::sfn2(); }\n"),
         ],
         &[("m.cpp", &[])],
     );
@@ -3393,7 +3388,10 @@ fn fold_s4_cxx_kills_o2_o3_o5_o6_o7() {
                 "namespace legacy {\nvoid sfn();\nnamespace a {\n#if 0\nint x;\n#endif\n}\n}\n",
             ),
             ("o7.h", "namespace legacy {\nstruct M {};\nnamespace a { void sfn(); }}\n"),
-            ("m.cpp", "#include \"o2.h\"\n#include \"o3.h\"\n#include \"o7.h\"\n"),
+            (
+                "m.cpp",
+                "#include \"o2.h\"\n#include \"o3.h\"\n#include \"o7.h\"\nvoid use() { legacy::sfn(); legacy::a::sfn(); }\n",
+            ),
         ],
         &[("m.cpp", &[])],
     );
@@ -3635,6 +3633,7 @@ impl GrowthWorker {
                 let _keep_tree = tree;
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
+                opts.odr_uses = true;
                 opts.written = true;
                 let _ = slip_kiln::parse_observer_with(
                     &obs,
@@ -3964,7 +3963,10 @@ fn fold_adversarial_w1_variants() {
         &[
             ("leaf.h", "namespace a { void sfn(); }\n"),
             ("mid.h", "#include \"leaf.h\"\n"),
-            ("a.cpp", "namespace legacy {\n#include \"mid.h\"\nstruct Mine {};\n}\n"),
+            (
+                "a.cpp",
+                "namespace legacy {\n#include \"mid.h\"\nstruct Mine {};\n}\nvoid use() { legacy::a::sfn(); }\n",
+            ),
         ],
         &[("a.cpp", &[])],
     );
@@ -4004,7 +4006,7 @@ fn fold_adversarial_w1_variants() {
                  #include \"dep/list.def\"\n\
                  void s2();\n\
                  struct Mine {};\n\
-                 }\n",
+                 }\nvoid use() { legacy::s1(); legacy::s2(); }\n",
             ),
         ],
         &[("a.cpp", &[])],
@@ -4027,7 +4029,7 @@ fn fold_adversarial_w1_variants() {
                  namespace legacy {\n\
                  #include \"inner.h\"\n\
                  struct Mine {};\n\
-                 }\n",
+                 }\nvoid use() { legacy::sfn(); }\n",
             ),
         ],
         &[("a.cpp", &[])],
@@ -4070,7 +4072,7 @@ fn fold_adversarial_w1_variants() {
         &[
             ("cond.inc", "#ifdef CFG_STAY\nvoid inc_s();\n#else\nstruct IncM {};\n#endif\n"),
             ("h.h", "namespace legacy {\n#include \"cond.inc\"\n}\n"),
-            ("o1.cpp", "#define CFG_STAY\n#include \"h.h\"\n"),
+            ("o1.cpp", "#define CFG_STAY\n#include \"h.h\"\nvoid use() { legacy::inc_s(); }\n"),
             ("o2.cpp", "#include \"h.h\"\n"),
         ],
         &[("o1.cpp", &[]), ("o2.cpp", &[])],
@@ -4127,7 +4129,7 @@ fn fold_adversarial_w2_variants() {
              namespace legacy {\n\
              DECL_AB(sfn)\n\
              struct Mine {};\n\
-             }\n",
+             }\nvoid use() { legacy::a::b::sfn(); }\n",
         )],
         &[("a.cpp", &[])],
     );
@@ -4150,7 +4152,7 @@ fn fold_adversarial_w2_variants() {
              DECL_IN_B(sfn)\n\
              struct Mine {};\n\
              }\n\
-             }\n",
+             }\nvoid use() { legacy::a::b::sfn(); }\n",
         )],
         &[("a.cpp", &[])],
     );
@@ -4200,7 +4202,7 @@ fn fold_adversarial_w2_variants() {
             "#define DEFINE_BOTH(s, m) void s(); struct m {};\n\
              namespace legacy {\n\
              DEFINE_BOTH(sfn, Mover)\n\
-             }\n",
+             }\nvoid use() { legacy::sfn(); }\n",
         )],
         &[("a.cpp", &[])],
     );
@@ -5086,7 +5088,10 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
         &[
             ("x.h", "namespace sub {\n#ifdef STAY\nvoid sfn();\n#else\nstruct Mv {};\n#endif\n}\n"),
             ("h.h", "namespace legacy {\n#include \"x.h\"\nstruct Mine {};\n}\n"),
-            ("m.cpp", "#include \"h.h\"\n"),
+            (
+                "m.cpp",
+                "#include \"h.h\"\n#ifdef STAY\nvoid use() { legacy::sub::sfn(); }\n#endif\n",
+            ),
         ],
         &[("m.cpp", &["-DSTAY"]), ("m.cpp", &[])],
     );
@@ -5372,7 +5377,10 @@ fn fold_wp224_repro_ambiguous_full_name_and_disambiguation() {
                  int use(TS<decltype(mk2())>);\n\
                  }\n",
             ),
-            ("a.cpp", "#include \"h.h\"\n"),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nint both() { return legacy::use(legacy::TS<decltype(legacy::mk1())>{}) + legacy::use(legacy::TS<decltype(legacy::mk2())>{}); }\n",
+            ),
         ],
         &[("a.cpp", &[])],
     );
@@ -7098,6 +7106,7 @@ impl Fixture {
             .spawn(move || {
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
+                opts.odr_uses = true;
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
                     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
@@ -7556,6 +7565,7 @@ fn own_g_probe_sites_classifies_rebuilt_reference_file() {
         .spawn(move || {
             let mut opts = ParseOptions::default();
             opts.pp_record = true;
+            opts.odr_uses = true;
             opts.written = true;
             slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
                 let sites = slip_kiln::sites::Sites::new(unit, &own);
@@ -7998,7 +8008,7 @@ fn fold_wp295_real_invalid_decl_still_incomplete() {
         let (_x_scratch, _x_tree, f) =
             try_extract(&format!("wp295_b2_control_{tag}"), &[("h.h", &h), ("u.cpp", u)], "u.cpp");
         let f = f.unwrap_or_else(|e| panic!("{tag}: {e}"));
-        assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 0, true)], "{tag}");
+        assert!(used_rows(&f).iter().any(|row| row.2), "{tag}");
     }
 }
 
@@ -8254,3 +8264,72 @@ fn w1_refusal_pins_from_basis_and_withholds_rename() {
 }
 
 use common::case_scratch;
+
+#[test]
+fn wp429_implicit_literal_and_range_for_uses_stay() {
+    let src = "namespace legacy {
+        int operator\"\"_value(unsigned long long);
+        struct Range {};
+        int *begin(Range &);
+        int *end(Range &);
+        struct Movable {};
+    }
+    using legacy::operator\"\"_value;
+    int use(legacy::Range &range) {
+        int count = 0_value;
+        for (int value : range) count += value;
+        return count;
+    }";
+    let fx = Fixture::build("wp429-implicit-protocols", &[("u.cpp", src)], &[("u.cpp", &[])]);
+    let out = fx.fold_default();
+    for name in ["legacy::operator\"\"_value", "legacy::begin", "legacy::end"] {
+        let key = fx.key_named(name);
+        assert_eq!(out.stay_set.get(&key), Some(&[StayReason::S2DeclaredOnly][..]), "{name}");
+        assert!(out.t2_entities.iter().any(|entity| entity.key == key), "{name}");
+    }
+    assert!(!out.stay_set.contains(&fx.key_named("legacy::Movable")));
+}
+
+#[test]
+fn wp429_implicit_inline_static_member_is_defined() {
+    let src = "namespace legacy {
+        template<class T> struct B { static constexpr bool P = false; };
+        template<class T> struct I : B<T> { using B<T>::P; };
+        struct Holder { I<int> member; };
+    }";
+    let (_scratch, _tree, facts) =
+        try_extract("wp429-inline-definition", &[("u.cpp", src)], "u.cpp");
+    assert_eq!(declared_only_members(&facts.unwrap()), 0);
+    let fx = Fixture::build("wp429-inline-pattern", &[("u.cpp", src)], &[("u.cpp", &[])]);
+    assert!(!fx.fold_default().stay_set.contains(&fx.key_named("legacy::B")));
+}
+
+#[test]
+fn wp429_cleanup_of_current_instantiation_counts_as_use() {
+    let src = "namespace legacy {
+        template<class T> struct Owner {
+            template<class U> static void cleanup(int *);
+            static void work() {
+                [[gnu::cleanup(cleanup<int>)]] int value = 0;
+            }
+        };
+    }
+    static_assert(sizeof(&legacy::Owner<int>::cleanup<int>) > 0);
+    void use() { legacy::Owner<int>::work(); }";
+    let fx = Fixture::build("wp429-cleanup", &[("u.cpp", src)], &[("u.cpp", &[])]);
+    assert!(fx.fold_default().stay_set.contains(&fx.key_named("legacy::Owner")));
+}
+
+#[test]
+fn wp429_instantiated_noexcept_counts_as_use() {
+    let src = "namespace legacy {
+        struct Hook { static bool external_only(); };
+        template<class T> void work() noexcept(false && T::external_only()) {}
+    }
+    static_assert(!noexcept(legacy::work<legacy::Hook>()));";
+    let fx = Fixture::build("wp429-noexcept", &[("u.cpp", src)], &[("u.cpp", &[])]);
+    let out = fx.fold_default();
+    let key = fx.key_named("legacy::Hook");
+    assert_eq!(out.stay_set.get(&key), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert!(out.t2_entities.iter().any(|entity| entity.name.contains("Hook::external_only")));
+}

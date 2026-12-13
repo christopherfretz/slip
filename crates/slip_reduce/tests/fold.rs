@@ -2573,6 +2573,10 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
     assert!(out.stay_set.kept.binary_search(&k_dep_two_obs).is_ok());
 }
 
+fn member(member: Digest, unit: Digest, is_virtual: bool, name: &str) -> DeclaredOnlyMember {
+    DeclaredOnlyMember { member, unit, is_virtual, name: name.to_owned() }
+}
+
 /// SF2: synthetic fold test covering class members — unused non-virtual does NOT pin,
 /// virtual pins, used non-virtual pins, defined cancels S2, incomplete use record pins.
 #[test]
@@ -2592,14 +2596,10 @@ fn fold_s2_class_members_virtual_used_unused_and_incomplete() {
                     defined: Vec::new(),
                     declared_only: Vec::new(),
                     declared_only_members: vec![
-                        DeclaredOnlyMember {
-                            member: m_unused,
-                            unit: cls_unused,
-                            is_virtual: false,
-                        },
-                        DeclaredOnlyMember { member: m_virt, unit: cls_virt, is_virtual: true },
-                        DeclaredOnlyMember { member: m_used, unit: cls_used, is_virtual: false },
-                        DeclaredOnlyMember { member: m_def, unit: cls_def, is_virtual: true },
+                        member(m_unused, cls_unused, false, "legacy::C1::unused"),
+                        member(m_virt, cls_virt, true, "legacy::C2::virt"),
+                        member(m_used, cls_used, false, "legacy::C3::used"),
+                        member(m_def, cls_def, true, "legacy::C4::def"),
                     ],
                 }
                 .into_row(),
@@ -2643,6 +2643,12 @@ fn fold_s2_class_members_virtual_used_unused_and_incomplete() {
     assert_eq!(out.stay_set.get(&cls_virt), Some(&[StayReason::S2DeclaredOnly][..]));
     assert_eq!(out.stay_set.get(&cls_used), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(!out.stay_set.contains(&cls_def), "member defined in another observer must not pin");
+    // WP-406: the stay explanation names the members that hold a class (its `via`).
+    let via_of = |out: &FoldOutput, cls: Digest| -> Vec<(Digest, String)> {
+        out.stay_why.iter().find(|w| w.key == cls).map(|w| w.via.clone()).unwrap_or_default()
+    };
+    assert_eq!(via_of(&out, cls_virt), vec![(m_virt, "legacy::C2::virt".to_owned())]);
+    assert_eq!(via_of(&out, cls_used), vec![(m_used, "legacy::C3::used".to_owned())]);
 
     // Incomplete use record counts as using every declared-only member (pins cls_unused too!).
     let b_inc = put_blob(
@@ -2778,11 +2784,7 @@ fn fold_sf2_incomplete_is_per_observer_never_pooled() {
                 DefinedFact {
                     defined: Vec::new(),
                     declared_only: Vec::new(),
-                    declared_only_members: vec![DeclaredOnlyMember {
-                        member: mem_a,
-                        unit: cls_a,
-                        is_virtual: false,
-                    }],
+                    declared_only_members: vec![member(mem_a, cls_a, false, "")],
                 }
                 .into_row(),
                 members_row(&[cls_a]),
@@ -2797,11 +2799,7 @@ fn fold_sf2_incomplete_is_per_observer_never_pooled() {
                 DefinedFact {
                     defined: Vec::new(),
                     declared_only: Vec::new(),
-                    declared_only_members: vec![DeclaredOnlyMember {
-                        member: mem_b,
-                        unit: cls_b,
-                        is_virtual: false,
-                    }],
+                    declared_only_members: vec![member(mem_b, cls_b, false, "")],
                 }
                 .into_row(),
                 members_row(&[cls_b]),

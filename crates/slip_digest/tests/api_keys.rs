@@ -19,6 +19,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
@@ -161,6 +162,164 @@ fn derived_keys(o: &Output) -> BTreeSet<Digest> {
         .collect()
 }
 
+#[test]
+fn wp434_pattern_friend_templates_share_the_namespace_unit() {
+    snippet(
+        "namespace legacy {\n\
+         template<class T> struct Expected { template<class U> friend struct Expected; };\n\
+         template<class T> struct Owner { template<class U> friend struct Later; };\n\
+         template<class U> struct Later {};\n\
+         }",
+        |input| {
+            let ast = input.ast;
+            let mut keys = Keys::new(input);
+            let out = digest(input, &RuleTable::empty());
+            let names = names(&out);
+            for (name, role) in [("Expected", RefRole::Elaborated), ("Later", RefRole::Redecl)] {
+                let ds = decls(ast, name, DeclKind::ClassTemplate);
+                assert_eq!(ds.len(), 2, "{name}: {ds:?}");
+                assert_eq!(ast.first(ds[0]) == ast.first(ds[1]), name == "Expected", "{name}");
+                assert_eq!(ast.entity_key(ds[0]), ast.entity_key(ds[1]), "{name}");
+                assert_eq!(keys.unit_id(ds[0]).unwrap(), keys.unit_id(ds[1]).unwrap(), "{name}");
+                let unit = keys.key_id(ds[0]).unwrap();
+                assert_eq!(names.get(&unit), Some(&format!("legacy::{name}")));
+                let written: Vec<_> = ast
+                    .written_refs
+                    .iter()
+                    .filter(|(_, r)| r.role == role)
+                    .filter_map(|(_, r)| r.entity)
+                    .filter(|&d| ast.described_template(d).is_some_and(|t| ds.contains(&t)))
+                    .collect();
+                assert!(!written.is_empty(), "{name} has no written target");
+                for d in written {
+                    assert_eq!(keys.key_id(d).unwrap(), unit, "{name}");
+                }
+            }
+        },
+    );
+}
+
+#[test]
+fn wp434_first_pattern_friend_preserves_the_linkage_of_the_named_chain() {
+    snippet(
+        "template<class T> struct Owner { friend void c(int); friend void internal(int); };\n\
+         extern \"C\" void c(int) {}\n\
+         static void internal(int) {}",
+        |input| {
+            let ast = input.ast;
+            let mut keys = Keys::new(input);
+            let c = written(ast, "c", DeclKind::Function);
+            let internal = written(ast, "internal", DeclKind::Function);
+            assert_eq!(c.len(), 2);
+            assert_eq!(internal.len(), 2);
+            for ds in [&c, &internal] {
+                assert_eq!(ast.entity_key(ds[0]), ast.entity_key(ds[1]));
+                assert_eq!(keys.key_id(ds[0]).unwrap(), keys.key_id(ds[1]).unwrap());
+            }
+            assert_eq!(keys.key(c[0]).unwrap().parent, Parent::CLinkage);
+            assert!(slip_digest::query::is_tu_local(ast, keys.entity(internal[0])));
+        },
+    );
+}
+
+#[test]
+fn wp434_pattern_friend_shares_a_chain_written_after_instantiation() {
+    snippet(
+        "template<class T> struct A { friend void f(long); template<class U> friend class G; };\n\
+         A<int> a;\n\
+         void f(long);\n\
+         template<class U> struct G {};",
+        |input| {
+            let ast = input.ast;
+            let mut keys = Keys::new(input);
+            for (name, kind) in [("f", DeclKind::Function), ("G", DeclKind::ClassTemplate)] {
+                let ds = decls(ast, name, kind);
+                assert_eq!(ds.len(), 3, "{name}: {ds:?}");
+                let [pattern, instance, named] = ds[..] else { unreachable!() };
+                assert_eq!(ast.pattern_friend_declared(pattern), Some(instance));
+                assert_eq!(ast.first(named), instance);
+                assert_eq!(keys.entity(pattern), instance);
+                assert_eq!(keys.key_id(pattern).unwrap(), keys.key_id(named).unwrap());
+                assert_eq!(keys.key(named).unwrap().parent, Parent::Root);
+            }
+        },
+    );
+}
+
+#[test]
+fn wp434_allocator_friend_and_namespace_definition_have_one_unit() {
+    // Reduced from llvm/Support/Allocator.h: the allocator grants access before
+    // SpecificBumpPtrAllocator has a namespace-scope definition.
+    snippet(
+        r"namespace legacy {
+            struct MallocAllocator {};
+            template<class AllocatorT = MallocAllocator, unsigned SlabSize = 4096,
+                     unsigned SizeThreshold = SlabSize, unsigned GrowthDelay = 128>
+            class BumpPtrAllocatorImpl {
+                template<class T> friend class SpecificBumpPtrAllocator;
+                int hidden = 17;
+            };
+            using BumpPtrAllocator = BumpPtrAllocatorImpl<>;
+            template<class T> class SpecificBumpPtrAllocator {
+                BumpPtrAllocator Allocator;
+            public:
+                int get() { return Allocator.hidden; }
+            };
+            int use(SpecificBumpPtrAllocator<int>& p) { return p.get(); }
+        }",
+        |input| {
+            let ast = input.ast;
+            let ds = decls(ast, "SpecificBumpPtrAllocator", DeclKind::ClassTemplate);
+            let [pattern, defined, inst] = ds[..] else { panic!("{ds:?}") };
+            assert_eq!(ast.first(pattern), pattern);
+            assert_eq!(ast.first(inst), defined);
+            assert_eq!(ast.pattern_friend_declared(pattern), Some(defined));
+
+            let mut keys = Keys::new(input);
+            let unit = keys.unit_id(defined).unwrap();
+            for d in ds {
+                assert_eq!(keys.unit_id(d).unwrap(), unit);
+            }
+            let rules = RuleTable::empty();
+            let out = digest(input, &rules);
+            assert_eq!(names(&out)[&unit], "legacy::SpecificBumpPtrAllocator");
+            let units = out.digests.groups.iter().flat_map(|g| g.units.iter().flatten());
+            assert_eq!(units.filter(|u| u.key == unit).count(), 1);
+        },
+    );
+}
+
+#[test]
+fn wp434_pattern_friend_keeps_its_unit_when_only_the_instantiation_declares_it() {
+    let first = "template<class T> struct A { friend void f(long); };";
+    let second = "template<class T> struct B { friend void f(long); };";
+    let before = snippet(&format!("{first}\n{second}"), |input| {
+        let ds = decls(input.ast, "f", DeclKind::Function);
+        assert_eq!(ds.len(), 2);
+        let mut keys = Keys::new(input);
+        let key = keys.key_id(ds[0]).unwrap();
+        assert_eq!(keys.key_id(ds[1]).unwrap(), key);
+        key
+    });
+    for with in [format!("{first}\n{second}\nA<int> a;"), format!("{first}\nA<int> a;\n{second}")] {
+        snippet(&with, |input| {
+            let ast = input.ast;
+            let ds = decls(ast, "f", DeclKind::Function);
+            assert_eq!(ds.len(), 3, "{ds:?}");
+            let pattern = ds[0];
+            let instance = ast.pattern_friend_declared(pattern).unwrap();
+            let mut keys = Keys::new(input);
+            let derived = keys.key_id(instance).unwrap();
+            assert_ne!(derived, before);
+            assert!(derived_keys(&digest(input, &RuleTable::empty())).contains(&derived));
+            for d in ds {
+                assert_eq!(ast.entity_key(d), pattern);
+                assert_eq!(keys.key_id(d).unwrap(), if d == instance { derived } else { before });
+            }
+        });
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests 1, 6, 8: every pair test.
 
@@ -195,11 +354,28 @@ struct Tally {
     failures: Vec<String>,
 }
 
-/// The entity the walk treats `d` as a declaration of, as Kiln's
-/// tables say it (`Walk::entity`): the first declaration, of the
-/// template for a template's pattern.
+/// The representative comes from the chain head of `d` or of its template.
+/// A first pattern friend joins a separate chain with a written declaration.
 fn entity_oracle(ast: &Ast, d: DeclId) -> DeclId {
-    ast.described_template(d).map_or_else(|| ast.first(d), |t| ast.first(t))
+    let d = ast.described_template(d).unwrap_or(d);
+    let head = ast.first(d);
+    let instantiation_chain = |other| {
+        let pattern = ast.template_info(other).and_then(|i| i.pattern).unwrap_or(other);
+        ast.self_and_prev(ast.latest(pattern)).all(|r| ast.instantiated_from(r).is_some())
+    };
+    if let Some(other) = ast.pattern_friend_declared(head) {
+        if !instantiation_chain(other) {
+            return other;
+        }
+    } else if let Some(pattern) = ast.pattern_friend_first(head) {
+        let d_pattern = ast.template_info(d).and_then(|i| i.pattern).unwrap_or(d);
+        let head_pattern = ast.template_info(head).and_then(|i| i.pattern).unwrap_or(head);
+        let on_chain = ast.self_and_prev(ast.latest(head_pattern)).any(|r| r == d_pattern);
+        if !on_chain && instantiation_chain(head) {
+            return pattern;
+        }
+    }
+    head
 }
 
 /// Whether the compiler declared entity `e`: it is a builtin, or no
@@ -361,6 +537,10 @@ fn sweep_side(dir: &Path, side: Side) -> Result<Tally, String> {
             let e = keys.entity(d);
             if e != entity_oracle(ast, d) || keys.entity(e) != e {
                 t.failures.push(format!("entity({d:?}) is {e:?}"));
+            }
+            let d = ast.described_template(d).unwrap_or(d);
+            if ast.entity_key(d) != ast.entity_key(e) {
+                t.failures.push(format!("entity({d:?}) is {e:?} with a different Kiln identity"));
             }
         }
         for &e in &unit_entities {

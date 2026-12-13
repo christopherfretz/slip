@@ -52,6 +52,8 @@ pub struct ParseOptions<'a> {
     /// stays `false` unless `written` is set, and `written_refs` unless
     /// `written` or [`ParseOptions::written_refs`] is.
     pub written: bool,
+    /// Record ODR uses for migration definition facts.
+    pub odr_uses: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) alone,
     /// without its declaration-extent table (§19). Plain `slip parse` and
     /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
@@ -1062,6 +1064,7 @@ fn fe_options(
     // (`spec/digest.md` §2.3).
     fe.written_ref_keys = fe.written_refs;
     fe.decl_extents = options.written;
+    fe.odr_uses = options.odr_uses;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;

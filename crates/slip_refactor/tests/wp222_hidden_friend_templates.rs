@@ -108,6 +108,7 @@ fn digest_tu(tree: &Tree, main: &str, rules: &RuleTable) -> slip_digest::Output 
                 {
                     let mut opts = ParseOptions::default();
                     opts.pp_record = true;
+                    opts.odr_uses = true;
                     opts.written = true;
                     opts
                 },
@@ -250,6 +251,7 @@ fn run_fold_case(
                     {
                         let mut opts = ParseOptions::default();
                         opts.pp_record = true;
+                        opts.odr_uses = true;
                         opts.written = true;
                         opts
                     },
@@ -568,6 +570,7 @@ void fn(int p) { (void)p; Dep d; Owned o; (void)d; (void)o; }
                 {
                     let mut opts = ParseOptions::default();
                     opts.pp_record = true;
+                    opts.odr_uses = true;
                     opts.written = true;
                     opts
                 },
@@ -1491,6 +1494,7 @@ fn wp222_n2_made_post_none_past_depth_limit_resolves_by_entity() {
                 {
                     let mut opts = ParseOptions::default();
                     opts.pp_record = true;
+                    opts.odr_uses = true;
                     opts.written = true;
                     opts
                 },
@@ -1705,6 +1709,7 @@ fn extract_with_rebuilt_and_oracle(
                 {
                     let mut opts = ParseOptions::default();
                     opts.pp_record = true;
+                    opts.odr_uses = true;
                     opts.written = true;
                     opts
                 },
