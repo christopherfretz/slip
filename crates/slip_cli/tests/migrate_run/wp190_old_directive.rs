@@ -208,7 +208,7 @@ fn sole_unwritable_pair_refuses_at_inline_view() {
         &[],
     );
     assert!(clang.is_empty(), "{clang:?}\n{patch}");
-    assert_eq!(summary["plan_state"].as_str(), Some("refused"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
     assert!(patch.is_empty(), "{patch}");
     assert_eq!(round_sites(&summary, 1, "inline_view"), 1, "{summary:?}");
     assert_eq!(round_sites(&summary, 1, "directive_visibility_unknown"), 0, "{summary:?}");
