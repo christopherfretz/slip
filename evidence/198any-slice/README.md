@@ -1,0 +1,2 @@
+-198 any freeze 2639bced7 (D-1 + M-4 + any) on local Kiln 55ba241ca, lib-support-slice, 13:3x ET 12-13: 47.3% (1343/2837), wrong 0, pins 272; zero gain vs D-1-only control b86cc1b62. stay-explain.* / pins-explain.* are in migrate-store.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
