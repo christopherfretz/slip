@@ -20,3 +20,35 @@ The `selection` fold retains a keyed pair if a candidate was selected at any of 
 The `arity` fold removes a pair only if every raw witness has a typed unary or binary form with a different arity from its fixed-arity nonmember operator candidate. It accounts for the extra postfix increment/decrement argument. Variadic, defaulted, pack, unrecognized, and ambiguous syntax conservatively retain their pair, as does any observed selection. Both folds validate the original basis before filtering. An excluded pair drops its original `OrdNs` hard constraint and the corresponding check, with all other checks still running.
 
 The summary gives newly moving owned units, any prior movers lost, and reasons for the cohort's remaining stayers. Graph reach and strongly connected components use the same four pair-rule classes as the earlier replay. The safe successful-run records to publish are `s6_pair`, `checked_observer`, and `scan_complete` from the scan plus the fold TSV and summary. Inspect error lines before publication because they may carry local paths.
+
+## Hub readback
+
+The [retained slice replay](https://github.com/christopherfretz/slip/tree/6e42b9318/evidence/200-root-census/s6-counterfactual/hub)
+checked all 151 observers and reproduced the baseline of 1,344 owned movers.
+
+| Variant | Owned movers | Newly moving | Prior movers held | Kind-35 pairs kept | Stayers in the 1,137-unit cohort | Largest remaining ordinary component |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Selection | 2,473 (87.2%) | 1,129 | 0 | 149 / 4,345 | 32 | 8 |
+| Arity | 1,454 (51.3%) | 111 | 1 | 3,874 / 4,345 | 1,026 | 557 |
+
+The arity variant's newly held prior mover is `llvm::raw_string_ostream`
+(`086cd1285613e82b4ac927cae27210cc83ff02292305014090cb1b54c00723ae`).
+The replay records the holding rule as S4 `adl:h_op`. Its net gain
+is 110. The selection variant retains nine cohort pins and has 17
+remaining cohort stayers with an S4 `adl:h_reach` first witness.
+
+WP-5165 can provide the per-candidate negative evidence through a
+complete per-site selection account. The site identity must cover the
+exact written occurrence and its linked instantiation and substitution
+sweeps. The account needs keyed selections and actual ordinary and ADL
+routes, and should distinguish verified builtin or no-instantiation
+answers from an incomplete sweep. Slip retains the definition-set
+hold wherever any relevant observer or occurrence lacks that evidence.
+
+The arity-only filter can be evaluated independently using Kiln's typed
+operator occurrence and the candidate's fixed nonmember parameter count.
+A defensible implementation skips a kind-35 contribution at its raw site
+only after proving that arity mismatch. It retains ambiguous operators,
+defaulted, variadic and pack parameters, and each pair with any remaining
+possible occurrence. The replay exercises the fold only. Both variants
+still need complete Map, Clang and Verify results to measure verified gain.
