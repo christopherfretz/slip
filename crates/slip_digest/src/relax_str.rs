@@ -18,7 +18,7 @@
 //!    surrounding ordinary pieces must reconstruct the complete AST value.
 //! 4. **Alignment:** the generated piece must contain exactly the argument
 //!    tokens and their separators from Kiln's stringization record.
-////! 5. **Edited tokens & run boundaries:** each `t_j` spelled in a real,
+//! 5. **Edited tokens & run boundaries:** each `t_j` spelled in a real,
 //!    un-recoded file matching a [`MarkableEdit`] whose range for `side`
 //!    contains `t_j` completely is edited by it; a partly covered token fails
 //!    closed; every maximal monotonic run of tokens edited by one edit must
