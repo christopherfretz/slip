@@ -224,6 +224,10 @@ fn cold_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, chain: &[DeclId]) {
         shadow_using: _,
         // `keyed` (§10.4): the parent of a closure's key (`local.rs`).
         closure_owner: _,
+        // `out` (§5.7, Kiln WP-5134): the pattern friend identity relation
+        // and its inverse. Neither is written directly into a stream.
+        pattern_friend_key: _,
+        pattern_friend_keyed: _,
         // `out` (§5.7): what code generation reads of it is the row
         // `enclosing` (§1.7).
         written_ns: _,
