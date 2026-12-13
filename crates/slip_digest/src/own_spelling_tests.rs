@@ -880,7 +880,7 @@ fn wp434_instantiated_friend_without_written_chain_uses_its_first_head() {
         let [pattern_friend, _, first_friend, later_friend] = ds[..] else { panic!("{ds:?}") };
         let target = |d| match ast.decls.friend_target(d) {
             FriendTarget::Decl(t) => t,
-            other => panic!("{other:?}"),
+            other @ FriendTarget::Type { .. } => panic!("{other:?}"),
         };
         let (pattern, first, later) =
             (target(pattern_friend), target(first_friend), target(later_friend));
