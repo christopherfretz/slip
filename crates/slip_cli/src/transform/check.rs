@@ -307,8 +307,7 @@ fn verify(
             // Unparsed: counted by the result, no state in the report.
             continue;
         }
-        let o = &input.plan.observers[i];
-        let position = i as u64;
+        let (o, position) = (&input.plan.observers[i], i as u64);
         if jobbed[k] {
             let shard = verify_cmd::this_runs_shard(store, &input.plan_id, input.round, o, &last)
                 .map_err(command_error)?;

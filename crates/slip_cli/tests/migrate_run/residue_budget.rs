@@ -100,9 +100,14 @@ fn residue_budget_zero_preserves_refusal_and_one_site_has_a_verify_veto() {
     assert_eq!(get_field(unit, "observer"), Some(observer), "{report:?}");
     assert_eq!(get_str(unit, "state"), Some("unverifiable"), "{report:?}");
     assert_eq!(get_str(unit, "message"), Some("residue"), "{report:?}");
-    let accepting = get_field(&report, "accepting_observers").and_then(Value::as_array).unwrap();
-    assert_eq!(accepting.len(), 1, "{report:?}");
-    assert!(!accepting.contains(observer), "{report:?}");
+    assert_eq!(
+        get_field(unit, "independent").and_then(|evidence| get_str(evidence, "state")),
+        Some("verified"),
+        "{report:?}"
+    );
+    let counts = get_field(&report, "observers").unwrap();
+    assert_eq!(get_u64(counts, "verified"), Some(1), "{report:?}");
+    assert_eq!(get_u64(counts, "verified_by_outcome"), Some(0), "{report:?}");
 }
 
 #[test]
