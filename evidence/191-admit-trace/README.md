@@ -58,3 +58,41 @@ reports `NotPlainText` on the guarded reopening and three tier-0
 three by post-parse lookup, with zero unattributed observers. The smoke
 checks the instrumentation and replay protocol. It gives no corpus count
 for this producer error.
+
+## C-1 comparison on the same saved basis
+
+The 100 observer-range readings in `c1-cohort.tsv` come from
+`probes/191-admit-trace-hub` at `7b8c2dfa5`. They cover the 52 bound
+`MacroStateDiffers` nonoffers in the two slice readers and all 48 distinct
+`PositionBuiltin` query ranges in TargetParserTest. In the same three
+one-observer replay commands, set `SLIP_D1_C1_TRACE=1` and name the stderr
+files `slice-CommandLine.trace.gz`, `slice-YAMLParser.trace.gz` and
+`tp-TargetParserTest.trace.gz` after compressing them.
+
+The probe builds the C-1 in-place session from the saved D-1 plan's blocks
+and U1 decisions at Kiln `e6c169b5f`. It uses the retained-opening and
+split-segment constructors, checks a retained directive that the projection
+would retarget, and asks Kiln to certify the ordinary-name spelling as
+written, relative or rooted. Type and expression sites use the same
+anchor and splice checks as the existing spelling. Declarator and head
+sites are identified separately because they need their own placement
+proof. Multiple answers for a range remain separate. The replay does not
+alter any claim or run the C-1 fold.
+
+```sh
+python3 evidence/191-admit-trace/compare-c1.py \
+  slice-CommandLine.trace.gz slice-YAMLParser.trace.gz tp-TargetParserTest.trace.gz
+```
+
+The summary counts projection-certified ranges and their distinct
+`--from` namespace-scope holder and found keys. These are affected keys
+from the replayed readers. A global pin can be released only if all its
+readers and other pin reasons permit it. A missing row is tracked
+separately from a refusal. Match keys against the original fold's
+`pins-explain.1` to distinguish adopted keys from potential subjects.
+
+In the existing guarded-reopening smoke replay, set
+`SLIP_D1_C1_TRACE=all` to bypass the LLVM cohort filter. The comparison
+certifies two rooted types and one relative expression whose original
+cut-and-paste query refused. The original and traced `.sites` and
+`.judge` output files match byte for byte.

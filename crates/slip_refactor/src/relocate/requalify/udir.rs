@@ -245,7 +245,7 @@ pub(super) fn fallback_set<L: BasisPartLoader>(
 
 /// Each written using-directive's target name: the terminal row of role
 /// `using-directive` it holds (`enclosing`, Kiln §18.3).
-fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
+pub(super) fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
     let ast = unit.ast();
     let mut out = HashMap::new();
     for (id, r) in ast.written_refs.iter() {

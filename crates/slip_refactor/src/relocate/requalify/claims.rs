@@ -368,6 +368,28 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
+        let trace_c1 = std::env::var_os("SLIP_D1_C1_TRACE");
+        let trace_c1_session = OnceCell::new();
+        let trace_c1_cohort: Vec<_> = if trace_c1.is_some() {
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../evidence/191-admit-trace/c1-cohort.tsv"
+            ))
+            .lines()
+            .filter_map(|line| {
+                let [_, path, lo, hi, _] = line.split('\t').collect::<Vec<_>>()[..] else {
+                    return None;
+                };
+                Some((
+                    path.strip_prefix("$CORPUS")?,
+                    lo.parse::<u32>().ok()?,
+                    hi.parse::<u32>().ok()?,
+                ))
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
         let mut claims: Vec<Claim> = Vec::new();
         let mut notes: Vec<(FileId, u64, u64, Vec<u8>)> = Vec::new();
         let mut unpair: Vec<DeclId> = Vec::new();
@@ -672,6 +694,44 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 head: row.head.is_some(),
                             };
                             let planned = spell::spell(&ask, keys, rung, view_side, view);
+                            if trace_c1.as_deref().is_some_and(|setting| setting == "all")
+                                || trace_c1_cohort.iter().any(|&(path, from, to)| {
+                                    from == lo
+                                        && to == hi
+                                        && unit.sm().file_name(file).ends_with(path)
+                                })
+                            {
+                                let session = trace_c1_session.get_or_init(|| {
+                                    retained::trace_c1_session(
+                                        unit,
+                                        rule,
+                                        &world,
+                                        &rows,
+                                        after_image,
+                                        &mut ns_cache,
+                                    )
+                                });
+                                let result = session
+                                    .as_ref()
+                                    .map_err(Clone::clone)
+                                    .and_then(|session| spell::trace_c1_spell(&ask, keys, session));
+                                let subject_keys: BTreeSet<_> =
+                                    holder_and_found(&classifier, ast, keys, row.id, false)
+                                        .units
+                                        .into_iter()
+                                        .filter(|&d| ns_cache.under_from(ast, d))
+                                        .filter_map(|d| keys.key_id(d).ok())
+                                        .map(|key| key.to_string())
+                                        .collect();
+                                eprintln!(
+                                    "c1-admit-compare\t{}\t{lo}\t{hi}\t{:?}\t{:?}\t{:?}\t{}",
+                                    unit.sm().file_name(file),
+                                    planned.as_ref().err(),
+                                    ast.written_refs.get(row.terminal).role,
+                                    result,
+                                    subject_keys.into_iter().collect::<Vec<_>>().join(","),
+                                );
+                            }
                             let trace = collect
                                 && matches!(
                                     planned,

@@ -4,14 +4,17 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Unit;
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::written_refs::RefRole;
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::ast::{Ast, NsCounterfactual, NsRef};
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
     SplitSegmentRefusal, SplitSide,
 };
+use slip_kiln::kiln::requal::{respell_admissible, respell_admissible_projected};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_model::migrate::MigrateRule;
@@ -21,6 +24,7 @@ use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
 use super::world::World;
 use crate::relocate::blocks::RootSegments;
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER};
+use crate::relocate::{NsCache, is_synthetic_or_invalid};
 
 struct Projection {
     edited: Vec<DeclId>,
@@ -240,6 +244,120 @@ pub(super) fn session<'u>(
         )
     };
     Ok(Some(result))
+}
+
+/// Rebuild the C-1 opening projection for the same saved D-1 round. Only
+/// the diagnostic caller reads this result.
+pub(super) fn trace_c1_session<'u>(
+    unit: &'u Unit<'u>,
+    rule: &MigrateRule,
+    world: &World<'u>,
+    rows: &[Row],
+    after_image: &AfterImage,
+    ns_cache: &mut NsCache<'_>,
+) -> Result<RequalSession<'u, 'static>, String> {
+    let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+        return Err("ProjectionRuleNotSimple".into());
+    };
+    let new_root = std::str::from_utf8(new_root).map_err(|_| "ProjectionRuleNotSimple")?;
+    let openings = world.retained_openings().ok_or("ProjectionOpeningsRefused")?;
+    let pp = unit.pp_record().ok_or("ProjectionNoPpRecord")?;
+    let ast = unit.ast();
+    let sm = unit.sm();
+    if rows.iter().any(|row| {
+        matches!(row.proposal, Proposal::Reroot | Proposal::Spell { .. })
+            && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
+    }) {
+        return Err("ProjectionAliasEdit".into());
+    }
+    if openings.is_empty()
+        && !after_image.values().any(|applied| matches!(applied.edit, UdirEdit::Pair { .. }))
+    {
+        if after_image.values().any(|applied| matches!(applied.edit, UdirEdit::Retarget { .. })) {
+            return Err("ProjectionDirectiveEdit".into());
+        }
+        return Ok(RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE));
+    }
+    let new_root = ast.symbols().intern(new_root);
+    let diagnostic = |error: SplitSegmentRefusal| format!("{error:?}");
+    let projection = if world.has_wrapped_openings() {
+        let projection = Projection::from_plan(unit, &openings).map_err(diagnostic)?;
+        check_coverage(&projection.edited, &projection.segments)?;
+        Some(projection)
+    } else {
+        None
+    };
+    let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
+    let mut additions = Vec::new();
+    for (&decl, applied) in after_image {
+        if let UdirEdit::Pair { file, at, path, .. } = &applied.edit {
+            additions.push((
+                decl,
+                added_directive(unit, decl, *file, *at, path, boundaries).map_err(diagnostic)?,
+            ));
+        }
+    }
+    additions.sort_unstable_by_key(|(decl, _)| *decl);
+    let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
+    let session = if let Some(projection) = projection {
+        RequalSession::with_split_segments(
+            ast,
+            sm,
+            pp,
+            &projection.edited,
+            &projection.segments,
+            new_root,
+            &additions,
+        )
+        .map_err(diagnostic)?
+    } else {
+        let mut roots: Vec<_> = openings.into_iter().map(|(root, _)| root).collect();
+        roots.sort_unstable();
+        RequalSession::with_retained_openings(ast, sm, pp, &roots, new_root, &additions)
+            .map_err(|reason| format!("{reason:?}"))?
+    };
+    let targets = super::udir::directive_targets(unit);
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        if node.kind() != DeclKind::UsingDirective || is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        let Some(target) = ast.using_target(d) else { continue };
+        if ast.decls.get(target).kind() != DeclKind::Namespace
+            || !ns_cache.under_from(ast, target)
+            || matches!(
+                after_image.get(&d).map(|a| &a.edit),
+                Some(UdirEdit::Retarget { .. } | UdirEdit::RefuseVisibility { .. })
+            )
+        {
+            continue;
+        }
+        let row = *targets.get(&d).ok_or("ProjectionDirectiveEdit")?;
+        let whole = whole_nomination(ast, row).ok_or("ProjectionDirectiveEdit")?;
+        let renamed = [true, false]
+            .into_iter()
+            .any(|rooted| respell_admissible_projected(&session, row, whole, rooted).is_ok());
+        if renamed && respell_admissible(&session, row, 0, NsRef::Real(ast.tu), false).is_err() {
+            return Err("ProjectionDirectiveEdit".into());
+        }
+    }
+    Ok(session)
+}
+
+fn whole_nomination(ast: &Ast, row: WrittenRefId) -> Option<u8> {
+    let mut named = 1u8;
+    let mut at = row;
+    for _ in 0..u8::MAX {
+        match ast.written_refs.get(at).qualifier.link() {
+            QualLink::Entry(q) => {
+                named = named.checked_add(1)?;
+                at = q;
+            }
+            QualLink::None | QualLink::Global => return Some(named),
+            QualLink::Specifier => return None,
+        }
+    }
+    None
 }
 
 #[cfg(test)]

@@ -44,9 +44,10 @@ use slip_kiln::kiln::ast::written_refs::{
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
 use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::requal::{
-    MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
-    respell_admissible, respell_member_declarator_admissible, respell_member_declarator_in_place,
-    respell_namespace_declarator_admissible, respell_out_of_line_in_place,
+    MemberDeclaratorForm, RequalReason, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
+    respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
+    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
+    respell_out_of_line_in_place,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Span};
@@ -384,6 +385,105 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
         }
         _ => None,
     })
+}
+
+/// Compare C-1's ordinary-name certification against the current D-1 site.
+/// No value from this diagnostic goes into the claim stream.
+pub(super) fn trace_c1_spell(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    session: &RequalSession<'_, '_>,
+) -> Result<&'static str, String> {
+    let ast = ask.unit.ast();
+    let (components, global) = chain(ast, ask.anchor).map_err(|error| format!("{error:?}"))?;
+    let qualifiers = &components[..components.len() - 1];
+    let replaced = u8::try_from(qualifiers.len()).map_err(|_| "QualifierTooDeep")?;
+    if ask.head || function_or_variable_declarator(ast, ask.terminal) {
+        return Err("SeparatePlacementProof".into());
+    }
+    let anchor = anchor_piece(ask, keys, false).map_err(|error| format!("{error:?}"))?;
+    only_tokens(ask, qualifiers, global, Some(anchor.lo)).map_err(|error| format!("{error:?}"))?;
+    if respell_admissible(session, ask.anchor, 0, NsRef::Real(ast.tu), false).is_ok() {
+        return Ok("keep");
+    }
+    let elided = trace_c1_elided_target(ask, session, replaced);
+    let replacement =
+        |lead, path, rung| spelled(lead, trace_c1_texts(ast, path), anchor.clone(), rung);
+    if replaced > 0
+        && !global
+        && let Ok(path) = trace_c1_written_shape(session, ask.anchor, replaced, false, elided)
+        && !path.is_empty()
+    {
+        return spliced(ask, &replacement(false, path, 1))
+            .then_some("relative")
+            .ok_or_else(|| "SpliceJoinsTokens".into());
+    }
+    match trace_c1_written_shape(session, ask.anchor, replaced, true, elided) {
+        Ok(path) => spliced(ask, &replacement(true, path, 3))
+            .then_some("rooted")
+            .ok_or_else(|| "SpliceJoinsTokens".into()),
+        Err(why) if replaced == 0 && !global => {
+            match trace_c1_written_shape(session, ask.anchor, 0, false, elided) {
+                Ok(path) if !path.is_empty() => spliced(ask, &replacement(false, path, 1))
+                    .then_some("relative")
+                    .ok_or_else(|| "SpliceJoinsTokens".into()),
+                _ => Err(format!("{why:?}")),
+            }
+        }
+        Err(why) => Err(format!("{why:?}")),
+    }
+}
+
+fn trace_c1_written_shape(
+    session: &RequalSession<'_, '_>,
+    anchor: WrittenRefId,
+    replaced: u8,
+    rooted: bool,
+    elided: Option<NsRef>,
+) -> Result<Vec<Symbol>, RequalReason> {
+    if let Some(target) = elided
+        && let Ok(path) = respell_admissible(session, anchor, replaced, target, rooted)
+    {
+        return Ok(path);
+    }
+    respell_admissible_projected(session, anchor, replaced, rooted)
+}
+
+/// The namespace of [`written_shape`]'s candidate: the anchor's projected
+/// namespace, when it is an inline namespace of the unit, without its inline
+/// namespaces up to the first one that is not. `None` when nothing is left
+/// out, when the written name spells the innermost inline namespace (its last
+/// qualifier names it), or when the projected namespace is one the projection
+/// creates (Kiln's session does not say which of those are inline).
+fn trace_c1_elided_target(
+    ask: &Ask<'_>,
+    session: &RequalSession<'_, '_>,
+    replaced: u8,
+) -> Option<NsRef> {
+    let ast = ask.unit.ast();
+    let NsRef::Real(owner) = session.projected_ref_owner(ask.anchor).ok()? else {
+        return None;
+    };
+    if !ast.is_inline_namespace(owner) {
+        return None;
+    }
+    if replaced > 0 {
+        let (components, _) = chain(ast, ask.anchor).ok()?;
+        let last = ast.written_refs.get(components[components.len().checked_sub(2)?]);
+        if last.found.or(last.entity).is_some_and(|ns| ast.is_inline_namespace(ns)) {
+            return None;
+        }
+    }
+    let mut ns = owner;
+    while ast.decls.get(ns).kind() == DeclKind::Namespace && ast.is_inline_namespace(ns) {
+        ns = ast.decls.get(ns).ctx()?;
+    }
+    Some(NsRef::Real(ns))
+}
+
+/// The identifiers of a path Kiln returned.
+fn trace_c1_texts(ast: &Ast, path: Vec<Symbol>) -> Vec<Vec<u8>> {
+    path.into_iter().map(|s| ast.symbols().as_str(s).as_bytes().to_vec()).collect()
 }
 
 /// Rung 1 for a dependent terminal whose written qualifier names the
