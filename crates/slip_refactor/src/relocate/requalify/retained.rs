@@ -316,7 +316,6 @@ mod tests {
     use crate::relocate::wrap::WrapRun;
 
     #[test]
-    #[ignore = "Kiln WP-5162: checked cuts reopen macro-written brace groups"]
     fn wp426_rule_m_projects_an_empty_retained_header() {
         use crate::relocate::blocks::{MacroRootCut, RootSegment};
         use crate::relocate::requalify::Side;
@@ -458,8 +457,9 @@ int last() { return 0; }
                 };
                 check_coverage(&projection.edited, &projection.segments).unwrap();
                 project(&projection.segments).unwrap();
-                for omitted in [root.decl, inner.decl] {
-                    assert_omission(&projection, omitted, |segments| {
+                for omitted in [root, inner] {
+                    let boundary = sm.expansion_loc(omitted.namespace_kw);
+                    assert_omission(&projection, omitted.decl, boundary, |segments| {
                         project(segments).unwrap_err()
                     });
                 }
@@ -492,6 +492,7 @@ int last() { return 0; }
     fn assert_omission(
         projection: &Projection,
         omitted: DeclId,
+        boundary: Loc,
         kiln_refusal: impl FnOnce(&[OpeningWrapSegment]) -> SplitSegmentRefusal,
     ) {
         let mut missing = projection.segments.clone();
@@ -505,7 +506,7 @@ int last() { return 0; }
             SplitSegmentRefusal {
                 segment: None,
                 opening: Some(omitted),
-                boundary: None,
+                boundary: Some(boundary),
                 decl: None,
                 reason: RequalReason::UnsupportedForm,
             }

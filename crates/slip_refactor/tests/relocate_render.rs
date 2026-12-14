@@ -18245,7 +18245,6 @@ int h() { return call(L{}) + call(lam); }
 }
 
 #[test]
-#[ignore = "Kiln WP-5162: checked file splits of macro-opened namespaces"]
 fn wp426_rule_m_retains_macro_header_and_stayer() {
     const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
         #define CLOSE } }\n\
@@ -18263,7 +18262,6 @@ fn wp426_rule_m_retains_macro_header_and_stayer() {
 }
 
 #[test]
-#[ignore = "Kiln WP-5162: checked file splits of macro-opened namespaces"]
 fn wp426_rule_m_reopens_after_a_middle_stayer() {
     const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
         #define CLOSE } }\n\
@@ -18279,6 +18277,26 @@ fn wp426_rule_m_reopens_after_a_middle_stayer() {
     let image = t1_images(&done);
     assert!(image.contains("#define OPEN namespace legacy { namespace detail {"), "{image}");
     assert_eq!(image.matches("namespace acme").count(), 2, "{image}");
+}
+
+#[test]
+fn wp426_rule_m_moves_class_in_demangle_shaped_macro() {
+    // A forward declaration makes the class definition a written Redecl.
+    // Keep another member in the macro-opened scope to exercise Rule M.
+    const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
+        #define CLOSE } }\n\
+        OPEN\n\
+        int keep() { return 0; }\n\
+        class OutputBuffer;\n\
+        class OutputBuffer { public: int get() const { return 1; } };\n\
+        CLOSE\n\
+        int main() { return $(legacy::detail::OutputBuffer){}.get() - 1; }\n";
+    let tag = "wp426-rule-m-class-redecl";
+    let done = converge(tag, &[("a.cpp", SOURCE)], &one("a.cpp"), "stay legacy::detail::keep()\n");
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    assert!(!done.stays("legacy::detail::OutputBuffer"), "{}", done.summary());
+    let image = engine_text(&done, "a.cpp");
+    assert!(image.contains("acme::detail::OutputBuffer{}.get()"), "{image}");
 }
 
 #[test]

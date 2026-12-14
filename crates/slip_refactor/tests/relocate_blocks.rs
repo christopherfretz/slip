@@ -428,7 +428,6 @@ fn move_nested_opening_inside_renamed_untouched() {
 }
 
 #[test]
-#[ignore = "Kiln WP-5162: checked file splits of macro-opened namespaces"]
 fn wp426_owned_macro_block_keeps_definition_and_moves_at_file_cut() {
     for (tag, header, opening, closing) in [
         ("name", "#pragma once\n#define NSNAME legacy\n", "namespace NSNAME {", "}"),
