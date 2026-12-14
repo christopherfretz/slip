@@ -1,0 +1,2 @@
+-177 rule M 6353d92fd (Kiln 6c57c29bc, WP-5176), SupportTests: 1057/3889 wrong 0, = pin-only control 46344ab19. stay-explain.N/pins-explain.N in migrate-store.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
