@@ -11,7 +11,7 @@ use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, SplitSegment};
 use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
-    SplitSegmentRefusal, SplitSide,
+    SplitSegmentRefusal, SplitSide, UnplacedMember,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
@@ -152,7 +152,7 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
     let ast = unit.ast();
     let record = unit.pp_record().ok_or_else(missing)?;
     let projection = Projection::from_plan(unit, &[(root, runs)])?;
-    RequalSession::with_split_segments(
+    let session = RequalSession::with_split_segments(
         ast,
         unit.sm(),
         record,
@@ -161,6 +161,20 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
         ast.symbols().intern(path),
         &[],
     )?;
+    require_placed_members(session.unplaced_members())
+}
+
+fn require_placed_members(unplaced: &[UnplacedMember]) -> Result<(), SplitSegmentRefusal> {
+    // A query can use a partial session. An anonymous wrap certifies all its cuts.
+    if let Some(member) = unplaced.first() {
+        return Err(SplitSegmentRefusal {
+            segment: None,
+            opening: Some(member.opening),
+            boundary: None,
+            decl: Some(member.decl),
+            reason: RequalReason::NoEvidence,
+        });
+    }
     Ok(())
 }
 
@@ -315,6 +329,22 @@ mod tests {
     use crate::case_scratch::Scratch;
     use crate::relocate::blocks::build_root_segments;
     use crate::relocate::wrap::WrapRun;
+
+    #[test]
+    fn wp446_anonymous_wrap_refuses_an_unplaced_member() {
+        let member = UnplacedMember { opening: DeclId::new(1), decl: DeclId::new(2) };
+        assert_eq!(
+            require_placed_members(&[member]),
+            Err(SplitSegmentRefusal {
+                segment: None,
+                opening: Some(member.opening),
+                boundary: None,
+                decl: Some(member.decl),
+                reason: RequalReason::NoEvidence,
+            })
+        );
+        assert_eq!(require_placed_members(&[]), Ok(()));
+    }
 
     /// Use the same projection and directive conversion as the renderer.
     /// Both the lead's insertion order and the edited-opening set matter.
