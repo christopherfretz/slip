@@ -3092,8 +3092,10 @@ Each round separately discovers placement assumptions for edits under the
 projected basis. A5 is available only for names Kiln proves
 head-neutral in every compile command, and the same allowlist controls
 direct placement and requalification. A command's neutrality proof may
-waive an inactive include under A6 with a known site. An active reader
-still needs its own neutrality proof for that name. The publishing map
+waive an inactive include under A6 with a known site. For this closure,
+Slip enables Kiln's `pp_record_resolve_skipped` so Kiln can identify a
+skipped literal include whose target the same command already entered.
+An active reader still needs its own neutrality proof for that name. The publishing map
 rechecks the same observer and site receipts for the allowed names. A6
 is available at a physical cut only if each command proves the waived
 arm inactive or independently

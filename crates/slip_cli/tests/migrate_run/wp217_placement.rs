@@ -27,9 +27,19 @@ fn placement_a5_requires_neutrality_in_every_command() {
     .unwrap();
     fs::write(
         &other,
-        "#ifdef WP217_READ_CONFIG\n#include \"external-config.h\"\n#endif\nint unrelated();\n",
+        "#define WP217_READ_ON_REPEAT\n#include \"repeat.h\"\n#undef WP217_READ_ON_REPEAT\n\
+         #include \"repeat.h\"\n\
+         #ifdef WP217_READ_CONFIG\n#include \"external-config.h\"\n#endif\nint unrelated();\n",
     )
     .unwrap();
+    // The same literal include is live in one entry and skipped in another.
+    // Its resolved target was already read, so it needs no A6 waiver.
+    fs::write(
+        root.join("repeat.h"),
+        "#ifdef WP217_READ_ON_REPEAT\n#include \"neutral.h\"\n#endif\n",
+    )
+    .unwrap();
+    fs::write(root.join("neutral.h"), "#define WP217_UNUSED 1\n").unwrap();
     fs::write(root.join("external-config.h"), "#undef UINT64_MAX\n#define UINT64_MAX namespace\n")
         .unwrap();
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
@@ -103,6 +113,14 @@ fn placement_a5_requires_neutrality_in_every_command() {
                 })
         });
         assert_eq!(waived_include, expected, "{label}: {a6:?}");
+        assert!(
+            waivers.iter().all(|row| {
+                get_field(row, "waived_sites").unwrap().as_array().unwrap().iter().all(|site| {
+                    get_str(site, "condition_text").is_none_or(|text| !text.contains("neutral.h"))
+                })
+            }),
+            "{label}: the reread does not need an include waiver: {a6:?}",
+        );
         let patch = fs::read_to_string(patch).unwrap_or_default();
         assert_eq!(patch.contains("acme::move()"), expected, "{label}: {patch}");
         // The anonymous run requires a second certificate from RequalSession.
