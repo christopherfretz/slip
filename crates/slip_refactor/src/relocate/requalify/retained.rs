@@ -178,6 +178,14 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
     new_root: &[u8],
     runs: &[WrapRun],
 ) -> Result<(), SplitSegmentRefusal> {
+    let ast = unit.ast();
+    let anonymous = runs
+        .iter()
+        .flat_map(|run| &run.openings)
+        .any(|&opening| ast.namespace_def(opening).is_some_and(|def| def.name.is_none()));
+    if !anonymous {
+        return Ok(());
+    }
     let missing = || SplitSegmentRefusal {
         segment: None,
         opening: Some(root),
@@ -186,7 +194,6 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
         reason: RequalReason::NoEvidence,
     };
     let path = std::str::from_utf8(new_root).map_err(|_| missing())?;
-    let ast = unit.ast();
     let record = unit.pp_record().ok_or_else(missing)?;
     let projection = Projection::from_plan(unit, [(root, runs, None)])?;
     RequalSession::with_split_segments(

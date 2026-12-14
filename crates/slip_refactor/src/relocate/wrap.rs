@@ -103,6 +103,34 @@ impl OpeningsAt {
         }
         Ok(Some(inner))
     }
+
+    fn wrap_chain(
+        &self,
+        unit: &Unit<'_>,
+        root: &WrapRoot<'_>,
+        block: u64,
+        first_run: u32,
+        macro_opened: bool,
+    ) -> Result<(DeclId, Vec<NamespaceDef>), String> {
+        let inner = match self.innermost(unit, root.file, block) {
+            Ok(Some(inner)) => inner,
+            Ok(None) => {
+                let note = match unit.placement_admissible(root.file, first_run) {
+                    Err(why) => placement_note(why),
+                    Ok(_) => "placement:opening_mismatch".to_owned(),
+                };
+                return Err(note);
+            }
+            Err(()) => return Err(placement_note(PlacementReason::MultipleInstances)),
+        };
+        let chain = if macro_opened {
+            openings::reopen_chain(unit, root.decl, inner)
+        } else {
+            openings::plain_chain(unit, root.decl, inner)
+                .map(|openings| openings.into_iter().map(|opening| opening.def).collect())
+        };
+        chain.map(|chain| (inner, chain)).map_err(|at| at.why.note())
+    }
 }
 
 /// What [`plan_root_wraps`] decides for one root opening.
@@ -199,28 +227,11 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             ));
         }
         let first_lo = offset32(decision.runs[0].lo)?;
-        let inner = match openings_at.innermost(unit, root.file, b) {
-            Ok(Some(d)) => d,
-            // This observer reads the file and has no opening there: P-place says why.
-            Ok(None) => {
-                return refuse(match unit.placement_admissible(root.file, first_lo) {
-                    Err(why) => placement_note(why),
-                    Ok(_) => "placement:opening_mismatch".to_owned(),
-                });
-            }
-            Err(()) => return refuse(placement_note(PlacementReason::MultipleInstances)),
-        };
-        // Rule M uses Kiln's declaration names for a checked macro cut.
-        let chain = if first_cut.is_some() {
-            openings::reopen_chain(unit, root.decl, inner)
-        } else {
-            openings::plain_chain(unit, root.decl, inner)
-                .map(|openings| openings.into_iter().map(|opening| opening.def).collect())
-        };
-        let chain = match chain {
-            Ok(chain) => chain,
-            Err(at) => return refuse(at.why.note()),
-        };
+        let (inner, chain) =
+            match openings_at.wrap_chain(unit, root, b, first_lo, first_cut.is_some()) {
+                Ok(opening) => opening,
+                Err(note) => return refuse(note),
+            };
         let groups = brace_groups(unit, &chain, root.decl);
         if let Err(note) = check_macro_names(unit, &groups, &[from_ident, to_ident]) {
             return refuse(note);
@@ -240,10 +251,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             }
             let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
                 Ok(c) => c,
-                Err(note) => match certify_directive_run(unit, root.file, inner, run.lo, run.hi) {
-                    Some(c) => c,
-                    None => return refuse(note),
-                },
+                Err(note) => return refuse(note),
             };
             let extent = cert.extent;
             let trail =
@@ -274,11 +282,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             previous_directive_trail = cert.directive;
         }
     }
-    let anonymous = runs
-        .iter()
-        .flat_map(|run| &run.openings)
-        .any(|&opening| unit.ast().namespace_def(opening).is_some_and(|def| def.name.is_none()));
-    if anonymous && let Err(refusal) = certify_anonymous_wraps(unit, root.decl, to_ident, &runs) {
+    if let Err(refusal) = certify_anonymous_wraps(unit, root.decl, to_ident, &runs) {
         return refuse(format!("anonymous_projection:{:?}", refusal.reason));
     }
     Ok(WrapPlan::Wrap { halves, runs, pins, first_cut })
@@ -368,6 +372,19 @@ struct Certified {
 /// P-place and P-cond for one run `[lo, hi)` of `inner` in `file`; `Ok(Err(note))`
 /// on the first failure.
 fn certify_run(
+    unit: &Unit<'_>,
+    file: FileId,
+    inner: DeclId,
+    lo: u64,
+    hi: u64,
+) -> Result<Result<Certified, String>, String> {
+    Ok(match certify_member_run(unit, file, inner, lo, hi)? {
+        Ok(cert) => Ok(cert),
+        Err(note) => certify_directive_run(unit, file, inner, lo, hi).ok_or(note),
+    })
+}
+
+fn certify_member_run(
     unit: &Unit<'_>,
     file: FileId,
     inner: DeclId,
