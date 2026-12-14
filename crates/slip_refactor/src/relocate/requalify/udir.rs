@@ -90,9 +90,20 @@ pub(super) enum UdirEdit {
         subjects: Vec<(Digest, String)>,
         /// WP-351: the kept directive's target is written from the global namespace.
         rooted: bool,
+        /// The split lookup certified leaving only the rooted old leg.
+        omit_guard: bool,
+        /// Rule M projects the rooted old nomination together with the moved import.
+        split_rooted: Option<SplitRooted>,
         /// The common nomination range where paired observers oppose a new-only retarget.
         old_site: Option<FileRange>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SplitRooted {
+    pub(super) terminal: WrittenRefId,
+    pub(super) range: FileRange,
+    pub(super) pieces: Vec<Piece>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -502,13 +513,15 @@ fn pair_edit(
         path,
         subjects: subjects.to_vec(),
         rooted,
+        omit_guard: false,
+        split_rooted: None,
         old_site: None,
     })
 }
 
 /// The written path and its common tier-0 edit range. Contiguous names can
 /// be replaced without removing text such as comments between components.
-fn written_nomination(
+pub(super) fn written_nomination(
     unit: &Unit<'_>,
     terminal: WrittenRefId,
 ) -> Option<(Vec<Symbol>, bool, FileRange)> {
@@ -581,7 +594,7 @@ fn absent_nomination(
     false
 }
 
-fn new_nomination(unit: &Unit<'_>, path: &[Symbol]) -> Vec<Piece> {
+pub(super) fn new_nomination(unit: &Unit<'_>, path: &[Symbol]) -> Vec<Piece> {
     let ast = unit.ast();
     path.iter()
         .flat_map(|&name| {
@@ -826,10 +839,15 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     let mut demoted = AfterImage::new();
     let mut projected = false;
     let mut absent_fallen = Vec::new();
+    let mut checked_guards = false;
+    let mut checked_macro_pair = false;
     loop {
         let decisions = set
             .iter()
-            .filter(|(_, a)| a.after != DirectiveAfter::RefuseVisibility)
+            .filter(|(_, a)| {
+                a.after != DirectiveAfter::RefuseVisibility
+                    && !matches!(a.edit, UdirEdit::Pair { omit_guard: true, .. })
+            })
             .map(|(&d, a)| (d, a.after))
             .collect();
         let rooted = set
@@ -863,6 +881,16 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                     continue;
                 }
             }
+            if !std::mem::replace(&mut checked_guards, true)
+                && super::guarded_pairs::check(unit, rule, world, &out.rows, &mut set)
+            {
+                continue;
+            }
+            if !std::mem::replace(&mut checked_macro_pair, true)
+                && super::retained::certify_macro_pair(unit, rule, world, &out.rows, &mut set)?
+            {
+                continue;
+            }
             out.fallen_unseen.append(&mut absent_fallen);
             let count = |after| set.values().filter(|a| a.after == after).count() as u64;
             let counters = vec![
@@ -875,6 +903,12 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 ("m4.rq.udir.retarget", count(DirectiveAfter::Retarget)),
                 ("m4.rq.udir.pair", count(DirectiveAfter::Pair)),
                 ("m4.rq.udir.pair_guarded", count(DirectiveAfter::PairGuarded)),
+                (
+                    "m4.rq.udir.guard_omitted",
+                    set.values()
+                        .filter(|a| matches!(a.edit, UdirEdit::Pair { omit_guard: true, .. }))
+                        .count() as u64,
+                ),
                 (
                     "m4.rq.udir.pair_rooted",
                     set.values()

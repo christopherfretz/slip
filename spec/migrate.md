@@ -773,6 +773,27 @@ written tier-0 nomination vetoes a different reader's retarget over the
 same text. A macro-spelled nomination or an unwritable sole reading takes
 the per-use fallback.
 
+A nested guard can change lookup of a namespace qualifier P0 keeps in
+place (WP-442). Start from the recorded written chain and replay its
+namespace lookup against the actual opening split and directive edits
+with Kiln WP-5231. Keep the guarded pair if the retained bindings
+survive. If the guard changes a binding, keep just the rooted old leg
+when the unguarded projection restores every affected binding and
+Kiln certifies the moved nominee is empty in that observer, including
+later declarations. Record a keep vote on the shared insertion so a
+reader that needs the guard can contest its omission. Without the
+necessary proof, refuse the pair and pin its moving subjects.
+
+A Rule M split may make an unqualified nested directive ambiguous after
+the root's companion directive is added. For an ordinary pair whose
+single-nomination spelling has this refusal, project the exact opening
+segments, the rooted old nomination and the moved directive at its
+semicolon with Kiln WP-5231. The moved nominee must already be visible
+there. Use the paired image for subsequent reference classification and
+retain the two edits only when the readers agree. A missing or incomplete
+projection leaves the spelling refusal in place. Pair contests use the
+WP-361 fallback and re-fold.
+
 For a single-component root, P0 may replace the pair with a new-only
 nomination when Kiln's projected lookup certifies that both the written and
 canonical old paths are absent at the directive. Kiln must also certify

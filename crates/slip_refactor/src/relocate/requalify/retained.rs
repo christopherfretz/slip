@@ -7,30 +7,31 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, SplitSegment};
+use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, SplitDirectivePair, SplitSegment};
 use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
-    SplitSegmentRefusal, SplitSide, UnplacedMember,
+    SplitSegmentRefusal, SplitSide, UnplacedMember, respell_admissible_projected,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
-use slip_model::migrate::MigrateRule;
+use slip_model::migrate::{DirectiveAfter, MigrateRule};
 
 use super::rows::{Proposal, Row};
-use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
-use super::world::World;
+use super::spell::Replacement;
+use super::udir::{self, AfterImage, PAIR_ORDER, SplitRooted, UdirEdit};
+use super::world::{Side, World};
 use crate::relocate::blocks::{MacroRootCut, RootSegments};
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER, WrapRun};
 
-struct Projection {
-    edited: Vec<DeclId>,
-    segments: Vec<OpeningWrapSegment>,
-    pair_boundaries: BTreeMap<Loc, BoundarySide>,
+pub(super) struct Projection {
+    pub(super) edited: Vec<DeclId>,
+    pub(super) segments: Vec<OpeningWrapSegment>,
+    pub(super) pair_boundaries: BTreeMap<Loc, BoundarySide>,
 }
 
 impl Projection {
-    fn from_openings(
+    pub(super) fn from_openings(
         unit: &Unit<'_>,
         openings: &[(DeclId, Option<&RootSegments>)],
     ) -> Result<Self, SplitSegmentRefusal> {
@@ -253,7 +254,7 @@ pub(super) fn namespace_projection<'u>(
     NamespaceLookupAt::with_split_segments(unit.ast(), unit.sm(), &segments, new_root, &[]).ok()
 }
 
-fn added_directive<'a>(
+pub(super) fn added_directive<'a>(
     unit: &Unit<'_>,
     decl: DeclId,
     file: FileId,
@@ -285,9 +286,86 @@ fn added_directive<'a>(
 
 type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
 
-/// Sets up the plan's exact projection for retained declarator queries. Directive
-/// or alias replacements are outside the added-directive API. An incomplete
-/// payload is a map error; a Kiln refusal leaves the existing cure available.
+/// Check an ordinary directive pair whose single Rule M spelling fails.
+/// The real moved import and the rooted old nomination must certify together.
+pub(super) fn certify_macro_pair<'u>(
+    unit: &'u Unit<'u>,
+    rule: &MigrateRule,
+    world: &World<'u>,
+    rows: &[Row],
+    image: &mut AfterImage,
+) -> Result<bool, String> {
+    let refs = &unit.ast().written_refs;
+    let [old_root] = rule.from.as_slice() else { return Ok(false) };
+    let Ok(old_root) = std::str::from_utf8(old_root) else { return Ok(false) };
+    let old_root = unit.ast().symbols().intern(old_root);
+    let mut candidates = rows.iter().filter_map(|row| {
+        let Proposal::Spell { side: Side::S, view } = row.proposal else { return None };
+        if row.id != row.terminal
+            || row.head.is_some()
+            || row.site.is_none()
+            || row.site == row.landing
+        {
+            return None;
+        }
+        let r = refs.get(row.terminal);
+        let decl = r.enclosing.filter(|_| r.role == RefRole::UsingDirective)?;
+        let applied = image.get(&decl)?;
+        if applied.after != DirectiveAfter::Pair || !world.has_macro_cut_for(view) {
+            return None;
+        }
+        let UdirEdit::Pair { path, rooted: true, .. } = &applied.edit else { return None };
+        let (written, _, range) = udir::written_nomination(unit, row.terminal)?;
+        if row.site != Some((range.file, range.lo, range.hi)) {
+            return None;
+        }
+        let replaced = u8::try_from(written.len().checked_sub(1)?).ok()?;
+        let retained: Vec<_> =
+            std::iter::once(old_root).chain(path.iter().skip(1).copied()).collect();
+        Some((decl, row.terminal, range, replaced, retained))
+    });
+    let Some((decl, terminal, range, replaced, retained)) = candidates.next() else {
+        return Ok(false);
+    };
+    if candidates.next().is_some()
+        || rows
+            .iter()
+            .any(|row| row.id != terminal && row.site == Some((range.file, range.lo, range.hi)))
+    {
+        return Ok(false);
+    }
+    let Some(Ok(single)) = session(unit, rule, world, rows, image)? else { return Ok(false) };
+    if respell_admissible_projected(&single, terminal, replaced, true)
+        != Err(RequalReason::QualifierUnstable)
+    {
+        return Ok(false);
+    }
+    let pieces = udir::new_nomination(unit, &retained);
+    let spelling = Replacement { pieces, rung: 3, unkeyed: true };
+    if !spelling.bytes().is_some_and(|text| {
+        unit.tokens().splice_keeps_tokens(range.file, range.lo, range.hi, &text)
+    }) {
+        return Ok(false);
+    }
+    set_split_rooted(image, decl, Some(SplitRooted { terminal, range, pieces: spelling.pieces }));
+    let certified = matches!(session(unit, rule, world, rows, image)?, Some(Ok(pair))
+        if pair.unplaced_members().is_empty());
+    if !certified {
+        set_split_rooted(image, decl, None);
+    }
+    Ok(certified)
+}
+
+fn set_split_rooted(image: &mut AfterImage, decl: DeclId, value: Option<SplitRooted>) {
+    let UdirEdit::Pair { split_rooted, .. } = &mut image.get_mut(&decl).unwrap().edit else {
+        unreachable!("split nomination candidate is a directive pair");
+    };
+    *split_rooted = value;
+}
+
+/// Sets up the plan's exact projection for retained declarator and Rule M
+/// queries. Kiln models one rooted nomination replacement alongside the added
+/// directives. Other directive and alias replacements have no session.
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
@@ -295,12 +373,15 @@ pub(super) fn session<'u>(
     rows: &[Row],
     after_image: &AfterImage,
 ) -> Result<Option<Proof<'u>>, String> {
-    let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+    let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
         return Ok(None);
     };
-    let (Some(openings), Some(pp), Ok(new_root)) =
-        (world.retained_openings(), unit.pp_record(), std::str::from_utf8(new_root))
-    else {
+    let (Some(openings), Some(pp), Ok(old_root), Ok(new_root)) = (
+        world.retained_openings(),
+        unit.pp_record(),
+        std::str::from_utf8(old_root),
+        std::str::from_utf8(new_root),
+    ) else {
         return Ok(None);
     };
     let ast = unit.ast();
@@ -311,8 +392,21 @@ pub(super) fn session<'u>(
     }) {
         return Ok(None);
     }
-    let new_root = ast.symbols().intern(new_root);
-    let projection = if world.has_wrapped_openings() {
+    let (old_root, new_root) = (ast.symbols().intern(old_root), ast.symbols().intern(new_root));
+    let mut replacement = None;
+    for (&decl, applied) in after_image {
+        if let UdirEdit::Pair { path, omit_guard, split_rooted, .. } = &applied.edit
+            && (*omit_guard || split_rooted.is_some())
+        {
+            let path =
+                std::iter::once(old_root).chain(path.iter().skip(1).copied()).collect::<Vec<_>>();
+            if replacement.replace((decl, path)).is_some() {
+                // Kiln can certify one in-place nomination replacement.
+                return Ok(None);
+            }
+        }
+    }
+    let projection = if replacement.is_some() || world.has_wrapped_openings() {
         match Projection::from_openings(unit, &openings) {
             Ok(projection) => {
                 check_coverage(&projection.edited, &projection.segments)?;
@@ -326,7 +420,16 @@ pub(super) fn session<'u>(
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { return Ok(None) };
+        let UdirEdit::Pair { file, at, path, rooted, omit_guard, split_rooted, .. } = &applied.edit
+        else {
+            return Ok(None);
+        };
+        if *omit_guard {
+            continue;
+        }
+        if *rooted && split_rooted.is_none() && replacement.is_some() {
+            return Ok(None);
+        }
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
             Err(refusal) => return Ok(Some(Err(refusal))),
@@ -337,15 +440,27 @@ pub(super) fn session<'u>(
     additions.sort_unstable_by_key(|(decl, _)| *decl);
     let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
     let result = if let Some(projection) = projection {
-        RequalSession::with_split_segments(
-            ast,
-            sm,
-            pp,
-            &projection.edited,
-            &projection.segments,
-            new_root,
-            &additions,
-        )
+        if let Some((retained_directive, retained)) = replacement {
+            RequalSession::with_split_directive_pair(
+                ast,
+                sm,
+                pp,
+                (&projection.edited, &projection.segments),
+                new_root,
+                &additions,
+                SplitDirectivePair { retained_directive, retained: &retained, guard: None },
+            )
+        } else {
+            RequalSession::with_split_segments(
+                ast,
+                sm,
+                pp,
+                &projection.edited,
+                &projection.segments,
+                new_root,
+                &additions,
+            )
+        }
     } else {
         let mut roots: Vec<_> = openings.into_iter().map(|(root, _)| root).collect();
         roots.sort_unstable();

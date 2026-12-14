@@ -698,8 +698,35 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 qualifiers,
                                 head: row.head.is_some(),
                             };
-                            let planned = spell::spell(&ask, keys, rung, view_side, view);
-                            if collect {
+                            let split_pair = r.enclosing.and_then(|d| {
+                                let udir::UdirEdit::Pair { split_rooted: Some(pair), .. } =
+                                    &after_image.get(&d)?.edit
+                                else {
+                                    return None;
+                                };
+                                (row.id == pair.terminal
+                                    && tier == Tier::File
+                                    && site == (pair.range.file, pair.range.lo, pair.range.hi))
+                                    .then_some((d, pair))
+                            });
+                            let planned = if let Some((d, pair)) = split_pair {
+                                if matches!(retained, Some(Ok(s)) if s.unplaced_members().is_empty())
+                                {
+                                    if let Some((_, off)) = image.sites.get(&d) {
+                                        notes.push((file, at.lo, at.hi, fallback_note(*off)));
+                                    }
+                                    Ok(spell::Spelled::Replace(spell::Replacement {
+                                        pieces: pair.pieces.clone(),
+                                        rung: 3,
+                                        unkeyed: true,
+                                    }))
+                                } else {
+                                    Err(SpellRejected::MacroSplitNoSession.into())
+                                }
+                            } else {
+                                spell::spell(&ask, keys, rung, view_side, view)
+                            };
+                            if collect && split_pair.is_none() {
                                 offer = if matches!(
                                     planned,
                                     Err(Why::Spell(SpellRejected::AnchorUnnamed))
@@ -1519,18 +1546,28 @@ fn write_directive_edits(
                 )?;
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
             }
-            udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, old_site, .. } => {
+            udir::UdirEdit::Pair {
+                file,
+                at,
+                semi_lo,
+                pieces,
+                subjects,
+                old_site,
+                omit_guard,
+                split_rooted,
+                ..
+            } => {
                 keep_old_leg(builder, files, *old_site)?;
+                if *omit_guard {
+                    keep_pair_insertion(builder, files, *file, *at)?;
+                    continue;
+                }
                 for (k, name) in subjects {
                     builder.ensure_subject(*k, name.clone());
                 }
                 let (side, rank) = udir::PAIR_ORDER;
-                let notes = sites
-                    .get(d)
-                    .filter(|_| applied.after == DirectiveAfter::PairGuarded)
-                    .map(|(_, offset)| format!("{GUARDED_PAIR_NOTE}{offset}").into_bytes())
-                    .into_iter()
-                    .collect();
+                let origin = sites.get(d).map(|(_, offset)| *offset);
+                let notes = guarded_pair_note(applied.after, origin).into_iter().collect();
                 let claim = InsertClaim {
                     file: 0,
                     at: *at,
@@ -1547,16 +1584,21 @@ fn write_directive_edits(
                     notes,
                 };
                 builder.push_insertion(*file, claim, None, files)?;
-                if rooted_via.contains(d)
-                    && let Some((_, off)) = sites.get(d)
+                if (rooted_via.contains(d) || split_rooted.is_some())
+                    && let Some(off) = origin
                 {
-                    builder.push_note(*file, *semi_lo, *at, fallback_note(*off));
+                    builder.push_note(*file, *semi_lo, *at, fallback_note(off));
                 }
                 *counters.entry("m4.rq.udir.edits.pair".to_owned()).or_default() += 1;
             }
         }
     }
     write_kept_pairs((withheld, demoted, sites), fallen_unseen, builder, files, counters)
+}
+
+fn guarded_pair_note(after: DirectiveAfter, origin: Option<u64>) -> Option<Vec<u8>> {
+    let offset = origin.filter(|_| after == DirectiveAfter::PairGuarded)?;
+    Some(format!("{GUARDED_PAIR_NOTE}{offset}").into_bytes())
 }
 
 /// WP-351/361: a `keep` at the insertion site of each pair this unit withholds
@@ -1623,23 +1665,7 @@ fn write_kept_pairs(
             *counters.entry("m4.rq.udir.fallback_refused".to_owned()).or_default() += 1;
             *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
         }
-        let (side, rank) = udir::PAIR_ORDER;
-        let claim = InsertClaim {
-            file: 0,
-            at: *at,
-            side,
-            rank,
-            stance: InsertStance::Keep,
-            token: None,
-            pieces: Vec::new(),
-            subjects: Vec::new(),
-            reason: Reason::None,
-            tiers: tiers::T0,
-            macro_site: None,
-            votes: 1,
-            notes: Vec::new(),
-        };
-        builder.push_insertion(*file, claim, None, files)?;
+        keep_pair_insertion(builder, files, *file, *at)?;
         if !demoted {
             *counters.entry("m4.rq.udir.edits.pair_kept".to_owned()).or_default() += 1;
             continue;
@@ -1650,6 +1676,31 @@ fn write_kept_pairs(
         *counters.entry("m4.rq.udir.edits.pair_demoted".to_owned()).or_default() += 1;
     }
     Ok(())
+}
+
+fn keep_pair_insertion(
+    builder: &mut MigrateClaimBuilder,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    file: FileId,
+    at: u64,
+) -> Result<(), String> {
+    let (side, rank) = udir::PAIR_ORDER;
+    let claim = InsertClaim {
+        file: 0,
+        at,
+        side,
+        rank,
+        stance: InsertStance::Keep,
+        token: None,
+        pieces: Vec::new(),
+        subjects: Vec::new(),
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: Vec::new(),
+    };
+    builder.push_insertion(file, claim, None, files)
 }
 
 fn keep_old_leg(
