@@ -1,0 +1,2 @@
+-208 convergence freeze cd5a2d9fd (Kiln 6c57c29bc), lib-support-slice --forwarders on: floor 1417, lift 1421 refusal_free, result=lift; refused 24, vbo 103, wrong 0. Rounds 11-18 lift movers 1554->1421.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
