@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 2 ]]; then
-    printf 'usage: %s KEPT_RUN OUTPUT\n' "$0" >&2
+if [[ $# -lt 2 || $# -gt 3 ]]; then
+    printf 'usage: %s KEPT_RUN OUTPUT [lookup-only|lookup-and-stringized]\n' "$0" >&2
     exit 2
 fi
+mode=${3:-lookup-only}
+case "$mode" in
+    lookup-only) count=68 ;;
+    lookup-and-stringized) count=104 ;;
+    *) printf 'unknown projection mode: %s\n' "$mode" >&2; exit 2 ;;
+esac
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$out/target}"
@@ -18,5 +24,5 @@ rustc --edition=2024 -L "dependency=$deps" \
     --extern "slip_model=$model" --extern "slip_exec=$exec" --extern "slip_reduce=$reduce" \
     evidence/218-pin-census/projection-refold.rs -o "$out/projection-refold"
 
-"$out/projection-refold" "$1" evidence/218-pin-census/typed/206c/projection-lookup-only.keys \
+"$out/projection-refold" "$1" "evidence/218-pin-census/typed/206c/projection-$mode.keys" "$count" \
     | tee "$out/projection-refold.tsv"

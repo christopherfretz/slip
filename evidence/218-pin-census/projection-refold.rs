@@ -62,9 +62,10 @@ fn refold(
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let [kept, roster] = args.as_slice() else {
-        panic!("usage: projection-refold KEPT_RUN LOOKUP_ONLY_KEYS");
+    let [kept, roster, expected_keys] = args.as_slice() else {
+        panic!("usage: projection-refold KEPT_RUN REMOVED_KEYS KEY_COUNT");
     };
+    let expected_keys: usize = expected_keys.to_str().expect("key count").parse().expect("count");
     let kept = Path::new(kept);
     let summary = json::parse(&fs::read(kept.join("summary.json")).expect("read summary"))
         .expect("decode summary");
@@ -125,7 +126,7 @@ fn main() {
         .lines()
         .map(|line| Digest::from_hex(line).expect("covered pin key"))
         .collect();
-    assert_eq!(removed.len(), 68, "covered lookup-only pins");
+    assert_eq!(removed.len(), expected_keys, "covered pin population");
     assert!(removed.is_subset(&pins), "every removed key must be pinned");
     let remaining = pins.difference(&removed).copied().collect();
     let attempt = refold(&survey, &transform, &basis, &remaining);
