@@ -46,6 +46,25 @@ The negative control defines a namespace opener and closer. With
 has different enclosing namespaces. Both queries refuse with and
 without `-DALT`.
 
+## Related historical witnesses
+
+`extern-cxx-macro.cpp` mirrors the paired linkage macros in
+`llvm-c/ExternC.h` at byte 1426. Both queries refuse with chain and arm
+byte 0. Clang and GCC accept the pair. Both cuts should certify when
+the opener and closer read the same conditional without intervening
+writes, including the configuration where both expansions are empty.
+
+`numeric-scope.cpp` demonstrates the danger of treating all conditionally
+defined value macros as head-neutral. Its test of `UINT64_MAX` allows
+an external definition under A3'. The TU-wide query refuses in the
+ordinary configuration; the scoped query succeeds. Both compilers accept
+the alternate flags `-DALT '-DUINT64_MAX=0; namespace hidden {'`,
+which put `legacy` under `hidden`. Both queries refuse in that reading.
+`epoch.cpp` reproduces the same numeric use inside a skipped arm,
+matching the `EpochTracker.h` witness. Both queries refuse at the
+`#if ABI_CHECK` at byte 73 without flags. `-DABI_CHECK=1` exposes the
+original `UINT64_MAX` conditional at byte 0 in the TU-wide answer.
+
 Build the replay against the same checkout's `slip_kiln` and
 `kiln_driver` rlibs, then invoke
 `repro SCRATCH evidence/194-wp5271-repros/attribute.cpp`. Any remaining
