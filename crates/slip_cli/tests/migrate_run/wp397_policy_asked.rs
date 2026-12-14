@@ -9,16 +9,17 @@ use super::*;
 ///   declared only, so S2 would keep it, and `moves` overrides S2);
 /// - `moves legacy::t<char>(char)` is held by S7: the odr-used, declared-only
 ///   `t<int>` stays under S2, and the primary and other specialization stay with it;
-/// - `moves legacy::formatv()` is held by a pin: its opening is a macro body,
-///   so round 1 pins it (S6) and round 2 keeps it.
+/// - `moves legacy::formatv()` is held by a pin: one macro invocation delivers
+///   the whole namespace, so round 1 pins it (S6) and round 2 keeps it.
 const HEADER: &str = "#pragma once\nnamespace legacy {\n\
      int only();\n\
      template <class T> int t(T);\n\
      template <> inline int t<char>(char) { return 1; }\n\
      inline int s() { return 0; }\n\
      inline int m() { return 2; }\n}\n";
-const MACRO: &str = "#pragma once\n#define OPEN_LEGACY namespace legacy {\nOPEN_LEGACY\n\
-     inline int formatv() { return 0; }\n}\n";
+pub(super) const PINNED_MACRO: &str = "#pragma once\n\
+     #define LEGACY_DEFINITION namespace legacy { inline int formatv() { return 0; } }\n\
+     LEGACY_DEFINITION\n";
 const MAIN: &str = "#include \"h.h\"\n#include \"other.h\"\n\
      int u() { return legacy::only() + legacy::t('c') + legacy::t(1) + legacy::s() + legacy::m() + legacy::formatv(); }\n";
 const POLICY: &str = "stay legacy::s()\nmoves legacy::only()\nmoves legacy::t<char>(char)\n\
@@ -29,7 +30,7 @@ fn policy_run(tag: &str) -> (case_scratch::Scratch, Value) {
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
     fs::write(src.join("h.h"), HEADER).unwrap();
-    fs::write(src.join("other.h"), MACRO).unwrap();
+    fs::write(src.join("other.h"), PINNED_MACRO).unwrap();
     fs::write(src.join("a.cpp"), MAIN).unwrap();
     let summary = run_migrate(&root, &src, &["a.cpp"], Some(POLICY), None);
     (root, summary)

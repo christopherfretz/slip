@@ -45,8 +45,9 @@ use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, res
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
 use slip_kiln::kiln::requal::{
     MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
-    respell_admissible, respell_member_declarator_admissible, respell_member_declarator_in_place,
-    respell_namespace_declarator_admissible, respell_out_of_line_in_place,
+    respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
+    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
+    respell_out_of_line_in_place,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Span};
@@ -290,6 +291,8 @@ pub(super) struct Ask<'a> {
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
     pub(super) refuse_wrapped_retained: bool,
+    /// A file-written reference across a macro-opened root's split.
+    pub(super) split_reference: bool,
     /// The anchor row.
     pub(super) anchor: WrittenRefId,
     /// The terminal row that identifies the entity being declared.
@@ -479,12 +482,30 @@ fn provisional_site(ask: &Ask<'_>) -> bool {
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
     ask.tier == Tier::File
         && !ask.head
+        && !ask.split_reference
         && !ask.refuse_wrapped_retained
         && ask.retained.is_none()
         && !matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget)
         && terminal.flags & (REF_INEXACT | REF_UNRESOLVED) == 0
         && (terminal.flags & REF_DEPENDENT == 0 || terminal.role == RefRole::Expr)
         && ask.unit.ast().written_refs.get(ask.anchor).flags & (REF_INEXACT | REF_UNRESOLVED) == 0
+}
+
+fn macro_split_spelling(
+    ask: &Ask<'_>,
+    anchor: AnchorPiece,
+    qualifiers: usize,
+) -> Result<BuiltSpelling, Why> {
+    let Some(Ok(session)) = ask.retained else { return Err(R::MacroSplitNoSession.into()) };
+    let replaced = u8::try_from(qualifiers).map_err(|_| R::MacroSplitTooDeep)?;
+    let prefix = respell_admissible_projected(session, ask.anchor, replaced, true)
+        .map_err(|_| R::MacroSplitKilnRefused)?;
+    let symbols = ask.unit.ast().symbols();
+    let path = prefix.iter().map(|part| part.as_str(symbols).as_bytes().to_vec()).collect();
+    Ok(BuiltSpelling::certified(
+        Spelled::Replace(spelled(true, path, anchor, 3)),
+        JudgeRung::Rooted,
+    ))
 }
 
 /// [`spell`] before its pieces are checked where they stand.
@@ -510,6 +531,9 @@ fn pieces_of(
         expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
     let anchor = anchor_piece(ask, keys, definition.is_some())?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
+    if ask.split_reference {
+        return macro_split_spelling(ask, anchor, components.len() - 1);
+    }
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof =
         side == Side::M && !global && function_or_variable_declarator(ast, ask.terminal);
@@ -781,6 +805,17 @@ fn in_place_member_path(
         MemberDeclaratorForm::Unrooted,
     )
     .map_err(|_| refusal)?;
+
+    // The block plan is fixed here. Reference edits in other macro arguments
+    // have not been joined, so their coverage cannot certify this declarator.
+    if !edit.macro_argument_edits.is_empty()
+        || edit
+            .renamed_headers
+            .iter()
+            .any(|header| !ask.world.renames_at(header.opening, header.site))
+    {
+        return Err(refusal);
+    }
 
     let prefix = edit.replace_namespace;
     let (file, lo, _) = ask.site;
@@ -1376,6 +1411,7 @@ mod judge_tests {
                     partial_move: None,
                     requal: None,
                     retained: None,
+                    split_reference: false,
                     refuse_wrapped_retained: false,
                     anchor: terminal,
                     terminal,
@@ -1522,6 +1558,155 @@ mod wp404_tests {
     use super::*;
     use slip_kiln::kiln::source::SourceManager;
     use slip_kiln::sites::Reason as SiteReason;
+    use slip_kiln::{ParseOptions, tree::Tree};
+    use slip_model::FileRef;
+    use slip_model::transform::Ownership;
+
+    use crate::case_scratch::Scratch;
+    use crate::relocate::blocks::MigrateClaimBuilder;
+
+    fn world_with_file_header_rename<'u>(
+        unit: &'u Unit<'u>,
+        rule: &MigrateRule,
+        ownership: &Ownership,
+        name: Span,
+        main: &FileRef,
+    ) -> World<'u> {
+        let Located::At { file, lo, hi, tier: tiers::T0, macro_site: None } =
+            Sites::new(unit, ownership).name_token(name, b"legacy")
+        else {
+            panic!("the moving opening has a file-written name")
+        };
+        assert_eq!(unit.main_file(), Some(file));
+        let mut builder = MigrateClaimBuilder::new();
+        builder
+            .push_replace(
+                file,
+                lo,
+                hi,
+                vec![Piece::Literal(b"acme".to_vec())],
+                Vec::new(),
+                tiers::T0,
+                None,
+                &|candidate| (file == candidate).then(|| main.clone()),
+            )
+            .unwrap();
+        World::build(unit, rule, ownership, &builder).unwrap()
+    }
+
+    fn check_member_edit_case(
+        unit: &Unit<'_>,
+        rule: &MigrateRule,
+        ownership: &Ownership,
+        main: &FileRef,
+        tag: &str,
+        argument: bool,
+    ) {
+        assert_eq!(unit.errors(), 0, "{tag}");
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let file = unit.main_file().unwrap();
+        let roots: Vec<_> = ast.namespace_defs().collect();
+        let [_, moving] = roots.as_slice() else { panic!("{tag}: expected two root openings") };
+        let sites = Sites::new(unit, ownership);
+        let world =
+            world_with_file_header_rename(unit, rule, ownership, moving.name.unwrap(), main);
+        let session =
+            RequalSession::new(ast, sm, unit.pp_record().unwrap(), &NsCounterfactual::NONE);
+        let (terminal, row) = ast
+            .written_refs
+            .iter()
+            .find(|(_, row)| {
+                row.role == RefRole::Redecl
+                    && row.entity.is_some_and(|decl| {
+                        ast.decls.get(decl).name().as_ident() == Some(ast.symbols().intern("get"))
+                    })
+            })
+            .unwrap();
+        let (components, global) = chain(ast, terminal).unwrap();
+        let [root, class, _] = components.as_slice() else { panic!("{tag}: {components:?}") };
+        assert!(!global, "{tag}");
+        let start = sm.offset_of(ast.written_refs.get(*root).range.lo).unwrap().1;
+        let class_lo = sm.offset_of(ast.written_refs.get(*class).range.lo).unwrap().1;
+        let end = sm.offset_of(row.range.hi).unwrap().1;
+        let edit = respell_member_declarator_in_place(
+            &session,
+            terminal,
+            &[moving.decl],
+            ast.symbols().intern("acme"),
+            MemberDeclaratorForm::Unrooted,
+        )
+        .unwrap();
+        assert_eq!(edit.renamed_headers.len(), 1, "{tag}");
+        assert_eq!(edit.macro_argument_edits.len(), usize::from(argument), "{tag}");
+        let ask = Ask {
+            unit,
+            rule,
+            sites: &sites,
+            world: &world,
+            partial_move: None,
+            requal: Some(&session),
+            retained: None,
+            refuse_wrapped_retained: false,
+            split_reference: false,
+            anchor: *class,
+            terminal,
+            site: (file, start, end),
+            tier: Tier::File,
+            qualifiers: vec![vec![moving.decl]],
+            head: false,
+        };
+        let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
+        let expected = if argument {
+            Err(Reason::DeclaratorPlacementUnknown)
+        } else {
+            Ok(vec![b"acme".to_vec()])
+        };
+        assert_eq!(answer, expected, "{tag}");
+    }
+
+    #[test]
+    fn wp426_in_place_member_requires_all_certified_edits() {
+        let scratch = Scratch::in_test_root_or_temp("wp426-member-edits").unwrap();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        for (tag, open, argument) in [
+            ("plain", "namespace legacy {", false),
+            ("brace", "namespace legacy LB", false),
+            ("brace-argument", "namespace legacy LB", true),
+            ("keyword-argument", "NSKW legacy {", true),
+        ] {
+            let source = format!(
+                "using StringRef = int;\n\
+                 namespace legacy {{ inline int stays() {{ return 0; }} }}\n\
+                 #include \"lookup.h\"\n#define LB {{\n#define NSKW namespace\n#define ID(x) x\n\
+                 {open} struct X {{ StringRef get(); }}; {} }}\n\
+                 StringRef legacy::X::get() {{ return 7; }}\n\
+                 int main() {{ return legacy::X{{}}.get() - 7 + stays(); }}\n",
+                if argument { "ID(legacy::X) *px = nullptr;" } else { "" },
+            );
+            let tree = Tree::new(
+                &scratch,
+                tag,
+                &[("m.cpp", source.as_bytes()), ("dep/lookup.h", b"using namespace legacy;\n")],
+            )
+            .unwrap();
+            let ownership = Ownership {
+                owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
+                readonly: vec![tree.root().join("dep").as_os_str().as_encoded_bytes().to_vec()],
+                rebuilt: Vec::new(),
+            };
+            let observer = tree.observer("m.cpp", "c++17", &[]);
+            let (_, result) = tree
+                .parse(&observer, &options, |unit| {
+                    check_member_edit_case(unit, &rule, &ownership, &observer.main, tag, argument);
+                })
+                .unwrap();
+            result.unwrap();
+        }
+    }
 
     /// Both sides of each split, and the accepted case.
     #[test]

@@ -8675,11 +8675,20 @@ fn render_wp221_libcxx_class_traits_has_xxx() {
         "#define BEGIN_NS namespace $(legacy|~x.h:struct K:legacy) {{\n#define END_NS }}\n\
          BEGIN_NS\n{body}END_NS\n"
     );
-    for (pn, pol) in [("none", ""), ("stay_k", "stay legacy::K\n")] {
-        let t = format!("wp221_libcxx_has_xxx_macro_ns_{pn}");
-        let r = run(&t, &[("x.h", &xh), ("m.cpp", &m)], &one("m.cpp"), pol);
-        check(pn, &r);
-    }
+    let files = [("x.h", xh.as_str()), ("m.cpp", m.as_str())];
+    let r = run("wp221_libcxx_has_xxx_macro_ns_none", &files, &one("m.cpp"), "");
+    check("none", &r);
+
+    // The reference renderer models a renamed header. Rule M keeps the
+    // macro header and emits a leading cut, which the engine image exercises.
+    let tag = "wp221_libcxx_has_xxx_macro_ns_stay_k";
+    let r = converge(tag, &files, &one("m.cpp"), "stay legacy::K\n");
+    check("stay_k", &r);
+    assert_t1_verified(tag, &r, &["m.cpp"]);
+    let image = engine_text(&r, "x.h");
+    assert!(image.contains("#define BEGIN_NS namespace legacy {"), "{image}");
+    assert!(image.contains("} namespace acme { struct false_type"), "{image}");
+    assert!(image.contains("} namespace legacy { struct K"), "{image}");
 }
 
 /// WP-221 variants (the brief's list): each relocates under no policy and under each
@@ -18239,6 +18248,138 @@ int h() { return call(L{}) + call(lam); }
         assert!(run.accepted && run.clang_ok, "{tag}: {:?}\n{}", run.refusals, done.summary());
         assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)), "{tag}");
     }
+}
+
+#[test]
+fn wp426_rule_m_retains_macro_header_and_stayer() {
+    const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
+        #define CLOSE } }\n\
+        OPEN\n\
+        int keep() { return 1; }\n\
+        int move_me() { return keep(); }\n\
+        CLOSE\n\
+        int main() { return $(legacy::detail::move_me)() - $(legacy::detail::keep)(); }\n";
+    let tag = "wp426-rule-m-retained-prefix";
+    let done = converge(tag, &[("a.cpp", SOURCE)], &one("a.cpp"), "stay legacy::detail::keep()\n");
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    let image = t1_images(&done);
+    assert!(image.contains("#define OPEN namespace legacy { namespace detail {"), "{image}");
+    assert!(image.contains("namespace acme"), "{image}");
+}
+
+#[test]
+fn wp426_rule_m_reopens_after_a_middle_stayer() {
+    const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
+        #define CLOSE } }\n\
+        OPEN\n\
+        int before() { return 1; }\n\
+        int keep() { return before(); }\n\
+        int after() { return keep(); }\n\
+        CLOSE\n\
+        int main() { return $(legacy::detail::after)() - 1; }\n";
+    let tag = "wp426-rule-m-middle-stayer";
+    let done = converge(tag, &[("a.cpp", SOURCE)], &one("a.cpp"), "stay legacy::detail::keep()\n");
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    let image = t1_images(&done);
+    assert!(image.contains("#define OPEN namespace legacy { namespace detail {"), "{image}");
+    assert_eq!(image.matches("namespace acme").count(), 2, "{image}");
+}
+
+#[test]
+fn wp426_rule_m_moves_class_in_demangle_shaped_macro() {
+    // A forward declaration makes the class definition a written Redecl.
+    // Keep another member in the macro-opened scope to exercise Rule M.
+    const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
+        #define CLOSE } }\n\
+        OPEN\n\
+        int keep() { return 0; }\n\
+        class OutputBuffer;\n\
+        class OutputBuffer { public: int get() const { return 1; } };\n\
+        CLOSE\n\
+        int main() { return $(legacy::detail::OutputBuffer){}.get() - 1; }\n";
+    let tag = "wp426-rule-m-class-redecl";
+    let done = converge(tag, &[("a.cpp", SOURCE)], &one("a.cpp"), "stay legacy::detail::keep()\n");
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    assert!(!done.stays("legacy::detail::OutputBuffer"), "{}", done.summary());
+    let image = engine_text(&done, "a.cpp");
+    assert!(image.contains("acme::detail::OutputBuffer{}.get()"), "{image}");
+}
+
+#[test]
+fn wp426_rule_m_verify_rejects_a_withdrawn_root_companion() {
+    const HEADER: &str = "#pragma once\n\
+        namespace legacy { int moved(); }\n\
+        #define OPEN namespace legacy { namespace detail {\n\
+        #define CLOSE } }\n\
+        OPEN\n\
+        template <class T> struct Keep;\n\
+        template <> struct Keep<float> { static constexpr const char *member = \"x\"; };\n\
+        struct Lift { static int value() { return 2; } };\n\
+        CLOSE\n";
+    const SOURCE: &str = "#include \"scope.h\"\n\
+        using namespace legacy;\n\
+        using namespace legacy::detail;\n\
+        constexpr const char *detail::Keep<float>::member;\n\
+        using Lift = detail::Lift;\n\
+        int legacy::moved() { return Lift::value() + (Keep<float>::member[0] == 'x'); }\n\
+        int main() { return moved() - 3; }\n";
+    let tag = "wp426-rule-m-directive-companions";
+    let done = converge(
+        tag,
+        &[("scope.h", HEADER), ("ItaniumDemangle.cpp", SOURCE)],
+        &one("ItaniumDemangle.cpp"),
+        "stay legacy::detail::Keep\n",
+    );
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{}", t1_images(&done));
+    assert_eq!(case_exits(&done, &["ItaniumDemangle.cpp"]), (Some(0), Some(0)));
+    let image = engine_text(&done, "ItaniumDemangle.cpp");
+    // Kiln WP-5273: MemberSpecialization refuses the retained member's
+    // spelling through both pairs. The mapper withdraws the root companion.
+    assert!(
+        image.contains("using namespace legacy;\nusing namespace legacy::detail; using namespace ::acme::detail;\n"),
+        "{image}"
+    );
+    assert!(image.contains("constexpr const char *detail::Keep<float>::member;"), "{image}");
+    assert!(image.contains("int acme::moved()"), "{image}");
+    if verify_target() {
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) =
+            run.shared.as_ref().and_then(|shared| shared.outcome.as_ref())
+        else {
+            panic!("expected a Verify nomination mismatch\n{image}");
+        };
+        assert_eq!(
+            rejection.lines,
+            [
+                "finding added 1 <using_directive legacy (the part the rule moves)>",
+                "finding removed 1 <using_directive legacy>",
+                "observers mismatch=1",
+                "verdict not_verified",
+            ]
+        );
+    }
+}
+
+#[test]
+#[ignore = "The rename-once macro definition edit is tracked as a Rule M follow-up"]
+fn wp426_rule_h_renames_shared_header_once() {
+    const HEADER: &str = "#define OPEN namespace legacy { namespace detail {\n";
+    const A: &str =
+        "#include \"open.h\"\nOPEN int a() { return 1; } } }\nOPEN int b() { return 2; } } }\n";
+    const B: &str = "#include \"open.h\"\nOPEN int c() { return 3; } } }\n";
+    const UNUSED: &str = "#include \"open.h\"\nint untouched;\n";
+    let tag = "wp426-rule-h-shared-header";
+    let done = converge(
+        tag,
+        &[("open.h", HEADER), ("a.cpp", A), ("b.cpp", B), ("unused.cpp", UNUSED)],
+        &[("a.cpp", &[]), ("b.cpp", &[]), ("unused.cpp", &[])],
+        "",
+    );
+    assert_t1_verified(tag, &done, &[]);
+    assert_eq!(engine_text(&done, "open.h"), "#define OPEN namespace acme { namespace detail {\n");
+    assert_eq!(engine_text(&done, "a.cpp"), A);
+    assert_eq!(engine_text(&done, "b.cpp"), B);
+    assert_eq!(engine_text(&done, "unused.cpp"), UNUSED);
 }
 
 #[test]

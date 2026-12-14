@@ -3077,7 +3077,11 @@ fn survey_reports_provisional_collision_behind_round0_refusal() {
             at(1)
         );
         assert!(report.notes.contains(&note), "{tag}: {:?}", report.notes);
-        assert!(text.contains(&format!("notes:\n  {note}\n")), "{tag}:\n{text}");
+        let (_, notes) = text.split_once("\nnotes:\n").expect("survey notes section");
+        assert!(
+            notes.lines().take_while(|line| line.starts_with("  ")).any(|line| line[2..] == note),
+            "{tag}:\n{text}"
+        );
         assert!(json.contains(&note), "{tag}:\n{json}");
     }
 }
