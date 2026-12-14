@@ -1,0 +1,2 @@
+-212 freeze 4d06a790d (Kiln bc441d23d; production code = 74d55933a), corpus target run lib-support-slice: 1417/2837, verify_rejected 0; YAMLParser.cpp paired as on main (final.patch, YAMLParser.cpp hunk).
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
