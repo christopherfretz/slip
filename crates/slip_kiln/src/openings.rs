@@ -330,7 +330,7 @@ pub fn placement_admissible(
         pp,
         file,
         offset,
-        probe_placement_options(),
+        &probe_placement_options(),
     )
     .map(|evidence| evidence.placement)
 }

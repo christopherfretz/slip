@@ -671,7 +671,7 @@ impl<'r> Unit<'r> {
             pp,
             file,
             offset,
-            crate::openings::probe_placement_options(),
+            &crate::openings::probe_placement_options(),
         )
     }
 }

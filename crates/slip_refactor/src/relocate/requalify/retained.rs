@@ -170,7 +170,7 @@ pub(in crate::relocate) fn check_root_cut(
         &projection.segments,
         ast.symbols().intern(name),
         &[],
-        probe_placement_options(),
+        &probe_placement_options(),
     )
     .and_then(|session| require_placed_members(session.unplaced_members()))
     .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))
@@ -209,7 +209,7 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
         &projection.segments,
         ast.symbols().intern(path),
         &[],
-        probe_placement_options(),
+        &probe_placement_options(),
     )?;
     require_placed_members(session.unplaced_members())
 }
@@ -376,13 +376,13 @@ pub(super) fn session<'u>(
             &projection.segments,
             new_root,
             &additions,
-            options,
+            &options,
         )
     } else {
         let mut roots: Vec<_> = openings.into_iter().map(|(root, _)| root).collect();
         roots.sort_unstable();
         RequalSession::with_retained_openings_options(
-            ast, sm, pp, &roots, new_root, &additions, options,
+            ast, sm, pp, &roots, new_root, &additions, &options,
         )
         .map_err(|reason| SplitSegmentRefusal {
             segment: None,
