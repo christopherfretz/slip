@@ -12,7 +12,7 @@ use slip_kiln::placement_checks::{Allowlist, Check, Checks, Policy};
 use slip_model::hash::content_digest;
 use slip_model::json::Value;
 use slip_model::wire::{Decoder, Encoder};
-use slip_model::{Digest, Observer};
+use slip_model::{Digest, FileRef, Observer};
 
 use crate::commands::Failure;
 
@@ -99,13 +99,7 @@ impl Pass {
     }
 
     pub(crate) fn evidence(&self, unit: &Unit<'_>) -> Evidence {
-        let mut input = Encoder::new();
-        input.count(unit.inputs().len());
-        for file in unit.inputs() {
-            input.bytes(&file.path);
-            input.digest(&file.content);
-        }
-        let input = content_digest(&input.into_bytes()).0;
+        let input = input_digest(unit.inputs());
         match self {
             Self::Discover => {
                 let discovery = unit.take_placement_discovery();
@@ -143,6 +137,16 @@ impl Pass {
             }
         }
     }
+}
+
+fn input_digest(inputs: &[FileRef]) -> [u8; 32] {
+    let mut enc = Encoder::new();
+    enc.count(inputs.len());
+    for file in inputs {
+        enc.bytes(&file.path);
+        enc.digest(&file.content);
+    }
+    content_digest(&enc.into_bytes()).0
 }
 
 #[derive(Debug, Default)]
@@ -328,6 +332,25 @@ pub(super) struct Prepared {
     inputs: BTreeMap<Digest, [u8; 32]>,
 }
 
+impl Prepared {
+    pub(super) fn uses_assumptions(&self) -> bool {
+        !self.names.is_empty() || !self.cuts.is_empty()
+    }
+
+    pub(super) fn write_for_map(&self, sites: &Path) -> Result<(), Failure> {
+        create(&sites.join("placement-facts"), &Pass::Plan(self.names.clone(), self.cuts.clone()))
+    }
+
+    pub(super) fn survey_inputs_match(
+        &self,
+        observer: &Digest,
+        inputs: Option<&[FileRef]>,
+    ) -> bool {
+        !self.uses_assumptions()
+            || inputs.is_some_and(|files| self.inputs.get(observer) == Some(&input_digest(files)))
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Report {
     requested: bool,
@@ -345,6 +368,10 @@ pub(super) struct Report {
 impl Report {
     pub(super) fn new(requested: bool, complete_population: bool) -> Self {
         Self { requested, enabled: requested && complete_population, ..Self::default() }
+    }
+
+    pub(super) fn enabled(&self) -> bool {
+        self.enabled
     }
 
     /// Discovers proposals and closes them over the same physical inputs.

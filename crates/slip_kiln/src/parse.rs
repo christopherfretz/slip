@@ -81,6 +81,15 @@ pub struct ParseOptions<'a> {
     /// Placement policy for this migration planning parse.
     pub placement: Option<&'a PlacementOptions>,
     pub placement_checks: Option<&'a crate::placement_checks::Policy<'a>>,
+    /// Fixed survey policy when the same parse also plans edits for this round.
+    pub fact_placement: Option<PlacementPolicy<'a>>,
+}
+
+/// The placement options and the receipts for the answers that use them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlacementPolicy<'a> {
+    pub options: &'a PlacementOptions,
+    pub checks: Option<crate::placement_checks::Policy<'a>>,
 }
 
 /// Complete A5 sets observed during a provisional planning pass.
@@ -446,6 +455,7 @@ pub struct Unit<'r> {
     errors: u32,
     placement: Option<&'r PlacementOptions>,
     placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
+    fact_placement: Option<PlacementPolicy<'r>>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
 }
 
@@ -486,6 +496,7 @@ impl<'r> Unit<'r> {
             errors,
             placement: None,
             placement_checks: None,
+            fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
         }
     }
@@ -688,17 +699,36 @@ impl<'r> Unit<'r> {
         file: FileId,
         offset: u32,
     ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
+        self.placement_at(file, offset, self.placement_options(), self.placement_checks)
+    }
+
+    /// Survey witnesses must use identical placement policy in the fold and its recheck.
+    pub fn fact_placement_at(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
+        match &self.fact_placement {
+            Some(policy) => self.placement_at(file, offset, policy.options, policy.checks.as_ref()),
+            None => self.placement_admissible_with_evidence(file, offset),
+        }
+    }
+
+    fn placement_at(
+        &self,
+        file: FileId,
+        offset: u32,
+        options: &PlacementOptions,
+        checks: Option<&crate::placement_checks::Policy<'_>>,
+    ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
         let pp = self.pp_record.ok_or(kiln_driver::PlacementReason::NoRecord)?;
         let answer = kiln_driver::placement_admissible_with_options(
-            self.ast,
-            self.sm,
-            pp,
-            file,
-            offset,
-            self.placement_options(),
+            self.ast, self.sm, pp, file, offset, options,
         )?;
         let key = || crate::placement_checks::direct(self, file, offset).into_iter().collect();
-        if !self.certify_placement(
+        if !self.check_placement(
+            options,
+            checks,
             key,
             &answer.assumed_external_macros,
             &answer.assumed_observed_arms,
@@ -716,7 +746,15 @@ impl<'r> Unit<'r> {
 
     /// Records the dependency names relied on by one Kiln answer.
     pub fn record_placement_macros(&self, macros: &AssumedExternalMacros) {
-        if !matches!(self.placement_options().a5, A5ExternalMacroPolicy::DiscoverAll) {
+        self.record_placement_macros_with(self.placement_options(), macros);
+    }
+
+    fn record_placement_macros_with(
+        &self,
+        options: &PlacementOptions,
+        macros: &AssumedExternalMacros,
+    ) {
+        if !matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll) {
             return;
         }
         let mut evidence =
@@ -735,21 +773,25 @@ impl<'r> Unit<'r> {
         macros: &AssumedExternalMacros,
         arms: &kiln_driver::AssumedObservedArms,
     ) -> bool {
-        self.record_placement_macros(macros);
-        if self.placement_checks.is_none() {
+        self.check_placement(self.placement_options(), self.placement_checks, keys, macros, arms)
+    }
+
+    fn check_placement(
+        &self,
+        options: &PlacementOptions,
+        policy: Option<&crate::placement_checks::Policy<'_>>,
+        keys: impl FnOnce() -> Vec<Digest>,
+        macros: &AssumedExternalMacros,
+        arms: &kiln_driver::AssumedObservedArms,
+    ) -> bool {
+        self.record_placement_macros_with(options, macros);
+        if policy.is_none() {
             return arms.is_none();
         }
         let keys = keys();
         let mut evidence =
             self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::placement_checks::admit(
-            self,
-            self.placement_checks,
-            &mut evidence.checks,
-            &keys,
-            macros,
-            arms,
-        )
+        crate::placement_checks::admit(self, policy, &mut evidence.checks, &keys, macros, arms)
     }
 
     /// Returns the A5 dependencies gathered by the provisional map.
@@ -1018,6 +1060,7 @@ fn parse_observer_hooked<R: Send>(
             errors: fe.diags.error_count(),
             placement: options.placement,
             placement_checks: options.placement_checks,
+            fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
         };
         let value = f(&unit);

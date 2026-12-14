@@ -14,6 +14,12 @@ pub(super) struct DirectiveWrap {
     pub(super) last_hash: Loc,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CutPurpose {
+    Fact,
+    Edit,
+}
+
 pub(super) fn directives(pp: &PpRecord) -> impl Iterator<Item = DirectiveWrap> + '_ {
     let chains = pp.conds().iter().filter_map(|last| {
         if last.kind() != CondKind::Endif {
@@ -44,6 +50,7 @@ pub(super) fn checked_cuts(
     file: FileId,
     opening: DeclId,
     directive: Span,
+    purpose: CutPurpose,
 ) -> Option<(Span, PlacementAssumptions)> {
     let sm = unit.sm();
     let ((first_file, first), (last_file, last)) =
@@ -59,7 +66,11 @@ pub(super) fn checked_cuts(
         if base.with_offset(off) > end {
             return None;
         }
-        let evidence = unit.placement_admissible_with_evidence(file, off).ok()?;
+        let evidence = match purpose {
+            CutPurpose::Fact => unit.fact_placement_at(file, off),
+            CutPurpose::Edit => unit.placement_admissible_with_evidence(file, off),
+        }
+        .ok()?;
         (evidence.placement.opening == opening).then_some((off, evidence.assumptions))
     };
     let (lo, mut assumptions) =

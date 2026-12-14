@@ -1,6 +1,11 @@
 //! `spec/migrate.md` §9.2. The placement allowlist closes over the database, including commands that
 //! never see the edited file. A waived conditional arm must also close across all readers.
-use super::{Value, fs, get_field, get_str, json, oracle, os, run_slip_env, test_root};
+use slip_model::Shard;
+
+use super::{
+    Access, BasisRoot, Digest, Phase, Store, Value, fs, get_field, get_str, json, oracle, os,
+    run_slip_env, test_root,
+};
 
 #[test]
 fn placement_a5_requires_neutrality_in_every_command() {
@@ -94,18 +99,32 @@ fn placement_a5_requires_neutrality_in_every_command() {
 
 #[test]
 fn placement_a6_refuses_an_arm_read_by_a_command_that_refuses_the_cut() {
-    assert_a6_arm_closure(true, true, false);
+    assert_a6_arm_closure(true, true, false, "");
 }
 
 #[test]
 fn placement_a6_closes_an_arm_read_by_no_command() {
-    assert_a6_arm_closure(false, true, true);
-    assert_a6_arm_closure(false, false, false);
+    assert_a6_arm_closure(false, true, true, "");
+    assert_a6_arm_closure(false, false, false, "");
+}
+
+#[test]
+fn placement_a6_rechecks_the_qualified_member_facts() {
+    // Unlike an ordinary member cut, the envelope around a conditional is itself
+    // a survey fact. The closed A6 waiver exposes that envelope to the fold.
+    let conditional = "#if 1\ninline int together() { return 4; }\n\
+        inline int guarded() { return 5; }\n#endif\ninline int later_hold() { return 6; }\n";
+    assert_a6_arm_closure(false, true, true, conditional);
 }
 
 /// Both commands read the same header and cut. The active command executes the
 /// scope-changing macro redefinition, which Kiln refuses even with A6 enabled.
-fn assert_a6_arm_closure(second_reads_arm: bool, opt_in: bool, expected_move: bool) {
+fn assert_a6_arm_closure(
+    second_reads_arm: bool,
+    opt_in: bool,
+    expected_move: bool,
+    conditional: &str,
+) {
     let root = test_root("placement-a6");
     let header = root.join("placement.h");
     let first = root.join("first.cpp");
@@ -121,7 +140,7 @@ fn assert_a6_arm_closure(second_reads_arm: bool, opt_in: bool, expected_move: bo
         &header,
         format!(
             "{arm}\n#define WRAP namespace hidden {{\nWRAP\n#undef WRAP\n#define WRAP }}\nWRAP\n#endif\n\
-             namespace legacy {{\ninline int move() {{ return 1; }}\nnamespace {{\n\
+             namespace legacy {{\ninline int move() {{ return 1; }}\n{conditional}namespace {{\n\
              int stay() {{ return 2; }}\nint other() {{ return 3; }}\n}}\n}}\n"
         ),
     )
@@ -135,7 +154,11 @@ fn assert_a6_arm_closure(second_reads_arm: bool, opt_in: bool, expected_move: bo
         )
         .unwrap();
     }
-    fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
+    let mut stays = "stay legacy::(anonymous namespace)::stay()\n".to_owned();
+    if !conditional.is_empty() {
+        stays.push_str("stay legacy::guarded()\nstay legacy::later_hold()\n");
+    }
+    fs::write(&policy, stays).unwrap();
 
     let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
     let second_flag = if second_reads_arm { "-DA6_SCOPE" } else { "-UA6_SCOPE" };
@@ -191,6 +214,26 @@ fn assert_a6_arm_closure(second_reads_arm: bool, opt_in: bool, expected_move: bo
             .is_some_and(|used| get_field(used, "A6-observed-configurations").is_some())
     });
     assert_eq!(used, expected_move, "{assumptions:?}");
+    if !conditional.is_empty() {
+        let plan = Digest::from_hex(get_str(&report, "plan").unwrap()).unwrap();
+        let basis = BasisRoot::from_bytes(&fs::read(store.join("basis.1")).unwrap()).unwrap();
+        let store = Store::open(&store, Access::Shared).unwrap();
+        assert_eq!(basis.observers.len(), 2);
+        for observer in basis.observers {
+            let facts = |round| {
+                let bytes = store.read_shard(&plan, Phase::Map, round, &observer).unwrap().unwrap();
+                Shard::from_bytes(&bytes).unwrap().facts.unwrap()
+            };
+            let qualified = facts(1 << 61);
+            assert_ne!(facts(0), qualified, "the member envelope needs a closed assumption");
+            assert_eq!(facts(1), qualified, "every member fact must recheck byte for byte");
+        }
+        assert!(
+            assumptions
+                .iter()
+                .all(|round| get_field(round, "basis_verified") == Some(&Value::Bool(true)))
+        );
+    }
 
     let patch = fs::read_to_string(patch).unwrap_or_default();
     assert_eq!(patch.contains("+namespace acme {"), expected_move, "{patch}");
