@@ -172,6 +172,11 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     }
     let pins = set.movers.clone();
     let refuse = |note: String| Ok(WrapPlan::Refuse { note, pins: pins.clone() });
+    let trace = first_mover.is_some()
+        && std::env::var_os("SLIP_DEMANGLE_CUT_TRACE").is_some()
+        && [b"ItaniumDemangle.h".as_slice(), b"StringViewExtras.h", b"Utility.h"]
+            .iter()
+            .any(|suffix| root.path.ends_with(suffix));
 
     let mut halves = Vec::new();
     let mut runs = Vec::new();
@@ -181,7 +186,12 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 halves.push((root.file, half));
                 Some(cut)
             }
-            Err(note) => return refuse(note),
+            Err(note) => {
+                if trace {
+                    trace_demangle_cut(unit, root, "leading", cut, None, &note, pins.len());
+                }
+                return refuse(note);
+            }
         }
     } else {
         None
@@ -237,7 +247,20 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             }
             let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
                 Ok(c) => c,
-                Err(note) => return refuse(note),
+                Err(note) => {
+                    if trace {
+                        trace_demangle_cut(
+                            unit,
+                            root,
+                            "stayer",
+                            run.lo,
+                            Some(run.hi),
+                            &note,
+                            pins.len(),
+                        );
+                    }
+                    return refuse(note);
+                }
             };
             halves.push((
                 root.file,
@@ -256,6 +279,58 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         }
     }
     Ok(WrapPlan::Wrap { halves, runs, pins, first_cut })
+}
+
+fn trace_demangle_cut(
+    unit: &Unit<'_>,
+    root: &WrapRoot<'_>,
+    stage: &str,
+    lo: u64,
+    hi: Option<u64>,
+    note: &str,
+    pins: usize,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let file = String::from_utf8_lossy(root.path);
+    let short = file.rsplit('/').next().unwrap_or(&file);
+    let mut trace = format!(
+        "demangle-cut {short} root={} stage={stage} lo={lo} hi={hi:?} pins={pins} note={note}",
+        root.open_offset,
+    );
+    for (edge, offset) in [("lo", Some(lo)), ("hi", hi)] {
+        let Some(offset) = offset.and_then(|offset| u32::try_from(offset).ok()) else { continue };
+        let at = sm.loc(root.file, offset);
+        let placement = unit.placement_admissible(root.file, offset);
+        trace.push_str(&format!(
+            " {edge}:at={at:?}:placement={placement:?}:token_end={:?}",
+            unit.token_end(at).and_then(|end| sm.offset_of(end))
+        ));
+        if let Ok(placement) = placement {
+            for (side, decl) in [("prev", placement.prev), ("next", placement.next)] {
+                let Some(decl) = decl else { continue };
+                let name =
+                    ast.decls.get(decl).name().as_ident().map(|name| ast.symbols().as_str(name));
+                let rows: Vec<_> = ast
+                    .decl_extents
+                    .rows_of(decl)
+                    .map(|extent| {
+                        let opening = extent.full.lo;
+                        let ending = extent.full.hi;
+                        (
+                            opening == at,
+                            sm.offset_of(opening),
+                            sm.offset_of(sm.expansion_span(opening).lo),
+                            sm.offset_of(ending),
+                            sm.offset_of(sm.expansion_span(ending).hi),
+                        )
+                    })
+                    .collect();
+                trace.push_str(&format!(" {side}:{name:?}:{decl:?}:rows={rows:?}"));
+            }
+        }
+    }
+    eprintln!("{trace}");
 }
 
 /// Loads the shared pins and stayer runs for an ordinary file-written root.
