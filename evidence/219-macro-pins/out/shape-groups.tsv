@@ -1,0 +1,5 @@
+shape-01	4	map_macro_body	declarative	claim_only	declaration:body,declarator:body	function	Owned	no_paste_witness	no_stringize_witness	include_guard	witnessed
+shape-02	4	map_macro_body	declarative	claim_only	declaration:body,declarator:body,namespace_brace:body	function	Owned	no_paste_witness	no_stringize_witness	include_guard	witnessed
+shape-03	2	mixed_member_invocation	no_map_note	member	declaration:body,declarator:argument,declarator:body,declarator:made:Paste	function	Builtin,Owned	paste	stringize	include_guard,non_guard_conditional,unconditional	witnessed
+shape-04	8	mixed_member_invocation	no_map_note	member	declaration:body,declarator:body	function	Owned	no_paste_witness	no_stringize_witness	include_guard	witnessed
+shape-05	25	rename_projection	declarative,unnoted	opening	declaration:body,declarator:body,namespace_brace:body	function	Owned	no_paste_witness	no_stringize_witness	include_guard	witnessed
