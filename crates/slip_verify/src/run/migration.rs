@@ -482,25 +482,7 @@ impl Report {
                 && self.header.declared == input.declared
                 && self.header.round == input.round
         });
-        let mut global = BTreeSet::new();
-        if overlay.is_none()
-            || self.selected != self.header.plan_observers
-            || readers.values().any(|row| !can_scope(row.state))
-        {
-            global.insert(MigrationReason::Coverage);
-        }
-        if self.kept_rejected().next().is_some() {
-            global.insert(MigrationReason::Stale);
-        }
-        if self.has_rules()
-            && self
-                .ownership
-                .as_ref()
-                .is_none_or(|o| o.issue_count() > 0 || o.folded_observers != self.rule_use_folded)
-        {
-            global.insert(MigrationReason::Ownership);
-        }
-
+        let mut global = self.migration_global_reasons(overlay, &readers);
         let site_overlay = overlay.filter(|_| !global.contains(&MigrationReason::Coverage));
         let sites = CheckedSites::check(input.sites, site_overlay, &readers);
         if sites.unknown_scope {
@@ -581,6 +563,32 @@ impl Report {
             parsed_readers,
             unparsed_files,
         })
+    }
+
+    fn migration_global_reasons(
+        &self,
+        overlay: Option<&OverlayRun>,
+        readers: &BTreeMap<Digest, &ObserverRow>,
+    ) -> BTreeSet<MigrationReason> {
+        let mut global = BTreeSet::new();
+        if overlay.is_none()
+            || self.selected != self.header.plan_observers
+            || readers.values().any(|row| !can_scope(row.state))
+        {
+            global.insert(MigrationReason::Coverage);
+        }
+        if self.kept_rejected().next().is_some() {
+            global.insert(MigrationReason::Stale);
+        }
+        if self.has_rules()
+            && self
+                .ownership
+                .as_ref()
+                .is_none_or(|o| o.issue_count() > 0 || o.folded_observers != self.rule_use_folded)
+        {
+            global.insert(MigrationReason::Ownership);
+        }
+        global
     }
 
     fn failed_spelling_files(
