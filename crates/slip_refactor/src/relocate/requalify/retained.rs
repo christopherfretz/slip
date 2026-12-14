@@ -7,7 +7,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, SplitSegment};
+use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsRef, SplitSegment};
 use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
@@ -206,7 +206,17 @@ pub(super) fn namespace_projection<'u>(
         .into_iter()
         .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
         .collect();
-    NamespaceLookupAt::with_split_segments(unit.ast(), unit.sm(), &segments, new_root, &[]).ok()
+    let view =
+        NamespaceLookupAt::with_split_segments(unit.ast(), unit.sm(), &segments, new_root, &[])
+            .ok()?;
+    // WP-5160 can assume a retained nomination has been respelled. The pair
+    // planner does not write that edit, so it cannot use this projection.
+    if view.split_renamed_directive_candidates().into_iter().any(|(_, directive)| {
+        matches!(view.split_directive_renamed(directive), Ok(Some(NsRef::Real(_))))
+    }) {
+        return None;
+    }
+    Some(view)
 }
 
 fn added_directive<'a>(
@@ -315,6 +325,19 @@ pub(super) fn session<'u>(
             },
         )
     };
+    // The payload models directive insertions only. Every respelling Kiln
+    // assumes would need a certified edit to the written nomination itself.
+    if let Ok(session) = &result
+        && let Some(&directive) = session.respelled_directives().first()
+    {
+        return Ok(Some(Err(SplitSegmentRefusal {
+            segment: None,
+            opening: None,
+            boundary: None,
+            decl: ast.written_refs.get(directive).enclosing,
+            reason: RequalReason::DirectiveNomination,
+        })));
+    }
     Ok(Some(result))
 }
 
@@ -324,10 +347,16 @@ mod tests {
     use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::source::Span;
     use slip_kiln::tree::Tree;
+    use slip_model::edits::tiers;
+    use slip_model::hash::content_digest;
+    use slip_model::migrate_survey::DirectiveAfter;
+    use slip_model::transform::Ownership;
+    use slip_model::{FileRef, Piece};
 
     use super::*;
     use crate::case_scratch::Scratch;
-    use crate::relocate::blocks::build_root_segments;
+    use crate::relocate::blocks::{MigrateClaimBuilder, build_root_segments};
+    use crate::relocate::requalify::udir::Applied;
     use crate::relocate::wrap::WrapRun;
 
     #[test]
@@ -344,6 +373,105 @@ mod tests {
             })
         );
         assert_eq!(require_placed_members(&[]), Ok(()));
+    }
+
+    /// WP-5160 and `spec/migrate.md` §11.4: the retained declarator proof
+    /// needs the directive's certified respelling in the plan payload.
+    #[test]
+    fn wp448_refuses_a_projection_requiring_a_written_directive_edit() {
+        const SOURCE: &[u8] = b"namespace legacy { namespace sys { int stays(); } }
+namespace legacy { namespace sys { int moves(); } }
+using namespace legacy;
+using namespace sys;
+";
+        let scratch = Scratch::in_test_root_or_temp("wp448-retained-directive").unwrap();
+        let tree = Tree::new(&scratch, "projection", &[("main.cpp", SOURCE)]).unwrap();
+        let observer = tree.observer("main.cpp", "c++17", &[]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let (_, ran) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let file = unit.main_file().unwrap();
+                let root = ast.namespace_defs().filter(|def| def.parent == ast.tu).nth(1).unwrap();
+                let root_name = root.name.unwrap();
+                let offset = |at| u64::from(sm.offset_of(at).unwrap().1);
+                let files = |id| {
+                    (id == file).then(|| FileRef {
+                        path: unit.real_path(file).unwrap().to_vec(),
+                        size: SOURCE.len() as u64,
+                        content: content_digest(SOURCE),
+                    })
+                };
+                let ownership = Ownership {
+                    owned: vec![files(file).unwrap().path],
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let mut builder = MigrateClaimBuilder::new();
+                builder
+                    .push_replace(
+                        file,
+                        offset(root_name.lo),
+                        offset(root_name.hi),
+                        vec![Piece::Literal(b"mason".to_vec())],
+                        vec![],
+                        tiers::T0,
+                        None,
+                        &files,
+                    )
+                    .unwrap();
+                let rule = MigrateRule::parse("legacy", "mason").unwrap();
+                let world = World::build(unit, &rule, &ownership, &builder).unwrap();
+                let unpaired = session(unit, &rule, &world, &[], &AfterImage::new());
+                assert!(unpaired.unwrap().unwrap().is_ok());
+
+                let mut directives = ast
+                    .written_refs
+                    .iter()
+                    .filter_map(|(id, row)| (row.role == RefRole::UsingDirective).then_some(id));
+                let first = ast.written_refs.get(directives.next().unwrap()).enclosing.unwrap();
+                let second = directives.next().unwrap();
+                let semi = ast.decl_extents.get(first).unwrap().semi().unwrap();
+                let path = vec![ast.symbols().intern("mason")];
+                let added =
+                    added_directive(unit, first, file, offset(semi.hi), &path, None).unwrap();
+                let proof = RequalSession::with_retained_openings(
+                    ast,
+                    sm,
+                    unit.pp_record().unwrap(),
+                    &[root.decl],
+                    path[0],
+                    &[added],
+                )
+                .unwrap();
+                assert_eq!(proof.respelled_directives(), [second]);
+                let image = AfterImage::from([(
+                    first,
+                    Applied {
+                        after: DirectiveAfter::Pair,
+                        edit: UdirEdit::Pair {
+                            file,
+                            at: offset(semi.hi),
+                            semi_lo: offset(semi.lo),
+                            path,
+                            pieces: vec![],
+                            subjects: vec![],
+                            rooted: false,
+                            old_site: None,
+                        },
+                    },
+                )]);
+                let refusal =
+                    session(unit, &rule, &world, &[], &image).unwrap().unwrap().unwrap_err();
+                assert_eq!(refusal.reason, RequalReason::DirectiveNomination);
+                assert_eq!(refusal.decl, ast.written_refs.get(second).enclosing);
+            })
+            .unwrap();
+        ran.expect("Kiln parsed the directive fixture");
     }
 
     /// Use the same projection and directive conversion as the renderer.
