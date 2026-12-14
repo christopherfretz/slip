@@ -214,8 +214,7 @@ pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId
     name_word(w, s, n.a, row("ExprNode/UnresolvedLookupExpr.a"));
     let ds = decl_list(w, s, n.b, row("ExprNode/UnresolvedLookupExpr.b"));
     let start = s.as_bytes().len();
-    let found = w.forwarded_found(&ds);
-    let encoded = w.write_refs_sorted_encoded(s, &found);
+    let encoded = w.write_refs_sorted_encoded(s, &ds);
     let end = s.as_bytes().len();
     w.relax_set_candidate(
         s,

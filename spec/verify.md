@@ -2058,16 +2058,16 @@ their shadows.
   the physical using-declaration chain as recorded by Kiln.
 
 In the comparison view, step 2 omits the certified added
-using-declaration and shadow units. Each allowed post-image found set
-replaces those exact shadows with their recorded targets, which compare
-under the same mapping as ordinary references. The set encoding then
-sorts and collapses duplicate members. Comparison of the projected view
-requires equality of selection rows. An independent relaxed-set waiver
-cannot approve a differing projected comparison.
+using-declaration and shadow units. Normal digest comparison still
+requires equality of the found sets and selected bindings. Kiln records
+the function targets in the set and the shadows in the separate route.
+The digest compares those target keys with the ordinary mapping, sorting
+and collapsing duplicates. An independent relaxed-set waiver cannot
+approve a differing projected comparison.
 
 | Stream position | Comparison for D-2a |
 | --- | --- |
-| `UnresolvedLookupExpr` ordinary found set and its `Fact::Found` spelling fact | Transparent for certified shadows. Both represent the same namespace function candidates as their underlying declarations. |
+| `UnresolvedLookupExpr` ordinary found set and its `Fact::Found` spelling fact | Strict target sets. The existing encoding reads the target declarations from `UnresolvedLookupExpr.b`; `Ast::unresolved_found_pairs` supplies the separate shadow evidence through Kiln's route query. |
 | Operator lookup sets and `Fact::Oper` | Strict. `Fact::Oper` already records Kiln's operator function targets. The separate `found` fields retain any shadow used to reach those targets. |
 | `TypeView::Using` and `TemplateName::Using` | Strict. |
 | Namespace qualifier routes and namespace fingerprints | Strict. |

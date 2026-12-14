@@ -33,18 +33,25 @@ struct Entry {
 
 /// The `digests` section of the written units.
 pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Totals) {
+    build_selected(written.iter(), detail)
+}
+
+pub(crate) fn build_selected<'w>(
+    written: impl Iterator<Item = &'w Written> + Clone,
+    detail: &Detail<'_>,
+) -> (Digests, Totals) {
     // The rule of `ns_refs::alternates` (WP-106 fix round 5, SF-B):
     // every refusal runs before the alternates, so an indeterminate unit
     // never has one.
     #[cfg(debug_assertions)]
-    for u in written {
+    for u in written.clone() {
         debug_assert!(
             u.cause().is_none() || u.alternates().is_empty(),
             "an indeterminate unit has alternates (cause {:?})",
             u.cause()
         );
     }
-    let any_alts = written.iter().any(|u| !u.alternates().is_empty());
+    let any_alts = written.clone().any(|u| !u.alternates().is_empty());
     let differing: Option<Vec<GroupSum>> = match detail {
         Detail::Differing(sums) => {
             let mut v = sums.to_vec();
@@ -59,8 +66,8 @@ pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Total
     build_with_alternates(written, detail, differing.as_deref())
 }
 
-fn build_with_alternates(
-    written: &[Written],
+fn build_with_alternates<'w>(
+    written: impl Iterator<Item = &'w Written>,
     detail: &Detail<'_>,
     differing: Option<&[GroupSum]>,
 ) -> (Digests, Totals) {
@@ -206,8 +213,8 @@ fn unit_flags(u: &Written) -> u64 {
 /// `slip parse` walk; WP-210): buckets directly into `Vec<Unit>` keyed by
 /// interned `(class, file_ptr)` to avoid per-unit `BTreeMap` path
 /// comparisons and `Entry` allocations, then merges by `(class, file)`.
-fn build_plain(
-    written: &[Written],
+fn build_plain<'w>(
+    written: impl Iterator<Item = &'w Written>,
     detail: &Detail<'_>,
     differing: Option<&[GroupSum]>,
 ) -> (Digests, Totals) {

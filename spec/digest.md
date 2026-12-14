@@ -2758,25 +2758,25 @@ same candidates and of the exact same kinds, and equal `sel`:
 
 ### 8.2 Declared forwarder view
 
-Verify may request a second walk of an already parsed post-image over
-the exact using-declarations of `verify.md` §4.0. The view is local to
-that comparison. It has no effect on the strict unit stream, digest
-scheme or published shard digest. An in-memory evidence record for
+Verify may request a second grouping of the post-image digest units
+using the exact using-declarations of `verify.md` §4.0. The view is local
+to that comparison. The strict unit stream, digest scheme and published
+shard digest use the original units. An in-memory evidence record for
 each using-declaration names the declaration unit, its shadow units,
 and each target's comparison key. The shadow's typed target record in
 Kiln supplies that reference, as it does for the existing shadow key
 encoder. Reading the record directly lets Verify check the known target
 with the ordinary mapping without changing the digest scheme.
 
-When writing an `UnresolvedLookupExpr` ordinary found set or its
-`Fact::Found` own-spelling fact, the view replaces a certified shadow's declaration
-ID with its recorded target ID before the ordinary reference encoder
-maps, sorts and deduplicates the set. Keys and ownership probes do
-not use this substitution. All other stream positions use their
-ordinary encoding. The view leaves the declarations and shadows
-available to that walk and omits only their certified declaration
-units from the final comparison groups. Verify checks those omissions
-against the strict pre-image before using the view.
+The `UnresolvedLookupExpr` ordinary found set and its `Fact::Found`
+own-spelling fact already encode the target declarations in Kiln's
+expression record. The shadow provenance lives separately and can
+certify a forwarder route. The ordinary reference encoder maps, sorts
+and deduplicates the target set. The walk reads the using-declarations
+and shadows as usual. The view omits only their certified units from
+the comparison groups. Verify
+checks those omissions against the strict pre-image before using the
+view.
 
 ## 9. Values that come from names and positions
 
