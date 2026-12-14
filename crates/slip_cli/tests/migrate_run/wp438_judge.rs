@@ -361,13 +361,13 @@ void yaml::retained() {}
 "#;
     // Keep the spelling offer in a healthy reader so it is confirmed on the
     // recheck, even though the reader of the pending pair is still diagnosed.
-    let other = r#"namespace legacy::yaml { int late_mover() { return 7; } }
+    let other = r"namespace legacy::yaml { int late_mover() { return 7; } }
 namespace legacy {
 template<class T> int pick(T t) { return int(t); }
 }
 template<class T> int call(T t) { return legacy::pick(t); }
 int use_pick() { return call(42); }
-"#;
+";
     let summary = run_with_options(
         &root,
         "2",
