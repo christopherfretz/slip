@@ -4441,9 +4441,13 @@ If the lift stalls with that error, restore the ties for forwarders or
 bridged sites in its file, then for forwarders seen by its reader if the
 file supplies no such ties. If neither supplies ties, stop the lift.
 A pass that reinstates a refuted forwarder spends `--forwarder-rounds`
-(default six) in place of a D-1 ladder pass. Once that budget is exhausted,
-restore the ties for statements that no pass has proved when a pass
-refutes a forwarder. Check the exact last lift image even after the
+(default six) in place of a D-1 ladder pass. If the pass restores a
+new tie within that budget, the refold does not also consume an ordinary
+`--max-rounds` slot. Any independent ordinary pins from that pass still
+join before the refold and count against the pin limit. Once the
+forwarder budget is exhausted, restore the ties for statements that no
+pass has proved when a pass refutes a forwarder. That restoration cannot
+extend the round cap. Check the exact last lift image even after the
 ladder budget is spent. A lift that hits its round cap or ends with an
 unchecked image leaves the committed floor as the result.
 

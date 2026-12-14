@@ -21,6 +21,17 @@ const POLICY: &str =
     "stay legacy::leading::holder\nstay legacy::leading::f(long)\nstay legacy::trailing::f\n";
 
 fn run(root: &Path, mode: &str, policy: &str, files: &[(&str, &str)], units: &[&str]) -> Value {
+    run_with(root, mode, policy, files, units, &[])
+}
+
+fn run_with(
+    root: &Path,
+    mode: &str,
+    policy: &str,
+    files: &[(&str, &str)],
+    units: &[&str],
+    options: &[&str],
+) -> Value {
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
     for (file, source) in files {
@@ -46,6 +57,7 @@ fn run(root: &Path, mode: &str, policy: &str, files: &[(&str, &str)], units: &[&
         "33554432",
         mode,
     ]);
+    args.extend(os(options));
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src),
@@ -322,6 +334,7 @@ int f(int n) { return n; }
 template<class T> int holder(T n) { return f(n); }
 int other() { return 1; }
 }
+
 int main() { return legacy::leading::holder(0); }
 ";
     let candidate = test_root("d2a-resident");
@@ -396,6 +409,70 @@ int main() { return legacy::trailing::other(); }
     let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
     wp343_compile_image(
         "d2a-resident-type",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+/// Spec migrate §11.9, D-2r-1. A refuted statement and its rechecked
+/// image use the separate forwarder and ordinary fold budgets.
+#[test]
+fn d2r1_refuted_forwarder_refolds_within_its_own_budget() {
+    let source = padded(&format!(
+        "{BOTH}\n{}",
+        r"
+namespace acme::resident { int f(long n) { return int(n) + 10; } }
+namespace legacy::resident {
+int f(int n) { return n; }
+template<class T> int holder(T n) { return f(n); }
+int other() { return 1; }
+}
+"
+    ));
+    let policy = format!("{POLICY}stay legacy::resident::holder\n");
+    let files = [("m.cpp", source.as_str())];
+    let control = test_root("d2r1-forwarder-budget-zero");
+    let off =
+        run_with(&control, "--forwarders=off", &policy, &files, &["m.cpp"], &["--max-rounds=1"]);
+    let patch = fs::read(control.join("final.patch")).unwrap();
+    let capped = run_with(
+        &control,
+        "--forwarders=on",
+        &policy,
+        &files,
+        &["m.cpp"],
+        &["--max-rounds=1", "--forwarder-rounds=0"],
+    );
+    assert_eq!(get_str(stage(&capped, "result"), "stage"), Some("floor"));
+    assert_eq!(get_str(stage(&capped, "lift"), "stop_reason"), Some("max_rounds"));
+    assert_eq!(get_str(&capped, "overlay"), get_str(&off, "overlay"));
+    assert_eq!(fs::read(control.join("final.patch")).unwrap(), patch);
+
+    let candidate = test_root("d2r1-forwarder-budget-one");
+    let on = run_with(
+        &candidate,
+        "--forwarders=on",
+        &policy,
+        &files,
+        &["m.cpp"],
+        &["--max-rounds=1", "--forwarder-rounds=1"],
+    );
+    assert_eq!(get_str(stage(&on, "result"), "stage"), Some("lift"), "{on:?}");
+    let [refused, rechecked] = stage_rounds(stage(&on, "lift")) else {
+        panic!("expected one repair and one exact recheck: {on:?}");
+    };
+    assert_eq!(get_u64(refused, "forwarder_reinstated"), Some(1), "{refused:?}");
+    assert_eq!(get_u64(refused, "judge_forwarder_passes"), Some(1), "{refused:?}");
+    assert_eq!(get_u64(rechecked, "m4.rq.judge.passes"), Some(1), "{rechecked:?}");
+    assert_eq!(get_str(rechecked, "stop_reason"), Some("refusal_free"), "{rechecked:?}");
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    assert!(patch.contains("using ::acme::leading::f;"), "{patch}");
+    assert!(patch.contains("using ::legacy::trailing::f;"), "{patch}");
+    assert!(!patch.contains("using ::acme::resident::f;"), "{patch}");
+    wp343_compile_image(
+        "d2r1-forwarder-budget",
         &candidate.join("src"),
         &candidate.join("vfs.json"),
         &["m.cpp"],

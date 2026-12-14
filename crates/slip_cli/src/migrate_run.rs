@@ -847,10 +847,9 @@ fn run_stage(
     let file_source = DiskFileSource;
     let part_loader = StoreBasisParts(store);
 
-    // WP-361: a round that grows the fallback set takes no pins and does not
-    // count toward `max_rounds`. Each such round adds at least one of the plan's
-    // finitely many directives, so the run takes at most `max_rounds` plus the
-    // number of directives in the plan's files.
+    // The floor may refold after growing the directive fallback set (WP-361).
+    // The lift may refold after an exact judge pass restores a forwarder tie
+    // within its separate forwarder budget.
     let mut growth_rounds = 0u64;
     let mut stage_round = 0u64;
     while stage_round < a.max_rounds.saturating_add(growth_rounds) {
@@ -1304,6 +1303,8 @@ fn run_stage(
             state.reinstate(judge_counts.forwarder_refusals.iter().map(|(&pair, &why)| (pair, why)))
         }) as u64;
         refusal_pins.fallback_grows |= reinstated > 0;
+        let forwarder_refold =
+            reinstated > 0 && (1..=a.forwarder_rounds).contains(&judge_counts.forwarder_passes);
         if let Some(state) = &forwarder_state {
             write_store_file_atomic(
                 store,
@@ -1352,7 +1353,7 @@ fn run_stage(
                 &pins.adopted,
                 newly_failed,
                 dropped,
-                at_limit,
+                at_limit && !forwarder_refold,
                 a.max_pins,
                 start.kind,
             )
@@ -1417,7 +1418,7 @@ fn run_stage(
                 fallback.extend(contests.sites);
                 fallback_added =
                     (fallback.len() - before + judge_counts.pair_fallback.len()) as u64;
-                if !lift && fallback_added > 0 {
+                if forwarder_refold || (!lift && fallback_added > 0) {
                     growth_rounds += 1;
                 }
                 frozen_added = join_failed_maps(&mut frozen, &tracks, round);
