@@ -31,6 +31,32 @@ def read_traces(replay_root):
     return by_site
 
 
+def name_shapes(typed):
+    _, _, _, role, tier, flags, extra, qualifiers, operator, routes = typed
+    shapes = {f"role:{role}", f"tier:{tier}"}
+    # Kiln WrittenRef flags retain dependency independently of the observed
+    # ordinary and selected routes.
+    if int(flags) & 1 or int(extra) & 1:
+        shapes.add("dependent")
+    if int(extra) & 8:
+        shapes.add("dependent_call")
+    if int(qualifiers) or "qualified:" in routes:
+        shapes.add("qualified")
+    if operator == "true":
+        shapes.add("operator")
+    if "directive=true" in routes:
+        shapes.add("using_directive")
+    if "shadow=true" in routes:
+        shapes.add("using_shadow")
+    if "adl:" in routes or "adl_friend:" in routes:
+        shapes.add("adl")
+    if "adl_friend:" in routes:
+        shapes.add("adl_friend")
+    if "ordinary:" in routes:
+        shapes.add("ordinary")
+    return shapes
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roster", type=Path)
@@ -42,6 +68,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     keys = {}
     errors = defaultdict(set)
+    shapes = defaultdict(set)
     untraced = defaultdict(set)
 
     with args.roster.open(newline="") as source, (args.output / "site-evidence.tsv").open("w", newline="") as dest:
@@ -57,17 +84,26 @@ def main():
                 untraced[key].add(site)
             for typed in sorted(traces):
                 errors[key].add(typed[0])
+                shapes[key].update(name_shapes(typed))
                 writer.writerow((key, row["unit"], *site, row.get("availability", "candidate"), *typed))
 
     counts = Counter()
+    shape_counts = Counter()
     with (args.output / "key-evidence.tsv").open("w", newline="") as dest:
         writer = csv.writer(dest, delimiter="\t", lineterminator="\n")
-        writer.writerow(("key", "unit", "key_classes", "typed_signature", "untraced_sites"))
+        writer.writerow(("key", "unit", "key_classes", "typed_signature", "shapes", "untraced_sites"))
         for key, (unit, classes) in sorted(keys.items()):
             signature = "|".join(sorted(errors[key])) or "untraced"
-            writer.writerow((key, unit, classes, signature, len(untraced[key])))
+            writer.writerow((key, unit, classes, signature, "|".join(sorted(shapes[key])), len(untraced[key])))
             cohort = "pure" if classes == NOTE else "mixed" if NOTE in classes.split("|") else "candidate"
             counts[cohort, signature] += 1
+            for shape in shapes[key]:
+                shape_counts[cohort, signature, shape] += 1
+    with (args.output / "shapes.tsv").open("w", newline="") as dest:
+        writer = csv.writer(dest, delimiter="\t", lineterminator="\n")
+        writer.writerow(("cohort", "typed_signature", "shape", "keys"))
+        for (cohort, signature, shape), count in sorted(shape_counts.items()):
+            writer.writerow((cohort, signature, shape, count))
     if args.require_covered_keys and any(not errors[key] for key in keys):
         missing = sum(not errors[key] for key in keys)
         raise SystemExit(f"{missing} roster keys have no typed observer trace")

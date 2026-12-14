@@ -23,6 +23,8 @@ Constrain each raw refusal to be active or deferred. A macro or an ineligible re
 
 Five lookup-class keys could also have an `anchor_unnamed` pin after local propagation. The global mixed-class count requires two of the five. Of the ten candidate pairs, only the two `llvm::dyn_cast_if_present` keys (`1a814c93f…`, `659c9a65b…`) satisfy the retained evidence on both runs. The three sole-reason keys are `llvm::support::detail::RepeatAdapter`, `llvm::support::detail::PadAdapter`, and `llvm::support::endian::Writer`.
 
+The potential active ranges put 276 control keys exclusively in file text, 79 exclusively in macro text, and 3 in both. The corresponding OFF counts are 275, 79, and 3. The archives retain a macro marker on the refusal. Exact tier, looked-up name role, and binding routes require the typed replay.
+
 ## Guarded reopening with an existing split proof
 
 The reduction in `evidence/218-pin-census/repros/guarded-reopening` puts a guarded, read-only reopening of `legacy::detail` in a header and moves a different opening. The whole-child counterfactual returns `NotPlainText` on the read-only opening. The actual split retains that opening. The call `detail::f` and the type `S` have the same failure in file text and in macro argument text. D-1 post-certifies the file-text pair. The macro-argument pair emits zero offers and pins both keys.
