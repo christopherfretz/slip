@@ -2,13 +2,14 @@
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 3 ]]; then
-    printf 'usage: %s KEPT_RUN OUTPUT [lookup-only|lookup-and-stringized]\n' "$0" >&2
+    printf 'usage: %s KEPT_RUN OUTPUT [lookup-only|lookup-and-stringized|lookup-stringized-memorybuffer]\n' "$0" >&2
     exit 2
 fi
 mode=${3:-lookup-only}
 case "$mode" in
     lookup-only) count=68 ;;
     lookup-and-stringized) count=104 ;;
+    lookup-stringized-memorybuffer) count=141 ;;
     *) printf 'unknown projection mode: %s\n' "$mode" >&2; exit 2 ;;
 esac
 mkdir -p "$2"
