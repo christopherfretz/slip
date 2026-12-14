@@ -63,6 +63,34 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
     part_loader: &L,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<(MigratePlan, Survey), String> {
+    plan_unit_with_judge_sites(
+        unit,
+        rule,
+        ownership,
+        transform_id,
+        basis_root,
+        part_loader,
+        subject_path,
+        false,
+    )
+}
+
+/// As [`plan_unit_for_harness`], with optional D-1 offers from the claim writer.
+///
+/// # Errors
+///
+/// The ordinary planning and survey failures.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    transform_id: Digest,
+    basis_root: &BasisRoot,
+    part_loader: &L,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    judge_sites: bool,
+) -> Result<(MigratePlan, Survey), String> {
     require_harness_gate()?;
     let input = unit_plan_input(unit, subject_path);
     let mut keys = Keys::new(&input);
@@ -78,6 +106,9 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
     // WP-351: the survey walks the directives the claims leave unpaired, so it
     // runs after them.
     let mut block_plan = builder.clone();
+    if judge_sites {
+        builder.enable_judge_sites();
+    }
     write_requalify_claims(
         unit,
         rule,
@@ -185,6 +216,17 @@ pub fn pin_none_causes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<String>> 
     out
 }
 
+/// The original directive offsets carried by a guarded pair that survived reduction.
+pub fn guarded_directive_pair_origins(
+    edit: &slip_model::editset::InsertEdit,
+) -> impl Iterator<Item = u64> + '_ {
+    edit.notes.iter().filter_map(|note| {
+        let raw = note.strip_prefix(requalify::claims::GUARDED_PAIR_NOTE.as_bytes())?;
+        let offset = std::str::from_utf8(raw).ok()?.parse().ok()?;
+        (offset < edit.token.lo && edit.token.hi == edit.at).then_some(offset)
+    })
+}
+
 /// WP-361: the directive contests of a reduced [`EditSet`] ([`DirectiveContests`]).
 pub fn directive_contests(edit_set: &EditSet) -> DirectiveContests {
     let mut out = DirectiveContests::default();
@@ -244,6 +286,15 @@ pub fn directive_contests(edit_set: &EditSet) -> DirectiveContests {
 /// plan's directive fallback set cures) still block but pin nothing and are never
 /// `pin none`.
 pub fn collect_refusal_pins_except(edit_set: &EditSet, cured: &DirectiveContests) -> RefusalPins {
+    collect_refusal_pins_deferring(edit_set, cured, &BTreeSet::new())
+}
+
+/// Ignore candidate-site pins for this fold while retaining its refused state.
+pub fn collect_refusal_pins_deferring(
+    edit_set: &EditSet,
+    cured: &DirectiveContests,
+    deferred: &BTreeSet<Place>,
+) -> RefusalPins {
     let mut out = RefusalPins::default();
     if edit_set.state == SetState::Accepted {
         return out;
@@ -258,6 +309,9 @@ pub fn collect_refusal_pins_except(edit_set: &EditSet, cured: &DirectiveContests
         blocking_sites += 1;
         if let Some(fi) = r.file {
             let at = Place { file: fi, lo: r.lo, hi: r.hi };
+            if r.macro_site.is_none() && can_defer(r.cause, r.reason) && deferred.contains(&at) {
+                continue;
+            }
             if r.cause == Cause::Contested && cured.ranges.contains(&at) {
                 out.fallback_grows = true;
                 continue;
@@ -391,11 +445,31 @@ pub fn pins_by_class(edit_set: &EditSet) -> PinsByClass {
 /// [`pins_by_class`], where the refusals of `cured` (WP-361) are of the class
 /// [`PinsByClass::FALLBACK`] and pin nothing (never `pin none`).
 pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> PinsByClass {
+    pins_by_class_deferring(edit_set, cured, &BTreeSet::new())
+}
+
+/// Classify only the pins available to this fold.
+pub fn pins_by_class_deferring(
+    edit_set: &EditSet,
+    cured: &DirectiveContests,
+    deferred: &BTreeSet<Place>,
+) -> PinsByClass {
     let mut out = PinsByClass::default();
     if edit_set.state == SetState::Accepted {
         return out;
     }
-    let mut note = |class: String, site: Option<PinSite>, in_macro: bool| {
+    let mut note = |cause: Cause, reason: Reason, site: Option<PinSite>, in_macro: bool| {
+        if !in_macro
+            && can_defer(cause, reason)
+            && matches!(site, Some(PinSite::Range(at)) if deferred.contains(&at))
+        {
+            return;
+        }
+        let class =
+            if cause == Cause::SiteRefused { reason.name() } else { cause.name() }.to_owned();
+        if cause == Cause::NoEdit {
+            return;
+        }
         let is_cured = match site {
             Some(PinSite::Range(at)) => cured.ranges.contains(&at),
             Some(PinSite::Insert(at)) => cured.inserts.contains(&at),
@@ -429,23 +503,14 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
             ke.1 += 1;
         }
     };
-    let class_of = |cause: Cause, reason: Reason| {
-        if cause == Cause::SiteRefused { reason.name() } else { cause.name() }.to_owned()
-    };
     for r in &edit_set.refusals {
-        if r.cause == Cause::NoEdit {
-            continue;
-        }
         let site = r.file.map(|fi| PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi }));
-        note(class_of(r.cause, r.reason), site, r.macro_site.is_some());
+        note(r.cause, r.reason, site, r.macro_site.is_some());
     }
     for r in &edit_set.insertions.refusals {
-        if r.cause == Cause::NoEdit {
-            continue;
-        }
         let site =
             PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
-        note(class_of(r.cause, r.reason), Some(site), r.macro_site.is_some());
+        note(r.cause, r.reason, Some(site), r.macro_site.is_some());
     }
     // WP-404: the `spell_rejected` sites by code, and the codes that pin each key.
     let codes = spell_rejected_codes(edit_set);
@@ -454,6 +519,9 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
             continue;
         }
         let place = r.file.map(|file| Place { file, lo: r.lo, hi: r.hi });
+        if r.macro_site.is_none() && place.is_some_and(|p| deferred.contains(&p)) {
+            continue;
+        }
         let class = spell_class(place.and_then(|p| codes.get(&p)));
         *out.spell.entry(class.clone()).or_default() += 1;
         for k in place.and_then(|p| edit_set.pins_of(PinSite::Range(p))).unwrap_or(&[]) {
@@ -461,6 +529,10 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
         }
     }
     out
+}
+
+fn can_defer(cause: Cause, reason: Reason) -> bool {
+    matches!((cause, reason), (Cause::SiteRefused, Reason::SpellRejected) | (Cause::Divergent, _))
 }
 
 /// WP-404: the `spell_rejected` codes of a reduced [`EditSet`]'s refused sites, from

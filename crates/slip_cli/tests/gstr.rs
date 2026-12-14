@@ -1229,6 +1229,7 @@ SPLIT(acme::f() + 1)
             }],
             spellings: vec![Obligation { file: 0, lo: post_ins_lo, hi: post_ins_hi, key: key_f }],
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
         // Note: two consecutive empty pre ranges at `pre_ins` violate OVLY v2
@@ -1305,6 +1306,7 @@ SPLIT(acme::f+ 0)
             }],
             spellings: vec![Obligation { file: 0, lo: ins_post_lo, hi: ins_post_hi, key: key_fi }],
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
         let ov_i_id = fx_i.publish_overlay(&ov_i, &[post_i.as_bytes()]);
@@ -1465,6 +1467,7 @@ void check() { ASSERT( acme::f() == 0); }
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f2 }],
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
         let ov_id = fx2.publish_overlay(&ov, &[post_sp.as_bytes()]);
@@ -1549,6 +1552,7 @@ void check() { ASSERT(lacme::f() == 0); }
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
         let edits = markable_edits_from_overlay(&ov);
@@ -2436,6 +2440,7 @@ void check() {
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
         let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
@@ -2478,6 +2483,7 @@ void check() {
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
         let ov_id = fx.publish_overlay(&ov, &[post.as_bytes()]);
@@ -3025,6 +3031,7 @@ void check() {
                 Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f },
             ],
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
         assert!(
@@ -3114,6 +3121,7 @@ void check() {
             }],
             spellings: vec![Obligation { file: 0, lo: post_lo, hi: post_hi, key: key_f }],
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
         let edits = markable_edits_from_overlay(&ov);

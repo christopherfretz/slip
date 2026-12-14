@@ -609,6 +609,7 @@ fn fold_results(
         }],
         spellings: vec![],
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let overlay_id = content_id(&overlay.to_bytes()).expect("overlay id");

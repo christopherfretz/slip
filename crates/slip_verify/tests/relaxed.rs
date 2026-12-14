@@ -1825,6 +1825,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         }],
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let overlay_id = content_id(&overlay.to_bytes()).expect("overlay id");
@@ -2102,6 +2103,7 @@ fn wp188_fold_strings_report_and_strict_strings() {
         }],
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let v1_id = content_id(&v1_overlay.to_bytes()).unwrap();

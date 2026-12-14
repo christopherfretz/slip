@@ -33,7 +33,7 @@ use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
 use crate::args::WorkerArgs;
 use crate::image::Image;
-use crate::verify_job::{Params, verify_caching};
+use crate::verify_job::{Params, verify_caching_diagnostics};
 
 pub mod post;
 pub mod transform;
@@ -62,6 +62,7 @@ pub struct MigratePlanWorker {
     pub basis_id: Digest,
     pub transform_id: Digest,
     pub sites_dir: Option<std::path::PathBuf>,
+    pub judge_sites: bool,
 }
 
 /// The map task (`spec/model.md` §8.5): one observer through Kiln's front
@@ -872,7 +873,7 @@ fn map_shard_migrate_plan(
                     ownership,
                     &classify_path,
                 )?;
-                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_for_harness(
+                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_judge_sites(
                     unit,
                     rule,
                     ownership,
@@ -880,6 +881,7 @@ fn map_shard_migrate_plan(
                     &basis_root,
                     &part_loader,
                     &classify_path,
+                    mp.judge_sites,
                 )?;
                 Ok((digest_out, obs_facts, plan, rq))
             })?
@@ -941,14 +943,19 @@ fn map_shard_migrate_plan(
         });
 
         if let Some(dir) = &mp.sites_dir {
-            let encoded = encode_site_proposals(&rq.sites);
-            let tmp = dir.join(format!(".{}.{}.tmp", observer.id, std::process::id()));
-            let dst = dir.join(format!("{}.sites", observer.id));
-            std::fs::write(&tmp, &encoded)
-                .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-            if let Err(e) = std::fs::rename(&tmp, &dst) {
-                let _ = std::fs::remove_file(&tmp);
-                return Err(format!("cannot rename {}: {e}", dst.display()));
+            let regular = ("sites", encode_site_proposals(&rq.sites));
+            let judge = mp
+                .judge_sites
+                .then(|| ("judge", crate::migrate_run::judge_sites::encode(&plan.judge_sites)));
+            for (kind, encoded) in std::iter::once(regular).chain(judge) {
+                let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
+                let dst = dir.join(format!("{}.{kind}", observer.id));
+                std::fs::write(&tmp, &encoded)
+                    .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
+                if let Err(e) = std::fs::rename(&tmp, &dst) {
+                    let _ = std::fs::remove_file(&tmp);
+                    return Err(format!("cannot rename {}: {e}", dst.display()));
+                }
             }
         }
     }
@@ -968,6 +975,7 @@ pub struct VerifyTask {
     limit: usize,
     locate: usize,
     closed_world: bool,
+    diagnostics_dir: Option<std::path::PathBuf>,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -984,6 +992,7 @@ impl VerifyTask {
             limit: size(limit),
             locate: size(locate),
             closed_world: false,
+            diagnostics_dir: None,
             kept: None,
             published: HashSet::new(),
         }
@@ -1067,7 +1076,19 @@ impl Task for VerifyTask {
         let store = open_store(&mut self.store, job)?;
         let (declared, image, params) =
             make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
-        let shard = verify_caching(store, job, &params, &mut self.published);
+        let mut points = Vec::new();
+        let shard = verify_caching_diagnostics(
+            store,
+            job,
+            &params,
+            &mut self.published,
+            self.diagnostics_dir.as_ref().map(|_| &mut points),
+        );
+        if let (Some(dir), Ok(shard)) = (&self.diagnostics_dir, &shard) {
+            // If the transport fails, keep the diagnosed shard and its original
+            // message. A missing sidecar cannot supply attribution.
+            let _ = crate::verify_diagnostics::write(dir, job.plan, shard, &points);
+        }
         self.kept = Some((declared, image, params));
         shard
     }
@@ -1145,6 +1166,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
             basis_id,
             transform_id,
             sites_dir: args.migrate_sites_dir.clone(),
+            judge_sites: args.migrate_judge_sites,
         }),
         _ => None,
     };
@@ -1155,6 +1177,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
     task.verify.closed_world = args.closed_world;
+    task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
