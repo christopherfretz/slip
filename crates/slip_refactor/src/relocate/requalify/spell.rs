@@ -806,6 +806,17 @@ fn in_place_member_path(
     )
     .map_err(|_| refusal)?;
 
+    // The block plan is fixed here. Reference edits in other macro arguments
+    // have not been joined, so their coverage cannot certify this declarator.
+    if !edit.macro_argument_edits.is_empty()
+        || edit
+            .renamed_headers
+            .iter()
+            .any(|header| !ask.world.renames_at(header.opening, header.site))
+    {
+        return Err(refusal);
+    }
+
     let prefix = edit.replace_namespace;
     let (file, lo, _) = ask.site;
     let first = refs.get(*components.first().ok_or(refusal)?);
@@ -1547,6 +1558,141 @@ mod wp404_tests {
     use super::*;
     use slip_kiln::kiln::source::SourceManager;
     use slip_kiln::sites::Reason as SiteReason;
+    use slip_kiln::{ParseOptions, tree::Tree};
+    use slip_model::transform::Ownership;
+
+    use crate::case_scratch::Scratch;
+    use crate::relocate::blocks::MigrateClaimBuilder;
+
+    #[test]
+    fn wp426_in_place_member_requires_all_certified_edits() {
+        let scratch = Scratch::in_test_root_or_temp("wp426-member-edits").unwrap();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        for (tag, open, argument) in [
+            ("plain", "namespace legacy {", false),
+            ("brace", "namespace legacy LB", false),
+            ("brace-argument", "namespace legacy LB", true),
+            ("keyword-argument", "NSKW legacy {", true),
+        ] {
+            let source = format!(
+                "using StringRef = int;\n\
+                 namespace legacy {{ inline int stays() {{ return 0; }} }}\n\
+                 #include \"lookup.h\"\n#define LB {{\n#define NSKW namespace\n#define ID(x) x\n\
+                 {open} struct X {{ StringRef get(); }}; {} }}\n\
+                 StringRef legacy::X::get() {{ return 7; }}\n\
+                 int main() {{ return legacy::X{{}}.get() - 7 + stays(); }}\n",
+                if argument { "ID(legacy::X) *px = nullptr;" } else { "" },
+            );
+            let tree = Tree::new(
+                &scratch,
+                tag,
+                &[("m.cpp", source.as_bytes()), ("dep/lookup.h", b"using namespace legacy;\n")],
+            )
+            .unwrap();
+            let ownership = Ownership {
+                owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
+                readonly: vec![tree.root().join("dep").as_os_str().as_encoded_bytes().to_vec()],
+                rebuilt: Vec::new(),
+            };
+            let observer = tree.observer("m.cpp", "c++17", &[]);
+            let (_, result) = tree
+                .parse(&observer, &options, |unit| {
+                    assert_eq!(unit.errors(), 0, "{tag}");
+                    let ast = unit.ast();
+                    let sm = unit.sm();
+                    let file = unit.main_file().unwrap();
+                    let roots: Vec<_> = ast.namespace_defs().collect();
+                    let [_, moving] = roots.as_slice() else {
+                        panic!("{tag}: expected two root openings")
+                    };
+                    let sites = Sites::new(unit, &ownership);
+                    let Located::At { lo, hi, tier: tiers::T0, .. } =
+                        sites.name_token(moving.name.unwrap(), b"legacy")
+                    else {
+                        panic!("{tag}: the moving opening has a file-written name")
+                    };
+                    let mut builder = MigrateClaimBuilder::new();
+                    builder
+                        .push_replace(
+                            file,
+                            lo,
+                            hi,
+                            vec![Piece::Literal(b"acme".to_vec())],
+                            Vec::new(),
+                            tiers::T0,
+                            None,
+                            &|candidate| (file == candidate).then(|| observer.main.clone()),
+                        )
+                        .unwrap();
+                    let world = World::build(unit, &rule, &ownership, &builder).unwrap();
+                    let session = RequalSession::new(
+                        ast,
+                        sm,
+                        unit.pp_record().unwrap(),
+                        &NsCounterfactual::NONE,
+                    );
+                    let (terminal, row) = ast
+                        .written_refs
+                        .iter()
+                        .find(|(_, row)| {
+                            row.role == RefRole::Redecl
+                                && row.entity.is_some_and(|decl| {
+                                    ast.decls.get(decl).name().as_ident()
+                                        == Some(ast.symbols().intern("get"))
+                                })
+                        })
+                        .unwrap();
+                    let (components, global) = chain(ast, terminal).unwrap();
+                    let [root, class, _] = components.as_slice() else {
+                        panic!("{tag}: {components:?}")
+                    };
+                    assert!(!global, "{tag}");
+                    let start = sm.offset_of(ast.written_refs.get(*root).range.lo).unwrap().1;
+                    let class_lo = sm.offset_of(ast.written_refs.get(*class).range.lo).unwrap().1;
+                    let end = sm.offset_of(row.range.hi).unwrap().1;
+                    let edit = respell_member_declarator_in_place(
+                        &session,
+                        terminal,
+                        &[moving.decl],
+                        ast.symbols().intern("acme"),
+                        MemberDeclaratorForm::Unrooted,
+                    )
+                    .unwrap();
+                    assert_eq!(edit.renamed_headers.len(), 1, "{tag}");
+                    assert_eq!(edit.macro_argument_edits.len(), usize::from(argument), "{tag}");
+                    let ask = Ask {
+                        unit,
+                        rule: &rule,
+                        sites: &sites,
+                        world: &world,
+                        partial_move: None,
+                        requal: Some(&session),
+                        retained: None,
+                        refuse_wrapped_retained: false,
+                        split_reference: false,
+                        anchor: *class,
+                        terminal,
+                        site: (file, start, end),
+                        tier: Tier::File,
+                        qualifiers: vec![vec![moving.decl]],
+                        head: false,
+                    };
+                    let answer =
+                        in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
+                    let expected = if argument {
+                        Err(Reason::DeclaratorPlacementUnknown)
+                    } else {
+                        Ok(vec![b"acme".to_vec()])
+                    };
+                    assert_eq!(answer, expected, "{tag}");
+                })
+                .unwrap();
+            result.unwrap();
+        }
+    }
 
     /// Both sides of each split, and the accepted case.
     #[test]
