@@ -494,17 +494,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 residue_budget = Some(parse_limit(arg, &value()?, 0)?);
             }
             "--forwarders" if forwarders.is_none() => {
-                forwarders = Some(parse_forwarders(&value()?)?)
+                forwarders = Some(parse_forwarders(&value()?)?);
             }
-            "-j" if jobs.is_none() => {
-                let v = value()?;
-                let n = v
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| *n > 0 && v.bytes().all(|b| b.is_ascii_digit()))
-                    .ok_or_else(|| format!("-j: `{v}` is not a positive integer"))?;
-                jobs = Some(n);
-            }
+            "-j" if jobs.is_none() => jobs = Some(parse_jobs(&value()?)?),
             "--slip" if slip.is_none() => slip = Some(PathBuf::from(value()?)),
             "--verify-timeout" if verify_timeout.is_none() => {
                 let v = value()?;
@@ -561,6 +553,14 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             plan_only: false,
         },
     ))
+}
+
+fn parse_jobs(value: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0 && value.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| format!("-j: `{value}` is not a positive integer"))
 }
 
 pub(super) fn parse_forwarders(value: &str) -> Result<bool, String> {
