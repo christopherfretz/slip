@@ -257,13 +257,17 @@ inline int user() { return legacy::Registry<legacy::GCS>::Head ? 1 : 0; }
     );
 }
 
+// The root import inside host sees both yaml nominees in the first image.
+// Its qualified redeclaration exercises the judge after the planner's
+// check of retained namespace heads.
 const PAIR_SOURCE: &str = r#"#include "dep/yaml.h"
 namespace legacy { struct Moved {}; }
 using namespace legacy;
 using namespace yaml;
 Moved *moved;
 Node *old;
-void yaml::retained() {}
+namespace host { using namespace legacy; }
+void host::yaml::retained() {}
 namespace legacy {
 template<class T> int pick(T t) { return int(t); }
 }
@@ -371,7 +375,8 @@ using namespace legacy;
 using namespace yaml;
 Moved *moved;
 Node *old;
-void yaml::retained() {}
+namespace host { using namespace legacy; }
+void host::yaml::retained() {}
 "#;
     // Keep the spelling offer in a healthy reader so it is confirmed on the
     // recheck, even though the reader of the pending pair is still diagnosed.
