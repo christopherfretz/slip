@@ -147,6 +147,35 @@ template<class T> int holder(T t) { return pick(t); }
 }
 
 #[test]
+fn declared_operator_forwarder_preserves_the_definition_time_operator_targets() {
+    let pre = "
+namespace arg { struct Value {}; }
+namespace legacy::detail {
+int operator+(arg::Value, arg::Value) { return 1; }
+template<class T> int holder(T t) { return t + t; }
+}
+int main() { return legacy::detail::holder(arg::Value{}); }
+";
+    let post = "
+namespace arg { struct Value {}; }
+namespace acme::detail { int operator+(arg::Value, arg::Value) { return 1; } }
+namespace legacy::detail {
+using ::acme::detail::operator+;
+template<class T> int holder(T t) { return t + t; }
+}
+int main() { return legacy::detail::holder(arg::Value{}); }
+";
+    let declaration = Forwarder {
+        // The digest kind table assigns the plus operator tag 5.
+        name: Name::Operator(5),
+        ..forwarder(&["legacy", "detail"], &["acme", "detail"])
+    };
+    let checked = compare(pre, post, vec![declaration.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+    assert_observed_and_used(&checked, &declaration);
+}
+
+#[test]
 fn declaring_one_forwarder_does_not_exempt_another_using_declaration() {
     let pre = "
 namespace legacy::detail { int pick(int); int other(long); }

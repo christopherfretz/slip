@@ -2068,7 +2068,7 @@ cannot approve a differing projected comparison.
 | Stream position | Comparison for D-2a |
 | --- | --- |
 | `UnresolvedLookupExpr` ordinary found set and its `Fact::Found` spelling fact | Transparent for certified shadows. Both represent the same namespace function candidates as their underlying declarations. |
-| Operator lookup sets and `Fact::Oper` | Strict. |
+| Operator lookup sets and `Fact::Oper` | Strict. `Fact::Oper` already records Kiln's operator function targets. The separate `found` fields retain any shadow used to reach those targets. |
 | `TypeView::Using` and `TemplateName::Using` | Strict. |
 | Namespace qualifier routes and namespace fingerprints | Strict. |
 | Scope member lists and template/member lookup records | Strict. |
