@@ -6747,8 +6747,9 @@ fn render_fr10_keyless_twice() {
 }
 
 /// J6 (SF-J2): the `unsupported` cause (a key that would need a closure type as its
-/// owner) is reached by a class and a variable partial specialisation with a
-/// requires-clause lambda; the plan names the unit and the cause. (`collision` is not
+/// owner) is reached by a class partial specialisation with a requires-clause
+/// lambda. The variable partial specialisation with the same lambda reaches
+/// `key/cycle`. The plan names each unit and its cause. (`collision` is not
 /// reachable under rule-free keys, `visibility_by_use` is a cause of the unit stream,
 /// not of a key, and `pending` has no production path: see WP-175, fix round 11.)
 #[test]
@@ -6759,7 +6760,10 @@ fn render_fr10_keyless_unsupported_cause() {
     let xv = "namespace legacy {\ntemplate <class T> constexpr int vt = 1;\ntemplate <class T> \
               requires ([] { return true; }()) constexpr int vt<T *> = 3;\nstruct K { int v; };\n}\n";
     let mv = "#include \"x.h\"\nint main() { return legacy::vt<int *> == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
-    for (t, x, m, unit) in [("class", xc, mc, "legacy::C2<"), ("var", xv, mv, "legacy::vt<")] {
+    for (t, x, m, unit, cause) in [
+        ("class", xc, mc, "legacy::C2<", "local/closure-owner"),
+        ("var", xv, mv, "legacy::vt<", "key/cycle"),
+    ] {
         fr11_case(
             &format!("fr10_kl_unsupported_{t}"),
             &[("x.h", x), ("m.cpp", m)],
@@ -6768,8 +6772,7 @@ fn render_fr10_keyless_unsupported_cause() {
             |pn, r| {
                 let uk = unkeyed_causes(r, "x.h");
                 assert!(
-                    uk.iter()
-                        .any(|(n, c)| n.starts_with(unit) && c.contains("local/closure-owner")),
+                    uk.iter().any(|(n, c)| n.starts_with(unit) && c.contains(cause)),
                     "{t} {pn}: {uk:?}"
                 );
                 assert!(
@@ -6781,8 +6784,7 @@ fn render_fr10_keyless_unsupported_cause() {
                     r.out
                         .notes
                         .iter()
-                        .any(|n| n.contains("refuse(unkeyed_unit)")
-                            && n.contains("local/closure-owner")),
+                        .any(|n| n.contains("refuse(unkeyed_unit)") && n.contains(cause)),
                     "{t} {pn}: {:?}",
                     r.out.notes
                 );
