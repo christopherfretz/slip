@@ -7,14 +7,14 @@ template<class T> int holder(T value) { return f(value); }
 int other() { return 2; }
 }
 namespace legacy::trailing {
-int g(int n) { return n + 2; }
-template<class T> int holder(T value) { return g(value); }
+int f(int n) { return n + 2; }
+template<class T> int holder(T value) { return f(value); }
 int other() { return 3; }
 }
 int main() { return legacy::leading::holder(1) + legacy::trailing::holder(1) - 5; }
 "#;
 
-const POLICY: &str = "stay legacy::leading::holder\nstay legacy::trailing::g\n";
+const POLICY: &str = "stay legacy::leading::holder\nstay legacy::trailing::f\n";
 
 fn run(root: &Path, mode: &str, policy: &str, files: &[(&str, &str)], units: &[&str]) -> Value {
     let src = root.join("src");
@@ -77,7 +77,7 @@ fn d2a_both_w1_halves_preserve_the_selected_calls() {
     assert_eq!(get_str(&on, "plan_state"), Some("complete"), "{on:?}");
     let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
     assert!(patch.contains("using ::acme::leading::f;"), "{patch}");
-    assert!(patch.contains("using ::legacy::trailing::g;"), "{patch}");
+    assert!(patch.contains("using ::legacy::trailing::f;"), "{patch}");
     let main = candidate.join("src/m.cpp");
     let final_round = get_u64(&on, "rounds_run").unwrap();
     let ledger = fs::read_to_string(
@@ -104,8 +104,9 @@ namespace legacy {
 namespace target { int f(int n) { return n; } }
 using ::legacy::target::f;
 template<class T> int user(T n) { return f(n); }
+int other() { return 0; }
 }
-int main() { return legacy::user(0); }
+int main() { return legacy::other(); }
 "#;
     let candidate = test_root("d2a-using");
     let summary =
@@ -138,6 +139,43 @@ int main() { return legacy::holder(0); }
     assert_eq!(get_u64(reinstated, "no_anchor"), Some(1), "{summary:?}");
     let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
     assert!(patch.contains("namespace acme { int other()"), "{patch}");
+}
+
+#[test]
+fn d2a_a_pin_does_not_hold_a_chain_of_callers() {
+    let source = r#"
+namespace legacy::chain {
+int seed(int n) { return n; }
+template<class T> int middle(T n) { return seed(n); }
+template<class T> int tail(T n) { return middle(n); }
+}
+int main() { return legacy::chain::tail(0); }
+"#;
+    let candidate = test_root("d2a-chain");
+    let summary = run(
+        &candidate,
+        "--forwarders=on",
+        "stay legacy::chain::seed\n",
+        &[("m.cpp", source)],
+        &["m.cpp"],
+    );
+    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(1), "{summary:?}");
+    let final_round = get_u64(&summary, "rounds_run").unwrap();
+    let ledger =
+        fs::read_to_string(candidate.join("store").join(format!("stay-explain.{final_round}")))
+            .unwrap();
+    assert!(ledger.contains("legacy::chain::seed"), "{ledger}");
+    assert!(!ledger.contains("legacy::chain::middle"), "{ledger}");
+    assert!(!ledger.contains("legacy::chain::tail"), "{ledger}");
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    assert!(patch.contains("using ::legacy::chain::seed;"), "{patch}");
+    wp343_compile_image(
+        "d2a-chain",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
 }
 
 #[test]

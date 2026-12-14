@@ -397,7 +397,10 @@ mod tests {
             site: 10,
             class: HoldClass::HDep,
             holder: Some(UnitRef::Keyed(PAIR.holder)),
-            routes: vec![HoldRoute { found: UnitRef::Keyed(PAIR.candidate), kind: RouteKind::OrdNs }],
+            routes: vec![HoldRoute {
+                found: UnitRef::Keyed(PAIR.candidate),
+                kind: RouteKind::OrdNs,
+            }],
         }])
         .unwrap();
         let legacy = holds.into_ordinary_lookup_row();
@@ -409,7 +412,11 @@ mod tests {
             holds: holds.clone(),
             bridges: [10, 32]
                 .into_iter()
-                .map(|site| OrdinaryBridge { pair: PAIR, site, target: Err(BridgeLimit::UsingDeclaration) })
+                .map(|site| OrdinaryBridge {
+                    pair: PAIR,
+                    site,
+                    target: Err(BridgeLimit::UsingDeclaration),
+                })
                 .collect(),
         };
         let encoded = decorated.into_row();

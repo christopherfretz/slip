@@ -144,7 +144,8 @@ impl Forwarders {
         use std::fmt::Write;
         let mut out = String::new();
         for &(pair, reason) in &state.reinstated {
-            let _ = writeln!(out, "reinstated\t{}\t{}\t{}", pair.holder, pair.candidate, reason.name());
+            let _ =
+                writeln!(out, "reinstated\t{}\t{}\t{}", pair.holder, pair.candidate, reason.name());
         }
         for (index, e) in self.entries.iter().enumerate() {
             let id = e.declaration.id();
@@ -349,16 +350,24 @@ impl Image<'_> {
     }
 
     pub fn targets(&self, report: &MigrationReport) -> Targets {
-        self.ranges.iter().map(|(&index, span)| {
-            let entry = &self.forwarders.entries[index];
-            let file = content_digest(&entry.file);
-            let id = entry.declaration.id();
-            let targets = report.forwarder_observations.values().flatten()
-                .filter(|row| row.file == file && row.forwarder == id && span.contains(&row.offset))
-                .flat_map(|row| row.targets.iter().copied())
-                .collect();
-            (index, targets)
-        }).collect()
+        self.ranges
+            .iter()
+            .map(|(&index, span)| {
+                let entry = &self.forwarders.entries[index];
+                let file = content_digest(&entry.file);
+                let id = entry.declaration.id();
+                let targets = report
+                    .forwarder_observations
+                    .values()
+                    .flatten()
+                    .filter(|row| {
+                        row.file == file && row.forwarder == id && span.contains(&row.offset)
+                    })
+                    .flat_map(|row| row.targets.iter().copied())
+                    .collect();
+                (index, targets)
+            })
+            .collect()
     }
 }
 
