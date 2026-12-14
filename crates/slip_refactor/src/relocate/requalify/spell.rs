@@ -482,6 +482,7 @@ fn provisional_site(ask: &Ask<'_>) -> bool {
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
     ask.tier == Tier::File
         && !ask.head
+        && !ask.split_reference
         && !ask.refuse_wrapped_retained
         && ask.retained.is_none()
         && !matches!(terminal.role, RefRole::Redecl | RefRole::SpecTarget)
@@ -520,7 +521,10 @@ fn pieces_of(
             .map_err(|_| R::MacroSplitKilnRefused)?;
         let path =
             prefix.iter().map(|part| part.as_str(ast.symbols()).as_bytes().to_vec()).collect();
-        return Ok(Spelled::Replace(spelled(true, path, anchor, 3)));
+        return Ok(BuiltSpelling::certified(
+            Spelled::Replace(spelled(true, path, anchor, 3)),
+            JudgeRung::Rooted,
+        ));
     }
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof =
@@ -1388,6 +1392,7 @@ mod judge_tests {
                     partial_move: None,
                     requal: None,
                     retained: None,
+                    split_reference: false,
                     refuse_wrapped_retained: false,
                     anchor: terminal,
                     terminal,

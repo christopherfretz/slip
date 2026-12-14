@@ -167,7 +167,7 @@ pub(in crate::relocate) fn check_root_cut(
         ast.symbols().intern(name),
         &[],
     )
-    .map(|_| ())
+    .and_then(|session| require_placed_members(session.unplaced_members()))
     .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))
 }
 

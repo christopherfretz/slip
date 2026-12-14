@@ -606,6 +606,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     partial_move: partial_move.as_ref(),
                                     requal: requal.as_ref(),
                                     retained: None,
+                                    split_reference: false,
                                     refuse_wrapped_retained: false,
                                     anchor: row.id,
                                     terminal: row.terminal,

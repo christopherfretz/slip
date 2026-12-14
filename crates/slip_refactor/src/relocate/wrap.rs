@@ -318,15 +318,21 @@ fn leading_cut(
     let placement = unit.placement_admissible(root.file, offset).map_err(placement_note)?;
     let ast = unit.ast();
     let sm = unit.sm();
-    let at = sm.loc(root.file, offset);
-    let next = placement.next.and_then(|decl| ast.decl_extents.get(decl));
-    let end = next
-        .filter(|extent| extent.full.lo == at)
-        .and_then(|_| unit.token_end(at))
+    // The extent belongs to the live entry Kiln certified. Its file position
+    // can match the buffer offset while its location carries a different include stack.
+    let bound = || "placement:bound_token".to_owned();
+    let at = placement
+        .next
+        .and_then(|decl| ast.decl_extents.get(decl))
+        .map(|extent| extent.full.lo)
+        .filter(|&at| sm.offset_of(at) == Some((root.file, offset)))
+        .ok_or_else(bound)?;
+    let end = unit
+        .token_end(at)
         .and_then(|end| sm.offset_of(end))
         .filter(|&(file, hi)| file == root.file && hi > offset)
         .map(|(_, end)| end)
-        .ok_or_else(|| "placement:bound_token".to_owned())?;
+        .ok_or_else(bound)?;
     let chain =
         openings::reopen_chain(unit, root.decl, placement.opening).map_err(|at| at.why.note())?;
     let groups = brace_groups(unit, &chain, root.decl);
@@ -676,4 +682,62 @@ pub(super) fn placement_note(why: PlacementReason) -> String {
         PlacementReason::NoRecord => "no_record",
     };
     format!("placement:{name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::{ParseOptions, tree::Tree};
+
+    use super::*;
+    use crate::case_scratch::Scratch;
+
+    #[test]
+    fn wp426_rule_m_leading_cut_keeps_the_live_header_location() {
+        const HEADER: &[u8] = b"#pragma once
+#define OPEN namespace legacy { namespace detail {
+#define CLOSE } }
+OPEN
+int move_me() { return 1; }
+CLOSE
+";
+        let scratch = Scratch::in_test_root_or_temp("wp426-leading-header-cut").unwrap();
+        let tree =
+            Tree::new(&scratch, "case", &[("a.cpp", b"#include \"body.h\"\n"), ("body.h", HEADER)])
+                .unwrap();
+        let observer = tree.observer("a.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        let (_, result) = tree
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let opening = ast.namespace_defs().next().unwrap();
+                let (file, open_offset) =
+                    sm.offset_of(sm.expansion_loc(opening.namespace_kw)).unwrap();
+                assert_ne!(unit.main_file(), Some(file));
+                let offset = sm.text(file).find("int move_me").unwrap() as u32;
+                let placement = unit.placement_admissible(file, offset).unwrap();
+                let at = ast.decl_extents.get(placement.next.unwrap()).unwrap().full.lo;
+                assert_eq!(sm.offset_of(at), Some((file, offset)));
+                assert_ne!(at, sm.loc(file, offset));
+
+                let root = WrapRoot {
+                    decl: opening.decl,
+                    file,
+                    path: b"body.h",
+                    open_offset: u64::from(open_offset),
+                };
+                let (cut, claim) = leading_cut(unit, &root, offset, b"acme", &[]).unwrap();
+                assert_eq!(cut.at, at);
+                assert_eq!(cut.openings, [opening.decl, placement.opening]);
+                assert_eq!(
+                    claim.token,
+                    Some(TokenRange { lo: u64::from(offset), hi: u64::from(offset) + 3 })
+                );
+            })
+            .unwrap();
+        result.expect("Kiln parsed the macro-opened header");
+    }
 }
