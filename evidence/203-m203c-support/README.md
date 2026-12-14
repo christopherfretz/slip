@@ -1,0 +1,2 @@
+Main-equivalent control 8eba0309b (-203 merge, Kiln 6c57c29bc), SupportTests: 1408/3889 (36.2%) wrong 0.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
