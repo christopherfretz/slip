@@ -411,3 +411,6 @@ fn wp438_pins_a_blinded_refusal_when_the_judge_stops() {
     assert!(patch.contains("namespace acme"), "{patch}");
     assert!(!patch.contains("return acme::pick(t);"), "{patch}");
 }
+
+#[path = "zz_pair_refold_final_image.rs"]
+mod zz_pair_refold_final_image;
