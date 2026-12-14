@@ -124,3 +124,51 @@ impl Decisions {
             .unwrap_or("no_owned_body_token")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_model::migrate::ReadInstance;
+
+    #[test]
+    fn wp426_missing_fate_in_lexing_observer_refuses_cut() {
+        let definition = b"/owned/scope.h";
+        let source = b"/owned/main.cpp";
+        for (reading, cause) in [
+            (ReadInstance::default(), "record_gap"),
+            (ReadInstance { opaque: true, ..ReadInstance::default() }, "record_gap"),
+            (
+                ReadInstance { skipped: vec![(0, 12)], ..ReadInstance::default() },
+                "rename_projection",
+            ),
+        ] {
+            let mut facts = Facts::default();
+            facts.read(
+                definition,
+                1,
+                vec![MacroOpeningUse {
+                    lo: 4,
+                    hi: 10,
+                    fate: MacroOpeningFate::Root { file: source.to_vec(), offset: 32 },
+                }],
+            );
+            facts.reading(definition, 1, 0);
+            facts.reading(definition, 2, 1);
+            let readings = BTreeMap::from([(
+                definition.to_vec(),
+                vec![
+                    (
+                        ReadingFact {
+                            instances: vec![ReadInstance::default()],
+                            ..ReadingFact::default()
+                        },
+                        1,
+                    ),
+                    (ReadingFact { instances: vec![reading], ..ReadingFact::default() }, 2),
+                ],
+            )]);
+            let decisions = facts.decide(&readings, |_, _| Some(true), |_| true);
+            assert_eq!(decisions.cause(source, 32), cause);
+        }
+    }
+}

@@ -2997,6 +2997,33 @@ fn fold_w2_n3_macro_openings_and_braces() {
     assert_eq!(fp_ro.blocks[0].refusals[0].pins, vec![k_m]);
 }
 
+#[test]
+fn wp426_macro_cut_refuses_when_kiln_rejects_the_split() {
+    use slip_model::edits::{Reason, Stance};
+    use slip_model::migrate::BASIS_FILE_EXT_MACRO_ROOT_CUTS;
+
+    let source = "namespace acme {}\n\
+        #define OPEN namespace legacy {\n\
+        OPEN\n\
+        int moves() { return 1; }\n\
+        }\n";
+    let fixture = Fixture::build("wp426-rejected-cut", &[("a.cpp", source)], &[("a.cpp", &[])]);
+    let folded = fixture.fold_default();
+    let file = &folded.file_parts[&fixture.path("a.cpp")];
+    assert!(file.extensions.iter().any(|row| row.kind == BASIS_FILE_EXT_MACRO_ROOT_CUTS));
+    let plan = fixture.plan_observer("a.cpp", &[], &folded.basis, &folded.parts_bytes).unwrap();
+    assert!(
+        plan.edits.claims.iter().any(|claim| {
+            claim.stance == Stance::Refuse
+                && claim.reason == Reason::MacroBody
+                && claim.notes.iter().any(|note| note == b"split_projection:QualifierUnstable")
+        }),
+        "{:?}",
+        plan.edits
+    );
+    assert!(plan.edits.insertions.is_empty(), "{:?}", plan.edits.insertions);
+}
+
 /// An owned namespace macro uses file cuts for the mover portions of
 /// every expansion. The fold leaves stayer-only expansions intact.
 #[test]

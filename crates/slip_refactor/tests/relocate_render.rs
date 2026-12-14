@@ -18306,7 +18306,62 @@ fn wp426_rule_m_moves_class_in_demangle_shaped_macro() {
 }
 
 #[test]
-#[ignore = "Kiln WP-5176: checked macro header sites shared across observers"]
+fn wp426_rule_m_verify_rejects_a_withdrawn_root_companion() {
+    const HEADER: &str = "#pragma once\n\
+        namespace legacy { int moved(); }\n\
+        #define OPEN namespace legacy { namespace detail {\n\
+        #define CLOSE } }\n\
+        OPEN\n\
+        template <class T> struct Keep;\n\
+        template <> struct Keep<float> { static constexpr const char *member = \"x\"; };\n\
+        struct Lift { static int value() { return 2; } };\n\
+        CLOSE\n";
+    const SOURCE: &str = "#include \"scope.h\"\n\
+        using namespace legacy;\n\
+        using namespace legacy::detail;\n\
+        constexpr const char *detail::Keep<float>::member;\n\
+        using Lift = detail::Lift;\n\
+        int legacy::moved() { return Lift::value() + (Keep<float>::member[0] == 'x'); }\n\
+        int main() { return moved() - 3; }\n";
+    let tag = "wp426-rule-m-directive-companions";
+    let done = converge(
+        tag,
+        &[("scope.h", HEADER), ("ItaniumDemangle.cpp", SOURCE)],
+        &one("ItaniumDemangle.cpp"),
+        "stay legacy::detail::Keep\n",
+    );
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{}", t1_images(&done));
+    assert_eq!(case_exits(&done, &["ItaniumDemangle.cpp"]), (Some(0), Some(0)));
+    let image = engine_text(&done, "ItaniumDemangle.cpp");
+    // Kiln WP-5273: MemberSpecialization refuses the retained member's
+    // spelling through both pairs. The mapper withdraws the root companion.
+    assert!(
+        image.contains("using namespace legacy;\nusing namespace legacy::detail; using namespace ::acme::detail;\n"),
+        "{image}"
+    );
+    assert!(image.contains("constexpr const char *detail::Keep<float>::member;"), "{image}");
+    assert!(image.contains("int acme::moved()"), "{image}");
+    if verify_target() {
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) =
+            run.shared.as_ref().and_then(|shared| shared.outcome.as_ref())
+        else {
+            panic!("expected a Verify nomination mismatch\n{image}");
+        };
+        assert_eq!(
+            rejection.lines,
+            [
+                "finding added 1 <using_directive legacy (the part the rule moves)>",
+                "finding removed 1 <using_directive legacy>",
+                "observers mismatch=1",
+                "verdict not_verified",
+            ]
+        );
+    }
+}
+
+#[test]
+#[ignore = "The rename-once macro definition edit is tracked as a Rule M follow-up"]
 fn wp426_rule_h_renames_shared_header_once() {
     const HEADER: &str = "#define OPEN namespace legacy { namespace detail {\n";
     const A: &str =
