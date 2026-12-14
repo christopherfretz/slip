@@ -1,0 +1,2 @@
+-208 D-2a freeze 6ea71191d, Kiln 6c57c29bc, support --forwarders on: unfinished, max_rounds 14, refused every round, 1425/3889 planned only. Includes forwarders-explain.*.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
