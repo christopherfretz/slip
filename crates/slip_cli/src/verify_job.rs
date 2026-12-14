@@ -109,6 +109,7 @@ struct PreImage {
     digests: Digests,
     keys: Vec<outcome::KeyFacts>,
     forwarder_counters: Vec<Counter>,
+    forwarders_checked: bool,
 }
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
@@ -200,10 +201,9 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
     }
-    let Some((mut output, lookups)) = output else {
+    let Some(((mut output, forwarder_projection), lookups)) = output else {
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
-    let forwarder_projection = output.forwarder_projection.take();
     // WP-118: what the walk says of the rebuilt files: section 33 from it
     // (R6.4, R1.3), and guard RB below.
     let walked_rebuilt = std::mem::take(&mut output.rebuilt);
@@ -327,8 +327,6 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     if forwarder_projection.is_none() {
         post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
     }
-    post.counters.append(&mut pre_image.forwarder_counters);
-    drop(pre_image);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
     // Step 6: names, from a second parse of the post-image; G3.
@@ -358,6 +356,16 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
                 v = unverifiable("post-image: changed during the job", pre.id, rules_id);
             }
         }
+    }
+    if v.kind != VerdictKind::Unverifiable {
+        post.counters.append(&mut pre_image.forwarder_counters);
+    }
+    if v.kind == VerdictKind::Verified
+        && pre_image.forwarders_checked
+        && let Some(projected) = forwarder_projection.and_then(|projection| projection.proposed)
+        && let Some(rule_use) = &mut post.rule_use
+    {
+        projected.apply_rule_use(rule_use);
     }
     Ok(post.finish(&mut shard, v))
 }
@@ -529,7 +537,7 @@ fn post_walk(
     round: u64,
     detail: Detail<'_>,
     existing_openings: &[ExistingOpening],
-) -> Result<(Shard, Option<(Output, Lookups)>), String> {
+) -> Result<(Shard, Option<(PostDigests, Lookups)>), String> {
     let (rules, files) = (params.declared.rules(), params.declared.files());
     let kept = params.declared.kept();
     let existing = params.declared.existing();
@@ -609,9 +617,12 @@ fn binding(params: &Params) -> Binding {
     Binding { overlay: params.image.overlay_id(), declared: params.declared_id, pre: params.pre }
 }
 
+/// The strict walk and any comparison-only proposal from the same parse.
+type PostDigests = (Output, Option<Box<Projection>>);
+
 /// Step 1's shard, the walk's output with the lookups when it ran, and
 /// with an overlay image what [`Through`] adds.
-type Step1<'o> = (Shard, Option<(Output, Lookups)>, Option<Through<'o>>);
+type Step1<'o> = (Shard, Option<(PostDigests, Lookups)>, Option<Through<'o>>);
 
 /// Step 1 (§5.2): [`post_walk`] for a tree; for an overlay image,
 /// [`overlay_walk`] with the blobs this observer reads ([`Loaded`], made
@@ -659,7 +670,7 @@ struct Through<'o> {
 
 /// The walk's result in the loading loop's last parse: the walk's output
 /// and, with obligations, the checks of §10.2 with each obligation's index.
-type Checked = (Output, Option<Result<(Vec<Spelling>, Vec<u64>), String>>);
+type Checked = (PostDigests, Option<Result<(Vec<Spelling>, Vec<u64>), String>>);
 
 /// What the closure of one parse of the loading loop gives back: how each
 /// input was read, the overlay files to give next, and (in the last parse,
@@ -1096,7 +1107,7 @@ fn pre_image(
                             .filter(|_| refusals.is_empty())
                             .and_then(|projection| projection.proposed.as_ref());
                         let mut comparison = if let Some(proposed) = projected {
-                            compare_projected(&out.digests, proposed, &exemptions)
+                            compare_projected(&out.digests, &proposed.digests, &exemptions)
                         } else if relax_on {
                             let pre_held = check_pre_string_claims(unit, input, edits);
                             let claim_holds =
@@ -1171,6 +1182,7 @@ fn pre_image(
                                     .into_iter()
                                     .map(|name| Counter { name, value: 1 })
                                     .collect(),
+                                forwarders_checked: projected.is_some(),
                             },
                         )
                     })

@@ -95,6 +95,10 @@ template<class T> int holder(T t) { return pick(t); }
     let strict = compare_tree(&tree, rule, vec![]);
     assert_eq!(kind(&strict), VerdictKind::Mismatch, "{:?}", strict.verdict);
     assert_eq!(checked.digests, strict.digests, "the published digests stay strict");
+    let direct = |shard: &Shard| -> u64 {
+        shard.rule_use.as_ref().unwrap().uses.iter().map(|rule| rule.direct).sum()
+    };
+    assert_eq!(direct(&strict), direct(&checked) + 2, "only the two added rows leave the census");
 }
 
 #[test]
@@ -107,9 +111,13 @@ template<class T> int holder(T t) { return pick(t); }
 }
 ";
     let declaration = forwarder(&["acme", "detail"], &["legacy", "detail"]);
-    let checked = compare(PRE, post, vec![declaration.clone()]);
+    let tree = prepare(PRE, post);
+    let rule = rename_ns("acme", "legacy");
+    let checked = compare_tree(&tree, rule.clone(), vec![declaration.clone()]);
     assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
     assert_observed_and_used(&checked, &declaration);
+    let strict = compare_tree(&tree, rule, vec![]);
+    assert_eq!(checked.ownership, strict.ownership, "ownership lists count original entities");
 }
 
 #[test]
@@ -338,8 +346,12 @@ namespace acme::detail { int pick(long) { return 2; } }
 int main() { return legacy::detail::holder(1L) + legacy::detail::direct(); }
 ";
     let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
-    let checked = compare(pre, post, vec![declaration.clone()]);
+    let tree = prepare(pre, post);
+    let rule = rename_ns("acme", "legacy");
+    let checked = compare_tree(&tree, rule.clone(), vec![declaration.clone()]);
     assert_observed_and_used(&checked, &declaration);
+    let strict = compare_tree(&tree, rule, vec![]);
+    assert_eq!(checked.rule_use, strict.rule_use, "a differing comparison keeps the full census");
     let verdict = checked.verdict.unwrap();
     assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
     for name in ["holder", "direct"] {
