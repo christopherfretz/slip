@@ -160,19 +160,32 @@ pub struct PlainOpening {
 /// # Errors
 /// The first premise that fails ([`NotPlain`]).
 pub fn plain_opening(unit: &Unit<'_>, decl: DeclId) -> Result<PlainOpening, NotPlain> {
+    read_plain_opening(unit, decl, false)
+}
+
+fn read_plain_opening(
+    unit: &Unit<'_>,
+    decl: DeclId,
+    allow_anonymous: bool,
+) -> Result<PlainOpening, NotPlain> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let own = plain_record(ast, sm, decl)?;
+    let own = plain_record(ast, sm, decl, allow_anonymous)?;
     for other in ast.decl_extents.namespace_openings(decl) {
         if other != decl {
-            plain_record(ast, sm, other)?;
+            plain_record(ast, sm, other, allow_anonymous)?;
         }
     }
     Ok(own)
 }
 
 /// [`plain_opening`] for one record, without the other components.
-fn plain_record(ast: &Ast, sm: &SourceManager, decl: DeclId) -> Result<PlainOpening, NotPlain> {
+fn plain_record(
+    ast: &Ast,
+    sm: &SourceManager,
+    decl: DeclId,
+    allow_anonymous: bool,
+) -> Result<PlainOpening, NotPlain> {
     let def = ast.namespace_def(decl).ok_or(NotPlain::NoRecord)?;
     let entity = ast.decls.namespace(decl).ok_or(NotPlain::NoRecord)?;
     if def.inline_kw.is_some() || entity.is_inline() {
@@ -184,7 +197,7 @@ fn plain_record(ast: &Ast, sm: &SourceManager, decl: DeclId) -> Result<PlainOpen
     if def.not_spelled {
         return Err(NotPlain::NotSpelled);
     }
-    if def.name.is_none() {
+    if def.name.is_none() && !allow_anonymous {
         return Err(NotPlain::Anonymous);
     }
     if def.namespace_kw.is_macro() || def.lbrace.is_macro() || def.rbrace.is_some_and(Loc::is_macro)
@@ -231,6 +244,8 @@ pub struct NotPlainAt {
 /// first.
 ///
 /// # Errors
+/// A descendant may be anonymous. The caller certifies its split with Kiln.
+///
 /// The innermost opening that is not plain and why, checked from
 /// `innermost` outward; [`NotPlain::Parent`] at the outermost opening
 /// reached when `root` is not lexically around `innermost`.
@@ -243,7 +258,8 @@ pub fn plain_chain(
     let mut chain = Vec::new();
     let mut at = innermost;
     loop {
-        let p = plain_opening(unit, at).map_err(|why| NotPlainAt { decl: at, why })?;
+        let p =
+            read_plain_opening(unit, at, at != root).map_err(|why| NotPlainAt { decl: at, why })?;
         chain.push(p);
         if at == root {
             break;

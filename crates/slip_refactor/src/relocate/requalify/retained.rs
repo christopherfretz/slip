@@ -20,8 +20,8 @@ use slip_model::migrate::MigrateRule;
 use super::rows::{Proposal, Row};
 use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
 use super::world::World;
-use crate::relocate::blocks::RootSegments;
-use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER};
+use crate::relocate::blocks::{MacroRootCut, RootSegments};
+use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER, WrapRun};
 
 struct Projection {
     edited: Vec<DeclId>,
@@ -30,9 +30,24 @@ struct Projection {
 }
 
 impl Projection {
-    fn from_plan(
+    fn from_openings(
         unit: &Unit<'_>,
         openings: &[(DeclId, Option<&RootSegments>)],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        Self::from_plan(
+            unit,
+            openings.iter().map(|&(root, segments)| {
+                let (runs, first_cut) = segments.map_or((&[][..], None), |segments| {
+                    (segments.wraps.as_slice(), segments.first_cut.as_ref())
+                });
+                (root, runs, first_cut)
+            }),
+        )
+    }
+
+    fn from_plan<'a>(
+        unit: &Unit<'_>,
+        openings: impl IntoIterator<Item = (DeclId, &'a [WrapRun], Option<&'a MacroRootCut>)>,
     ) -> Result<Self, SplitSegmentRefusal> {
         let ast = unit.ast();
         let sm = unit.sm();
@@ -49,47 +64,40 @@ impl Projection {
         let mut edited = BTreeSet::new();
         let mut retained_first = BTreeSet::new();
         let mut pair_boundaries = BTreeMap::new();
-        for &(root, wraps) in openings {
+        for (root, runs, first_cut) in openings {
             edited.insert(root);
             cuts.entry(root).or_default();
-            if let Some(lead) = wraps.and_then(|s| s.first_cut.as_ref()) {
-                edited.extend(lead.openings.iter().copied());
+            let leading = first_cut.map(|lead| {
                 retained_first.extend(lead.openings.iter().copied());
-                let side = if PAIR_ORDER < LEAD_ORDER {
+                (lead.at, SplitSide::Moved, LEAD_ORDER, lead.openings.as_slice())
+            });
+            let transitions = runs.iter().flat_map(|run| {
+                let openings = run.openings.as_slice();
+                [
+                    (run.extent.lo, SplitSide::Retained, LEAD_ORDER, openings),
+                    (run.extent.hi, SplitSide::Moved, TRAIL_ORDER, openings),
+                ]
+            });
+            for (at, side, order, openings) in leading.into_iter().chain(transitions) {
+                // A pair attaches to the side of the exact W1 insertion order.
+                let boundary = if PAIR_ORDER < order {
                     BoundarySide::EndsSegment
                 } else {
                     BoundarySide::StartsSegment
                 };
-                pair_boundaries.insert(lead.at, side);
-                for &opening in &lead.openings {
-                    cuts.entry(opening).or_default().push((lead.at, SplitSide::Moved));
+                if pair_boundaries.insert(at, boundary).is_some() {
+                    // The API represents a single transition at one location.
+                    return Err(SplitSegmentRefusal {
+                        segment: None,
+                        opening: Some(root),
+                        boundary: Some(at),
+                        decl: None,
+                        reason: RequalReason::UnsupportedForm,
+                    });
                 }
-            }
-            for run in wraps.into_iter().flat_map(|s| &s.wraps) {
-                edited.extend(run.openings.iter().copied());
-                for (at, side, order) in [
-                    (run.extent.lo, SplitSide::Retained, LEAD_ORDER),
-                    (run.extent.hi, SplitSide::Moved, TRAIL_ORDER),
-                ] {
-                    // A pair attaches to the side of the exact W1 insertion order.
-                    let boundary = if PAIR_ORDER < order {
-                        BoundarySide::EndsSegment
-                    } else {
-                        BoundarySide::StartsSegment
-                    };
-                    if pair_boundaries.insert(at, boundary).is_some() {
-                        // The API represents a single transition at one location.
-                        return Err(SplitSegmentRefusal {
-                            segment: None,
-                            opening: Some(root),
-                            boundary: Some(at),
-                            decl: None,
-                            reason: RequalReason::UnsupportedForm,
-                        });
-                    }
-                    for &opening in &run.openings {
-                        cuts.entry(opening).or_default().push((at, side));
-                    }
+                edited.extend(openings.iter().copied());
+                for &opening in openings {
+                    cuts.entry(opening).or_default().push((at, side));
                 }
             }
         }
@@ -147,7 +155,7 @@ pub(in crate::relocate) fn check_root_cut(
     let ast = unit.ast();
     let pp = unit.pp_record().ok_or("macro cut has no preprocessing record")?;
     let name = std::str::from_utf8(new_root).map_err(|err| err.to_string())?;
-    let projection = Projection::from_plan(unit, &[(root, Some(segments))])
+    let projection = Projection::from_openings(unit, &[(root, Some(segments))])
         .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
     check_coverage(&projection.edited, &projection.segments)?;
     RequalSession::with_split_segments(
@@ -161,6 +169,36 @@ pub(in crate::relocate) fn check_root_cut(
     )
     .map(|_| ())
     .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))
+}
+
+/// Certifies the placement of all runs of a root with an anonymous wrap.
+pub(in crate::relocate) fn certify_anonymous_wraps(
+    unit: &Unit<'_>,
+    root: DeclId,
+    new_root: &[u8],
+    runs: &[WrapRun],
+) -> Result<(), SplitSegmentRefusal> {
+    let missing = || SplitSegmentRefusal {
+        segment: None,
+        opening: Some(root),
+        boundary: None,
+        decl: None,
+        reason: RequalReason::NoEvidence,
+    };
+    let path = std::str::from_utf8(new_root).map_err(|_| missing())?;
+    let ast = unit.ast();
+    let record = unit.pp_record().ok_or_else(missing)?;
+    let projection = Projection::from_plan(unit, [(root, runs, None)])?;
+    RequalSession::with_split_segments(
+        ast,
+        unit.sm(),
+        record,
+        &projection.edited,
+        &projection.segments,
+        ast.symbols().intern(path),
+        &[],
+    )?;
+    Ok(())
 }
 
 /// Check that Slip's payload covers the planned edits before asking Kiln to
@@ -184,7 +222,7 @@ pub(super) fn namespace_projection<'u>(
     new_root: Symbol,
 ) -> Option<NamespaceLookupAt<'u, 'static>> {
     let openings = world.retained_openings()?;
-    let projection = Projection::from_plan(unit, &openings).ok()?;
+    let projection = Projection::from_openings(unit, &openings).ok()?;
     check_coverage(&projection.edited, &projection.segments).ok()?;
     let segments: Vec<_> = projection
         .segments
@@ -254,7 +292,7 @@ pub(super) fn session<'u>(
     }
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
-        match Projection::from_plan(unit, &openings) {
+        match Projection::from_openings(unit, &openings) {
             Ok(projection) => {
                 check_coverage(&projection.edited, &projection.segments)?;
                 Some(projection)
@@ -350,7 +388,8 @@ mod tests {
                     .insert(0, RootSegment { lo: u64::from(at), hi: u64::from(at), side: Side::S });
                 segments.first_cut =
                     Some(MacroRootCut { at: sm.loc(file, at), openings: vec![root, inner] });
-                let projection = Projection::from_plan(unit, &[(root, Some(&segments))]).unwrap();
+                let projection =
+                    Projection::from_openings(unit, &[(root, Some(&segments))]).unwrap();
                 assert_eq!(projection.edited, [root, inner]);
                 let acme = ast.symbols().intern("acme");
                 RequalSession::with_split_segments(
@@ -424,7 +463,7 @@ int last() { return 0; }
                     vec![run],
                 )
                 .unwrap();
-                let projection = Projection::from_plan(
+                let projection = Projection::from_openings(
                     unit,
                     &[(other.decl, None), (root.decl, Some(&root_segments))],
                 )

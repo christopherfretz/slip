@@ -28,6 +28,7 @@ mod survey_owned_refs;
 mod survey_pp;
 mod witness_order;
 mod wrap;
+mod wrap_directives;
 
 pub use blocks::{
     MigrateClaimBuilder, MigratePlan, RootSegment, RootSegments, plan_blocks, plan_unit,

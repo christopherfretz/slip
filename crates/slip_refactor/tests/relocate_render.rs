@@ -2325,11 +2325,10 @@ fn render_mf1_wb1_file_scope_and_nested_views() {
     );
     assert!(r.refused(0, "x.h", IS), "{}", r.summary());
     assert!(r.stays("legacy::Y") && r.stays("legacy::legacy::Y"), "{}", r.summary());
-    // WP-300 (194r §2.3): the pinned `legacy::legacy::Y` is the included text, in an
-    // `Include` barrier and so in no run: `m.cpp`'s root refuses `stay_not_honoured`
-    // in round 2 and `Mine` is pinned (it moved when an `#include` was a run).
-    assert!(r.refused(1, "m.cpp", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
-    assert!(r.stays("legacy::Mine"), "{}", r.summary());
+    // A certified wrap holds the inclusion's text, so the includer's other unit moves.
+    assert!(!r.refused(1, "m.cpp", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(!r.stays("legacy::Mine"), "{}", r.summary());
+    assert_t1_verified("wb1", &r, &["m.cpp"]);
     assert_eq!(r.dispositions("x.h"), [STAY], "{}", r.summary());
 }
 
@@ -3453,9 +3452,8 @@ fn render_sf1_macro_member_explicit_instantiation() {
 }
 
 /// An explicit instantiation of a member two includes below a member-level `#include`:
-/// it belongs to the includer's block and stays with its pinned primary `P`. WP-300
-/// (194r §2.3): it is the included text, in no run, so the root refuses and `Z` is
-/// pinned (it moved when an `#include` was a run of its own).
+/// it belongs to the includer's block and stays with its pinned primary `P`.
+/// The wrap holds the outer include, letting `Z` move.
 #[test]
 fn render_sf1_two_level_member_explicit_instantiation() {
     let r = run(
@@ -3472,9 +3470,10 @@ fn render_sf1_two_level_member_explicit_instantiation() {
         &one("m.cpp"),
         "stay legacy::P\n",
     );
-    assert!(r.refused(0, "m.cpp", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
-    assert!(r.stays("legacy::Z"), "{}", r.summary());
-    assert_eq!(r.dispositions("m.cpp"), [BlockDisposition::AllStayers], "{}", r.summary());
+    assert!(!r.refused(0, "m.cpp", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
+    assert!(!r.stays("legacy::Z"), "{}", r.summary());
+    assert_eq!(r.dispositions("m.cpp"), [BlockDisposition::Mixed], "{}", r.summary());
+    assert_t1_verified("sf1_d8", &r, &["m.cpp"]);
 }
 
 // ===================================================================================
@@ -4987,11 +4986,11 @@ fn render_sfg1_linkage_blocks_in_the_root() {
         ] {
             let tag = format!("sfg1_included_{lk}_{pn}");
             let r = run(&tag, &[("blk.h", &blk), ("x.h", x), ("a.cpp", &a)], &one("a.cpp"), pol);
-            // WP-300 (194r §2.3): a stayer in the included block is in no run; the root
-            // refuses and `B` is pinned.
-            let inside = pn == "stay_inside";
-            assert_eq!(hf_kept_whole(&r, "x.h"), inside, "{tag}: {}", r.summary());
-            assert_eq!(r.stays("legacy::B"), inside, "{tag}: {}", r.summary());
+            // An include's file-text cuts enclose the whole linkage block.
+            assert!(!hf_kept_whole(&r, "x.h"), "{tag}: {}", r.summary());
+            assert!(!r.stays("legacy::B"), "{tag}: {}", r.summary());
+            assert_eq!(r.stays("legacy::Y"), pn == "stay_inside", "{tag}: {}", r.summary());
+            assert_t1_verified(&tag, &r, &["a.cpp"]);
         }
     }
     // Unbraced, on a function (the re-check's `extern "C++" inline int cf()`) and a variable.
@@ -10100,13 +10099,11 @@ fn stay_of_a_using_declaration_keeps_its_shadow() {
         let shadows: Vec<&Digest> = at.iter().filter(|&&k| k != using).collect();
         assert!(at.contains(&using), "{name}: {at:?} {names:?}");
         assert_eq!(shadows.len(), 1, "{name}: the using-shadow's row: {at:?} {names:?}");
-        // WP-300 (194r §2.3): an `#include`d using-declaration is in no run; the root
-        // refuses once and `h` is pinned. The others converge in one round.
-        let included = tag == "included";
-        assert_eq!(r.rounds.len(), if included { 2 } else { 1 }, "{name}: {:?}", r.rounds);
+        // An included declaration and its shadow stay within the include's wrap.
+        assert_eq!(r.rounds.len(), 1, "{name}: {:?}", r.rounds);
         let kept = &r.out.stay_set.kept;
         assert!(kept.contains(&using) && kept.contains(shadows[0]), "{name}: {kept:?}");
-        assert_eq!(kept.contains(&h), included, "{name}: `h`: {kept:?}");
+        assert!(!kept.contains(&h), "{name}: `h`: {kept:?}");
     }
 }
 
@@ -18319,6 +18316,207 @@ fn wp426_rule_h_renames_shared_header_once() {
     assert_eq!(engine_text(&done, "a.cpp"), A);
     assert_eq!(engine_text(&done, "b.cpp"), B);
     assert_eq!(engine_text(&done, "unused.cpp"), UNUSED);
+}
+
+#[test]
+fn wp430_wrap_uses_pastes_at_macro_member_edges() {
+    for (tag, body) in
+        [("attribute", "ATTR int hold() { return 7; }"), ("trailing-macro", "int hold() BODY(7)")]
+    {
+        let source = format!(
+            "#define ATTR [[nodiscard]]\n#define BODY(x) {{ return x; }}\n\
+             namespace legacy {{\n{body}\nint move_me() {{ return 3; }}\n}}\n\
+             int main() {{ return $(legacy::move_me)() + $(legacy::hold)() - 10; }}\n"
+        );
+        let tag = format!("wp430-{tag}");
+        let done = converge(&tag, &[("a.cpp", &source)], &one("a.cpp"), "stay legacy::hold()\n");
+        assert_t1_verified(&tag, &done, &["a.cpp"]);
+        let image = engine_text(&done, "a.cpp");
+        assert!(image.contains("acme::move_me() + legacy::hold()"), "{image}");
+        assert!(image.contains(body), "{image}");
+    }
+}
+
+#[test]
+fn wp430_wrap_reopens_anonymous_namespace() {
+    let source = "namespace legacy {\n\
+        namespace { int hold() { return 7; } }\n\
+        int move_me() { return 3; }\n\
+        }\n\
+        int main() { return $(legacy::move_me)() + $(legacy::hold)() - 10; }\n";
+    let tag = "wp430-anonymous-wrap";
+    let done = converge(
+        tag,
+        &[("a.cpp", source)],
+        &one("a.cpp"),
+        "stay legacy::(anonymous namespace)::hold()\n",
+    );
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    let image = engine_text(&done, "a.cpp");
+    assert!(image.contains("namespace legacy { namespace {"), "{image}");
+    assert!(image.contains("acme::move_me() + legacy::hold()"), "{image}");
+}
+
+#[test]
+fn wp430_conditional_holds_only_the_chain_members() {
+    let source = "namespace legacy {\n\
+        #if 1\n\
+        int together() { return 2; }\n\
+        int hold() { return 7; }\n\
+        #endif\n\
+        int later_hold() { return 1; }\n\
+        int move_me() { return 3; }\n\
+        }\n\
+        int main() { return $(legacy::move_me)() + $(legacy::hold)() + $(legacy::together)() - 12; }\n";
+    let tag = "wp430-conditional-envelope";
+    let done = converge(
+        tag,
+        &[("a.cpp", source)],
+        &one("a.cpp"),
+        "stay legacy::hold()\nstay legacy::later_hold()\n",
+    );
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    assert!(done.stays("legacy::together()"));
+    assert!(!done.stays("legacy::move_me()"));
+    assert_eq!(done.rounds.len(), 2);
+    assert_eq!(done.rounds[0].len(), 1);
+    assert_eq!(done.rounds[0][0].kind, BlockRefusalKind::StayNotHonoured);
+    assert_eq!(done.rounds[0][0].pins, [done.fx.key("legacy::together()")]);
+}
+
+#[test]
+fn wp430_touching_and_separated_conditional_envelopes_hold_their_own_members() {
+    for (tag, gap) in
+        [("wp430-touching", ""), ("wp430-separated", "int gap_move() { return 0; }\n")]
+    {
+        let source = format!(
+            "namespace legacy {{\n\
+             int first_move() {{ return 0; }}\n\
+             #if 1\nint hold0() {{ return 1; }}\n#endif\n{gap}\
+             #if 1\nint hold() {{ return 7; }}\nint together() {{ return 2; }}\n#endif\n\
+             int move_me() {{ return 3; }}\n}}\n\
+             int main() {{ return $(legacy::move_me)() + $(legacy::hold)() + \
+             $(legacy::hold0)() + $(legacy::together)() + $(legacy::first_move)() - 13; }}\n"
+        );
+        let done = converge(
+            tag,
+            &[("a.cpp", &source)],
+            &one("a.cpp"),
+            "stay legacy::hold()\nstay legacy::hold0()\n",
+        );
+        assert_t1_verified(tag, &done, &["a.cpp"]);
+        assert_eq!(done.stays("legacy::together()"), gap.is_empty(), "{tag}: {}", done.summary());
+        assert!(!done.stays("legacy::first_move()"), "{tag}: {}", done.summary());
+        assert!(!done.stays("legacy::move_me()"), "{tag}: {}", done.summary());
+        if !gap.is_empty() {
+            assert!(!done.stays("legacy::gap_move()"), "{}", done.summary());
+        }
+    }
+}
+
+#[test]
+fn wp430_adjacent_conditional_wrap_keeps_root_directive_pair() {
+    let source = "template<class T> struct Box { T value; };
+namespace legacy {
+int outside() { return 0; }
+namespace yaml {
+int moving() { return 2; }
+Box<int> read();
+}
+namespace detail {
+#if 1
+int held() { return 3; }
+#endif
+int next() { return 4; }
+int moves() { return 5; }
+}
+}
+using namespace legacy;
+Box<int> yaml::read() { return {7}; }
+int main() { return ::legacy::yaml::read().value + ::legacy::detail::moves() + outside() - 12; }
+";
+    let tag = "wp430-adjacent-conditional-wrap";
+    let done = converge(
+        tag,
+        &[("a.cpp", source)],
+        &one("a.cpp"),
+        "stay legacy::detail::held\nstay legacy::detail::next\nstay legacy::yaml::read\n",
+    );
+    let seam = source.find("int next()").unwrap() as u64;
+    assert!(done.out.file_parts.values().flat_map(|part| &part.blocks).any(|block| {
+        block.runs.windows(2).any(|runs| runs[0].hi == seam && runs[1].lo == seam)
+    }));
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    let image = engine_text(&done, "a.cpp");
+    assert!(image.contains("#endif\nint next()"), "{image}");
+    assert!(image.contains("using namespace ::acme;"), "{image}");
+    assert!(image.contains("Box<int> legacy::yaml::read()"), "{image}");
+    assert!(!done.stays("legacy::detail::moves()"), "{}", done.summary());
+    assert!(!done.stays("legacy::yaml::moving()"), "{}", done.summary());
+}
+
+#[test]
+fn wp430_include_holds_only_the_members_read_from_its_line() {
+    let source = "namespace legacy {\n\
+        #include \"includes.h\"\n\
+        int move_me() { return 3; }\n\
+        }\n\
+        int main() { return $(legacy::move_me)() + $(legacy::hold)() + $(legacy::together)() - 12; }\n";
+    let header = "int hold() { return 7; }\nint together() { return 2; }\n";
+    let tag = "wp430-include-envelope";
+    let done = converge(
+        tag,
+        &[("a.cpp", source), ("includes.h", header)],
+        &one("a.cpp"),
+        "stay legacy::hold()\n",
+    );
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    assert!(done.stays("legacy::together()"));
+    assert!(!done.stays("legacy::move_me()"));
+    assert_eq!(done.rounds.len(), 2);
+    assert!(done.refused(0, "a.cpp", BlockRefusalKind::IncludeSplit));
+    for refusal in &done.rounds[0] {
+        assert_eq!(refusal.pins, [done.fx.key("legacy::together()")]);
+    }
+}
+
+#[test]
+fn wp430_macro_shared_by_two_members_remains_atomic() {
+    let source = "#define PAIR int hold() { return 7; } int together() { return 2; }\n\
+        namespace legacy {\n\
+        PAIR\n\
+        int move_me() { return 3; }\n\
+        }\n\
+        int main() { return $(legacy::move_me)() + $(legacy::hold)() + $(legacy::together)() - 12; }\n";
+    let tag = "wp430-macro-shared-envelope";
+    let done = converge(tag, &[("a.cpp", source)], &one("a.cpp"), "stay legacy::hold()\n");
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    assert!(done.stays("legacy::together()"));
+    assert!(!done.stays("legacy::move_me()"));
+    assert_eq!(done.rounds.len(), 2);
+    assert!(done.refused(0, "a.cpp", BlockRefusalKind::MacroBody));
+    for refusal in &done.rounds[0] {
+        assert_eq!(refusal.pins, [done.fx.key("legacy::together()")]);
+    }
+}
+
+#[test]
+fn wp430_two_members_written_in_one_macro_argument_keep_the_root() {
+    let source = "#define KEEP(x) x\n\
+        namespace legacy {\n\
+        KEEP(int hold() { return 7; } int move_me() { return 3; })\n\
+        int other() { return 1; }\n\
+        }\n\
+        int main() { return $(legacy::move_me)() + $(legacy::hold)() + $(legacy::other)() - 11; }\n";
+    let tag = "wp430-two-members-one-argument";
+    let done = converge(tag, &[("a.cpp", source)], &one("a.cpp"), "stay legacy::hold()\n");
+    assert!(done.refused(0, "a.cpp", BlockRefusalKind::StayNotHonoured), "{}", done.summary());
+    assert!(done.refused(0, "a.cpp", BlockRefusalKind::MacroBody), "{}", done.summary());
+    assert!(done.stays("legacy::move_me()"), "{}", done.summary());
+    assert!(done.stays("legacy::other()"), "{}", done.summary());
+    let image = engine(&done);
+    assert!(!image.edited, "{:?}", image.refusals);
+    assert_eq!(engine_text(&done, "a.cpp"), done.fx.sources[0].1);
 }
 
 #[test]
