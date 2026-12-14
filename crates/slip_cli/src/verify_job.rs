@@ -1096,7 +1096,7 @@ fn pre_image(
                             .filter(|_| refusals.is_empty())
                             .and_then(|projection| projection.proposed.as_ref());
                         let mut comparison = if let Some(proposed) = projected {
-                            compare_projected(&out.digests, &proposed.digests, &exemptions)
+                            compare_projected(&out.digests, proposed, &exemptions)
                         } else if relax_on {
                             let pre_held = check_pre_string_claims(unit, input, edits);
                             let claim_holds =

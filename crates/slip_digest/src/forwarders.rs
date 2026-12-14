@@ -1,7 +1,6 @@
 //! Verify-only projection of declared namespace function forwarders.
 //! A shadow's target comes from Kiln's typed shadow record.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::kiln::ast::decl::DeclKind;
@@ -9,7 +8,7 @@ use slip_kiln::kiln::ast::types::Nns;
 use slip_kiln::kiln::ast::{Ast, DeclId, NnsId};
 use slip_model::Digest;
 use slip_model::declared::{Forwarder, ForwarderEvidence, ForwarderUnits};
-use slip_model::digests::GroupClass;
+use slip_model::digests::{Digests, GroupClass};
 use slip_model::keys::{Key, KeyKind, Name, Parent};
 
 use crate::keys::KeyRes;
@@ -20,35 +19,13 @@ use crate::{Input, Options, Output, Relax};
 
 mod routes;
 
-#[derive(Default)]
-pub(crate) struct Edits {
-    pub omit: BTreeSet<DeclId>,
-    pub found: BTreeMap<DeclId, DeclId>,
-}
-
-impl Walk<'_> {
-    /// Replace only exact recorded shadow elements in ordinary found sets.
-    pub(crate) fn forwarded_found<'d>(&self, found: &'d [DeclId]) -> Cow<'d, [DeclId]> {
-        if let Some(edits) = self.forwarders
-            && self.in_key == 0
-            && self.probe == 0
-            && found.iter().any(|d| edits.found.contains_key(d))
-        {
-            return Cow::Owned(
-                found.iter().map(|d| edits.found.get(d).copied().unwrap_or(*d)).collect(),
-            );
-        }
-        Cow::Borrowed(found)
-    }
-}
-
 /// Readings of actual using-declarations and a proposed post-image view.
 /// Verify must validate every evidence row against the strict pre-image
 /// before comparing the proposed view. The original Output stays strict.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Projection {
     pub evidence: Vec<ForwarderEvidence>,
-    pub proposed: Option<Output>,
+    pub proposed: Option<Digests>,
 }
 
 pub fn digest(
@@ -58,31 +35,31 @@ pub fn digest(
     relax: Option<Relax<'_>>,
     declared: &[Forwarder],
 ) -> Output {
-    let (mut strict, evidence, edits) =
-        crate::walk::run_relaxed(input, options, kept, relax, |walk, written, output| {
-            let (evidence, edits) = collect(walk, written, declared);
-            (output, evidence, edits)
-        });
-    if evidence.is_empty() {
-        return strict;
-    }
-    let proposed = evidence.iter().all(|row| row.check.is_ok()).then(|| {
-        let all = Options { detail: crate::Detail::All, ..*options };
-        crate::walk::run_forwarded(input, &all, kept, None, &edits)
-    });
-    strict.forwarder_projection = Some(Box::new(Projection { evidence, proposed }));
-    strict
+    crate::walk::run_relaxed(input, options, kept, relax, |walk, written, mut strict| {
+        let (evidence, omitted) = collect(walk, written, declared);
+        if !evidence.is_empty() {
+            let proposed = evidence.iter().all(|row| row.check.is_ok()).then(|| {
+                let kept = written.iter().filter(|row| {
+                    !matches!(row.kind, KeyKind::UsingDeclaration | KeyKind::UsingShadow)
+                        || row.entity.is_none_or(|d| !omitted.contains(&d))
+                });
+                crate::groups::build_selected(kept, &crate::Detail::All).0
+            });
+            strict.forwarder_projection = Some(Box::new(Projection { evidence, proposed }));
+        }
+        strict
+    })
 }
 
 fn collect(
     w: &mut Walk<'_>,
     written: &[Written],
     declared: &[Forwarder],
-) -> (Vec<ForwarderEvidence>, Edits) {
-    let mut edits = Edits::default();
+) -> (Vec<ForwarderEvidence>, BTreeSet<DeclId>) {
+    let mut omitted = BTreeSet::new();
     let mut evidence = Vec::new();
     if declared.is_empty() {
-        return (evidence, edits);
+        return (evidence, omitted);
     }
     let using_units = written
         .iter()
@@ -99,15 +76,10 @@ fn collect(
             continue;
         }
         let row = using_units.get(&w.entity(u)).copied();
-        let check = certify(w, u, (&scope, &qualifier, nns), &using_units);
-        let check = check.map(|(units, shadows)| {
+        let check = certify(w, u, (&scope, &qualifier, nns), &using_units).inspect(|_| {
             matched.insert(u, evidence.len());
-            edits.omit.insert(w.entity(u));
-            for (shadow, target) in shadows {
-                edits.omit.insert(w.entity(shadow));
-                edits.found.insert(shadow, target);
-            }
-            units
+            omitted.insert(w.entity(u));
+            omitted.extend(ast.using_shadows(u).map(|shadow| w.entity(shadow)));
         });
         evidence.push(ForwarderEvidence {
             forwarder,
@@ -118,7 +90,7 @@ fn collect(
         });
     }
     routes::collect(w, written, &matched, &mut evidence);
-    (evidence, edits)
+    (evidence, omitted)
 }
 
 type Identity = (Forwarder, Vec<Name>, Vec<Name>, NnsId);
@@ -221,14 +193,12 @@ fn counterpart(w: &Walk<'_>, scope: &[Name], qualifier: &[Name]) -> Option<bool>
     matches.next().is_none().then_some(direction)
 }
 
-type ShadowTargets = Vec<(DeclId, DeclId)>;
-
 fn certify(
     w: &mut Walk<'_>,
     u: DeclId,
     (scope, qualifier, nns): (&[Name], &[Name], NnsId),
     written: &BTreeMap<DeclId, &Written>,
-) -> Result<(ForwarderUnits, ShadowTargets), &'static str> {
+) -> Result<ForwarderUnits, &'static str> {
     let ast = w.ast;
     let destination = counterpart(w, scope, qualifier).ok_or("namespaces are not counterparts")?;
     if !rooted_qualifier(ast, nns, qualifier)
@@ -256,7 +226,6 @@ fn certify(
         destination: Vec::new(),
         routes: Vec::new(),
     };
-    let mut shadows = Vec::new();
     if ast.using_shadows(u).len() == 0 {
         return Err("using-declaration introduces no shadow");
     }
@@ -294,9 +263,8 @@ fn certify(
         units.added.push(key_of(w.entity(shadow), KeyKind::UsingShadow)?);
         units.unmapped.push(unmapped_key(w, shadow)?);
         units.targets.push(id);
-        shadows.push((shadow, target));
     }
-    Ok((units, shadows))
+    Ok(units)
 }
 
 fn unmapped_key(w: &mut Walk<'_>, d: DeclId) -> Result<Digest, &'static str> {

@@ -349,3 +349,36 @@ int main() { return legacy::detail::holder(1L) + legacy::detail::direct(); }
         );
     }
 }
+
+#[test]
+fn declared_forwarder_keeps_all_definition_time_targets_even_when_the_selected_call_agrees() {
+    let pre = "
+namespace legacy::detail {
+int pick(int) { return 1; }
+int pick(long) { return 2; }
+template<class T> int holder(T t) { return pick(t); }
+}
+int main() { return legacy::detail::holder(1); }
+";
+    let post = "
+namespace acme::detail { int pick(int) { return 1; } }
+namespace legacy::detail {
+using ::acme::detail::pick;
+template<class T> int holder(T t) { return pick(t); }
+}
+namespace acme::detail { int pick(long) { return 2; } }
+int main() { return legacy::detail::holder(1); }
+";
+    let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let checked = compare(pre, post, vec![declaration.clone()]);
+    assert_observed_and_used(&checked, &declaration);
+    let verdict = checked.verdict.unwrap();
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    assert!(
+        verdict
+            .findings
+            .iter()
+            .any(|f| { f.kind == super::FindingKind::Changed && f.name.contains("holder") }),
+        "the definition-time overload disappeared from holder's digest: {verdict:?}"
+    );
+}
