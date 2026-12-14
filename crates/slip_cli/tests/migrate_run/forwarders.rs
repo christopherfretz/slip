@@ -3,6 +3,7 @@ use super::*;
 const BOTH: &str = r#"
 namespace legacy::leading {
 int f(int n) { return n + 1; }
+int f(long n) { return int(n) + 4; }
 template<class T> int holder(T value) { return f(value); }
 int other() { return 2; }
 }
@@ -11,10 +12,13 @@ int f(int n) { return n + 2; }
 template<class T> int holder(T value) { return f(value); }
 int other() { return 3; }
 }
-int main() { return legacy::leading::holder(1) + legacy::trailing::holder(1) - 5; }
+int main() {
+    return legacy::leading::holder(1) + legacy::leading::holder(1L) + legacy::trailing::holder(1) - 10;
+}
 "#;
 
-const POLICY: &str = "stay legacy::leading::holder\nstay legacy::trailing::f\n";
+const POLICY: &str =
+    "stay legacy::leading::holder\nstay legacy::leading::f(long)\nstay legacy::trailing::f\n";
 
 fn run(root: &Path, mode: &str, policy: &str, files: &[(&str, &str)], units: &[&str]) -> Value {
     let src = root.join("src");
@@ -142,6 +146,39 @@ int main() { return legacy::holder(0); }
 }
 
 #[test]
+fn d2a_unnamed_namespace_functions_keep_their_ties() {
+    let source = r#"
+namespace legacy {
+namespace { int f(int n) { return n; } }
+template<class T> int holder(T n) { return f(n); }
+int other() { return 0; }
+}
+int main() { return legacy::other(); }
+"#;
+    let candidate = test_root("d2a-unnamed");
+    let summary = run(
+        &candidate,
+        "--forwarders=on",
+        "stay legacy::holder\n",
+        &[("m.cpp", source)],
+        &["m.cpp"],
+    );
+    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
+    let round = get_u64(&summary, "rounds_run").unwrap();
+    let why =
+        fs::read_to_string(candidate.join("store").join(format!("stay-explain.{round}"))).unwrap();
+    assert!(why.contains("ordinary_lookup:unnamed_namespace"), "{why}");
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    wp343_compile_image(
+        "d2a-unnamed",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
 fn d2a_a_pin_does_not_hold_a_chain_of_callers() {
     let source = r#"
 namespace legacy::chain {
@@ -243,6 +280,12 @@ int main() { return legacy::leading::holder(0); }
     assert_eq!(get_u64(first, "forwarder_reinstated"), Some(1), "{first:?}");
     let final_round = get_u64(&summary, "rounds_run").unwrap();
     assert!(final_round >= 2, "{summary:?}");
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    assert_eq!(
+        get_field(rounds.last().unwrap(), "basis_verified"),
+        Some(&Value::Bool(true)),
+        "{rounds:?}"
+    );
     let basis = BasisRoot::from_bytes(
         &fs::read(candidate.join("store").join(format!("basis.{final_round}"))).unwrap(),
     )
@@ -259,6 +302,40 @@ int main() { return legacy::leading::holder(0); }
     assert!(!patch.contains("using ::acme::leading::f;"), "{patch}");
     wp343_compile_image(
         "d2a-resident",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn d2a_a_colliding_destination_class_alias_reinstates_without_taking_a_pin() {
+    let source = r#"
+namespace acme::trailing { struct Data {}; using f = Data; }
+namespace legacy::trailing {
+int f(int n) { return n; }
+template<class T> int holder(T n) { return f(n); }
+int other() { return 0; }
+}
+int main() { return legacy::trailing::other(); }
+"#;
+    let candidate = test_root("d2a-resident-type");
+    let summary = run(
+        &candidate,
+        "--forwarders=on",
+        "stay legacy::trailing::f\n",
+        &[("m.cpp", source)],
+        &["m.cpp"],
+    );
+    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
+    let reinstated = get_field(forwarders(&summary), "reinstated").unwrap();
+    assert_eq!(get_u64(reinstated, "post_image"), Some(1), "{summary:?}");
+    let first = &get_field(&summary, "rounds").unwrap().as_array().unwrap()[0];
+    assert_eq!(get_u64(first, "pins_added"), Some(0), "{first:?}");
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    wp343_compile_image(
+        "d2a-resident-type",
         &candidate.join("src"),
         &candidate.join("vfs.json"),
         &["m.cpp"],

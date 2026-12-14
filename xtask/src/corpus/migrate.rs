@@ -494,7 +494,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
                 residue_budget = Some(parse_limit(arg, &value()?, 0)?);
             }
             "--forwarders" if forwarders.is_none() => {
-                forwarders = Some(parse_forwarders(&value()?)?);
+                forwarders = Some(parse_forwarders(&value()?)?)
             }
             "-j" if jobs.is_none() => {
                 let v = value()?;
@@ -3050,18 +3050,6 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         "phases",
         "an object",
     )?;
-    let phase = |name: &str| -> Result<PhaseMetrics, String> {
-        let p = required(get_field(phases, name), name, "a phase record")?;
-        let max = summary_number(p, "peak_rss_max")?;
-        let sum = summary_number(p, "peak_rss_sum")?;
-        if sum < max {
-            return Err(format!(
-                "migration summary `{name}` has peak_rss_sum {sum} below peak_rss_max {max}"
-            ));
-        }
-        Ok(PhaseMetrics { wall_ns: summary_number(p, "wall_ns")?, rss: RssPeaks { max, sum } })
-    };
-
     let units =
         summary_array(v, "units")?.iter().map(parse_summary_unit).collect::<Result<_, _>>()?;
     Ok(MigrateSummary {
@@ -3084,13 +3072,25 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         movable_units,
         forwarders,
         rounds_raw,
-        survey: phase("survey")?,
-        plan: phase("plan")?,
-        apply: phase("apply")?,
-        coordinator: phase("coordinator")?,
+        survey: summary_phase(phases, "survey")?,
+        plan: summary_phase(phases, "plan")?,
+        apply: summary_phase(phases, "apply")?,
+        coordinator: summary_phase(phases, "coordinator")?,
         units,
         residue,
     })
+}
+
+fn summary_phase(phases: &Value, name: &str) -> Result<PhaseMetrics, String> {
+    let phase = required(get_field(phases, name), name, "a phase record")?;
+    let max = summary_number(phase, "peak_rss_max")?;
+    let sum = summary_number(phase, "peak_rss_sum")?;
+    if sum < max {
+        return Err(format!(
+            "migration summary `{name}` has peak_rss_sum {sum} below peak_rss_max {max}"
+        ));
+    }
+    Ok(PhaseMetrics { wall_ns: summary_number(phase, "wall_ns")?, rss: RssPeaks { max, sum } })
 }
 
 fn final_certificate_count(rounds: &Value) -> Result<u64, String> {

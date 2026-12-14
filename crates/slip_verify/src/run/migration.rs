@@ -617,11 +617,11 @@ impl Report {
         let ambiguity_candidates = diagnosed_rows(bound())
             .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
             .collect();
-        let forwarder_refusals = forwarder_receipts(bound(), |row| &row.forwarder_refusals);
-        let forwarder_observations = forwarder_receipts(bound(), |row| &row.forwarder_observations);
-        let forwarder_uses = forwarder_receipts(bound(), |row| &row.forwarder_uses);
-        let (forwarder_diagnostic_points, forwarder_comparison_keys, forwarder_incomplete_comparisons) =
-            self.forwarder_findings(bound());
+        let (
+            forwarder_diagnostic_points,
+            forwarder_comparison_keys,
+            forwarder_incomplete_comparisons,
+        ) = self.forwarder_findings(bound());
         Some(MigrationReport {
             verdict,
             run_wide_failure,
@@ -634,9 +634,9 @@ impl Report {
             forwarder_diagnostic_points,
             forwarder_comparison_keys,
             forwarder_incomplete_comparisons,
-            forwarder_refusals,
-            forwarder_observations,
-            forwarder_uses,
+            forwarder_refusals: forwarder_receipts(bound(), |row| &row.forwarder_refusals),
+            forwarder_observations: forwarder_receipts(bound(), |row| &row.forwarder_observations),
+            forwarder_uses: forwarder_receipts(bound(), |row| &row.forwarder_uses),
         })
     }
 
@@ -644,9 +644,8 @@ impl Report {
         &self,
         rows: impl Iterator<Item = &'a ObserverRow>,
     ) -> (BTreeSet<(usize, u64)>, BTreeSet<Digest>, BTreeSet<Digest>) {
-        let forwarder_diagnostic_points = diagnosed_rows(rows)
-            .flat_map(|errors| errors.points.iter().copied())
-            .collect();
+        let forwarder_diagnostic_points =
+            diagnosed_rows(rows).flat_map(|errors| errors.points.iter().copied()).collect();
         let forwarder_comparison_keys = self
             .groups
             .values()
