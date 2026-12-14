@@ -1,0 +1,5 @@
+cohort	typed_signature	keys
+mixed	PositionBuiltin:structural	15
+pure	NotPlainText:lookup	29
+pure	NotPlainText:lookup|PositionBuiltin:structural	4
+pure	PositionBuiltin:structural	120

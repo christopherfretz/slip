@@ -38,3 +38,11 @@ Kiln `RequalSession::with_retained_openings` models this exact split. `respell_a
 The reduction in `evidence/218-pin-census/repros/position-builtin` has a plain read-only reopening and a token-pasted `marker_8` at a fixed line in the owned file. The old query has an unpositioned generated namespace opening. Kiln correctly returns `PositionBuiltin` because an insertion could change the paste. Slip records this as a structural refusal and offers no D-1 rung. The file-tier call and type both become pins.
 
 The planned declaration move renames the already-entered opening in place. `RequalSession::with_retained_openings` and `respell_admissible_projected` certify both references while the paste stays on its original line. The native Map replay confirms the same typed answers from Slip's current split-session builder and matches the stored inputs, edits, and pins. This is a second fixture for the certificate-consumption gap, at file tier.
+
+## Five-observer scout
+
+The local scout used `Casting.cpp`, `CommandLineTest.cpp`, `EndianStreamTest.cpp`, `FormatVariadicTest.cpp`, and `Path.cpp` on the same Kiln pin. This selected run changes fold closure. It supplies examples and a check of the existing proof interface. The SupportTests control remains the census population.
+
+The round-4 basis contained 168 explicit S6 pin keys first adopted with the lookup reason in rounds 1–3. All 15 selected observer-round replays matched their original Map input, edit, and pin records. The 168 keys partition into 135 `PositionBuiltin`, 29 `NotPlainText`, and 4 with both kinds across witnesses.
+
+For 24 keys, every recorded refusing reader at every adopting lookup site returned a rooted spelling from the existing exact split session. Those are candidate releases subject to ordinary reader agreement, lexical and macro-fate guards, and Verify. For 64 keys every involved refusal had no available exact split session in that round. Other keys had a mixture of answers, a typed refusal, or an unrecorded projection answer. The lookup-class census alone does not estimate movers.
