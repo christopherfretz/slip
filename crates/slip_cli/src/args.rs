@@ -468,6 +468,12 @@ pub struct MigrateSurveyArgs {
     pub run: RunArgs,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LiftStart {
+    Fresh,
+    FloorPins,
+}
+
 /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
 /// Never accepts `--write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -490,6 +496,10 @@ pub struct MigrateRunArgs {
     pub judge_rounds: u64,
     /// Permit opposite-side ordinary lookups backed by post-image forwarders.
     pub forwarders: bool,
+    /// Lift passes that refute at least one statement have a separate budget.
+    pub forwarder_rounds: u64,
+    /// Seed the optional lift with the floor's adopted subject pins.
+    pub lift_start: LiftStart,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -1464,6 +1474,7 @@ fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
 }
 
+#[allow(clippy::too_many_lines, reason = "keeps one command's argument grammar together")]
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
         "--plan",
@@ -1481,6 +1492,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--residue-budget",
         "--judge-rounds",
         "--forwarders",
+        "--forwarder-rounds",
+        "--lift-from",
         "--patch",
         "--vfs",
         "--declared",
@@ -1520,10 +1533,19 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
     let judge_rounds = values.number("--judge-rounds", 0)?.unwrap_or(DEFAULT_MIGRATE_JUDGE_ROUNDS);
     let forwarders = match values.one("--forwarders").map(OsString::as_os_str) {
-        None => true,
         Some(value) if value == "on" => true,
+        None => false,
         Some(value) if value == "off" => false,
         Some(_) => return usage("`--forwarders` needs `off` or `on`"),
+    };
+    let forwarder_rounds = values.number("--forwarder-rounds", 0)?.unwrap_or(6);
+    let lift_start = match values.one("--lift-from").map(OsString::as_os_str) {
+        None => LiftStart::Fresh,
+        Some(value) if value == "floor" && forwarders => LiftStart::FloorPins,
+        Some(value) if value == "floor" => {
+            return usage("`--lift-from floor` requires `--forwarders on`");
+        }
+        Some(_) => return usage("`--lift-from` needs `floor`"),
     };
     let patch = values.one("--patch").map(PathBuf::from);
     let vfs = values.one("--vfs").map(PathBuf::from);
@@ -1546,6 +1568,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         residue_budget,
         judge_rounds,
         forwarders,
+        forwarder_rounds,
+        lift_start,
         patch,
         vfs,
         declared,

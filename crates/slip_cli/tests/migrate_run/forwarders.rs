@@ -63,6 +63,29 @@ fn run(root: &Path, mode: &str, policy: &str, files: &[(&str, &str)], units: &[&
     json::parse(&fs::read(summary).unwrap()).unwrap()
 }
 
+// Keep successful fixtures below the production forwarder limit without
+// diluting the shape of their split opening or their call sites.
+fn padded(source: &str) -> String {
+    use std::fmt::Write;
+    let mut result = source.to_owned();
+    for n in 0..24 {
+        writeln!(result, "namespace legacy {{ int padding{n}(); }}").unwrap();
+    }
+    result
+}
+
+fn stage<'a>(summary: &'a Value, name: &str) -> &'a Value {
+    get_field(summary, name).unwrap()
+}
+
+fn stage_rounds(stage: &Value) -> &[Value] {
+    get_field(stage, "round_details").unwrap().as_array().unwrap()
+}
+
+fn last_round(rounds: &[Value]) -> u64 {
+    get_u64(rounds.last().unwrap(), "round").unwrap()
+}
+
 fn forwarders(summary: &Value) -> &Value {
     get_field(summary, "forwarders").unwrap()
 }
@@ -71,19 +94,22 @@ fn forwarders(summary: &Value) -> &Value {
 fn d2a_both_w1_halves_preserve_the_selected_calls() {
     let control = test_root("d2a-off");
     let candidate = test_root("d2a-on");
-    let files = [("m.cpp", BOTH)];
+    let source = padded(BOTH);
+    let files = [("m.cpp", source.as_str())];
     let off = run(&control, "--forwarders=off", POLICY, &files, &["m.cpp"]);
     let on = run(&candidate, "--forwarders=on", POLICY, &files, &["m.cpp"]);
     assert_eq!(get_u64(forwarders(&off), "declarations"), Some(0), "{off:?}");
     assert_eq!(get_u64(forwarders(&on), "declarations"), Some(2), "{on:?}");
     assert_eq!(get_u64(forwarders(&on), "entities"), Some(2), "{on:?}");
-    assert_eq!(get_field(forwarders(&on), "kill"), Some(&Value::Bool(true)), "{on:?}");
+    assert_eq!(get_field(forwarders(&on), "kill"), Some(&Value::Bool(false)), "{on:?}");
     assert_eq!(get_str(&on, "plan_state"), Some("complete"), "{on:?}");
+    assert_eq!(get_str(stage(&on, "result"), "stage"), Some("lift"));
+    assert!(get_u64(stage(&on, "lift"), "moved") > get_u64(stage(&on, "floor"), "moved"));
     let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
     assert!(patch.contains("using ::acme::leading::f;"), "{patch}");
     assert!(patch.contains("using ::legacy::trailing::f;"), "{patch}");
     let main = candidate.join("src/m.cpp");
-    let final_round = get_u64(&on, "rounds_run").unwrap();
+    let final_round = last_round(stage_rounds(stage(&on, "lift")));
     let ledger = fs::read_to_string(
         candidate.join("store").join(format!("forwarders-explain.{final_round}")),
     )
@@ -102,6 +128,31 @@ fn d2a_both_w1_halves_preserve_the_selected_calls() {
 }
 
 #[test]
+fn d2r1_an_over_limit_lift_keeps_the_exact_floor() {
+    let root = test_root("d2r1-floor");
+    let files = [("m.cpp", BOTH)];
+    let off = run(&root, "--forwarders=off", POLICY, &files, &["m.cpp"]);
+    let patch = fs::read(root.join("final.patch")).unwrap();
+    let declared = fs::read(root.join("declared")).unwrap();
+    let on = run(&root, "--forwarders=on", POLICY, &files, &["m.cpp"]);
+    let floor = stage(&on, "floor");
+    let lift = stage(&on, "lift");
+    assert_eq!(get_str(stage(&on, "result"), "stage"), Some("floor"));
+    assert_eq!(get_field(forwarders(lift), "kill"), Some(&Value::Bool(true)), "{lift:?}");
+    assert_eq!(get_field(lift, "accepted"), Some(&Value::Bool(false)));
+    assert!(get_u64(lift, "moved") > get_u64(floor, "moved"));
+    assert_eq!(get_field(floor, "accepted"), Some(&Value::Bool(true)));
+    assert_eq!(get_str(floor, "overlay"), get_str(&off, "overlay"));
+    assert_eq!(get_str(&on, "overlay"), get_str(&off, "overlay"));
+    assert_eq!(get_field(&off, "sides"), get_field(&on, "sides"));
+    assert_eq!(patch, fs::read(root.join("final.patch")).unwrap());
+    assert_eq!(declared, fs::read(root.join("declared")).unwrap());
+    let saved =
+        root.join("store").join(format!("migrate-floor.{}.json", get_str(&on, "plan").unwrap()));
+    assert_eq!(json::parse(&fs::read(saved).unwrap()).unwrap(), *floor);
+}
+
+#[test]
 fn d2a_existing_using_routes_keep_their_ties() {
     let source = r"
 namespace legacy {
@@ -116,7 +167,15 @@ int main() { return legacy::other(); }
     let summary =
         run(&candidate, "--forwarders=on", "stay legacy::user\n", &[("m.cpp", source)], &["m.cpp"]);
     assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
-    let round = get_u64(&summary, "rounds_run").unwrap();
+    let lift = stage(&summary, "lift");
+    assert_eq!(get_u64(lift, "moved"), get_u64(stage(&summary, "floor"), "moved"));
+    assert_eq!(get_field(lift, "accepted"), Some(&Value::Bool(true)));
+    assert_eq!(get_str(stage(&summary, "result"), "stage"), Some("floor"));
+    let rounds = stage_rounds(lift);
+    let pass = rounds.last().unwrap();
+    assert_eq!(get_u64(pass, "m4.rq.judge.passes"), Some(1));
+    assert_eq!(get_u64(pass, "judge_ladder_passes"), Some(0));
+    let round = last_round(rounds);
     let why =
         fs::read_to_string(candidate.join("store").join(format!("stay-explain.{round}"))).unwrap();
     assert!(why.contains("ordinary_lookup:using_declaration"), "{why}");
@@ -139,7 +198,7 @@ int main() { return legacy::holder(0); }
         &["m.cpp"],
     );
     assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
-    let reinstated = get_field(forwarders(&summary), "reinstated").unwrap();
+    let reinstated = get_field(forwarders(stage(&summary, "lift")), "reinstated").unwrap();
     assert_eq!(get_u64(reinstated, "no_anchor"), Some(1), "{summary:?}");
     let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
     assert!(patch.contains("namespace acme { int other()"), "{patch}");
@@ -164,7 +223,7 @@ int main() { return legacy::other(); }
         &["m.cpp"],
     );
     assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
-    let round = get_u64(&summary, "rounds_run").unwrap();
+    let round = last_round(stage_rounds(stage(&summary, "lift")));
     let why =
         fs::read_to_string(candidate.join("store").join(format!("stay-explain.{round}"))).unwrap();
     assert!(why.contains("ordinary_lookup:unnamed_namespace"), "{why}");
@@ -189,15 +248,16 @@ template<class T> int tail(T n) { return middle(n); }
 int main() { return legacy::chain::tail(0); }
 ";
     let candidate = test_root("d2a-chain");
+    let source = padded(source);
     let summary = run(
         &candidate,
         "--forwarders=on",
         "stay legacy::chain::seed\n",
-        &[("m.cpp", source)],
+        &[("m.cpp", &source)],
         &["m.cpp"],
     );
     assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(1), "{summary:?}");
-    let final_round = get_u64(&summary, "rounds_run").unwrap();
+    let final_round = last_round(stage_rounds(stage(&summary, "lift")));
     let ledger =
         fs::read_to_string(candidate.join("store").join(format!("stay-explain.{final_round}")))
             .unwrap();
@@ -241,7 +301,7 @@ int other_tu() { return legacy::other(); }
         &["m.cpp", "other.cpp"],
     );
     assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
-    let reinstated = get_field(forwarders(&summary), "reinstated").unwrap();
+    let reinstated = get_field(forwarders(stage(&summary, "lift")), "reinstated").unwrap();
     assert_eq!(get_u64(reinstated, "not_declared_before"), Some(1), "{summary:?}");
     let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
     wp343_compile_image(
@@ -273,14 +333,14 @@ int main() { return legacy::leading::holder(0); }
         &["m.cpp"],
     );
     assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
-    let reinstated = get_field(forwarders(&summary), "reinstated").unwrap();
+    let reinstated = get_field(forwarders(stage(&summary, "lift")), "reinstated").unwrap();
     assert_eq!(get_u64(reinstated, "post_image"), Some(1), "{summary:?}");
-    let first = &get_field(&summary, "rounds").unwrap().as_array().unwrap()[0];
+    let first = &stage_rounds(stage(&summary, "lift"))[0];
     assert_eq!(get_u64(first, "pins_added"), Some(0), "{first:?}");
     assert_eq!(get_u64(first, "forwarder_reinstated"), Some(1), "{first:?}");
-    let final_round = get_u64(&summary, "rounds_run").unwrap();
-    assert!(final_round >= 2, "{summary:?}");
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    let rounds = stage_rounds(stage(&summary, "lift"));
+    assert!(rounds.len() >= 2, "{summary:?}");
+    let final_round = last_round(rounds);
     assert_eq!(
         get_field(rounds.last().unwrap(), "basis_verified"),
         Some(&Value::Bool(true)),
@@ -329,9 +389,9 @@ int main() { return legacy::trailing::other(); }
         &["m.cpp"],
     );
     assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
-    let reinstated = get_field(forwarders(&summary), "reinstated").unwrap();
+    let reinstated = get_field(forwarders(stage(&summary, "lift")), "reinstated").unwrap();
     assert_eq!(get_u64(reinstated, "post_image"), Some(1), "{summary:?}");
-    let first = &get_field(&summary, "rounds").unwrap().as_array().unwrap()[0];
+    let first = &stage_rounds(stage(&summary, "lift"))[0];
     assert_eq!(get_u64(first, "pins_added"), Some(0), "{first:?}");
     let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
     wp343_compile_image(

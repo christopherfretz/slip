@@ -9,6 +9,7 @@
 //!    directive fallback set, WP-361): fold -> publish basis -> map with
 //!    `slip_refactor::relocate::harness::plan_unit_for_harness` -> `verify_basis`
 //!    -> `reduce_round` -> join refusal pins and newly failed maps, then replan.
+//!    If enabled, a separate forwarder lift follows the committed floor.
 //! 3. Writes per-round JSON records (when `--rounds-dir` is set), final round's
 //!    unified patch (`--patch`), clang VFS overlay JSON (`--vfs`), `DECL`
 //!    container (`--declared`), and run summary JSON (`--summary`).
@@ -87,6 +88,14 @@ impl BasisPartLoader for StoreBasisParts<'_> {
 struct PhaseMetrics {
     wall_ns: u64,
     peaks: WorkerPeaks,
+}
+
+impl PhaseMetrics {
+    fn add(&mut self, other: &Self) {
+        self.wall_ns += other.wall_ns;
+        self.peaks.max = self.peaks.max.max(other.peaks.max);
+        self.peaks.sum = self.peaks.sum.max(other.peaks.sum);
+    }
 }
 
 /// One round's recorded outcome for `--rounds-dir` and `--summary`.
@@ -400,7 +409,72 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         transform_id,
         transform: &transform,
     };
-    let Some(StagePlan {
+    let floor_tracks = if a.forwarders { tracks.clone() } else { std::mem::take(&mut tracks) };
+    let Some(mut floor) = run_stage(&planner, floor_tracks, StageStart::default(), err)? else {
+        return Ok(status::USAGE);
+    };
+    let mut comparison = a.forwarders.then(|| StageComparison {
+        floor: StageSummary::of(&floor, None),
+        lift: StageSummary::unavailable("floor_unavailable"),
+        result: "floor",
+    });
+    if a.forwarders && floor.accepted() {
+        let image = build_stage_image(&store, &mut floor)?;
+        let floor_summary = StageSummary::of(&floor, Some(image.0));
+        floor.final_judged = Some(image);
+        write_store_file_atomic(
+            &store,
+            &format!("migrate-floor.{plan_id}.json"),
+            json::write_pretty(&floor_summary.json())
+                .map_err(|e| Failure::Input(format!("migrate run: floor json: {e}")))?
+                .as_bytes(),
+        )?;
+
+        let lift_start = StageStart {
+            kind: StageKind::Lift,
+            round_offset: floor.rounds.last().map_or(0, |round| round.round),
+            judge: std::mem::take(&mut floor.judge).next_stage(),
+            pins: if a.lift_start == crate::args::LiftStart::FloorPins {
+                floor.pins.clone()
+            } else {
+                BTreeSet::new()
+            },
+        };
+        let lift = match run_stage(&planner, tracks, lift_start, err) {
+            Ok(lift) => lift,
+            Err(Failure::Interrupted) => return Err(Failure::Interrupted),
+            Err(e) => {
+                writeln!(err, "slip: migrate run: lift failed: {e:?}").ok();
+                None
+            }
+        };
+        let mut lift_summary = lift.as_ref().map_or_else(
+            || StageSummary::unavailable("lift_failed"),
+            |stage| StageSummary::of(stage, stage.final_judged.as_ref().map(|image| image.0)),
+        );
+        let mut result = "floor";
+        if let Some(mut lift) = lift {
+            floor.plan_metrics.add(&lift.plan_metrics);
+            if lift.accepted() && lift.movers() > floor.movers() {
+                match build_stage_image(&store, &mut lift) {
+                    Ok(image) => {
+                        lift_summary.overlay = Some(image.0);
+                        lift.final_judged = Some(image);
+                        lift.plan_metrics = floor.plan_metrics;
+                        floor = lift;
+                        result = "lift";
+                    }
+                    Err(e) => {
+                        writeln!(err, "slip: migrate run: lift image failed: {e:?}").ok();
+                        "lift_failed".clone_into(&mut lift_summary.stop_reason);
+                        lift_summary.accepted = false;
+                    }
+                }
+            }
+        }
+        comparison = Some(StageComparison { floor: floor_summary, lift: lift_summary, result });
+    }
+    let StagePlan {
         rounds,
         mut tracks,
         final_stop_reason,
@@ -412,10 +486,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen,
         pinned_by,
         plan_metrics,
-    }) = run_stage(&planner, tracks, err)?
-    else {
-        return Ok(status::USAGE);
-    };
+        ..
+    } = floor;
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
     let apply_start = Instant::now();
@@ -449,22 +521,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let (ov_id, built, counts) = if let Some(judged) = final_judged {
                 judged
             } else {
-                let blobs = StoreBlobs(&store);
-                let kept = kept_spellings(edit_set, final_retained)?;
-                let heads = head_obligations(edit_set, &final_heads)?;
-                let (built, counts) = slip_apply::build_counted(
-                    edit_set,
-                    *set_id,
-                    &DiskFiles,
-                    &kept,
-                    &heads,
-                    &mut |_, bytes| blobs.put(bytes).map(|_| ()),
-                )
-                .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
-                let id = store
-                    .publish_object(Object::Overlay, &built.to_bytes())
-                    .map_err(|e| commands::store_failure(store.root(), &e))?;
-                (id, std::sync::Arc::new(built), counts)
+                build_final_image(&store, *set_id, edit_set, final_retained, &final_heads)?
             };
             line_counts = counts;
             overlay_id = Some(ov_id);
@@ -562,6 +619,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_fold.as_ref(),
             &pinned_by,
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
+            comparison.as_ref(),
         );
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
@@ -595,6 +653,132 @@ struct StagePlan {
     frozen: BTreeMap<Digest, FrozenMapFailure>,
     pinned_by: BTreeMap<Digest, BTreeSet<String>>,
     plan_metrics: PhaseMetrics,
+    pins: BTreeSet<Digest>,
+    judge: judge::Driver,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum StageKind {
+    #[default]
+    Floor,
+    Lift,
+}
+
+#[derive(Default)]
+struct StageStart {
+    kind: StageKind,
+    round_offset: u64,
+    judge: judge::Driver,
+    pins: BTreeSet<Digest>,
+}
+
+impl StagePlan {
+    fn movers(&self) -> u64 {
+        self.rounds.last().map_or(0, |last| last.movers)
+    }
+
+    fn accepted(&self) -> bool {
+        matches!(self.final_stop_reason.as_str(), "refusal_free" | "residue")
+            && self.final_edit_set.as_ref().is_some_and(|(_, set)| {
+                set.state == SetState::Accepted
+                    && self.final_fold.as_ref().is_some_and(|fold| {
+                        unvouched_edit(set, &fold.frozen_explain, &self.tracks).is_none()
+                    })
+            })
+    }
+}
+
+struct StageSummary {
+    moved: u64,
+    plan_wall_ns: u64,
+    round_details: Vec<Value>,
+    forwarders: Value,
+    accepted: bool,
+    stop_reason: String,
+    overlay: Option<Digest>,
+}
+
+impl StageSummary {
+    fn of(stage: &StagePlan, overlay: Option<Digest>) -> Self {
+        Self {
+            moved: stage.movers(),
+            plan_wall_ns: stage.plan_metrics.wall_ns,
+            round_details: stage.rounds.iter().map(round_to_json).collect(),
+            forwarders: stage.final_fold.as_ref().map_or(Value::Null, |fold| {
+                let owned = (fold.mover_units.len() + fold.stayer_units.len()) as u64;
+                forwarder_summary(fold, stage.rounds.last(), true, owned)
+            }),
+            accepted: stage.accepted(),
+            stop_reason: stage.final_stop_reason.clone(),
+            overlay,
+        }
+    }
+
+    fn unavailable(reason: &str) -> Self {
+        Self {
+            moved: 0,
+            plan_wall_ns: 0,
+            round_details: Vec::new(),
+            forwarders: Value::Null,
+            accepted: false,
+            stop_reason: reason.to_owned(),
+            overlay: None,
+        }
+    }
+
+    fn json(&self) -> Value {
+        json_obj(vec![
+            ("moved", json_u64(self.moved)),
+            ("plan_wall_ns", json_u64(self.plan_wall_ns)),
+            ("rounds", json_u64(self.round_details.len() as u64)),
+            ("round_details", Value::Array(self.round_details.clone())),
+            ("forwarders", self.forwarders.clone()),
+            ("accepted", Value::Bool(self.accepted)),
+            ("stop_reason", Value::Str(self.stop_reason.clone())),
+            ("overlay", self.overlay.map_or(Value::Null, |id| Value::Str(id.to_string()))),
+        ])
+    }
+}
+
+struct StageComparison {
+    floor: StageSummary,
+    lift: StageSummary,
+    result: &'static str,
+}
+
+fn build_stage_image(store: &Store, stage: &mut StagePlan) -> Result<JudgedImage> {
+    if let Some(image) = stage.final_judged.take() {
+        return Ok(image);
+    }
+    let (id, set) = stage.final_edit_set.as_ref().expect("accepted stage has an edit set");
+    build_final_image(
+        store,
+        *id,
+        set,
+        std::mem::take(&mut stage.final_retained),
+        &stage.final_heads,
+    )
+}
+
+fn build_final_image(
+    store: &Store,
+    set_id: Digest,
+    edit_set: &EditSet,
+    retained: RetainedSpellings,
+    heads: &HeadObligations,
+) -> Result<JudgedImage> {
+    let blobs = StoreBlobs(store);
+    let kept = kept_spellings(edit_set, retained)?;
+    let heads = head_obligations(edit_set, heads)?;
+    let (built, counts) =
+        slip_apply::build_counted(edit_set, set_id, &DiskFiles, &kept, &heads, &mut |_, bytes| {
+            blobs.put(bytes).map(|_| ())
+        })
+        .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+    let id = store
+        .publish_object(Object::Overlay, &built.to_bytes())
+        .map_err(|e| commands::store_failure(store.root(), &e))?;
+    Ok((id, std::sync::Arc::new(built), counts))
 }
 
 struct Planner<'a> {
@@ -613,9 +797,14 @@ struct Planner<'a> {
     transform: &'a Transform,
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "keeps the existing fold, map, reduce and adopt cycle together"
+)]
 fn run_stage(
-    planner: &Planner<'_>,
+    context: &Planner<'_>,
     mut tracks: Vec<UnitTrack>,
+    start: StageStart,
     err: &mut dyn Write,
 ) -> Result<Option<StagePlan>> {
     let &Planner {
@@ -632,11 +821,11 @@ fn run_stage(
         files_id,
         transform_id,
         transform,
-    } = planner;
+    } = context;
     // ----- Phase 2: multi-round fold -> plan -> reduce -> pin loop -----------
     let plan_start = Instant::now();
     let mut plan_peaks = WorkerPeaks::default();
-    let mut pins = RunPins::default();
+    let mut pins = RunPins { adopted: start.pins, ..RunPins::default() };
     // WP-404: per pin, the classes of the sites that pinned it in the round it joined
     // (`PinsByClass::key_classes`), for the stayer census.
     let mut pinned_by: BTreeMap<Digest, BTreeSet<String>> = BTreeMap::new();
@@ -650,8 +839,9 @@ fn run_stage(
     let mut final_retained = RetainedSpellings::new();
     let mut final_heads = HeadObligations::new();
     let mut final_judged = None;
-    let mut judge_driver = judge::Driver::default();
-    let mut forwarder_state = a.forwarders.then(ForwarderState::default);
+    let mut judge_driver = start.judge;
+    let lift = start.kind == StageKind::Lift;
+    let mut forwarder_state = lift.then(ForwarderState::default);
 
     let blob_store = StoreFactBlobs(store);
     let file_source = DiskFileSource;
@@ -662,9 +852,13 @@ fn run_stage(
     // finitely many directives, so the run takes at most `max_rounds` plus the
     // number of directives in the plan's files.
     let mut growth_rounds = 0u64;
-    let mut round = 0u64;
-    while round < a.max_rounds + growth_rounds {
-        round += 1;
+    let mut stage_round = 0u64;
+    while stage_round < a.max_rounds.saturating_add(growth_rounds) {
+        stage_round += 1;
+        let round = start
+            .round_offset
+            .checked_add(stage_round)
+            .ok_or_else(|| Failure::Input("migrate run: round exceeds u64".into()))?;
         let round_start = Instant::now();
         for track in &mut tracks {
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
@@ -992,7 +1186,7 @@ fn run_stage(
             ..judge::Counts::default()
         };
         final_judged = None;
-        if (judge_offers.is_some() || !forwarders.is_empty())
+        if (lift || judge_offers.is_some())
             && judge_counts.forwarder_refusals.is_empty()
             && failed.is_empty()
             && selected.len() == plan.observers.len()
@@ -1003,10 +1197,10 @@ fn run_stage(
             offers.add_readers(&tracks);
             let observed = selected.iter().map(|o| o.id).collect();
             let basis = judge::Basis {
-                store: store,
-                plan: plan,
+                store,
+                plan,
                 plan_id,
-                selected: selected,
+                selected,
                 selection: sel_indices,
                 request: (transform_id, transform),
                 round,
@@ -1074,27 +1268,37 @@ fn run_stage(
         let mut contests = directive_contests(&edit_set)
             .new_only(&fallback.iter().chain(judge_driver.pair_origins()).cloned().collect());
         contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
-        let deferred = judge::places(&edit_set, &judge_counts.deferred);
+        let mut deferred = judge::places(&edit_set, &judge_counts.deferred);
+        deferred.extend(forwarders.refused_sites(&edit_set, &judge_counts.forwarder_refusals));
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
-        let forwarders_unchecked = !forwarders.is_empty() && final_judged.is_none();
-        // Let ordinary actionable refusals regenerate the image first. When
-        // that loop cannot make progress, never keep an unjudged forwarder.
-        if forwarders_unchecked
+        let lift_unchecked = lift && final_judged.is_none();
+        let at_limit = stage_round == a.max_rounds.saturating_add(growth_rounds);
+        let dropped = counts.requalify_refusals.contains_key("rq_unemitted");
+        if lift
+            && !judge_counts.diagnosed_readers.is_empty()
             && judge_counts.forwarder_refusals.is_empty()
             && !matches!(
-                next_step(
+                next_stage_step(
                     &refusal_pins,
                     &pins.adopted,
                     newly_failed,
-                    counts.requalify_refusals.contains_key("rq_unemitted"),
-                    round == a.max_rounds + growth_rounds,
+                    dropped,
+                    at_limit,
                     a.max_pins,
+                    start.kind,
                 ),
                 Step::Continue(_)
             )
         {
-            judge_counts.forwarder_refusals = forwarders.pending_pairs();
+            // Ordinary repairs have had their turn. Only the undecided
+            // reader or the diagnosed file can request additional ties.
+            judge_counts.forwarder_refusals =
+                forwarders.pairs_in_files(&judge_counts.diagnosed_files);
+            if judge_counts.forwarder_refusals.is_empty() {
+                judge_counts.forwarder_refusals =
+                    forwarders.pairs_seen_by(&judge_counts.diagnosed_readers, &tracks);
+            }
         }
         let reinstated = forwarder_state.as_mut().map_or(0, |state| {
             state.reinstate(judge_counts.forwarder_refusals.iter().map(|(&pair, &why)| (pair, why)))
@@ -1124,8 +1328,7 @@ fn run_stage(
             forwarder_routes,
         ] = forwarders.counts(&judge_counts.forwarder_uses);
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
-        // A round that grows the fallback set takes no pins, so it splits none.
-        let split = if refusal_pins.fallback_grows {
+        let split = if !lift && refusal_pins.fallback_grows {
             PinSplit::default()
         } else {
             by_class.split(&pins.adopted)
@@ -1139,14 +1342,29 @@ fn run_stage(
         let mut macro_held = 0u64;
         let mut frozen_added = 0u64;
         let mut fallback_added = 0u64;
-        let step = next_step(
-            &refusal_pins,
-            &pins.adopted,
-            newly_failed,
-            counts.requalify_refusals.contains_key("rq_unemitted"),
-            round == a.max_rounds + growth_rounds,
-            a.max_pins,
-        );
+        let owned = fold_out.mover_units.len() as u64 + fold_out.stayer_units.len() as u64;
+        let kill = lift && forwarder_entities.saturating_mul(10) > owned;
+        let step = if kill {
+            Step::Stop("forwarder_limit")
+        } else {
+            next_stage_step(
+                &refusal_pins,
+                &pins.adopted,
+                newly_failed,
+                dropped,
+                at_limit,
+                a.max_pins,
+                start.kind,
+            )
+        };
+        let step = match step {
+            Step::Stop("refusal_free" | "stuck" | "pin_none" | "rq_unemitted")
+                if lift && (lift_unchecked || !judge_counts.diagnosed_readers.is_empty()) =>
+            {
+                Step::Stop("lift_blocked")
+            }
+            other => other,
+        };
         let stop_reason = match step {
             Step::Stop("pin_none")
                 if a.residue_budget != 0
@@ -1192,14 +1410,14 @@ fn run_stage(
                     });
                 }
                 pins.adopted.extend(new_pins);
-                if !refusal_pins.fallback_grows {
+                if lift || !refusal_pins.fallback_grows {
                     pins.pairs.clear();
                 }
                 let before = fallback.len();
                 fallback.extend(contests.sites);
                 fallback_added =
                     (fallback.len() - before + judge_counts.pair_fallback.len()) as u64;
-                if fallback_added > 0 || reinstated > 0 {
+                if !lift && fallback_added > 0 {
                     growth_rounds += 1;
                 }
                 frozen_added = join_failed_maps(&mut frozen, &tracks, round);
@@ -1271,7 +1489,7 @@ fn run_stage(
             stay_not_honoured: counts.stay_not_honoured,
             wraps: counts.wraps,
             wrap_causes: counts.wrap_causes,
-            judge: (a.judge_rounds > 0).then_some(judge_counts),
+            judge: (a.judge_rounds > 0 || lift).then_some(judge_counts),
             fold_error: None,
             fold_error_detail: None,
             blocked_by_fold: 0,
@@ -1283,13 +1501,10 @@ fn run_stage(
 
         // Pair pins must be adopted and re-folded before this image may be
         // applied. On a pin or round limit report the stop with an empty image.
-        final_edit_set = if (pair_blocked || forwarders_unchecked) && stop_reason != "continue" {
+        final_edit_set = if (pair_blocked || lift_unchecked || kill) && stop_reason != "continue" {
             for track in &mut tracks {
-                let reason = if forwarders_unchecked {
-                    "forwarder_unchecked"
-                } else {
-                    "directive_visibility_unknown"
-                };
+                let reason =
+                    if lift_unchecked { "lift_unchecked" } else { "directive_visibility_unknown" };
                 track.mark_withheld_edits(reason);
             }
             None
@@ -1320,6 +1535,8 @@ fn run_stage(
         frozen,
         pinned_by,
         plan_metrics,
+        pins: pins.adopted,
+        judge: judge_driver,
     }))
 }
 
@@ -1382,6 +1599,7 @@ enum Step {
 /// includers spell differently only because they disagree about a pair), so it
 /// re-plans with the grown set first; a pin is taken only in a round where the
 /// set does not grow.
+#[cfg(test)]
 fn next_step(
     refusal_pins: &RefusalPins,
     pins: &BTreeSet<Digest>,
@@ -1390,7 +1608,27 @@ fn next_step(
     last_round: bool,
     max_pins: Option<u64>,
 ) -> Step {
-    if refusal_pins.fallback_grows {
+    next_stage_step(
+        refusal_pins,
+        pins,
+        newly_failed,
+        rq_unemitted,
+        last_round,
+        max_pins,
+        StageKind::Floor,
+    )
+}
+
+fn next_stage_step(
+    refusal_pins: &RefusalPins,
+    pins: &BTreeSet<Digest>,
+    newly_failed: bool,
+    rq_unemitted: bool,
+    last_round: bool,
+    max_pins: Option<u64>,
+    stage: StageKind,
+) -> Step {
+    if refusal_pins.fallback_grows && stage == StageKind::Floor {
         return Step::Continue(Vec::new());
     }
     if newly_failed && last_round {
@@ -1399,6 +1637,9 @@ fn next_step(
     let new_pins: Vec<Digest> = refusal_pins.pin_keys.difference(pins).copied().collect();
     if !new_pins.is_empty() && max_pins.is_some_and(|m| (pins.len() + new_pins.len()) as u64 > m) {
         return Step::Stop("max_pins");
+    }
+    if refusal_pins.fallback_grows {
+        return if last_round { Step::Stop("max_rounds") } else { Step::Continue(new_pins) };
     }
     if newly_failed {
         return Step::Continue(new_pins);
@@ -2230,7 +2471,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     json_obj(fields)
 }
 
-fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
+fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 16] {
     let observers = |ids: &BTreeSet<Digest>| {
         Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
     };
@@ -2252,6 +2493,8 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
     [
         ("m4.rq.judge.offered_refusals", json_u64(judge.offered_refusals)),
         ("m4.rq.judge.joined", json_u64(judge.joined)),
+        ("judge_ladder_passes", json_u64(judge.ladder_passes)),
+        ("judge_forwarder_passes", json_u64(judge.forwarder_passes)),
         ("m4.rq.cert.plan", json_u64(judge.plan)),
         ("m4.rq.cert.post", json_u64(judge.post)),
         ("m4.rq.judge.refuted", json_u64(judge.refuted)),
@@ -2268,6 +2511,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines, reason = "records the migration summary schema")]
 fn render_summary_json(
     plan_id: &Digest,
     closed_world: bool,
@@ -2289,6 +2533,7 @@ fn render_summary_json(
     final_fold: Option<&FoldOutput>,
     pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
     residue: &[ResidueSite],
+    comparison: Option<&StageComparison>,
 ) -> Value {
     let frozen_explain = final_fold.map(|fold| &fold.frozen_explain);
     let changed_json: Vec<Value> =
@@ -2360,6 +2605,13 @@ fn render_summary_json(
     if !residue.is_empty() {
         fields.push(("residue", Value::Array(residue.iter().map(residue_json).collect())));
     }
+    if let Some(stages) = comparison {
+        fields.extend([
+            ("floor", stages.floor.json()),
+            ("lift", stages.lift.json()),
+            ("result", json_obj(vec![("stage", Value::Str(stages.result.to_owned()))])),
+        ]);
+    }
     if let Some(fold) = final_fold {
         let movers = fold.mover_units.len() as u64;
         let stayers = fold.stayer_units.len() as u64;
@@ -2380,6 +2632,8 @@ fn render_summary_json(
         let final_passes = std::mem::take(&mut total.passes);
         for round in previous.iter().filter_map(|round| round.judge.as_ref()) {
             total.passes.extend(round.passes.iter().cloned());
+            total.ladder_passes = total.ladder_passes.max(round.ladder_passes);
+            total.forwarder_passes = total.forwarder_passes.max(round.forwarder_passes);
             total.refuted += round.refuted;
             total.unobserved += round.unobserved;
             total.blinded += round.blinded;
@@ -2425,7 +2679,7 @@ fn forwarder_summary(
         ("bridged_sites", json_u64(count(|r| r.forwarder_sites))),
         ("observed_sites", json_u64(count(|r| r.forwarder_routes))),
         ("reinstated", map_to_json(&reinstated)),
-        ("kill", Value::Bool(declarations.max(entities).saturating_mul(10) > owned)),
+        ("kill", Value::Bool(entities.saturating_mul(10) > owned)),
     ])
 }
 
@@ -2989,6 +3243,22 @@ mod tests {
         assert_eq!(
             next_step(&no_growth, &pins, false, false, false, None),
             Step::Continue(vec![content_digest(b"m")])
+        );
+    }
+
+    #[test]
+    fn d2r1_lift_reinstates_a_tie_and_adopts_an_independent_pin() {
+        let pins = BTreeSet::new();
+        let mut refusal = refusals(true, false, &[b"separate ordinary refusal"]);
+        refusal.fallback_grows = true;
+        let adopted = vec![content_digest(b"separate ordinary refusal")];
+        assert_eq!(
+            next_stage_step(&refusal, &pins, false, false, false, None, StageKind::Lift),
+            Step::Continue(adopted)
+        );
+        assert_eq!(
+            next_stage_step(&refusal, &pins, false, false, true, None, StageKind::Lift),
+            Step::Stop("max_rounds")
         );
     }
 

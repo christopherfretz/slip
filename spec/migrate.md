@@ -4415,13 +4415,38 @@ The final `pin none` sites are eligible for the budget in §8.3. A site
 with one or more recorded pins does not become residue because those pins
 failed to make progress.
 
-An exact D-2a forwarder refusal first reinstates its kind-35 pairs. A
-determinate finding keyed to its holder or candidate, a diagnostic in
-its inserted bytes, or a failed typed forwarder check can identify the
-pair. A forwarder also needs fresh receipts at its insertion from the
-readers of the file. The replanned image must pass the same check. This
-certification is required even if the run has no D-1 spelling attempts
-left. A replan that grows the reinstated set takes no pins in that round.
+D-2 uses kind-35 pairs only. With `--forwarders on`, the ordinary migration
+runs first with forwarders disabled. The accepted overlay is committed to
+the store as the floor before any lift work. If the floor is unavailable,
+the run returns the ordinary result. The lift uses the same survey and
+separate pins, directive fallbacks, rungs and budgets. It starts with an
+empty pin set unless `--lift-from floor` requests the floor's pins. The
+accepted lift replaces the floor only when it moves strictly more owned
+entities and forwards at most ten percent of them. The summary reports
+both stages and `result.stage`. The patch, VFS overlay and DECL come from
+the selected stage.
+
+A failed forwarder reinstates its kind-35 pairs. A diagnostic in the
+exact inserted range identifies a failed statement directly. The final
+image still requires fresh receipts for every statement from every
+reader. Determinate findings and failed typed forwarder checks also
+refuse the affected pairs. If the pass refutes a statement, keep the
+ordinary verdicts and repairs for unblamed sites and adopt their pins in
+the same round. A site listed for that forwarder is blamed on the
+refuted statement, as is a blinded site when every error of every
+blinding reader is inside a refuted statement. Those sites keep their
+rungs and supply no pins in that pass.
+
+Give ordinary repairs a chance to resolve an unlocated parse error.
+If the lift stalls with that error, restore the ties for forwarders or
+bridged sites in its file, then for forwarders seen by its reader if the
+file supplies no such ties. If neither supplies ties, stop the lift.
+A pass that reinstates a refuted forwarder spends `--forwarder-rounds`
+(default six) in place of a D-1 ladder pass. Once that budget is exhausted,
+restore the ties for statements that no pass has proved when a pass
+refutes a forwarder. Check the exact last lift image even after the
+ladder budget is spent. A lift that hits its round cap or ends with an
+unchecked image leaves the committed floor as the result.
 
 After D-1 exhausts the rungs or the judge budget, apply this same pin order
 using the site's recorded facts and refusal. Only an ordinary new pin or

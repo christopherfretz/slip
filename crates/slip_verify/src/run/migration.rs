@@ -184,6 +184,14 @@ pub struct MigrationVerdict {
     pub sites: BTreeSet<PhysicalSite>,
 }
 
+/// Locations bound to the post-image of one diagnosed reader.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParseDiagnostics {
+    pub total: u64,
+    pub overlay_points: Vec<(usize, u64)>,
+    pub unchanged_files: BTreeSet<Vec<u8>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MigrationReport {
     /// The original strict run verdict with any D-1 site/coverage failures.
@@ -203,6 +211,8 @@ pub struct MigrationReport {
     pub unparsed_files: BTreeSet<Vec<u8>>,
     /// Exact post-image diagnostic locations used to identify a failed insertion.
     pub forwarder_diagnostic_points: BTreeSet<(usize, u64)>,
+    /// Reader-keyed physical carets, including known unchanged files.
+    pub parse_diagnostics: BTreeMap<Digest, ParseDiagnostics>,
     /// Known determinate mismatch groups. Keyed by their normalized unit ID.
     pub forwarder_comparison_keys: BTreeSet<Digest>,
     /// Readers whose determinate findings did not all have listed comparison keys.
@@ -239,6 +249,21 @@ pub(super) struct ObserverRow {
     forwarder_refusals: BTreeSet<Digest>,
     forwarder_observations: BTreeSet<ForwarderObservation>,
     forwarder_uses: BTreeSet<ForwarderUse>,
+}
+
+fn parse_error_locations<'a>(
+    rows: impl Iterator<Item = &'a ObserverRow>,
+) -> BTreeMap<Digest, ParseDiagnostics> {
+    rows.filter_map(|row| {
+        let errors = row.diagnostics.as_ref()?;
+        let locations = ParseDiagnostics {
+            total: errors.total,
+            overlay_points: errors.points.clone(),
+            unchanged_files: errors.unchanged_files.clone(),
+        };
+        Some((row.id, locations))
+    })
+    .collect()
 }
 
 fn forwarder_receipts<'a, T: Clone + 'a>(
@@ -367,6 +392,7 @@ fn ambiguity_candidate(
 struct PhysicalErrors {
     total: u64,
     points: Vec<(usize, u64)>,
+    unchanged_files: BTreeSet<Vec<u8>>,
     ambiguity_candidates: BTreeSet<(usize, u64)>,
 }
 
@@ -509,6 +535,7 @@ impl Report {
             }
         };
         let mut points = Vec::new();
+        let mut unchanged_files = BTreeSet::new();
         let mut ambiguity_candidates = BTreeSet::new();
         for diagnostic in diagnostics {
             let primary = bound(diagnostic.primary);
@@ -519,7 +546,12 @@ impl Report {
                 ) => {
                     points.push((file, offset));
                 }
-                _ => continue,
+                Some(DiagnosticImagePoint::Unchanged) => {
+                    if let Some(input) = inputs.get(diagnostic.primary.input) {
+                        unchanged_files.insert(input.path.clone());
+                    }
+                }
+                None => continue,
             }
             if matches!(primary, Some(DiagnosticImagePoint::Kept(..)))
                 && let Some(candidate) = ambiguity_candidate(&diagnostic.candidates, &bound)
@@ -530,8 +562,12 @@ impl Report {
         if let Some(row) =
             self.migration_observers.as_mut().and_then(|rows| rows.get_mut(&position))
         {
-            row.diagnostics =
-                Some(PhysicalErrors { total: shard.outcome.errors, points, ambiguity_candidates });
+            row.diagnostics = Some(PhysicalErrors {
+                total: shard.outcome.errors,
+                points,
+                unchanged_files,
+                ambiguity_candidates,
+            });
         }
     }
 
@@ -632,6 +668,7 @@ impl Report {
             parsed_readers,
             unparsed_files,
             forwarder_diagnostic_points,
+            parse_diagnostics: parse_error_locations(bound()),
             forwarder_comparison_keys,
             forwarder_incomplete_comparisons,
             forwarder_refusals: forwarder_receipts(bound(), |row| &row.forwarder_refusals),
