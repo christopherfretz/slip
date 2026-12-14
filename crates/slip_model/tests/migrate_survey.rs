@@ -12,13 +12,14 @@ use slip_model::migrate::{
     DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
     DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact, FACT_BLOB_FORMAT,
     FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
-    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS,
-    FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES,
-    FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, FactBlob, FactRow, GeneratedFact, MacroBodyToken,
-    MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry,
-    ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact,
-    SignatureEntry, SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier,
-    UncoveredCause, UncoveredFact, UncoveredRange, WrittenIdent,
+    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_MACRO_OPENINGS, FACT_KIND_NAMES,
+    FACT_KIND_OWNED_REFS, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS,
+    FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, FactBlob, FactRow,
+    GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact,
+    OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry,
+    ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact, StringsRttiEntry,
+    StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact, UncoveredRange,
+    WrittenIdent,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 
@@ -437,6 +438,21 @@ fn all_survey_facts_round_trip_in_fact_blob_with_future_kinds_admitted() {
         OwnedRefsFact::from_bytes(&expected).unwrap(),
         OwnedRefsFact { incomplete: false, units: vec![d(1), d(2)] }
     );
+}
+
+#[test]
+fn fact_blob_rejects_unknown_macro_opening_fate() {
+    let mut payload = Encoder::new();
+    payload.count(1).uv(4).uv(8).u8(11);
+    let mut blob = Encoder::new();
+    blob.uv(FACT_BLOB_FORMAT)
+        .bytes(b"/src/a.h")
+        .count(1)
+        .uv(FACT_KIND_MACRO_OPENINGS)
+        .bytes(&payload.into_bytes());
+    let error = FactBlob::from_bytes(&blob.into_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Malformed);
+    assert_eq!(error.what, "unknown macro opening fate");
 }
 
 #[test]
