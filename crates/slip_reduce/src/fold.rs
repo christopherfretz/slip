@@ -20,14 +20,15 @@ use slip_model::migrate::{
     Consulted, DefinedFact, DestinationExtension, DestinationFact, DestinationKind,
     DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact, FACT_KIND_DEFINED,
     FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
-    FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
-    LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy,
-    PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet,
-    RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit,
-    UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_ORDINARY_LOOKUP_EVIDENCE,
+    FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES,
+    FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass,
+    HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact,
+    MigrateRule, NamespaceOpening, OdrUsesFact, OpeningRole, OrdinaryLookupEvidence,
+    OrdinaryLookupObservation, OwnedRefsFact, OwnershipFact, PinsPart, Policy, PolicyEntry,
+    PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers,
+    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
     is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
 };
@@ -255,6 +256,8 @@ pub struct FoldOptions {
     /// `true` (`--unlisted-readonly`) restores the old read-only default and records
     /// those files in [`FoldOutput::unlisted_root_files`].
     pub unlisted_readonly: bool,
+    /// Every observer declared by the closed-world plan supplied a usable survey.
+    pub selection_coverage: bool,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -272,6 +275,7 @@ impl fmt::Debug for FoldOptions {
             .field("wraps", &self.wraps)
             .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
+            .field("selection_coverage", &self.selection_coverage)
             .finish()
     }
 }
@@ -294,6 +298,7 @@ impl FoldOptions {
             wraps,
             derived,
             unlisted_readonly: false,
+            selection_coverage: false,
         }
     }
 }
@@ -1165,6 +1170,74 @@ fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
     Ok(())
 }
 
+type OrdinaryPair = (UnitRef, UnitRef);
+
+#[derive(Default)]
+struct OrdinaryLookupFold {
+    witnessed: BTreeMap<Vec<u8>, BTreeSet<(u64, UnitRef)>>,
+    pending: Vec<(Vec<u8>, HoldRow, Option<Vec<u64>>)>,
+}
+
+impl OrdinaryLookupFold {
+    fn collect(
+        &mut self,
+        file: &[u8],
+        hold: HoldRow,
+        observations: Option<&[OrdinaryLookupObservation]>,
+    ) {
+        let holder = hold.holder.expect("ordinary route has a holder");
+        let mut covering_sites = None;
+        if let Some(observations) = observations
+            && observations.iter().any(|row| row.site == hold.site)
+        {
+            let witnessed = observations.iter().filter(|row| row.witnessed);
+            self.witnessed
+                .entry(file.to_vec())
+                .or_default()
+                .extend(witnessed.map(|row| (row.site, holder)));
+            if observations.iter().all(|row| !row.class.keeps_tie()) {
+                covering_sites = Some(observations.iter().map(|row| row.site).collect());
+            }
+        }
+        self.pending.push((file.to_vec(), hold, covering_sites));
+    }
+
+    fn kept(self) -> impl Iterator<Item = (Vec<u8>, HoldRow)> {
+        self.pending.into_iter().filter_map(move |(file, hold, sites)| {
+            let holder = hold.holder.expect("ordinary route has a holder");
+            let all_witnessed = sites.is_some_and(|sites| {
+                self.witnessed.get(&file).is_some_and(|witnessed| {
+                    sites.iter().all(|&site| witnessed.contains(&(site, holder)))
+                })
+            });
+            (!all_witnessed).then_some((file, hold))
+        })
+    }
+}
+
+fn record_ordinary_hold(
+    file: Vec<u8>,
+    hold: HoldRow,
+    edges: &mut BTreeMap<Digest, BTreeSet<Digest>>,
+    seeds: &mut BTreeMap<Digest, (Vec<u8>, u64)>,
+    holds: &mut Vec<(Vec<u8>, HoldRow)>,
+) {
+    let holder = hold.holder.expect("ordinary route has a holder");
+    let found = hold.routes[0].found;
+    match (holder, found) {
+        (UnitRef::Keyed(a), UnitRef::Keyed(b)) if a != b => {
+            edges.entry(a).or_default().insert(b);
+            edges.entry(b).or_default().insert(a);
+        }
+        (UnitRef::Keyed(key), UnitRef::Pinned | UnitRef::Fixed)
+        | (UnitRef::Pinned | UnitRef::Fixed, UnitRef::Keyed(key)) => {
+            seeds.entry(key).or_insert_with(|| (file.clone(), hold.site));
+        }
+        _ => {}
+    }
+    holds.push((file, hold));
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "streaming fold passes over blobs, fixed-point stay set, nested blocks and basis parts"
@@ -1190,6 +1263,8 @@ fn fold_from_summary(
             "frozen observer {observer} is absent from the round-zero facts"
         )));
     }
+    let selection_coverage =
+        options.selection_coverage && options.frozen.is_empty() && incomplete_observers.is_empty();
     let unvouched = unvouched_files(&observer_ids, &owned_inputs, &options.frozen);
     let mut frozen_blobs = HashMap::new();
 
@@ -1246,6 +1321,7 @@ fn fold_from_summary(
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
     let mut ordinary_edges = BTreeMap::<Digest, BTreeSet<Digest>>::new();
     let mut ordinary_seeds = BTreeMap::new();
+    let mut ordinary_lookup = selection_coverage.then(OrdinaryLookupFold::default);
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
     // least declaration at a prefix of `--to` that is not a namespace.
@@ -1287,6 +1363,21 @@ fn fold_from_summary(
         blob_decodes += 1;
         let blob = FactBlob::from_bytes(&bytes)
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
+        let mut ordinary_evidence = BTreeMap::<OrdinaryPair, Vec<OrdinaryLookupObservation>>::new();
+        if selection_coverage
+            && let Some(row) =
+                blob.rows.iter().find(|row| row.kind == FACT_KIND_ORDINARY_LOOKUP_EVIDENCE)
+        {
+            let evidence = OrdinaryLookupEvidence::from_bytes(&row.payload).map_err(|e| {
+                FoldError::BadBlob {
+                    blob: blob_id,
+                    detail: format!("ordinary lookup evidence: {e}"),
+                }
+            })?;
+            for row in evidence.rows {
+                ordinary_evidence.entry((row.holder, row.candidate)).or_default().push(row);
+            }
+        }
         let mut frozen_blob = unvouched
             .get(blob.file.as_slice())
             .map(|&file| BlobSeeds { file, ..BlobSeeds::default() });
@@ -1761,20 +1852,23 @@ fn fold_from_summary(
                             }
                         })?;
                     for hold in fact.rows {
-                        let holder = hold.holder.expect("ordinary route has a holder");
-                        let found = hold.routes[0].found;
-                        match (holder, found) {
-                            (UnitRef::Keyed(a), UnitRef::Keyed(b)) if a != b => {
-                                ordinary_edges.entry(a).or_default().insert(b);
-                                ordinary_edges.entry(b).or_default().insert(a);
-                            }
-                            (UnitRef::Keyed(key), UnitRef::Pinned | UnitRef::Fixed)
-                            | (UnitRef::Pinned | UnitRef::Fixed, UnitRef::Keyed(key)) => {
-                                ordinary_seeds.entry(key).or_insert((blob.file.clone(), hold.site));
-                            }
-                            _ => {}
+                        if let Some(lookup) = &mut ordinary_lookup {
+                            let holder = hold.holder.expect("ordinary route has a holder");
+                            let candidate = hold.routes[0].found;
+                            lookup.collect(
+                                &blob.file,
+                                hold,
+                                ordinary_evidence.get(&(holder, candidate)).map(Vec::as_slice),
+                            );
+                        } else {
+                            record_ordinary_hold(
+                                blob.file.clone(),
+                                hold,
+                                &mut ordinary_edges,
+                                &mut ordinary_seeds,
+                                &mut all_lookup_holds,
+                            );
                         }
-                        all_lookup_holds.push((blob.file.clone(), hold));
                     }
                 }
                 FACT_KIND_DESTINATION => {
@@ -1878,6 +1972,17 @@ fn fold_from_summary(
                 file: p.clone(),
                 why: "an owned input has no reading",
             });
+        }
+    }
+    if let Some(lookup) = ordinary_lookup {
+        for (file, hold) in lookup.kept() {
+            record_ordinary_hold(
+                file,
+                hold,
+                &mut ordinary_edges,
+                &mut ordinary_seeds,
+                &mut all_lookup_holds,
+            );
         }
     }
     // WP-193 K2: an observer of each blob with a reading, for the guard's notes.

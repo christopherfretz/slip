@@ -394,6 +394,69 @@ fn fold_fixed_point_three_steps() {
 }
 
 #[test]
+fn wp425_v1_requires_a_witness_at_every_contributing_site() {
+    use slip_model::migrate::{
+        OrdinaryLookupClass as Class, OrdinaryLookupEvidence, OrdinaryLookupObservation,
+    };
+
+    let holder = UnitRef::Keyed(d(1));
+    let candidate = UnitRef::Keyed(d(2));
+    let observation = |site, class, witnessed| OrdinaryLookupObservation {
+        site,
+        holder,
+        candidate,
+        class,
+        witnessed,
+    };
+    let witness = observation(11, Class::Witnessed, true);
+    let zero = observation(11, Class::UnwitnessedOperator, false);
+    let other_site = observation(12, Class::UnwitnessedOperator, false);
+    let selected = observation(11, Class::SelectedOrdinary, true);
+    let incomplete = observation(11, Class::Incomplete, false);
+    for (name, evidence, closed, expect_stay) in [
+        ("cross-observer witness", [vec![witness], vec![zero]], true, false),
+        ("zero across the run", [vec![zero], vec![zero]], true, true),
+        ("distinct unwitnessed site", [vec![witness], vec![zero, other_site]], true, true),
+        ("a reader selected it", [vec![witness], vec![selected]], true, true),
+        ("a reader is incomplete", [vec![witness], vec![incomplete]], true, true),
+        ("an older survey has no evidence", [vec![witness], vec![]], true, true),
+        ("open world", [vec![witness], vec![zero]], false, true),
+    ] {
+        let mut blobs = BTreeMap::new();
+        let items = evidence
+            .into_iter()
+            .enumerate()
+            .map(|(index, rows)| {
+                let mut facts = vec![
+                    members_row(&[d(1), d(2)]),
+                    LookupHoldsFact {
+                        rows: vec![HoldRow {
+                            class: HoldClass::HDep,
+                            site: 11,
+                            holder: Some(holder),
+                            routes: vec![HoldRoute { found: candidate, kind: RouteKind::OrdNs }],
+                        }],
+                    }
+                    .into_ordinary_lookup_row(),
+                ];
+                if !rows.is_empty() {
+                    facts.push(OrdinaryLookupEvidence { rows }.into_row());
+                }
+                let blob = put_blob(&mut blobs, &FactBlob::new(b"/src/pattern.h".to_vec(), facts));
+                let observer = d(0x10 + u8::try_from(index).unwrap());
+                (observer, Some(make_shard(observer, true, vec![blob])))
+            })
+            .collect();
+        let mut options = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        options.pins = vec![d(2)];
+        options.selection_coverage = closed;
+        let result = fold(&VecShards { items }, &blobs, &NoFiles, &mut options).unwrap();
+        assert_eq!(result.stay_set.contains(&d(1)), expect_stay, "{name}");
+        assert!(result.stay_set.contains(&d(2)), "{name}");
+    }
+}
+
+#[test]
 fn wp304_physical_friend_links_share_closure_with_ordinary_links() {
     let (class, friend, target) = (d(1), d(2), d(3));
     let mut store = BTreeMap::new();

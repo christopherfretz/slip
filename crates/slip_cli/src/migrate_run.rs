@@ -339,6 +339,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         tracks.push(track);
     }
 
+    let selection_coverage = plan.closed_world
+        && selected.len() == plan.observers.len()
+        && tracks.iter().all(|track| track.round0_status == Status::Ok);
+
     // Synthetic transform request shared across rounds (all rounds share rule & ownership).
     let transform = Transform {
         kind: TransformKind::Script,
@@ -408,6 +412,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut fold_opts =
             FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
         fold_opts.unlisted_readonly = a.unlisted_readonly;
+        fold_opts.selection_coverage = selection_coverage;
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.iter().copied().collect();
         fold_opts.frozen.clone_from(&frozen);

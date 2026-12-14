@@ -1,7 +1,7 @@
 //! `Walk`, the context of one walk, and `run`, which drives it.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
@@ -2160,6 +2160,7 @@ fn run_decided<R>(
     // WP-247 fix round 1: command-line-decided guard and once skips, counted.
     let cmdline_once_guard_skips = if options.rules.is_empty() { 0 } else { w.cmdline_skips() };
     let mut output = Output {
+        admitted_sets: BTreeSet::new(),
         digests,
         counters,
         causes,
@@ -2208,6 +2209,9 @@ fn run_decided<R>(
         &mut output.counters,
     );
     output.relaxed = relaxed;
+    if let Some(state) = &mut w.relax {
+        output.admitted_sets = std::mem::take(&mut state.admitted_sets);
+    }
     output.attempts = crate::attempts::feeds(&w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;

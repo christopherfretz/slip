@@ -77,6 +77,8 @@ pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 /// Kiln ODR-use evidence for the declared-only entities in this file.
 pub const FACT_KIND_ODR_USES: u64 = 37;
+/// Per-site evidence about this observer's definition-time ordinary lookup edges.
+pub const FACT_KIND_ORDINARY_LOOKUP_EVIDENCE: u64 = 38;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -878,6 +880,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_ORDINARY_LOOKUP => {
             LookupHoldsFact::from_ordinary_lookup_bytes(payload)?;
         }
+        FACT_KIND_ORDINARY_LOOKUP_EVIDENCE => {
+            OrdinaryLookupEvidence::from_bytes(payload)?;
+        }
         FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
         }
@@ -892,6 +897,103 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         _ => {}
     }
     Ok(())
+}
+
+/// An observer's disposition for one ordinary lookup candidate (WP-425).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OrdinaryLookupClass {
+    Incomplete,
+    NotAdmitted,
+    SelectedOrdinary,
+    ExternalShadow,
+    TemplateId,
+    UnwitnessedNamed,
+    Witnessed,
+    UnwitnessedOperator,
+}
+
+impl OrdinaryLookupClass {
+    const ALL: [Self; 8] = [
+        Self::Incomplete,
+        Self::NotAdmitted,
+        Self::SelectedOrdinary,
+        Self::ExternalShadow,
+        Self::TemplateId,
+        Self::UnwitnessedNamed,
+        Self::Witnessed,
+        Self::UnwitnessedOperator,
+    ];
+
+    pub const fn keeps_tie(self) -> bool {
+        !matches!(self, Self::Witnessed | Self::UnwitnessedOperator)
+    }
+}
+
+/// A full contribution before kind 35 deduplicates a pair across multiple sites.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OrdinaryLookupObservation {
+    pub site: u64,
+    pub holder: UnitRef,
+    pub candidate: UnitRef,
+    pub class: OrdinaryLookupClass,
+    pub witnessed: bool,
+}
+
+/// Kind 38. Absent evidence retains kind 35 unchanged.
+#[derive(Debug)]
+pub struct OrdinaryLookupEvidence {
+    pub rows: Vec<OrdinaryLookupObservation>,
+}
+
+impl OrdinaryLookupEvidence {
+    pub fn into_row(mut self) -> FactRow {
+        self.rows.sort_unstable();
+        self.rows.dedup();
+        let mut e = Encoder::new();
+        e.count(self.rows.len());
+        for row in self.rows {
+            e.uv(row.site);
+            row.holder.encode(&mut e);
+            row.candidate.encode(&mut e);
+            e.u8(row.class as u8).u8(u8::from(row.witnessed));
+        }
+        FactRow { kind: FACT_KIND_ORDINARY_LOOKUP_EVIDENCE, payload: e.into_bytes() }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let count = d.count()?;
+        if count == 0 {
+            return Err(malformed(d.offset(), "ordinary lookup evidence is empty"));
+        }
+        let mut rows = Vec::with_capacity(count.min(64));
+        for _ in 0..count {
+            let at = d.offset();
+            let site = d.uv()?;
+            let holder = UnitRef::decode(&mut d)?;
+            let candidate = UnitRef::decode(&mut d)?;
+            let class = *OrdinaryLookupClass::ALL
+                .get(usize::from(d.u8()?))
+                .ok_or_else(|| malformed(at, "unknown ordinary lookup evidence class"))?;
+            let witnessed = match d.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(malformed(at, "invalid ordinary lookup witness")),
+            };
+            if (class == OrdinaryLookupClass::Witnessed && !witnessed)
+                || (class == OrdinaryLookupClass::UnwitnessedOperator && witnessed)
+            {
+                return Err(malformed(at, "ordinary lookup evidence class disagrees with witness"));
+            }
+            let row = OrdinaryLookupObservation { site, holder, candidate, class, witnessed };
+            if rows.last().is_some_and(|last| last >= &row) {
+                return Err(malformed(at, "ordinary lookup evidence is not strictly sorted"));
+            }
+            rows.push(row);
+        }
+        d.finish()?;
+        Ok(Self { rows })
+    }
 }
 
 // ---------------------------------------------------------------------------

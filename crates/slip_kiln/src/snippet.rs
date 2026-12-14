@@ -1321,6 +1321,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses,
         dump_odr_uses,
         odr_uses_off,
+        dump_selection_coverage: _,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
