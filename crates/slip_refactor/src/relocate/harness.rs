@@ -663,6 +663,7 @@ mod tests {
             unresolved_reasons: vec![],
             insertions: SetInsertions::default(),
             pins: vec![],
+            residue: Vec::new(),
         }
     }
 

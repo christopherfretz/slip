@@ -1400,11 +1400,10 @@ fn s21_alias_stage3() {
 }
 
 // ---------------------------------------------------------------------------
-// S22, a limit (§3.6): a friend only a dependency's class template
-// declares. u1 defines old::peek(old::D<int>&) and moves it; u0
-// instantiates old::D<int> from d.h and calls peek. §3.6, by reading:
-// a finding after stage 3 only where an observer instantiates the class
-// and so declares the friend at namespace scope.
+// S22: a dependency's class template declares a friend. u1 defines and
+// moves old::peek(old::D<int>&); u0 instantiates old::D<int> from d.h and
+// calls peek. The template's grant exposes the split to u1 even without
+// instantiating the class there (Kiln WP-5134, Slip WP-434).
 
 fn s22() -> Shape<'static> {
     const D: &str =
@@ -1430,10 +1429,13 @@ fn s22() -> Shape<'static> {
 }
 
 #[test]
-fn s22_friend_of_class_template_today() {
+fn s22_friend_of_class_template_detects_split_without_instantiation() {
     pin(
         s22(),
-        "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
+        "u0.cpp: Verified\nu1.cpp: Mismatch [Changed old::D] \
+         [Removed old::D::<friend old::peek(old::D<int> &)>] \
+         [Added old::D::friend old::peek(old::D<int> &)] \
+         [Added old::D::<friend old::peek(old::D<int> &)>] use 0 via 1 direct 0 kept_via 0\n\
          run: NotVerified stale 0 unused 0\n",
     );
 }

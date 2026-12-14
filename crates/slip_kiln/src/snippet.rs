@@ -1318,6 +1318,9 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         pp_shadow_params,
         dump_written_ref_spellings,
         discard_check,
+        odr_uses,
+        dump_odr_uses,
+        odr_uses_off,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1475,6 +1478,10 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // (`-fkiln-discard-trials-log=`, `-fkiln-discard-trials-skip=`).
         dump_written_ref_spellings,
         discard_check,
+        // Kiln WP-5133: opt-in ODR-use records and their dump are tooling output.
+        odr_uses,
+        dump_odr_uses,
+        odr_uses_off,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
@@ -1884,6 +1891,8 @@ mod tests {
             ("-fkiln-discard-marks=off", "discard_check"),
             ("-fkiln-discard-trials-log=trials.log", "discard_check"),
             ("-fkiln-discard-trials-skip=trials.log", "discard_check"),
+            ("-fkiln-odr-uses", "odr_uses"),
+            ("-fkiln-dump-odr-uses", "odr_uses"),
         ] {
             let actual = Args::parse_as("kiln", &[arg.to_owned()]);
             assert_eq!(io_change(&base, &actual), Some(field), "{arg}");

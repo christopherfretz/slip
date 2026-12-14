@@ -113,6 +113,7 @@ pub fn set(files: &[(&str, &[u8])], mut edits: Vec<Edit>) -> (EditSet, Digest, M
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
+        residue: Vec::new(),
     };
     let mem = Mem(files.iter().map(|(p, b)| (p.as_bytes().to_vec(), b.to_vec())).collect());
     let id = id_of(&set);

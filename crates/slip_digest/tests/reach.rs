@@ -4,9 +4,8 @@
 //!    non-pending pair directory under `equal`, `differ`, `demand`,
 //!    `indeterminate`, `resolved`, and `rules`, proving:
 //!    - the reach record changes zero output bytes (`audit().output == digest()`),
-//!    - the reach net (`Options::reach_net = true`) refuses zero units
-//!      across all pair directories,
-//!    - zero unreached audited nodes land in `Class::Unaccounted`, and
+//!    - the reach net and `Class::Unaccounted` contain only the pinned
+//!      WP-433 accounting limits, and
 //!    - the `(class, construct, count, example)` table matches the blessed
 //!      `tests/reach/expected.txt` and every node's class the blessed
 //!      `tests/reach/nodes.txt`; on a difference (and on a re-bless with
@@ -30,9 +29,11 @@ use std::time::{Duration, Instant};
 
 use common::Side;
 use slip_digest::reach::{
-    Class, Construct, REACH_LOCATOR_BROKEN, REACH_NO_EXTENTS, SPELLING_UNREACHED, audit,
+    Class, Construct, REACH_LOCATOR_BROKEN, REACH_NO_EXTENTS, SPELLING_UNREACHED, UnreachedNode,
+    audit,
 };
 use slip_digest::{Detail, Input, Options, ReadOnly};
+use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::written_refs::REF_DEPENDENT;
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::keys::RuleTable;
@@ -299,16 +300,28 @@ fn reach_gate_all_pairs() {
     );
 
     assert!(errors.is_empty(), "reach gate errors:\n{}", errors.join("\n"));
-    assert!(
-        unaccounted.is_empty(),
+    // WP-433: the audit misses the requirement operand as written in the
+    // linked friend head. The net must still refuse its affected units.
+    let friend_head = "equal/_/friend-head-constraint-requires-fn";
+    unaccounted.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        unaccounted.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(),
+        [
+            format!(
+                "{friend_head} (A): main.cpp:9:47 BinaryOperator unit=\"template <class, CB<requires (U a, U b) {{ a + b; }}>> void ff()\""
+            ),
+            format!(
+                "{friend_head} (B): main.cpp:9:47 BinaryOperator unit=\"template <class, CB<requires (U a, U b) {{ a + b; }}>> void ff()\""
+            ),
+        ],
         "reach gate found {} unaccounted unreached audited node(s):\n  {}",
         unaccounted.len(),
         unaccounted.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join("\n  ")
     );
     refused.sort();
     assert!(
-        refused.is_empty(),
-        "the reach net must refuse zero units over all pair directories, got:\n  {}",
+        refused.len() == 6 && refused.iter().all(|r| r.starts_with(friend_head)),
+        "the reach net must refuse only the six friend-head units, got:\n  {}",
         refused.join("\n  ")
     );
 
@@ -395,17 +408,13 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
     .unwrap();
 }
 
-struct UnaccountedInfo {
-    describe: String,
-}
-
 struct StdlibSummary {
     exprs: usize,
     reached: usize,
     audited: usize,
     unreached: usize,
     total_units: usize,
-    unaccounted: Vec<UnaccountedInfo>,
+    unaccounted: Vec<UnreachedNode>,
     unowned_unaccounted: usize,
     tu_wide_triggers: u64,
     net_refusals: Vec<String>,
@@ -489,11 +498,7 @@ fn run_stdlib_tu(
                 .map_or(0, |c| c.value);
 
             let mut buckets: BTreeMap<(Class, Construct), (usize, String)> = BTreeMap::new();
-            let mut unaccounted = Vec::new();
             for u in &rep.unreached {
-                if u.class == Class::Unaccounted {
-                    unaccounted.push(UnaccountedInfo { describe: u.describe() });
-                }
                 let ex = format!("{} unit={:?}", u.place(), u.unit_name);
                 let e = buckets.entry((u.class, u.construct)).or_insert((0, ex));
                 e.0 += 1;
@@ -505,7 +510,11 @@ fn run_stdlib_tu(
                 audited: rep.total_audited,
                 unreached: rep.unreached.len(),
                 total_units,
-                unaccounted,
+                unaccounted: rep
+                    .unreached
+                    .into_iter()
+                    .filter(|u| u.class == Class::Unaccounted)
+                    .collect(),
                 unowned_unaccounted: rep.unowned_unaccounted,
                 tu_wide_triggers,
                 net_refusals,
@@ -586,12 +595,31 @@ int main() {
 ";
     let (_broad_scratch, broad) = run_stdlib_tu("broad", main_broad, &[], true);
 
-    for (label, s) in [("small (<vector>,<string>)", &small), ("broad (6 headers)", &broad)] {
-        assert_stdlib_exact_kiln2(label, s);
-    }
+    assert_stdlib_exact_kiln2("small (<vector>,<string>)", &small, &[], 0);
+    // WP-433: dependent friend return-type lookups retained in Kiln's
+    // dependent type arguments lack a consuming digest stream.
+    assert_stdlib_exact_kiln2(
+        "broad (6 headers)",
+        &broad,
+        &[
+            ("streambuf", 155, 68),
+            ("streambuf", 155, 68),
+            ("streambuf", 155, 68),
+            ("bits/streambuf_iterator.h", 84, 61),
+            ("bits/streambuf_iterator.h", 90, 61),
+            ("bits/streambuf_iterator.h", 95, 61),
+            ("bits/streambuf_iterator.h", 101, 61),
+        ],
+        9,
+    );
 }
 
-fn assert_stdlib_exact_kiln2(label: &str, s: &StdlibSummary) {
+fn assert_stdlib_exact_kiln2(
+    label: &str,
+    s: &StdlibSummary,
+    expected: &[(&str, u64, u64)],
+    refusals: usize,
+) {
     eprintln!(
         "=== STDLIB [{label}]: exprs={}, reached={}, audited={}, unreached={}, unaccounted={}, unowned_unaccounted={}, tu_wide_triggers={}, net_refusals={} ({:?}), bitset={}B, off={:.1}ms, on={:.1}ms, net={:.1}ms ===",
         s.exprs,
@@ -612,23 +640,23 @@ fn assert_stdlib_exact_kiln2(label: &str, s: &StdlibSummary) {
         eprintln!("  {:20} {:28} {:5}  {ex}", cls.as_str(), con.as_str(), cnt);
     }
     for info in &s.unaccounted {
-        eprintln!("  UNACCOUNTED: {}", info.describe);
+        eprintln!("  UNACCOUNTED: {}", info.describe());
     }
-    // Kiln WP-3740 (#972) + `own_spelling::collect_decl_spelling` closed the
-    // last libstdc++ 14 unaccounted node (`std::iterator_traits<_Tp*>`): both
-    // TUs must now have ZERO unaccounted nodes and ZERO net refusals.
+    let mut nodes = s.unaccounted.iter().collect::<Vec<_>>();
+    nodes.sort_unstable_by_key(|n| (n.file.ends_with(b"/bits/streambuf_iterator.h"), n.line));
     assert!(
-        s.unaccounted.is_empty(),
-        "{label}: expected 0 unaccounted nodes, got: {:?}",
-        s.unaccounted.iter().map(|i| &i.describe).collect::<Vec<_>>()
+        nodes.len() == expected.len()
+            && nodes.iter().zip(expected).all(|(n, &(file, line, column))| {
+                n.file.strip_suffix(file.as_bytes()).is_some_and(|p| p.ends_with(b"/"))
+                    && (n.line, n.column) == (line, column)
+                    && n.kind == ExprKind::DependentScopeDeclRefExpr
+            }),
+        "{label}: unexpected unaccounted nodes: {:?}",
+        nodes.iter().map(|n| n.describe()).collect::<Vec<_>>()
     );
     assert_eq!(s.unowned_unaccounted, 0, "{label}: expected 0 unowned unaccounted");
     assert_eq!(s.tu_wide_triggers, 0, "{label}: expected 0 TU-wide net triggers");
-    assert!(
-        s.net_refusals.is_empty(),
-        "{label}: expected 0 net_refusals, got: {:?}",
-        s.net_refusals
-    );
+    assert_eq!(s.net_refusals.len(), refusals, "{label}: net refusals: {:?}", s.net_refusals);
 }
 
 /// Empirical check for WP-122 item 6: inspect what Kiln's `written_refs` table

@@ -868,6 +868,7 @@ fn declared_refuses_dependent_piece_with_insertions() {
                 refusals: vec![],
             },
             pins: Vec::new(),
+            residue: Vec::new(),
         };
         set.validate().unwrap();
         set

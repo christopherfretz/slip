@@ -1004,5 +1004,6 @@ pub fn reduce(
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
+        residue: Vec::new(),
     }
 }

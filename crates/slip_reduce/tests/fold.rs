@@ -2573,6 +2573,10 @@ fn fold_kept_excludes_all_observer_dependency_regardless_of_reasons() {
     assert!(out.stay_set.kept.binary_search(&k_dep_two_obs).is_ok());
 }
 
+fn member(member: Digest, unit: Digest, is_virtual: bool, name: &str) -> DeclaredOnlyMember {
+    DeclaredOnlyMember { member, unit, is_virtual, name: name.to_owned() }
+}
+
 /// SF2: synthetic fold test covering class members — unused non-virtual does NOT pin,
 /// virtual pins, used non-virtual pins, defined cancels S2, incomplete use record pins.
 #[test]
@@ -2592,14 +2596,10 @@ fn fold_s2_class_members_virtual_used_unused_and_incomplete() {
                     defined: Vec::new(),
                     declared_only: Vec::new(),
                     declared_only_members: vec![
-                        DeclaredOnlyMember {
-                            member: m_unused,
-                            unit: cls_unused,
-                            is_virtual: false,
-                        },
-                        DeclaredOnlyMember { member: m_virt, unit: cls_virt, is_virtual: true },
-                        DeclaredOnlyMember { member: m_used, unit: cls_used, is_virtual: false },
-                        DeclaredOnlyMember { member: m_def, unit: cls_def, is_virtual: true },
+                        member(m_unused, cls_unused, false, "legacy::C1::unused"),
+                        member(m_virt, cls_virt, true, "legacy::C2::virt"),
+                        member(m_used, cls_used, false, "legacy::C3::used"),
+                        member(m_def, cls_def, true, "legacy::C4::def"),
                     ],
                 }
                 .into_row(),
@@ -2643,6 +2643,12 @@ fn fold_s2_class_members_virtual_used_unused_and_incomplete() {
     assert_eq!(out.stay_set.get(&cls_virt), Some(&[StayReason::S2DeclaredOnly][..]));
     assert_eq!(out.stay_set.get(&cls_used), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(!out.stay_set.contains(&cls_def), "member defined in another observer must not pin");
+    // WP-406: the stay explanation names the members that hold a class (its `via`).
+    let via_of = |out: &FoldOutput, cls: Digest| -> Vec<(Digest, String)> {
+        out.stay_why.iter().find(|w| w.key == cls).map(|w| w.via.clone()).unwrap_or_default()
+    };
+    assert_eq!(via_of(&out, cls_virt), vec![(m_virt, "legacy::C2::virt".to_owned())]);
+    assert_eq!(via_of(&out, cls_used), vec![(m_used, "legacy::C3::used".to_owned())]);
 
     // Incomplete use record counts as using every declared-only member (pins cls_unused too!).
     let b_inc = put_blob(
@@ -2778,11 +2784,7 @@ fn fold_sf2_incomplete_is_per_observer_never_pooled() {
                 DefinedFact {
                     defined: Vec::new(),
                     declared_only: Vec::new(),
-                    declared_only_members: vec![DeclaredOnlyMember {
-                        member: mem_a,
-                        unit: cls_a,
-                        is_virtual: false,
-                    }],
+                    declared_only_members: vec![member(mem_a, cls_a, false, "")],
                 }
                 .into_row(),
                 members_row(&[cls_a]),
@@ -2797,11 +2799,7 @@ fn fold_sf2_incomplete_is_per_observer_never_pooled() {
                 DefinedFact {
                     defined: Vec::new(),
                     declared_only: Vec::new(),
-                    declared_only_members: vec![DeclaredOnlyMember {
-                        member: mem_b,
-                        unit: cls_b,
-                        is_virtual: false,
-                    }],
+                    declared_only_members: vec![member(mem_b, cls_b, false, "")],
                 }
                 .into_row(),
                 members_row(&[cls_b]),
@@ -5986,6 +5984,143 @@ fn adl_hold_found_stays() {
     assert_eq!(
         out_rev.notes,
         vec![format!("s4_adl: `legacy::operator|` ({k_op}) stays via h_op at /src/op.h@42")]
+    );
+}
+
+/// WP-407: an `h_reach` row (a non-member function's potential reach from its parameter
+/// types, WP-346) is forward-only. The function follows its bringer: when the bringer
+/// stays, the function stays as `S4Adl` (arm `adl:h_reach`). A function that stays for
+/// another reason holds no bringer: the bringer moves, the guard accepts the row, and
+/// the fold reports the lost reach, one entry per function and bringer.
+#[test]
+fn wp407_h_reach_is_forward_only() {
+    let (k_b, k_c, k_f) = (d(1), d(2), d(3));
+    let ents = [(k_b, "legacy::B"), (k_c, "legacy::C"), (k_f, "legacy::f")];
+    let reach = |found: UnitRef| HoldRow {
+        class: HoldClass::HReach,
+        site: 81,
+        holder: None,
+        routes: vec![adl_route(found, vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_c)])],
+    };
+
+    // The function stays: neither bringer is held, the reach from each is reported.
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![reach(UnitRef::Keyed(k_f))],
+        "stay legacy::f\n",
+    );
+    assert_eq!(out.stay_set.get(&k_f), Some(&[StayReason::S3Policy][..]));
+    assert!(!out.stay_set.contains(&k_b), "a staying function holds no bringer");
+    assert!(!out.stay_set.contains(&k_c), "a staying function holds no bringer");
+    assert!(out.notes.is_empty(), "{:?}", out.notes);
+    let lost: Vec<_> = out
+        .adl_reach_lost
+        .iter()
+        .map(|r| (r.function, r.function_name.as_str(), r.from, r.from_name.as_str(), r.site))
+        .collect();
+    assert_eq!(
+        lost,
+        vec![
+            (UnitRef::Keyed(k_f), "legacy::f", k_b, "legacy::B", 81),
+            (UnitRef::Keyed(k_f), "legacy::f", k_c, "legacy::C", 81),
+        ]
+    );
+
+    // Two rows lose the reach from `B`: one entry per function and type, at its least site.
+    let mut first = reach(UnitRef::Keyed(k_f));
+    first.site = 5;
+    first.routes = vec![adl_route(UnitRef::Keyed(k_f), vec![UnitRef::Keyed(k_b)])];
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![first, reach(UnitRef::Keyed(k_f))],
+        "stay legacy::f\n",
+    );
+    let lost: Vec<_> = out.adl_reach_lost.iter().map(|r| (r.from, r.site)).collect();
+    assert_eq!(lost, vec![(k_b, 5), (k_c, 81)]);
+
+    // A keyless (pinned) function holds nothing either.
+    let out = fold_holds(b"/src/f.h", &ents, vec![], vec![reach(UnitRef::Pinned)], "");
+    assert!(!out.stay_set.contains(&k_b) && !out.stay_set.contains(&k_c));
+    assert_eq!(out.adl_reach_lost.len(), 2);
+    assert!(out.adl_reach_lost.iter().all(|r| r.function == UnitRef::Pinned));
+
+    // Forward: both bringers stay, so the function follows them.
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![reach(UnitRef::Keyed(k_f))],
+        "stay legacy::B\nstay legacy::C\n",
+    );
+    assert_eq!(out.stay_set.get(&k_f), Some(&[StayReason::S4Adl][..]));
+    assert!(out.adl_reach_lost.is_empty());
+    assert_eq!(
+        out.notes,
+        vec![format!("s4_adl: `legacy::f` ({k_f}) stays via h_reach at /src/f.h@81")]
+    );
+
+    // One bringer stays and the function moves: alive, nothing added, nothing lost.
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![reach(UnitRef::Keyed(k_f))],
+        "stay legacy::B\n",
+    );
+    assert!(!out.stay_set.contains(&k_f) && !out.stay_set.contains(&k_c));
+    assert!(out.adl_reach_lost.is_empty());
+
+    // Nothing stays: everything moves together.
+    let out = fold_holds(b"/src/f.h", &ents, vec![], vec![reach(UnitRef::Keyed(k_f))], "");
+    assert!(out.stay_set.entries.is_empty(), "{:?}", out.stay_set.entries);
+    assert!(out.adl_reach_lost.is_empty());
+
+    // The guard accepts a lost reach and still fails a violated row of any other class.
+    let stays = |k: &Digest| *k == k_f;
+    let rows = vec![(b"/src/f.h".to_vec(), reach(UnitRef::Keyed(k_f)))];
+    assert!(check_holds(&rows, &stays).is_ok());
+    let mut op = reach(UnitRef::Keyed(k_f));
+    op.class = HoldClass::HOp;
+    assert!(check_holds(&[(b"/src/f.h".to_vec(), op)], &stays).is_err());
+    // A moving function whose bringers all stay is violated even for `h_reach`: the fold
+    // repairs it by keeping the function.
+    let stays_b = |k: &Digest| *k == k_b || *k == k_c;
+    assert!(check_holds(&rows, &stays_b).is_err());
+}
+
+/// WP-407: an evidence row keeps its power to hold beside an `h_reach` row: the function
+/// stays, the use's `h_named` row holds its bringer `B` as before, and the potential row
+/// over `B` or `C` is then alive, so nothing is lost and `C` moves.
+#[test]
+fn wp407_evidence_row_still_holds_beside_h_reach() {
+    let (k_b, k_c, k_f) = (d(1), d(2), d(3));
+    let ents = [(k_b, "legacy::B"), (k_c, "legacy::C"), (k_f, "legacy::f")];
+    let row = |class, bringers: Vec<UnitRef>| HoldRow {
+        class,
+        site: 9,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Keyed(k_f), bringers)],
+    };
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![
+            row(HoldClass::HNamed, vec![UnitRef::Keyed(k_b)]),
+            row(HoldClass::HReach, vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_c)]),
+        ],
+        "stay legacy::f\n",
+    );
+    assert_eq!(out.stay_set.get(&k_b), Some(&[StayReason::S4Adl][..]));
+    assert!(!out.stay_set.contains(&k_c));
+    assert!(out.adl_reach_lost.is_empty(), "{:?}", out.adl_reach_lost);
+    assert_eq!(
+        out.notes,
+        vec![format!("s4_adl: `legacy::B` ({k_b}) stays via h_named at /src/f.h@9")]
     );
 }
 
@@ -9237,4 +9372,35 @@ fn only_outside_seed_skips_dependency_units() {
     assert_eq!(out.stay_set.get(&top), Some(&[StayReason::S3Policy][..]));
     assert_eq!(out.stay_set.get(&dep), Some(&[StayReason::S1Dependency][..]));
     assert_eq!(only_counter(&out, "m4.fold.outside_only"), Some(1));
+}
+
+/// WP-407 (review round 1): two keyless (`pinned`) functions in one file lose their
+/// reach, `g(B)` (row at 5) and `h(B, C)` (row at 81). Every keyless function is the
+/// same `UnitRef::Pinned`, so the report keys a keyless entry by its row's site: three
+/// entries, not two.
+#[test]
+fn wp407_two_keyless_functions_each_listed() {
+    let (k_b, k_c) = (d(1), d(2));
+    let ents = [(k_b, "legacy::B"), (k_c, "legacy::C")];
+    let row = |site: u64, bringers: Vec<UnitRef>| HoldRow {
+        class: HoldClass::HReach,
+        site,
+        holder: None,
+        routes: vec![adl_route(UnitRef::Pinned, bringers)],
+    };
+    let out = fold_holds(
+        b"/src/f.h",
+        &ents,
+        vec![],
+        vec![
+            row(5, vec![UnitRef::Keyed(k_b)]),
+            row(81, vec![UnitRef::Keyed(k_b), UnitRef::Keyed(k_c)]),
+        ],
+        "",
+    );
+    let lost: Vec<_> = out.adl_reach_lost.iter().map(|r| (r.function, r.from, r.site)).collect();
+    assert_eq!(
+        lost,
+        vec![(UnitRef::Pinned, k_b, 5), (UnitRef::Pinned, k_b, 81), (UnitRef::Pinned, k_c, 81)]
+    );
 }

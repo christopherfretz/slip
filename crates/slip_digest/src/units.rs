@@ -1640,7 +1640,10 @@ pub(crate) fn origin_file(w: &Walk<'_>, e: DeclId) -> Arc<[u8]> {
             None
         };
         match next {
-            Some(x) if x != d => d = w.entity(x),
+            // An instantiation's origin is the pattern's chain. A pattern
+            // friend can share identity with the chain of the instantiated
+            // declaration itself, which does not give the pattern's file.
+            Some(x) if x != d => d = ast.first(ast.described_template(x).unwrap_or(x)),
             Some(_) | None => return w.unit_file(d),
         }
     }
@@ -2012,6 +2015,46 @@ mod tests {
         f()
     }
 
+    #[test]
+    fn wp434_friend_instantiation_origin_uses_the_pattern_chain() {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+        use crate::Input;
+
+        let files = [
+            (
+                "main.cpp",
+                "#include \"a.h\"\n#include \"c.h\"\n\
+                          static_assert(sizeof(legacy::C<int>) > 0);\n\
+                          static_assert(sizeof(legacy::A<int>) > 0);\n\
+                          #include \"def.h\"",
+            ),
+            ("a.h", "namespace legacy { template<class T> struct A { friend void j(long); }; }"),
+            ("c.h", "namespace legacy { template<class T> struct C { friend void j(long); }; }"),
+            ("def.h", "namespace legacy { void j(long) {} }"),
+        ];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let ast = p.ast;
+            let path = |f| p.path(f).unwrap_or_default().as_bytes().to_vec();
+            let input =
+                Input { ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+            let rules = RuleTable::empty();
+            let w = Walk::new(&input, &rules);
+            let first_pattern = named(&w, "j", DeclKind::Function)[0];
+            let inst = ast.pattern_friend_declared(first_pattern).expect("instantiated chain");
+            let (_, origin) = ast.member_spec_info(inst).expect("instantiation origin");
+            let origin = origin.instantiated_from;
+
+            assert_eq!(ast.first(origin), first_pattern);
+            assert_eq!(w.entity(origin), inst, "the later written definition joins the chains");
+            assert_eq!(w.unit_file(inst).as_ref(), b"c.h");
+            assert_eq!(super::origin_file(&w, inst).as_ref(), b"a.h");
+        })
+        .expect("snippet parses");
+    }
+
     /// `hidden_shadow`: only a hider written in source counts. Since Kiln
     /// WP-3145/WP-3146 (`690711450`, in the pin since WP-163) an implicit
     /// member marks the shadow it hides at the class's closing brace, used
@@ -2036,7 +2079,7 @@ mod tests {
             let parent = |d: DeclId| {
                 let p = ast.semantic_parent(d).expect("a class");
                 let n = named(w, "D", DeclKind::CXXRecord);
-                if n.iter().any(|&x| ast.first(x) == ast.first(p)) { "D" } else { "E" }
+                if n.iter().any(|&x| ast.entity_key(x) == ast.entity_key(p)) { "D" } else { "E" }
             };
             let mut seen: Vec<(&str, bool, bool)> = shadows
                 .iter()

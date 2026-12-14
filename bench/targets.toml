@@ -19,6 +19,7 @@
 #   tier          landing | daily | nightly | weekly | manual
 #   state         planned | bring-up | met | parked
 #   max_rounds    `--max-rounds` (default 8)
+#   residue_budget  `--residue-budget` (default 0)
 #   jobs          `-j` (a run's `-j` overrides it)
 #   policy        a policy file (spec/migrate.md §7), relative to the
 #                 repository, passed as `slip migrate run --policy`
@@ -73,11 +74,6 @@ rebuilt = ["build"]
 tier = "landing"
 state = "planned"
 max_rounds = 8
-
-[[support.excluded]]
-unit = "third-party/unittest/googletest/src/gtest-all.cc"
-why = "Kiln records no ROUTES_COMPLETE for an explicit function template specialization used as a value (Delete<TestEventListener> in gtest.cc), and that observer error refuses the whole plan"
-until = "the Kiln record is at Slip's pin"
 
 [adt]                             # A1
 base = "support"
@@ -207,7 +203,7 @@ owned = [
     "src/llvm/include/llvm/TargetParser",
     "src/llvm/unittests/TargetParser",
 ]
-readonly = ["src/llvm", "src/third-party"]
+readonly = ["src/llvm", "src/third-party", "build/include/llvm/Config", "build/include/llvm/Support"]
 tier = "nightly"
 state = "planned"
 

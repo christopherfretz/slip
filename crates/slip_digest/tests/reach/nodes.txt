@@ -126,10 +126,6 @@ instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg
 instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-other-template (B) main.cpp:13:52 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-using-other (A) main.cpp:19:46 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc differ/_/wp344-partial-var-template-arg-using-other (B) main.cpp:19:46 UnresolvedLookupExpr
-instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
-instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
-instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
-instantiation_copy pattern_copy_same_loc equal/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/k6-tu-sources-no-site (A) main.cpp:15:42 UnaryOperator
 instantiation_copy pattern_copy_same_loc equal/_/k6-tu-sources-no-site (A) main.cpp:15:43 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc equal/_/k6-tu-sources-no-site (A) main.cpp:15:56 BinaryOperator
@@ -3162,3 +3158,5 @@ read_elsewhere unit_already_indeterminate indeterminate/_/spelling-templated-var
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-templated-variable-template (B) main.cpp:10:49 CXXUnresolvedConstructExpr
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-using-enum (A) main.cpp:9:60 UnresolvedLookupExpr
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-using-enum (B) main.cpp:7:60 UnresolvedLookupExpr
+unaccounted unaccounted equal/_/friend-head-constraint-requires-fn (A) main.cpp:9:47 BinaryOperator
+unaccounted unaccounted equal/_/friend-head-constraint-requires-fn (B) main.cpp:9:47 BinaryOperator

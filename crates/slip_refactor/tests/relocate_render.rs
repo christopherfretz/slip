@@ -234,6 +234,7 @@ impl Fixture {
             let obs = tree.observer(main, std, extra_args);
             let mut opts = ParseOptions::default();
             opts.pp_record = true;
+            opts.odr_uses = true;
             opts.written = true;
             let r = r_rule.clone();
             let own = ownership.clone();
@@ -3126,6 +3127,25 @@ fn wp304_non_dependent_pattern_ties_without_an_instance() {
 }
 
 #[test]
+fn wp434_pattern_friends_move_with_their_namespace_entities() {
+    let source = "namespace legacy {\n\
+                  template<class T> struct Expected {\n\
+                    template<class U> friend struct Expected;\n\
+                  };\n\
+                  template<class T> struct Owner {\n\
+                    template<class U> friend struct Later; private: int n = 3;\n\
+                  };\n\
+                  template<class U> struct Later { int get() { return Owner<U>{}.n; } };\n\
+                  }\n\
+                  int main() { $(legacy::Expected)<int> e; (void)e; \
+                    return $(legacy::Later)<int>{}.get() != 3; }\n";
+    let r = run("wp434_pattern_friends", &[("a.cpp", source)], &one("a.cpp"), "");
+    for name in ["legacy::Expected", "legacy::Owner", "legacy::Later"] {
+        assert!(!r.stays(name), "{name}: {}", r.summary());
+    }
+}
+
+#[test]
 fn wp304_deferred_friend_ties_union_the_instance_bindings() {
     let h = "#pragma once\n\
              namespace legacy { inline void f(int) {} }\n\
@@ -4928,7 +4948,7 @@ fn render_sfg1_linkage_blocks_in_the_root() {
             "namespace legacy {{\n{open}struct Y {{ int v; }};\nint w();\n}}\nstruct Z {{ int v; }};\n}}\n"
         );
         let a = format!(
-            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v; }}\n{MINE7}"
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v + legacy::w(); }}\n{MINE7}"
         );
         let tag = format!("sfg1_braced_{lk}_s2_inside");
         let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), "");
@@ -5865,8 +5885,9 @@ fn render_sfi4_lambda_in_lambda_default_argument() {
 
 /// SF-I3 and SF-I4 (Y6): an entity seen only at block scope is named by its
 /// namespace-qualified name only, in a nested namespace too: `stay legacy::inner::x` and
-/// `moves legacy::inner::x` name the inner one (declared only, S2), and a bare `stay x` or
-/// `moves x` names nothing, though nothing else is called `x`.
+/// `moves legacy::inner::x` name the inner one. Both declarations are used only in
+/// `sizeof`, so only the explicit stay policy holds one. A bare `stay x` or `moves x`
+/// names nothing, though nothing else is called `x`.
 #[test]
 fn render_sfi3_block_first_bare_names() {
     let files = [
@@ -5902,7 +5923,7 @@ fn render_sfi3_block_first_bare_names() {
         !r.out.stay_set.contains(&ix) && !r.stays("legacy::inner::g3"),
         "sfi4_inner_moves: {s}"
     );
-    assert!(r.out.stay_set.contains(&lx) && r.stays("legacy::g"), "sfi4_inner_moves: {s}");
+    assert!(!r.out.stay_set.contains(&lx) && !r.stays("legacy::g"), "sfi4_inner_moves: {s}");
     link("sfi4_inner_moves", &r, &["g.cpp", "m.cpp"]);
     for pol in ["stay x\n", "moves x\n"] {
         let (_tree, _scratch, e) = fold_error("sfi3_bare", &files, &obs, pol);
@@ -6163,13 +6184,9 @@ fn render_sfi1_hidden_friend_writer() {
     }
 }
 
-/// WP-197's possible item (FR9 item 8): a function template declared in owned code and
-/// defined only in a dependency (`dep/impl.cpp`, explicitly instantiated there and not
-/// rebuilt) is declared only: S2 holds it, beside a defined overload and a defined
-/// function template, whether or not an observer uses it, and so is a variable template
-/// declared `extern` only (a dependency's `dep/use.cpp`,
-/// which no observer reads, calls it), so its uses keep calling the symbol the
-/// dependency defines.
+/// A function template and an extern variable template are defined only in
+/// a dependency. The ODR use in either observed translation unit holds them
+/// so their calls and reads still link to the dependency's definitions.
 #[test]
 fn render_item8_declared_only_function_template() {
     let xh = "namespace legacy {\ntemplate <class T> int tf(T *);\nint tf(int);\n\
@@ -6180,16 +6197,24 @@ fn render_item8_declared_only_function_template() {
     let use_ =
         "#include \"x.h\"\nint u() { int i = 0; return legacy::tf(&i) + legacy::vt<int>; }\n";
     let dcpp = "#include \"x.h\"\nnamespace legacy {\nint tf(int) { return 0; }\n}\n";
-    for (n, call) in [("used", "$(legacy::tf)(&i) + $(legacy::vt)<int> + "), ("unused", "u() + ")] {
+    for (n, call) in
+        [("used", "$(legacy::tf)(&i) + $(legacy::vt)<int> + "), ("other_observer", "u() + ")]
+    {
         let m = format!(
             "#include \"x.h\"\nint u();\nint main() {{ int i = 0; return {call}$(legacy::tf|legacy::tf(int))(0) + \
              $(legacy::td)(0) + $(legacy::K){{}}.v == 4 ? 0 : 1; }}\n"
         );
+        let other_use = if n == "other_observer" {
+            "int observed(int *p) { return $(legacy::tf)(p) + $(legacy::vt)<int>; }"
+        } else {
+            ""
+        };
+        let d = format!("{dcpp}{other_use}");
         let files = [
             ("x.h", xh),
             ("dep/impl.cpp", dep),
             ("dep/use.cpp", use_),
-            ("d.cpp", dcpp),
+            ("d.cpp", &d),
             ("m.cpp", &m),
         ];
         let obs: [(&str, &[&str]); 2] = [("d.cpp", &[]), ("m.cpp", &[])];
@@ -8073,8 +8098,9 @@ fn render_nl3_requires_expression_lambda() {
                 );
                 let cb = stays_either(r, "legacy::Cb");
                 assert_eq!(cb, stays_either(r, "legacy::bx"), "{t} {pn}: Cb and bx split:\n{s}");
-                // `bx` is declared only (S2): it stays, and holds `Cb` through the tie.
-                assert!(cb, "{t} {pn}: Cb moves:\n{s}");
+                // The direct case ODR-uses bx. The other cases exercise the
+                // declaration tie with a policy stay and with no ODR use.
+                assert_eq!(cb, t == "direct" || pn == "stay_cb", "{t} {pn}:\n{s}");
             },
         );
     }
@@ -8409,6 +8435,7 @@ fn assert_bitmask_complete_default_arguments(fx: &Fixture) {
     let ownership = fx.ownership.clone();
     let mut opts = ParseOptions::default();
     opts.pp_record = true;
+    opts.odr_uses = true;
     opts.written = true;
     let (_, out) = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
@@ -8551,6 +8578,7 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
              \x20 t &= ~$(legacy::fcSNan|~fp.h:fcSNan =:legacy::fcSNan);\n\
              \x20 static_assert($(legacy::BitWidth)<$(legacy::Flags)> == 2);\n\
              \x20 auto f = $(legacy::Flags)::A | $(legacy::Flags)::B;\n\
+             \x20 (void)&$(legacy::inverse_fabs);\n\
              \x20 return any(t) && any(f) && $(legacy::fneg)(t) == t ? 0 : 1;\n}\n";
     {
         let tag = format!("wp221_llvm_bitmask_{pn}");
@@ -8568,10 +8596,34 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
                 assert!((a, b) == (lo, hi) || b <= lo || hi <= a, "{tag} {rel}: {a}..{b}\n{s}");
             }
         }
-        // `fneg` is declared only (S2): it stays under every policy, and so does
-        // `FPClassTest`, which brings it (WP-346, kind 7 `h_op`).
+        // `fneg` and `inverse_fabs` are odr-used with no visible definition (S2).
+        // Their reach is forward-only and is reported lost when `FPClassTest`
+        // moves (WP-407).
         assert!(stays_either(&r, "legacy::fneg"), "{tag}:\n{s}");
-        assert!(stays_either(&r, "legacy::FPClassTest"), "{tag}:\n{s}");
+        let mut lost: Vec<(&str, &str)> = r
+            .out
+            .adl_reach_lost
+            .iter()
+            .map(|l| {
+                let f = l.function_name.split('(').next().unwrap_or_default();
+                (f, l.from_name.as_str())
+            })
+            .collect();
+        lost.sort_unstable();
+        if pol.is_empty() {
+            assert!(!stays_either(&r, "legacy::FPClassTest"), "{tag}:\n{s}");
+            assert_eq!(
+                lost,
+                [
+                    ("legacy::fneg", "legacy::FPClassTest"),
+                    ("legacy::inverse_fabs", "legacy::FPClassTest")
+                ],
+                "{tag}:\n{s}"
+            );
+        } else {
+            assert!(stays_either(&r, "legacy::FPClassTest"), "{tag}:\n{s}");
+            assert!(lost.is_empty(), "{tag}: {lost:?}\n{s}");
+        }
     }
 }
 
@@ -13235,6 +13287,9 @@ mod wp321_operator_ties;
 #[path = "wp346_review/cases.rs"]
 mod wp346_review;
 
+#[path = "wp406_paired_routes/cases.rs"]
+mod wp406_paired_routes;
+
 #[path = "wp356_bringers/cases.rs"]
 mod wp356_bringers;
 
@@ -15487,10 +15542,12 @@ namespace legacy { int unrelated() { return 42; } }
     assert!(got.rounds.iter().all(Vec::is_empty), "{}", got.summary());
 }
 
-/// WP-346: a template outside `--from` finds the candidate through a
-/// file-scope directive. Both stay where they are, so the candidate stays.
+/// WP-346, as WP-406 (`spec/landed/migrate/WP-406.md`) changes it: a template
+/// outside `--from` finds the candidate through a file-scope directive, which U1
+/// pairs or retargets. The route reaches the candidate on either side, so the
+/// candidate is not tied to the template (it was an S6 seed before) and moves.
 #[test]
-fn wp346_file_scope_directive_keeps_candidate_for_outside_template() {
+fn wp346_file_scope_directive_leaves_candidate_to_u1_for_outside_template() {
     let src = "namespace legacy {
 namespace impl { constexpr int distribute(int n) { return n + 1; } }
 int unrelated() { return 42; }
@@ -15498,21 +15555,26 @@ int unrelated() { return 42; }
 using namespace legacy::impl;
 template<class T> constexpr int grow() { return distribute(T::size); }
 ";
-    let got = run("wp346_file_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons("legacy::impl::distribute(int)"), [StayReason::S6Pin]);
+    let got = converge("wp346_file_directive", &[("t.cpp", src)], &[("t.cpp", &[])], "");
+    assert!(!got.stays("legacy::impl::distribute(int)"), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.accepted && e.clang_ok, "{:?}\n{}", e.refusals, got.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", engine_text(&got, "t.cpp"));
+    }
 }
 
 /// WP-346 (`spec/migrate.md` §2.2, kind 7): client code that compares two
 /// `Object`s finds `operator!=` by argument-dependent lookup in the class's
 /// namespace alone, and no observer here uses it. The operator stays with its
-/// staying class, the class stays with its staying operator, and both move
-/// together otherwise.
+/// staying class, and both move together otherwise. A staying operator no
+/// longer holds its class: that reach is forward-only and reported lost (WP-407).
 #[test]
 fn wp346_non_member_operator_stays_with_its_associated_class() {
     let src = "namespace legacy { namespace json {
 struct Object { int v; };
-inline bool operator!=(const Object &l, const Object &r) { return l.v != r.v; }
+inline bool operator!=(const $(legacy::json::Object) &l, const $(legacy::json::Object) &r) { return l.v != r.v; }
 enum class Bits { a = 1 };
 constexpr Bits operator|(Bits l, Bits r) { return Bits(int(l) | int(r)); }
 int unrelated() { return 42; }
@@ -15531,7 +15593,8 @@ int unrelated() { return 42; }
     assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
     let got =
         run("wp346_operator_stays", &[("t.cpp", src)], &[("t.cpp", &[])], &format!("stay {op}"));
-    assert_eq!(got.reasons("legacy::json::Object"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::json::Object"), "{}", got.summary());
+    assert!(got.out.adl_reach_lost.iter().any(|r| r.from_name == "legacy::json::Object"));
     assert!(!got.stays("legacy::json::Bits"), "{}", got.summary());
     let got = run("wp346_operator_all_movers", &[("t.cpp", src)], &[("t.cpp", &[])], "");
     for name in [op, or, "legacy::json::Object", "legacy::json::Bits"] {
@@ -15574,8 +15637,8 @@ int unrelated() { return 42; }
 /// namespace in every specialisation, and Kiln's associated set of the
 /// dependent type gives the class template as its bringer (`spec/ast.md` §29.2,
 /// Kiln WP-4808). The class template brings the operator: the two stay
-/// together, or move together. A concrete parameter of the operator's namespace
-/// still holds it.
+/// together, or move together; a staying operator no longer holds it (WP-407).
+/// A concrete parameter of the operator's namespace still holds it.
 #[test]
 fn wp346_operator_template_of_a_class_template_is_held_by_it() {
     let src = "namespace legacy {
@@ -15603,7 +15666,7 @@ int unrelated() { return 42; }
         &[("t.cpp", &[])],
         "stay legacy::operator!=",
     );
-    assert_eq!(got.reasons("legacy::Box"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::Box"), "{}", got.summary());
     assert!(!got.stays("legacy::Tag"), "{}", got.summary());
     let got = run("wp346_operator_template_all_movers", &[("t.cpp", src)], &[("t.cpp", &[])], "");
     for name in ["legacy::operator!=", "legacy::operator==", "legacy::Box", "legacy::Tag"] {
@@ -15702,14 +15765,15 @@ int unrelated() { return 42; }
 /// template's definition, with no written token. Kiln records the statement's
 /// implicit calls as token-less pattern rows with complete routes (`spec/ast.md`
 /// §18.15, Kiln WP-4786), which kind 7 reads like any other: a staying class whose
-/// constructor template iterates a range keeps `operator!=` with it, and the
-/// operator keeps its class (kind 7 `h_op`). Moving the operator alone changes
-/// the constructor's lookup, which verify reports as `changed`.
+/// constructor template iterates a range keeps `operator!=` with it. The
+/// operator no longer keeps its class, whose reach is forward-only (WP-407).
+/// Moving the operator alone changes the constructor's lookup, which verify
+/// reports as `changed`.
 #[test]
 fn wp346_range_for_definition_operator_stays_with_its_template() {
     let src = "namespace legacy { namespace json {
 struct Object { int v; };
-inline bool operator!=(const Object &l, const Object &r) { return l.v != r.v; }
+inline bool operator!=(const $(legacy::json::Object) &l, const $(legacy::json::Object) &r) { return l.v != r.v; }
 struct Array {
     int n = 0;
     template<class C> explicit Array(const C &c) { for (const auto &x : c) n += x; }
@@ -15725,7 +15789,7 @@ int unrelated() { return 42; }
         "stay legacy::json::Array",
     );
     assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
-    assert_eq!(got.reasons("legacy::json::Object"), [StayReason::S4Adl], "{}", got.summary());
+    assert!(!got.stays("legacy::json::Object"), "{}", got.summary());
     assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
     let got = run(
         "wp346_range_for_operator_stays",
@@ -15741,15 +15805,18 @@ int unrelated() { return 42; }
 }
 
 /// WP-346: a range-for candidate found through a using-directive is held by
-/// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15): here a
-/// file-scope `using namespace` before a template outside `--from` (as `<mutex>`
-/// included after `using namespace llvm;`), and a namespace-scope one before a
-/// template under `--from`, which stays with its candidate.
+/// Kiln's route for it (token-less pattern rows, `spec/ast.md` §18.15) when the
+/// directive is a namespace-scope one under `--from` before a template under
+/// `--from`, which stays with its candidate. WP-406
+/// (`spec/landed/migrate/WP-406.md`): a file-scope `using namespace` before a
+/// template outside `--from` (as `<mutex>` included after `using namespace
+/// llvm;`) is U1's to pair or retarget, so the route is alive on both sides and
+/// the candidate moves (it was an S4 stayer).
 #[test]
-fn wp346_range_for_candidate_through_a_directive_stays() {
+fn wp346_range_for_candidate_through_a_directive_stays_or_is_paired() {
     let lib = "namespace legacy { namespace impl {
 struct It { int v; };
-inline bool operator!=(It l, It r) { return l.v != r.v; }
+inline bool operator!=($(legacy::impl::It) l, $(legacy::impl::It) r) { return l.v != r.v; }
 } int unrelated() { return 42; } }
 ";
     let op = "legacy::impl::operator!=";
@@ -15758,9 +15825,15 @@ inline bool operator!=(It l, It r) { return l.v != r.v; }
 template<class C> int sum(const C &c) {{ int n = 0; for (const auto &x : c) n += x; return n; }}
 "
     );
-    let got = run("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
-    assert_eq!(got.reasons(op), [StayReason::S4Adl], "{}", got.summary());
+    let got =
+        converge("wp346_range_for_file_directive", &[("t.cpp", &outside)], &[("t.cpp", &[])], "");
+    assert!(!got.stays(op), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
+    let e = engine(&got);
+    assert!(e.accepted && e.clang_ok, "{:?}\n{}", e.refusals, got.summary());
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", engine_text(&got, "t.cpp"));
+    }
     let under = format!(
         "{lib}namespace legacy {{ namespace user {{
 using namespace impl;
@@ -17475,6 +17548,9 @@ fn rq_t2_line_splice_in_body_name_refuses() {
 #[path = "wp387_heads/cases.rs"]
 mod wp387_heads;
 
+/// WP-407: the potential-reach row of a non-member function is forward-only.
+#[path = "wp407_reach/cases.rs"]
+mod wp407_reach;
 // ===================================================================================
 // WP-398: the ir-small closure floor (`spec/landed/migrate/WP-398.md`).
 
@@ -17517,7 +17593,11 @@ initializeDomPass(Registry);
 INITIALIZE_PASS_END(Ver)
 int ver_moving() { return moving(); }
 ";
-const WP398_PASS_POLICY: &str = "stay legacy::initializeDomPass\nstay legacy::initializeVerPass";
+/// `PassRegistry` stays by the policy: since WP-407 a staying function no longer holds
+/// its parameter types, and `wp398_pasted_moving_bringer_refuses_with_its_pin` shows
+/// the round without it.
+const WP398_PASS_POLICY: &str =
+    "stay legacy::initializeDomPass\nstay legacy::initializeVerPass\nstay legacy::PassRegistry";
 
 /// WP-398 (`spec/landed/migrate/WP-398.md`): an argument-dependent route is read
 /// from the view of the entities that bring its namespace, not from the call's
@@ -17544,6 +17624,28 @@ fn wp398_pasted_call_kept_adl_route_from_bringers() {
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
     }
+}
+
+/// WP-407: without the policy's `PassRegistry` the staying callees no longer hold it
+/// (their potential reach is forward-only), so it moves and the pasted call's
+/// argument-dependent route dies. The ordinary route keeps the fold's hold row alive;
+/// the pasted name cannot take the direct spelling and refuses `crossing`, with
+/// `PassRegistry` as its pin, so the next round keeps it and the name.
+#[test]
+fn wp398_pasted_moving_bringer_refuses_with_its_pin() {
+    let files = [("ps.h", WP398_PS), ("dom.cpp", WP398_DOM), ("ver.cpp", WP398_VER_PASTED)];
+    let obs: Vec<(&str, &[&str])> = vec![("dom.cpp", &[][..]), ("ver.cpp", &[][..])];
+    let done = converge(
+        "wp407_pasted_moving",
+        &files,
+        &obs,
+        "stay legacy::initializeDomPass\nstay legacy::initializeVerPass",
+    );
+    assert!(!done.stays("legacy::PassRegistry"), "{}", done.summary());
+    let run = engine(&done);
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    assert!(run.refusals.iter().any(|r| r.starts_with("crossing ver.cpp")), "{:?}", run.refusals);
+    assert!(run.pins.iter().any(|p| p == "legacy::PassRegistry"), "{:?}", run.pins);
 }
 
 /// WP-398: the same call written in text is kept for the same reason (before
@@ -18199,4 +18301,25 @@ fn wp426_rule_h_renames_shared_header_once() {
     assert_eq!(engine_text(&done, "a.cpp"), A);
     assert_eq!(engine_text(&done, "b.cpp"), B);
     assert_eq!(engine_text(&done, "unused.cpp"), UNUSED);
+}
+
+#[test]
+fn wp429_unevaluated_sfinae_traits_move_and_verify() {
+    let src = "namespace legacy {
+        template<class T> struct HasTraits {
+            template<class U> static char test(typename U::type *);
+            template<class> static long test(...);
+            static constexpr bool value = sizeof(test<T>(nullptr)) == sizeof(char);
+        };
+        struct Input { using type = int; };
+    }
+    using type = decltype(legacy::HasTraits<legacy::Input>::value);
+    static_assert(sizeof(legacy::HasTraits<legacy::Input>) > 0);
+    static_assert(legacy::HasTraits<legacy::Input>::value);";
+    let done = converge("wp429-sfinae", &[("u.cpp", src)], &one("u.cpp"), "");
+    assert!(!done.stays("legacy::HasTraits"), "{}", done.summary());
+    let post = engine_text(&done, "u.cpp");
+    assert!(post.contains("decltype(acme::HasTraits<acme::Input>::value)"), "{post}");
+    assert!(post.contains("sizeof(acme::HasTraits<acme::Input>)"), "{post}");
+    assert_t1_verified("wp429-sfinae", &done, &["u.cpp"]);
 }

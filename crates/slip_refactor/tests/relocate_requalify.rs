@@ -811,6 +811,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
             .spawn(move || {
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
+                opts.odr_uses = true;
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
                     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
@@ -864,6 +865,7 @@ fn run(c: &Case<'_>) -> Vec<Seen> {
             .spawn(move || {
                 let mut opts = ParseOptions::default();
                 opts.pp_record = true;
+                opts.odr_uses = true;
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
                     observe(unit, &own_c, &basis_c, &rule_from(&from_c), &plants_c, &decline_c)
@@ -3397,7 +3399,7 @@ fn unwired(name: &str, files: &[(&str, &str)], mains: &[&str]) -> Vec<Seen> {
         name,
         files,
         readonly: None,
-        policy: "",
+        policy: "stay legacy::only()\n",
         mains,
         patch_a: None,
         from: "legacy",

@@ -20,6 +20,7 @@ use super::common::{
     read_digest, read_list, read_record, read_uv,
 };
 use super::edits::record;
+use super::residue;
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, open, read_container, render_container,
     seal,
@@ -29,6 +30,8 @@ use super::{
 const OVERLAY: u64 = 1;
 /// The head obligations (WP-385): critical, written only when not empty.
 const HEADS: u64 = 2;
+/// Accepted migration residue: critical, written only when not empty.
+const RESIDUE: u64 = residue::OVERLAY_ID;
 
 /// The version an overlay is written in: version 2 iff any file carries
 /// `spans`, else version 1 (preserving version 1 bytes and content ids).
@@ -44,6 +47,7 @@ enum Loc {
     Spelling(usize),
     Head(usize),
     Member(usize, usize),
+    Residue(usize),
 }
 
 impl Loc {
@@ -56,6 +60,7 @@ impl Loc {
             Loc::Spelling(i) => format!("{S}.spellings[{i}]"),
             Loc::Head(i) => format!("sections.heads[{i}]"),
             Loc::Member(i, j) => format!("sections.heads[{i}].members[{j}]"),
+            Loc::Residue(i) => format!("sections.residue[{i}]"),
         }
     }
 }
@@ -159,7 +164,8 @@ fn violation(x: &Overlay, version: u32) -> Option<(Loc, &'static str)> {
             return Some((Loc::Member(i, j), "members are not strictly ascending by identifier"));
         }
     }
-    None
+    residue::violation(&x.residue, |path| x.find(path).map(|i| x.files[i].pre.size))
+        .map(|(i, what)| (Loc::Residue(i), what))
 }
 
 pub(super) fn check(x: &Overlay) -> std::result::Result<(), (String, &'static str)> {
@@ -193,18 +199,24 @@ pub(super) fn encode_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Vec<
     for o in &x.spellings {
         e.uv(o.file).uv(o.lo).uv(o.hi).digest(&o.key);
     }
-    if x.heads.is_empty() {
-        return seal(Overlay::KIND, version, &[(OVERLAY, e.as_bytes())], extras);
-    }
     let mut h = Encoder::new();
-    h.count(x.heads.len());
-    for o in &x.heads {
-        h.uv(o.file).uv(o.hi).count(o.members.len());
-        for m in &o.members {
-            h.bytes(&m.ident).digest(&m.key);
+    let mut re = Encoder::new();
+    let mut sections = vec![(OVERLAY, e.as_bytes())];
+    if !x.heads.is_empty() {
+        h.count(x.heads.len());
+        for o in &x.heads {
+            h.uv(o.file).uv(o.hi).count(o.members.len());
+            for m in &o.members {
+                h.bytes(&m.ident).digest(&m.key);
+            }
         }
+        sections.push((HEADS, h.as_bytes()));
     }
-    seal(Overlay::KIND, version, &[(OVERLAY, e.as_bytes()), (HEADS, h.as_bytes())], extras)
+    if !x.residue.is_empty() {
+        residue::encode(&mut re, &x.residue);
+        sections.push((RESIDUE, re.as_bytes()));
+    }
+    seal(Overlay::KIND, version, &sections, extras)
 }
 
 fn dec_content(d: &mut Decoder<'_>) -> Result<Content> {
@@ -213,9 +225,9 @@ fn dec_content(d: &mut Decoder<'_>) -> Result<Content> {
 
 /// The overlay, its unknown ignorable sections, its content id, and its container version.
 pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest, u32)> {
-    let opened = open(bytes, Overlay::KIND, Overlay::VERSION, [OVERLAY, HEADS])?;
+    let opened = open(bytes, Overlay::KIND, Overlay::VERSION, [OVERLAY, HEADS, RESIDUE])?;
     let version = opened.version;
-    let [section, heads_section] = opened.sections;
+    let [section, heads_section, residue_section] = opened.sections;
     let mut d = super::required(section, opened.end, "overlay has no overlay section")?;
     let edits = d.digest()?;
     let files_at = d.offset();
@@ -269,7 +281,9 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>,
             heads
         }
     };
-    let x = Overlay { edits, files, spellings, heads };
+    let mut residue_offsets = Vec::new();
+    let residue = residue::decode(residue_section, &mut residue_offsets)?;
+    let x = Overlay { edits, files, spellings, heads, residue };
     if let Some((l, what)) = violation(&x, version) {
         let at = match l {
             Loc::Files => files_at,
@@ -278,6 +292,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>,
             Loc::Spelling(i) => spelling_offsets[i],
             Loc::Head(i) => head_offsets.get(i).copied().unwrap_or(heads_at),
             Loc::Member(i, j) => member_offsets[i][j],
+            Loc::Residue(i) => residue_offsets[i],
         };
         return Err(malformed(at, what));
     }
@@ -293,9 +308,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Overlay, Vec<Extra<'_>>, Digest)> 
 // ---------------------------------------------------------------------------
 // JSON
 
-const NAMES: [SectionName; 2] = [
+const NAMES: [SectionName; 3] = [
     SectionName { id: OVERLAY, name: "overlay", required: true },
     SectionName { id: HEADS, name: "heads", required: false },
+    SectionName { id: RESIDUE, name: "residue", required: false },
 ];
 const FIELDS: [&str; 3] = ["edits", "files", "spellings"];
 const FILE_V1: [&str; 3] = ["path", "pre", "post"];
@@ -364,6 +380,9 @@ pub(super) fn render_as(x: &Overlay, extras: &[Extra<'_>], version: u32) -> Valu
             .collect();
         known.push(("heads", Value::Array(heads)));
     }
+    if !x.residue.is_empty() {
+        known.push(("residue", residue::render(&x.residue)));
+    }
     render_container(Overlay::KIND, version, &NAMES, known, extras)
 }
 
@@ -389,7 +408,7 @@ fn read_span(v: &Value, at: &At<'_>) -> JResult<OverlaySpan> {
 pub(super) fn read_versioned(v: &Value) -> JResult<(Overlay, OwnedExtras, u32)> {
     let s = read_container(v, Overlay::KIND, Overlay::VERSION, &NAMES)?;
     let version = s.version;
-    let [Some(section), heads] = s.known else {
+    let [Some(section), heads, residue] = s.known else {
         unreachable!("read_container returns every required section")
     };
     let root = At::Root;
@@ -430,6 +449,7 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Overlay, OwnedExtras, u32)> 
             None => Vec::new(),
             Some(v) => read_heads(v, &sections.key("heads"))?,
         },
+        residue: residue::read(residue, &sections.key("residue"))?,
     };
     if let Some((l, what)) = violation(&x, version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

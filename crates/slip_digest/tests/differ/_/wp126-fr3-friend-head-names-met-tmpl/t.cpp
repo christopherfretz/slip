@@ -1,10 +1,7 @@
 #include "side.h"
-// WP-218 (Kiln 1.4.0, WP-3781): the class template part of the operands
-// test `wp126-fr3-friend-head-names-met`, equal before the pin `76435783a`.
-// Side A's unqualified friend class templates in the templated class are left
-// unlinked at the pattern (as clang CheckClassTemplate) and Kiln records no
-// declaration they redeclare there (KR18 item 2, ledger row 77): Slip keys
-// them in their class (keys.rs friend_class), so the pair fails closed.
+// The templated part of the WP-126 friend-head operand fixture. Kiln WP-5134
+// joins each pattern friend to its namespace declaration. The instantiated
+// friends retain distinct derived keys for the two spellings.
 template<class T> concept C = sizeof(T) > 0;
 namespace N {
 template<class U> requires C<U> class X1;

@@ -47,6 +47,8 @@ pub struct ParseOptions<'a> {
     /// stays `false` unless `written` is set, and `written_refs` unless
     /// `written` or [`ParseOptions::written_refs`] is.
     pub written: bool,
+    /// Record ODR uses for migration definition facts.
+    pub odr_uses: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) alone,
     /// without its declaration-extent table (§19). Plain `slip parse` and
     /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
@@ -955,6 +957,7 @@ fn fe_options(
     // (`spec/digest.md` §2.3).
     fe.written_ref_keys = fe.written_refs;
     fe.decl_extents = options.written;
+    fe.odr_uses = options.odr_uses;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
@@ -1340,10 +1343,17 @@ mod tests {
     // record; 316, the transient held-region flag), WP-5118 (317, the
     // substitution keys' spelling records), WP-5127 (318,
     // `OverloadCandidateSet::dm_discarded`), and WP-5121 (319, the graph of
-    // late-charge waits in `TemplState::late`) extend snapshots.
+    // late-charge waits in `TemplState::late`), WP-5142 (320, late selection
+    // bits and marks), WP-5133 (321, ODR-use driver options), WP-5134
+    // (322, pattern friend identity), WP-5141 (323, ODR-use records),
+    // WP-4972 (324, `_Pragma` operand fates), WP-5182 (325, conditional
+    // provenance), WP-5183 (326, skipped include guard proofs), and
+    // WP-5013 (327, selected-constructor rows), WP-4977 (328, immediate
+    // escalation diagnostic), WP-5197 (329, converted dependent alias arguments),
+    // and WP-5196 (330, skipped probes in the include lookup log).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-319");
+        let base = test_dir("pch-330");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1362,8 +1372,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &319u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xeb31_d556_2e23_8c4eu64.to_le_bytes());
+        assert_eq!(&header[..4], &330u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x5ae7_d2fb_0943_4231u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1412,7 +1422,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &203u32.to_le_bytes(), "expected current image format 203");
+        assert_eq!(&img.bytes[..4], &211u32.to_le_bytes(), "expected current image format 211");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1421,14 +1431,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Kiln WP-4687 carries each using-declaration's qualifier start in native BMI images.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin used image format 202. Kiln WP-5121 added
-        // the late-charge graph to module images in format 203.
-        img.bytes[..4].copy_from_slice(&202u32.to_le_bytes());
+        // Kiln WP-5214 requires qualified routes to carry all winning origins.
+        // The previous format lacks that guarantee.
+        img.bytes[..4].copy_from_slice(&210u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

@@ -184,6 +184,7 @@ impl SurveyFixture {
             let obs = tree.observer(main, "c++20", extra_args);
             let mut opts = ParseOptions::default();
             opts.pp_record = true;
+            opts.odr_uses = true;
             opts.written = true;
             let r_clone = r.clone();
             let own_clone = ownership.clone();
@@ -438,7 +439,7 @@ int main_use() {
     int a = hash_value(t);
     legacy::Flags f = legacy::A | legacy::B;
     int b = CALL_LEGACY(owned_fn);
-    int c = leg::pinned_fn();
+    int c = leg::pinned_fn() + legacy::decl_only_fn();
     acme::Resident r{a + b + c + static_cast<int>(f)};
     return r.x + ro_caller() + (rtti_and_strings() != nullptr);
 }
@@ -1869,6 +1870,30 @@ fn survey_directives_reach_chain_of_three() {
     }
 }
 
+/// WP-406 (`spec/landed/migrate/WP-406.md`): a global template's definition
+/// finds `legacy::operator==` through the file-scope directive and selects the
+/// built-in `==`. The hold writer leaves the route to U1, so the survey credits
+/// the candidate to the directive's reach (no written reference selects it). A
+/// block-scope directive is not paired: its candidate is not credited.
+#[test]
+fn survey_kind_21_wp406_paired_route_credits_definition_candidates() {
+    let src = "namespace legacy {
+struct V { int v; };
+constexpr bool operator==(V a, unsigned b) { return unsigned(a.v) == b; }
+}
+using namespace legacy;
+template <class T> static constexpr bool fits(T n) { return n == static_cast<unsigned>(n); }
+template <class T> bool blk(T n) { using namespace legacy; return n == static_cast<unsigned>(n); }
+";
+    let fx =
+        SurveyFixture::build("wp406-paired-reach", &[("a.cpp", src)], &[("a.cpp", &[])], false);
+    let dirs = fx.directives(0, "a.cpp");
+    assert_eq!(dirs.entries.len(), 2, "{dirs:#?}");
+    let key = key_of_entity(&fx, 0, "a.cpp", "legacy::operator==(legacy::V, unsigned int)");
+    assert!(dirs.entries[0].reached.contains(&key), "the file-scope directive: {dirs:#?}");
+    assert!(!dirs.entries[1].reached.contains(&key), "the block-scope directive: {dirs:#?}");
+}
+
 /// Kind 23 (`macro_names`) row-level tests and variant probes (SF2):
 /// - Owned macro naming `legacy::x` with expansion observations and closure-owner context;
 /// - Crossing macro (`legacy::fn()`);
@@ -3101,6 +3126,31 @@ fn survey_provisional_collision_note_names_first_five() {
         assert!(note.contains(&format!("unit {} stays at", c.id)), "{note}");
     }
     assert!(!note.contains(&all[5].id.to_string()), "{note}");
+}
+
+/// The range-for comparison is an implicit lookup. Its kind-7 route is the
+/// evidence that credits the candidate to the directive U1 must serve.
+#[test]
+fn wp406_kind_7_implicit_candidate_reaches_the_paired_directive() {
+    let src = "namespace legacy::impl {
+struct It { int position; };
+bool operator!=(It left, It right) { return left.position != right.position; }
+}
+using namespace legacy::impl;
+template<class C> void visit(const C &range) { for (const auto &x : range) (void)x; }
+";
+    let fx =
+        SurveyFixture::build("wp406-kind7-credit", &[("a.cpp", src)], &[("a.cpp", &[])], false);
+    let directives = fx.directives(0, "a.cpp");
+    let [directive] = directives.entries.as_slice() else { panic!("{directives:#?}") };
+    let comparison = key_of_entity(
+        &fx,
+        0,
+        "a.cpp",
+        "legacy::impl::operator!=(legacy::impl::It, legacy::impl::It)",
+    );
+    assert!(fx.extracted[0].paired_routes > 0);
+    assert!(directive.reached.contains(&comparison), "{directive:#?}");
 }
 
 use common::case_scratch;

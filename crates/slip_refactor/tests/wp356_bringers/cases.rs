@@ -4,7 +4,9 @@
 //! WP-4808), dependent template-ids included, and only from the parameters every
 //! call passes ([dcl.fct.default]: a parameter with a default argument, and a
 //! parameter pack, can be left out). The engine's image of each converged plan is
-//! checked as well.
+//! checked as well. Since WP-407 the row (class `h_reach`) is forward-only: a
+//! function kept by the policy holds none of its bringers, so the tests read a
+//! staying function's bringers from the reaches the plan reports lost.
 
 use super::{Done, Fixture, converge, engine};
 
@@ -19,6 +21,15 @@ fn assert_sound(done: &Done) {
     }
 }
 
+/// The types whose reach of a staying function the plan let go, sorted (WP-407): with
+/// the function staying and its bringers moving, those bringers.
+fn lost_from(got: &Done) -> Vec<String> {
+    let mut v: Vec<String> = got.out.adl_reach_lost.iter().map(|r| r.from_name.clone()).collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
 fn plan(tag: &str, src: &str, policy: &str) -> Done {
     let got = converge(tag, &[("t.cpp", src)], &[("t.cpp", &[])], policy);
     assert_sound(&got);
@@ -28,7 +39,7 @@ fn plan(tag: &str, src: &str, policy: &str) -> Done {
 /// Review 84r2 F6 ([dcl.fct.default], [basic.lookup.argdep]/2): client
 /// `fromJSON(v, out)` omits the defaulted `Path` and associates only `Value`'s
 /// namespace, so `Path` does not bring `fromJSON`. With the function and `Path`
-/// staying, `Value` stays too.
+/// staying, the reach from `Value` alone is lost.
 #[test]
 fn wp356_defaulted_parameter_is_not_a_bringer() {
     let src = "namespace legacy { namespace json {
@@ -40,7 +51,7 @@ int unrelated() { return 42; }
 ";
     let got =
         plan("wp356_default_arg", src, "stay legacy::json::Path\nstay legacy::json::fromJSON");
-    assert!(got.stays("legacy::json::Value"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::json::Value"], "{}", got.summary());
     assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
     // `Value` brings it: the two stay together.
     let got = plan("wp356_default_arg_value", src, "stay legacy::json::Value");
@@ -65,7 +76,7 @@ int unrelated() { return 42; }
 ";
     let got =
         plan("wp356_redecl_default", src, "stay legacy::json::Path\nstay legacy::json::fromJSON");
-    assert!(got.stays("legacy::json::Value"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::json::Value"], "{}", got.summary());
 }
 
 /// Every parameter without a default brings the function: a call passes all of
@@ -84,7 +95,7 @@ int unrelated() { return 42; }
     assert!(!got.stays("legacy::json::A"), "{}", got.summary());
     assert!(!got.stays("legacy::json::C"), "{}", got.summary());
     let got = plan("wp356_required_c", src, "stay legacy::json::C\nstay legacy::json::pair");
-    assert!(got.stays("legacy::json::A") || got.stays("legacy::json::B"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::json::A", "legacy::json::B"], "{}", got.summary());
 }
 
 /// A parameter pack before a required parameter is left out of the count: `B`,
@@ -151,7 +162,7 @@ int unrelated() { return 42; }
         src,
         "stay legacy::json::B\nstay legacy::json::C\nstay legacy::json::combine",
     );
-    assert!(got.stays("legacy::json::A"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::json::A"], "{}", got.summary());
     let got = plan("wp356_prefix_a", src, "stay legacy::json::A");
     assert!(got.stays("legacy::json::combine"), "{}", got.summary());
     let got = plan("wp356_prefix_c", src, "stay legacy::json::C");
@@ -170,7 +181,7 @@ int unrelated() { return 42; }
 } }
 ";
     let got = plan("wp356_pack", src, "stay legacy::json::Box\nstay legacy::json::count");
-    assert!(got.stays("legacy::json::Value"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::json::Value"], "{}", got.summary());
     let got = plan("wp356_pack_box", src, "stay legacy::json::Box");
     assert!(!got.stays("legacy::json::count"), "{}", got.summary());
 }
@@ -195,13 +206,13 @@ int unrelated() { return 42; }
 } }
 ";
     let got = plan("wp356_pack_default", src, "stay legacy::json::Box\nstay legacy::json::tail");
-    assert!(got.stays("legacy::json::Path"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::json::Path"], "{}", got.summary());
     let got = plan(
         "wp356_pack_default2",
         src,
         "stay legacy::json::Box\nstay legacy::json::Path\nstay legacy::json::tail2",
     );
-    assert!(got.stays("legacy::json::Value"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::json::Value"], "{}", got.summary());
 }
 
 /// A pack is the only tie. A call finds `only` in `legacy::json` by
@@ -223,7 +234,7 @@ int unrelated() { return 42; }
     assert!(got.stays("legacy::json::only"), "{}", got.summary());
     assert!(!got.stays("legacy::json::unrelated()"), "{}", got.summary());
     let got = plan("wp363_pack_only_fn", src, "stay legacy::json::only");
-    assert!(got.stays("legacy::json::Box"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::json::Box"], "{}", got.summary());
 }
 
 /// A pack after a parameter of no class: `int n` associates nothing, so every
@@ -464,7 +475,7 @@ int unrelated() { return 42; }
     assert!(got.stays("legacy::probe"), "{}", got.summary());
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
     let got = plan("wp356_cur_inst_probe", src, "stay legacy::probe");
-    assert!(got.stays("legacy::Outer"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::Outer"], "{}", got.summary());
     let got = plan("wp356_cur_inst_movers", src, "");
     for name in ["legacy::Outer", "legacy::probe"] {
         assert!(!got.stays(name), "{name}: {}", got.summary());
@@ -500,7 +511,7 @@ int unrelated() { return 42; }
     assert!(!got.stays("legacy::unrelated()"), "{}", got.summary());
     assert!(!got.stays("legacy::Other"), "{}", got.summary());
     let got = plan("wp362_cur_inst_op_free", src, "stay legacy::operator<");
-    assert!(got.stays("legacy::Outer"), "{}", got.summary());
+    assert_eq!(lost_from(&got), ["legacy::Outer"], "{}", got.summary());
     let got = plan("wp362_cur_inst_op_other", src, "stay legacy::Other");
     for name in ["legacy::Outer", "legacy::operator<"] {
         assert!(!got.stays(name), "{name}: {}", got.summary());

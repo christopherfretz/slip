@@ -224,15 +224,15 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     let mut ownership_fold = OwnershipFolder::new(&store);
     for o in &selected {
         let verify = this_runs_shard(&store, &plan_id, a.round, o, &last)?;
-        let map = match verify.as_ref().map(|s| s.outcome.status) {
-            // §7: the states that depend on the map shard. (§8.7 names the
-            // map shard for `diagnosed` and `rejected`; `verified` and
-            // `mismatch` need it as well, `state` taking either as
-            // `failed` without an `ok` one.)
-            Some(Status::Ok | Status::Diagnosed | Status::Rejected) => {
-                map_status(&store, &plan_id, 0, &o.id)?
-            }
-            Some(Status::Failed) | None => None,
+        // The comparison needs a map for parsed or diagnosed post-images.
+        // Residue grading also uses the pre-image when the post job failed.
+        let map = if report.has_residue_paths()
+            || verify.as_ref().is_some_and(|s| {
+                matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
+            }) {
+            map_status(&store, &plan_id, 0, &o.id, Some(&mut report))?
+        } else {
+            None
         };
         let position = positions[&o.id];
         ownership_fold
@@ -419,9 +419,15 @@ pub(crate) fn map_status(
     plan: &Digest,
     round: u64,
     observer: &Digest,
+    report: Option<&mut Report>,
 ) -> Result<Option<MapShard>> {
     Ok(read_map_shard(store, plan, round, observer)?.map(|r| match r {
-        MapRead::Shard(s, id) => MapShard::Read { status: s.outcome.status, id },
+        MapRead::Shard(s, id) => {
+            if let Some(report) = report {
+                report.record_residue_inputs(observer, &s);
+            }
+            MapShard::Read { status: s.outcome.status, id }
+        }
         MapRead::Unusable => MapShard::Unusable,
     }))
 }
@@ -586,11 +592,11 @@ mod tests {
             bytes.outcome.status = Status::Ok;
             bytes.to_bytes()
         };
-        assert_eq!(map_status(&store, &plan, 0, &a).unwrap(), None, "absent");
+        assert_eq!(map_status(&store, &plan, 0, &a, None).unwrap(), None, "absent");
         let ok = map(a, Phase::Map, 0);
         at(&a, &ok);
         let want = MapShard::Read { status: Status::Ok, id: content_id(&ok).unwrap() };
-        assert_eq!(map_status(&store, &plan, 0, &a).unwrap(), Some(want));
+        assert_eq!(map_status(&store, &plan, 0, &a, None).unwrap(), Some(want));
         for (wrong, why) in [
             (map(b, Phase::Map, 0), "another observer's"),
             (map(a, Phase::Verify, 0), "another phase's"),
@@ -599,7 +605,7 @@ mod tests {
         ] {
             at(&a, &wrong);
             assert_eq!(
-                map_status(&store, &plan, 0, &a).unwrap(),
+                map_status(&store, &plan, 0, &a, None).unwrap(),
                 Some(MapShard::Unusable),
                 "{why}"
             );

@@ -20,17 +20,17 @@ use slip_model::migrate::{
     BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, DestinationExtension, DestinationFact,
     DestinationKind, DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact,
     FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS,
-    FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
+    FACT_KIND_MEMBERS, FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
     LocalResident, LookupHoldsFact, MacroRootCut, MacroRootCuts, MemberBarrier, MemberUnit,
-    MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnedRefsFact, OwnershipFact,
-    PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap,
-    RootMoverSet, RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef,
-    UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
-    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
-    consult_stay_key, is_wildcard_target, local_unit_key, normalise_signature,
-    parse_namespace_path,
+    MembersFact, MigrateRule, NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact,
+    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact,
+    ResidentsPart, RoleGap, RootMoverSet, RootMovers, RouteKind, StayEntry, StayReason,
+    StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, is_wildcard_target,
+    local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::migrate::{FACT_KIND_MACRO_OPENINGS, MacroOpeningUse};
 use slip_model::transform::{FileClass, Ownership};
@@ -648,6 +648,23 @@ pub struct StayLink {
     pub at: Option<(Vec<u8>, u64)>,
 }
 
+/// WP-407: the potential argument-dependent reach of a non-member function from one of
+/// its parameter types (an `h_reach` row of fact kind 7) that the fold let go: the
+/// function stays and the type moves. A use of the function in the run has its own row.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AdlReachLost {
+    /// The function's unit (`pinned` for a keyless one) and name (empty when the fold
+    /// knows none).
+    pub function: UnitRef,
+    pub function_name: String,
+    /// The moving bringer and its name.
+    pub from: Digest,
+    pub from_name: String,
+    /// The row's site.
+    pub file: Vec<u8>,
+    pub site: u64,
+}
+
 /// Where a fixed-point addition came from (WP-295): a neighbour over an edge, or the
 /// index of the rule that added it.
 #[derive(Clone, Copy, Debug)]
@@ -766,14 +783,28 @@ pub struct FoldOutput {
     /// WP-404: the owned units under `--from` the stay set holds (the stayers,
     /// `m4.fold.stayers` of them), sorted. Diagnostic, as `mover_units` is.
     pub stayer_units: Vec<Digest>,
+    /// WP-407: each potential argument-dependent reach the fold let go (an `h_reach`
+    /// row whose function stays while every bringer moves), one entry per function and
+    /// bringer, sorted. Diagnostic, as `stay_why` is.
+    pub adl_reach_lost: Vec<AdlReachLost>,
     /// WP-295: the files whose use record (`used_declared_only`) is incomplete, sorted.
     pub incomplete_use_files: Vec<Vec<u8>>,
+    /// Declared-only entities ODR-used in some observer and defined in none.
+    pub t2_entities: Vec<T2Entity>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
     pub frozen_explain: FrozenExplain,
 }
 
 // ---------------------------------------------------------------------------
 // Internal accumulator for one namespace block
+
+/// An ODR-used entity with no definition in the observed program.
+#[derive(Clone, Debug)]
+pub struct T2Entity {
+    pub key: Digest,
+    pub name: String,
+    pub declaration: Vec<u8>,
+}
 
 /// Per-opening intermediate fold state before Pass 5b's cross-file content-key
 /// collision check (WP-232, design 232r Rule C).
@@ -1190,7 +1221,13 @@ fn fold_from_summary(
     let mut all_declared_only: BTreeSet<Digest> = BTreeSet::new();
     // member_key -> (enclosing_unit_key, is_virtual)
     let mut all_declared_only_members: BTreeMap<Digest, (Digest, bool)> = BTreeMap::new();
+    // WP-406: a declared-only member's display name, for the stay explanation only (the
+    // least across observers, so the text does not depend on blob order).
+    let mut member_names: BTreeMap<Digest, String> = BTreeMap::new();
     let mut all_used_declared_only: BTreeSet<Digest> = BTreeSet::new();
+    let mut odr_used: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut odr_unknown = BTreeSet::new();
+    let mut legacy_virtual_members = BTreeSet::new();
     // WA3: every unit key recorded in at least one `MembersFact`, as a member of an
     // opening or (MF3) as a unit written outside every opening (`outside_opening`).
     let mut all_member_units: HashSet<Digest> = HashSet::new();
@@ -1456,13 +1493,73 @@ fn fold_from_summary(
                     for dm in &fact.declared_only_members {
                         note_least(&mut declared_only_file, dm.member, &blob.file);
                     }
+                    if let Some(payload) = blob.row(FACT_KIND_ODR_USES) {
+                        let evidence =
+                            OdrUsesFact::from_bytes(payload).map_err(|e| FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!("odr_uses row: {e}"),
+                            })?;
+                        if evidence
+                            .used
+                            .iter()
+                            .map(|entry| &entry.key)
+                            .chain(&evidence.unknown)
+                            .any(|key| {
+                                fact.declared_only.binary_search(key).is_err()
+                                    && fact
+                                        .declared_only_members
+                                        .binary_search_by_key(key, |m| m.member)
+                                        .is_err()
+                            })
+                        {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: "ODR use without a matching declared-only entity"
+                                    .to_owned(),
+                            });
+                        }
+                        for entry in evidence.used {
+                            match odr_used.entry(entry.key) {
+                                std::collections::btree_map::Entry::Occupied(mut name) => {
+                                    if entry.name < *name.get() {
+                                        name.insert(entry.name);
+                                    }
+                                }
+                                std::collections::btree_map::Entry::Vacant(name) => {
+                                    name.insert(entry.name);
+                                }
+                            }
+                        }
+                        odr_unknown.extend(evidence.unknown);
+                    } else {
+                        // Kind 6 never recorded uses of namespace-scope declarations.
+                        odr_unknown.extend(fact.declared_only.iter().copied());
+                        legacy_virtual_members.extend(
+                            fact.declared_only_members
+                                .iter()
+                                .filter(|dm| dm.is_virtual)
+                                .map(|dm| dm.member),
+                        );
+                    }
                     all_declared_only.extend(fact.declared_only);
-                    if !fact.declared_only_members.is_empty() {
+                    if blob.row(FACT_KIND_ODR_USES).is_none()
+                        && !fact.declared_only_members.is_empty()
+                    {
                         let members_here: Vec<Digest> =
                             fact.declared_only_members.iter().map(|dm| dm.member).collect();
                         blob_doms.insert(blob_idx, members_here);
                     }
                     for dm in fact.declared_only_members {
+                        match member_names.entry(dm.member) {
+                            std::collections::btree_map::Entry::Vacant(v) => {
+                                v.insert(dm.name);
+                            }
+                            std::collections::btree_map::Entry::Occupied(mut o) => {
+                                if dm.name < *o.get() {
+                                    o.insert(dm.name);
+                                }
+                            }
+                        }
                         all_declared_only_members
                             .entry(dm.member)
                             .and_modify(|cur| {
@@ -1472,6 +1569,14 @@ fn fold_from_summary(
                                 }
                             })
                             .or_insert((dm.unit, dm.is_virtual));
+                    }
+                }
+                FACT_KIND_ODR_USES => {
+                    if blob.row(FACT_KIND_DEFINED).is_none() {
+                        return Err(FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: "ODR-use row without a defined row".to_owned(),
+                        });
                     }
                 }
                 FACT_KIND_USED_DECLARED_ONLY => {
@@ -1959,9 +2064,25 @@ fn fold_from_summary(
             }
         }
     }
-    // S2 (namespace-scope): declared in owned code and defined in no observer (unless policy `moves`).
+    // S2 joins the ODR-use and definition evidence across observers.
+    let t2_entities = odr_used
+        .iter()
+        .filter(|(key, _)| !all_defined.contains(*key))
+        .filter_map(|(key, name)| {
+            Some(T2Entity {
+                key: *key,
+                name: name.clone(),
+                declaration: declared_only_file.get(key)?.clone(),
+            })
+        })
+        .collect();
     for key in &all_declared_only {
-        if !all_defined.contains(key) && !policy_moves.contains(key) {
+        if (odr_used.contains_key(key)
+            || odr_unknown.contains(key)
+            || all_used_declared_only.contains(key))
+            && !all_defined.contains(key)
+            && !policy_moves.contains(key)
+        {
             stay_set.entry(*key).or_default().insert(StayReason::S2DeclaredOnly);
             let mut p = Prov::arm("declared_only");
             p.at = declared_only_file.get(key).map(|f| (f.clone(), 0));
@@ -1969,23 +2090,27 @@ fn fold_from_summary(
         }
     }
     // S2 (class members, hidden friends, template instantiations, `09` §4 S2, WA3 & WA5):
-    // holds its enclosing class or primary template unit iff virtual, used in some observer,
-    // or seen by an observer with an incomplete use record. Skipped if defined in any observer
-    // or declared at namespace scope in any observer (not a hidden friend).
+    // An ODR-used or unknown member holds its enclosing class or primary template,
+    // unless defined or declared at namespace scope in an observer.
     // WP-295: the members holding each unit, by arm (0 virtual, 1 used, 2 incomplete).
     let mut member_holds: BTreeMap<Digest, Vec<(u8, Digest)>> = BTreeMap::new();
     for (member, &(unit, is_virtual)) in &all_declared_only_members {
         if all_defined.contains(member) || all_declared_only.contains(member) {
             continue;
         }
-        if (is_virtual || all_used_declared_only.contains(member))
+        if (odr_used.contains_key(member)
+            || odr_unknown.contains(member)
+            || legacy_virtual_members.contains(member)
+            || all_used_declared_only.contains(member))
             && !policy_moves.contains(member)
             && !policy_moves.contains(&unit)
         {
             stay_set.entry(unit).or_default().insert(StayReason::S2DeclaredOnly);
             let arm = if is_virtual {
                 0
-            } else if used_by_incomplete.contains(member) {
+            } else if !odr_used.contains_key(member)
+                && (odr_unknown.contains(member) || used_by_incomplete.contains(member))
+            {
                 2
             } else {
                 1
@@ -2203,8 +2328,26 @@ fn fold_from_summary(
 
     // Post-fixpoint `adl_hold` guard (`spec/migrate.md` §4.3, F1-ADL §3.3):
     // every `lookup_holds` row must have at least one live route; fail closed otherwise.
+    // WP-407: an `h_reach` row whose function stays and whose bringers all move is
+    // let go, not violated; it is reported below.
+    let mut reach_lost: Vec<(Vec<u8>, u64, UnitRef, Digest)> = Vec::new();
     if !all_lookup_holds.is_empty() {
-        check_holds(&all_lookup_holds, &|k: &Digest| stay_set.contains_key(k))?;
+        let stays = |k: &Digest| stay_set.contains_key(k);
+        check_holds(&all_lookup_holds, &stays)?;
+        for (file, row) in &all_lookup_holds {
+            if !reach_is_lost(row, &stays) {
+                continue;
+            }
+            for route in &row.routes {
+                if let RouteKind::AdlNs { bringers } = &route.kind {
+                    for b in bringers {
+                        if let UnitRef::Keyed(k) = b {
+                            reach_lost.push((file.clone(), row.site, route.found, *k));
+                        }
+                    }
+                }
+            }
+        }
     }
     // The units check below takes such an entity through its units (including enclosing
     // namespace-scope units held by S1g in a rebuilt root opening).
@@ -3271,6 +3414,7 @@ fn fold_from_summary(
             .get(k)
             .or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
             .map(|i| i.name.clone())
+            .or_else(|| member_names.get(k).cloned())
             .unwrap_or_default()
     };
     for entry in &mut frozen_observers {
@@ -3310,6 +3454,28 @@ fn fold_from_summary(
         })
         .collect();
     drop(prov);
+    let mut adl_reach_lost: Vec<AdlReachLost> = reach_lost
+        .into_iter()
+        .map(|(file, site, function, from)| AdlReachLost {
+            function,
+            function_name: match function {
+                UnitRef::Keyed(k) => name_of(&k),
+                UnitRef::Pinned | UnitRef::Fixed => String::new(),
+            },
+            from,
+            from_name: name_of(&from),
+            file,
+            site,
+        })
+        .collect();
+    adl_reach_lost.sort();
+    // One entry per keyed function and bringer, at its least site. A keyless function
+    // has no identity but its row's site, so it is one entry per site and bringer.
+    adl_reach_lost.dedup_by(|b, a| {
+        a.function == b.function
+            && a.from == b.from
+            && (matches!(a.function, UnitRef::Keyed(_)) || (a.file == b.file && a.site == b.site))
+    });
     // `spec/migrate.md` §4.3: every unit an `only` entry binds that stays has a line in
     // the report, with the rule and arm that keep it.
     only_stayer_notes(&bindings, &stay_why, &mut notes);
@@ -3337,7 +3503,9 @@ fn fold_from_summary(
         stay_why,
         mover_units: mover_units.into_iter().collect(),
         stayer_units: stayer_units.into_iter().collect(),
+        adl_reach_lost,
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
+        t2_entities,
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
@@ -3983,9 +4151,23 @@ fn route_kind_rank(kind: &RouteKind) -> u8 {
     }
 }
 
+/// Whether `row` is a potential reach the fold lets go (WP-407): an `h_reach` row with no
+/// live route whose function stays. It is forward-only: the function follows its
+/// bringers (a moving function is repaired by staying), and a staying function holds
+/// none of them.
+fn reach_is_lost(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> bool {
+    row.class == HoldClass::HReach
+        && !row_is_alive(row, stays)
+        && row.routes.iter().all(|r| unit_side(r.found, stays) == UnitSide::Stay)
+}
+
 /// Chooses the repair for a violated `row`: fewest units, ties broken by route order
-/// (ADL first) then least key (`spec/migrate.md` §4.3, F1-ADL §3.3).
+/// (ADL first) then least key (`spec/migrate.md` §4.3, F1-ADL §3.3). A lost reach
+/// (`reach_is_lost`, WP-407) has none.
 fn choose_row_repair(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Option<Vec<Digest>> {
+    if reach_is_lost(row, stays) {
+        return None;
+    }
     let mut best: Option<(usize, u8, Vec<Digest>)> = None;
     for route in &row.routes {
         let Some(repair) = route_repair(route, row.holder, stays) else {
@@ -4232,13 +4414,14 @@ fn check_hold_units(
 
 /// The `adl_hold` post-fixpoint guard (`spec/migrate.md` §4.3, F1-ADL §3.3).
 /// Every `lookup_holds` row must have at least one live route once the stay set is at
-/// its fixed point; fails closed with [`FoldError::AdlHold`] otherwise.
+/// its fixed point, except a lost potential reach (an `h_reach` row whose function
+/// stays, WP-407); fails closed with [`FoldError::AdlHold`] otherwise.
 pub fn check_holds(
     rows: &[(Vec<u8>, HoldRow)],
     stays: &dyn Fn(&Digest) -> bool,
 ) -> Result<(), FoldError> {
     for (file, row) in rows {
-        if !row_is_alive(row, stays) {
+        if !row_is_alive(row, stays) && !reach_is_lost(row, stays) {
             return Err(FoldError::AdlHold {
                 file: file.clone(),
                 site: row.site,

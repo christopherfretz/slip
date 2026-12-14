@@ -307,16 +307,21 @@ fn verify(
             // Unparsed: counted by the result, no state in the report.
             continue;
         }
-        let o = &input.plan.observers[i];
-        let position = i as u64;
+        let (o, position) = (&input.plan.observers[i], i as u64);
         if jobbed[k] {
             let shard = verify_cmd::this_runs_shard(store, &input.plan_id, input.round, o, &last)
                 .map_err(command_error)?;
             // The map shard as the store has it now, read again after the
             // phase: a verdict is believed only against the one whose
             // content id it names as its `pre` (verify.md §9.3, WP-114).
-            let map = verify_cmd::map_status(store, &input.plan_id, input.round, &o.id)
-                .map_err(command_error)?;
+            let map = verify_cmd::map_status(
+                store,
+                &input.plan_id,
+                input.round,
+                &o.id,
+                Some(&mut report),
+            )
+            .map_err(command_error)?;
             ownership_fold
                 .add_observer(&mut report, position, &o.id, &o.main.path, shard.as_ref(), map)
                 .map_err(|e| CommandError::Input(format!("check: {e}")))?;
