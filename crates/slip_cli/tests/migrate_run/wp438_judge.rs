@@ -279,8 +279,16 @@ const PAIR_FILES: &[(&str, &str)] = &[
 #[test]
 fn wp438_refolds_the_guarded_pair_named_by_an_ambiguity_note() {
     let root = test_root("wp438-guarded-pair");
-    let summary = run(&root, "2", PAIR_SOURCE, "", PAIR_FILES);
-    assert_eq!(count(&summary, "fallback_added"), 1, "{summary:?}");
+    let summary = run_with_options(&root, "2", PAIR_SOURCE, "", PAIR_FILES, &["--max-rounds", "1"]);
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    let [trial, recheck] = rounds else {
+        panic!("expected one fallback and one recheck: {summary:?}")
+    };
+    assert_eq!(get_str(trial, "stop_reason"), Some("continue"), "{trial:?}");
+    assert_eq!(get_u64(trial, "fallback_added"), Some(1), "{trial:?}");
+    assert_eq!(get_u64(trial, "pins_added"), Some(0), "{trial:?}");
+    assert_eq!(get_u64(recheck, "fallback_total"), Some(1), "{recheck:?}");
+    assert_eq!(get_u64(recheck, "fallback_added"), Some(0), "{recheck:?}");
     assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(1), "{summary:?}");
     assert_eq!(get_u64(&summary, "m4.rq.judge.pair_pins"), Some(0), "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.judge.blinded"), 1, "{summary:?}");
@@ -297,6 +305,42 @@ fn wp438_refolds_the_guarded_pair_named_by_an_ambiguity_note() {
         &["m.cpp", "late.cpp"],
         &patch,
     );
+}
+
+#[test]
+fn wp438_pins_the_guarded_pair_when_its_refold_still_does_not_parse() {
+    let root = test_root("wp438-pair-recheck-fails");
+    // Kiln can attribute the first image's yaml ambiguity to the pair.
+    // Removing that pair still leaves the moved function's assertion false.
+    let source = PAIR_SOURCE.replace(
+        "struct Moved {};",
+        "struct Moved {}; void scope() { static_assert(__PRETTY_FUNCTION__[5] == 'l'); }",
+    );
+    let summary = run_with_options(&root, "2", &source, "", PAIR_FILES, &["--max-pins", "0"]);
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    let [trial, recheck] = rounds else {
+        panic!("expected one fallback and one recheck: {summary:?}")
+    };
+    assert_eq!(get_u64(trial, "m4.rq.judge.pair_fallback"), Some(1), "{trial:?}");
+    assert_eq!(get_u64(recheck, "m4.rq.judge.passes"), Some(1), "{recheck:?}");
+    let passes = get_field(recheck, "judge_passes").unwrap().as_array().unwrap();
+    let [pass] = passes else { panic!("expected one fresh parse: {recheck:?}") };
+    let verify_round = get_u64(pass, "verify_round").unwrap();
+    let units = get_field(&summary, "units").unwrap().as_array().unwrap();
+    let main =
+        units.iter().find(|unit| get_str(unit, "main_path").unwrap().ends_with("/m.cpp")).unwrap();
+    let observer = Digest::from_hex(get_str(main, "observer").unwrap()).unwrap();
+    let plan = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let post = store.read_shard(&plan, Phase::Verify, verify_round, &observer).unwrap().unwrap();
+    let shard = slip_model::Shard::from_bytes(&post).unwrap();
+    assert_eq!(shard.outcome.status, slip_model::Status::Diagnosed);
+    assert!(shard.outcome.errors > 0);
+    assert_eq!(get_u64(recheck, "judge_unattributed"), Some(1), "{recheck:?}");
+    assert!(get_u64(recheck, "m4.rq.judge.pair_pins").unwrap() > 0, "{recheck:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
+    assert!(get_str(&summary, "overlay").is_none(), "{summary:?}");
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
 #[test]

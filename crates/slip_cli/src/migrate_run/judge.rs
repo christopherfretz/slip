@@ -60,6 +60,17 @@ impl Driver {
         })
     }
 
+    fn limit_pair_fallback(
+        &self,
+        repairs: &mut judge_pairs::Repairs,
+        committed: &BTreeSet<judge_pairs::Origin>,
+        pass_number: u64,
+        budget: u64,
+        rechecked: bool,
+    ) {
+        repairs.limit_fallback(pass_number < budget && rechecked, committed, &self.pending_pairs);
+    }
+
     pub fn accept_pairs(&mut self) -> impl Iterator<Item = judge_pairs::Origin> {
         std::mem::take(&mut self.pending_pairs).into_keys()
     }
@@ -319,10 +330,12 @@ impl Basis<'_> {
                 })?;
             let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
             let rechecked = driver.rechecked(&checked, self.tracks);
-            repairs.limit_fallback(
-                pass_number < budget && rechecked,
+            driver.limit_pair_fallback(
+                &mut repairs,
                 self.directive_fallback,
-                &driver.pending_pairs,
+                pass_number,
+                budget,
+                rechecked,
             );
             let mut pass = Pass {
                 verify_round: round,
@@ -618,6 +631,99 @@ mod tests {
         driver.pin_unchecked_pairs(&mut counts);
         assert_eq!(counts.pair_pins, BTreeSet::from([subject]));
         assert!(driver.pending_pairs.is_empty());
+    }
+
+    #[test]
+    fn wp438_failed_recheck_pins_new_pair_despite_remaining_budget() {
+        let prior = (b"/previous.cpp".to_vec(), 5);
+        let next = (b"/next.cpp".to_vec(), 7);
+        let prior_subject = Digest([1; 32]);
+        let next_subject = Digest([2; 32]);
+        let mut driver = Driver::default();
+        driver.pending_pairs.insert(prior, BTreeSet::from([prior_subject]));
+        let mut repairs = judge_pairs::Repairs {
+            fallback: BTreeMap::from([(next, BTreeSet::from([next_subject]))]),
+            ..judge_pairs::Repairs::default()
+        };
+        driver.limit_pair_fallback(&mut repairs, &BTreeSet::new(), 1, 2, false);
+        assert!(repairs.fallback.is_empty());
+        assert_eq!(repairs.pins, BTreeSet::from([next_subject]));
+    }
+
+    #[test]
+    fn wp438_pending_pair_checks_the_ordinary_image_without_spelling_offers() {
+        use crate::args::{Invocation, parse};
+        use slip_exec::store::Access;
+        use slip_model::json;
+
+        let fixture = |bytes: &[u8]| json::parse(bytes).unwrap();
+        let plan =
+            Plan::from_json(&fixture(include_bytes!("../../../slip_model/tests/golden/plan.json")))
+                .unwrap();
+        let transform = Transform::from_json(&fixture(include_bytes!(
+            "../../../slip_model/tests/golden/transform-script.json"
+        )))
+        .unwrap();
+        let ordinary = EditSet::from_json(&fixture(include_bytes!(
+            "../../../slip_model/tests/golden/editset.json"
+        )))
+        .unwrap();
+        assert_eq!(ordinary.state, SetState::Accepted);
+        let command_line = [
+            "migrate",
+            "run",
+            "--db",
+            "compile_commands.json",
+            "--owned",
+            "/s",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "--judge-rounds",
+            "2",
+        ]
+        .map(OsString::from);
+        let Invocation::MigrateRun(args) = parse(&command_line).unwrap() else {
+            panic!("migrate run")
+        };
+        let scratch =
+            crate::case_scratch::Scratch::in_test_root_or_temp("wp438-no-offers").unwrap();
+        let store = Store::open(scratch.as_ref(), Access::Exclusive).unwrap();
+        let basis = Basis {
+            store: &store,
+            plan: &plan,
+            plan_id: ordinary.plan,
+            selected: &[],
+            selection: &[],
+            request: (ordinary.transform, &transform),
+            round: ordinary.round,
+            args: &args,
+            ordinary: &ordinary,
+            directive_fallback: &BTreeSet::new(),
+            tracks: &[],
+            retained: &RetainedSpellings::new(),
+            heads: &HeadObligations::new(),
+        };
+        let path = b"/s/a.cc".to_vec();
+        let mut driver = Driver::default();
+        let run = |driver: &mut Driver| {
+            let (winner, counts) = basis
+                .run(
+                    &Offers::default(),
+                    &BTreeSet::new(),
+                    &BTreeSet::from([(path.clone(), 10, 12)]),
+                    || panic!("preflight must stop before building the declared image"),
+                    driver,
+                    &mut Vec::new(),
+                )
+                .unwrap();
+            assert!(winner.is_none());
+            counts.pre_pin
+        };
+        assert!(run(&mut driver).is_empty());
+        driver.pending_pairs.insert((path.clone(), 5), BTreeSet::from([ordinary.basis]));
+        assert_eq!(run(&mut driver).get("rq_unemitted"), Some(&1));
     }
 
     #[test]

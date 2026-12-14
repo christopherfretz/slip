@@ -776,9 +776,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         } else if judge_counts.pair_fallback.is_empty() {
             judge_driver.pin_unchecked_pairs(&mut judge_counts);
         }
-        pair_pins.extend(&judge_counts.pair_pins);
-        pair_pin_none |= judge_counts.pair_pin_none
-            || (!judge_counts.pair_pins.is_empty() && judge_counts.pair_pins.is_subset(&pins));
 
         let mut counts = count_edit_set_refusals(&edit_set);
         for (k, v) in requalify_refusals {
@@ -806,13 +803,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
         let deferred = judge::places(&edit_set, &judge_counts.deferred);
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
-        refusal_pins.fallback_grows |= !judge_counts.pair_fallback.is_empty();
-        let pair_blocked = pair_pin_none || !pair_pins.is_empty();
-        if pair_blocked {
-            refusal_pins.has_blocking_refusal = true;
-            refusal_pins.has_pin_none |= pair_pin_none;
-            refusal_pins.pin_keys.extend(&pair_pins);
-        }
+        let pair_blocked = collect_judge_pair_pins(
+            &mut refusal_pins,
+            &judge_counts,
+            &pins,
+            &mut pair_pins,
+            &mut pair_pin_none,
+        );
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
         let split =
@@ -1237,6 +1234,26 @@ fn next_step(
         return Step::Stop("max_rounds");
     }
     Step::Continue(new_pins)
+}
+
+fn collect_judge_pair_pins(
+    refusal_pins: &mut RefusalPins,
+    judge_counts: &judge::Counts,
+    pins: &BTreeSet<Digest>,
+    pair_pins: &mut BTreeSet<Digest>,
+    pair_pin_none: &mut bool,
+) -> bool {
+    pair_pins.extend(&judge_counts.pair_pins);
+    *pair_pin_none |= judge_counts.pair_pin_none
+        || (!judge_counts.pair_pins.is_empty() && judge_counts.pair_pins.is_subset(pins));
+    refusal_pins.fallback_grows |= !judge_counts.pair_fallback.is_empty();
+    let pair_blocked = *pair_pin_none || !pair_pins.is_empty();
+    if pair_blocked {
+        refusal_pins.has_blocking_refusal = true;
+        refusal_pins.has_pin_none |= *pair_pin_none;
+        refusal_pins.pin_keys.extend(pair_pins.iter().copied());
+    }
+    pair_blocked
 }
 
 fn join_failed_maps(
@@ -2478,6 +2495,30 @@ mod tests {
             survey_indeterminate: BTreeMap::new(),
             paired_routes: 0,
             rounds: vec![UnitRound { round: 1, ..UnitRound::default() }],
+        }
+    }
+
+    #[test]
+    fn wp438_pair_without_a_new_pin_stops_as_pin_none() {
+        let subject = content_digest(b"already pinned");
+        let no_subjects = judge::Counts { pair_pin_none: true, ..judge::Counts::default() };
+        let repeated =
+            judge::Counts { pair_pins: BTreeSet::from([subject]), ..judge::Counts::default() };
+        for (counts, pins) in
+            [(no_subjects, BTreeSet::new()), (repeated, BTreeSet::from([subject]))]
+        {
+            let mut refusals = RefusalPins::default();
+            assert!(collect_judge_pair_pins(
+                &mut refusals,
+                &counts,
+                &pins,
+                &mut BTreeSet::new(),
+                &mut false,
+            ));
+            assert!(matches!(
+                next_step(&refusals, &pins, false, false, false, None),
+                Step::Stop("pin_none")
+            ));
         }
     }
 

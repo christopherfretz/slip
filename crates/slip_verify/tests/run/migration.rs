@@ -533,6 +533,20 @@ fn a_fresh_parse_is_required_for_every_reader_of_the_refolded_file() {
 }
 
 #[test]
+fn a_verified_reader_without_post_image_scope_cannot_confirm_the_refold() {
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(1));
+    let mut unscoped = verified(2);
+    unscoped.inputs = None;
+    add_bound(&mut report, 1, unscoped);
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    assert_eq!(judged.observers[1].observer, d(2));
+    assert_eq!(judged.observers[1].tier, MigrationTier::Verified);
+    assert!(judged.reparsed_file(FILE, [d(1)].into_iter()));
+    assert!(!judged.reparsed_file(FILE, [d(1), d(2)].into_iter()));
+}
+
+#[test]
 fn one_physical_point_cannot_refute_two_overlapping_candidates() {
     use slip_model::DiagnosticPoint;
 

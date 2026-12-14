@@ -198,6 +198,18 @@ mod tests {
     }
 
     #[test]
+    fn wp438_unrepairable_pair_without_subjects_reports_pin_none() {
+        let mut edit = insertion(0, &[3], KEY);
+        edit.subjects.clear();
+        let mut pair = map_candidates(vec![edit], 10);
+        assert_eq!(pair.fallback.len(), 1);
+        pair.limit_fallback(false, &BTreeSet::new(), &BTreeMap::new());
+        assert!(pair.fallback.is_empty());
+        assert!(pair.pins.is_empty());
+        assert!(pair.pin_none);
+    }
+
+    #[test]
     fn wp438_pair_origin_must_precede_the_bound_token() {
         let bad_offset = map_candidates(vec![insertion(0, &[9], KEY)], 10);
         assert!(bad_offset.fallback.is_empty());
