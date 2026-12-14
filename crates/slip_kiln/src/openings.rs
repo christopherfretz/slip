@@ -288,25 +288,12 @@ pub fn placement_admissible(
     offset: u32,
 ) -> Result<Placement, PlacementReason> {
     let Some(pp) = pp else { return Err(PlacementReason::NoRecord) };
-    kiln_driver::placement_admissible_with_options(
-        ast,
-        sm,
-        pp,
-        file,
-        offset,
-        probe_placement_options(),
-    )
-    .map(|evidence| evidence.placement)
+    kiln_driver::placement_admissible(ast, sm, pp, file, offset)
 }
 
-/// Placement options for the WP-5274 corpus probe. Only the literal `1`
-/// opts in, and each target run starts with its own worker processes.
-pub fn probe_placement_options() -> kiln_driver::PlacementOptions {
-    static A5: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let a5_external_defs_neutral =
-        *A5.get_or_init(|| std::env::var_os("SLIP_PROBE_PLACEMENT_A5").is_some_and(|v| v == "1"));
-    kiln_driver::PlacementOptions { a5_external_defs_neutral }
-}
+pub use kiln_driver::{
+    A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
+};
 
 /// Whether a macro of the unit is named like an identifier
 /// ([`macro_clear`]).

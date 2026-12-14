@@ -3,7 +3,7 @@
 //! (`spec/model.md` §8, §8.4, `spec/exec.md` §5.1). Work packages WP-010,
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,6 +30,9 @@ use crate::kiln::source::{
     DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, Span, WorkDir,
 };
 use crate::lookups::{Driver, Lookups};
+use crate::openings::{
+    A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
+};
 
 /// What the front end of [`parse_observer_with`] keeps beyond what the
 /// parse task needs. Every option is off by default, and the shard does not
@@ -75,6 +78,15 @@ pub struct ParseOptions<'a> {
     /// digest from these bytes; [`Unit::overlaid`] says which buffers are
     /// the overlay's.
     pub overlay: &'a [(&'a [u8], Arc<[u8]>)],
+    /// Placement policy for this migration planning parse.
+    pub placement: Option<&'a PlacementOptions>,
+}
+
+/// Complete A5 sets observed during a provisional planning pass.
+#[derive(Debug, Default)]
+pub struct PlacementDiscovery {
+    pub names: BTreeSet<String>,
+    pub unknown: u64,
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -430,6 +442,8 @@ pub struct Unit<'r> {
     buffers: &'r [(FileId, usize)],
     inputs: &'r [FileRef],
     errors: u32,
+    placement: Option<&'r PlacementOptions>,
+    placement_discovery: std::sync::Mutex<PlacementDiscovery>,
 }
 
 impl<'r> Unit<'r> {
@@ -467,6 +481,8 @@ impl<'r> Unit<'r> {
             buffers: &[],
             inputs: &[],
             errors,
+            placement: None,
+            placement_discovery: std::sync::Mutex::default(),
         }
     }
 
@@ -652,7 +668,7 @@ impl<'r> Unit<'r> {
         file: FileId,
         offset: u32,
     ) -> Result<crate::openings::Placement, crate::openings::PlacementReason> {
-        crate::openings::placement_admissible(self.ast, self.sm, self.pp_record, file, offset)
+        self.placement_admissible_with_evidence(file, offset).map(|answer| answer.placement)
     }
 
     /// The paste position and the assumptions Kiln used to certify it.
@@ -665,14 +681,53 @@ impl<'r> Unit<'r> {
         offset: u32,
     ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
         let pp = self.pp_record.ok_or(kiln_driver::PlacementReason::NoRecord)?;
-        kiln_driver::placement_admissible_with_options(
+        let answer = kiln_driver::placement_admissible_with_options(
             self.ast,
             self.sm,
             pp,
             file,
             offset,
-            crate::openings::probe_placement_options(),
-        )
+            self.placement_options(),
+        )?;
+        self.record_placement_macros(&answer.assumed_external_macros);
+        Ok(answer)
+    }
+
+    /// Use the same policy for direct placement and requalification.
+    pub fn placement_options(&self) -> &PlacementOptions {
+        static OFF: PlacementOptions = PlacementOptions::off();
+        self.placement.unwrap_or(&OFF)
+    }
+
+    /// Records the dependency names relied on by one Kiln answer.
+    pub fn record_placement_macros(&self, macros: &AssumedExternalMacros) {
+        if !matches!(self.placement_options().a5, A5ExternalMacroPolicy::DiscoverAll) {
+            return;
+        }
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match macros {
+            AssumedExternalMacros::None => {}
+            AssumedExternalMacros::Known(names) => evidence.names.extend(names.iter().cloned()),
+            AssumedExternalMacros::Unknown => evidence.unknown += 1,
+        }
+    }
+
+    /// Returns the A5 dependencies gathered by the provisional map.
+    pub fn take_placement_discovery(&self) -> PlacementDiscovery {
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut *evidence)
+    }
+
+    /// Asks Kiln about one external macro in this command's complete record.
+    pub fn external_macro_neutrality(&self, name: &str) -> ExternalMacroNeutrality {
+        let Some(record) = self.pp_record else {
+            return ExternalMacroNeutrality::Unknown(
+                kiln_driver::UnknownNeutralityReason::IncompleteRecord,
+            );
+        };
+        kiln_driver::external_macro_neutrality(self.ast, self.sm, record, name)
     }
 }
 
@@ -922,6 +977,8 @@ fn parse_observer_hooked<R: Send>(
             buffers: &buffers,
             inputs: &inputs,
             errors: fe.diags.error_count(),
+            placement: options.placement,
+            placement_discovery: std::sync::Mutex::default(),
         };
         let value = f(&unit);
         let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
@@ -1212,8 +1269,7 @@ fn collect_inputs(
 ) -> Result<(Vec<FileRef>, Buffers, u64), String> {
     let sm = fe.sm;
     let mut found: Vec<Candidate> = Vec::new();
-    let mut respelled_paths: std::collections::BTreeSet<Vec<u8>> =
-        std::collections::BTreeSet::new();
+    let mut respelled_paths = BTreeSet::<Vec<u8>>::new();
     for file in sm.file_ids() {
         let bytes = match sm.file_origin(file) {
             FileOrigin::Virtual | FileOrigin::Identified => continue,
