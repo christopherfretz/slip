@@ -699,6 +699,49 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 head: row.head.is_some(),
                             };
                             let planned = spell::spell(&ask, keys, rung, view_side, view);
+                            if matches!(
+                                planned,
+                                Err(Why::Spell(SpellRejected::AdmitImageLookupFailed))
+                            ) && std::env::var_os("SLIP_PROBE_WP218_PROJECTION").is_some()
+                            {
+                                use slip_kiln::kiln::requal::respell_admissible_projected;
+                                let projected = retained_requal.get_or_init(|| {
+                                    retained::session(unit, rule, &world, &rows, after_image)
+                                });
+                                let path = unit.real_path(file).map_or_else(
+                                    || unit.sm().file_name(file).to_owned(),
+                                    |bytes| String::from_utf8_lossy(bytes).into_owned(),
+                                );
+                                let span = format!("{path}\t{lo}\t{hi}\t{tier:?}");
+                                match projected.as_ref() {
+                                    Ok(Some(Ok(session))) => {
+                                        if let Ok(depth) = u8::try_from(ask.qualifiers.len()) {
+                                            let answer = respell_admissible_projected(
+                                                session, ask.anchor, depth, true,
+                                            )
+                                            .map(|prefix| {
+                                                prefix
+                                                    .iter()
+                                                    .map(|sym| ast.symbols().as_str(*sym))
+                                                    .collect::<Vec<_>>()
+                                                    .join("::")
+                                            });
+                                            eprintln!("wp218_projection\t{span}\t{answer:?}");
+                                        } else {
+                                            eprintln!("wp218_projection\t{span}\tdepth_overflow");
+                                        }
+                                    }
+                                    Ok(Some(Err(refusal))) => {
+                                        eprintln!(
+                                            "wp218_projection\t{span}\tsession_refused:{refusal:?}"
+                                        );
+                                    }
+                                    Ok(None) => eprintln!("wp218_projection\t{span}\tno_session"),
+                                    Err(defect) => eprintln!(
+                                        "wp218_projection\t{span}\tsession_error:{defect}"
+                                    ),
+                                }
+                            }
                             if collect {
                                 offer = if matches!(
                                     planned,
