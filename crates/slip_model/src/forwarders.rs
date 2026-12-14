@@ -1,0 +1,376 @@
+//! Definition-time ordinary lookups and the forwarders they plan at W1 cuts.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::Digest;
+use crate::designator::{Designator, DesignatorHow};
+use crate::migrate::{FACT_KIND_ORDINARY_LOOKUP, FactRow, LookupHoldsFact, UnitRef};
+use crate::transform::is_file_path;
+use crate::wire::{Decoder, Encoder, Error, ErrorKind};
+
+/// Root extension carrying the run's forwarder mode and reinstated pairs.
+pub const BASIS_EXT_FORWARDER_STATE: u64 = 34;
+/// File extension carrying the forwarders planned at W1 cuts.
+pub const BASIS_FILE_EXT_FORWARDERS: u64 = 43;
+
+fn malformed(d: &Decoder<'_>, detail: &'static str) -> Error {
+    Error::new(ErrorKind::Malformed, d.offset(), detail)
+}
+
+/// One directed ordinary lookup pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BridgePair {
+    pub holder: Digest,
+    pub candidate: Digest,
+}
+
+impl BridgePair {
+    fn encode(self, e: &mut Encoder) {
+        e.digest(&self.holder).digest(&self.candidate);
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Self, Error> {
+        let pair = Self { holder: d.digest()?, candidate: d.digest()? };
+        if pair.holder == pair.candidate {
+            return Err(malformed(d, "forwarder endpoints are equal"));
+        }
+        Ok(pair)
+    }
+}
+
+/// The static or runtime reason a pair remains a tie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
+pub enum BridgeLimit {
+    LegacyFact = 1,
+    UnnamedNamespace = 2,
+    UsingDeclaration = 3,
+    NotNamespaceFunction = 4,
+    NoAnchor = 5,
+    NotDeclaredBefore = 6,
+    PostImage = 7,
+}
+
+impl BridgeLimit {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::LegacyFact => "legacy_fact",
+            Self::UnnamedNamespace => "unnamed_namespace",
+            Self::UsingDeclaration => "using_declaration",
+            Self::NotNamespaceFunction => "not_namespace_function",
+            Self::NoAnchor => "no_anchor",
+            Self::NotDeclaredBefore => "not_declared_before",
+            Self::PostImage => "post_image",
+        }
+    }
+
+    fn decode(d: &Decoder<'_>, code: u8) -> Result<Self, Error> {
+        match code {
+            1 => Ok(Self::LegacyFact),
+            2 => Ok(Self::UnnamedNamespace),
+            3 => Ok(Self::UsingDeclaration),
+            4 => Ok(Self::NotNamespaceFunction),
+            5 => Ok(Self::NoAnchor),
+            6 => Ok(Self::NotDeclaredBefore),
+            7 => Ok(Self::PostImage),
+            _ => Err(malformed(d, "unknown ordinary bridge limit")),
+        }
+    }
+}
+
+fn named(target: &Designator) -> bool {
+    target.how == DesignatorHow::Declared
+        && !target.scope.is_empty()
+        && target.scope.iter().all(|scope| !scope.unnamed)
+}
+
+/// One written incidence. A forwarder must serve every recorded site of its pair.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OrdinaryBridge {
+    pub pair: BridgePair,
+    pub site: u64,
+    pub target: Result<Designator, BridgeLimit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrdinaryLookupFact {
+    pub holds: LookupHoldsFact,
+    pub bridges: Vec<OrdinaryBridge>,
+}
+
+impl OrdinaryLookupFact {
+    pub fn into_row(&self) -> FactRow {
+        if self.bridges.is_empty() {
+            return self.holds.into_ordinary_lookup_row();
+        }
+        let mut e = Encoder::new();
+        // A legacy hold list starts with a positive count.
+        e.u8(0).bytes(&self.holds.to_bytes()).count(self.bridges.len());
+        for bridge in &self.bridges {
+            bridge.pair.encode(&mut e);
+            e.uv(bridge.site);
+            match &bridge.target {
+                Ok(target) => {
+                    e.u8(0);
+                    target.encode(&mut e);
+                }
+                Err(limit) => {
+                    e.u8(*limit as u8);
+                }
+            }
+        }
+        FactRow { kind: FACT_KIND_ORDINARY_LOOKUP, payload: e.into_bytes() }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.first() != Some(&0) {
+            return LookupHoldsFact::from_ordinary_hold_bytes(bytes)
+                .map(|holds| Self { holds, bridges: Vec::new() });
+        }
+        let mut d = Decoder::new(bytes);
+        d.u8()?;
+        let holds = LookupHoldsFact::from_ordinary_hold_bytes(d.bytes()?)?;
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(&d, "empty ordinary bridge ledger"));
+        }
+        let pairs: BTreeSet<_> = holds
+            .rows
+            .iter()
+            .filter_map(|row| match (row.holder, row.routes[0].found) {
+                (Some(UnitRef::Keyed(holder)), UnitRef::Keyed(candidate))
+                    if holder != candidate =>
+                {
+                    Some(BridgePair { holder, candidate })
+                }
+                _ => None,
+            })
+            .collect();
+        let mut bridges = Vec::with_capacity(n.min(256));
+        let mut recorded = BTreeSet::new();
+        for _ in 0..n {
+            let pair = BridgePair::decode(&mut d)?;
+            let site = d.uv()?;
+            let code = d.u8()?;
+            let target = if code == 0 {
+                let target = Designator::decode(&mut d)?;
+                if !named(&target) {
+                    return Err(malformed(&d, "ordinary bridge target is not named"));
+                }
+                Ok(target)
+            } else {
+                let limit = BridgeLimit::decode(&d, code)?;
+                if limit > BridgeLimit::NotNamespaceFunction {
+                    return Err(malformed(&d, "runtime limit in ordinary lookup facts"));
+                }
+                Err(limit)
+            };
+            let bridge = OrdinaryBridge { pair, site, target };
+            if !pairs.contains(&pair) || bridges.last().is_some_and(|last| last >= &bridge) {
+                return Err(malformed(&d, "ordinary bridge does not match the canonical holds"));
+            }
+            recorded.insert(pair);
+            bridges.push(bridge);
+        }
+        if recorded != pairs {
+            return Err(malformed(&d, "ordinary bridge ledger omits a keyed pair"));
+        }
+        d.finish()?;
+        Ok(Self { holds, bridges })
+    }
+}
+
+/// Presence selects D-2a. Pairs are sorted by their endpoints and keep the
+/// first reason they were reinstated.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ForwarderState {
+    pub reinstated: Vec<(BridgePair, BridgeLimit)>,
+}
+
+impl ForwarderState {
+    /// Return how many new pairs were reinstated, retaining the first reason.
+    pub fn reinstate(&mut self, refused: impl IntoIterator<Item = (BridgePair, BridgeLimit)>) -> usize {
+        let mut old: BTreeMap<_, _> = self.reinstated.iter().copied().collect();
+        let before = old.len();
+        for (pair, reason) in refused {
+            old.entry(pair).or_insert(reason);
+        }
+        let growth = old.len() - before;
+        self.reinstated = old.into_iter().collect();
+        growth
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut e = Encoder::new();
+        e.count(self.reinstated.len());
+        for (pair, limit) in &self.reinstated {
+            pair.encode(&mut e);
+            e.u8(*limit as u8);
+        }
+        e.into_bytes()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        let mut reinstated = Vec::with_capacity(n.min(256));
+        for _ in 0..n {
+            let pair = BridgePair::decode(&mut d)?;
+            let code = d.u8()?;
+            let limit = BridgeLimit::decode(&d, code)?;
+            if limit < BridgeLimit::NoAnchor
+                || reinstated.last().is_some_and(|&(previous, _)| previous >= pair)
+            {
+                return Err(malformed(&d, "invalid reinstated forwarder pair"));
+            }
+            reinstated.push((pair, limit));
+        }
+        d.finish()?;
+        Ok(Self { reinstated })
+    }
+}
+
+/// Which W1 half gets the declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ForwarderHalf {
+    Lead,
+    Trail,
+}
+
+impl ForwarderHalf {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Lead => "A-lead",
+            Self::Trail => "A-trail",
+        }
+    }
+}
+
+/// A pre-image site served by a forwarder.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BridgeUse {
+    pub file: Vec<u8>,
+    pub site: u64,
+    pub pair: BridgePair,
+}
+
+/// A forwarder in a file basis part. The designator names the original namespace.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Forwarder {
+    pub opening: u64,
+    pub at: u64,
+    pub half: ForwarderHalf,
+    pub target: Designator,
+    pub uses: Vec<BridgeUse>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileForwarders {
+    pub entries: Vec<Forwarder>,
+}
+
+impl FileForwarders {
+    pub fn into_row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(self.entries.len());
+        for entry in &self.entries {
+            e.uv(entry.opening).uv(entry.at).u8(u8::from(entry.half == ForwarderHalf::Trail));
+            entry.target.encode(&mut e);
+            e.count(entry.uses.len());
+            for usage in &entry.uses {
+                e.bytes(&usage.file).uv(usage.site);
+                usage.pair.encode(&mut e);
+            }
+        }
+        FactRow { kind: BASIS_FILE_EXT_FORWARDERS, payload: e.into_bytes() }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        let mut entries = Vec::with_capacity(n.min(256));
+        for _ in 0..n {
+            let opening = d.uv()?;
+            let at = d.uv()?;
+            let half = match d.u8()? {
+                0 => ForwarderHalf::Lead,
+                1 => ForwarderHalf::Trail,
+                _ => return Err(malformed(&d, "unknown W1 forwarder half")),
+            };
+            let target = Designator::decode(&mut d)?;
+            if !named(&target) || at <= opening {
+                return Err(malformed(&d, "invalid W1 forwarder target or range"));
+            }
+            let uses_count = d.count()?;
+            if uses_count == 0 {
+                return Err(malformed(&d, "forwarder has no served sites"));
+            }
+            let mut uses = Vec::with_capacity(uses_count.min(256));
+            for _ in 0..uses_count {
+                let file = d.bytes()?.to_vec();
+                let site = d.uv()?;
+                let pair = BridgePair::decode(&mut d)?;
+                let usage = BridgeUse { file, site, pair };
+                if !is_file_path(&usage.file) || uses.last().is_some_and(|last| last >= &usage) {
+                    return Err(malformed(&d, "invalid or unsorted forwarder use"));
+                }
+                uses.push(usage);
+            }
+            let key = (opening, at, half, &target);
+            if entries.last().is_some_and(|last: &Forwarder| {
+                (last.opening, last.at, last.half, &last.target) >= key
+            }) {
+                return Err(malformed(&d, "forwarders are not in canonical order"));
+            }
+            entries.push(Forwarder { opening, at, half, target, uses });
+        }
+        d.finish()?;
+        Ok(Self { entries })
+    }
+}
+
+/// The exact post-image paths of the two counterpart namespaces.
+#[derive(Debug)]
+pub struct ForwarderPaths<'a> {
+    pub scope: Vec<&'a [u8]>,
+    pub qualifier: Vec<&'a [u8]>,
+}
+
+impl<'a> ForwarderPaths<'a> {
+    /// Both namespaces exist in the emitted block and use exact, unmapped keys.
+    pub fn keys(&self) -> Option<(Digest, Digest)> {
+        use crate::keys::Parent;
+        use crate::migrate::namespace_parent;
+        let key = |path: &[&[u8]]| {
+            namespace_parent(&path.iter().map(|p| p.to_vec()).collect::<Vec<_>>())
+        };
+        match (key(&self.scope), key(&self.qualifier)) {
+            (Parent::Unit(scope), Parent::Unit(qualifier)) => Some((scope, qualifier)),
+            _ => None,
+        }
+    }
+
+    pub fn new(
+        original: &[&'a [u8]],
+        rule: &'a crate::migrate::MigrateRule,
+        half: ForwarderHalf,
+    ) -> Result<Self, String> {
+        if original.len() < rule.from.len()
+            || !original.iter().zip(&rule.from).all(|(component, root)| *component == root)
+        {
+            return Err("forwarder target is outside the original namespace".to_owned());
+        }
+        let moved: Vec<_> = rule
+            .to
+            .iter()
+            .map(Vec::as_slice)
+            .chain(original[rule.from.len()..].iter().copied())
+            .collect();
+        let old = original.to_vec();
+        let (scope, qualifier) = match half {
+            ForwarderHalf::Lead => (old, moved),
+            ForwarderHalf::Trail => (moved, old),
+        };
+        Ok(Self { scope, qualifier })
+    }
+}

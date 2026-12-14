@@ -5,6 +5,14 @@
 //! alongside it.
 
 use std::collections::{BTreeMap, BTreeSet};
+
+/// The same generated pieces used in the W1 half, for exact-image attribution.
+pub fn forwarder_pieces(
+    forwarder: &slip_model::forwarders::Forwarder,
+    rule: &slip_model::migrate::MigrateRule,
+) -> Result<Vec<slip_model::Piece>, String> {
+    super::forwarders::render(std::iter::once(forwarder), rule).map(|(pieces, _)| pieces)
+}
 use std::ffi::OsStr;
 
 use slip_digest::query::Keys;

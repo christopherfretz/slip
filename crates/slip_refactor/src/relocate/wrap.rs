@@ -36,6 +36,8 @@ use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::openings::{self, MacroClear, PlacementReason, PlainOpening};
 use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
+use slip_model::forwarders::{BASIS_FILE_EXT_FORWARDERS, FileForwarders, ForwarderHalf};
+use slip_model::migrate::MigrateRule;
 use slip_model::migrate::{BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, RootMovers};
 
 use super::blocks::opening_start;
@@ -132,6 +134,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     openings_at: &OpeningsAt,
     root: &WrapRoot<'_>,
     names: (&[u8], &[u8]),
+    rule: &MigrateRule,
     basis: &mut BasisLookup<'_, L>,
 ) -> Result<WrapPlan, String> {
     let (from_ident, to_ident) = names;
@@ -157,6 +160,11 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     let pins = set.movers.clone();
     let refuse = |note: String| Ok(WrapPlan::Refuse { note, pins: pins.clone() });
 
+    let forwarders = basis
+        .file_extension(root.path, BASIS_FILE_EXT_FORWARDERS)?
+        .map(|bytes| FileForwarders::from_bytes(&bytes).map_err(|error| error.to_string()))
+        .transpose()?
+        .unwrap_or_default();
     let mut halves = Vec::new();
     let mut runs: Vec<WrapRun> = Vec::new();
     for &b in &set.blocks {
@@ -190,8 +198,8 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         if let Some(name) = reopen_macro(unit, &groups, names) {
             return refuse(format!("macro_name:{}", String::from_utf8_lossy(name)));
         }
-        let lead_pieces = half_pieces(&groups, from_ident);
-        let trail_pieces = half_pieces(&groups, to_ident);
+        let lead_pieces = half_pieces(&groups, from_ident, Vec::new());
+        let trail_pieces = half_pieces(&groups, to_ident, Vec::new());
         let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
         let mut previous_directive_trail = false;
         for run in &decision.runs {
@@ -203,8 +211,28 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 },
             };
             let extent = cert.extent;
-            let trail =
-                insert_claim(run.hi, TRAIL_ORDER, cert.trail, &trail_pieces, &pins, cert.directive);
+            let (lead_middle, lead_units) = super::forwarders::render(
+                super::forwarders::at_half(&forwarders, b, run.lo, ForwarderHalf::Lead),
+                rule,
+            )?;
+            let (trail_middle, trail_units) = super::forwarders::render(
+                super::forwarders::at_half(&forwarders, b, run.hi, ForwarderHalf::Trail),
+                rule,
+            )?;
+            let lead_has_forwarder = !lead_middle.is_empty();
+            let trail = forwarder_half_claim(
+                ClaimHalf {
+                    at: run.hi,
+                    order: TRAIL_ORDER,
+                    token: cert.trail,
+                    pieces: &trail_pieces,
+                },
+                (&groups, to_ident),
+                trail_middle,
+                trail_units,
+                &pins,
+                cert.directive,
+            );
             if previous_directive_trail
                 && let Some(previous) = runs.last_mut().filter(|r| r.extent.hi == extent.lo)
                 && let Some(last_half) = halves.last_mut()
@@ -213,15 +241,27 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 // directive line, so no using-directive pair can attach to it.
                 // Keep the scope open across the seam in both the text and the
                 // split projection, which requires one transition per location.
+                if lead_has_forwarder
+                    || super::forwarders::at_half(&forwarders, b, previous.hi, ForwarderHalf::Trail)
+                        .next()
+                        .is_some()
+                {
+                    return refuse("forwarder_cut_seam".to_owned());
+                }
                 previous.hi = run.hi;
                 previous.extent.hi = extent.hi;
                 *last_half = (root.file, trail);
             } else {
-                let lead = insert_claim(
-                    run.lo,
-                    LEAD_ORDER,
-                    cert.lead,
-                    &lead_pieces,
+                let lead = forwarder_half_claim(
+                    ClaimHalf {
+                        at: run.lo,
+                        order: LEAD_ORDER,
+                        token: cert.lead,
+                        pieces: &lead_pieces,
+                    },
+                    (&groups, from_ident),
+                    lead_middle,
+                    lead_units,
                     &pins,
                     cert.directive,
                 );
@@ -477,9 +517,13 @@ fn brace_groups(unit: &Unit<'_>, chain: &[PlainOpening], root: DeclId) -> Vec<Ve
 
 /// One half's pieces (§2.4): `}` per brace opening, then ` namespace <names> {` per
 /// brace opening, outermost first, the root component spelled `root_ident`.
-fn half_pieces(groups: &[Vec<Name>], root_ident: &[u8]) -> Vec<Piece> {
+fn half_pieces(groups: &[Vec<Name>], root_ident: &[u8], middle: Vec<Piece>) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut lit: Vec<u8> = vec![b'}'; groups.len()];
+    if !middle.is_empty() {
+        pieces.push(Piece::Literal(std::mem::take(&mut lit)));
+        pieces.extend(middle);
+    }
     for g in groups {
         if g.is_empty() {
             lit.extend_from_slice(b" namespace {");
@@ -501,6 +545,35 @@ fn half_pieces(groups: &[Vec<Name>], root_ident: &[u8]) -> Vec<Piece> {
     }
     pieces.push(Piece::Literal(lit));
     pieces
+}
+
+struct ClaimHalf<'a> {
+    at: u64,
+    order: (Side, u32),
+    token: TokenRange,
+    pieces: &'a [Piece],
+}
+
+fn forwarder_half_claim(
+    half: ClaimHalf<'_>,
+    reopen: (&[Vec<Name>], &[u8]),
+    middle: Vec<Piece>,
+    mut units: std::collections::BTreeSet<Digest>,
+    pins: &[Digest],
+    directive: bool,
+) -> InsertClaim {
+    if middle.is_empty() {
+        return insert_claim(half.at, half.order, half.token, half.pieces, pins, directive);
+    }
+    units.extend(pins);
+    insert_claim(
+        half.at,
+        half.order,
+        half.token,
+        &half_pieces(reopen.0, reopen.1, middle),
+        &units.into_iter().collect::<Vec<_>>(),
+        directive,
+    )
 }
 
 /// An `insert` claim of one half (`file` 0: the builder remaps it).

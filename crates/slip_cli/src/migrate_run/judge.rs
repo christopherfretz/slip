@@ -12,6 +12,7 @@ use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::edits::{Place, Reason};
 use slip_model::editset::{Cause, EditSet, SetState};
+use slip_model::forwarders::{BridgeLimit, BridgePair};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
@@ -106,6 +107,8 @@ pub(super) struct Counts {
     pub pair_pins: BTreeSet<Digest>,
     pub pair_pin_none: bool,
     pub unattributed: BTreeSet<Digest>,
+    pub forwarder_refusals: BTreeMap<BridgePair, BridgeLimit>,
+    pub forwarder_uses: super::forwarders::Uses,
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +188,7 @@ pub(super) struct Basis<'a> {
     pub tracks: &'a [UnitTrack],
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
+    pub forwarders: &'a super::forwarders::Forwarders,
 }
 
 impl Basis<'_> {
@@ -202,14 +206,21 @@ impl Basis<'_> {
         let mut counts =
             Counts { offered_refusals, joined: choices.len() as u64, ..Counts::default() };
         if choices.is_empty()
+            && self.forwarders.is_empty()
             && (driver.pending_pairs.is_empty() || self.ordinary.state != SetState::Accepted)
         {
             return Ok((None, counts));
         }
         let spent = driver.next_round - FIRST_JUDGE_ROUND;
-        let budget = self.args.judge_rounds.saturating_sub(spent);
+        let mut budget = self.args.judge_rounds.saturating_sub(spent);
         if budget == 0 {
-            return Ok((None, counts));
+            if self.forwarders.is_empty() || self.ordinary.state != SetState::Accepted {
+                return Ok((None, counts));
+            }
+            // An exact certification is required even with D-1 disabled or
+            // exhausted. That pass cannot authorize any D-1 alternatives.
+            choices.clear();
+            budget = 1;
         }
         let deferred = places(self.ordinary, choices.keys());
         let hard = pins_by_class_deferring(self.ordinary, &DirectiveContests::default(), &deferred);
@@ -257,13 +268,17 @@ impl Basis<'_> {
             let heads = head_obligations(&set, self.heads)?;
             let mut all_kept = kept.clone();
             judge_sites::kept_spellings(&set, &choices, &mut all_kept);
+            let mut forwarder_image = self.forwarders.image();
             let Ok((mut overlay, line_counts)) = slip_apply::build_counted(
                 &set,
                 set_id,
                 &DiskFiles,
                 &all_kept,
                 &heads,
-                &mut |_, bytes| blobs.put(bytes).map(|_| ()),
+                &mut |file, bytes| {
+                    forwarder_image.bind_file(file, bytes);
+                    blobs.put(bytes).map(|_| ())
+                },
             ) else {
                 // Candidate geometry cannot be applied under ordinary guards.
                 break;
@@ -331,6 +346,8 @@ impl Basis<'_> {
                 .ok_or_else(|| {
                     Failure::Input("migration judge is missing its exact-image report".into())
                 })?;
+            counts.forwarder_refusals = forwarder_image.refusals(&overlay, &checked, self.tracks);
+            counts.forwarder_uses.clone_from(&checked.forwarder_uses);
             let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
             let rechecked = driver.limit_pair_fallback(
                 &mut repairs,
@@ -376,6 +393,9 @@ impl Basis<'_> {
             counts.blinded += pass.blinded;
             counts.unattributed.clone_from(&pass.unattributed);
             counts.passes.push(pass);
+            if !counts.forwarder_refusals.is_empty() {
+                return Ok((None, counts));
+            }
             if !repairs.fallback.is_empty() || !repairs.pins.is_empty() || repairs.pin_none {
                 counts.pair_fallback.extend(repairs.fallback.keys().cloned());
                 driver.pending_pairs.extend(repairs.fallback);
@@ -611,6 +631,11 @@ mod tests {
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([reader]),
             unparsed_files: BTreeSet::new(),
+            forwarder_diagnostic_points: BTreeSet::new(),
+            forwarder_comparison_keys: BTreeSet::new(),
+            forwarder_refusals: BTreeMap::new(),
+            forwarder_observations: BTreeMap::new(),
+            forwarder_uses: BTreeMap::new(),
         };
         let pass = Pass {
             verify_round: FIRST_JUDGE_ROUND + 1,
@@ -665,6 +690,11 @@ mod tests {
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::new(),
             unparsed_files: BTreeSet::from([prior.0.clone()]),
+            forwarder_diagnostic_points: BTreeSet::new(),
+            forwarder_comparison_keys: BTreeSet::new(),
+            forwarder_refusals: BTreeMap::new(),
+            forwarder_observations: BTreeMap::new(),
+            forwarder_uses: BTreeMap::new(),
         };
         let mut driver = Driver::default();
         driver.pending_pairs.insert(prior, BTreeSet::from([prior_subject]));

@@ -488,6 +488,8 @@ pub struct MigrateRunArgs {
     pub residue_budget: u64,
     /// Total post-image judge pass limit. Zero uses C-plan only.
     pub judge_rounds: u64,
+    /// Permit opposite-side ordinary lookups backed by post-image forwarders.
+    pub forwarders: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -1478,6 +1480,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--max-pins",
         "--residue-budget",
         "--judge-rounds",
+        "--forwarders",
         "--patch",
         "--vfs",
         "--declared",
@@ -1516,6 +1519,12 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
     let judge_rounds = values.number("--judge-rounds", 0)?.unwrap_or(DEFAULT_MIGRATE_JUDGE_ROUNDS);
+    let forwarders = match values.one("--forwarders").map(OsString::as_os_str) {
+        None => true,
+        Some(value) if value == "on" => true,
+        Some(value) if value == "off" => false,
+        Some(_) => return usage("`--forwarders` needs `off` or `on`"),
+    };
     let patch = values.one("--patch").map(PathBuf::from);
     let vfs = values.one("--vfs").map(PathBuf::from);
     let declared = values.one("--declared").map(PathBuf::from);
@@ -1536,6 +1545,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         max_pins,
         residue_budget,
         judge_rounds,
+        forwarders,
         patch,
         vfs,
         declared,

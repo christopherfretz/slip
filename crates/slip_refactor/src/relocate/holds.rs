@@ -22,6 +22,8 @@ use slip_kiln::kiln::ast::written_refs::{
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
 use slip_model::Digest;
+use slip_model::designator::{Designator, DesignatorHow};
+use slip_model::forwarders::{BridgeLimit, BridgePair, OrdinaryBridge, OrdinaryLookupFact};
 use slip_model::keys::Parent;
 use slip_model::migrate::{
     FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
@@ -76,7 +78,7 @@ enum ResolvedUnit {
 #[derive(Debug)]
 pub(super) struct LookupFacts {
     holds: BTreeMap<Vec<u8>, LookupHoldsFact>,
-    ordinary: BTreeMap<Vec<u8>, LookupHoldsFact>,
+    ordinary: BTreeMap<Vec<u8>, OrdinaryLookupFact>,
     /// The paired-route rule (`spec/landed/migrate/WP-406.md`): each directive of a route that is
     /// alive on both sides, with the unit the route reaches (`None`: a unit with no
     /// key, which U1 reads as a reached stayer). The directives survey credits them
@@ -86,9 +88,10 @@ pub(super) struct LookupFacts {
 
 impl LookupFacts {
     pub(super) fn into_rows(self) -> impl Iterator<Item = (Vec<u8>, FactRow)> {
-        self.holds.into_iter().map(|(file, fact)| (file, fact.into_row())).chain(
-            self.ordinary.into_iter().map(|(file, fact)| (file, fact.into_ordinary_lookup_row())),
-        )
+        self.holds
+            .into_iter()
+            .map(|(file, fact)| (file, fact.into_row()))
+            .chain(self.ordinary.into_iter().map(|(file, fact)| (file, fact.into_row())))
     }
 }
 
@@ -346,7 +349,7 @@ fn collect_from_refs(
 
     Ok(LookupFacts {
         holds: finish(per_file, "lookup_unknown")?,
-        ordinary: finish(ordinary, "ordinary_lookup_unknown")?,
+        ordinary: finish_ordinary(ordinary)?,
         paired_reach,
     })
 }
@@ -585,6 +588,48 @@ fn finish(
     Ok(out)
 }
 
+type OrdinaryRows = BTreeMap<Vec<u8>, Vec<(HoldRow, Option<OrdinaryBridge>)>>;
+
+fn finish_ordinary(facts: OrdinaryRows) -> Result<BTreeMap<Vec<u8>, OrdinaryLookupFact>, String> {
+    facts
+        .into_iter()
+        .map(|(file, entries)| {
+            let (rows, marks): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
+            let holds = LookupHoldsFact::from_rows(rows).map_err(|error| {
+                format!("ordinary_lookup_unknown: invalid lookup fact: {error}")
+            })?;
+            let bridges =
+                marks.into_iter().flatten().collect::<BTreeSet<_>>().into_iter().collect();
+            Ok((file, OrdinaryLookupFact { holds, bridges }))
+        })
+        .collect()
+}
+
+fn direct_bridge(
+    ast: &Ast,
+    keys: &mut Keys<'_>,
+    found: DeclId,
+    rule: &MigrateRule,
+) -> Result<Designator, BridgeLimit> {
+    if is_using_shadow(ast, found) {
+        return Err(BridgeLimit::UsingDeclaration);
+    }
+    if !is_non_member_function(ast, found) || ast.spec_info(keys.entity(found)).is_some() {
+        return Err(BridgeLimit::NotNamespaceFunction);
+    }
+    let designator = keys.designator(found).ok_or(BridgeLimit::NotNamespaceFunction)?;
+    if designator.scope.iter().any(|seg| seg.unnamed) {
+        return Err(BridgeLimit::UnnamedNamespace);
+    }
+    if designator.how != DesignatorHow::Declared
+        || designator.scope.len() < rule.from.len()
+        || !designator.scope.iter().zip(&rule.from).all(|(seg, name)| seg.name == *name)
+    {
+        return Err(BridgeLimit::NotNamespaceFunction);
+    }
+    Ok(designator)
+}
+
 /// Preserves each ordinary candidate supplied by the template definition.
 /// The ADL bit allows additional candidates at instantiation and leaves this
 /// early set intact. A candidate found in the enclosing namespaces is a pair
@@ -609,7 +654,7 @@ fn collect_ordinary_definition(
     ties: &mut FriendTies,
     id: WrittenRefId,
     row: &WrittenRef,
-    out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
+    out: &mut OrdinaryRows,
     holds: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     paired_reach: &mut PairedReach,
 ) -> Result<(), String> {
@@ -739,12 +784,23 @@ fn collect_ordinary_definition(
                 continue;
             }
             if others.is_empty() {
-                out.entry(file.clone()).or_default().push(HoldRow {
-                    class: HoldClass::HDep,
-                    site,
-                    holder: Some(holder),
-                    routes: vec![HoldRoute { found, kind: ModelRouteKind::OrdNs }],
-                });
+                let mark = match (holder, found) {
+                    (UnitRef::Keyed(holder), UnitRef::Keyed(found)) => Some(OrdinaryBridge {
+                        pair: BridgePair { holder, candidate: found },
+                        site,
+                        target: direct_bridge(ast, keys, candidate, rule),
+                    }),
+                    _ => None,
+                };
+                out.entry(file.clone()).or_default().push((
+                    HoldRow {
+                        class: HoldClass::HDep,
+                        site,
+                        holder: Some(holder),
+                        routes: vec![HoldRoute { found, kind: ModelRouteKind::OrdNs }],
+                    },
+                    mark,
+                ));
                 continue;
             }
             // Kind 7's `ord_udir(found, {d1..dn}, holder)`: the candidate, every

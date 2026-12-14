@@ -945,7 +945,14 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
                         let root =
                             WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
-                        match plan_root_wraps(unit, at, &root, (old_ident, &new_tail[0]), basis)? {
+                        match plan_root_wraps(
+                            unit,
+                            at,
+                            &root,
+                            (old_ident, &new_tail[0]),
+                            rule,
+                            basis,
+                        )? {
                             WrapPlan::Refuse { note, pins } => {
                                 for &k in &pins {
                                     let disp =
@@ -989,6 +996,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
                                     builder.ensure_subject(k, disp);
                                 }
                                 for (file, claim) in halves {
+                                    for &key in &claim.subjects {
+                                        builder.ensure_subject(key, key.to_string());
+                                    }
                                     builder.push_insertion(file, claim, None, files)?;
                                     wrap_halves += 1;
                                 }

@@ -876,7 +876,7 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
             LookupHoldsFact::from_bytes(payload)?;
         }
         FACT_KIND_ORDINARY_LOOKUP => {
-            LookupHoldsFact::from_ordinary_lookup_bytes(payload)?;
+            crate::forwarders::OrdinaryLookupFact::from_bytes(payload)?;
         }
         FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
@@ -2771,6 +2771,10 @@ impl LookupHoldsFact {
     /// Decodes an S6 fact. Each row has one direct ordinary route and holder,
     /// making the row a same-side requirement for that candidate.
     pub fn from_ordinary_lookup_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        crate::forwarders::OrdinaryLookupFact::from_bytes(bytes).map(|fact| fact.holds)
+    }
+
+    pub(crate) fn from_ordinary_hold_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let fact = Self::from_bytes(bytes)?;
         if fact.rows.iter().any(|row| {
             row.class != HoldClass::HDep

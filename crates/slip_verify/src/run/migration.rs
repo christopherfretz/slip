@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
+use slip_model::verdict::FindingKind;
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
@@ -198,6 +199,10 @@ pub struct MigrationReport {
     pub parsed_readers: BTreeSet<Digest>,
     /// Overlay files observed in a reader that did not parse.
     pub unparsed_files: BTreeSet<Vec<u8>>,
+    /// Exact post-image diagnostic locations used to identify a failed insertion.
+    pub forwarder_diagnostic_points: BTreeSet<(usize, u64)>,
+    /// Known determinate mismatch groups. Keyed by their normalized unit ID.
+    pub forwarder_comparison_keys: BTreeSet<Digest>,
 }
 
 impl MigrationReport {
@@ -553,6 +558,21 @@ impl Report {
             .filter_map(|row| row.diagnostics.as_ref())
             .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
             .collect();
+        let forwarder_diagnostic_points = site_overlay
+            .into_iter()
+            .flat_map(|_| readers.values())
+            .filter_map(|row| row.diagnostics.as_ref())
+            .flat_map(|errors| errors.points.iter().copied())
+            .collect();
+        let forwarder_comparison_keys = self
+            .groups
+            .values()
+            .filter(|g| !matches!(
+                g.shown.kind,
+                FindingKind::Indeterminate | FindingKind::DerivedIndeterminate
+            ))
+            .filter_map(|g| g.shown.key)
+            .collect();
         Some(MigrationReport {
             verdict,
             run_wide_failure,
@@ -562,6 +582,8 @@ impl Report {
             ambiguity_candidates,
             parsed_readers,
             unparsed_files,
+            forwarder_diagnostic_points,
+            forwarder_comparison_keys,
         })
     }
 

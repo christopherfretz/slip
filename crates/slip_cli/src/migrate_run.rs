@@ -32,6 +32,7 @@ use slip_exec::store::{Access, Object, Store};
 use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::edits::{Place, Stance};
 use slip_model::editset::{Cause, EditSet, SetState};
+use slip_model::forwarders::ForwarderState;
 use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::keys::RuleTable;
@@ -64,6 +65,7 @@ use crate::transform::apply::write_patch;
 use crate::transform::reduce::{reduce_round, reduce_round_with_residue};
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
+mod forwarders;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
@@ -116,6 +118,12 @@ struct RoundSummary {
     /// (`m4.fold.movers`, `m4.fold.stayers`; WP-295, D-C).
     movers: u64,
     stayers: u64,
+    forwarder_declarations: u64,
+    forwarder_names: u64,
+    forwarder_entities: u64,
+    forwarder_sites: u64,
+    forwarder_routes: u64,
+    forwarder_reinstated: u64,
     /// Distinct pairs tied by the physical text of a friend declaration (WP-304).
     physical_friend_links: u64,
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
@@ -395,6 +403,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_heads = HeadObligations::new();
     let mut final_judged = None;
     let mut judge_driver = judge::Driver::default();
+    let mut forwarder_state = a.forwarders.then(ForwarderState::default);
 
     let blob_store = StoreFactBlobs(&store);
     let file_source = DiskFileSource;
@@ -418,6 +427,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.adopted.iter().copied().collect();
         fold_opts.frozen.clone_from(&frozen);
+        fold_opts.forwarders.clone_from(&forwarder_state);
         fold_opts.directive_fallback = DirectiveFallback {
             sites: fallback
                 .iter()
@@ -458,6 +468,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     s8_units: 0,
                     movers: 0,
                     stayers: 0,
+                    forwarder_declarations: 0,
+                    forwarder_names: 0,
+                    forwarder_entities: 0,
+                    forwarder_sites: 0,
+                    forwarder_routes: 0,
+                    forwarder_reinstated: 0,
                     physical_friend_links: 0,
                     stay_seeds_by_rule: BTreeMap::new(),
                     t2_entities: Vec::new(),
@@ -500,6 +516,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 break;
             }
         };
+        forwarder_state.clone_from(&fold_opts.forwarders);
+        let forwarders = forwarders::Forwarders::from_fold(&fold_out, &rule)?;
 
         // Publish basis parts and basis root.
         for (id, bytes) in &fold_out.parts_bytes {
@@ -721,11 +739,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         let mut judge_counts = judge::Counts::default();
         final_judged = None;
-        if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
+        if (judge_offers.is_some() || !forwarders.is_empty())
             && failed.is_empty()
             && selected.len() == plan.observers.len()
             && tracks.iter().all(|t| t.round0_status == Status::Ok)
         {
+            let mut offers = judge_offers.unwrap_or_default();
+            let empty = BTreeSet::new();
             offers.add_readers(&tracks);
             let observed = selected.iter().map(|o| o.id).collect();
             let basis = judge::Basis {
@@ -742,12 +762,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 tracks: &tracks,
                 retained: &retained,
                 heads: &heads,
+                forwarders: &forwarders,
             };
             let (winner, metrics) = basis.run(
                 &offers,
                 &observed,
-                &proposals.dropped,
-                || build_declared(&rule, &ownership, &fold_out, &store, &survey_shards),
+                residue_proposals.as_ref().map_or(&empty, |p| &p.dropped),
+                || build_declared(&rule, &ownership, &fold_out, &store, &survey_shards, &forwarders),
                 &mut judge_driver,
                 err,
             )?;
@@ -802,6 +823,44 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let deferred = judge::places(&edit_set, &judge_counts.deferred);
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
+        let forwarders_unchecked = !forwarders.is_empty() && final_judged.is_none();
+        // Let ordinary actionable refusals regenerate the image first. When
+        // that loop cannot make progress, never keep an unjudged forwarder.
+        if forwarders_unchecked
+            && judge_counts.forwarder_refusals.is_empty()
+            && !matches!(
+                next_step(
+                    &refusal_pins,
+                    &pins.adopted,
+                    newly_failed,
+                    counts.requalify_refusals.contains_key("rq_unemitted"),
+                    round == a.max_rounds + growth_rounds,
+                    a.max_pins,
+                ),
+                Step::Continue(_)
+            )
+        {
+            judge_counts.forwarder_refusals = forwarders.pending_pairs();
+        }
+        let reinstated = forwarder_state.as_mut().map_or(0, |state| {
+            state.reinstate(judge_counts.forwarder_refusals.iter().map(|(&pair, &why)| (pair, why)))
+        }) as u64;
+        refusal_pins.fallback_grows |= reinstated > 0;
+        if forwarder_state.is_some() {
+            write_store_file_atomic(
+                &store,
+                &format!("forwarders-explain.{round}"),
+                forwarders
+                    .record(
+                        &judge_counts.forwarder_refusals,
+                        final_judged.is_some(),
+                        &judge_counts.forwarder_uses,
+                    )
+                    .as_bytes(),
+            )?;
+        }
+        let [forwarder_declarations, forwarder_names, forwarder_entities, forwarder_sites, forwarder_routes] =
+            forwarders.counts(&judge_counts.forwarder_uses);
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
         let split = if refusal_pins.fallback_grows {
@@ -878,7 +937,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fallback.extend(contests.sites);
                 fallback_added =
                     (fallback.len() - before + judge_counts.pair_fallback.len()) as u64;
-                if fallback_added > 0 {
+                if fallback_added > 0 || reinstated > 0 {
                     growth_rounds += 1;
                 }
                 frozen_added = join_failed_maps(&mut frozen, &tracks, round);
@@ -909,6 +968,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             s8_units: fold_out.frozen_explain.s8_units,
             movers: fold_count("m4.fold.movers"),
             stayers: fold_count("m4.fold.stayers"),
+            forwarder_declarations,
+            forwarder_names,
+            forwarder_entities,
+            forwarder_sites,
+            forwarder_routes,
+            forwarder_reinstated: reinstated,
             physical_friend_links: fold_out.physical_friend_links,
             stay_seeds_by_rule: stay_seeds_by_rule(&fold_out.stay_set),
             t2_entities: fold_out.t2_entities.clone(),
@@ -956,9 +1021,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // Pair pins must be adopted and re-folded before this image may be
         // applied. On a pin or round limit report the stop with an empty image.
-        final_edit_set = if pair_blocked && stop_reason != "continue" {
+        final_edit_set = if (pair_blocked || forwarders_unchecked) && stop_reason != "continue" {
             for track in &mut tracks {
-                track.mark_withheld_edits("directive_visibility_unknown");
+                let reason =
+                    if forwarders_unchecked { "forwarder_unchecked" } else { "directive_visibility_unknown" };
+                track.mark_withheld_edits(reason);
             }
             None
         } else {
@@ -1000,7 +1067,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .as_ref()
                 .zip(final_fold.as_ref())
                 .map(|(path, fold)| {
-                    build_declared(&rule, &ownership, fold, &store, &survey_shards)
+                    let forwarders = forwarders::Forwarders::from_fold(fold, &rule)?;
+                    build_declared(&rule, &ownership, fold, &store, &survey_shards, &forwarders)
                         .map(|decl| (path, decl))
                 })
                 .transpose()?;
@@ -1663,6 +1731,7 @@ fn build_declared(
     fold_out: &FoldOutput,
     store: &Store,
     survey: &KeyedShards<'_>,
+    forwarders: &forwarders::Forwarders,
 ) -> Result<Declared> {
     let stayers = fold_out
         .stay_set
@@ -1702,6 +1771,7 @@ fn build_declared(
         .and_then(|d| d.with_kept(kept))
         .map(|d| d.with_files(Some(ownership.clone())))
         .and_then(|d| d.with_existing(existing, existing_local))
+        .and_then(|d| d.with_forwarders(forwarders.declarations()))
         .map_err(|e| Failure::Input(format!("migrate run: declared: {e}")))?;
     decl.validate().map_err(|e| Failure::Input(format!("migrate run: declared invalid: {e}")))?;
     Ok(decl)
@@ -1805,6 +1875,7 @@ fn fold_kind(error: &slip_reduce::fold::FoldError) -> &'static str {
         FoldError::MissingReading { .. } => "missing_reading",
         FoldError::UnlistedDeclaringFiles { .. } => "unlisted_declaring_file",
         FoldError::ContentKeySplit { .. } => "content_key_split",
+        FoldError::RetryForwarders(_) => "forwarder_retry",
     }
 }
 
@@ -1978,6 +2049,12 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("s8_units", json_u64(rs.s8_units)),
         ("movers", json_u64(rs.movers)),
         ("stayers", json_u64(rs.stayers)),
+        ("forwarder_declarations", json_u64(rs.forwarder_declarations)),
+        ("forwarder_names", json_u64(rs.forwarder_names)),
+        ("forwarder_entities", json_u64(rs.forwarder_entities)),
+        ("forwarder_bridged_sites", json_u64(rs.forwarder_sites)),
+        ("forwarder_observed_sites", json_u64(rs.forwarder_routes)),
+        ("forwarder_reinstated", json_u64(rs.forwarder_reinstated)),
         ("stay_seeds_by_rule", map_to_json(&rs.stay_seeds_by_rule)),
         (
             "t2_entities",
@@ -2167,6 +2244,17 @@ fn render_summary_json(
     if !residue.is_empty() {
         fields.push(("residue", Value::Array(residue.iter().map(residue_json).collect())));
     }
+    if let Some(fold) = final_fold {
+        let movers = fold.mover_units.len() as u64;
+        let stayers = fold.stayer_units.len() as u64;
+        let owned = movers + stayers;
+        let movable_stayers = stayers.saturating_sub(fold.structurally_held);
+        fields.push(("moved_pct", moved_pct_json(movers, stayers)));
+        fields.push(("moved_pct_movable", moved_pct_json(movers, movable_stayers)));
+        fields.push(("owned_units", json_u64(owned)));
+        fields.push(("movable_units", json_u64(movers + movable_stayers)));
+        fields.push(("forwarders", forwarder_summary(fold, rounds.last(), overlay_id.is_some(), owned)));
+    }
     if let Some((last, previous)) = rounds.split_last()
         && let Some(mut total) = last.judge.clone()
     {
@@ -2186,6 +2274,40 @@ fn render_summary_json(
         fields.extend(judge_fields(&total));
     }
     json_obj(fields)
+}
+
+fn forwarder_summary(
+    fold: &FoldOutput,
+    last: Option<&RoundSummary>,
+    applied: bool,
+    owned: u64,
+) -> Value {
+    use slip_model::forwarders::BASIS_EXT_FORWARDER_STATE;
+    let state = fold
+        .basis
+        .extensions
+        .iter()
+        .find(|ext| ext.kind == BASIS_EXT_FORWARDER_STATE)
+        .and_then(|ext| ForwarderState::from_bytes(&ext.payload).ok());
+    let mut reinstated = BTreeMap::new();
+    if let Some(state) = state {
+        for (_, reason) in state.reinstated {
+            *reinstated.entry(reason.name().to_owned()).or_default() += 1;
+        }
+    }
+    let image = last.filter(|_| applied);
+    let count = |f: fn(&RoundSummary) -> u64| image.map_or(0, f);
+    let declarations = count(|r| r.forwarder_declarations);
+    let entities = count(|r| r.forwarder_entities);
+    json_obj(vec![
+        ("declarations", json_u64(declarations)),
+        ("names", json_u64(count(|r| r.forwarder_names))),
+        ("entities", json_u64(entities)),
+        ("bridged_sites", json_u64(count(|r| r.forwarder_sites))),
+        ("observed_sites", json_u64(count(|r| r.forwarder_routes))),
+        ("reinstated", map_to_json(&reinstated)),
+        ("kill", Value::Bool(declarations.max(entities).saturating_mul(10) > owned)),
+    ])
 }
 
 fn residue_json(site: &ResidueSite) -> Value {

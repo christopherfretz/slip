@@ -12,6 +12,9 @@ use std::fmt;
 
 use slip_model::Digest;
 use slip_model::designator::{self, Designator, qualify_display_with_designator};
+use slip_model::forwarders::{
+    BASIS_EXT_FORWARDER_STATE, BridgeLimit, BridgePair, ForwarderState, OrdinaryLookupFact,
+};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
@@ -38,6 +41,7 @@ use slip_model::{Counter, Phase, Shard, Status};
 use crate::Shards;
 use crate::directives::U1Directives;
 
+mod forwarders;
 mod frozen;
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
@@ -235,6 +239,8 @@ pub struct FoldOptions {
     /// WP-361: the run's directive fallback set from earlier rounds, written as root
     /// extension row 33 when not empty.
     pub directive_fallback: DirectiveFallback,
+    /// D-2a mode and the run's monotone reinstatement ledger.
+    pub forwarders: Option<ForwarderState>,
     /// Pluggable rules for later packages (S4, S5, …).
     pub rules: Vec<Box<dyn FoldRule>>,
     /// Maximum fixed-point iterations before failing closed (`DEFAULT_MAX_FIXED_POINT_STEPS`).
@@ -266,6 +272,7 @@ impl fmt::Debug for FoldOptions {
             .field("pins", &self.pins)
             .field("frozen", &self.frozen)
             .field("directive_fallback", &self.directive_fallback)
+            .field("forwarders", &self.forwarders)
             .field("rules", &names)
             .field("max_fixed_point_steps", &self.max_fixed_point_steps)
             .field("ownership", &self.ownership)
@@ -288,6 +295,7 @@ impl FoldOptions {
             pins: Vec::new(),
             frozen: BTreeMap::new(),
             directive_fallback: DirectiveFallback::default(),
+            forwarders: None,
             rules: vec![Box::new(S4Adl::new()), Box::new(U1Directives::new())],
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
@@ -344,6 +352,9 @@ pub struct PolicyBinding {
 /// Errors returned by [`fold`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FoldError {
+    /// Internal retry: some split pairs could not be placed at W1 cuts.
+    #[doc(hidden)]
+    RetryForwarders(BTreeMap<BridgePair, BridgeLimit>),
     /// Invalid migration rule or policy in `FoldOptions`.
     InvalidOptions(String),
     /// One or more observers reported error diagnostics (`09` §3.1, status 3).
@@ -475,6 +486,9 @@ impl fmt::Display for FoldError {
     #[allow(clippy::too_many_lines, reason = "one display arm per FoldError variant")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            FoldError::RetryForwarders(pairs) => {
+                write!(f, "fold: {} forwarder pairs need reinstatement", pairs.len())
+            }
             FoldError::InvalidOptions(s) => write!(f, "fold: invalid options: {s}"),
             FoldError::ObserverErrors { observers } => {
                 for (i, obs) in observers.iter().enumerate() {
@@ -778,6 +792,8 @@ pub struct FoldOutput {
     /// WP-404: the owned units under `--from` the stay set holds (the stayers,
     /// `m4.fold.stayers` of them), sorted. Diagnostic, as `mover_units` is.
     pub stayer_units: Vec<Digest>,
+    /// Owned stayers excluded from the movable denominator by structural holds.
+    pub structurally_held: u64,
     /// WP-407: each potential argument-dependent reach the fold let go (an `h_reach`
     /// row whose function stays while every bringer moves), one entry per function and
     /// bringer, sorted. Diagnostic, as `stay_why` is.
@@ -914,6 +930,7 @@ struct BlockAcc {
 // Fold engine
 
 /// Summary collected by streaming shards in Pass 1 (one shard open per observer).
+#[derive(Clone)]
 struct Pass1Summary {
     observers: BTreeSet<Digest>,
     incomplete_observers: BTreeSet<Digest>,
@@ -1165,11 +1182,34 @@ fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
     Ok(())
 }
 
+fn fold_from_summary(
+    summary: Pass1Summary,
+    blobs: &dyn BlobStore,
+    options: &mut FoldOptions,
+) -> Result<FoldOutput, FoldError> {
+    if options.forwarders.is_none() {
+        return fold_once(summary, blobs, options);
+    }
+    loop {
+        match fold_once(summary.clone(), blobs, options) {
+            Err(FoldError::RetryForwarders(refused)) => {
+                let state = options.forwarders.as_mut().expect("forwarders enabled");
+                if state.reinstate(refused) == 0 {
+                    return Err(FoldError::InvalidOptions(
+                        "an ordinary bridge retry did not reinstate any pair".to_owned(),
+                    ));
+                }
+            }
+            result => return result,
+        }
+    }
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "streaming fold passes over blobs, fixed-point stay set, nested blocks and basis parts"
 )]
-fn fold_from_summary(
+fn fold_once(
     summary: Pass1Summary,
     blobs: &dyn BlobStore,
     options: &mut FoldOptions,
@@ -1244,7 +1284,14 @@ fn fold_from_summary(
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
-    let mut ordinary_edges = BTreeMap::<Digest, BTreeSet<Digest>>::new();
+    let mut ordinary_edges = BTreeMap::<Digest, BTreeMap<Digest, &'static str>>::new();
+    let mut ordinary_holds = Vec::new();
+    let mut bridges = forwarders::Bridges::default();
+    let (blob_readers, file_readers) = options
+        .forwarders
+        .as_ref()
+        .map(|_| forwarders::readers(&observer_blobs, &owned_inputs))
+        .unwrap_or_default();
     let mut ordinary_seeds = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
@@ -1753,29 +1800,28 @@ fn fold_from_summary(
                     }
                 }
                 FACT_KIND_ORDINARY_LOOKUP => {
-                    let fact =
-                        LookupHoldsFact::from_ordinary_lookup_bytes(&row.payload).map_err(|e| {
-                            FoldError::BadBlob {
-                                blob: blob_id,
-                                detail: format!("ordinary_lookup row: {e}"),
-                            }
-                        })?;
-                    for hold in fact.rows {
-                        let holder = hold.holder.expect("ordinary route has a holder");
-                        let found = hold.routes[0].found;
-                        match (holder, found) {
-                            (UnitRef::Keyed(a), UnitRef::Keyed(b)) if a != b => {
-                                ordinary_edges.entry(a).or_default().insert(b);
-                                ordinary_edges.entry(b).or_default().insert(a);
-                            }
-                            (UnitRef::Keyed(key), UnitRef::Pinned | UnitRef::Fixed)
-                            | (UnitRef::Pinned | UnitRef::Fixed, UnitRef::Keyed(key)) => {
-                                ordinary_seeds.entry(key).or_insert((blob.file.clone(), hold.site));
-                            }
-                            _ => {}
+                    let fact = OrdinaryLookupFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("ordinary_lookup row: {e}"),
                         }
-                        all_lookup_holds.push((blob.file.clone(), hold));
+                    })?;
+                    if let Some(readers) = blob_readers.get(&blob_idx) {
+                        let typed: BTreeSet<_> =
+                            fact.bridges.iter().map(|mark| mark.pair).collect();
+                        for mark in fact.bridges {
+                            bridges.record(&blob.file, mark, readers);
+                        }
+                        for hold in &fact.holds.rows {
+                            if let Some(pair) = ordinary_pair(hold)
+                                && !typed.contains(&pair)
+                            {
+                                bridges.ties.insert(pair, BridgeLimit::LegacyFact);
+                            }
+                        }
                     }
+                    ordinary_holds
+                        .extend(fact.holds.rows.into_iter().map(|hold| (blob.file.clone(), hold)));
                 }
                 FACT_KIND_DESTINATION => {
                     let fact = DestinationFact::from_bytes(&row.payload).map_err(|e| {
@@ -1949,7 +1995,39 @@ fn fold_from_summary(
     // must name a known fold unit (in `all_member_units` with `ever_unit != false`, or an
     // all-observer dependency unit with `ever_unit == true`). Never map a non-unit member to its
     // enclosing unit and never silently treat an unknown key as a mover.
-    if !all_lookup_holds.is_empty() {
+    let mut bridged_holds = Vec::new();
+    for (file, hold) in ordinary_holds {
+        if let Some(pair) = ordinary_pair(&hold) {
+            let arm = if let Some(state) = &options.forwarders {
+                let Some(limit) = bridges.keep(pair, state) else {
+                    bridged_holds.push((file, hold));
+                    continue;
+                };
+                ordinary_bridge_arm(limit)
+            } else {
+                "ordinary_lookup"
+            };
+            ordinary_edges
+                .entry(pair.holder)
+                .or_default()
+                .entry(pair.candidate)
+                .and_modify(|old| *old = (*old).min(arm))
+                .or_insert(arm);
+            ordinary_edges
+                .entry(pair.candidate)
+                .or_default()
+                .entry(pair.holder)
+                .and_modify(|old| *old = (*old).min(arm))
+                .or_insert(arm);
+        } else if let (Some(UnitRef::Keyed(key)), UnitRef::Pinned | UnitRef::Fixed)
+            | (Some(UnitRef::Pinned | UnitRef::Fixed), UnitRef::Keyed(key)) =
+                (hold.holder, hold.routes[0].found)
+        {
+            ordinary_seeds.entry(key).or_insert((file.clone(), hold.site));
+        }
+        all_lookup_holds.push((file, hold));
+    }
+    if !all_lookup_holds.is_empty() || !bridged_holds.is_empty() {
         sort_hold_rows(&mut all_lookup_holds);
         let entity_info_of = |k: &Digest| {
             entities.get(k).or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
@@ -1971,6 +2049,7 @@ fn fold_from_summary(
         };
         let name_of = |k: &Digest| entity_info_of(k).map(|i| i.name.clone());
         check_hold_units(&all_lookup_holds, &is_known_hold_unit, &name_of)?;
+        check_hold_units(&bridged_holds, &is_known_hold_unit, &name_of)?;
     }
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
@@ -2209,13 +2288,9 @@ fn fold_from_summary(
                 }
             }
             if let Some(neighbors) = ordinary_edges.get(&node) {
-                for &other in neighbors {
+                for (&other, &arm) in neighbors {
                     if !stay_set.contains_key(&other) {
-                        additions.push((
-                            other,
-                            StayReason::S6Pin,
-                            Came::Edge(node, "ordinary_lookup"),
-                        ));
+                        additions.push((other, StayReason::S6Pin, Came::Edge(node, arm)));
                     }
                 }
             }
@@ -2432,6 +2507,13 @@ fn fold_from_summary(
         }
     }
     let (movers, stayers) = (mover_units.len() as u64, stayer_units.len() as u64);
+    let structurally_held = structurally_held_units(
+        &stay_set,
+        &stayer_units,
+        &primary_to_dependents,
+        &physical_friends,
+        &entities,
+    );
 
     let residents_part = ResidentsPart {
         existing: residents.keys().copied().collect(),
@@ -3269,6 +3351,49 @@ fn fold_from_summary(
         file_parts.insert(pf.file.clone(), part);
     }
 
+    if let Some(state) = &options.forwarders {
+        let (forwarders, refused) = bridges.place(
+            |key| stay_set.contains_key(key),
+            state,
+            &file_parts,
+            &file_readers,
+            &options.rule,
+        );
+        if !refused.is_empty() {
+            return Err(FoldError::RetryForwarders(refused));
+        }
+        let served: BTreeSet<_> = forwarders
+            .values()
+            .flat_map(|file| &file.entries)
+            .flat_map(|entry| entry.uses.iter().map(|site| site.pair))
+            .collect();
+        if bridged_holds.iter().filter_map(|(_, row)| ordinary_pair(row)).any(|pair| {
+            stay_set.contains_key(&pair.holder) != stay_set.contains_key(&pair.candidate)
+                && !served.contains(&pair)
+        }) {
+            return Err(FoldError::InvalidOptions(
+                "a split ordinary pair has no forwarder".to_owned(),
+            ));
+        }
+        for (file, entries) in forwarders {
+            let part = file_parts.get_mut(&file).expect("forwarder anchored in a file part");
+            let reference =
+                file_refs.iter_mut().find(|row| row.file == file).expect("file part ref");
+            let row = entries.into_row();
+            let i = part.extensions.partition_point(|old| old.kind < row.kind);
+            if part.extensions.get(i).is_some_and(|old| old.kind == row.kind) {
+                return Err(FoldError::InvalidOptions(
+                    "duplicate file forwarder extension".to_owned(),
+                ));
+            }
+            part.extensions.insert(i, row);
+            let bytes = part.to_bytes();
+            parts_bytes.remove(&reference.part);
+            reference.part = content_digest(&bytes);
+            parts_bytes.insert(reference.part, bytes);
+        }
+    }
+
     let stay_part = StaySetPart {
         entries: entries_map.into_iter().map(|(key, reasons)| StayEntry { key, reasons }).collect(),
         kept: kept_set.into_iter().collect(),
@@ -3298,6 +3423,9 @@ fn fold_from_summary(
     // WP-361: the directive fallback set (kind 33), built in like kind 32.
     if !options.directive_fallback.sites.is_empty() {
         root_ext_map.insert(BASIS_EXT_DIRECTIVE_FALLBACK, options.directive_fallback.to_bytes());
+    }
+    if let Some(state) = &options.forwarders {
+        root_ext_map.insert(BASIS_EXT_FORWARDER_STATE, state.to_bytes());
     }
     for rule in &mut options.rules {
         let rows = rule
@@ -3430,6 +3558,7 @@ fn fold_from_summary(
         stay_why,
         mover_units: mover_units.into_iter().collect(),
         stayer_units: stayer_units.into_iter().collect(),
+        structurally_held,
         adl_reach_lost,
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         t2_entities,
@@ -3956,6 +4085,45 @@ fn unordered_link(a: Digest, b: Digest) -> (Digest, Digest) {
     (a.min(b), a.max(b))
 }
 
+fn structurally_held_units(
+    stays: &BTreeMap<Digest, BTreeSet<StayReason>>,
+    owned: &BTreeSet<Digest>,
+    dependents: &BTreeMap<Digest, BTreeSet<Digest>>,
+    friends: &HashSet<(Digest, Digest)>,
+    entities: &BTreeMap<Digest, EntityInfo>,
+) -> u64 {
+    let mut excluded: BTreeSet<_> = stays
+        .iter()
+        .filter(|(_, reasons)| {
+            reasons.iter().any(|r| {
+                matches!(
+                    r,
+                    StayReason::S1gGenerated
+                        | StayReason::S2DeclaredOnly
+                        | StayReason::S3Policy
+                        | StayReason::S8Frozen
+                )
+            })
+        })
+        .map(|(&key, _)| key)
+        .collect();
+    let mut review: Vec<_> = entities
+        .iter()
+        .filter(|(_, info)| info.ever_dependency && !info.ever_owned)
+        .map(|(&key, _)| key)
+        .collect();
+    let mut swept = BTreeSet::new();
+    while let Some(primary) = review.pop() {
+        for &dependent in dependents.get(&primary).into_iter().flatten() {
+            if !friends.contains(&unordered_link(primary, dependent)) && swept.insert(dependent) {
+                excluded.insert(dependent);
+                review.push(dependent);
+            }
+        }
+    }
+    owned.intersection(&excluded).count() as u64
+}
+
 /// SF-E3: the `friend_first_declaration` guard (`09` §7 U4). Every primaries link (a
 /// friend-first tie or an S7 link) must have both ends on one side once the stay set is at
 /// its fixed point. `O(E log V)`.
@@ -4120,6 +4288,27 @@ fn choose_row_repair(row: &HoldRow, stays: &dyn Fn(&Digest) -> bool) -> Option<V
         }
     }
     best.map(|(_, _, keys)| keys)
+}
+
+fn ordinary_pair(row: &HoldRow) -> Option<BridgePair> {
+    match (row.holder, row.routes[0].found) {
+        (Some(UnitRef::Keyed(holder)), UnitRef::Keyed(candidate)) if holder != candidate => {
+            Some(BridgePair { holder, candidate })
+        }
+        _ => None,
+    }
+}
+
+fn ordinary_bridge_arm(limit: BridgeLimit) -> &'static str {
+    match limit {
+        BridgeLimit::LegacyFact => "ordinary_lookup:legacy_fact",
+        BridgeLimit::UnnamedNamespace => "ordinary_lookup:unnamed_namespace",
+        BridgeLimit::UsingDeclaration => "ordinary_lookup:using_declaration",
+        BridgeLimit::NotNamespaceFunction => "ordinary_lookup:not_namespace_function",
+        BridgeLimit::NoAnchor => "ordinary_lookup:no_anchor",
+        BridgeLimit::NotDeclaredBefore => "ordinary_lookup:not_declared_before",
+        BridgeLimit::PostImage => "ordinary_lookup:post_image",
+    }
 }
 
 fn sort_hold_rows(rows: &mut Vec<(Vec<u8>, HoldRow)>) {
