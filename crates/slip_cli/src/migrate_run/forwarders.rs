@@ -136,6 +136,7 @@ impl Forwarders {
         refused: &BTreeMap<BridgePair, BridgeLimit>,
         certified: bool,
         uses: &Uses,
+        tracks: &[UnitTrack],
     ) -> String {
         use std::fmt::Write;
         let mut out = String::new();
@@ -181,9 +182,25 @@ impl Forwarders {
                 );
             }
         }
+        let paths: BTreeMap<_, _> = tracks
+            .iter()
+            .flat_map(|track| &track.inputs)
+            .map(|file| (content_digest(file), file))
+            .collect();
         for (reader, routes) in uses {
             for usage in routes {
-                let _ = writeln!(out, "post-route\t{reader}\t{}", usage.counter_name());
+                let route = &usage.route;
+                let path = paths.get(&route.file).map_or_else(
+                    || route.file.to_string(),
+                    |path| String::from_utf8_lossy(path).into_owned(),
+                );
+                let chain = route.chain.iter().map(Digest::to_string).collect::<Vec<_>>().join(",");
+                let spec = route.specialization.map_or_else(|| "-".to_owned(), |s| s.to_string());
+                let _ = writeln!(
+                    out,
+                    "post-route\t{reader}\t{}\t{path}\t{}..{}\t{spec}\t{}\t{chain}",
+                    usage.forwarder, route.lo, route.hi, route.entity,
+                );
             }
         }
         out

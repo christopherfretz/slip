@@ -38,6 +38,8 @@ fn run(root: &Path, mode: &str, policy: &str, files: &[(&str, &str)], units: &[&
         "1",
         "--judge-rounds",
         "0",
+        "--worker-stack",
+        "33554432",
         mode,
     ]);
     for (flag, path) in [

@@ -866,6 +866,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &judge_counts.forwarder_refusals,
                         final_judged.is_some(),
                         &judge_counts.forwarder_uses,
+                        &tracks,
                     )
                     .as_bytes(),
             )?;

@@ -1572,6 +1572,9 @@ fn execute_run(
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
+    if let Some(forwarders) = summary.forwarder_line() {
+        say(out, &forwarders);
+    }
     let residue_fields = if opts.residue_budget > 0 {
         say(
             out,
@@ -2653,6 +2656,25 @@ struct MigrateSummary {
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
     residue: Residue,
+}
+
+impl MigrateSummary {
+    fn forwarder_line(&self) -> Option<String> {
+        let report = &self.forwarders;
+        let declarations = summary_number(report, "declarations").ok()?;
+        let entities = summary_number(report, "entities").ok()?;
+        let names = summary_number(report, "names").ok()?;
+        let sites = summary_number(report, "bridged_sites").ok()?;
+        let kill = summary_bool(report, "kill").ok()?;
+        let owned = self.owned_units?;
+        let movable = self.movable_units?;
+        let Value::Float(share) = &self.moved_pct_movable else { return None };
+        Some(format!(
+            "forwarders: declarations={declarations} names={names} entities={entities} \
+             bridged_sites={sites} kill={kill} moved_pct_movable={share:.1}% \
+             (owned={owned}, movable={movable})"
+        ))
+    }
 }
 
 #[derive(Default)]
