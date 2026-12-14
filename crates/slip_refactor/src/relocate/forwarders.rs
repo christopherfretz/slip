@@ -7,12 +7,12 @@ use slip_model::keys::Name;
 use slip_model::migrate::MigrateRule;
 use slip_model::{Digest, Piece};
 
-pub(super) fn at_half<'a>(
-    planned: &'a FileForwarders,
+pub(super) fn at_half(
+    planned: &FileForwarders,
     opening: u64,
     at: u64,
     half: ForwarderHalf,
-) -> impl Iterator<Item = &'a Forwarder> {
+) -> impl Iterator<Item = &Forwarder> {
     planned.entries.iter().filter(move |f| f.opening == opening && f.at == at && f.half == half)
 }
 

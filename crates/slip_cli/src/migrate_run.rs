@@ -737,8 +737,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         )
         .map_err(crate::transform::failure)?;
 
-        let mut judge_counts = judge::Counts::default();
-        judge_counts.forwarder_refusals = forwarders.map_refusals(&edit_set);
+        let mut judge_counts = judge::Counts {
+            forwarder_refusals: forwarders.map_refusals(&edit_set),
+            ..judge::Counts::default()
+        };
         final_judged = None;
         if (judge_offers.is_some() || !forwarders.is_empty())
             && judge_counts.forwarder_refusals.is_empty()

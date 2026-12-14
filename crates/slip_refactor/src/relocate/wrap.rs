@@ -38,7 +38,9 @@ use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
 use slip_model::forwarders::{BASIS_FILE_EXT_FORWARDERS, FileForwarders, ForwarderHalf};
 use slip_model::migrate::MigrateRule;
-use slip_model::migrate::{BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, RootMovers};
+use slip_model::migrate::{
+    BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, RootMovers, StayerRun,
+};
 
 use super::blocks::opening_start;
 use super::is_synthetic_or_invalid;
@@ -137,7 +139,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     rule: &MigrateRule,
     basis: &mut BasisLookup<'_, L>,
 ) -> Result<WrapPlan, String> {
-    let (from_ident, to_ident) = names;
+    let (_, to_ident) = names;
     let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
     let bytes = basis.file_extension(root.path, BASIS_FILE_EXT_ROOT_MOVERS)?.ok_or_else(|| {
         format!(
@@ -198,8 +200,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         if let Some(name) = reopen_macro(unit, &groups, names) {
             return refuse(format!("macro_name:{}", String::from_utf8_lossy(name)));
         }
-        let lead_pieces = half_pieces(&groups, from_ident, Vec::new());
-        let trail_pieces = half_pieces(&groups, to_ident, Vec::new());
+        let claims = WrapClaims::new(&groups, names, &pins, &forwarders, rule);
         let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
         let mut previous_directive_trail = false;
         for run in &decision.runs {
@@ -211,28 +212,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 },
             };
             let extent = cert.extent;
-            let (lead_middle, lead_units) = super::forwarders::render(
-                super::forwarders::at_half(&forwarders, b, run.lo, ForwarderHalf::Lead),
-                rule,
-            )?;
-            let (trail_middle, trail_units) = super::forwarders::render(
-                super::forwarders::at_half(&forwarders, b, run.hi, ForwarderHalf::Trail),
-                rule,
-            )?;
-            let lead_has_forwarder = !lead_middle.is_empty();
-            let trail = forwarder_half_claim(
-                ClaimHalf {
-                    at: run.hi,
-                    order: TRAIL_ORDER,
-                    token: cert.trail,
-                    pieces: &trail_pieces,
-                },
-                (&groups, to_ident),
-                trail_middle,
-                trail_units,
-                &pins,
-                cert.directive,
-            );
+            let (lead, trail, lead_has_forwarder) = claims.at_run(b, run, &cert)?;
             if previous_directive_trail
                 && let Some(previous) = runs.last_mut().filter(|r| r.extent.hi == extent.lo)
                 && let Some(last_half) = halves.last_mut()
@@ -252,19 +232,6 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 previous.extent.hi = extent.hi;
                 *last_half = (root.file, trail);
             } else {
-                let lead = forwarder_half_claim(
-                    ClaimHalf {
-                        at: run.lo,
-                        order: LEAD_ORDER,
-                        token: cert.lead,
-                        pieces: &lead_pieces,
-                    },
-                    (&groups, from_ident),
-                    lead_middle,
-                    lead_units,
-                    &pins,
-                    cert.directive,
-                );
                 halves.extend([(root.file, lead), (root.file, trail)]);
                 runs.push(WrapRun { lo: run.lo, hi: run.hi, extent, openings: openings.clone() });
             }
@@ -557,33 +524,54 @@ fn half_pieces(groups: &[Vec<Name>], root_ident: &[u8], middle: Vec<Piece>) -> V
     joined
 }
 
-struct ClaimHalf<'a> {
-    at: u64,
-    order: (Side, u32),
-    token: TokenRange,
-    pieces: &'a [Piece],
+struct WrapClaims<'a> {
+    groups: &'a [Vec<Name>],
+    names: [&'a [u8]; 2],
+    base: [Vec<Piece>; 2],
+    pins: &'a [Digest],
+    planned: &'a FileForwarders,
+    rule: &'a MigrateRule,
 }
 
-fn forwarder_half_claim(
-    half: ClaimHalf<'_>,
-    reopen: (&[Vec<Name>], &[u8]),
-    middle: Vec<Piece>,
-    mut units: std::collections::BTreeSet<Digest>,
-    pins: &[Digest],
-    directive: bool,
-) -> InsertClaim {
-    if middle.is_empty() {
-        return insert_claim(half.at, half.order, half.token, half.pieces, pins, directive);
+impl<'a> WrapClaims<'a> {
+    fn new(
+        groups: &'a [Vec<Name>],
+        names: (&'a [u8], &'a [u8]),
+        pins: &'a [Digest],
+        planned: &'a FileForwarders,
+        rule: &'a MigrateRule,
+    ) -> Self {
+        let names = [names.0, names.1];
+        let base = names.map(|name| half_pieces(groups, name, Vec::new()));
+        Self { groups, names, base, pins, planned, rule }
     }
-    units.extend(pins);
-    insert_claim(
-        half.at,
-        half.order,
-        half.token,
-        &half_pieces(reopen.0, reopen.1, middle),
-        &units.into_iter().collect::<Vec<_>>(),
-        directive,
-    )
+
+    fn at_run(
+        &self,
+        opening: u64,
+        run: &StayerRun,
+        cert: &Certified,
+    ) -> Result<(InsertClaim, InsertClaim, bool), String> {
+        let claim = |index: usize, half, at, order, token| -> Result<_, String> {
+            let (middle, mut units) = super::forwarders::render(
+                super::forwarders::at_half(self.planned, opening, at, half),
+                self.rule,
+            )?;
+            if middle.is_empty() {
+                return Ok((
+                    insert_claim(at, order, token, &self.base[index], self.pins, cert.directive),
+                    false,
+                ));
+            }
+            units.extend(self.pins);
+            let pieces = half_pieces(self.groups, self.names[index], middle);
+            let subjects: Vec<_> = units.into_iter().collect();
+            Ok((insert_claim(at, order, token, &pieces, &subjects, cert.directive), true))
+        };
+        let (lead, forwarded) = claim(0, ForwarderHalf::Lead, run.lo, LEAD_ORDER, cert.lead)?;
+        let (trail, _) = claim(1, ForwarderHalf::Trail, run.hi, TRAIL_ORDER, cert.trail)?;
+        Ok((lead, trail, forwarded))
+    }
 }
 
 /// An `insert` claim of one half (`file` 0: the builder remaps it).
