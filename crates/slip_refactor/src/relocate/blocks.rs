@@ -945,7 +945,22 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
                         let root =
                             WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
-                        match plan_root_wraps(unit, at, &root, (old_ident, &new_tail[0]), basis)? {
+                        let mut assumptions = openings::PlacementAssumptions::default();
+                        let plan = plan_root_wraps(
+                            unit,
+                            at,
+                            &root,
+                            (old_ident, &new_tail[0]),
+                            basis,
+                            &mut assumptions,
+                        )?;
+                        // One count per assumption, root opening and observer.
+                        for tag in assumptions.tags() {
+                            let name =
+                                tag.to_ascii_lowercase().replace(['/', '-'], "_").replace('\'', "");
+                            builder.add_counter(&format!("m4.w1.placement_assumption.{name}"), 1);
+                        }
+                        match plan {
                             WrapPlan::Refuse { note, pins } => {
                                 for &k in &pins {
                                     let disp =

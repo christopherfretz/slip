@@ -654,6 +654,19 @@ impl<'r> Unit<'r> {
     ) -> Result<crate::openings::Placement, crate::openings::PlacementReason> {
         crate::openings::placement_admissible(self.ast, self.sm, self.pp_record, file, offset)
     }
+
+    /// The paste position and the assumptions Kiln used to certify it.
+    ///
+    /// # Errors
+    /// The same conditions as [`Self::placement_admissible`].
+    pub fn placement_admissible_with_evidence(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
+        let pp = self.pp_record.ok_or(kiln_driver::PlacementReason::NoRecord)?;
+        kiln_driver::placement_admissible_with_evidence(self.ast, self.sm, pp, file, offset)
+    }
 }
 
 impl std::fmt::Debug for Unit<'_> {

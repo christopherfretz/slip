@@ -33,7 +33,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::CondKind;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
-use slip_kiln::openings::{self, MacroClear, PlacementReason, PlainOpening};
+use slip_kiln::openings::{self, MacroClear, PlacementAssumptions, PlacementReason, PlainOpening};
 use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
 use slip_model::migrate::{BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, RootMovers};
@@ -133,6 +133,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     root: &WrapRoot<'_>,
     names: (&[u8], &[u8]),
     basis: &mut BasisLookup<'_, L>,
+    assumptions: &mut PlacementAssumptions,
 ) -> Result<WrapPlan, String> {
     let (from_ident, to_ident) = names;
     let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
@@ -195,7 +196,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
         let mut previous_directive_trail = false;
         for run in &decision.runs {
-            let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
+            let cert = match certify_run(unit, root.file, inner, run.lo, run.hi, assumptions)? {
                 Ok(c) => c,
                 Err(note) => match certify_directive_run(unit, root.file, inner, run.lo, run.hi) {
                     Some(c) => c,
@@ -257,14 +258,18 @@ fn certify_run(
     inner: DeclId,
     lo: u64,
     hi: u64,
+    assumptions: &mut PlacementAssumptions,
 ) -> Result<Result<Certified, String>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     // P-place, at both ends, in the run's innermost opening.
     let mut ends = Vec::with_capacity(2);
     for at in [lo, hi] {
-        match unit.placement_admissible(file, offset32(at)?) {
-            Ok(p) if p.opening == inner => ends.push(p),
+        match unit.placement_admissible_with_evidence(file, offset32(at)?) {
+            Ok(evidence) if evidence.placement.opening == inner => {
+                assumptions.insert(evidence.assumptions);
+                ends.push(evidence.placement);
+            }
             Ok(_) => return Ok(Err("placement:opening_mismatch".to_owned())),
             Err(why) => return Ok(Err(placement_note(why))),
         }
