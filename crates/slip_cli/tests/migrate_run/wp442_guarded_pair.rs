@@ -71,12 +71,13 @@ fn wp442_keeps_pairs_when_p0_moves_the_head_or_lookup_stops_in_the_old_scope() {
 
 #[test]
 fn wp442_keeps_a_needed_guard_for_a_later_mover_in_this_reader() {
-    let a = format!("{IMPORTS}void yaml::dumpTokens() {{}}\n{LATER}int use = late_mover();\n");
+    let a = format!("{IMPORTS}void ::yaml::dumpTokens() {{}}\n{LATER}int use = late_mover();\n");
     let (patch, report, summary, clang) =
         wp361_run_soft("nonempty", &[("dep/yaml.h", YAML), ("a.cpp", &a)], &["a.cpp"], &[]);
     assert!(clang.is_empty(), "{clang:?}\n{patch}");
     assert_eq!(round_sites(&summary, 1, "directive_visibility_unknown"), 0, "{patch}");
     assert!(patch.contains(GUARDED), "{patch}");
+    assert!(patch.contains("+void ::legacy::yaml::dumpTokens()"), "{patch}");
     assert!(patch.contains("+namespace acme::yaml { int late_mover()"), "{patch}");
     wp343_verified("nonempty", &report, &patch);
 }
