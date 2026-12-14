@@ -165,6 +165,31 @@ targeted replay selects 18 original observer-rounds, retaining a witness
 for every affected key. It records the first session construction gate
 and the locations of refused openings.
 
+All 18 selected observer-rounds matched. Fifteen selected readers
+report a refused opening and account for 219 selected key witnesses.
+Three report a directive edit outside the paired-directive model and
+account for ten. There are 25 distinct refused openings and 37 distinct
+reader-round/opening pairs. The `BitmaskEnum.h` opening at byte 4035
+often co-occurs with other refusals. It is the only refused opening for
+two selected readers covering five keys. The test-support `Error.h`
+opening at byte 572 is also the only refused opening for selected
+readers covering five keys. One YAMLIOTest reader alone has 20
+refused openings for 91 selected key witnesses.
+
+All six selected round-two readers report only `MemoryBuffer.h:28`
+(byte 909). They account for 81 selected witnesses. For 37 additional
+lookup-only keys, every missing-session reader has that exact sole
+blocker, and any existing successful spelling at the same range
+agrees. The round-two ledger records a mixed member invocation and
+pins the mover `llvm::unwrap(LLVMOpaqueMemoryBuffer *)` at this root.
+`DEFINE_SIMPLE_CONVERSION_FUNCTIONS` writes both `wrap` and `unwrap`
+through one invocation. The block refusal clears in round three.
+`World::retained_openings` currently withholds the whole query session
+while a block is refused. The candidate release can defer lookup-only
+pins while the opening's own refusal is adopted, then query the exact
+projection after refolding. The 37 still need successful answers on
+that new image.
+
 Among the 75 keys with an exact-query refusal, 36 reach
 `Landing(Stringized)`, 19 `NoEvidence`, seven `DependentName`, six
 `HiddenEntity`, six `QualifierGlues`, two `QualifierUnstable`, and one
@@ -185,3 +210,9 @@ basis and mover roster, then projects 1,654 of 3,889 movers against
 loses 15 prior movers. The net is 62 movers, or 1.6 percentage points.
 This is a planning projection. The replay does not construct or verify
 an edited image.
+
+The 104-key projection adds all 36 stringized keys and gives 1,680 of
+3,889 movers. It gains 87 directly released keys and 16 downstream
+keys and loses 15 prior movers, a net gain of 88 or 2.3 percentage
+points. This is an upper bound because nine stringized keys have
+other evidence to resolve.
