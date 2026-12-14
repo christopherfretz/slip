@@ -8,8 +8,11 @@ use slip_kiln::kiln::ast::types::Nns;
 use slip_kiln::kiln::ast::{Ast, DeclId, NnsId};
 use slip_model::Digest;
 use slip_model::agreement::RuleUse;
-use slip_model::declared::{Forwarder, ForwarderEvidence, ForwarderUnits};
+use slip_model::declared::{
+    Forwarder, ForwarderChain, ForwarderEvidence, ForwarderPoint, ForwarderReason, ForwarderUnits,
+};
 use slip_model::digests::{Digests, GroupClass};
+use slip_model::hash::content_digest;
 use slip_model::keys::{Key, KeyKind, Name, Parent};
 
 use crate::keys::KeyRes;
@@ -91,22 +94,24 @@ fn collect(
         .filter_map(|row| row.entity.map(|d| (d, row)))
         .collect::<BTreeMap<_, _>>();
     let ast = w.ast;
+    let identities = ast
+        .decls
+        .ids()
+        .filter(|&d| ast.decls.get(d).kind() == DeclKind::Using)
+        .filter_map(|u| Some((u, identity(w, u)?)))
+        .filter(|(_, id)| declared.binary_search(&id.forwarder).is_ok())
+        .collect::<BTreeMap<_, _>>();
     let mut matched = BTreeMap::new();
-    for u in ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Using) {
-        let Some((forwarder, scope, qualifier, nns)) = identity(w, u) else {
-            continue;
-        };
-        if declared.binary_search(&forwarder).is_err() {
-            continue;
-        }
+    let cx = Check { ast, written: &using_units, identities: &identities };
+    for (&u, identity) in &identities {
         let row = using_units.get(&w.entity(u)).copied();
-        let check = certify(w, u, (&scope, &qualifier, nns), &using_units).inspect(|_| {
+        let check = cx.certify(w, u, identity).inspect(|_| {
             matched.insert(u, evidence.len());
             omitted.insert(w.entity(u));
             omitted.extend(ast.using_shadows(u).map(|shadow| w.entity(shadow)));
         });
         evidence.push(ForwarderEvidence {
-            forwarder,
+            forwarder: identity.forwarder.clone(),
             file: w.unit_file(u).to_vec(),
             offset: w.sm.offset_of(ast.decls.get(u).loc()).map(|(_, offset)| u64::from(offset)),
             unit: row.map(|unit| unit.key),
@@ -117,7 +122,12 @@ fn collect(
     (evidence, omitted)
 }
 
-type Identity = (Forwarder, Vec<Name>, Vec<Name>, NnsId);
+struct Identity {
+    forwarder: Forwarder,
+    scope: Vec<Name>,
+    qualifier: Vec<Name>,
+    nns: NnsId,
+}
 
 fn identity(w: &mut Walk<'_>, u: DeclId) -> Option<Identity> {
     let ast = w.ast;
@@ -132,7 +142,7 @@ fn identity(w: &mut Walk<'_>, u: DeclId) -> Option<Identity> {
     };
     let id =
         Forwarder { scope: namespace_key(&scope)?, qualifier: namespace_key(&qualifier)?, name };
-    Some((id, scope, qualifier, nns))
+    Some(Identity { forwarder: id, scope, qualifier, nns })
 }
 
 fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<Name>> {
@@ -217,83 +227,200 @@ fn counterpart(w: &Walk<'_>, scope: &[Name], qualifier: &[Name]) -> Option<bool>
     matches.next().is_none().then_some(direction)
 }
 
-fn certify(
-    w: &mut Walk<'_>,
-    u: DeclId,
-    (scope, qualifier, nns): (&[Name], &[Name], NnsId),
-    written: &BTreeMap<DeclId, &Written>,
-) -> Result<ForwarderUnits, &'static str> {
-    let ast = w.ast;
-    let destination = counterpart(w, scope, qualifier).ok_or("namespaces are not counterparts")?;
-    if !rooted_qualifier(ast, nns, qualifier)
-        || ast.semantic_parent(u).and_then(|p| namespace_path(ast, p)).as_deref() != Some(scope)
-    {
-        return Err("using-declaration lacks a direct rooted namespace qualifier and scope");
-    }
-    let location = ast.decls.get(u).loc();
-    if w.sm.expansion_loc(location) != location || !w.owned(u) || w.sm.offset_of(location).is_none()
-    {
-        return Err("using-declaration is not written directly in owned code");
-    }
-    let key_of = |d, kind| match written.get(&d) {
-        Some(row)
-            if row.class == GroupClass::Declared && row.kind == kind && row.causes().is_empty() =>
+type Refusal = (ForwarderReason, &'static str);
+use ForwarderReason::{Hidden, NamesNothing, NotFunction, OutsideMirror};
+
+struct Check<'a> {
+    ast: &'a Ast,
+    written: &'a BTreeMap<DeclId, &'a Written>,
+    identities: &'a BTreeMap<DeclId, Identity>,
+}
+
+struct Statement {
+    point: ForwarderPoint,
+    added: Digest,
+    unmapped: Digest,
+    qualifier_is_destination: bool,
+}
+
+impl Check<'_> {
+    fn statement(&self, w: &mut Walk<'_>, u: DeclId, id: &Identity) -> Result<Statement, Refusal> {
+        let ast = self.ast;
+        let qualifier_is_destination = counterpart(w, &id.scope, &id.qualifier)
+            .ok_or((OutsideMirror, "namespaces are not counterparts"))?;
+        if !rooted_qualifier(ast, id.nns, &id.qualifier)
+            || ast.semantic_parent(u).and_then(|p| namespace_path(ast, p)).as_ref()
+                != Some(&id.scope)
         {
-            Ok(row.key)
+            return Err((
+                OutsideMirror,
+                "using-declaration lacks a direct rooted namespace qualifier and scope",
+            ));
         }
-        _ => Err("using-declaration or shadow has no determinate declaration unit"),
-    };
-    let mut units = ForwarderUnits {
-        added: vec![key_of(w.entity(u), KeyKind::UsingDeclaration)?],
-        unmapped: vec![unmapped_key(w, u)?],
-        targets: Vec::new(),
-        destination: Vec::new(),
-        routes: Vec::new(),
-    };
-    if ast.using_shadows(u).len() == 0 {
-        return Err("using-declaration introduces no shadow");
+        let location = ast.decls.get(u).loc();
+        let direct_owned = w.sm.expansion_loc(location) == location && w.owned(u);
+        let Some((_, offset)) = w.sm.offset_of(location).filter(|_| direct_owned) else {
+            return Err((OutsideMirror, "using-declaration is not written directly in owned code"));
+        };
+        let point = ForwarderPoint {
+            forwarder: id.forwarder.id(),
+            file: content_digest(&w.unit_file(u)),
+            offset: u64::from(offset),
+        };
+        Ok(Statement {
+            point,
+            added: self.key_of(w.entity(u), KeyKind::UsingDeclaration)?,
+            unmapped: unmapped_key(w, u)?,
+            qualifier_is_destination,
+        })
     }
-    for shadow in ast.using_shadows(u) {
-        if ast.decls.get(shadow).kind() != DeclKind::UsingShadow
-            || ast.shadow_using(shadow) != Some(u)
-            || ast.shadow_hider(shadow).is_some()
-            || ast.shadow_named(shadow).is_some()
-        {
-            return Err("using-declaration does not introduce a direct visible function shadow");
+
+    fn key_of(&self, d: DeclId, kind: KeyKind) -> Result<Digest, Refusal> {
+        match self.written.get(&d) {
+            Some(row)
+                if row.class == GroupClass::Declared
+                    && row.kind == kind
+                    && row.causes().is_empty() =>
+            {
+                Ok(row.key)
+            }
+            _ => Err((
+                OutsideMirror,
+                "using-declaration or shadow has no determinate declaration unit",
+            )),
         }
-        let target = ast.using_target(shadow).ok_or("shadow has no recorded target")?;
+    }
+
+    fn certify(
+        &self,
+        w: &mut Walk<'_>,
+        u: DeclId,
+        id: &Identity,
+    ) -> Result<ForwarderUnits, Refusal> {
+        let statement = self.statement(w, u, id)?;
+        let mut units = ForwarderUnits {
+            added: vec![statement.added],
+            unmapped: vec![statement.unmapped],
+            targets: Vec::new(),
+            destination: Vec::new(),
+            required_new: Vec::new(),
+            chains: Vec::new(),
+            routes: Vec::new(),
+            listed: Vec::new(),
+            unlisted: Vec::new(),
+        };
+        if self.ast.using_shadows(u).len() == 0 {
+            return Err((NamesNothing, "using-declaration introduces no shadow"));
+        }
+        for shadow in self.ast.using_shadows(u) {
+            let chain = self.chain(w, u, shadow, id, &statement, &mut units)?;
+            units.added.push(self.key_of(w.entity(shadow), KeyKind::UsingShadow)?);
+            units.unmapped.push(unmapped_key(w, shadow)?);
+            units.targets.push(chain.entity);
+            units.chains.push(chain);
+        }
+        Ok(units)
+    }
+
+    fn chain<'a>(
+        &'a self,
+        w: &mut Walk<'_>,
+        u: DeclId,
+        mut shadow: DeclId,
+        mut id: &'a Identity,
+        first: &Statement,
+        units: &mut ForwarderUnits,
+    ) -> Result<ForwarderChain, Refusal> {
+        let ast = self.ast;
+        let target =
+            ast.using_target(shadow).ok_or((OutsideMirror, "shadow has no recorded target"))?;
+        let mut owner = u;
+        let mut seen = BTreeSet::new();
+        let mut steps = vec![first.point];
+        let mut qualifier_is_destination = first.qualifier_is_destination;
+        loop {
+            if !seen.insert(shadow)
+                || ast.decls.get(shadow).kind() != DeclKind::UsingShadow
+                || ast.shadow_using(shadow) != Some(owner)
+                || ast.using_target(shadow).map(|d| w.entity(d)) != Some(w.entity(target))
+            {
+                return Err((OutsideMirror, "using-declaration has an invalid shadow chain"));
+            }
+            if ast.shadow_hider(shadow).is_some() {
+                return Err((Hidden, "using-declaration introduces a hidden shadow"));
+            }
+            let Some(named) = ast.shadow_named(shadow) else { break };
+            owner = ast
+                .shadow_using(named)
+                .ok_or((OutsideMirror, "named shadow has no using-declaration"))?;
+            let next = self
+                .identities
+                .get(&owner)
+                .filter(|next| next.scope == id.qualifier && next.qualifier == id.scope)
+                .ok_or((
+                    OutsideMirror,
+                    "shadow chain crosses a using-declaration outside the declared mirror",
+                ))?;
+            let statement = self.statement(w, owner, next)?;
+            steps.push(statement.point);
+            units.required_new.extend([
+                statement.added,
+                statement.unmapped,
+                self.key_of(w.entity(named), KeyKind::UsingShadow)?,
+                unmapped_key(w, named)?,
+            ]);
+            qualifier_is_destination = statement.qualifier_is_destination;
+            id = next;
+            shadow = named;
+        }
+        let entity = self.terminal(w, u, target, &id.qualifier, qualifier_is_destination, units)?;
+        Ok(ForwarderChain { entity, steps })
+    }
+
+    fn terminal(
+        &self,
+        w: &mut Walk<'_>,
+        u: DeclId,
+        target: DeclId,
+        qualifier: &[Name],
+        qualifier_is_destination: bool,
+        units: &mut ForwarderUnits,
+    ) -> Result<Digest, Refusal> {
+        let ast = self.ast;
         if !matches!(ast.decls.get(target).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
             || ast.spec_info(target).is_some()
-            || ast.decls.get(target).name() != ast.decls.get(u).name()
+        {
+            return Err((NotFunction, "shadow target is not a direct namespace-scope function"));
+        }
+        if ast.decls.get(target).name() != ast.decls.get(u).name()
             || ast.semantic_parent(target).and_then(|p| namespace_path(ast, p)).as_deref()
                 != Some(qualifier)
         {
-            return Err("shadow target is not a direct namespace-scope function");
+            return Err((OutsideMirror, "shadow terminal is outside the mirrored namespace"));
         }
         let KeyRes::Key { id, kind: KeyKind::Function | KeyKind::FunctionTemplate, cause: None } =
             w.key(target)
         else {
-            return Err("function has no determinate comparison key");
+            return Err((OutsideMirror, "function has no determinate comparison key"));
         };
-        if destination {
+        if qualifier_is_destination {
             if w.existing_res(target) != (false, None) {
-                return Err("shadow targets a destination resident");
+                return Err((OutsideMirror, "shadow targets a destination resident"));
             }
             let ProbeKey::Key(raw) = w.probe_u(target) else {
-                return Err("function has no determinate unmapped key");
+                return Err((OutsideMirror, "function has no determinate unmapped key"));
             };
             units.destination.push(raw);
         }
-        units.added.push(key_of(w.entity(shadow), KeyKind::UsingShadow)?);
-        units.unmapped.push(unmapped_key(w, shadow)?);
-        units.targets.push(id);
+        Ok(id)
     }
-    Ok(units)
 }
 
-fn unmapped_key(w: &mut Walk<'_>, d: DeclId) -> Result<Digest, &'static str> {
+fn unmapped_key(w: &mut Walk<'_>, d: DeclId) -> Result<Digest, Refusal> {
     match w.probe_u(d) {
         ProbeKey::Key(key) => Ok(key),
-        ProbeKey::Aborted(_) => Err("using-declaration or shadow has no determinate unmapped key"),
+        ProbeKey::Aborted(_) => {
+            Err((OutsideMirror, "using-declaration or shadow has no determinate unmapped key"))
+        }
     }
 }

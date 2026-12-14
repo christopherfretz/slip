@@ -195,6 +195,119 @@ template<class T> int holder(T t) { return pick(t); }
     assert_observed_and_used(&checked, &declaration);
 }
 
+const CHAIN_PRE: &str = "
+namespace legacy::detail {
+int pick(int) { return 1; }
+int pick(long) { return 2; }
+template<class T> int holder(T t) { return pick(t); }
+}
+int main() { return legacy::detail::holder(1) + legacy::detail::holder(1L); }
+";
+
+const CHAIN_POST: &str = "
+namespace legacy::detail { int pick(int) { return 1; } }
+namespace acme::detail {
+int pick(long) { return 2; }
+using ::legacy::detail::pick;
+}
+namespace legacy::detail {
+using ::acme::detail::pick;
+template<class T> int holder(T t) { return pick(t); }
+}
+int main() { return legacy::detail::holder(1) + legacy::detail::holder(1L); }
+";
+
+#[test]
+fn declared_forwarder_chain_can_return_its_own_namespace_overload() {
+    let old = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let new = forwarder(&["acme", "detail"], &["legacy", "detail"]);
+    let checked = compare(CHAIN_PRE, CHAIN_POST, vec![old.clone(), new.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+    let observed = format!("verify.forwarders.observed.{}.", old.id());
+    let old_targets = checked
+        .counters
+        .iter()
+        .find_map(|c| c.name.strip_prefix(&observed))
+        .expect("old side has an exact observation");
+    assert_eq!(old_targets.split('.').skip(2).count(), 2, "both actual shadow targets");
+    assert!(
+        checked.counters.iter().any(|c| {
+            let Some(chain) = c.name.strip_prefix("verify.forwarders.chain.") else { return false };
+            let steps = chain.split('.').skip(1).step_by(3).collect::<Vec<_>>();
+            steps == [old.id().to_string(), new.id().to_string()]
+        }),
+        "old forwarder must record its chain through the new forwarder"
+    );
+}
+
+#[test]
+fn declared_forwarder_chain_requires_every_step_to_be_declared() {
+    refuses(
+        CHAIN_PRE,
+        CHAIN_POST,
+        forwarder(&["legacy", "detail"], &["acme", "detail"]),
+        "shadow chain crosses a using-declaration outside the declared mirror",
+    );
+}
+
+#[test]
+fn declared_forwarder_chain_cannot_exempt_a_preexisting_declared_step() {
+    let pre = format!("{CHAIN_PRE}\nnamespace acme::detail {{ using ::legacy::detail::pick; }}");
+    let old = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let new = forwarder(&["acme", "detail"], &["legacy", "detail"]);
+    let checked = compare(&pre, CHAIN_POST, vec![old.clone(), new.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Mismatch);
+    for forwarder in [old, new] {
+        let id = forwarder.id();
+        assert!(
+            checked.counters.iter().any(|c| {
+                c.name.starts_with(&format!("verify.forwarders.refutation.{id}."))
+                    && c.name.ends_with(".outside_mirror")
+            }),
+            "the receipt must refute every chain that relies on a pre-image declaration"
+        );
+        assert!(
+            !checked
+                .counters
+                .iter()
+                .any(|c| { c.name.starts_with(&format!("verify.forwarders.observed.{id}.")) })
+        );
+    }
+}
+
+#[test]
+fn declared_forwarder_survives_an_unlisted_macro_route() {
+    let pre = "
+#define PICK(x) pick(x)
+namespace legacy::detail {
+int pick(int) { return 1; }
+template<class T> int holder(T t) { return PICK(t); }
+}
+int main() { return legacy::detail::holder(1); }
+";
+    let post = "
+#define PICK(x) pick(x)
+namespace acme::detail { int pick(int) { return 1; } }
+namespace legacy::detail {
+using ::acme::detail::pick;
+template<class T> int holder(T t) { return PICK(t); }
+}
+int main() { return legacy::detail::holder(1); }
+";
+    let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let checked = compare(pre, post, vec![declaration.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+    let prefix = format!("verify.forwarders.site.{}.", declaration.id());
+    assert!(
+        checked
+            .counters
+            .iter()
+            .any(|c| { c.name.starts_with(&prefix) && c.name.ends_with(".unlisted") }),
+        "{:?}",
+        checked.counters
+    );
+}
+
 #[test]
 fn declared_operator_forwarder_preserves_the_definition_time_operator_targets() {
     let pre = "

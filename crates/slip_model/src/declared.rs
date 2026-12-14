@@ -71,7 +71,61 @@ pub struct ForwarderEvidence {
     pub file: Vec<u8>,
     pub offset: Option<u64>,
     pub unit: Option<Digest>,
-    pub check: Result<ForwarderUnits, &'static str>,
+    pub check: Result<ForwarderUnits, (ForwarderReason, &'static str)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ForwarderReason {
+    NamesNothing,
+    Conflict,
+    OutsideMirror,
+    NotFunction,
+    Hidden,
+}
+
+impl ForwarderReason {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::NamesNothing => "names_nothing",
+            Self::Conflict => "conflict",
+            Self::OutsideMirror => "outside_mirror",
+            Self::NotFunction => "not_function",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        Some(match tag {
+            "names_nothing" => Self::NamesNothing,
+            "conflict" => Self::Conflict,
+            "outside_mirror" => Self::OutsideMirror,
+            "not_function" => Self::NotFunction,
+            "hidden" => Self::Hidden,
+            _ => return None,
+        })
+    }
+}
+
+/// One physical declaration in the bound post parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ForwarderPoint {
+    pub forwarder: Digest,
+    pub file: Digest,
+    pub offset: u64,
+}
+
+/// A shadow's terminal and the exact using declarations it traverses.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ForwarderChain {
+    pub entity: Digest,
+    pub steps: Vec<ForwarderPoint>,
+}
+
+/// A written or specialized site within this reader's exact parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ForwarderSite {
+    pub written: u64,
+    pub specialization: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,8 +140,13 @@ pub struct ForwarderUnits {
     /// Raw keys of targets physically in the migration destination. A
     /// pre-image unit at any of these keys proves a resident.
     pub destination: Vec<Digest>,
+    /// Comparison and raw declaration keys for all the other chain steps.
+    pub required_new: Vec<Digest>,
+    pub chains: Vec<ForwarderChain>,
     /// Kiln answers for uses of this using-declaration in the post parse.
     pub routes: Vec<ForwarderRoute>,
+    pub listed: Vec<ForwarderSite>,
+    pub unlisted: Vec<ForwarderSite>,
 }
 
 /// One forwarder use certified by Kiln's written-reference route table.

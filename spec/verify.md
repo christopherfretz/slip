@@ -2038,24 +2038,24 @@ their shadows.
   qualifier name the two namespaces of one relocation rule, with the
   same relative namespace path. Their exact keys and the declaration
   name match one declared entry.
-- Every shadow is directly introduced by that declaration, is visible,
-  and targets a namespace-scope function or function template in the
-  qualified namespace. A target requires a unique determinate declared
-  unit of its comparison key in this pre-image. An existing target
-  classification or a pre-image unit of a destination target's
-  unmapped key proves a destination resident and refuses the entry.
-- The using-declaration and each shadow must be additions. A pre-image
-  unit of one of their comparison or unmapped keys prevents the
-  exemption. A failed entry leaves comparison strict and emits a finding
-  naming the forwarder.
-- Kiln's written and specialization route answers must recover the
-  introducing chain for every recorded use through an added shadow.
-  Unknown routes and incomplete definition-time candidate answers
-  refuse the forwarder. Query the exact post-image without a rename
-  override so the route keys retain both physical namespace roots. A
-  complete answer gives the typed target and introducing declarations.
-  Apply the digest walk's ordinary key mapping to that target and keep
-  the physical using-declaration chain as recorded by Kiln.
+- Every shadow is visible. Its typed chain must go through exact declared
+  forwarders, ending at a namespace-scope function or function template
+  in the mirrored namespace. The chain may return an overload originally
+  in the using-declaration's own namespace. Every actual target requires
+  a unique determinate pre-image declaration under its comparison key.
+  A destination-resident classification or pre-image declaration with a
+  destination target's unmapped key refuses the entry.
+- The using-declaration and its shadows must be additions. This check also
+  applies to each using-declaration and shadow traversed by the chain.
+  A pre-image unit with one of their comparison or unmapped keys prevents
+  the exemption. A failed entry leaves comparison strict and emits a
+  finding naming the forwarder.
+- Kiln's written and specialization route answers describe sites that
+  use an added shadow. Query the exact post-image without a rename
+  override so the route keys retain both physical namespace roots.
+  Apply the digest walk's key mapping to the recorded target and keep
+  Kiln's introducing chain. An unknown or incomplete route is reported as
+  an unlisted site. The comparison still checks that site's outcome.
 
 In the comparison view, step 2 omits the certified added
 using-declaration and shadow units. Normal digest comparison still
@@ -2077,9 +2077,14 @@ approve a differing projected comparison.
 
 Bound Verify shards carry forwarder receipts for the migration judge.
 Each observation records the post-image declaration location and the
-comparison keys of its actual shadow targets. The observer's failure
-IDs, observations, and reference routes are attached to that exact comparison.
-An unbound or unparsed observer supplies no positive receipt.
+comparison keys of its actual shadow targets. Observed chains retain the
+locations of the using-declarations they traverse, and a route receipt
+records whether each site was listed. A refusal identifies the exact
+using-declaration and its typed reason. For a diagnosed reader, an error
+at the statement's edited bytes or a note bound to those bytes can refute
+that statement. A reader with a diagnostic elsewhere may leave it
+unobserved during a judge pass. Final verification still requires proof
+from every reader of the statement and the ordinary final Verify checks.
 
 After checking the forwarder declarations against the pre-image, the
 rule-use census omits the same certified added declaration and shadow

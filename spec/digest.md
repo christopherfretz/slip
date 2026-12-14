@@ -2763,10 +2763,11 @@ using the exact using-declarations of `verify.md` §4.0. The view is local
 to that comparison. The strict unit stream, digest scheme and published
 shard digest use the original units. An in-memory evidence record for
 each using-declaration names the declaration unit, its shadow units,
-and each target's comparison key. The shadow's typed target record in
-Kiln supplies that reference, as it does for the existing shadow key
-encoder. Reading the record directly lets Verify check the known target
-with the ordinary mapping without changing the digest scheme.
+and each target's comparison key. When a shadow names another shadow,
+the walk follows Kiln's typed links through visible shadows of declared
+forwarders. The evidence carries the declarations along that chain and
+the terminal function key. Verify checks every link against the strict
+pre-image before accepting the view.
 
 The `UnresolvedLookupExpr` ordinary found set and its `Fact::Found`
 own-spelling fact already encode the target declarations in Kiln's

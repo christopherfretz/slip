@@ -757,12 +757,16 @@ mod tests {
             parsed_readers: BTreeSet::from([reader]),
             unparsed_files: BTreeSet::new(),
             forwarder_diagnostic_points: BTreeSet::new(),
+            forwarder_diagnostics: BTreeMap::new(),
             parse_diagnostics: BTreeMap::new(),
             forwarder_comparison_keys: BTreeSet::new(),
             forwarder_incomplete_comparisons: BTreeSet::new(),
             forwarder_refusals: BTreeMap::new(),
+            forwarder_refutations: BTreeMap::new(),
             forwarder_observations: BTreeMap::new(),
             forwarder_uses: BTreeMap::new(),
+            forwarder_chains: BTreeMap::new(),
+            forwarder_sites: BTreeMap::new(),
         };
         let pass = Pass {
             verify_round: FIRST_JUDGE_ROUND + 1,
@@ -818,12 +822,16 @@ mod tests {
             parsed_readers: BTreeSet::new(),
             unparsed_files: BTreeSet::from([prior.0.clone()]),
             forwarder_diagnostic_points: BTreeSet::new(),
+            forwarder_diagnostics: BTreeMap::new(),
             parse_diagnostics: BTreeMap::new(),
             forwarder_comparison_keys: BTreeSet::new(),
             forwarder_incomplete_comparisons: BTreeSet::new(),
             forwarder_refusals: BTreeMap::new(),
+            forwarder_refutations: BTreeMap::new(),
             forwarder_observations: BTreeMap::new(),
             forwarder_uses: BTreeMap::new(),
+            forwarder_chains: BTreeMap::new(),
+            forwarder_sites: BTreeMap::new(),
         };
         let mut driver = Driver::default();
         driver.pending_pairs.insert(prior, BTreeSet::from([prior_subject]));

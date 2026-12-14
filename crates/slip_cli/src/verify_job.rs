@@ -16,7 +16,7 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::hash::BuildHasher;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -57,7 +57,9 @@ use slip_verify::compare::{
     comparable, compare_groups_full, compare_groups_with_alternates, names_changed, unverifiable,
     verdict, verified,
 };
-use slip_verify::forwarders::{ForwarderObservation, ForwarderUse, REFUSED_COUNTER_PREFIX};
+use slip_verify::forwarders::{
+    ForwarderObservation, ForwarderSiteReceipt, ForwarderUse, REFUSED_COUNTER_PREFIX, chain_counter,
+};
 use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
 };
@@ -1151,17 +1153,20 @@ fn pre_image(
                         } else {
                             compare_groups_with_alternates(&pre_g, &post_g, post_alts, &exemptions)
                         };
-                        let mut forwarder_counters = projected.map_or_else(Vec::new, |_| {
-                            forwarder_counters(
-                                &forwarder_projection.expect("projected evidence").evidence,
-                            )
-                        });
+                        let mut forwarder_counters =
+                            forwarder_projection.map_or_else(Vec::new, |p| {
+                                let rejected = refusals.iter().map(|(r, _)| r.index).collect();
+                                forwarder_counters(&p.evidence, &rejected)
+                            });
                         if let Ok(comparison) = &mut comparison {
                             for (refusal, finding) in refusals {
                                 forwarder_counters.push(format!(
                                     "{REFUSED_COUNTER_PREFIX}{}",
                                     refusal.forwarder.id()
                                 ));
+                                if let Some(physical) = refusal.physical {
+                                    forwarder_counters.push(physical.counter_name());
+                                }
                                 comparison
                                     .findings
                                     .retain(|f| (f.kind, f.key) != (finding.kind, finding.key));
@@ -1238,16 +1243,31 @@ fn pre_image(
     Ok(Ok((comparison, pre_side, pre_image)))
 }
 
-fn forwarder_counters(evidence: &[slip_model::declared::ForwarderEvidence]) -> Vec<String> {
+fn forwarder_counters(
+    evidence: &[slip_model::declared::ForwarderEvidence],
+    rejected: &BTreeSet<usize>,
+) -> Vec<String> {
     let mut counters = Vec::new();
-    for row in evidence {
+    for (_, row) in evidence.iter().enumerate().filter(|(i, _)| !rejected.contains(i)) {
         let (Some(offset), Ok(units)) = (row.offset, &row.check) else { continue };
         let forwarder = row.forwarder.id();
         let file = content_digest(&row.file);
         let mut targets = units.targets.clone();
         targets.sort_unstable();
         targets.dedup();
-        counters.push(ForwarderObservation { forwarder, file, offset, targets }.counter_name());
+        let observation = ForwarderObservation { forwarder, file, offset, targets };
+        counters.push(observation.counter_name());
+        counters.extend(units.chains.iter().map(chain_counter));
+        counters.extend(
+            units
+                .listed
+                .iter()
+                .map(|&site| (site, true))
+                .chain(units.unlisted.iter().map(|&site| (site, false)))
+                .map(|(site, listed)| {
+                    ForwarderSiteReceipt { point: observation.point(), site, listed }.counter_name()
+                }),
+        );
         counters.extend(
             units
                 .routes
@@ -1680,7 +1700,7 @@ fn pending_section(p: &slip_digest::OwnershipPending) -> slip_model::ownership::
 fn cmdline_skipped_section(
     groups: &[slip_digest::CmdlineSkippedGroup],
 ) -> Option<Vec<slip_model::ownership::CmdlineSkipped>> {
-    type SiteMap = BTreeMap<(Vec<u8>, u64, u64), (u64, std::collections::BTreeSet<String>)>;
+    type SiteMap = BTreeMap<(Vec<u8>, u64, u64), (u64, BTreeSet<String>)>;
     let mut by_site: SiteMap = BTreeMap::new();
     for g in groups {
         if g.count == 0 {

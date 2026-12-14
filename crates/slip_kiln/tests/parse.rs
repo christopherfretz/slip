@@ -189,6 +189,41 @@ fn s8_4_outcome_errors_are_diagnosed() {
     assert_eq!(s.inputs, Some(vec![file_ref(&main)]));
 }
 
+#[test]
+fn migration_diagnostics_record_missing_targets_and_conflicting_using_notes() {
+    let f = Fixture::new("using-diagnostics");
+    let source = "namespace acme { int good(int); }\n\
+                  namespace legacy {\n\
+                  using ::acme::good;\n\
+                  int good(int);\n\
+                  using ::acme::missing;\n\
+                  }\n";
+    f.write("main.cpp", source);
+    let observer = f.observer(".", &["clang++", "-std=c++17", "main.cpp"]);
+    let mut diagnostics = Vec::new();
+    let (shard, _) = slip_kiln::parse_with_migration_diagnostics(
+        &observer,
+        Phase::Verify,
+        3,
+        ParseOptions::default(),
+        |_| (),
+        Some(&mut diagnostics),
+    )
+    .unwrap();
+    assert_eq!(shard.outcome.status, Status::Diagnosed, "{:?}", shard.outcome);
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    let using = source.find("::good").unwrap() + 2;
+    let conflict = source.rfind("int good").unwrap() + "int ".len();
+    let missing = source.find("missing").unwrap();
+    let caret = |offset| slip_model::DiagnosticPoint { input: 0, offset: offset as u32 };
+    assert_eq!(diagnostics[0].primary, caret(conflict));
+    assert!(!diagnostics[0].names_nothing);
+    assert!(diagnostics[0].notes.contains(&caret(using)), "{diagnostics:?}");
+    assert!(diagnostics[0].candidates.is_empty(), "not an ambiguity repair");
+    assert_eq!(diagnostics[1].primary, caret(missing));
+    assert!(diagnostics[1].names_nothing);
+}
+
 // §8.4 outcome: warnings are counted, and alone leave the status `ok`.
 #[test]
 fn s8_4_outcome_warnings_counted() {

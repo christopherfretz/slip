@@ -9,7 +9,7 @@ use slip_kiln::using_routes::{
     self, AdlUsingRoutes, UsingDeclarationBinding, UsingDeclarationRoutes,
 };
 use slip_model::Digest;
-use slip_model::declared::{ForwarderEvidence, ForwarderRoute};
+use slip_model::declared::{ForwarderEvidence, ForwarderRoute, ForwarderSite};
 use slip_model::hash::content_digest;
 
 use crate::keys::KeyRes;
@@ -46,7 +46,7 @@ pub(super) fn collect(
         if !origins.is_empty() {
             collector.record(
                 row.range,
-                None,
+                ForwarderSite { written: id.index() as u64, specialization: None },
                 row.enclosing,
                 origins,
                 using_routes::written(ast, sm, id, None),
@@ -61,7 +61,10 @@ pub(super) fn collect(
         if !origins.is_empty() {
             collector.record(
                 refs.get(row.entry).range,
-                Some(id.index() as u64),
+                ForwarderSite {
+                    written: row.entry.index() as u64,
+                    specialization: Some(id.index() as u64),
+                },
                 refs.get(row.entry).enclosing,
                 origins,
                 using_routes::specialized(ast, sm, id, None),
@@ -82,13 +85,14 @@ impl Collector<'_, '_> {
         &self,
         found: impl Iterator<Item = DeclId>,
         routes: impl Iterator<Item = &'r Route>,
-    ) -> BTreeSet<usize> {
+    ) -> BTreeSet<(usize, Option<DeclId>)> {
         let mut set = BTreeSet::new();
         for mut shadow in found.chain(routes.map(|route| route.found)) {
             for _ in 0..64 {
                 let Some(using) = self.w.ast.shadow_using(shadow) else { break };
                 if let Some(&index) = self.using.get(&using) {
-                    set.insert(index);
+                    let target = self.w.ast.using_target(shadow).map(|d| self.w.entity(d));
+                    set.insert((index, target));
                 }
                 let Some(named) = self.w.ast.shadow_named(shadow) else { break };
                 shadow = named;
@@ -100,9 +104,9 @@ impl Collector<'_, '_> {
     fn record(
         &mut self,
         span: Span,
-        specialization: Option<u64>,
+        site: ForwarderSite,
         enclosing: Option<DeclId>,
-        origins: BTreeSet<usize>,
+        origins: BTreeSet<(usize, Option<DeclId>)>,
         answer: UsingDeclarationRoutes,
     ) {
         let mut bindings = Vec::new();
@@ -115,16 +119,15 @@ impl Collector<'_, '_> {
                 bindings.extend(ordinary);
                 add_adl(adl, &mut bindings)
             }
-            UsingDeclarationRoutes::Definition { candidates, .. } => candidates
-                .into_iter()
-                .all(|candidate| candidate.map(|binding| bindings.push(binding)).is_ok()),
+            UsingDeclarationRoutes::Definition { candidates, .. } => {
+                let count = candidates.len();
+                bindings.extend(candidates.into_iter().filter_map(Result::ok));
+                bindings.len() == count
+            }
             UsingDeclarationRoutes::Unknown(_) => false,
         };
-        let mapped = self.w.sm.editable_file_range(span);
-        let (true, Some((file, lo, hi))) = (known, mapped) else {
-            for index in origins {
-                self.evidence[index].check = Err("using-declaration route is unavailable");
-            }
+        let Some((file, lo, hi)) = self.w.sm.editable_file_range(span) else {
+            self.record_sites(site, origins, &BTreeSet::new());
             return;
         };
         let mut certified = BTreeSet::new();
@@ -137,6 +140,7 @@ impl Collector<'_, '_> {
             let KeyRes::Key { id: entity, cause: None, .. } = self.w.key(binding.entity) else {
                 continue;
             };
+            let target = self.w.entity(binding.entity);
             let indices = binding.chain.iter().filter_map(|step| self.using.get(&step.decl));
             for &index in indices {
                 if let Ok(units) = &mut self.evidence[index].check {
@@ -144,17 +148,39 @@ impl Collector<'_, '_> {
                         file: content_digest(&path),
                         lo: u64::from(lo),
                         hi: u64::from(hi),
-                        specialization,
+                        specialization: site.specialization,
                         holder,
                         entity,
                         chain: binding.chain.iter().map(|step| content_digest(&step.key)).collect(),
                     });
-                    certified.insert(index);
+                    certified.insert((index, Some(target)));
                 }
             }
         }
-        for &index in origins.difference(&certified) {
-            self.evidence[index].check = Err("using-declaration route omitted a recorded shadow");
+        if !known {
+            certified.clear();
+        }
+        self.record_sites(site, origins, &certified);
+    }
+
+    fn record_sites(
+        &mut self,
+        site: ForwarderSite,
+        origins: BTreeSet<(usize, Option<DeclId>)>,
+        certified: &BTreeSet<(usize, Option<DeclId>)>,
+    ) {
+        let mut listed = BTreeMap::new();
+        for origin @ (index, _) in origins {
+            *listed.entry(index).or_insert(true) &= certified.contains(&origin);
+        }
+        for (index, listed) in listed {
+            if let Ok(units) = &mut self.evidence[index].check {
+                if listed {
+                    units.listed.push(site);
+                } else {
+                    units.unlisted.push(site);
+                }
+            }
         }
     }
 }

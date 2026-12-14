@@ -2,13 +2,18 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use slip_model::declared::{ForwarderChain, ForwarderPoint, ForwarderReason};
+use slip_model::hash::content_digest;
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
 use slip_model::verdict::FindingKind;
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
-use crate::forwarders::{ForwarderObservation, ForwarderUse, REFUSED_COUNTER_PREFIX};
+use crate::forwarders::{
+    ForwarderObservation, ForwarderRefutation, ForwarderSiteReceipt, ForwarderUse,
+    REFUSED_COUNTER_PREFIX, chain_from_counter,
+};
 
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
 
@@ -211,6 +216,8 @@ pub struct MigrationReport {
     pub unparsed_files: BTreeSet<Vec<u8>>,
     /// Exact post-image diagnostic locations used to identify a failed insertion.
     pub forwarder_diagnostic_points: BTreeSet<(usize, u64)>,
+    /// Each reader's independently bound primary and associated note carets.
+    pub forwarder_diagnostics: BTreeMap<Digest, Vec<ForwarderDiagnostic>>,
     /// Reader-keyed physical carets, including known unchanged files.
     pub parse_diagnostics: BTreeMap<Digest, ParseDiagnostics>,
     /// Known determinate mismatch groups. Keyed by their normalized unit ID.
@@ -219,10 +226,23 @@ pub struct MigrationReport {
     pub forwarder_incomplete_comparisons: BTreeSet<Digest>,
     /// Failed declared-forwarder identities by exact post-image reader.
     pub forwarder_refusals: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// Typed refutations at this reader's exact post-image declaration offset.
+    pub forwarder_refutations: BTreeMap<Digest, BTreeSet<ForwarderRefutation>>,
     /// Exact post-image declarations whose own forwarder checks passed.
     pub forwarder_observations: BTreeMap<Digest, BTreeSet<ForwarderObservation>>,
     /// Kiln routes through declared forwarders, anchored to the same readers.
     pub forwarder_uses: BTreeMap<Digest, BTreeSet<ForwarderUse>>,
+    pub forwarder_chains: BTreeMap<Digest, BTreeSet<ForwarderChain>>,
+    pub forwarder_sites: BTreeMap<Digest, BTreeSet<ForwarderSiteReceipt>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwarderDiagnostic {
+    /// Overlay file ordinal and post-image offset, when the caret is edited.
+    pub primary: Option<(usize, u64)>,
+    pub primary_reason: ForwarderReason,
+    /// Independently bound edited notes. A matching note signals a conflict.
+    pub notes: BTreeSet<(usize, u64)>,
 }
 
 impl MigrationReport {
@@ -246,9 +266,62 @@ pub(super) struct ObserverRow {
     /// The ordinary section already accepted by `Report::read_sections`.
     spellings: Option<Spellings>,
     diagnostics: Option<PhysicalErrors>,
-    forwarder_refusals: BTreeSet<Digest>,
-    forwarder_observations: BTreeSet<ForwarderObservation>,
-    forwarder_uses: BTreeSet<ForwarderUse>,
+    forwarders: ForwarderReceipts,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ForwarderReceipts {
+    refusals: BTreeSet<Digest>,
+    refutations: BTreeSet<ForwarderRefutation>,
+    observations: BTreeSet<ForwarderObservation>,
+    uses: BTreeSet<ForwarderUse>,
+    chains: BTreeSet<ForwarderChain>,
+    sites: BTreeSet<ForwarderSiteReceipt>,
+}
+
+impl ForwarderReceipts {
+    fn read(shard: &Shard, state: State, overlay: &OverlayRun, files: &BTreeSet<usize>) -> Self {
+        let counters = shard.counters.iter().filter_map(|c| (c.value == 1).then_some(&c.name));
+        if !counters.clone().any(|name| name.starts_with("verify.forwarders.")) {
+            return Self::default();
+        }
+        let posts = files
+            .iter()
+            .map(|&i| &overlay.overlay.files[i])
+            .map(|f| (content_digest(&f.path), f.post.size))
+            .collect::<BTreeMap<_, _>>();
+        let bound = |p: ForwarderPoint| posts.get(&p.file).is_some_and(|&size| p.offset < size);
+        let mut receipts = Self::default();
+        for name in counters {
+            if state == State::Mismatch {
+                if let Some(id) =
+                    name.strip_prefix(REFUSED_COUNTER_PREFIX).and_then(Digest::from_hex)
+                {
+                    receipts.refusals.insert(id);
+                }
+                if let Some(row) =
+                    ForwarderRefutation::from_counter(name).filter(|r| bound(r.point))
+                {
+                    receipts.refutations.insert(row);
+                }
+            }
+            if let Some(row) = ForwarderObservation::from_counter(name).filter(|r| bound(r.point()))
+            {
+                receipts.observations.insert(row);
+            } else if let Some(row) = ForwarderUse::from_counter(name) {
+                receipts.uses.insert(row);
+            } else if let Some(row) =
+                chain_from_counter(name).filter(|r| r.steps.iter().copied().all(bound))
+            {
+                receipts.chains.insert(row);
+            } else if let Some(row) =
+                ForwarderSiteReceipt::from_counter(name).filter(|r| bound(r.point))
+            {
+                receipts.sites.insert(row);
+            }
+        }
+        receipts
+    }
 }
 
 fn parse_error_locations<'a>(
@@ -304,37 +377,14 @@ impl ObserverRow {
         } else {
             None
         };
-        let counters = post
-            .filter(|_| {
-                overlay.is_some()
-                    && post_scope_known
-                    && matches!(state, State::Verified | State::Mismatch)
+        let forwarders = if post_scope_known && matches!(state, State::Verified | State::Mismatch) {
+            overlay.zip(post).map_or_else(ForwarderReceipts::default, |(o, s)| {
+                ForwarderReceipts::read(s, state, o, &post_files)
             })
-            .into_iter()
-            .flat_map(|s| &s.counters)
-            .filter(|c| c.value == 1)
-            .map(|c| c.name.as_str());
-        let forwarder_refusals = counters
-            .clone()
-            .filter_map(|name| {
-                (state == State::Mismatch).then_some(())?;
-                Digest::from_hex(name.strip_prefix(REFUSED_COUNTER_PREFIX)?)
-            })
-            .collect();
-        let forwarder_observations =
-            counters.clone().filter_map(ForwarderObservation::from_counter).collect();
-        let forwarder_uses = counters.filter_map(ForwarderUse::from_counter).collect();
-        Self {
-            id,
-            state,
-            post_scope_known,
-            post_files,
-            spellings,
-            diagnostics: None,
-            forwarder_refusals,
-            forwarder_observations,
-            forwarder_uses,
-        }
+        } else {
+            ForwarderReceipts::default()
+        };
+        Self { id, state, post_scope_known, post_files, spellings, diagnostics: None, forwarders }
     }
 
     fn spelling_answer(&self, index: usize) -> SiteAnswer {
@@ -394,6 +444,7 @@ struct PhysicalErrors {
     points: Vec<(usize, u64)>,
     unchanged_files: BTreeSet<Vec<u8>>,
     ambiguity_candidates: BTreeSet<(usize, u64)>,
+    forwarders: Vec<ForwarderDiagnostic>,
 }
 
 #[derive(Default)]
@@ -483,7 +534,12 @@ impl Report {
     ) {
         let diagnostics: Vec<_> = points
             .iter()
-            .map(|&primary| MigrationDiagnostic { primary, candidates: Vec::new() })
+            .map(|&primary| MigrationDiagnostic {
+                primary,
+                candidates: Vec::new(),
+                notes: Vec::new(),
+                names_nothing: false,
+            })
             .collect();
         self.migration_diagnostics(position, shard, None, &diagnostics);
     }
@@ -537,8 +593,23 @@ impl Report {
         let mut points = Vec::new();
         let mut unchanged_files = BTreeSet::new();
         let mut ambiguity_candidates = BTreeSet::new();
+        let mut forwarders = Vec::new();
         for diagnostic in diagnostics {
             let primary = bound(diagnostic.primary);
+            let edited = |point| match point {
+                Some(DiagnosticImagePoint::Edited(file, offset)) => Some((file, offset)),
+                _ => None,
+            };
+            let primary_reason = if diagnostic.names_nothing {
+                ForwarderReason::NamesNothing
+            } else {
+                ForwarderReason::Conflict
+            };
+            forwarders.push(ForwarderDiagnostic {
+                primary: edited(primary),
+                primary_reason,
+                notes: diagnostic.notes.iter().filter_map(|&note| edited(bound(note))).collect(),
+            });
             match primary {
                 Some(
                     DiagnosticImagePoint::Edited(file, offset)
@@ -567,6 +638,7 @@ impl Report {
                 points,
                 unchanged_files,
                 ambiguity_candidates,
+                forwarders,
             });
         }
     }
@@ -601,16 +673,68 @@ impl Report {
             || !spelling_files.is_empty()
             || sites.answers.iter().any(|a| *a != SiteAnswer::Confirmed);
         let verdict = self.verdict_with_gate(run_wide_failure);
+        let observers =
+            self.observer_verdicts(entries, &global, &spelling_files, &sites, closed_world_lost);
+        let (parsed_readers, unparsed_files) = parse_coverage(overlay, &readers);
+        let bound = || site_overlay.into_iter().flat_map(|_| readers.values().copied());
+        let forwarder_bound = || overlay.into_iter().flat_map(|_| readers.values().copied());
+        let ambiguity_candidates = diagnosed_rows(bound())
+            .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
+            .collect();
+        let (
+            forwarder_diagnostic_points,
+            forwarder_comparison_keys,
+            forwarder_incomplete_comparisons,
+        ) = self.forwarder_findings(bound());
+        Some(MigrationReport {
+            verdict,
+            run_wide_failure,
+            observers,
+            sites: sites.answers,
+            unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
+            ambiguity_candidates,
+            parsed_readers,
+            unparsed_files,
+            forwarder_diagnostic_points,
+            forwarder_diagnostics: forwarder_bound()
+                .filter_map(|row| Some((row.id, row.diagnostics.as_ref()?.forwarders.clone())))
+                .collect(),
+            parse_diagnostics: parse_error_locations(bound()),
+            forwarder_comparison_keys,
+            forwarder_incomplete_comparisons,
+            forwarder_refusals: forwarder_receipts(forwarder_bound(), |row| {
+                &row.forwarders.refusals
+            }),
+            forwarder_refutations: forwarder_receipts(forwarder_bound(), |row| {
+                &row.forwarders.refutations
+            }),
+            forwarder_observations: forwarder_receipts(forwarder_bound(), |row| {
+                &row.forwarders.observations
+            }),
+            forwarder_uses: forwarder_receipts(forwarder_bound(), |row| &row.forwarders.uses),
+            forwarder_chains: forwarder_receipts(forwarder_bound(), |row| &row.forwarders.chains),
+            forwarder_sites: forwarder_receipts(forwarder_bound(), |row| &row.forwarders.sites),
+        })
+    }
+
+    fn observer_verdicts(
+        &self,
+        entries: &BTreeMap<u64, ObserverRow>,
+        global: &BTreeSet<MigrationReason>,
+        spelling_files: &BTreeSet<usize>,
+        sites: &CheckedSites<'_>,
+        closed_world_lost: bool,
+    ) -> Vec<MigrationVerdict> {
         let by_outcome = self.outcome_observers();
         let stale_observers: BTreeSet<_> = self.stale.keys().map(|&(_, pos)| pos).collect();
-        let observers = entries
+        entries
             .iter()
             .map(|(&position, row)| {
                 let (observer, state) = (row.id, row.state);
                 let mut reasons = global.clone();
                 let mut rejected_sites = BTreeSet::new();
                 if !spelling_files.is_empty()
-                    && (!row.post_scope_known || !row.post_files.is_disjoint(&spelling_files))
+                    && (!row.post_scope_known || !row.post_files.is_disjoint(spelling_files))
                 {
                     reasons.insert(MigrationReason::Spelling);
                 }
@@ -647,34 +771,7 @@ impl Report {
                 let tier = if reasons.is_empty() { tier } else { MigrationTier::Unverified };
                 MigrationVerdict { observer, tier, reasons, sites: rejected_sites }
             })
-            .collect();
-        let (parsed_readers, unparsed_files) = parse_coverage(overlay, &readers);
-        let bound = || site_overlay.into_iter().flat_map(|_| readers.values().copied());
-        let ambiguity_candidates = diagnosed_rows(bound())
-            .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
-            .collect();
-        let (
-            forwarder_diagnostic_points,
-            forwarder_comparison_keys,
-            forwarder_incomplete_comparisons,
-        ) = self.forwarder_findings(bound());
-        Some(MigrationReport {
-            verdict,
-            run_wide_failure,
-            observers,
-            sites: sites.answers,
-            unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
-            ambiguity_candidates,
-            parsed_readers,
-            unparsed_files,
-            forwarder_diagnostic_points,
-            parse_diagnostics: parse_error_locations(bound()),
-            forwarder_comparison_keys,
-            forwarder_incomplete_comparisons,
-            forwarder_refusals: forwarder_receipts(bound(), |row| &row.forwarder_refusals),
-            forwarder_observations: forwarder_receipts(bound(), |row| &row.forwarder_observations),
-            forwarder_uses: forwarder_receipts(bound(), |row| &row.forwarder_uses),
-        })
+            .collect()
     }
 
     fn forwarder_findings<'a>(
