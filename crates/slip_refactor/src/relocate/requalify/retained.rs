@@ -8,16 +8,16 @@ use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsRef, SplitSegment};
-use slip_kiln::kiln::ast::written_refs::RefRole;
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
-    SplitSegmentRefusal, SplitSide, UnplacedMember,
+    SplitSegmentRefusal, SplitSide, UnplacedMember, respell_admissible,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_model::migrate::MigrateRule;
 
-use super::rows::{Proposal, Row};
+use super::rows::{Proposal, Row, Site};
 use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
 use super::world::World;
 use crate::relocate::blocks::RootSegments;
@@ -260,6 +260,7 @@ pub(super) fn session<'u>(
     world: &World<'u>,
     rows: &[Row],
     after_image: &AfterImage,
+    allow_covered_nominations: bool,
 ) -> Result<Option<Proof<'u>>, String> {
     let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
         return Ok(None);
@@ -325,10 +326,14 @@ pub(super) fn session<'u>(
             },
         )
     };
-    // The payload models directive insertions only. Every respelling Kiln
-    // assumes would need a certified edit to the written nomination itself.
+    // A split projection may assume that an existing nomination is rooted.
+    // Only an active rooted pair can provide that edit. The caller checks its
+    // exact replacement claim before using this pass's declarator spellings.
     if let Ok(session) = &result
-        && let Some(&directive) = session.respelled_directives().first()
+        && let Some(directive) = session.respelled_directives().into_iter().find(|&id| {
+            !allow_covered_nominations
+                || required_nomination(unit, session, after_image, id).is_none()
+        })
     {
         return Ok(Some(Err(SplitSegmentRefusal {
             segment: None,
@@ -339,6 +344,43 @@ pub(super) fn session<'u>(
         })));
     }
     Ok(Some(result))
+}
+
+/// The exact tier-zero edit a rooted pair must emit to cover a Kiln assumption.
+pub(super) fn required_nomination(
+    unit: &Unit<'_>,
+    session: &RequalSession<'_, '_>,
+    image: &AfterImage,
+    id: WrittenRefId,
+) -> Option<(Site, Vec<u8>)> {
+    let ast = unit.ast();
+    let row = ast.written_refs.get(id);
+    let decl = row.enclosing?;
+    let pair = &image.get(&decl)?.edit;
+    let UdirEdit::Pair { file, rooted: true, old_site: None, .. } = pair else { return None };
+    if row.role != RefRole::UsingDirective
+        || row.qualifier.link() != QualLink::None
+        || !row.range.lo.is_file()
+        || !row.range.hi.is_file()
+    {
+        return None;
+    }
+    let (lo_file, lo) = unit.sm().offset_of(row.range.lo)?;
+    let (hi_file, hi) = unit.sm().offset_of(row.range.hi)?;
+    if lo_file != *file || hi_file != *file || lo >= hi {
+        return None;
+    }
+    let target = ast.using_target(decl)?;
+    let path = respell_admissible(session, id, 1, NsRef::Real(target), true).ok()?;
+    if path.is_empty() {
+        return None;
+    }
+    let mut spelling = Vec::new();
+    for component in path {
+        spelling.extend_from_slice(b"::");
+        spelling.extend_from_slice(component.as_str(ast.symbols()).as_bytes());
+    }
+    Some(((*file, lo, hi), spelling))
 }
 
 #[cfg(test)]
@@ -426,7 +468,7 @@ using namespace sys;
                     .unwrap();
                 let rule = MigrateRule::parse("legacy", "mason").unwrap();
                 let world = World::build(unit, &rule, &ownership, &builder).unwrap();
-                let unpaired = session(unit, &rule, &world, &[], &AfterImage::new());
+                let unpaired = session(unit, &rule, &world, &[], &AfterImage::new(), true);
                 assert!(unpaired.unwrap().unwrap().is_ok());
 
                 let mut directives = ast
@@ -466,7 +508,7 @@ using namespace sys;
                     },
                 )]);
                 let refusal =
-                    session(unit, &rule, &world, &[], &image).unwrap().unwrap().unwrap_err();
+                    session(unit, &rule, &world, &[], &image, true).unwrap().unwrap().unwrap_err();
                 assert_eq!(refusal.reason, RequalReason::DirectiveNomination);
                 assert_eq!(refusal.decl, ast.written_refs.get(second).enclosing);
             })

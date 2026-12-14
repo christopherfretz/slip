@@ -515,7 +515,7 @@ pub(super) fn contested_header_target_run() -> &'static SoftRun {
 ///
 /// The repro's own declarator, a namespace-scope `Big detail::operator+`, is
 /// certified in its parenthesized rooted form since Kiln WP-4963
-/// (`wp351_namespace_operator_declarator_through_a_pair_is_rooted`); a class
+/// (`wp351_namespace_operator_declarator_through_a_pair_names_the_retained_namespace`); a class
 /// member's operator keeps the unrooted form only.
 #[test]
 fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
@@ -567,13 +567,12 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
     assert!(names.iter().all(|n| n.starts_with("<using_directive legacy")), "{names:?}\n{patch}");
 }
 
-/// Kiln WP-4963 (the convergence review's repro as written): a namespace-scope
-/// operator declarator `Big detail::operator+` through the pair is certified in
-/// its parenthesized rooted form, so the pair is written, the declarator names
-/// `::legacy::detail::operator+` from the root, and the first round verifies.
-/// Before WP-4963 it unpaired the directive as the member operator above does.
+/// The convergence review's namespace-scope operator through a pair. The
+/// emitted rooted old leg satisfies WP-5160, and Kiln certifies the shorter
+/// `legacy::detail::operator+` spelling in that split image. Both directives
+/// are paired and the first round verifies.
 #[test]
-fn wp351_namespace_operator_declarator_through_a_pair_is_rooted() {
+fn wp351_namespace_operator_declarator_through_a_pair_names_the_retained_namespace() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
         struct Big { int v; };\nBig operator+(const Big &a, long b);\n}\n}\n";
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
@@ -605,25 +604,17 @@ fn wp351_namespace_operator_declarator_through_a_pair_is_rooted() {
             ),
         "{patch}"
     );
-    assert!(
-        patch.contains("\n+Big (::legacy::detail::operator+)(const Big &a, long b) {"),
-        "{patch}"
-    );
+    assert!(patch.contains("\n+Big legacy::detail::operator+(const Big &a, long b) {"), "{patch}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
     wp343_verified("rooted-operator-declarator", &report, &patch);
 }
 
-/// Kiln WP-4963, header shape: both includers of `uses.h` define a namespace-scope
-/// operator through its pair (the overloads `operator+(const Big &, long)` and
-/// `operator+(const Big &, int)`). Each declarator is certified rooted, so no
-/// includer unpairs the header's pair: `uses.h` gets the pair and the rooted
-/// follower, each declarator is written `Big (::legacy::detail::operator+)`, and
-/// the first round verifies. Before WP-4963 every includer unpaired it
-/// (`wp351_header_pair_unpaired_by_every_includer_is_kept`'s shape).
+/// Both readers agree on the rooted old leg in `uses.h`. The two operator
+/// declarators each name the retained namespace and verify in the first round.
 #[test]
-fn wp351_header_namespace_operator_declarators_are_rooted_in_every_includer() {
+fn wp351_header_namespace_operator_declarators_name_the_retained_namespace_in_every_includer() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
         struct Big { int v; };\nBig operator+(const Big &a, long b);\n\
         Big operator+(const Big &a, int b);\n}\n}\n";
@@ -651,8 +642,8 @@ fn wp351_header_namespace_operator_declarators_are_rooted_in_every_includer() {
         "{patch}"
     );
     assert!(
-        patch.contains("\n+Big (::legacy::detail::operator+)(const Big &a, long b) {")
-            && patch.contains("\n+Big (::legacy::detail::operator+)(const Big &a, int b) {"),
+        patch.contains("\n+Big legacy::detail::operator+(const Big &a, long b) {")
+            && patch.contains("\n+Big legacy::detail::operator+(const Big &a, int b) {"),
         "{patch}"
     );
     wp343_verified("hdr-rooted-operators", &report, &patch);

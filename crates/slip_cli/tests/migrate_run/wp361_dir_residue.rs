@@ -475,11 +475,9 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
 
 /// Shape (c)'s boundary: an operator defined through a pair whose declarator
 /// Kiln certifies written from the global namespace (its return type ends in
-/// `&`, so `::` does not glue to it) is written so, and the pair stands. With a
-/// class return type a namespace-scope operator takes the parenthesized rooted
-/// form (Kiln WP-4963,
-/// `wp351_namespace_operator_declarator_through_a_pair_is_rooted`); a class
-/// member's operator takes no rooted form
+/// `&`, so `::` does not glue to it) is written so, and the pair stands. The
+/// class-return case can use a shorter qualified spelling in a split image
+/// with the certified old leg. A class member's operator takes no rooted form
 /// (`wp351_uncertified_declarator_through_a_pair_unpairs_it`).
 #[test]
 fn wp361_operator_declarator_after_a_reference_return_is_rooted() {
