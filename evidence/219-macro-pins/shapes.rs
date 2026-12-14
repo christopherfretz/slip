@@ -9,6 +9,7 @@ use slip_kiln::kiln::lex::{Punct, TokKind};
 use slip_kiln::kiln::pp::{CondIx, DefIx, ExpIx, Origin, ParamUse};
 use slip_kiln::kiln::source::Loc;
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
+use slip_model::edits::{PinSite, Place, Reason, Stance};
 use slip_model::json::{self, Value};
 use slip_model::migrate::{FACT_KIND_MEMBERS, FactBlob, MembersFact};
 use slip_model::transform::Ownership;
@@ -28,6 +29,14 @@ struct Block {
     lo: u32,
     hi: u32,
     opening: bool,
+}
+
+#[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
+struct ClaimSite {
+    key: Digest,
+    file: String,
+    lo: u64,
+    hi: u64,
 }
 
 fn path_label(path: &[u8]) -> String {
@@ -286,6 +295,57 @@ fn member_witnesses(
     }
 }
 
+fn claim_causes(
+    store: &Store,
+    plan: &Digest,
+    requests: &BTreeMap<(u64, Digest), BTreeSet<ClaimSite>>,
+) {
+    for (&(round, observer), sites) in requests {
+        let raw = store
+            .read_shard(plan, Phase::Map, round, &observer)
+            .expect("read original map shard")
+            .expect("original map shard present");
+        let shard = Shard::from_bytes(&raw).expect("decode original map shard");
+        let edits = shard.edits.as_ref().expect("refusing observer edit data");
+        let pins = shard.pins.as_deref().unwrap_or_default();
+        for site in sites {
+            let mut seen = false;
+            for claim in edits.claims.iter().filter(|claim| {
+                claim.reason == Reason::MacroBody
+                    && claim.stance == Stance::Refuse
+                    && claim.lo == site.lo
+                    && claim.hi == site.hi
+                    && path_label(&edits.files[claim.file as usize].path) == site.file
+            }) {
+                let place = Place { file: claim.file, lo: claim.lo, hi: claim.hi };
+                if !pins.iter().any(|entry| {
+                    entry.site == PinSite::Range(place) && entry.pins.contains(&site.key)
+                }) {
+                    continue;
+                }
+                let causes: Vec<_> = claim
+                    .notes
+                    .iter()
+                    .filter_map(|note| note.strip_prefix(b"cause "))
+                    .map(String::from_utf8_lossy)
+                    .collect();
+                let label = if causes.is_empty() { "unnoted".to_owned() } else { causes.join("+") };
+                println!(
+                    "map_cause\t{}\t{round}\t{}\t{}\t{}\t{observer}\t{label}",
+                    site.key, site.file, site.lo, site.hi
+                );
+                seen = true;
+            }
+            if !seen {
+                println!(
+                    "map_key_not_from_reader\t{}\t{round}\t{}\t{}\t{}\t{observer}",
+                    site.key, site.file, site.lo, site.hi
+                );
+            }
+        }
+    }
+}
+
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let [kept, replay] = args.as_slice() else { panic!("usage: shapes KEPT_RUN RELEASE.tsv") };
@@ -306,13 +366,14 @@ fn main() {
     let transform =
         Transform::from_bytes(&fs::read(candidate).expect("read transform")).expect("decode");
     let mut selected = BTreeMap::<Digest, BTreeSet<Site>>::new();
+    let mut claims = BTreeMap::<(u64, Digest), BTreeSet<ClaimSite>>::new();
     let mut block = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let release = fs::read_to_string(replay).expect("read release output");
     for line in release.lines() {
         let fields: Vec<_> = line.split('\t').collect();
         match fields.as_slice() {
-            ["site", _, _, file, lo, hi, macro_name, start, observers, first, _] => {
+            ["site", round, key, file, lo, hi, macro_name, start, observers, first, _] => {
                 let lo = lo.parse().expect("site lo");
                 let start: u32 = start.parse().expect("invocation start");
                 let site = Site {
@@ -334,6 +395,14 @@ fn main() {
                 }
                 for reader in readers {
                     selected.entry(reader).or_default().insert(site.clone());
+                    claims.entry((round.parse().expect("map round"), reader)).or_default().insert(
+                        ClaimSite {
+                            key: Digest::from_hex(key).expect("refused key"),
+                            file: (*file).into(),
+                            lo: u64::from(lo),
+                            hi: u64::from(site.hi),
+                        },
+                    );
                 }
             }
             ["block", _, _, kind, file, lo, hi] => {
@@ -347,6 +416,7 @@ fn main() {
             _ => {}
         }
     }
+    claim_causes(&store, &plan_id, &claims);
     block.retain(|block| {
         !seen.iter().any(|(file, lo, hi)| *file == block.file && *lo == block.lo && *hi <= block.hi)
     });

@@ -66,3 +66,9 @@ records an operation, while `made` on a declarator records its actual
 Kiln token origin. Include guards are reported separately from other
 conditionals. Supplying the original store and the exact release output
 makes this probe reproducible without writing into the kept store.
+
+The `map_cause` rows join original raw Map claim notes to the key in
+that reader's pin entry. `unnoted` denotes a refusal without a
+producer subcause note, such as a transported block refusal.
+`map_key_not_from_reader` covers a reduced site where that reader
+refused but supplied a different key.

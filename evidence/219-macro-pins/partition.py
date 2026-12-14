@@ -36,7 +36,13 @@ def main(output):
     definitions = defaultdict(set)
     origins = defaultdict(set)
     missing = set()
+    causes_by_key = defaultdict(set)
     for row in read_rows(output / "shapes.tsv"):
+        if row[0] == "map_cause":
+            causes_by_key[row[1]].update(row[-1].split("+"))
+            continue
+        if row[0] == "map_key_not_from_reader":
+            continue
         if row[0] in ("claim_coverage", "missing_member_fact"):
             if row[0] == "claim_coverage" and row[-2] != row[-1]:
                 missing.add((row[1], int(row[2]), int(row[3]), row[4]))
@@ -82,6 +88,7 @@ def main(output):
         conditions = ",".join(sorted({condition for *_, condition in observed}))
         sig = (
             cause,
+            ",".join(sorted(causes_by_key[key])) or "no_map_note",
             ",".join(sorted(block_shapes)) or "claim_only",
             ",".join(sorted(roles)) or "no_declaration_extent",
             direct_forms or "unknown",
