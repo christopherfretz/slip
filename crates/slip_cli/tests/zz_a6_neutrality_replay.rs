@@ -22,16 +22,26 @@ fn report_neutrality_refusals() {
     let [observer] = observers.as_slice() else { panic!("one matching observer for {prefix}") };
     let original = store.read_shard(&plan_id, Phase::Map, 1, &observer.id).unwrap().unwrap();
     let original = Shard::from_bytes(&original).unwrap();
+    let mut observer = (*observer).clone();
+    if env::var_os("SLIP_REPLAY_WP217_RESOLVE_SKIPPED").is_some() {
+        observer.command.argv.insert(1, b"-fkiln-pp-record-resolve-skipped".to_vec());
+    }
     let mut options = ParseOptions::default();
     options.lookups = true;
     options.written = true;
     options.pp_record = true;
     options.odr_uses = true;
     println!("observer\t{}\t{}", observer.id, String::from_utf8_lossy(&observer.main.path));
-    let (replay, read) = parse_observer_with(observer, Phase::Map, 1, options, inspect).unwrap();
+    let start = std::time::Instant::now();
+    let (replay, elapsed) = parse_observer_with(&observer, Phase::Map, 1, options, |unit| {
+        let elapsed = start.elapsed();
+        inspect(unit);
+        elapsed
+    })
+    .unwrap();
     assert_eq!(original.inputs, replay.inputs, "the original inputs and resources must match");
     assert_eq!(replay.outcome.status, Status::Ok);
-    assert_eq!(read, Some(()));
+    println!("front_end_ns\t{}", elapsed.unwrap().as_nanos());
 }
 
 fn inspect(unit: &Unit<'_>) {
