@@ -81,8 +81,8 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=7`, `16..=29` and `32..=35`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For other kinds (`8..=15`, `30..=31` and `>= 36`), `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=7`, `16..=29` and `32..=36`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For other kinds (`8..=15`, `30..=31` and `>= 37`), `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages add new fact kinds in
 the same shard section and the same `FactBlob` format (`format = 1`) with no
@@ -97,7 +97,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=35`)
+### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=36`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -1222,6 +1222,27 @@ index`, `uv count`, `uv path`, `u8` name tag (0 none, 1 then `uv lo`, `uv
 file: everything comes from Kiln's records (`slip_kiln::readings`, the
 declaration extents, `NsCache` paths).
 
+#### Kind 36 — `macro_openings` (`FACT_KIND_MACRO_OPENINGS`, WP-426)
+
+Each row records a Kiln fate for a token in the blob's file. A delivery is
+an opening only when Kiln associates that exact location with the name of
+a `NamespaceDef` for the migration root. A read-only definition or a
+macro-brace observation is recorded at the opening in the invocation file.
+
+```
+MacroOpeningUses := uses: list<MacroOpeningUse>
+MacroOpeningUse  := lo: uv  hi: uv  fate: u8  root?: MacroOpeningRoot
+MacroOpeningRoot := file: bytes  offset: uv
+```
+
+The range is non-empty (`lo < hi`). Tag 0 carries `root`, with a canonical
+file path and the opening offset. Other tags carry no fields. The tags are
+0 root delivery, 1 other role, 2 paste, 3 stringize, 4 dropped, 5 macro
+invocation, 6 directive use, 7 unrecorded, 8 unused, 9 read-only definition,
+and 10 macro braces. Rows are strictly ascending by `(lo, hi, fate)` in
+this tag order, with root deliveries ordered by `(file, offset)` within
+tag 0. Unknown tags and trailing bytes are malformed.
+
 ### 2.3 Survey raw fact kinds (`16..=29`)
 
 WP-192 reserves fact kinds `16..=31` and defines kinds `16..=28`. Design 11
@@ -2053,13 +2074,13 @@ included inside another namespace) is not a block of the migration and has no
   on `(namespace_path, in_included_root)`; that check is now part of the
   reading guard's role-list equality, on the root.)
 - Macro-written braces (`body_lo == open_offset` or `body_hi == close_offset`)
-  on a `Mixed` block or a root `AllMovers` block -> `macro_body` recorded on
-  the block's **root opening**, pinning the root opening's subtree movers and
-  suppressing partial wraps along the ancestor chain (`09` §5.3). From WP-193
-  K3 (I-b, ledger row 49) this holds when the macro is owned in every reading
-  too: renaming through the macro body (WP-175 fix round 9's body vote) needs
-  every use of the body token, which no record gives yet (cause
-  `kiln/token-uses`, until 193-G2 on Kiln WP-3876).
+  on a `Mixed` block or a root `AllMovers` block use a Rule M cut when the
+  root has the kind-42 record below. The cut preserves the written macro
+  header and resumes the namespace in file text at the first mover. The
+  mapper publishes cuts only after Kiln certifies the projected segments
+  and accounts for their members. Without the kind-42 record, the fold
+  records `macro_body` on the root, pins its subtree movers and suppresses
+  partial wraps along the ancestor chain (`09` §5.3).
 - **Nesting split** (one text read two ways through the nesting of openings,
   WP-175 fix round 5): a nested or inline opening that exists in one reading
   and not in another (`#ifdef`, `#if`, or a macro written as `namespace v2 {`
@@ -2119,8 +2140,16 @@ included inside another namespace) is not a block of the migration and has no
   that differs. An **opaque** reading refuses the same way, with cause
   `kiln/per-inclusion-reading` in the note. When the lists agree but the row
   of `--from` is not spelled in the file in any reading (a macro writes the
-  name), the edit would be to a macro body token: `macro_body` on the root
-  with the same pins, cause `kiln/token-uses` (I-b, ledger row 49).
+  name), the fold uses the same Rule M cut when the root has kind 42.
+  Otherwise it records `macro_body` on the root with the same pins. Kind 36
+  supplies the refusal cause. A refusal note uses `kiln/token-uses:<cause>`,
+  with `other_role`, `pasted`, `stringized`, `dropped`, `invoked`,
+  `directive_use`, `record_gap`, `read_only_definition`, `macro_brace`, or
+  `no_owned_body_token`. `record_gap` covers a lexing observer without fate
+  evidence, an opaque reading, or a root whose disposition is unknown.
+  `rename_projection` and `wrap_projection` name the all-mover and mixed
+  fate outcomes that allow the fold to try a file-text cut. A mixed
+  member-level invocation reports `mixed_member_invocation` at its span.
   Counters: `m4.fold.unaccounted`, `m4.fold.opaque_reading` and
   `m4.fold.macro_name`. The check is per reading, not per blob: one inclusion
   recording the opening does not account for another inclusion of the same
@@ -2272,6 +2301,19 @@ It is written before any pluggable rule's file rows (a rule that also emits
 kind 41 is the fold error `duplicate extension row kind 41`) and omitted for
 a file with no runs. It is the pin set of the map's one wrap refusal (§9.2):
 a function of the basis and the root only, equal in every observer.
+
+For a macro-opened root that keeps its original header, kind 42 carries the
+first mover's file-text offset and the root's mover pins and stayer runs.
+These roots use kind 42 in place of kind 41. The lookup on each observer
+certifies the leading cut and later wrap boundaries before emitting
+insertion claims. The brace groups and names it reopens come from Kiln's
+`NamespaceDef` records.
+
+```text
+MacroRootCuts := cuts: list<MacroRootCut>  non-empty; strictly ascending by root open_offset
+MacroRootCut  := first_mover: uv           strictly after the root's open_offset
+                 root: RootMoverSet       the block list may be empty
+```
 
 ### 4.5 Pluggable fold rules
 

@@ -31,7 +31,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
-use slip_kiln::kiln::source::{FileId, SourceManager};
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Stance, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
@@ -72,7 +72,7 @@ impl Side {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Planned {
     /// A `replace`: the opening is renamed (π = `M`).
-    Renamed,
+    Renamed { file: FileId, lo: u64 },
     /// A `keep` and no `replace`: the opening keeps its name (π = `S`).
     Kept,
     /// Neither (a refusal, an uneditable name, a read-only file): π = `S`, and H
@@ -184,14 +184,13 @@ impl<'u> World<'u> {
             if path.len() != rule.from.len() {
                 continue;
             }
-            let mut renamed_at = None;
             let planned = match ast.decl_extents.get(d) {
                 Some(ext) => match sites.name_token(ext.name, old_ident) {
                     Located::At { file, lo, hi, tier: tiers::T0, macro_site: None } => {
                         let stances = builder.stances_at(file, lo, hi);
                         if stances.contains(&Stance::Replace) {
-                            renamed_at = Some((file, lo, hi));
-                            Planned::Renamed
+                            placed.insert((file, lo, hi));
+                            Planned::Renamed { file, lo }
                         } else if stances.contains(&Stance::Keep) {
                             Planned::Kept
                         } else {
@@ -205,9 +204,6 @@ impl<'u> World<'u> {
                 },
                 None => Planned::Other,
             };
-            if planned == Planned::Renamed {
-                placed.insert(renamed_at.take().expect("a renamed root has its name token"));
-            }
             roots.insert(d, planned);
         }
         // Every `replace` must rename a root opening at its tier-0 name token, the
@@ -226,7 +222,9 @@ impl<'u> World<'u> {
         let mut wrapped = HashMap::new();
         for root in builder.segment_roots() {
             let segs = builder.root_segments(root).expect("a listed root has segments");
-            if roots.get(&root) != Some(&Planned::Renamed) {
+            if segs.first_cut.is_none()
+                && !matches!(roots.get(&root), Some(Planned::Renamed { .. }))
+            {
                 return Err(
                     "requalify world: the plan records wrap segments for a root opening it \
                      does not rename"
@@ -306,7 +304,9 @@ impl<'u> World<'u> {
 
     /// π of the root opening `d` (`None` if `d` is no root opening).
     fn root_side(&self, d: DeclId) -> Option<Side> {
-        self.roots.get(&d).map(|&p| if p == Planned::Renamed { Side::M } else { Side::S })
+        self.roots
+            .get(&d)
+            .map(|p| if matches!(p, Planned::Renamed { .. }) { Side::M } else { Side::S })
     }
 
     /// [`Self::opening_sides`] for a root opening `d` (WP-361): π of the opening,
@@ -322,11 +322,20 @@ impl<'u> World<'u> {
         }))
     }
 
+    /// Whether an opening of this view is partitioned by a macro root cut.
+    pub(super) fn has_macro_cut_for(&self, view: DeclId) -> bool {
+        self.ast.redecls_of(self.ast.primary_context(view)).any(|opening| {
+            self.root_of(opening)
+                .and_then(|root| self.wrapped.get(&root))
+                .is_some_and(|segments| segments.first_cut.is_some())
+        })
+    }
+
     /// Kiln WP-5210's prefix rule is valid only when every source opening
     /// this reader sees moves whole. WP-5220 is needed for a partial move.
     pub(super) fn whole_namespace_renamed(&self) -> bool {
         !self.roots.is_empty()
-            && self.roots.values().all(|p| *p == Planned::Renamed)
+            && self.roots.values().all(|p| matches!(p, Planned::Renamed { .. }))
             && !self.has_wrapped_openings()
             && !self.has_refused_openings()
     }
@@ -411,8 +420,9 @@ impl<'u> World<'u> {
         let openings: Vec<_> = self
             .roots
             .iter()
-            .filter(|&(root, &placement)| {
-                placement == Planned::Renamed && !self.refused.contains(root)
+            .filter(|&(&root, &placement)| {
+                (matches!(placement, Planned::Renamed { .. }) || self.wrapped.contains_key(&root))
+                    && !self.refused.contains(&root)
             })
             .map(|(&root, _)| (root, self.wrapped.get(&root)))
             .collect();
@@ -432,17 +442,25 @@ impl<'u> World<'u> {
         let mut openings = Vec::new();
         for opening in self.ast.redecls_of(self.ast.primary_context(owner)) {
             let Some(root) = self.root_of(opening) else { continue };
-            if self.root_side(root) != Some(Side::M) {
-                continue;
-            }
             if self.wrapped.contains_key(&root) || self.in_refused(opening) {
                 return None;
+            }
+            if self.root_side(root) != Some(Side::M) {
+                continue;
             }
             openings.push(root);
         }
         openings.sort_unstable();
         openings.dedup();
         Some(openings)
+    }
+
+    /// Whether the block plan renames this exact opening at Kiln's certified edit site.
+    pub(super) fn renames_at(&self, opening: DeclId, at: Loc) -> bool {
+        let Some(Planned::Renamed { file, lo }) = self.roots.get(&opening) else {
+            return false;
+        };
+        self.sm.offset_of(at).is_some_and(|(f, offset)| f == *file && u64::from(offset) == *lo)
     }
 
     /// π of declaration `d`: the side of the namespace-scope declaration that holds
@@ -475,6 +493,9 @@ impl<'u> World<'u> {
         else {
             return own;
         };
+        if segs.first_cut.as_ref().is_some_and(|cut| cut.openings.contains(&d)) {
+            return (true, true);
+        }
         if side == Side::Out {
             return own;
         }
@@ -537,7 +558,7 @@ impl<'u> World<'u> {
         let Some(r) = self.root_of(d) else { return Side::Out };
         let Some(side) = self.root_side(r) else { return Side::Out };
         match self.wrapped.get(&r) {
-            Some(segs) if side == Side::M && d != r => self.segment_side(segs, d),
+            Some(segs) if d != r => self.segment_side(segs, d),
             _ => side,
         }
     }
@@ -581,6 +602,9 @@ impl<'u> World<'u> {
                 break;
             }
             carrier = lex;
+        }
+        if segs.first_cut.as_ref().is_some_and(|cut| cut.openings.contains(&carrier)) {
+            return Side::S;
         }
         let Some(ext) = ast.decl_extents.get(carrier) else { return Side::M };
         let span = if ast.decls.get(carrier).kind() == DeclKind::Namespace {

@@ -44,12 +44,7 @@ fn wp397_real_units_name_binds_as_the_fold_and_lands_in_sides() {
          inline int m() { return 2; }\n static inline int loc() { return 7; }\n}\n",
     )
     .unwrap();
-    fs::write(
-        src.join("other.h"),
-        "#pragma once\n#define OPEN_LEGACY namespace legacy {\nOPEN_LEGACY\n\
-         inline int formatv() { return 0; }\n}\n",
-    )
-    .unwrap();
+    fs::write(src.join("other.h"), wp397_policy_asked::PINNED_MACRO).unwrap();
     fs::write(
         src.join("a.cpp"),
         "#include \"h.h\"\n#include \"other.h\"\nint u() { return legacy::only() + legacy::t('c') + legacy::t(1) + \
