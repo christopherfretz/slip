@@ -5,6 +5,7 @@ import argparse
 from collections import Counter, defaultdict
 import csv
 from pathlib import Path
+import re
 
 
 def by_site(path):
@@ -44,6 +45,22 @@ def classify(reader_answers):
     return "common-certified-spelling"
 
 
+def answer_class(answer):
+    if answer.startswith("Ok("):
+        return "certified"
+    refusal = re.match(r"Err\((\w+)", answer)
+    if refusal:
+        return f"query:{refusal[1]}"
+    if answer.startswith("session_refused:"):
+        reason = re.search(r"reason: (\w+)", answer)
+        if reason:
+            return f"session:{reason[1]}"
+        return "session:unknown"
+    if answer.startswith("session_error:"):
+        return "session:error"
+    return answer
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("roster", type=Path)
@@ -57,6 +74,8 @@ def main():
     keys = {}
     site_states = {}
     key_states = defaultdict(set)
+    site_answers = {}
+    key_answers = defaultdict(set)
     with (
         args.roster.open(newline="") as src,
         (args.output / "projection-sites.tsv").open("w", newline="") as dest,
@@ -71,15 +90,26 @@ def main():
             keys[terminal] = row["unit"], row["key_classes"]
             site_states[site] = state
             key_states[terminal].add(state)
+            answers = set().union(*readers)
+            classes = {answer_class(answer) for answer in answers}
+            site_answers[site] = classes
+            key_answers[terminal].update(classes)
             emit.writerow((
                 terminal, *site, len(readers), sum(map(bool, readers)), state,
-                " | ".join(sorted(set().union(*readers))),
+                " | ".join(sorted(answers)),
             ))
     with (args.output / "projection-keys.tsv").open("w", newline="") as dest:
         emit = csv.writer(dest, delimiter="\t", lineterminator="\n")
         emit.writerow(("key", "unit", "adoption_classes", "projection_states"))
         for key, (unit, classes) in sorted(keys.items()):
             emit.writerow((key, unit, classes, "|".join(sorted(key_states[key]))))
+    with (args.output / "projection-answers.tsv").open("w", newline="") as dest:
+        emit = csv.writer(dest, delimiter="\t", lineterminator="\n")
+        emit.writerow(("answer", "sites", "keys"))
+        site_totals = Counter(answer for answers in site_answers.values() for answer in answers)
+        by_key = Counter(answer for answers in key_answers.values() for answer in answers)
+        for answer, count in sorted(site_totals.items()):
+            emit.writerow((answer, count, by_key[answer]))
     print("scope\tstate\tcount")
     for state, count in sorted(Counter(site_states.values()).items()):
         print(f"site\t{state}\t{count}")
