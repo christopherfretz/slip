@@ -1,0 +1,194 @@
+diff --git a/crates/kiln_driver/src/placement/config_scope.rs b/crates/kiln_driver/src/placement/config_scope.rs
+index 5b955fbce..3b2c9171c 100644
+--- a/crates/kiln_driver/src/placement/config_scope.rs
++++ b/crates/kiln_driver/src/placement/config_scope.rs
+@@ -1809,9 +1809,11 @@ pub(crate) fn check_config_scope_with_exemptions(
+ ) -> Result<(), (PlacementReason, HazardCause)> {
+     let cs = index.config_scope(|| ConfigScopeIndex::build(ast, sm, pp, index));
+     if cs.has_bmi_image {
++        trace_placement_unknown(sm, "bmi-image", at);
+         return Err((PlacementReason::UnknownText, HazardCause::Other));
+     }
+     if let DefinedInMacro::Present(witness) = cs.defined_in_macro {
++        trace_placement_unknown(sm, "defined-in-macro", at);
+         return Err((reason_for(witness), HazardCause::Other));
+     }
+     if cs.system_includes_user.contains(&base) {
+@@ -1844,10 +1846,10 @@ pub(crate) fn check_config_scope_with_exemptions(
+     };
+ 
+     // R1 + R2 + R3 for `[floor.unwrap_or(base), at)` in the queried instance.
+-    check_instance_in_span_exempt(cs, base, floor, at, &exempt_locs)?;
++    check_instance_in_span_exempt(sm, cs, base, floor, at, &exempt_locs)?;
+ 
+     // R4 for `at` itself: gap `G = [at_gap_lo, at)`.
+-    check_gap_r4(pp, cs, base, at_gap_lo, at, &exempt_locs)?;
++    check_gap_r4(sm, pp, cs, base, at_gap_lo, at, &exempt_locs)?;
+ 
+     // R4 for every enclosing namespace opening `O` of `at` (from `outer`
+     // inwards, including `outer`, when `outer_first` is `Some`).
+@@ -1879,11 +1881,11 @@ pub(crate) fn check_config_scope_with_exemptions(
+                 HazardCause::SystemIncludesUserText,
+             ));
+         }
+-        check_instance_before(cs, parent_base, hash)?;
++        check_instance_before(sm, cs, parent_base, hash)?;
+         // R4 for the `#include` site on the includer path.
+         let prev_sib = index.neighbours(ast.tu, parent_base, hash).0;
+         let g_lo = prev_sib.map_or(parent_base, |m| m.span.hi);
+-        check_gap_r4(pp, cs, parent_base, g_lo, hash, &[])?;
++        check_gap_r4(sm, pp, cs, parent_base, g_lo, hash, &[])?;
+         cur_base = parent_base;
+     }
+ 
+@@ -1905,7 +1907,7 @@ pub(crate) fn check_config_scope_with_exemptions(
+         if cs.tu_system_instances.contains(&pbase) {
+             continue;
+         }
+-        check_prefix_instance(cs, pbase, pbase.with_offset(len))?;
++        check_prefix_instance(sm, cs, pbase, pbase.with_offset(len))?;
+     }
+     for inc in pp.incs() {
+         if inc.kind != IncKind::CommandLine {
+@@ -1928,7 +1930,7 @@ pub(crate) fn check_config_scope_with_exemptions(
+             continue;
+         }
+         let Some(len) = sm.file_len(cmd_file) else { continue };
+-        check_prefix_instance(cs, cmd_base, cmd_base.with_offset(len))?;
++        check_prefix_instance(sm, cs, cmd_base, cmd_base.with_offset(len))?;
+     }
+ 
+     Ok(())
+@@ -2361,12 +2363,35 @@ fn check_rule_e_on_includer_path(
+     Ok(())
+ }
+ 
++fn trace_placement_unknown(sm: &SourceManager, stage: &str, mut site: Loc) {
++    if std::env::var_os("KILN_PROBE_PLACEMENT_UNKNOWN").is_none() {
++        return;
++    }
++    let mut chain = Vec::new();
++    while let Some((file, offset)) = sm.offset_of(site) {
++        let name = sm.file_name(file);
++        let name = name.rsplit_once("/llvm/").map_or_else(
++            || name.rsplit('/').next().unwrap_or(name),
++            |(_, relative)| relative,
++        );
++        let line = sm.text(file).get(offset as usize..).unwrap_or("").lines().next().unwrap_or("");
++        chain.push(format!("{name}@{offset}:{line:?}"));
++        let parent = sm.include_loc(site);
++        if parent == site {
++            break;
++        }
++        site = parent;
++    }
++    eprintln!("wp194-unknown\t{stage}\t{}", chain.join(" <= "));
++}
++
+ fn check_prefix_instance(
++    sm: &SourceManager,
+     cs: &ConfigScopeIndex,
+     base: Loc,
+     end: Loc,
+ ) -> Result<(), (PlacementReason, HazardCause)> {
+-    check_instance_before(cs, base, end)?;
++    check_instance_before(sm, cs, base, end)?;
+     if !cs.tu_system_instances.contains(&base)
+         && let Some(inst) = cs.instances.get(&base)
+         && !inst.ends_at_boundary
+@@ -2377,14 +2402,16 @@ fn check_prefix_instance(
+ }
+ 
+ fn check_instance_before(
++    sm: &SourceManager,
+     cs: &ConfigScopeIndex,
+     base: Loc,
+     at: Loc,
+ ) -> Result<(), (PlacementReason, HazardCause)> {
+-    check_instance_in_span_exempt(cs, base, None, at, &[])
++    check_instance_in_span_exempt(sm, cs, base, None, at, &[])
+ }
+ 
+ fn check_instance_in_span_exempt(
++    sm: &SourceManager,
+     cs: &ConfigScopeIndex,
+     base: Loc,
+     floor: Option<Loc>,
+@@ -2402,6 +2429,18 @@ fn check_instance_in_span_exempt(
+     };
+     let lo = floor.unwrap_or(base).max(base);
+     if let Some(h) = inst.first_hazard_in_exempt(lo, at, exempt_locs) {
++        if h.witness.is_none() && h.cause != HazardCause::SystemIncludesUserText {
++            trace_placement_unknown(sm, &format!("r123:{:?}", h.cause), h.at);
++            let mut scan = inst;
++            let mut hazard = h;
++            while let Some(child) = scan.entered_children.iter().find(|ch| ch.hash == hazard.at) {
++                let Some(child_scan) = cs.instances.get(&child.child_base) else { break };
++                let Some(child_hazard) = child_scan.first_hazard_any() else { break };
++                trace_placement_unknown(sm, &format!("r123-child:{:?}", child_hazard.cause), child_hazard.at);
++                scan = child_scan;
++                hazard = child_hazard;
++            }
++        }
+         let reason = if h.cause == HazardCause::SystemIncludesUserText {
+             PlacementReason::SystemIncludesUserText
+         } else {
+@@ -2493,7 +2532,7 @@ fn check_enclosing_openings_r4(
+         // When `{` itself came from a macro invocation (e.g. `BEGIN_V`),
+         // extend `g_hi` past the invocation so H3 inspects that mention too.
+         let g_hi = if def.lbrace.is_macro() { lbrace_hi } else { lbrace_lo };
+-        check_gap_r4(pp, cs, o_base, g_lo, g_hi, exempt_locs)?;
++        check_gap_r4(sm, pp, cs, o_base, g_lo, g_hi, exempt_locs)?;
+ 
+         if stop_at_outer == Some(cur) {
+             break;
+@@ -2505,6 +2544,7 @@ fn check_enclosing_openings_r4(
+ 
+ /// Checks R4 rules H2, H3, and H4 on gap `[g_lo, g_hi)` within instance `base`.
+ fn check_gap_r4(
++    sm: &SourceManager,
+     pp: &PpRecord,
+     cs: &ConfigScopeIndex,
+     base: Loc,
+@@ -2519,6 +2559,7 @@ fn check_gap_r4(
+         return Err((PlacementReason::UnknownText, HazardCause::Other));
+     };
+     if inst.row_mismatch {
++        trace_placement_unknown(sm, "h2-h4-row-mismatch", g_lo);
+         return Err((PlacementReason::UnknownText, HazardCause::Other));
+     }
+     if g_hi < g_lo {
+@@ -2536,6 +2577,9 @@ fn check_gap_r4(
+             && !exempt_locs.contains(&m.lo)
+             && !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi)
+         {
++            if m.witness.is_none() {
++                trace_placement_unknown(sm, "h3-mention", m.lo);
++            }
+             return Err((reason_for(m.witness), HazardCause::Other));
+         }
+     }
+@@ -2583,9 +2627,12 @@ fn check_gap_r4(
+             continue;
+         }
+         let Some(child) = cs.instances.get(&ch.child_base) else {
++            trace_placement_unknown(sm, "h4-missing-child", ch.hash);
+             return Err((PlacementReason::UnknownText, HazardCause::Other));
+         };
+         if !child.ends_at_boundary {
++            trace_placement_unknown(sm, "h4-entered-include", ch.hash);
++            trace_placement_unknown(sm, "h4-entered-child", ch.child_base);
+             return Err((PlacementReason::UnknownText, HazardCause::Other));
+         }
+     }
+@@ -2603,6 +2650,10 @@ fn check_gap_r4(
+         }
+         let ok = opt_file.and_then(|f| cs.file_ends_at_boundary.get(&f).copied()).unwrap_or(false);
+         if !ok {
++            trace_placement_unknown(sm, "h4-skipped-include", hash);
++            if let Some(file) = opt_file {
++                trace_placement_unknown(sm, "h4-skipped-child", sm.loc(file, 0));
++            }
+             return Err((PlacementReason::UnknownText, HazardCause::Other));
+         }
+     }
