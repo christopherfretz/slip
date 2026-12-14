@@ -214,6 +214,8 @@ pub struct MigrationReport {
     pub parsed_readers: BTreeSet<Digest>,
     /// Overlay files observed in a reader that did not parse.
     pub unparsed_files: BTreeSet<Vec<u8>>,
+    /// Readers of each overlay file ordinal in the exact post-image.
+    pub post_file_readers: BTreeMap<usize, BTreeSet<Digest>>,
     /// Exact post-image diagnostic locations used to identify a failed insertion.
     pub forwarder_diagnostic_points: BTreeSet<(usize, u64)>,
     /// Each reader's independently bound primary and associated note carets.
@@ -695,6 +697,11 @@ impl Report {
             ambiguity_candidates,
             parsed_readers,
             unparsed_files,
+            post_file_readers: if overlay.is_some() {
+                post_file_readers(&readers)
+            } else {
+                BTreeMap::new()
+            },
             forwarder_diagnostic_points,
             forwarder_diagnostics: forwarder_bound()
                 .filter_map(|row| Some((row.id, row.diagnostics.as_ref()?.forwarders.clone())))
@@ -883,6 +890,18 @@ fn parse_coverage(
         }
     }
     (parsed, unparsed_files)
+}
+
+fn post_file_readers(
+    readers: &BTreeMap<Digest, &ObserverRow>,
+) -> BTreeMap<usize, BTreeSet<Digest>> {
+    let mut by_file = BTreeMap::<_, BTreeSet<_>>::new();
+    for row in readers.values() {
+        for &file in &row.post_files {
+            by_file.entry(file).or_default().insert(row.id);
+        }
+    }
+    by_file
 }
 
 // One diagnostic point must not choose between overlapping candidates. Pairs

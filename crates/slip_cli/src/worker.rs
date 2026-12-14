@@ -31,7 +31,7 @@ use slip_model::transform::{Ownership, TransformKind};
 use slip_model::{Counter, Digest, Observer, Phase, Shard, Status, Transform};
 use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
-use crate::args::WorkerArgs;
+use crate::args::{SurveyRecords, WorkerArgs};
 use crate::image::Image;
 use crate::verify_job::{Params, verify_caching_diagnostics};
 
@@ -86,8 +86,7 @@ pub struct MapTask {
     /// published as content-addressed `FactBlob`s and referenced by shard
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
-    survey_cover_records: bool,
-    survey_forwarders: bool,
+    survey_records: SurveyRecords,
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
     /// under the stored basis (`docs/wp/WP-272.md`, N-D2).
     migrate_plan: Option<MigratePlanWorker>,
@@ -291,13 +290,15 @@ impl Task for MapTask {
                     &mut self.published,
                 );
             }
-            if (self.survey_cover_records || self.survey_forwarders) && job.round != 0 {
+            if (self.survey_records.cover_records || self.survey_records.forwarders)
+                && job.round != 0
+            {
                 return Err("survey records require a round-0 survey job".to_owned());
             }
             return map_shard_survey(
                 &job.observer,
                 job.round,
-                (self.survey_cover_records, self.survey_forwarders),
+                self.survey_records,
                 rule,
                 (*files_id, ownership),
                 store,
@@ -569,7 +570,7 @@ fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
 fn map_shard_survey(
     observer: &Observer,
     round: u64,
-    (cover_records, forwarders): (bool, bool),
+    SurveyRecords { cover_records, forwarders }: SurveyRecords,
     rule: &MigrateRule,
     (files_id, ownership): (Digest, &Ownership),
     store: &Store,
@@ -833,6 +834,10 @@ fn map_shard_migrate_plan(
         .ok_or_else(|| format!("missing basis blob {}", mp.basis_id))?;
     let basis_root = slip_model::migrate::BasisRoot::from_bytes(&basis_bytes)
         .map_err(|e| format!("invalid basis {}: {e}", mp.basis_id))?;
+    let forwarders = basis_root
+        .extensions
+        .iter()
+        .any(|row| row.kind == slip_model::forwarders::BASIS_EXT_FORWARDER_STATE);
     let part_loader = StoreBasisLoader(store);
 
     let identity = |path: &[u8]| path.to_vec();
@@ -874,13 +879,15 @@ fn map_shard_migrate_plan(
                 let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
                 let options = slip_refactor::relocate::digest_options(&rules, &ro);
                 let digest_out = slip_digest::digest(input, &options);
-                let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
-                    unit,
-                    &digest_out,
-                    rule,
-                    ownership,
-                    &classify_path,
-                )?;
+                let obs_facts =
+                    slip_refactor::relocate::extract_facts_with_forwarder_introductions(
+                        unit,
+                        &digest_out,
+                        rule,
+                        ownership,
+                        &classify_path,
+                        forwarders,
+                    )?;
                 let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_judge_sites(
                     unit,
                     rule,
@@ -1183,8 +1190,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
         let _ = crate::survey_key::running_image();
     }
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
-    task.map.survey_cover_records = args.survey_cover_records;
-    task.map.survey_forwarders = args.survey_forwarders;
+    task.map.survey_records = args.survey_records;
     task.verify.closed_world = args.closed_world;
     task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {

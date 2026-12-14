@@ -248,6 +248,12 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     Ok(WrapPlan::Wrap { halves, runs, pins })
 }
 
+#[derive(Default)]
+pub(super) struct ForwarderTails {
+    pub claims: Vec<InsertClaim>,
+    pub refused: Vec<(u64, u64, String)>,
+}
+
 /// A closing cut after all members of a written namespace opening. Close the
 /// current physical chain, emit the counterpart opening, then reopen the
 /// current chain so the written closing braces and later siblings keep their
@@ -256,47 +262,62 @@ pub(super) fn plan_forwarder_tails(
     unit: &Unit<'_>,
     openings: &OpeningsAt,
     root: &WrapRoot<'_>,
-    names: (&[u8], &[u8]),
     root_end: u64,
     renamed: bool,
     planned: &FileForwarders,
     rule: &MigrateRule,
-) -> Result<(Vec<InsertClaim>, Vec<(u64, u64)>), String> {
-    let mut claims = Vec::new();
-    let mut refused = Vec::new();
+) -> Result<ForwarderTails, String> {
+    let names = (
+        rule.from.last().ok_or("forwarder source is empty")?.as_slice(),
+        rule.to.last().ok_or("forwarder destination is empty")?.as_slice(),
+    );
+    let mut tails = ForwarderTails::default();
     let entries = planned.entries.iter().filter(|entry| {
         entry.half.at_end() && root.open_offset <= entry.opening && entry.at < root_end
     });
     for ((opening, at), group) in &group_tails(entries) {
         let cut = offset32(*at)?;
         let certificate = (|| {
-            let inner = openings.innermost(unit, root.file, *opening).ok().flatten()?;
-            let chain = openings::plain_chain(unit, root.decl, inner).ok()?;
+            let inner = openings
+                .innermost(unit, root.file, *opening)
+                .map_err(|()| placement_note(PlacementReason::MultipleInstances))?
+                .ok_or_else(|| "placement:opening_mismatch".to_owned())?;
+            let chain = openings::plain_chain(unit, root.decl, inner)
+                .map_err(|failure| failure.why.note())?;
             let groups = brace_groups(unit, &chain, root.decl);
-            if reopen_macro(unit, &groups, names).is_some()
-                || unit.placement_admissible(root.file, cut).ok()?.opening != inner
-            {
-                return None;
+            if let Some(name) = reopen_macro(unit, &groups, names) {
+                return Err(format!("macro_name:{}", String::from_utf8_lossy(name)));
             }
-            let brace = unit.ast().namespace_def(inner)?.rbrace?;
+            if unit.placement_admissible(root.file, cut).map_err(placement_note)?.opening != inner {
+                return Err("placement:opening_mismatch".to_owned());
+            }
             let sm = unit.sm();
-            if brace.is_macro() || sm.offset_of(brace) != Some((root.file, cut)) {
-                return None;
-            }
-            let (file, hi) = sm.offset_of(unit.token_end(brace)?)?;
-            (file == root.file && cut < hi).then_some((groups, u64::from(hi)))
+            let hi = unit
+                .ast()
+                .namespace_def(inner)
+                .and_then(|def| def.rbrace)
+                .filter(|brace| !brace.is_macro() && sm.offset_of(*brace) == Some((root.file, cut)))
+                .and_then(|brace| unit.token_end(brace))
+                .and_then(|end| sm.offset_of(end))
+                .filter(|&(file, hi)| file == root.file && cut < hi)
+                .map(|(_, hi)| u64::from(hi))
+                .ok_or_else(|| "placement:bound_token".to_owned())?;
+            Ok((groups, hi))
         })();
-        let Some((groups, hi)) = certificate else {
-            refused.push((*opening, *at));
-            continue;
+        let (groups, hi) = match certificate {
+            Ok(parts) => parts,
+            Err(reason) => {
+                tails.refused.push((*opening, *at, reason));
+                continue;
+            }
         };
         let (middle, units) = super::forwarders::render(group.iter().copied(), rule)?;
         let pieces = half_pieces(&groups, if renamed { names.1 } else { names.0 }, middle);
         let guard = TokenRange { lo: *at, hi };
         let subjects: Vec<_> = units.into_iter().collect();
-        claims.push(insert_claim(*at, LEAD_ORDER, guard, &pieces, &subjects, false));
+        tails.claims.push(insert_claim(*at, LEAD_ORDER, guard, &pieces, &subjects, false));
     }
-    Ok((claims, refused))
+    Ok(tails)
 }
 
 fn group_tails<'a>(

@@ -35,7 +35,7 @@ use crate::transform::reduce::{JudgeClaims, reduce_round_with_claims};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
 /// Keeps internal judge map and verify shards outside ordinary rounds.
-const FIRST_JUDGE_ROUND: u64 = 1 << 63;
+pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 
 pub(super) struct Driver {
     next_round: u64,
@@ -64,6 +64,14 @@ impl Default for Driver {
 }
 
 impl Driver {
+    pub(super) fn take_verify_round(&mut self) -> Result<u64> {
+        let round = self.next_round;
+        self.next_round = round
+            .checked_add(1)
+            .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+        Ok(round)
+    }
+
     pub(super) fn next_stage(self) -> Self {
         Self {
             next_round: self.next_round,
@@ -337,10 +345,7 @@ impl Basis<'_> {
                 declared = Some((id, decl));
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
-            let round = driver.next_round;
-            driver.next_round = round
-                .checked_add(1)
-                .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+            let round = driver.take_verify_round()?;
             let args = VerifyArgs {
                 plan: OsString::from(self.plan_id.to_string()),
                 round,
@@ -387,9 +392,12 @@ impl Basis<'_> {
             let mut readers_blinded_by_forwarders = BTreeSet::new();
             if driver.lift {
                 for (&reader, errors) in &checked.parse_diagnostics {
-                    if forwarder_image
-                        .all_errors_in_refuted_statements(&overlay, errors, &diagnosed)
-                    {
+                    if forwarder_image.all_errors_in_refuted_statements(
+                        &overlay,
+                        errors.total,
+                        checked.forwarder_diagnostics.get(&reader).map_or(&[], Vec::as_slice),
+                        &diagnosed,
+                    ) {
                         readers_blinded_by_forwarders.insert(reader);
                         continue;
                     }
@@ -756,6 +764,7 @@ mod tests {
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([reader]),
             unparsed_files: BTreeSet::new(),
+            post_file_readers: BTreeMap::new(),
             forwarder_diagnostic_points: BTreeSet::new(),
             forwarder_diagnostics: BTreeMap::new(),
             parse_diagnostics: BTreeMap::new(),
@@ -821,6 +830,7 @@ mod tests {
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::new(),
             unparsed_files: BTreeSet::from([prior.0.clone()]),
+            post_file_readers: BTreeMap::new(),
             forwarder_diagnostic_points: BTreeSet::new(),
             forwarder_diagnostics: BTreeMap::new(),
             parse_diagnostics: BTreeMap::new(),

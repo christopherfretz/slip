@@ -3,20 +3,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use slip_model::declared::Forwarder as DeclaredForwarder;
+use slip_model::declared::{Forwarder as DeclaredForwarder, ForwarderPoint, ForwarderReason};
 use slip_model::edits::Side;
 use slip_model::editset::{Cause, EditSet};
 use slip_model::forwarders::{
-    BASIS_FILE_EXT_FORWARDERS, BridgeLimit, BridgePair, FileForwarders, Forwarder,
-    ForwarderPaths, ForwarderState,
+    BASIS_FILE_EXT_FORWARDERS, BridgeLimit, BridgePair, FileForwarders, Forwarder, ForwarderPaths,
+    ForwarderState,
 };
 use slip_model::hash::content_digest;
+use slip_model::json::Value;
 use slip_model::migrate::MigrateRule;
 use slip_model::overlay::{Overlay, OverlayFile};
 use slip_model::{Digest, Piece};
 use slip_reduce::fold::FoldOutput;
 use slip_verify::forwarders::ForwarderUse;
-use slip_verify::run::migration::{MigrationReason, MigrationReport, ParseDiagnostics};
+use slip_verify::run::migration::{ForwarderDiagnostic, MigrationReport};
 
 use super::UnitTrack;
 use crate::commands::{Failure, Result};
@@ -76,6 +77,10 @@ impl Forwarders {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    pub fn in_file(&self, path: &[u8]) -> bool {
+        self.entries.iter().any(|entry| entry.file == path)
     }
 
     pub fn declarations(&self) -> Vec<DeclaredForwarder> {
@@ -162,7 +167,11 @@ impl Forwarders {
             .filter_map(|row| {
                 let cut =
                     row.report.message.strip_prefix(b"stay_not_honoured: forwarder_cut_seam:")?;
-                let (opening, at) = std::str::from_utf8(cut).ok()?.split_once(':')?;
+                let (opening, at) = std::str::from_utf8(cut)
+                    .ok()?
+                    .split_ascii_whitespace()
+                    .next()?
+                    .split_once(':')?;
                 Some((
                     row.report.place?.file,
                     opening.parse::<u64>().ok()?,
@@ -329,6 +338,33 @@ impl Image<'_> {
             && self.ranges.get(&index).is_some_and(|span| span.contains(&offset))
     }
 
+    fn observes_point(&self, index: usize, point: ForwarderPoint) -> bool {
+        let entry = &self.forwarders.entries[index];
+        point.forwarder == entry.declaration.id()
+            && point.file == content_digest(&entry.file)
+            && self.ranges.get(&index).is_some_and(|span| span.contains(&point.offset))
+    }
+
+    fn diagnostic_at(
+        &self,
+        overlay: &Overlay,
+        index: usize,
+        diagnostic: &ForwarderDiagnostic,
+    ) -> Option<BridgeLimit> {
+        if diagnostic
+            .primary
+            .is_some_and(|(file, at)| self.contains_point(overlay, index, file, at))
+        {
+            return Some(reason(diagnostic.primary_reason));
+        }
+        (diagnostic.primary_reason == ForwarderReason::Conflict
+            && diagnostic
+                .notes
+                .iter()
+                .any(|&(file, at)| self.contains_point(overlay, index, file, at)))
+        .then_some(BridgeLimit::Conflict)
+    }
+
     pub fn diagnosed(
         &self,
         overlay: &Overlay,
@@ -336,12 +372,19 @@ impl Image<'_> {
     ) -> BTreeMap<BridgePair, BridgeLimit> {
         let mut pairs = BTreeMap::new();
         for (index, entry) in self.forwarders.entries.iter().enumerate() {
-            if report
-                .forwarder_diagnostic_points
-                .iter()
-                .any(|&(file, offset)| self.contains_point(overlay, index, file, offset))
-            {
-                add_pairs(&mut pairs, entry);
+            let typed = report
+                .forwarder_refutations
+                .values()
+                .flatten()
+                .filter(|row| self.observes_point(index, row.point))
+                .map(|row| reason(row.reason));
+            let diagnostics = report
+                .forwarder_diagnostics
+                .values()
+                .flatten()
+                .filter_map(|row| self.diagnostic_at(overlay, index, row));
+            if let Some(limit) = typed.chain(diagnostics).min() {
+                pairs.extend(entry.plan.uses.iter().map(|site| (site.pair, limit)));
             }
         }
         pairs
@@ -350,14 +393,15 @@ impl Image<'_> {
     pub fn all_errors_in_refuted_statements(
         &self,
         overlay: &Overlay,
-        errors: &ParseDiagnostics,
+        count: u64,
+        diagnostics: &[ForwarderDiagnostic],
         failed: &BTreeMap<BridgePair, BridgeLimit>,
     ) -> bool {
-        errors.total > 0
-            && errors.overlay_points.len() as u64 == errors.total
-            && errors.overlay_points.iter().all(|&(file, offset)| {
+        count > 0
+            && diagnostics.len() as u64 == count
+            && diagnostics.iter().all(|row| {
                 self.forwarders.entries.iter().enumerate().any(|(index, entry)| {
-                    self.contains_point(overlay, index, file, offset)
+                    self.diagnostic_at(overlay, index, row).is_some()
                         && entry.plan.uses.iter().any(|usage| failed.contains_key(&usage.pair))
                 })
             })
@@ -390,81 +434,115 @@ impl Image<'_> {
         report: &MigrationReport,
         tracks: &[UnitTrack],
     ) -> ImageAssessment {
-        let mut direct = BTreeMap::new();
+        let direct = self.diagnosed(overlay, report);
         let mut missing = BTreeMap::new();
         let mut proved = BTreeSet::new();
         for (index, entry) in self.forwarders.entries.iter().enumerate() {
-            let id = entry.declaration.id();
-            let endpoints = |keys: &BTreeSet<Digest>| {
-                entry.plan.uses.iter().any(|site| {
-                    keys.contains(&site.pair.holder) || keys.contains(&site.pair.candidate)
-                })
-            };
-            let implicated = report.forwarder_refusals.values().any(|keys| keys.contains(&id))
-                || report
-                    .forwarder_diagnostic_points
-                    .iter()
-                    .any(|&(file, offset)| self.contains_point(overlay, index, file, offset))
-                || endpoints(&report.forwarder_comparison_keys)
-                || report.forwarder_uses.values().flatten().any(|row| {
-                    row.forwarder == id
-                        && row.route.holder.is_some_and(|holder| {
-                            report.forwarder_comparison_keys.contains(&holder)
-                        })
-                });
-            if implicated {
-                add_pairs(&mut direct, entry);
+            if entry.plan.uses.iter().any(|usage| direct.contains_key(&usage.pair)) {
                 continue;
             }
-            let readers: BTreeSet<_> = tracks
+            let receipts = |reader: Digest| {
+                report.forwarder_observations.get(&reader).is_some_and(|receipts| {
+                    receipts.iter().any(|row| self.observes_point(index, row.point()))
+                })
+            };
+            if report.forwarder_observations.keys().copied().any(receipts) {
+                proved.insert(ProofKey::of(entry));
+            }
+            let post_readers = overlay
+                .files
+                .binary_search_by(|file| file.path.cmp(&entry.file))
+                .ok()
+                .and_then(|file| report.post_file_readers.get(&file))
+                .into_iter()
+                .flatten()
+                .copied();
+            let mut readers = tracks
                 .iter()
                 .filter(|track| track.inputs.contains(&entry.file))
                 .map(|track| track.observer)
-                .collect();
-            let parsed = report.reparsed_file(&entry.file, readers.iter().copied());
-            let file = content_digest(&entry.file);
-            let observed = self.ranges.get(&index).is_some_and(|span| {
-                readers.iter().all(|reader| {
-                    report.forwarder_observations.get(reader).is_some_and(|receipts| {
-                        receipts.iter().any(|r| {
-                            r.forwarder == id && r.file == file && span.contains(&r.offset)
-                        })
-                    })
-                })
-            });
-            let compromised = report.observers.iter().any(|reader| {
-                let affected = readers.contains(&reader.observer)
-                    || report
-                        .forwarder_uses
-                        .get(&reader.observer)
-                        .is_some_and(|uses| uses.iter().any(|usage| usage.forwarder == id));
-                affected
-                    && (report.forwarder_incomplete_comparisons.contains(&reader.observer)
-                        || reader.reasons.iter().any(|reason| {
-                            matches!(
-                                reason,
-                                MigrationReason::Coverage
-                                    | MigrationReason::Spelling
-                                    | MigrationReason::Stale
-                                    | MigrationReason::Ownership
-                            )
-                        })
-                        || (report.unattributed.contains(&reader.observer)
-                            && report.forwarder_uses.get(&reader.observer).is_some_and(|uses| {
-                                uses.iter().any(|usage| {
-                                    usage.forwarder == id && usage.route.holder.is_none()
-                                })
-                            })))
-            });
-            if !parsed || !observed || compromised {
-                add_pairs(&mut missing, entry);
-            } else {
-                proved.insert(ProofKey::of(entry));
+                .chain(post_readers);
+            if !report.reparsed_file(&entry.file, readers.clone()) || !readers.all(receipts) {
+                missing.extend(
+                    entry.plan.uses.iter().map(|site| (site.pair, BridgeLimit::MissingReceipt)),
+                );
             }
         }
-        // Retry only the attributed failures first. Their parse failures
-        // can hide otherwise valid blocks in the same units.
         ImageAssessment { refused: if direct.is_empty() { missing } else { direct }, proved }
+    }
+
+    pub fn advertisement(&self, report: &MigrationReport) -> Advertisement {
+        let mut advertised = Advertisement::default();
+        let paths: BTreeMap<_, _> = self
+            .forwarders
+            .entries
+            .iter()
+            .map(|entry| (content_digest(&entry.file), String::from_utf8_lossy(&entry.file)))
+            .collect();
+        for (index, entry) in self.forwarders.entries.iter().enumerate() {
+            let file = paths[&content_digest(&entry.file)].to_string();
+            let namespace = entry
+                .plan
+                .target
+                .scope
+                .iter()
+                .map(|seg| String::from_utf8_lossy(&seg.name))
+                .collect::<Vec<_>>()
+                .join("::");
+            let name = String::from_utf8_lossy(&entry.plan.target.spelling).into_owned();
+            let mut chains = BTreeSet::new();
+            let mut readers = Vec::new();
+            let mut listed = 0;
+            let mut unlisted = 0;
+            for (&reader, rows) in &report.forwarder_observations {
+                if !rows.iter().any(|row| self.observes_point(index, row.point())) {
+                    continue;
+                }
+                readers.push(reader.to_string());
+                for chain in report.forwarder_chains.get(&reader).into_iter().flatten() {
+                    if chain.steps.first().is_some_and(|&point| self.observes_point(index, point)) {
+                        advertised.entities.insert(chain.entity);
+                        let steps = chain
+                            .steps
+                            .iter()
+                            .map(|point| {
+                                paths
+                                    .get(&point.file)
+                                    .map_or_else(|| point.file.to_string(), ToString::to_string)
+                                    + ":"
+                                    + &point.offset.to_string()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(">");
+                        chains.insert(format!("{}={steps}", chain.entity));
+                    }
+                }
+                for site in report.forwarder_sites.get(&reader).into_iter().flatten() {
+                    if self.observes_point(index, site.point) {
+                        if site.listed {
+                            listed += 1;
+                        } else {
+                            unlisted += 1;
+                        }
+                    }
+                }
+            }
+            let direction = if entry.plan.half.into_old() { "into_old" } else { "into_new" };
+            advertised.names.insert((direction, namespace.clone(), name.clone()));
+            advertised.unlisted += unlisted;
+            advertised.rows.push(AdvertisementRow {
+                file,
+                at: entry.plan.at,
+                direction,
+                namespace,
+                name,
+                chains: chains.into_iter().collect(),
+                readers,
+                listed,
+                unlisted,
+            });
+        }
+        advertised
     }
 
     pub fn targets(&self, report: &MigrationReport) -> Targets {
@@ -491,4 +569,101 @@ impl Image<'_> {
 
 fn add_pairs(refused: &mut BTreeMap<BridgePair, BridgeLimit>, entry: &Entry) {
     refused.extend(entry.plan.uses.iter().map(|site| (site.pair, BridgeLimit::PostImage)));
+}
+
+fn reason(why: ForwarderReason) -> BridgeLimit {
+    match why {
+        ForwarderReason::NamesNothing => BridgeLimit::NamesNothing,
+        ForwarderReason::Conflict => BridgeLimit::Conflict,
+        ForwarderReason::OutsideMirror => BridgeLimit::OutsideMirror,
+        ForwarderReason::NotFunction => BridgeLimit::NotFunction,
+        ForwarderReason::Hidden => BridgeLimit::Hidden,
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Advertisement {
+    rows: Vec<AdvertisementRow>,
+    names: BTreeSet<(&'static str, String, String)>,
+    pub entities: BTreeSet<Digest>,
+    unlisted: u64,
+}
+
+struct AdvertisementRow {
+    file: String,
+    at: u64,
+    direction: &'static str,
+    namespace: String,
+    name: String,
+    chains: Vec<String>,
+    readers: Vec<String>,
+    listed: u64,
+    unlisted: u64,
+}
+
+impl Advertisement {
+    pub fn tsv(&self) -> String {
+        use std::fmt::Write;
+        let mut out = "file\toffset\tdirection\tnamespace\tname\tentities_with_chains\treaders\tsites_listed\tsites_unlisted\n".to_owned();
+        for row in &self.rows {
+            let _ = writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                row.file,
+                row.at,
+                row.direction,
+                row.namespace,
+                row.name,
+                row.chains.join(","),
+                row.readers.join(","),
+                row.listed,
+                row.unlisted
+            );
+        }
+        out
+    }
+
+    #[allow(clippy::cast_precision_loss, reason = "percentage is display telemetry")]
+    pub fn json(&self, owned: u64) -> Value {
+        use super::{json_obj, json_u64};
+        let entities = self.entities.len() as u64;
+        json_obj(vec![
+            ("declarations", json_u64(self.rows.len() as u64)),
+            ("names", json_u64(self.names.len() as u64)),
+            ("entities", json_u64(entities)),
+            ("entities_pct_owned", Value::Float((entities as f64) * 100.0 / (owned.max(1) as f64))),
+            ("sites_unlisted", json_u64(self.unlisted)),
+            (
+                "statements",
+                Value::Array(
+                    self.rows
+                        .iter()
+                        .map(|row| {
+                            json_obj(vec![
+                                ("file", Value::Str(row.file.clone())),
+                                ("offset", json_u64(row.at)),
+                                ("direction", Value::Str(row.direction.into())),
+                                ("namespace", Value::Str(row.namespace.clone())),
+                                ("name", Value::Str(row.name.clone())),
+                                (
+                                    "entities_with_chains",
+                                    Value::Array(
+                                        row.chains.iter().cloned().map(Value::Str).collect(),
+                                    ),
+                                ),
+                                (
+                                    "readers",
+                                    Value::Array(
+                                        row.readers.iter().cloned().map(Value::Str).collect(),
+                                    ),
+                                ),
+                                ("sites_listed", json_u64(row.listed)),
+                                ("sites_unlisted", json_u64(row.unlisted)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
 }

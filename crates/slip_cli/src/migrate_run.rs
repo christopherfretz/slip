@@ -70,6 +70,7 @@ mod forwarders;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+mod stage_verify;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -419,9 +420,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         lift: StageSummary::unavailable("floor_unavailable"),
         result: "floor",
     });
+    let mut advertisement = forwarders::Advertisement::default();
     if a.forwarders && floor.accepted() {
         let image = build_stage_image(&store, &mut floor)?;
-        let floor_summary = StageSummary::of(&floor, Some(image.0));
+        let mut floor_summary = StageSummary::of(&floor, Some(image.0));
         floor.final_judged = Some(image);
         write_store_file_atomic(
             &store,
@@ -460,10 +462,57 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 match build_stage_image(&store, &mut lift) {
                     Ok(image) => {
                         lift_summary.overlay = Some(image.0);
-                        lift.final_judged = Some(image);
-                        lift.plan_metrics = floor.plan_metrics;
-                        floor = lift;
-                        result = "lift";
+                        let mut driver = std::mem::take(&mut lift.judge);
+                        let check = stage_verify::compare(
+                            &planner,
+                            &floor,
+                            &lift,
+                            &image,
+                            &mut driver,
+                            err,
+                        );
+                        match check {
+                            Ok(check) => {
+                                floor.plan_metrics.add(&check.metrics);
+                                floor_summary.verdicts = check.floor.verdicts_json();
+                                lift_summary.verdicts = check.lift.verdicts_json();
+                                lift_summary.regressed = check.lost.iter().copied().collect();
+                                let owned = lift.final_fold.as_ref().map_or(0, |fold| {
+                                    (fold.mover_units.len() + fold.stayer_units.len()) as u64
+                                });
+                                lift_summary.statements = check.advertisement.json(owned);
+                                if check.keeps_floor()
+                                    && check.advertisement.entities.len() as u64 * 10 <= owned
+                                {
+                                    advertisement = check.advertisement;
+                                    lift.final_judged = Some(image);
+                                    lift.plan_metrics = floor.plan_metrics;
+                                    floor = lift;
+                                    result = "lift";
+                                } else {
+                                    lift_summary.accepted = false;
+                                    let reason = if check.missing_receipts {
+                                        "lift_receipt_missing"
+                                    } else if check.keeps_floor() {
+                                        "forwarder_kill"
+                                    } else {
+                                        "floor_verdict_regressed"
+                                    };
+                                    reason.clone_into(&mut lift_summary.stop_reason);
+                                }
+                            }
+                            Err(Failure::Interrupted) => return Err(Failure::Interrupted),
+                            Err(e) => {
+                                writeln!(
+                                    err,
+                                    "slip: migrate run: lift certification failed: {e:?}"
+                                )
+                                .ok();
+                                lift_summary.accepted = false;
+                                "lift_verification_failed"
+                                    .clone_into(&mut lift_summary.stop_reason);
+                            }
+                        }
                     }
                     Err(e) => {
                         writeln!(err, "slip: migrate run: lift image failed: {e:?}").ok();
@@ -474,6 +523,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
         comparison = Some(StageComparison { floor: floor_summary, lift: lift_summary, result });
+    }
+    if a.forwarders {
+        write_store_file_atomic(&store, "forwarders.tsv", advertisement.tsv().as_bytes())?;
     }
     let StagePlan {
         rounds,
@@ -697,6 +749,9 @@ struct StageSummary {
     accepted: bool,
     stop_reason: String,
     overlay: Option<Digest>,
+    verdicts: Value,
+    statements: Value,
+    regressed: Vec<Digest>,
 }
 
 impl StageSummary {
@@ -712,6 +767,9 @@ impl StageSummary {
             accepted: stage.accepted(),
             stop_reason: stage.final_stop_reason.clone(),
             overlay,
+            verdicts: Value::Null,
+            statements: Value::Null,
+            regressed: Vec::new(),
         }
     }
 
@@ -724,6 +782,9 @@ impl StageSummary {
             accepted: false,
             stop_reason: reason.to_owned(),
             overlay: None,
+            verdicts: Value::Null,
+            statements: Value::Null,
+            regressed: Vec::new(),
         }
     }
 
@@ -737,6 +798,12 @@ impl StageSummary {
             ("accepted", Value::Bool(self.accepted)),
             ("stop_reason", Value::Str(self.stop_reason.clone())),
             ("overlay", self.overlay.map_or(Value::Null, |id| Value::Str(id.to_string()))),
+            ("verdicts", self.verdicts.clone()),
+            ("advertisement", self.statements.clone()),
+            (
+                "regressed",
+                Value::Array(self.regressed.iter().map(|id| Value::Str(id.to_string())).collect()),
+            ),
         ])
     }
 }
@@ -2670,6 +2737,15 @@ fn forwarder_summary(
             *reinstated.entry(reason.name().to_owned()).or_default() += 1;
         }
     }
+    let mut limits = BTreeMap::new();
+    let mut requested_pairs = 0;
+    for counter in &fold.counters {
+        if counter.name == "forwarders.requested_pairs" {
+            requested_pairs = counter.value;
+        } else if let Some(reason) = counter.name.strip_prefix("forwarders.fold_limit.") {
+            limits.insert(reason.to_owned(), counter.value);
+        }
+    }
     let image = last.filter(|_| applied);
     let count = |f: fn(&RoundSummary) -> u64| image.map_or(0, f);
     let declarations = count(|r| r.forwarder_declarations);
@@ -2680,6 +2756,8 @@ fn forwarder_summary(
         ("entities", json_u64(entities)),
         ("bridged_sites", json_u64(count(|r| r.forwarder_sites))),
         ("observed_sites", json_u64(count(|r| r.forwarder_routes))),
+        ("requested_pairs", json_u64(requested_pairs)),
+        ("fold_limits", map_to_json(&limits)),
         ("reinstated", map_to_json(&reinstated)),
         ("kill", Value::Bool(entities.saturating_mul(10) > owned)),
     ])

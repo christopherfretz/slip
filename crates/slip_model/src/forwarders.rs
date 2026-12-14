@@ -57,6 +57,11 @@ pub enum BridgeLimit {
     InlineNamespace = 11,
     DestinationResident = 12,
     NotFunction = 13,
+    NamesNothing = 14,
+    Conflict = 15,
+    OutsideMirror = 16,
+    Hidden = 17,
+    MissingReceipt = 18,
 }
 
 impl BridgeLimit {
@@ -75,6 +80,11 @@ impl BridgeLimit {
             Self::InlineNamespace => "inline_namespace",
             Self::DestinationResident => "destination_resident",
             Self::NotFunction => "not_function",
+            Self::NamesNothing => "names_nothing",
+            Self::Conflict => "conflict",
+            Self::OutsideMirror => "outside_mirror",
+            Self::Hidden => "hidden",
+            Self::MissingReceipt => "missing_receipt",
         }
     }
 
@@ -93,6 +103,11 @@ impl BridgeLimit {
             11 => Ok(Self::InlineNamespace),
             12 => Ok(Self::DestinationResident),
             13 => Ok(Self::NotFunction),
+            14 => Ok(Self::NamesNothing),
+            15 => Ok(Self::Conflict),
+            16 => Ok(Self::OutsideMirror),
+            17 => Ok(Self::Hidden),
+            18 => Ok(Self::MissingReceipt),
             _ => Err(malformed(d, "unknown ordinary bridge limit")),
         }
     }
@@ -343,9 +358,8 @@ pub enum ForwarderHalf {
 impl ForwarderHalf {
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Lead | Self::Trail => "A-next",
             Self::EndOld | Self::EndNew => "A-next-end",
-            Self::NextOld | Self::NextNew => "A-next",
+            Self::Lead | Self::Trail | Self::NextOld | Self::NextNew => "A-next",
         }
     }
 

@@ -13,7 +13,12 @@ pub(super) fn at_half(
     at: u64,
     half: ForwarderHalf,
 ) -> impl Iterator<Item = &Forwarder> {
-    planned.entries.iter().filter(move |f| f.opening == opening && f.at == at && !f.half.at_end() && f.half.is_trailing() == half.is_trailing())
+    planned.entries.iter().filter(move |f| {
+        f.opening == opening
+            && f.at == at
+            && !f.half.at_end()
+            && f.half.is_trailing() == half.is_trailing()
+    })
 }
 
 pub(super) fn render<'a>(

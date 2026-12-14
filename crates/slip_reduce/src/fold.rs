@@ -13,7 +13,8 @@ use std::fmt;
 use slip_model::Digest;
 use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::forwarders::{
-    BASIS_EXT_FORWARDER_STATE, BridgeLimit, BridgePair, ForwarderState, IntroductionsFact, OrdinaryLookupFact,
+    BASIS_EXT_FORWARDER_STATE, BridgeLimit, BridgePair, ForwarderState, IntroductionsFact,
+    OrdinaryLookupFact,
 };
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
@@ -22,17 +23,18 @@ use slip_model::migrate::{
     BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind,
     Consulted, DefinedFact, DestinationExtension, DestinationFact, DestinationKind,
     DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact, FACT_KIND_DEFINED,
-    FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
-    FACT_KIND_FORWARDER_INTRODUCTIONS, FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
-    LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy,
-    PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet,
-    RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit,
-    UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
+    FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_FORWARDER_INTRODUCTIONS,
+    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP,
+    FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES,
+    FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass,
+    HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact,
+    MigrateRule, NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipFact,
+    PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap,
+    RootMoverSet, RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef,
+    UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
+    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
+    consult_stay_key, is_wildcard_target, local_unit_key, normalise_signature,
+    parse_namespace_path,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
@@ -1796,7 +1798,10 @@ fn fold_once(
                 }
                 FACT_KIND_FORWARDER_INTRODUCTIONS if options.forwarders.is_some() => {
                     let fact = IntroductionsFact::from_bytes(&row.payload).map_err(|e| {
-                        FoldError::BadBlob { blob: blob_id, detail: format!("forwarder introductions: {e}") }
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("forwarder introductions: {e}"),
+                        }
                     })?;
                     bridges.record_introductions(&blob.file, fact);
                 }
@@ -3353,12 +3358,8 @@ fn fold_once(
     }
 
     if let Some(state) = &options.forwarders {
-        let (forwarders, refused) = bridges.place(
-            |key| stay_set.contains_key(key),
-            state,
-            &file_parts,
-            &options.rule,
-        );
+        let (forwarders, refused) =
+            bridges.place(|key| stay_set.contains_key(key), state, &file_parts, &options.rule);
         if !refused.is_empty() {
             return Err(FoldError::RetryForwarders(refused));
         }
@@ -3599,6 +3600,9 @@ fn fold_once(
             policy_only
                 .is_some()
                 .then(|| Counter { name: "m4.fold.outside_only".to_owned(), value: outside_only }),
+        )
+        .chain(
+            options.forwarders.as_ref().map(|state| bridges.counters(state)).into_iter().flatten(),
         )
         .collect(),
     })
@@ -4314,6 +4318,11 @@ fn ordinary_bridge_arm(limit: BridgeLimit) -> &'static str {
         BridgeLimit::InlineNamespace => "ordinary_lookup:inline_namespace",
         BridgeLimit::DestinationResident => "ordinary_lookup:destination_resident",
         BridgeLimit::NotFunction => "ordinary_lookup:not_function",
+        BridgeLimit::NamesNothing => "ordinary_lookup:names_nothing",
+        BridgeLimit::Conflict => "ordinary_lookup:conflict",
+        BridgeLimit::OutsideMirror => "ordinary_lookup:outside_mirror",
+        BridgeLimit::Hidden => "ordinary_lookup:hidden",
+        BridgeLimit::MissingReceipt => "ordinary_lookup:missing_receipt",
     }
 }
 

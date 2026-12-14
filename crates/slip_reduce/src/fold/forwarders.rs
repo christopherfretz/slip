@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::forwarders::{
     BridgeLimit, BridgePair, BridgeUse, FileForwarders, Forwarder, ForwarderHalf, ForwarderState,
     Introduction, IntroductionsFact, NameLimit, OrdinaryBridge,
 };
 use slip_model::migrate::{BlockDisposition, FileBasisPart, MigrateRule};
+use slip_model::{Counter, Digest};
 
 #[derive(Default)]
 pub(super) struct Bridges {
@@ -25,14 +25,20 @@ struct Witnesses {
 impl Bridges {
     pub(super) fn record_introductions(&mut self, file: &[u8], facts: IntroductionsFact) {
         for introduction in facts.members {
-            self.introductions.entry(introduction.key).or_default().insert((file.to_vec(), introduction));
+            self.introductions
+                .entry(introduction.key)
+                .or_default()
+                .insert((file.to_vec(), introduction));
         }
         for (name, limit) in facts.limits {
             let limit = match limit {
                 NameLimit::NotFunction => BridgeLimit::NotFunction,
                 NameLimit::DestinationResident => BridgeLimit::DestinationResident,
             };
-            self.name_limits.entry(name).and_modify(|old| *old = (*old).min(limit)).or_insert(limit);
+            self.name_limits
+                .entry(name)
+                .and_modify(|old| *old = (*old).min(limit))
+                .or_insert(limit);
         }
     }
 
@@ -61,12 +67,41 @@ impl Bridges {
         if let Some(&limit) = self.ties.get(&pair) {
             return Some(limit);
         }
-        let Some(target) = self.by_pair.get(&pair).and_then(|witness| witness.target.as_ref()) else {
+        let Some(target) = self.by_pair.get(&pair).and_then(|witness| witness.target.as_ref())
+        else {
             return Some(BridgeLimit::LegacyFact);
         };
         self.name_limits.get(target).copied().or_else(|| {
-            (!self.introductions.contains_key(&pair.candidate)).then_some(BridgeLimit::NoIntroduction)
+            (!self.introductions.contains_key(&pair.candidate))
+                .then_some(BridgeLimit::NoIntroduction)
         })
+    }
+
+    pub(super) fn counters(&self, state: &ForwarderState) -> Vec<Counter> {
+        let mut limits = BTreeMap::new();
+        for &pair in self.by_pair.keys() {
+            if let Some(limit) = self.keep(pair, state)
+                && matches!(
+                    limit,
+                    BridgeLimit::NoIntroduction
+                        | BridgeLimit::NoSeam
+                        | BridgeLimit::DestinationResident
+                        | BridgeLimit::NotFunction
+                        | BridgeLimit::InlineNamespace
+                )
+            {
+                *limits.entry(limit).or_insert(0) += 1;
+            }
+        }
+        std::iter::once(Counter {
+            name: "forwarders.requested_pairs".into(),
+            value: self.by_pair.len() as u64,
+        })
+        .chain(limits.into_iter().map(|(limit, value)| Counter {
+            name: format!("forwarders.fold_limit.{}", limit.name()),
+            value,
+        }))
+        .collect()
     }
 
     pub(super) fn place(
@@ -90,7 +125,8 @@ impl Bridges {
                 refused.insert(pair, BridgeLimit::NoSeam);
                 continue;
             }
-            let Some(anchors) = self.introductions[&pair.candidate].iter()
+            let Some(anchors) = self.introductions[&pair.candidate]
+                .iter()
                 .map(|(file, introduction)| {
                     anchor(parts.get(file)?, *introduction, candidate_stays)
                         .map(|(opening, at, half)| (file, opening, at, half))
@@ -101,8 +137,10 @@ impl Bridges {
                 continue;
             };
             for (file, opening, at, half) in anchors {
-                groups.entry((file, opening, at, half, target.clone()))
-                    .or_default().extend(witness.sites.iter().cloned());
+                groups
+                    .entry((file, opening, at, half, target.clone()))
+                    .or_default()
+                    .extend(witness.sites.iter().cloned());
             }
         }
         let mut files = BTreeMap::<_, FileForwarders>::new();
@@ -129,35 +167,45 @@ fn anchor(
 ) -> Option<(u64, u64, ForwarderHalf)> {
     let opening = part.blocks.iter().find(|block| block.open_offset == introduction.opening)?;
     if part.blocks.iter().any(|block| {
-        block.open_offset <= introduction.opening && opening.close_offset <= block.close_offset
+        block.open_offset <= introduction.opening
+            && opening.close_offset <= block.close_offset
             && !block.refusals.is_empty()
-    })
-        || introduction.lo < opening.body_lo || introduction.hi > opening.body_hi
+    }) || introduction.lo < opening.body_lo
+        || introduction.hi > opening.body_hi
     {
         return None;
     }
-    let covering = part.blocks.iter().flat_map(|block| {
-        block.runs.iter().map(move |run| (block.open_offset, run))
-    }).filter(|(_, run)| run.lo <= introduction.lo && introduction.hi <= run.hi)
+    let covering = part
+        .blocks
+        .iter()
+        .flat_map(|block| block.runs.iter().map(move |run| (block.open_offset, run)))
+        .filter(|(_, run)| run.lo <= introduction.lo && introduction.hi <= run.hi)
         .min_by_key(|(offset, run)| (run.hi, *offset));
 
     if candidate_stays {
         if let Some((offset, run)) = covering {
             return Some((offset, run.hi, ForwarderHalf::NextNew));
         }
-        return (opening.disposition == BlockDisposition::AllStayers)
-            .then_some((opening.open_offset, opening.body_hi, ForwarderHalf::EndNew));
+        return (opening.disposition == BlockDisposition::AllStayers).then_some((
+            opening.open_offset,
+            opening.body_hi,
+            ForwarderHalf::EndNew,
+        ));
     }
 
     if covering.is_some() || opening.disposition == BlockDisposition::AllStayers {
         return None;
     }
-    let next = part.blocks.iter().flat_map(|block| {
-        block.runs.iter().map(move |run| (block.open_offset, run))
-    }).filter(|(_, run)| introduction.hi <= run.lo && run.lo < opening.body_hi)
+    let next = part
+        .blocks
+        .iter()
+        .flat_map(|block| block.runs.iter().map(move |run| (block.open_offset, run)))
+        .filter(|(_, run)| introduction.hi <= run.lo && run.lo < opening.body_hi)
         .min_by_key(|(offset, run)| (run.lo, *offset));
-    Some(next.map_or(
-        (opening.open_offset, opening.body_hi, ForwarderHalf::EndOld),
-        |(offset, run)| (offset, run.lo, ForwarderHalf::NextOld),
-    ))
+    Some(
+        next.map_or(
+            (opening.open_offset, opening.body_hi, ForwarderHalf::EndOld),
+            |(offset, run)| (offset, run.lo, ForwarderHalf::NextOld),
+        ),
+    )
 }

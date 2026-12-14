@@ -110,7 +110,9 @@ impl fmt::Display for Stale {
             Stale::Files => f.write_str("the shard was made under other ownership lists"),
             Stale::NoDigests => f.write_str("the shard has no digests section"),
             Stale::NoCoverRecords => f.write_str("the shard has no pre-image cover records"),
-            Stale::NoForwarderSurvey => f.write_str("the shard has no namespace introduction survey"),
+            Stale::NoForwarderSurvey => {
+                f.write_str("the shard has no namespace introduction survey")
+            }
             Stale::Blob(id) => write!(f, "fact blob {id} is not in the store"),
             Stale::NoInputs => f.write_str("the shard has no inputs section"),
             Stale::Input(p) => write!(f, "input {} changed", String::from_utf8_lossy(p)),

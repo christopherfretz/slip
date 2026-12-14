@@ -154,6 +154,7 @@ struct RawClaim {
 struct RawInsertClaim {
     file: FileId,
     claim: InsertClaim,
+    forwarder_tail: bool,
 }
 
 /// Composable builder shared across M4 map-phase claim writers (M4-M1a,
@@ -375,7 +376,20 @@ impl MigrateClaimBuilder {
                 [claim.reason],
             );
         }
-        self.insertions.push(RawInsertClaim { file, claim });
+        self.insertions.push(RawInsertClaim { file, claim, forwarder_tail: false });
+        Ok(())
+    }
+
+    /// A certified closing cut inserts only a forwarder segment. Existing
+    /// declarations all remain on their planned sides.
+    fn push_forwarder_tail(
+        &mut self,
+        file: FileId,
+        claim: InsertClaim,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.ensure_file(file, files)?;
+        self.insertions.push(RawInsertClaim { file, claim, forwarder_tail: true });
         Ok(())
     }
 
@@ -410,9 +424,14 @@ impl MigrateClaimBuilder {
         !self.insertions.is_empty()
     }
 
-    /// The `(file, at)` of every insertion claim recorded so far.
+    /// The `(file, at)` of each insertion recorded so far.
     pub fn insertion_sites(&self) -> impl Iterator<Item = (FileId, u64)> + '_ {
         self.insertions.iter().map(|ic| (ic.file, ic.claim.at))
+    }
+
+    /// Every insertion that can change the side of existing declarations.
+    pub(super) fn wrap_insertion_sites(&self) -> impl Iterator<Item = (FileId, u64)> + '_ {
+        self.insertions.iter().filter(|ic| !ic.forwarder_tail).map(|ic| (ic.file, ic.claim.at))
     }
 
     /// Adds `note` to the last claim pushed (a refusal's cause, design 194r §2.6),
@@ -1016,26 +1035,39 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     }
                 }
                 if let Some(root_end) = close_offset
-                    && let Some(bytes) = basis.file_extension(&file_path, BASIS_FILE_EXT_FORWARDERS)?
+                    && let Some(bytes) =
+                        basis.file_extension(&file_path, BASIS_FILE_EXT_FORWARDERS)?
                 {
                     let planned = FileForwarders::from_bytes(&bytes).map_err(|e| e.to_string())?;
                     if planned.entries.iter().any(|entry| entry.half.at_end()) {
                         let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
-                        let root = WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
-                        let (claims, refused) = plan_forwarder_tails(
-                            unit, at, &root, (old_ident, &new_tail[0]), root_end,
-                            needs_rename && !keep_only, &planned, rule,
+                        let root =
+                            WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+                        let tails = plan_forwarder_tails(
+                            unit,
+                            at,
+                            &root,
+                            root_end,
+                            needs_rename && !keep_only,
+                            &planned,
+                            rule,
                         )?;
-                        for (opening, cut) in refused {
-                            builder.push_note(name_file, lo, hi,
-                                format!("stay_not_honoured: forwarder_cut_seam:{opening}:{cut}")
-                                    .into_bytes());
+                        for (opening, cut, reason) in tails.refused {
+                            builder.push_note(
+                                name_file,
+                                lo,
+                                hi,
+                                format!(
+                                    "stay_not_honoured: forwarder_cut_seam:{opening}:{cut} {reason}"
+                                )
+                                .into_bytes(),
+                            );
                         }
-                        for claim in claims {
+                        for claim in tails.claims {
                             for &key in &claim.subjects {
                                 builder.ensure_subject(key, key.to_string());
                             }
-                            builder.push_insertion(open_file, claim, None, files)?;
+                            builder.push_forwarder_tail(open_file, claim, files)?;
                         }
                     }
                 }

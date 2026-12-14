@@ -1062,6 +1062,27 @@ same `ordinary_lookup_unknown` refusal for every prototype parameter.
 The extract reads Kiln's facts without performing lookup or comparing
 names. The fold checks the units and enforces the pairs in S6 (§4.3).
 
+#### Kind 38 — `forwarder_introductions`
+
+A forwarder-enabled survey and each lift map record Kiln WP-5266's first
+qualified `Member` introduction of a function in the translation unit.
+The opening and declaration are directly written in the same owned file
+and entry. Friends, block declarations, specializations and shadows do
+not supply these introductions. Rows from different observers contribute
+the union of first introductions. A missing introduction keeps the tie.
+
+```
+IntroductionsFact := members: list<(key: digest, opening: uv, lo: uv, hi: uv)>
+                     limits: list<(name: Designator, cause: u8)>
+```
+
+Both lists are strictly ascending. Each member satisfies `opening < lo < hi`.
+Cause 0 records a non-function found in the candidate's namespace table,
+and cause 1 records a resident of that name in the corresponding
+destination namespace. The destination name is recorded in the original
+namespace coordinates. Inline and unnamed namespaces and candidates
+reached by a pre-existing using-declaration or directive keep their ties.
+
 #### Kind 32 — `destination` (`FACT_KIND_DESTINATION`, WP-193 fix round 2)
 
 From WP-193's block `32..=39`. Records, for the blob's file, every declaration
@@ -2284,20 +2305,28 @@ with their first replan reason. It is present even with an empty set.
 File extension 43 records the planned using-declarations, ordered by
 opening, insertion offset, W1 half, and target designator. Each entry
 lists the file, offset, holder and candidate of every served lookup.
-All entries use the ordinary W1 placement proof. The lead half can add
-a using-declaration in the old counterpart namespace that names the moved
-overloads. Every reader of that anchor must have witnessed at least one
-of those overloads. The trail half can add a using-declaration in the
-new counterpart namespace naming the overloads still in the old one.
-The block is written between the W1 close and reopen, at translation-unit
-scope. The map adds the served endpoints to the insertion's subjects.
+A-next groups by seam, namespace, name and direction. For each first
+introduction, the forwarder is placed on the first W1 seam after its
+maximal same-side run, in the candidate's file. A closing cut is also
+available when there is no later W1 seam inside the opening. The map
+binds that cut to Kiln's written closing token and asks the placement
+query for that exact opening. The using-declaration occupies a counterpart
+segment containing no source declarations. If the physical chain has to
+reopen to close the original braces, it reopens on its original planned
+side. The half and cut wire discriminants are 4 and 5 for lead and trail,
+2 and 3 for closing cuts into the old and new counterpart, and 0 and 1
+for decoding legacy W1 placements. The map attaches the served endpoints
+to the insertion's subjects. A cut without a certificate restores the tie.
 
 The run option `--forwarders=off|on` defaults to `off`, which leaves
 kind 35 as same-side ties. A lift round emits `forwarders-explain.<round>`
 with the planned blocks, served lookup sites and the exact post-image
 routes observed by Kiln. Its summary reports blocks, names, forwarded
 entities, bridged sites and reinstatement reasons. The lift limit is
-10% of owned units, counted by distinct forwarded entity. The summary reports moved
+10% of owned units, counted by distinct forwarded entities in the final
+receipts. `forwarders.tsv` and the lift summary advertise the statements,
+terminal entities with chains, readers, and listed and unlisted sites.
+The summary reports moved
 percentages over all owned units and over the movable subset, excluding
 the structural holds S1g, S2, S3 and S8 and the S7 dependents of read-only
 primaries.
@@ -4421,15 +4450,21 @@ the run returns the ordinary result. The lift uses the same survey and
 separate pins, directive fallbacks, rungs and budgets. It starts with an
 empty pin set unless `--lift-from floor` requests the floor's pins. The
 accepted lift replaces the floor only when it moves strictly more owned
-entities and forwards at most ten percent of them. The summary reports
-both stages and `result.stage`. The patch, VFS overlay and DECL come from
+entities, forwards at most ten percent of them and preserves every
+accepted observer of the floor. Verify compares both exact images using
+their own DECL and obligations. A regression retains the entire floor.
+The summary reports both stages and `result.stage`. The patch, VFS overlay and DECL come from
 the selected stage.
 
 A failed forwarder reinstates its kind-35 pairs. A diagnostic in the
-exact inserted range identifies a failed statement directly. The final
-image still requires fresh receipts for every statement from every
-reader. Determinate findings and failed typed forwarder checks also
-refuse the affected pairs. If the pass refutes a statement, keep the
+exact inserted range or a conflict note naming it identifies a failed
+statement. Typed forwarder checks name the physical statement and reason.
+The final image requires fresh receipts for every statement from every
+reader. A chain can follow another declared forwarder to an existing
+pre-image namespace function, including one on the starting side. The
+actual shadows can include additional matching functions. Site outcome
+checks still compare every binding, specialization and value. Unlisted
+Kiln routes contribute to the advertisement count. If the pass refutes a statement, keep the
 ordinary verdicts and repairs for unblamed sites and adopt their pins in
 the same round. A site listed for that forwarder is blamed on the
 refuted statement, as is a blinded site when every error of every

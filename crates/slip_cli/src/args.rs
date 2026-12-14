@@ -522,9 +522,7 @@ pub struct WorkerArgs {
     /// `--survey-from` / `--survey-to`: round-0 survey migration rule (WP-192).
     pub survey_from: Option<String>,
     pub survey_to: Option<String>,
-    /// The round-0 survey also records the unruled pre-image keys for DECL.
-    pub survey_cover_records: bool,
-    pub survey_forwarders: bool,
+    pub survey_records: SurveyRecords,
     /// `--migrate-basis` / `--migrate-transform`: hidden harness-only round >= 1
     /// migration planning parameters (`docs/wp/WP-272.md`, N-D2).
     pub migrate_basis: Option<slip_model::Digest>,
@@ -535,6 +533,15 @@ pub struct WorkerArgs {
     pub migrate_judge_sites: bool,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
+}
+
+/// Optional records produced by a round-0 migration survey.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurveyRecords {
+    /// Record the unruled pre-image keys for DECL.
+    pub cover_records: bool,
+    /// Record the first written function introductions for forwarder placement.
+    pub forwarders: bool,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -1717,8 +1724,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         survey_from,
-        survey_cover_records,
-        survey_forwarders,
+        survey_records: SurveyRecords {
+            cover_records: survey_cover_records,
+            forwarders: survey_forwarders,
+        },
         survey_to,
         migrate_basis,
         migrate_transform,

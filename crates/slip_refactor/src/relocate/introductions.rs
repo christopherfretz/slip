@@ -6,7 +6,8 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::requal::{
-    NamespaceIntroductionKind, NamespaceIntroductionVisibility, namespace_introductions,
+    NamespaceIntroduction, NamespaceIntroductionKind, NamespaceIntroductionVisibility,
+    namespace_introductions,
 };
 use slip_kiln::kiln::source::Loc;
 use slip_model::designator::{Designator, DesignatorHow, ScopeSeg};
@@ -89,45 +90,9 @@ pub(super) fn collect(
             {
                 continue;
             }
-            let node = ast.decls.get(row.decl);
-            let Some(open) = ast.decls.lexical_ctx(row.decl).or_else(|| node.ctx()) else {
-                continue;
-            };
-            let Some(ext) =
-                ast.decl_extents.get(open).filter(|_| ast.namespace_def(open).is_some())
-            else {
-                continue;
-            };
-            let Some(end) = row.end else { continue };
-            let open = ext.full.lo;
-            if [open, row.begin, end].into_iter().any(Loc::is_macro) {
-                continue;
+            if let Some(introduction) = physical_introduction(unit, &row, keys) {
+                facts.entry(path).or_default().members.insert(introduction);
             }
-            let Some(((open_file, opening), (begin_file, lo), (end_file, hi))) = sm
-                .offset_of(open)
-                .zip(sm.offset_of(row.begin))
-                .zip(sm.offset_of(end))
-                .map(|((open, begin), end)| (open, begin, end))
-            else {
-                continue;
-            };
-            if open_file != row.file
-                || begin_file != row.file
-                || end_file != row.file
-                || sm.entry_bounds(open) != sm.entry_bounds(row.begin)
-                || sm.entry_bounds(row.begin) != sm.entry_bounds(end)
-                || opening >= lo
-                || lo >= hi
-            {
-                continue;
-            }
-            let Ok(key) = keys.unit_id(row.entity) else { continue };
-            facts.entry(path).or_default().members.insert(Introduction {
-                key,
-                opening: u64::from(opening),
-                lo: u64::from(lo),
-                hi: u64::from(hi),
-            });
         }
     }
     facts
@@ -140,6 +105,40 @@ pub(super) fn collect(
             (file, fact.into_row())
         })
         .collect()
+}
+
+fn physical_introduction(
+    unit: &Unit<'_>,
+    row: &NamespaceIntroduction,
+    keys: &mut Keys<'_>,
+) -> Option<Introduction> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let decl = ast.decls.get(row.decl);
+    let open = ast.decls.lexical_ctx(row.decl).or_else(|| decl.ctx())?;
+    ast.namespace_def(open)?;
+    let open = ast.decl_extents.get(open)?.full.lo;
+    let end = row.end?;
+    if [open, row.begin, end].into_iter().any(Loc::is_macro) {
+        return None;
+    }
+    let (open_file, opening) = sm.offset_of(open)?;
+    let (begin_file, lo) = sm.offset_of(row.begin)?;
+    let (end_file, hi) = sm.offset_of(end)?;
+    if [open_file, begin_file, end_file].into_iter().any(|file| file != row.file)
+        || sm.entry_bounds(open) != sm.entry_bounds(row.begin)
+        || sm.entry_bounds(row.begin) != sm.entry_bounds(end)
+        || opening >= lo
+        || lo >= hi
+    {
+        return None;
+    }
+    Some(Introduction {
+        key: keys.unit_id(row.entity).ok()?,
+        opening: u64::from(opening),
+        lo: u64::from(lo),
+        hi: u64::from(hi),
+    })
 }
 
 fn in_scope(name: &Designator, root: &[Vec<u8>]) -> bool {
