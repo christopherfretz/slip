@@ -5,8 +5,14 @@ use std::path::Path;
 fn check(scratch: &Path, path: &Path, flags: &[&str]) {
     let name = path.file_stem().unwrap().to_str().unwrap();
     let source = std::fs::read_to_string(path).unwrap();
-    let at = source.find("int stay();").unwrap().try_into().unwrap();
-    let tree = Tree::new(scratch, name, &[("a.cpp", source.as_bytes())]).unwrap();
+    let header = std::fs::read_to_string(path.with_extension("h")).ok();
+    let reference = header.as_ref().unwrap_or(&source);
+    let at = reference.find("int stay();").unwrap().try_into().unwrap();
+    let mut files = vec![("a.cpp", source.as_bytes())];
+    if let Some(header) = &header {
+        files.push(("conditional-entry.h", header.as_bytes()));
+    }
+    let tree = Tree::new(scratch, name, &files).unwrap();
     let observer = tree.observer("a.cpp", "c++17", flags);
     let mut opt = ParseOptions::default();
     opt.written = true;

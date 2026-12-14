@@ -65,6 +65,26 @@ matching the `EpochTracker.h` witness. Both queries refuse at the
 `#if ABI_CHECK` at byte 73 without flags. `-DABI_CHECK=1` exposes the
 original `UINT64_MAX` conditional at byte 0 in the TU-wide answer.
 
+`pathmax-exact.cpp` reproduces the `Path.inc` witness with the
+`PATH_MAX` definedness test around the Hurd and z/OS alternatives.
+The TU-wide query refuses at chain and arm byte 43. The scoped query
+certifies. Removing the outer test makes both queries certify.
+
+`unreachable-exact.cpp` reproduces the ErrorHandling.h conditional
+under `-DNDEBUG`. The TU-wide query refuses at chain and arm byte 224,
+and the scoped query certifies. Adding `-DLLVM_UNREACHABLE_OPTIMIZE=1`
+leaves the answers identical. The macro alternatives include a guarded
+external dependency and a `do` body. An attribute-only proof does not
+cover this case.
+
+`conditional-entry.cpp` mirrors the conditional includer of Demangle.h
+and a second macro-spelled include, with a strict guard in its header.
+With `-DBASE_ENTRY`, the TU-wide query returns `ConditionalEntry` for
+`conditional-entry.h`, and the scoped query certifies byte 63. The
+alternate flags `-DUSE_BACKTRACE '-DBACKTRACE_HEADER="conditional-entry.h"'`
+enter the same file inside a different namespace. Both queries return
+`OpeningSpansFiles` in that reading. Clang and GCC compile both readings.
+
 Build the replay against the same checkout's `slip_kiln` and
 `kiln_driver` rlibs, then invoke
 `repro SCRATCH evidence/194-wp5271-repros/attribute.cpp`. Any remaining
