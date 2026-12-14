@@ -1339,6 +1339,12 @@ pub enum BarrierKind {
     /// there, never at their own spans), and on every opening inside it over the whole
     /// body. The fold keeps the root whole.
     ForeignOpening = 6,
+    /// Checked cuts enclosing a complete conditional chain.
+    ConditionalEnvelope = 7,
+    /// Checked cuts enclosing a complete inclusion directive.
+    IncludeEnvelope = 8,
+    /// Checked cuts enclosing a shared macro invocation.
+    MacroEnvelope = 9,
 }
 
 impl BarrierKind {
@@ -1354,6 +1360,9 @@ impl BarrierKind {
             4 => Some(BarrierKind::Unrecognised),
             5 => Some(BarrierKind::SkippedGroup),
             6 => Some(BarrierKind::ForeignOpening),
+            7 => Some(BarrierKind::ConditionalEnvelope),
+            8 => Some(BarrierKind::IncludeEnvelope),
+            9 => Some(BarrierKind::MacroEnvelope),
             _ => None,
         }
     }
@@ -1432,6 +1441,21 @@ pub struct UnkeyedUnit {
     pub cause: String,
 }
 
+/// Kiln's two file-paste answers for a member span with a macro-written edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MemberPlacement {
+    pub lo: u64,
+    pub hi: u64,
+    pub paste_before: bool,
+    pub paste_after: bool,
+}
+
+impl MemberPlacement {
+    fn range(self) -> (u64, u64) {
+        (self.lo, self.hi)
+    }
+}
+
 /// One namespace opening under `--from` observed in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 #[allow(
@@ -1484,6 +1508,8 @@ pub struct NamespaceOpening {
     /// by key, or `local_kept` by `(key, file)` when TU-local). Encoded after `unkeyed`
     /// when bit 3 of the flags byte is set (empty in blobs written before WP-232).
     pub unnamed: Vec<UnnamedUnit>,
+    /// File-paste evidence for macro-spelled members of this opening, ordered by range.
+    pub macro_placements: Vec<MemberPlacement>,
 }
 
 /// The order of [`NamespaceOpening::unnamed`]: `(lo, hi, key)`; two entries equal in
@@ -1559,6 +1585,15 @@ impl MembersFact {
                     return Err("NamespaceOpening members are not strictly ascending");
                 }
             }
+            for (j, placement) in op.macro_placements.iter().enumerate() {
+                let (lo, hi) = placement.range();
+                if !(op.body_lo <= lo && lo < hi && hi <= op.body_hi) {
+                    return Err("MemberPlacement range is empty or outside opening body");
+                }
+                if j > 0 && op.macro_placements[j - 1].range() >= placement.range() {
+                    return Err("MemberPlacement ranges are not strictly ascending");
+                }
+            }
             for (j, b) in op.barriers.iter().enumerate() {
                 if !(op.body_lo <= b.lo && b.lo <= b.hi && b.hi <= op.body_hi) {
                     return Err("MemberBarrier range is outside opening body");
@@ -1608,7 +1643,8 @@ impl MembersFact {
             e.u8(u8::from(op.is_inline)
                 | (u8::from(op.owned_macro) << 1)
                 | (u8::from(op.name.is_some()) << 2)
-                | (u8::from(!op.unnamed.is_empty()) << 3))
+                | (u8::from(!op.unnamed.is_empty()) << 3)
+                | (u8::from(!op.macro_placements.is_empty()) << 4))
                 .uv(op.open_offset)
                 .uv(op.body_lo)
                 .uv(op.body_hi)
@@ -1633,6 +1669,14 @@ impl MembersFact {
                 e.count(op.unnamed.len());
                 for u in &op.unnamed {
                     e.uv(u.lo).uv(u.hi).digest(&u.key).u8(u.flags);
+                }
+            }
+            if !op.macro_placements.is_empty() {
+                e.count(op.macro_placements.len());
+                for placement in &op.macro_placements {
+                    let flags =
+                        u8::from(placement.paste_before) | (u8::from(placement.paste_after) << 1);
+                    e.uv(placement.lo).uv(placement.hi).u8(flags);
                 }
             }
         }
@@ -1673,8 +1717,8 @@ impl MembersFact {
             }
             let inl_at = d.offset();
             let opening_flags = d.u8()?;
-            if opening_flags > 15 {
-                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 3 set"));
+            if opening_flags > 31 {
+                return Err(malformed(inl_at, "NamespaceOpening flags byte has a bit above 4 set"));
             }
             let is_inline = opening_flags & 1 != 0;
             let owned_macro = opening_flags & 2 != 0;
@@ -1819,6 +1863,11 @@ impl MembersFact {
             } else {
                 Vec::new()
             };
+            let macro_placements = if opening_flags & 16 != 0 {
+                read_member_placements(&mut d, body_lo, body_hi)?
+            } else {
+                Vec::new()
+            };
             let op = NamespaceOpening {
                 namespace_path,
                 is_inline,
@@ -1834,6 +1883,7 @@ impl MembersFact {
                 in_included_root,
                 unkeyed,
                 unnamed,
+                macro_placements,
             };
             if i > 0 && opening_order(&openings[i - 1]) >= opening_order(&op) {
                 return Err(malformed(
@@ -1867,6 +1917,38 @@ impl MembersFact {
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_MEMBERS, payload: self.to_bytes() }
     }
+}
+
+fn read_member_placements(
+    d: &mut Decoder<'_>,
+    body_lo: u64,
+    body_hi: u64,
+) -> Result<Vec<MemberPlacement>, Error> {
+    let start = d.offset();
+    let count = d.count()?;
+    if count == 0 {
+        return Err(malformed(start, "NamespaceOpening has placement flag set with empty list"));
+    }
+    let mut placements: Vec<MemberPlacement> = Vec::with_capacity(count.min(256));
+    for _ in 0..count {
+        let at = d.offset();
+        let lo = d.uv()?;
+        let hi = d.uv()?;
+        let flags = d.u8()?;
+        if !(body_lo <= lo && lo < hi && hi <= body_hi) || flags > 3 {
+            return Err(malformed(at, "invalid MemberPlacement range or flags"));
+        }
+        if placements.last().is_some_and(|p| p.range() >= (lo, hi)) {
+            return Err(malformed(at, "MemberPlacement ranges are not strictly ascending"));
+        }
+        placements.push(MemberPlacement {
+            lo,
+            hi,
+            paste_before: flags & 1 != 0,
+            paste_after: flags & 2 != 0,
+        });
+    }
+    Ok(placements)
 }
 
 // ---------------------------------------------------------------------------

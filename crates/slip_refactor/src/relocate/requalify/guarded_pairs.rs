@@ -188,7 +188,7 @@ fn decide(
     if heads.is_empty() {
         return Some(Decision::Keep);
     }
-    let projection = Projection::from_plan(unit, &world.retained_openings()?).ok()?;
+    let projection = Projection::from_openings(unit, &world.retained_openings()?).ok()?;
     let pp = unit.pp_record()?;
     let mut additions = Vec::new();
     for (&other, applied) in image.iter().filter(|&(other, _)| *other != decl) {

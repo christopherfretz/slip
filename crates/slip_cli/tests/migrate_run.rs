@@ -408,7 +408,11 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 
     // Read-only dependency header keeping `legacy::dep_anchor` in `legacy`.
     let dep_keep = dep.join("keep.h");
-    fs::write(&dep_keep, "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n").unwrap();
+    fs::write(
+        &dep_keep,
+        "#pragma once\nnamespace legacy { inline namespace v1 { int dep_anchor(); } }\n",
+    )
+    .unwrap();
 
     // 1. `verified`: clean rename, clang accepts & verify accepts. With the
     //    requalifier (WP-249) this includes the shape that was `verify_rejected`
@@ -429,13 +433,13 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     fs::write(&unchanged_tu, "namespace other {\nint untouched() { return 2; }\n}\n").unwrap();
 
     // 3. `refused`: Mixed root (read-only stayer `dep_anchor` + owned mover `local_mover`)
-    //    whose stayer is spelled by a macro expansion, so no stayer run covers it
-    //    (WP-300, 194r §2.3: a plain stayer would wrap) -> refused
-    //    `stay_not_honoured` in round 1, pinned in round 2 -> unedited with refusal.
+    //    whose stayer needs a cut through an inline namespace. P-open refuses it
+    //    with `stay_not_honoured` in round 1. Round 2 pins the mover and leaves
+    //    the source unedited with its refusal history.
     let refused_tu = src.join("refused_tu.cpp");
     fs::write(
         &refused_tu,
-        "#include \"dep/keep.h\"\n#define DECL(n) int n();\nnamespace legacy {\nDECL(dep_anchor)\nint local_mover() { return 3; }\n}\n",
+        "#include \"dep/keep.h\"\nnamespace legacy {\ninline namespace v1 { int dep_anchor(); }\nint local_mover() { return 3; }\n}\n",
     )
     .unwrap();
 
@@ -838,13 +842,16 @@ fn migrate_run_respects_max_rounds_cap() {
     let summary_path = root.join("summary.json");
     fs::create_dir_all(&dep).unwrap();
 
-    fs::write(dep.join("keep.h"), "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n")
-        .unwrap();
-    // The stayer is spelled by a macro expansion, so the root cannot wrap
-    // (WP-300) and round 1 refuses: a second round is needed and the cap stops it.
+    fs::write(
+        dep.join("keep.h"),
+        "#pragma once\nnamespace legacy { inline namespace v1 { int dep_anchor(); } }\n",
+    )
+    .unwrap();
+    // The stayer needs a cut through an inline namespace, which P-open refuses.
+    // The first round pins the mover and the cap stops before the cure.
     fs::write(
         src.join("mixed.cpp"),
-        "#include \"dep/keep.h\"\n#define DECL(n) int n();\nnamespace legacy {\nDECL(dep_anchor)\nint local_mover() { return 1; }\n}\n",
+        "#include \"dep/keep.h\"\nnamespace legacy {\ninline namespace v1 { int dep_anchor(); }\nint local_mover() { return 1; }\n}\n",
     )
     .unwrap();
     let clangxx = oracle::oracle();
@@ -2143,8 +2150,8 @@ fn wp329_refused_opening_does_not_pin_other_paired_movers() {
     const PLAIN: &str = "namespace legacy {\nint formatv() { return 0; }\n}\n";
     const MACRO: &str = "#define OPEN_LEGACY namespace legacy {\nOPEN_LEGACY\n\
         int formatv() { return 0; }\n}\n";
-    const NESTED: &str = "namespace legacy {\nnamespace detail {\n\
-        #define STAYER int held() { return 0; }\nSTAYER\n\
+    const NESTED: &str = "namespace legacy {\nnamespace [[deprecated]] detail {\n\
+        int held() { return 0; }\n\
         int formatv() { return 0; }\n}\n}\n";
     for (tag, here, other, reason) in [
         ("plain", "", PLAIN, None),

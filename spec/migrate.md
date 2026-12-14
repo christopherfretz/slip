@@ -450,7 +450,7 @@ KM1, ledger row 46):
 MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root, name)
                     outside:  list<digest>             strictly ascending; at least one of `openings` and `outside` non-empty
 NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non-empty, no NUL
-                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bits 4..7 zero (malformed otherwise)
+                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bit 4 `macro_placements` present; bits 5..7 zero (malformed otherwise)
                     open_offset:       uv              file byte offset of opening start
                     body_lo:           uv              byte offset immediately after the `{` token
                     body_hi:           uv              byte offset of the `}` token
@@ -462,14 +462,17 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
                     in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
                     unkeyed:           list<UnkeyedUnit>     strictly ascending by (lo, hi, name, cause)
                     unnamed:           list<UnnamedUnit>     iff flags bit 3: non-empty; strictly ascending by (lo, hi, key)
+                    macro_placements:  list<MemberPlacement> iff flags bit 4: non-empty; strictly ascending by (lo, hi)
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
 UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= body_hi
                                                           bit 0 `using_directive`; bit 1 `tu_local`; bits 2..7 zero (malformed otherwise)
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
+MemberPlacement := lo: uv, hi: uv, flags: u8          body_lo <= lo < hi <= body_hi
+                                                      bit 0 `paste_before`; bit 1 `paste_after`; bits 2..7 zero
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
-               | foreign_opening = 6
+               | foreign_opening = 6 | conditional_envelope = 7 | include_envelope = 8 | macro_envelope = 9
 ```
 
 Offsets must satisfy `open_offset <= body_lo <= body_hi <= close_offset`.
@@ -2172,7 +2175,7 @@ included inside another namespace) is not a block of the migration and has no
   least one key.
 - **Rule H-F, `stay_not_honoured`** (WP-252, design 195-Ka §2.2; **RQ-13**:
   every stayer of a root that is not kept lies in a run, or the root refuses
-  `stay_not_honoured` with its subtree movers). Placement honesty H: every
+  `stay_not_honoured`). Placement honesty H: every
   member declaration under a root opening the plan writes lands on the side
   the stay set gives its unit. The fold decides it, after the dispositions and
   every other refusal above, and before the runs are recorded. For every root
@@ -2181,12 +2184,11 @@ included inside another namespace) is not a block of the migration and has no
   fact merged over every observer and reading) whose unit stays: `m` is
   **covered** iff `FoldOptions::wraps` is `Wired`, `B` is not refused, and a
   stayer run of `B` itself holds `m`'s extent (`run.lo <= m.lo && m.hi <=
-  run.hi`). The cover is literal (design 194r §2.3, WP-300): a stayer in a
-  barrier row's span (an `#include`d file's text, a macro invocation, a
-  skipped group another observer reads, a foreign opening), at a member span
-  already refused (`include_split`, `macro_body`), or in a refused block is
-  in no run, so it is not covered. (FR6's ruling that counted a refused span
-  as covered is reverted.) If some such `m` is not covered, `R` refuses
+  run.hi`). A barrier or a member refusal excludes an ordinary run. A
+  certified enclosing span can cover the whole barrier or refused member.
+  If a certified span contains both stayers and movers, it reserves a run for
+  the next round. This round `R` refuses with the movers of the reserved spans
+  and skips its own edits. If any stayer lacks either form of cover, `R` refuses
   `stay_not_honoured` (`BlockRefusalKind` 7) at `(open_offset, close_offset)`,
   pinning `R`'s subtree movers across every view (read from the members fact,
   never from one observer's parse), and no block of `R`'s subtree has runs.
@@ -2199,8 +2201,11 @@ included inside another namespace) is not a block of the migration and has no
   `Unwired` stays for tests: no run is computed and no stayer is covered, so
   the rule reduces to **every `Mixed` root refuses `stay_not_honoured`**.
   Counters (`FoldOutput::counters`): `m4.fold.stay_not_honoured` (roots
-  refused by H-F) and `m4.fold.mixed_roots` (root openings whose disposition
-  is `Mixed`; equal under `Unwired`). (195r S2 designed this rule and it was
+  refused by H-F), `m4.fold.mixed_roots` (root openings whose disposition
+  is `Mixed`; equal under `Unwired`), `m4.fold.hf_span_roots` (roots that
+  refuse with only local spans' movers), `m4.fold.hf_uncovered_stayers`
+  (uncovered member rows), and `m4.fold.hf_uncovered_macro_stayers`
+  (uncovered rows with a macro barrier at the same span). (195r S2 designed this rule and it was
   not built; until WP-252 the map renamed every `Mixed` root whole, its
   stayers with it.)
 
@@ -2219,7 +2224,7 @@ between them and at their ends:
 2. no unnamed or unkeyed unit row (each ends a run);
 3. no barrier row of kind `Include`, `MacroExpansion`, `Unrecognised`,
    `SkippedGroup` or `ForeignOpening` (each ends a run and is never inside
-   one; a stayer inside such a span is in no run);
+   one; a stayer inside such a span is in no ordinary run);
 4. `Directive` barrier rows may lie inside a run (a `#define` between two
    stayers); conditional balance is certified at map (§9.2, P-cond).
 
@@ -2228,8 +2233,26 @@ because the bytes between them are blank: the same rows give the same runs
 whatever the bytes between them. Stayer rows at one range, or overlapping,
 are one run. A run's `lo` is its first row's `lo` and its `hi` its last row's
 `hi` (Kiln's `decl_extents.full` offsets as the members fact records them);
-its keys are its stayers', strictly ascending. Runs are computed in
+its keys are its stayers', strictly ascending. Ordinary runs are computed in
 `O((S + M + B) log(M + B))`; under `Unwired` no run is recorded.
+
+WP-430 records Kiln's two placement answers for a macro-spelled member.
+Two admissible file-text edges with the same adjacent declaration permit an
+ordinary run when the declaration is one member. Distinct members sharing
+one checked span, including within a namespace or linkage block, retain their
+`MacroExpansion` barrier and get a `MacroEnvelope`. An edge inside an
+invocation retains the barrier. Missing placement evidence remains a barrier.
+Keyless text and macro-written using or alias declarations retain their
+existing guards. File cuts alone do not establish that a using or alias
+declaration finds the same names on its projected side.
+
+WP-430 also records `ConditionalEnvelope` and `IncludeEnvelope` spans from
+complete conditional chains and inclusion directives in the PP record. Each
+edge must admit a paste in the exact opening. A stayer excluded from an
+ordinary run, or an ordinary run that would cut through a conditional,
+uses the smallest enclosing certificate clear of nested openings, unknown
+text and crossing member spans. Nested certificates covered by an outer
+certificate share that outer run. Crossing certificates fall back to H-F.
 
 **Root movers (file extension 41, `BASIS_FILE_EXT_ROOT_MOVERS`, WP-300).**
 After H-F, for every root opening of a file one of whose subtree's blocks has
@@ -2893,8 +2916,9 @@ lookup into shard section 41 (`consulted`):
   pins, the claim an observer reading the opening as a root writes too. Inside
   a root that is refused or kept, nothing moves in the round and nothing is
   checked. (a) and (b) are unreachable for a member-level refusal over one
-  stayer of the root: a stayer at a refused span is in no run (§4.4, literal
-  from WP-300), so rule H-F refuses the root. They stay reachable for a member-level refusal that
+  stayer of the root: H-F refuses the root while a span lacks cover or a
+  certified enclosing span still contains movers (§4.4). They stay reachable
+  for a member-level refusal that
   disagrees across views (`include_split` of a header whose nested opening one
   observer reads under the root and another under a different path, so the
   unit is a stayer in neither of this root's views): that root is `AllMovers`
@@ -2999,12 +3023,14 @@ runs, in order, stopping at the first failure:
 - **P-open**: the chain from the root to `o` is plain
   (`slip_kiln::openings::plain_chain`, design 194r §2.2): each opening has
   Kiln's `NamespaceDef`, no `inline` (written or the entity's), no
-  attribute, nothing in its header not spelled in its file, a name, keyword
-  and braces at file locations of one inclusion instance of one file, and a
+  attribute, nothing in its header outside its file, a keyword and braces at
+  file locations of one inclusion instance of one file, and a
   namespace or the translation unit as **immediate** lexical parent. A
   linkage specification or `export` block further out is not P-open's: P-place
   refuses it (`inside_linkage_or_export`). A comment, a line splice or a
-  digraph in a header does not matter: no header is copied.
+  digraph in a header does not matter: no header is copied. The root is named.
+  An unnamed component reopens as `namespace {` and requires Kiln's in-place
+  split session to admit the exact set of projected cuts.
 - **P-name**: no macro of the unit (`PpRecord::defs()`, anywhere in the
   unit; a record gap is a failure) is named `namespace`, a component name a
   half writes, or the `--from` and `--to` root components
@@ -3013,8 +3039,11 @@ runs, in order, stopping at the first failure:
 - **P-place**: Kiln certifies a paste at the run's `lo` and at its `hi`
   (`Unit::placement_admissible`), both in `o`; the run's first row is the
   first member after the paste at `lo` and its last row the last member
-  before the paste at `hi`, ending in a `;` or `}` token (`DeclEnd::Semi`, or
-  `DeclEnd::Brace` with `Unit::token_end` at its last byte).
+  before the paste at `hi`. The bound guards are the declaration's file tokens
+  or the invocation's outer file tokens. A directive envelope instead binds
+  its leading half to the first `#` and its trailing half to the last token of
+  the last directive. The map repeats the PP and placement checks for both
+  cuts in this observer.
 - **P-cond**: every conditional directive of the run (`PpRecord::conds_in`
   over the run's span) has its whole chain, opener to `#endif`, inside the
   run.
@@ -3034,7 +3063,8 @@ outermost first, ` namespace <names> {`, with the root component spelled
 `--from`'s; the trailing half, inserted after the run's last token at
 `run.hi`, is the same with the root component spelled `--to`'s. `<names>`
 are the components' AST names joined by `::` (identifiers, never the
-source's spelling). Each half is an `insert` claim (`spec/edits.md`), tier
+source's spelling). Unnamed components use a separate `namespace {` brace.
+Each half is an `insert` claim (`spec/edits.md`), tier
 0, with the run's bound token, whose subjects are the root's movers; the
 apply puts each half on its own line. A run at the very start or end of an
 opening still gets both halves (W1 has no M4 omission): the image can hold
@@ -3054,7 +3084,8 @@ and this observer writes nothing else of the root: no rename and no half
 | `macro_name:<name>` | P-name |
 | `placement:<reason>` | P-place: Kiln's reason (`not_in_unit`, `not_editable`, `multiple_instances`, `outside_include_guard`, `skipped_group`, `inside_macro_invocation`, `inside_directive`, `inside_comment`, `not_member_boundary`, `inside_linkage_or_export`, `opening_spans_files`, `unknown_text`, `no_record`) |
 | `placement:opening_mismatch` | P-place: the paste is admissible in another opening than `o`, or this observer has no opening at the block |
-| `placement:bound_token` | P-place: the run's first or last row is not the member next to the paste, or the last row does not end in `;` or `}` |
+| `placement:bound_token` | P-place: the run's cut has no adjacent token guard |
+| `anonymous_projection:<reason>` | Kiln's split session refused the cuts for an unnamed namespace component |
 | `cond_imbalance` | P-cond |
 
 Design 09 §5.3's wrap reasons are these notes. The edit set's refusals carry

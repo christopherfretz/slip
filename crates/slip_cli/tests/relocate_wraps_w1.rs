@@ -252,10 +252,12 @@ fn wrap_pins_equal_across_observers() {
 }
 
 const COND: &str = "namespace legacy {\nint s1() { return 1; }\n#ifdef X\nint s2() { return 2; }\n#endif\nint m() { return 3; }\n}\n";
+const COND_WRAPPED: &str = "namespace acme {\n} namespace legacy { int s1() { return 1; } } namespace acme {\n\n} namespace legacy {\n\n#line 3\n#ifdef X\nint s2() { return 2; }\n#endif\n\n} namespace acme {\n\n#line 6\nint m() { return 3; }\n}\n";
 
-/// P-cond (M11): the run's `#ifdef` closes outside it.
+/// P-cond (M11): the `#ifdef` closes outside the member run. C-9 wraps the
+/// complete conditional chain and moves the declaration after it.
 #[test]
-fn cond_imbalance_refuses() {
+fn cond_imbalance_wraps_the_whole_chain() {
     let c = run_checked(
         &case(
             "w1-cond",
@@ -265,14 +267,13 @@ fn cond_imbalance_refuses() {
         ),
         &rule(),
     );
-    assert_refuses_once(&c, &["cond_imbalance"], "legacy::m()");
+    assert_wraps(&c, "a.cpp", COND_WRAPPED);
 }
 
-/// A stayer inside a group one observer skips sits in that observer's
-/// `SkippedGroup` barrier row: no run covers it and the fold refuses the root
-/// (H-F), with no cause note (194r §2.3).
+/// The same complete conditional chain has identical cuts in the observer
+/// that skips the stayer's branch (194r §2.3).
 #[test]
-fn skipped_group_stayer_refuses_at_fold() {
+fn skipped_group_stayer_wraps_in_both_observers() {
     let c = run_checked(
         &case(
             "w1-skipped-stayer",
@@ -282,11 +283,7 @@ fn skipped_group_stayer_refuses_at_fold() {
         ),
         &rule(),
     );
-    assert_eq!(c.rounds.len(), 2, "{:?}", c.refusals(0));
-    assert!(causes(&c, 0).is_empty(), "{:?}", causes(&c, 0));
-    assert_eq!(c.refusals(0), ["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::m()"]);
-    c.assert_clang_ok();
-    assert_eq!(c.verify, "verified");
+    assert_wraps(&c, "a.cpp", COND_WRAPPED);
 }
 
 /// P-place (M9): a run in a nested opening that one observer skips whole. That
@@ -513,11 +510,10 @@ fn view_dependent_nesting_refuses_at_fold() {
     assert_eq!(c.verify, "verified");
 }
 
-/// P-open over the chain (194r §6 `anonymous_chain_refuses`): a run in an unnamed
-/// opening of the root has no name to reopen, so the root refuses
-/// `not_plain:anonymous`, pins the basis root movers and cures in one round.
+/// P-open over the chain (194r §6 `anonymous_chain_refuses`): the checked
+/// projection reopens the unnamed namespace on each side of the stayer.
 #[test]
-fn anonymous_chain_refuses() {
+fn unnamed_chain_wraps_and_respells_movers() {
     let c = run_checked(
         &case(
             "w1-anonymous-chain",
@@ -530,10 +526,10 @@ fn anonymous_chain_refuses() {
         ),
         &rule(),
     );
-    assert_refuses_once(
+    assert_wraps(
         &c,
-        &["not_plain:anonymous"],
-        "legacy::m(), legacy::(anonymous namespace)::n()",
+        "a.cpp",
+        "namespace acme {\nint m() { return 1; }\nnamespace {\n}} namespace legacy { namespace { int s() { return 2; } }} namespace acme { namespace {\nint n() { return 3; }\n}\n}\nint main() { return acme::m() + legacy::s() + acme::n(); }\n",
     );
 }
 
