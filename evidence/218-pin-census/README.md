@@ -36,3 +36,14 @@ if the typed replay predates that output. The join then uses only observers
 whose original shard carried the census refusal at the same round and
 physical range. This excludes incidental trace lines at the same range from
 workers replayed for another site.
+
+The typed replay at `360ad38ee` emits `wp218` lines, `key-sites.tsv`,
+`site-coverage.tsv`, and the checked observer/round rows. Its output joins
+to both historical rosters. It does not query an exact split session.
+At `153814a8a`, set `SLIP_PROBE_WP218_PROJECTION=1` to add
+`wp218_projection` lines and use `projection.py` for the common spelling
+check. That head also emits `site-observers.tsv` without another command.
+At `85e16f58b`, a separate `wp218_session_unavailable` line names the gate
+when the session builder returns no session. Existing rows retain their
+format. A projection result from `153814a8a` supports spelling and
+no-session counts without the additional gate breakdown.
