@@ -1,0 +1,2 @@
+-208 D-2a freeze 6ea71191d, Kiln 6c57c29bc, support --forwarders off control: refusal_free r7, 1408/3889, wrong 0.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
