@@ -2292,13 +2292,12 @@ new counterpart namespace naming the overloads still in the old one.
 The block is written between the W1 close and reopen, at translation-unit
 scope. The map adds the served endpoints to the insertion's subjects.
 
-The run option `--forwarders=off|on` defaults to `on`; `off` leaves
-kind 35 as same-side ties. An enabled run emits
-`forwarders-explain.<round>` with the planned blocks, served lookup
-sites and the exact post-image routes observed by Kiln. The last image's
-summary reports the counts of blocks, names, forwarded entities and
-bridged sites, the reinstatement reasons, and whether declarations or
-forwarded entities exceed 10% of owned units. The summary reports moved
+The run option `--forwarders=off|on` defaults to `off`, which leaves
+kind 35 as same-side ties. A lift round emits `forwarders-explain.<round>`
+with the planned blocks, served lookup sites and the exact post-image
+routes observed by Kiln. Its summary reports blocks, names, forwarded
+entities, bridged sites and reinstatement reasons. The lift limit is
+10% of owned units, counted by distinct forwarded entity. The summary reports moved
 percentages over all owned units and over the movable subset, excluding
 the structural holds S1g, S2, S3 and S8 and the S7 dependents of read-only
 primaries.
