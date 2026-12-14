@@ -34,6 +34,15 @@ makes strict placement succeed. This isolates the same live-arm
 refusal and discovery shape seen through `abi-breaking.h` when
 placing cuts in CommandLine.h and ADL.h.
 
+The two repros give the same typed results on Kiln
+`365857a7cd616d40009da5dc01cec50e9495dd71`, which includes K-5.
+On that pin, removing only `#undef HIDDEN_VISIBILITY` changes A5
+discovery from unknown to `Known({"HIDDEN_VISIBILITY"})`. Running the
+unchanged source with `-DALT` takes the empty-definition arm and
+still reports unknown A5, no A6, and the same CACS chain and arm
+indices. The arm index in the refusal can therefore name a
+`NotTaken` row even though the chain has a taken sibling.
+
 ## Commands
 
 From the probe checkout, initialize the `kiln` submodule and build
