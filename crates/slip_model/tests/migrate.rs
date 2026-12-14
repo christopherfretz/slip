@@ -18,10 +18,10 @@ use slip_model::migrate::{
     FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS,
     FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts,
     FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
-    MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
-    ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
+    MemberPlacement, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole,
+    OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
+    PrimaryLink, ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry,
+    StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
     consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
     consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
     normalise_signature, policy_name,
@@ -276,6 +276,10 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
     let mem = MembersFact {
         outside: Vec::new(),
         openings: vec![NamespaceOpening {
+            macro_placements: vec![
+                MemberPlacement { lo: 20, hi: 35, paste_before: true, paste_after: false },
+                MemberPlacement { lo: 40, hi: 55, paste_before: true, paste_after: true },
+            ],
             namespace_path: vec![b"legacy".to_vec()],
             is_inline: false,
             owned_macro: true,
@@ -526,6 +530,7 @@ fn fact_blob_and_payload_reader_guards() {
     // (a blob written before the bit reads `false`); a higher bit is malformed.
     let one = |is_inline: bool, owned_macro: bool| MembersFact {
         openings: vec![NamespaceOpening {
+            macro_placements: Vec::new(),
             namespace_path: vec![b"legacy".to_vec()],
             is_inline,
             owned_macro,
@@ -586,22 +591,25 @@ fn fact_blob_and_payload_reader_guards() {
     let mut e = Encoder::new();
     e.count(1).count(1).bytes(b"legacy").u8(0).uv(10).uv(5).uv(20).uv(21).count(0).count(0).u8(0);
     assert_eq!(MembersFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
-    // FR6 MF-F1: `foreign_opening` (6) round-trips; the next code (7) is unlisted and the
-    // reader fails closed on it.
+    // The last original barrier and the three certified envelopes round-trip.
     let with_barrier = |code: u64| {
         let mut e = Encoder::new();
         e.count(1).count(1).bytes(b"legacy").u8(0).uv(0).uv(10).uv(20).uv(21).count(0);
         e.count(1).uv(11).uv(15).uv(code).u8(0).u8(0).count(0).count(0);
         e
     };
-    let ok = MembersFact::from_bytes(with_barrier(6).as_bytes()).unwrap();
-    assert_eq!(
-        ok.openings[0].barriers,
-        vec![MemberBarrier { lo: 11, hi: 15, kind: BarrierKind::ForeignOpening }]
-    );
-    assert_eq!(MembersFact::from_bytes(&ok.to_bytes()).unwrap(), ok);
-    assert_eq!(BarrierKind::ForeignOpening.code(), 6);
-    let err = MembersFact::from_bytes(with_barrier(7).as_bytes()).unwrap_err();
+    for (code, kind) in [
+        (6, BarrierKind::ForeignOpening),
+        (7, BarrierKind::ConditionalEnvelope),
+        (8, BarrierKind::IncludeEnvelope),
+        (9, BarrierKind::MacroEnvelope),
+    ] {
+        let ok = MembersFact::from_bytes(with_barrier(code).as_bytes()).unwrap();
+        assert_eq!(ok.openings[0].barriers, vec![MemberBarrier { lo: 11, hi: 15, kind }]);
+        assert_eq!(MembersFact::from_bytes(&ok.to_bytes()).unwrap(), ok);
+        assert_eq!(kind.code(), code);
+    }
+    let err = MembersFact::from_bytes(with_barrier(10).as_bytes()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Malformed);
     // FR10: `unkeyed` round-trips after `in_included_root`; an entry outside the body,
     // empty, unnamed or out of order is malformed, and a blob written before the field
@@ -2487,6 +2495,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     // The opening's name: flags bit 2 and two offsets after `close_offset`; two
     // entries of one offset and view with different names are both kept.
     let op = |name: Option<(u64, u64)>| NamespaceOpening {
+        macro_placements: Vec::new(),
         namespace_path: vec![b"legacy".to_vec()],
         is_inline: false,
         owned_macro: false,

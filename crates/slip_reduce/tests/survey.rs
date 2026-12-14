@@ -179,6 +179,7 @@ fn put_blob(blobs: &mut BTreeMap<Digest, Vec<u8>>, file: &[u8], rows: Vec<FactRo
 
 fn basic_opening(lo: u64, hi: u64, key: Digest) -> NamespaceOpening {
     NamespaceOpening {
+        macro_placements: Vec::new(),
         namespace_path: vec![b"legacy".to_vec()],
         is_inline: false,
         open_offset: 0,
@@ -352,6 +353,7 @@ fn s2_defined_in_another_observer_is_not_listed() {
     let mem = MembersFact {
         outside: vec![],
         openings: vec![NamespaceOpening {
+            macro_placements: Vec::new(),
             namespace_path: vec![b"legacy".to_vec()],
             is_inline: false,
             open_offset: 0,
@@ -732,6 +734,7 @@ fn full_12_section_report_text_and_json() {
             MembersFact {
                 outside: vec![],
                 openings: vec![NamespaceOpening {
+                    macro_placements: Vec::new(),
                     namespace_path: vec![b"legacy".to_vec()],
                     is_inline: false,
                     open_offset: 0,
