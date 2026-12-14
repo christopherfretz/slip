@@ -1,0 +1,52 @@
+# WP-5271 placement repros
+
+Kiln `abe2c63391b2eccadbfb3ff006921802c42b57c3`, C++17. Each query
+targets the first byte of `int stay();` in `legacy`.
+`repro.rs` prints file, byte, TU-wide answer, and answer scoped to
+the `legacy` opening. Clang 19 and GCC 14 accept every fixture,
+including the alternate configurations listed below.
+
+| Fixture | Observed TU-wide | Observed scoped | Expected |
+| --- | --- | --- | --- |
+| `attribute.cpp` | `ConditionalArmChangesScope(43,43)` | OK | Both OK |
+| `attribute-direct.cpp`, `attribute-unused.cpp` | OK | OK | Both OK |
+| `visibility.cpp` | `ConditionalArmChangesScope(80,80)` | OK | Both OK |
+| `visibility-direct.cpp`, `visibility-unused-feature.cpp` | OK | OK | Both OK |
+| `extern-cxx.cpp` | `ConditionalArmChangesScope(0,0)` | `ConditionalArmChangesScope(49,49)` | Both OK |
+| `extern-cxx-skipped.cpp` | `ConditionalArmChangesScope(18,18)` | `ConditionalArmChangesScope(18,18)` | Both OK |
+| `extern-cxx-unconditional.cpp` | OK | OK | Both OK |
+| `scope-hazard.cpp` | `ConditionalArmChangesScope(0,0)` | `ConditionalArmChangesScope(0,0)` | Both refuse |
+
+The attribute case mirrors `Compiler.h` byte 11372. A use of `ATTR`
+is needed to reproduce the refusal. Both alternative replacement lists
+are head-neutral. The direct builtin condition certifies the same cut.
+
+The visibility case mirrors the guard in generated `abi-breaking.h`
+at byte 1754 and the feature test in `Compiler.h`. The AIX conditional
+and use certify when the earlier feature test is removed. The failure
+requires a wrapper for `__has_cpp_attribute` and the exact argument
+`gnu::visibility`, which shares `visibility` with the later GNU
+attribute. Calling the builtin directly or using `gnu::unused`
+certifies the same shape. Both VIS replacement lists are head-neutral
+under the assumptions of this fixture.
+
+The paired `__cplusplus` guards mirror the fallback ASan declaration in
+`Compiler.h` at byte 15670. With no intervening definitions, the guards
+make the braces either both present or both absent. Clang accepts
+`-U__cplusplus` with a warning and GCC accepts it. Both placement
+queries still refuse with that switch. The compiler invariant alone
+would need a premise covering explicit undefinition. A proof of the
+matched conditions also covers this control. The whole pair inside the
+skipped ASan arm still refuses. With `-DASAN_BUILD`, the scoped witness
+is byte 67, the closing conditional. Both alternate invocations pass
+Clang and GCC syntax checks.
+
+The negative control defines a namespace opener and closer. With
+`-DALT`, `legacy` is inside `hidden`. The same physical cut therefore
+has different enclosing namespaces. Both queries refuse with and
+without `-DALT`.
+
+Build the replay against the same checkout's `slip_kiln` and
+`kiln_driver` rlibs, then invoke
+`repro SCRATCH evidence/194-wp5271-repros/attribute.cpp`. Any remaining
+arguments are compiler flags for that observer.
