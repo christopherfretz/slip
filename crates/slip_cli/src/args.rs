@@ -477,6 +477,7 @@ pub enum LiftStart {
 /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
 /// Never accepts `--write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,

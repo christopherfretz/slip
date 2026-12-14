@@ -1204,7 +1204,15 @@ fn run_stage(
                             evidence.digest_indeterminate.insert(cause.to_owned(), c.value);
                         }
                     }
-                } else if let Some(tag) = c.name.strip_prefix("m4.w1.placement_assumption.") {
+                } else if let Some(name) = c.name.strip_prefix("m4.w1.placement_assumption.") {
+                    let tag = match name {
+                        "a1_a3_unresolvable" => "A1/A3'-unresolvable",
+                        "a2_platform" => "A2'-platform",
+                        "r1_transitive_lex" => "R1-transitive-lex",
+                        "a4_guard_reentry" => "A4-guard-reentry",
+                        "a6_observed_configurations" => "A6-observed-configurations",
+                        _ => name,
+                    };
                     *placement_assumptions.entry(tag.to_owned()).or_insert(0) += c.value;
                 } else if (c.name == "m4.rq.p0_split"
                     || c.name == "m4.rq.p0_view_split"

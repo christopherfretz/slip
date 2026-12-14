@@ -177,6 +177,7 @@ pub(super) struct WrapRoot<'p> {
 /// A broken basis: no kind 41 entry for the root, an empty pin set
 /// (`wrap_pins_empty`), a listed block with no decision or no run, an offset past
 /// `u32`; or a basis part that fails to load.
+#[allow(clippy::too_many_lines, reason = "certifies all cuts before publishing any half")]
 pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     unit: &Unit<'_>,
     openings_at: &OpeningsAt,
