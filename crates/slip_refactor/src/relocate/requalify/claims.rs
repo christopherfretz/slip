@@ -698,8 +698,35 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 qualifiers,
                                 head: row.head.is_some(),
                             };
-                            let planned = spell::spell(&ask, keys, rung, view_side, view);
-                            if collect {
+                            let split_pair = r.enclosing.and_then(|d| {
+                                let udir::UdirEdit::Pair { split_rooted: Some(pair), .. } =
+                                    &after_image.get(&d)?.edit
+                                else {
+                                    return None;
+                                };
+                                (row.id == pair.terminal
+                                    && tier == Tier::File
+                                    && site == (pair.range.file, pair.range.lo, pair.range.hi))
+                                    .then_some((d, pair))
+                            });
+                            let planned = if let Some((d, pair)) = split_pair {
+                                if matches!(retained, Some(Ok(s)) if s.unplaced_members().is_empty())
+                                {
+                                    if let Some((_, off)) = image.sites.get(&d) {
+                                        notes.push((file, at.lo, at.hi, fallback_note(*off)));
+                                    }
+                                    Ok(spell::Spelled::Replace(spell::Replacement {
+                                        pieces: pair.pieces.clone(),
+                                        rung: 3,
+                                        unkeyed: true,
+                                    }))
+                                } else {
+                                    Err(SpellRejected::MacroSplitNoSession.into())
+                                }
+                            } else {
+                                spell::spell(&ask, keys, rung, view_side, view)
+                            };
+                            if collect && split_pair.is_none() {
                                 offer = if matches!(
                                     planned,
                                     Err(Why::Spell(SpellRejected::AnchorUnnamed))
@@ -1527,6 +1554,7 @@ fn write_directive_edits(
                 subjects,
                 old_site,
                 omit_guard,
+                split_rooted,
                 ..
             } => {
                 keep_old_leg(builder, files, *old_site)?;
@@ -1560,7 +1588,7 @@ fn write_directive_edits(
                     notes,
                 };
                 builder.push_insertion(*file, claim, None, files)?;
-                if rooted_via.contains(d)
+                if (rooted_via.contains(d) || split_rooted.is_some())
                     && let Some((_, off)) = sites.get(d)
                 {
                     builder.push_note(*file, *semi_lo, *at, fallback_note(*off));

@@ -18305,6 +18305,156 @@ fn wp426_rule_m_moves_class_in_demangle_shaped_macro() {
     assert!(image.contains("acme::detail::OutputBuffer{}.get()"), "{image}");
 }
 
+const RULE_M_PAIR_HEADER: &str = "#define BEGIN namespace legacy { namespace itanium {
+        #define END } }
+        BEGIN
+        constexpr int unrelated() { return 11; }
+        END
+";
+const RULE_M_PAIR_MAIN: &str = "#include \"root.h\"\n\
+        namespace legacy { namespace ms_demangle {\n\
+        constexpr int stays() { return 3; }\n\
+        constexpr int moves() { return 5; }\n\
+        } }\n\
+        using namespace legacy;\n\
+        using namespace ms_demangle;\n\
+        static_assert(stays() + moves() == 8, \"binding changed\");\n\
+        int main() { return stays() + moves() - 8; }\n";
+
+#[test]
+fn rule_m_split_directive_preserves_both_nominees() {
+    let tag = "rule-m-split-directive";
+    let done = converge(
+        tag,
+        &[("root.h", RULE_M_PAIR_HEADER), ("main.cpp", RULE_M_PAIR_MAIN)],
+        &one("main.cpp"),
+        "stay legacy::ms_demangle::stays()\n",
+    );
+    let image = engine_text(&done, "main.cpp");
+    assert!(image.contains("using namespace ::legacy::ms_demangle;"), "{image}");
+    assert!(image.contains("using namespace ::acme::ms_demangle;"), "{image}");
+    assert!(!done.stays("legacy::ms_demangle::moves()"), "{}", done.summary());
+    assert_t1_verified(tag, &done, &["main.cpp"]);
+
+    // Keep the rest of the rendered image fixed for the two rejected spellings.
+    for (name, variant, diagnostic) in [
+        (
+            "unqualified.cpp",
+            image.replace("::legacy::ms_demangle", "ms_demangle"),
+            "reference to 'ms_demangle' is ambiguous",
+        ),
+        (
+            "retained.cpp",
+            image.replace("using namespace ::acme::ms_demangle;", ""),
+            "use of undeclared identifier 'moves'",
+        ),
+    ] {
+        let dir = &engine(&done).dir;
+        std::fs::write(dir.join(name), variant).unwrap();
+        let (ok, error) = clang_main_syntax(dir, name);
+        assert!(!ok && error.contains(diagnostic), "{name}: {error}");
+    }
+}
+
+#[test]
+fn rule_m_split_directive_refuses_two_rooted_nominations() {
+    // The projection can replace one written nomination. Two pairs in the
+    // same reader must not certify against two different post-images.
+    let main = RULE_M_PAIR_MAIN.replace(
+        "using namespace ms_demangle;",
+        "using namespace ms_demangle;\nusing namespace ms_demangle;",
+    );
+    let tag = "rule-m-two-split-nominations";
+    let done = converge(
+        tag,
+        &[("root.h", RULE_M_PAIR_HEADER), ("main.cpp", &main)],
+        &one("main.cpp"),
+        "stay legacy::ms_demangle::stays()\n",
+    );
+    let e = engine(&done);
+    assert!(!e.accepted, "{}", t1_images(&done));
+    assert_spell_codes(tag, e, "macro_split_kiln_refused");
+    assert_eq!(engine_text(&done, "main.cpp"), main);
+}
+
+#[test]
+fn rule_m_split_directive_refuses_without_a_session() {
+    // This observer also needs a whole retarget. The split session cannot
+    // represent that replacement alongside the directive pair.
+    let main = RULE_M_PAIR_MAIN.replace(
+        "using namespace legacy;",
+        "namespace legacy { namespace other { int helper(); } }\n\
+         using namespace legacy::other;\nusing namespace legacy;",
+    );
+    let tag = "rule-m-split-with-retarget";
+    let done = converge(
+        tag,
+        &[("root.h", RULE_M_PAIR_HEADER), ("main.cpp", &main)],
+        &one("main.cpp"),
+        "stay legacy::ms_demangle::stays()\n",
+    );
+    let e = engine(&done);
+    assert!(!e.accepted, "{}", t1_images(&done));
+    assert_spell_codes(tag, e, "macro_split_no_session");
+    assert_eq!(engine_text(&done, "main.cpp"), main);
+}
+
+#[test]
+fn rule_m_split_directive_requires_every_reader() {
+    const DIRECTIVES: &str = "using namespace legacy;\nusing namespace ms_demangle;\n";
+    let main = RULE_M_PAIR_MAIN.replace(DIRECTIVES, "#include \"directives.h\"\n");
+    let alternate = main.replace(
+        "#include \"directives.h\"",
+        "namespace legacy { namespace other { int helper(); } }\n\
+         using namespace legacy::other;\n#include \"directives.h\"",
+    );
+    let tag = "rule-m-split-disagreeing-readers";
+    let done = converge(
+        tag,
+        &[
+            ("root.h", RULE_M_PAIR_HEADER),
+            ("directives.h", DIRECTIVES),
+            ("main.cpp", &main),
+            ("alternate.cpp", &alternate),
+        ],
+        &[("main.cpp", &[]), ("alternate.cpp", &[])],
+        "stay legacy::ms_demangle::stays()\n",
+    );
+    let e = engine(&done);
+    assert!(!e.accepted, "{}", t1_images(&done));
+    assert_spell_codes(tag, e, "macro_split_no_session");
+    assert_eq!(engine_text(&done, "directives.h"), DIRECTIVES);
+}
+
+#[test]
+fn rule_m_moves_a_forward_declared_class_used_in_a_sibling_namespace() {
+    const HEADER: &str = "#define OPEN namespace legacy { namespace itanium {
+        #define CLOSE } }
+        OPEN
+        int keep() { return 2; }
+        class OutputBuffer;
+        class OutputBuffer { public: int get() const { return 1; } };
+        CLOSE
+";
+    const MAIN: &str = "#include \"root.h\"
+        namespace legacy { namespace ms_demangle {
+        using itanium::OutputBuffer;
+        int sibling() { return OutputBuffer{}.get(); }
+        } }
+        int main() { return $(legacy::ms_demangle::sibling)() - 1; }
+";
+    let tag = "rule-m-sibling-using";
+    let done = converge(
+        tag,
+        &[("root.h", HEADER), ("main.cpp", MAIN)],
+        &one("main.cpp"),
+        "stay legacy::itanium::keep()\n",
+    );
+    assert_t1_verified(tag, &done, &["main.cpp"]);
+    assert!(!done.stays("legacy::itanium::OutputBuffer"), "{}", done.summary());
+    assert!(!done.stays("legacy::ms_demangle::sibling()"), "{}", done.summary());
+}
+
 #[test]
 fn wp426_rule_m_verify_rejects_a_withdrawn_root_companion() {
     const HEADER: &str = "#pragma once\n\

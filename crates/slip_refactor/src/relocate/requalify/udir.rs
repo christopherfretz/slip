@@ -92,9 +92,18 @@ pub(super) enum UdirEdit {
         rooted: bool,
         /// The split lookup certified leaving only the rooted old leg.
         omit_guard: bool,
+        /// Rule M projects the rooted old nomination together with the moved import.
+        split_rooted: Option<SplitRooted>,
         /// The common nomination range where paired observers oppose a new-only retarget.
         old_site: Option<FileRange>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SplitRooted {
+    pub(super) terminal: WrittenRefId,
+    pub(super) range: FileRange,
+    pub(super) pieces: Vec<Piece>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -505,13 +514,14 @@ fn pair_edit(
         subjects: subjects.to_vec(),
         rooted,
         omit_guard: false,
+        split_rooted: None,
         old_site: None,
     })
 }
 
 /// The written path and its common tier-0 edit range. Contiguous names can
 /// be replaced without removing text such as comments between components.
-fn written_nomination(
+pub(super) fn written_nomination(
     unit: &Unit<'_>,
     terminal: WrittenRefId,
 ) -> Option<(Vec<Symbol>, bool, FileRange)> {
@@ -584,7 +594,7 @@ fn absent_nomination(
     false
 }
 
-fn new_nomination(unit: &Unit<'_>, path: &[Symbol]) -> Vec<Piece> {
+pub(super) fn new_nomination(unit: &Unit<'_>, path: &[Symbol]) -> Vec<Piece> {
     let ast = unit.ast();
     path.iter()
         .flat_map(|&name| {
@@ -830,6 +840,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     let mut projected = false;
     let mut absent_fallen = Vec::new();
     let mut checked_guards = false;
+    let mut checked_macro_pair = false;
     loop {
         let decisions = set
             .iter()
@@ -873,6 +884,12 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             if !checked_guards {
                 checked_guards = true;
                 if super::guarded_pairs::check(unit, rule, world, &out.rows, &mut set) {
+                    continue;
+                }
+            }
+            if !checked_macro_pair {
+                checked_macro_pair = true;
+                if super::retained::certify_macro_pair(unit, rule, world, &out.rows, &mut set)? {
                     continue;
                 }
             }
