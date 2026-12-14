@@ -392,13 +392,12 @@ pub(super) fn session<'u>(
     }) {
         return Ok(None);
     }
-    let new_root = ast.symbols().intern(new_root);
+    let (old_root, new_root) = (ast.symbols().intern(old_root), ast.symbols().intern(new_root));
     let mut replacement = None;
     for (&decl, applied) in after_image {
         if let UdirEdit::Pair { path, omit_guard, split_rooted, .. } = &applied.edit
             && (*omit_guard || split_rooted.is_some())
         {
-            let old_root = ast.symbols().intern(old_root);
             let path =
                 std::iter::once(old_root).chain(path.iter().skip(1).copied()).collect::<Vec<_>>();
             if replacement.replace((decl, path)).is_some() {

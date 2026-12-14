@@ -1566,12 +1566,8 @@ fn write_directive_edits(
                     builder.ensure_subject(*k, name.clone());
                 }
                 let (side, rank) = udir::PAIR_ORDER;
-                let notes = sites
-                    .get(d)
-                    .filter(|_| applied.after == DirectiveAfter::PairGuarded)
-                    .map(|(_, offset)| format!("{GUARDED_PAIR_NOTE}{offset}").into_bytes())
-                    .into_iter()
-                    .collect();
+                let origin = sites.get(d).map(|(_, offset)| *offset);
+                let notes = guarded_pair_note(applied.after, origin).into_iter().collect();
                 let claim = InsertClaim {
                     file: 0,
                     at: *at,
@@ -1589,15 +1585,20 @@ fn write_directive_edits(
                 };
                 builder.push_insertion(*file, claim, None, files)?;
                 if (rooted_via.contains(d) || split_rooted.is_some())
-                    && let Some((_, off)) = sites.get(d)
+                    && let Some(off) = origin
                 {
-                    builder.push_note(*file, *semi_lo, *at, fallback_note(*off));
+                    builder.push_note(*file, *semi_lo, *at, fallback_note(off));
                 }
                 *counters.entry("m4.rq.udir.edits.pair".to_owned()).or_default() += 1;
             }
         }
     }
     write_kept_pairs((withheld, demoted, sites), fallen_unseen, builder, files, counters)
+}
+
+fn guarded_pair_note(after: DirectiveAfter, origin: Option<u64>) -> Option<Vec<u8>> {
+    let offset = origin.filter(|_| after == DirectiveAfter::PairGuarded)?;
+    Some(format!("{GUARDED_PAIR_NOTE}{offset}").into_bytes())
 }
 
 /// WP-351/361: a `keep` at the insertion site of each pair this unit withholds

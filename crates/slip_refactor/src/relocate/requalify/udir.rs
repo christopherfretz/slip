@@ -881,17 +881,15 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                     continue;
                 }
             }
-            if !checked_guards {
-                checked_guards = true;
-                if super::guarded_pairs::check(unit, rule, world, &out.rows, &mut set) {
-                    continue;
-                }
+            if !std::mem::replace(&mut checked_guards, true)
+                && super::guarded_pairs::check(unit, rule, world, &out.rows, &mut set)
+            {
+                continue;
             }
-            if !checked_macro_pair {
-                checked_macro_pair = true;
-                if super::retained::certify_macro_pair(unit, rule, world, &out.rows, &mut set)? {
-                    continue;
-                }
+            if !std::mem::replace(&mut checked_macro_pair, true)
+                && super::retained::certify_macro_pair(unit, rule, world, &out.rows, &mut set)?
+            {
+                continue;
             }
             out.fallen_unseen.append(&mut absent_fallen);
             let count = |after| set.values().filter(|a| a.after == after).count() as u64;
