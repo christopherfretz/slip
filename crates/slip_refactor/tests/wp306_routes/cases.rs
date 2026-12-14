@@ -667,3 +667,81 @@ int main() { return !legacy::CopyAssignable<int>::value; }
     assert!(image.contains("= decltype(test((T*)nullptr))::value;"), "{image}");
     assert!(image.contains("!acme::CopyAssignable<int>::value"), "{image}");
 }
+
+/// WP-218 probe: ask Kiln the precise in-place split question next to the
+/// whole-opening `admit_moved` refusal.
+#[test]
+fn wp218_lookup_over_a_guarded_reopening() {
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::kiln::requal::{RequalSession, respell_admissible_projected};
+
+    const HEADER: &str = "namespace legacy::detail {\n#if 1\ninline int fixed() { return 0; }\n#endif\n}\nusing namespace legacy;\nusing namespace detail;\n";
+    const SOURCE: &str = "#include \"dep/lookup.h\"\nnamespace legacy::detail {\nstruct S {};\nint f(S) { return 1; }\n}\nint main() { return detail::f(S{}) - 1; }\n";
+    let scratch = case_scratch::Scratch::from_root(common::work_root, "wp218-guarded").unwrap();
+    let macro_source = SOURCE
+        .replace("int main()", "#define IDENT(x) x\nint main()")
+        .replace("detail::f(S{})", "IDENT(detail::f(S{}))");
+    for (tag, source) in [("file", SOURCE), ("argument", macro_source.as_str())] {
+        let tree = Tree::new(
+            &scratch,
+            tag,
+            &[("m.cpp", source.as_bytes()), ("dep/lookup.h", HEADER.as_bytes())],
+        )
+        .unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let mut options = ParseOptions::default();
+        options.written = true;
+        options.pp_record = true;
+        let (shard, checked) = tree
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let file = unit.main_file().unwrap();
+                let name = ast.symbols().intern("legacy");
+                let moving = ast
+                    .namespace_defs()
+                    .find(|opening| {
+                        ast.decls.get(opening.decl).name().as_ident() == Some(name)
+                            && unit
+                                .sm()
+                                .offset_of(opening.namespace_kw)
+                                .is_some_and(|(fid, _)| fid == file)
+                    })
+                    .unwrap();
+                let session = RequalSession::with_retained_openings(
+                    ast,
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &[moving.decl],
+                    ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                let start = source.find("detail::f(S{})").unwrap() as u32;
+                for (offset, role, prefix) in [(8, RefRole::Expr, 1), (10, RefRole::Type, 0)] {
+                    let (row, _) = ast
+                        .written_refs
+                        .iter()
+                        .find(|(_, row)| {
+                            row.role == role
+                                && unit.sm().offset_of(unit.sm().spelling_loc(row.range.lo))
+                                    == Some((file, start + offset))
+                        })
+                        .unwrap();
+                    let answer = respell_admissible_projected(&session, row, prefix, true);
+                    assert_eq!(
+                        answer.as_ref().map(|path| path
+                            .iter()
+                            .map(|s| ast.symbols().as_str(*s))
+                            .collect::<Vec<_>>()),
+                        Ok(vec!["acme", "detail"]),
+                        "{tag} {role:?} at {}",
+                        start + offset,
+                    );
+                }
+            })
+            .unwrap();
+        assert_eq!(shard.outcome.status, slip_model::Status::Ok);
+        assert_eq!(checked, Some(()));
+    }
+}
