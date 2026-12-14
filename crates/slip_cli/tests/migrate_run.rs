@@ -2945,6 +2945,9 @@ mod wp351_relative_directive;
 #[path = "migrate_run/wp361_dir_residue.rs"]
 mod wp361_dir_residue;
 
+#[path = "migrate_run/wp442_guarded_pair.rs"]
+mod wp442_guarded_pair;
+
 #[path = "migrate_run/wp366_tier1_gstr.rs"]
 mod wp366_tier1_gstr;
 
