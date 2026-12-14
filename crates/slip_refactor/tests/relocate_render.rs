@@ -18548,3 +18548,6 @@ fn wp429_unevaluated_sfinae_traits_move_and_verify() {
     assert!(post.contains("sizeof(acme::HasTraits<acme::Input>)"), "{post}");
     assert_t1_verified("wp429-sfinae", &done, &["u.cpp"]);
 }
+
+#[path = "zz_wp426/render.rs"]
+mod zz_wp426_probes;
