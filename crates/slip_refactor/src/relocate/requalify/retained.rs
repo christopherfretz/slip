@@ -7,14 +7,17 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsRef, SplitSegment};
-use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::ast::ns_lookup::{
+    NamespaceLookupAt, NsRef, SplitNomineeEmptiness, SplitSegment,
+};
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
     SplitSegmentRefusal, SplitSide, UnplacedMember, respell_admissible,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
+use slip_kiln::ranges::{FileRange, Tier, token_range_or_why};
 use slip_model::migrate::MigrateRule;
 
 use super::rows::{Proposal, Row, Site};
@@ -251,6 +254,19 @@ fn added_directive<'a>(
 
 type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
 
+/// A replacement of one unqualified nomination identifier must cover its
+/// exact tier-zero token. A qualified spelling would need a different claim.
+fn plain_nomination_site(unit: &Unit<'_>, row: &WrittenRef) -> Option<Site> {
+    if row.role != RefRole::UsingDirective || row.qualifier.link() != QualLink::None {
+        return None;
+    }
+    let FileRange { file, lo, hi, tier: Tier::File } = token_range_or_why(unit, row.range).ok()?
+    else {
+        return None;
+    };
+    Some((file, lo, hi))
+}
+
 /// Sets up the plan's exact projection for retained declarator queries. Directive
 /// or alias replacements are outside the added-directive API. An incomplete
 /// payload is a map error; a Kiln refusal leaves the existing cure available.
@@ -259,7 +275,7 @@ pub(super) fn session<'u>(
     rule: &MigrateRule,
     world: &World<'u>,
     rows: &[Row],
-    after_image: &AfterImage,
+    (after_image, kept_rooted): (&AfterImage, &[(DeclId, Vec<DeclId>)]),
     allow_covered_nominations: bool,
 ) -> Result<Option<Proof<'u>>, String> {
     let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
@@ -327,12 +343,13 @@ pub(super) fn session<'u>(
         )
     };
     // A split projection may assume that an existing nomination is rooted.
-    // Only an active rooted pair can provide that edit. The caller checks its
-    // exact replacement claim before using this pass's declarator spellings.
+    // An active rooted pair or a rooted follower can supply that edit. The
+    // caller checks its exact replacement claim before using this pass's
+    // declarator spellings.
     if let Ok(session) = &result
         && let Some(directive) = session.respelled_directives().into_iter().find(|&id| {
             !allow_covered_nominations
-                || required_nomination(unit, session, after_image, id).is_none()
+                || required_nomination(unit, session, after_image, kept_rooted, id).is_none()
         })
     {
         return Ok(Some(Err(SplitSegmentRefusal {
@@ -346,31 +363,31 @@ pub(super) fn session<'u>(
     Ok(Some(result))
 }
 
-/// The exact tier-zero edit a rooted pair must emit to cover a Kiln assumption.
+/// The exact tier-zero edit the plan must emit to cover a Kiln assumption.
 pub(super) fn required_nomination(
     unit: &Unit<'_>,
     session: &RequalSession<'_, '_>,
     image: &AfterImage,
+    kept_rooted: &[(DeclId, Vec<DeclId>)],
     id: WrittenRefId,
 ) -> Option<(Site, Vec<u8>)> {
     let ast = unit.ast();
     let row = ast.written_refs.get(id);
     let decl = row.enclosing?;
-    let pair = &image.get(&decl)?.edit;
-    let UdirEdit::Pair { file, rooted: true, old_site: None, .. } = pair else { return None };
-    if row.role != RefRole::UsingDirective
-        || row.qualifier.link() != QualLink::None
-        || !row.range.lo.is_file()
-        || !row.range.hi.is_file()
-    {
-        return None;
-    }
-    let (lo_file, lo) = unit.sm().offset_of(row.range.lo)?;
-    let (hi_file, hi) = unit.sm().offset_of(row.range.hi)?;
-    if lo_file != *file || hi_file != *file || lo >= hi {
-        return None;
-    }
+    let (file, lo, hi) = plain_nomination_site(unit, row)?;
     let target = ast.using_target(decl)?;
+    match image.get(&decl).map(|a| &a.edit) {
+        Some(UdirEdit::Pair { file: pair_file, rooted: true, old_site: None, .. })
+            if *pair_file == file => {}
+        // A follower has no second leg. Its retained spelling must keep all
+        // contents the directive nominated before the split.
+        None if kept_rooted.iter().any(|(directive, _)| *directive == decl)
+            && matches!(
+                session.split_nominee_emptiness(target),
+                Ok(SplitNomineeEmptiness::Empty)
+            ) => {}
+        _ => return None,
+    }
     let path = respell_admissible(session, id, 1, NsRef::Real(target), true).ok()?;
     if path.is_empty() {
         return None;
@@ -380,7 +397,7 @@ pub(super) fn required_nomination(
         spelling.extend_from_slice(b"::");
         spelling.extend_from_slice(component.as_str(ast.symbols()).as_bytes());
     }
-    Some(((*file, lo, hi), spelling))
+    Some(((file, lo, hi), spelling))
 }
 
 #[cfg(test)]
@@ -417,17 +434,13 @@ mod tests {
         assert_eq!(require_placed_members(&[]), Ok(()));
     }
 
-    /// WP-5160 and `spec/migrate.md` §11.4: the retained declarator proof
-    /// needs the directive's certified respelling in the plan payload.
-    #[test]
-    fn wp448_refuses_a_projection_requiring_a_written_directive_edit() {
-        const SOURCE: &[u8] = b"namespace legacy { namespace sys { int stays(); } }
-namespace legacy { namespace sys { int moves(); } }
-using namespace legacy;
-using namespace sys;
-";
-        let scratch = Scratch::in_test_root_or_temp("wp448-retained-directive").unwrap();
-        let tree = Tree::new(&scratch, "projection", &[("main.cpp", SOURCE)]).unwrap();
+    fn with_renamed_second_root(
+        name: &str,
+        source: &[u8],
+        check: impl FnOnce(&Unit<'_>, &MigrateRule, &World<'_>, DeclId) + Send,
+    ) {
+        let scratch = Scratch::in_test_root_or_temp(name).unwrap();
+        let tree = Tree::new(&scratch, "projection", &[("main.cpp", source)]).unwrap();
         let observer = tree.observer("main.cpp", "c++17", &[]);
         let mut opts = ParseOptions::default();
         opts.pp_record = true;
@@ -438,82 +451,146 @@ using namespace sys;
                 let ast = unit.ast();
                 let sm = unit.sm();
                 let file = unit.main_file().unwrap();
-                let root = ast.namespace_defs().filter(|def| def.parent == ast.tu).nth(1).unwrap();
-                let root_name = root.name.unwrap();
-                let offset = |at| u64::from(sm.offset_of(at).unwrap().1);
-                let files = |id| {
-                    (id == file).then(|| FileRef {
-                        path: unit.real_path(file).unwrap().to_vec(),
-                        size: SOURCE.len() as u64,
-                        content: content_digest(SOURCE),
-                    })
+                let source = FileRef {
+                    path: unit.real_path(file).unwrap().to_vec(),
+                    size: source.len() as u64,
+                    content: content_digest(source),
                 };
-                let ownership = Ownership {
-                    owned: vec![files(file).unwrap().path],
+                let own = Ownership {
+                    owned: vec![source.path.clone()],
                     readonly: vec![],
                     rebuilt: vec![],
                 };
+                let root = ast.namespace_defs().filter(|def| def.parent == ast.tu).nth(1).unwrap();
+                let name = root.name.unwrap();
+                let offset = |at| u64::from(sm.offset_of(at).unwrap().1);
                 let mut builder = MigrateClaimBuilder::new();
                 builder
                     .push_replace(
                         file,
-                        offset(root_name.lo),
-                        offset(root_name.hi),
+                        offset(name.lo),
+                        offset(name.hi),
                         vec![Piece::Literal(b"mason".to_vec())],
                         vec![],
                         tiers::T0,
                         None,
-                        &files,
+                        &|id| (id == file).then(|| source.clone()),
                     )
                     .unwrap();
                 let rule = MigrateRule::parse("legacy", "mason").unwrap();
-                let world = World::build(unit, &rule, &ownership, &builder).unwrap();
-                let unpaired = session(unit, &rule, &world, &[], &AfterImage::new(), true);
-                assert!(unpaired.unwrap().unwrap().is_ok());
-
-                let mut directives = ast
-                    .written_refs
-                    .iter()
-                    .filter_map(|(id, row)| (row.role == RefRole::UsingDirective).then_some(id));
-                let first = ast.written_refs.get(directives.next().unwrap()).enclosing.unwrap();
-                let second = directives.next().unwrap();
-                let semi = ast.decl_extents.get(first).unwrap().semi().unwrap();
-                let path = vec![ast.symbols().intern("mason")];
-                let added =
-                    added_directive(unit, first, file, offset(semi.hi), &path, None).unwrap();
-                let proof = RequalSession::with_retained_openings(
-                    ast,
-                    sm,
-                    unit.pp_record().unwrap(),
-                    &[root.decl],
-                    path[0],
-                    &[added],
-                )
-                .unwrap();
-                assert_eq!(proof.respelled_directives(), [second]);
-                let image = AfterImage::from([(
-                    first,
-                    Applied {
-                        after: DirectiveAfter::Pair,
-                        edit: UdirEdit::Pair {
-                            file,
-                            at: offset(semi.hi),
-                            semi_lo: offset(semi.lo),
-                            path,
-                            pieces: vec![],
-                            subjects: vec![],
-                            rooted: false,
-                            old_site: None,
-                        },
-                    },
-                )]);
-                let refusal =
-                    session(unit, &rule, &world, &[], &image, true).unwrap().unwrap().unwrap_err();
-                assert_eq!(refusal.reason, RequalReason::DirectiveNomination);
-                assert_eq!(refusal.decl, ast.written_refs.get(second).enclosing);
+                let world = World::build(unit, &rule, &own, &builder).unwrap();
+                check(unit, &rule, &world, root.decl);
             })
             .unwrap();
         ran.expect("Kiln parsed the directive fixture");
+    }
+
+    /// WP-5160 and `spec/migrate.md` §11.4: the retained declarator proof
+    /// needs the directive's certified respelling in the plan payload.
+    #[test]
+    fn wp448_refuses_a_projection_requiring_a_written_directive_edit() {
+        const SOURCE: &[u8] = b"namespace legacy { namespace sys { int stays(); } }
+namespace legacy { namespace sys { } }
+using namespace legacy;
+using namespace sys;
+using namespace legacy::sys;
+";
+        with_renamed_second_root("wp448-retained-directive", SOURCE, |unit, rule, world, root| {
+            let ast = unit.ast();
+            let sm = unit.sm();
+            let file = unit.main_file().unwrap();
+            let offset = |at| sm.offset_of(at).unwrap().1;
+            let unpaired = session(unit, rule, world, &[], (&AfterImage::new(), &[]), true);
+            assert!(unpaired.unwrap().unwrap().is_ok());
+
+            let mut directives = ast
+                .written_refs
+                .iter()
+                .filter_map(|(id, row)| (row.role == RefRole::UsingDirective).then_some(id));
+            let first = ast.written_refs.get(directives.next().unwrap()).enclosing.unwrap();
+            let second = directives.next().unwrap();
+            let row = ast.written_refs.get(second);
+            let follower = row.enclosing.unwrap();
+            let qualified = ast.written_refs.get(directives.next().unwrap());
+            let semi = ast.decl_extents.get(first).unwrap().semi().unwrap();
+            let path = vec![ast.symbols().intern("mason")];
+            let added = added_directive(unit, first, file, u64::from(offset(semi.hi)), &path, None)
+                .unwrap();
+            let proof = RequalSession::with_retained_openings(
+                ast,
+                sm,
+                unit.pp_record().unwrap(),
+                &[root],
+                path[0],
+                &[added],
+            )
+            .unwrap();
+            assert_eq!(proof.respelled_directives(), [second]);
+            let root_pair = Applied {
+                after: DirectiveAfter::Pair,
+                edit: UdirEdit::Pair {
+                    file,
+                    at: u64::from(offset(semi.hi)),
+                    semi_lo: u64::from(offset(semi.lo)),
+                    path,
+                    pieces: vec![],
+                    subjects: vec![],
+                    rooted: false,
+                    old_site: None,
+                },
+            };
+            let mut image = AfterImage::from([(first, root_pair.clone())]);
+            let refusal =
+                session(unit, rule, world, &[], (&image, &[]), true).unwrap().unwrap().unwrap_err();
+            assert_eq!(refusal.reason, RequalReason::DirectiveNomination);
+            assert_eq!(refusal.decl, Some(follower));
+
+            let rooted_followers = [(follower, vec![first])];
+            let session = session(unit, rule, world, &[], (&image, &rooted_followers), true)
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let range = (file, offset(row.range.lo), offset(row.range.hi));
+            assert_eq!(plain_nomination_site(unit, row), Some(range));
+            assert!(plain_nomination_site(unit, qualified).is_none());
+            assert_eq!(
+                required_nomination(unit, &session, &image, &rooted_followers, second),
+                Some((range, b"::legacy::sys".to_vec()))
+            );
+
+            let old_site = FileRange { file, lo: range.1, hi: range.2, tier: Tier::File };
+            for (rooted, old_site, expected) in
+                [(true, None, true), (false, None, false), (true, Some(old_site), false)]
+            {
+                let mut pair = root_pair.clone();
+                let UdirEdit::Pair { rooted: actual, old_site: site, .. } = &mut pair.edit else {
+                    unreachable!("fixture constructs a directive pair")
+                };
+                *actual = rooted;
+                *site = old_site;
+                image.insert(follower, pair);
+                let covered = required_nomination(unit, &session, &image, &[], second);
+                assert_eq!(covered.is_some(), expected, "rooted={rooted}, old site {old_site:?}");
+            }
+        });
+    }
+
+    /// WP-448 and `spec/migrate.md` §11.4: the pair planner's exact-site
+    /// projection supplies no edits to existing directives. Kiln can only
+    /// project `sys` here by giving it a rooted nomination, so leave the
+    /// pair on the ordinary fallback path.
+    #[test]
+    fn wp448_pair_projection_refuses_an_unwritten_retained_nomination() {
+        const SOURCE: &[u8] = b"namespace legacy { namespace sys { int stays(); } }
+namespace legacy {
+using namespace sys;
+namespace sys { int moves(); }
+}
+";
+        with_renamed_second_root("wp448-pair-projection", SOURCE, |unit, _rule, world, _root| {
+            let new_root = unit.ast().symbols().intern("mason");
+            assert!(namespace_projection(unit, world, new_root).is_none());
+        });
     }
 
     /// Use the same projection and directive conversion as the renderer.

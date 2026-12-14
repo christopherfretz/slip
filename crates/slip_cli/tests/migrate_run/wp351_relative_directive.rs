@@ -856,3 +856,131 @@ fn wp351_header_pair_unpaired_by_every_includer_is_kept() {
     let names: Vec<_> = groups.iter().filter_map(|g| get_str(g, "name")).collect();
     assert!(names.iter().all(|n| n.starts_with("<using_directive legacy")), "{names:?}\n{patch}");
 }
+
+/// The former negative control of WP-351 (main's fixture): a class member's
+/// operator `Big detail::Big::operator+` defined through the pair. WP-5160
+/// now lets the split keep the pair and certify a retained spelling, so this
+/// shape must still converge in the first round with Clang and Verify both
+/// accepting every image (`static_assert` makes a wrong binding a Clang error).
+#[test]
+fn wp448_member_operator_through_a_pair_keeps_its_binding() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+        struct Big { int v; Big operator+(long b) const; };\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace detail { int moving_detail(); }\n}\n";
+    let (patch, report, summary) = wp343_run_summary(
+        "wp448-member-operator",
+        &[
+            ("dep/keep.h", dep),
+            ("own.h", own),
+            (
+                "a.cpp",
+                "#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n\
+                 namespace legacy { int owned_fn() { return 1; } \
+                 namespace detail { int moving_detail() { return 2; } } }\n\
+                 Big detail::Big::operator+(long b) const { return Big{v + int(b)}; }\n\
+                 static_assert(sizeof(legacy::detail::Big) == sizeof(int));\n\
+                 int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2).v; }\n",
+            ),
+        ],
+        &["a.cpp"],
+    );
+    assert!(patch.contains("+using namespace legacy; using namespace ::acme;"), "{patch}");
+    assert!(
+        patch.contains("+using namespace ::legacy::detail; using namespace ::acme::detail;"),
+        "{patch}"
+    );
+    assert!(patch.contains("+Big legacy::detail::Big::operator+(long b) const"), "{patch}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}\n{patch}");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
+    wp343_verified("wp448-member-operator", &report, &patch);
+}
+
+/// The header shape on main (`HDR_DEP`'s member operator): both directives in
+/// `uses.h`, `a.cpp` defines the member operator through the pair, `b.cpp`
+/// only uses the movers. Every edited image must pass Clang and Verify.
+#[test]
+fn wp448_header_member_operator_through_a_pair_keeps_its_binding() {
+    let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
+        struct Big { int v; Big operator+(long b) const; };\n}\n}\n";
+    let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
+        namespace detail { int moving_detail(); }\n}\n";
+    let uses =
+        "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n";
+    let a = "#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } \
+        namespace detail { int moving_detail() { return 2; } } }\n\
+        Big detail::Big::operator+(long b) const { return Big{v + int(b)}; }\n\
+        int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2).v; }\n";
+    let b = "#include \"uses.h\"\nint user2() { return owned_fn() + moving_detail() + dep_anchor(); }\n";
+    let (patch, report, summary) = wp343_run_summary(
+        "wp448-header-member-operator",
+        &[("dep/keep.h", dep), ("own.h", own), ("uses.h", uses), ("a.cpp", a), ("b.cpp", b)],
+        &["a.cpp", "b.cpp"],
+    );
+    assert!(patch.contains("+using namespace legacy; using namespace ::acme;"), "{patch}");
+    assert!(
+        patch.contains("+using namespace ::legacy::detail; using namespace ::acme::detail;"),
+        "{patch}"
+    );
+    assert!(patch.contains("+Big legacy::detail::Big::operator+(long b) const"), "{patch}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}\n{patch}");
+    wp343_verified("wp448-header-member-operator", &report, &patch);
+}
+
+/// WP-448: the shared follower is read at file scope and in a function,
+/// so U1 keeps it as a single nomination.
+fn wp448_follower_fixture(tag: &str, moved_contents: &str) -> (String, Value, Value) {
+    wp343_run_summary(
+        tag,
+        &[
+            (
+                "dep/keep.h",
+                "namespace legacy { int anchor(); namespace detail { struct Big {
+int v; Big operator+(long) const;
+}; } }\n",
+            ),
+            ("follower.inc", "using namespace detail;\n"),
+            (
+                "a.cpp",
+                &format!(
+                    "#include \"dep/keep.h\"\n\
+             namespace legacy {{ int mover() {{ return 1; }} namespace detail {{ {moved_contents} }} }}\n\
+             using namespace legacy;\n\
+             #include \"follower.inc\"\n\
+             Big detail::Big::operator+(long b) const {{ return Big{{v + int(b)}}; }}\n\
+             int affect() {{ return anchor() + mover() + (Big{{1}} + 2).v; }}\n"
+                ),
+            ),
+            (
+                "b.cpp",
+                "#include \"dep/keep.h\"\n\
+             using namespace legacy;\n\
+             void second() {\n#include \"follower.inc\"\n(void)Big{};\n}\n",
+            ),
+        ],
+        &["a.cpp", "b.cpp"],
+    )
+}
+
+#[test]
+fn wp448_rooted_follower_needs_no_pair_of_its_own() {
+    let (patch, report, summary) = wp448_follower_fixture("wp448-rooted-follower", "");
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
+    assert!(patch.contains("+using namespace legacy; using namespace ::acme;"), "{patch}");
+    assert!(patch.contains("+using namespace ::legacy::detail;"), "{patch}");
+    assert!(patch.contains("+Big legacy::detail::Big::operator+(long b) const"), "{patch}");
+    assert!(!patch.contains("using namespace ::acme::detail;"), "{patch}");
+    wp343_verified("wp448-rooted-follower", &report, &patch);
+}
+
+#[test]
+fn wp448_follower_cannot_drop_the_moved_nominee() {
+    let tag = "wp448-divided-follower";
+    let (patch, report, _) = wp448_follower_fixture(tag, "int nested_mover() { return 2; }");
+    assert!(!patch.contains("+Big legacy::detail::Big::operator+(long b) const"), "{patch}");
+    assert!(!patch.contains("+using namespace ::legacy::detail;"), "{patch}");
+    // The block reader prevents a second leg, so Verify still reports the
+    // two imports whose moved parts are absent from the fallback image.
+    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{report:?}\n{patch}");
+    assert_eq!(get_u64(get_field(&report, "observers").unwrap(), "mismatch"), Some(1));
+}

@@ -662,7 +662,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                             rule,
                                             &world,
                                             &rows,
-                                            after_image,
+                                            (after_image, &kept_rooted),
                                             allow_covered_nominations,
                                         )
                                     })
@@ -1115,15 +1115,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         if let Some(Ok(Some(Ok(session)))) = retained_requal.get()
             && !session.respelled_directives().into_iter().all(|id| {
                 // A-applied can later withdraw a claim that relied on a using-shadow.
-                let independent = rows.binary_search_by_key(&id, |row| row.id).is_ok_and(|index| {
-                    rows[index].class == RowClass::D && rows[index].through.is_empty()
-                });
-                independent
-                    && retained::required_nomination(unit, session, after_image, id).is_some_and(
-                        |(site, spelling)| {
+                independent_nomination(&rows, id)
+                    && retained::required_nomination(unit, session, after_image, &kept_rooted, id)
+                        .is_some_and(|(site, spelling)| {
                             delivers_nomination(id, site, &spelling, &claims, builder)
-                        },
-                    )
+                        })
             })
         {
             // Regenerate the claims without assuming undeclared edits. In
@@ -2040,6 +2036,11 @@ fn nominee_units_of(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache, ns: Decl
     units.sort_unstable();
     units.dedup();
     units
+}
+
+fn independent_nomination(rows: &[Row], id: WrittenRefId) -> bool {
+    rows.binary_search_by_key(&id, |row| row.id)
+        .is_ok_and(|index| rows[index].class == RowClass::D && rows[index].through.is_empty())
 }
 
 fn delivers_nomination(
@@ -3122,7 +3123,7 @@ mod tests {
     #[test]
     fn wp448_checks_the_actual_rooted_nomination_claim() {
         with_anchor(|id, file| {
-            let builder = MigrateClaimBuilder::new();
+            let mut builder = MigrateClaimBuilder::new();
             let site = (file, 10, 16);
             let old_leg = b"::legacy::detail";
             let at = At { file, lo: 10, hi: 16, tier: tiers::T0, macro_site: None };
@@ -3135,10 +3136,77 @@ mod tests {
             let claim = Claim::one(id, at.clone(), replace(old_leg), false);
             assert!(delivers_nomination(id, site, old_leg, std::slice::from_ref(&claim), &builder));
             let keep = Claim::one(id, at.clone(), Stance::Keep, false);
-            assert!(!delivers_nomination(id, site, old_leg, &[claim, keep.clone()], &builder));
+            assert!(!delivers_nomination(
+                id,
+                site,
+                old_leg,
+                &[claim.clone(), keep.clone()],
+                &builder
+            ));
             assert!(!delivers_nomination(id, site, old_leg, &[keep], &builder));
             let wrong = Claim::one(id, at, replace(b"::acme::detail"), false);
             assert!(!delivers_nomination(id, site, old_leg, &[wrong], &builder));
+
+            let mut argument = claim.clone();
+            argument.at.tier = tiers::T1;
+            assert!(!delivers_nomination(id, site, old_leg, &[argument], &builder));
+            let mut macro_claim = claim.clone();
+            macro_claim.at.macro_site = Some(MacroSite { name_start: 8, name: b"NAME".to_vec() });
+            assert!(!delivers_nomination(id, site, old_leg, &[macro_claim], &builder));
+
+            let source = FileRef { path: b"a.cpp".to_vec(), size: 20, content: pin_key("a.cpp").0 };
+            let files = |id| (id == file).then(|| source.clone());
+            builder.push_replace(file, 9, 12, vec![], vec![], tiers::T0, None, &files).unwrap();
+            assert!(!delivers_nomination(
+                id,
+                site,
+                old_leg,
+                std::slice::from_ref(&claim),
+                &builder
+            ));
+            let mut builder = MigrateClaimBuilder::new();
+            builder
+                .push_refuse(
+                    file,
+                    15,
+                    18,
+                    Reason::Crossing,
+                    vec![],
+                    vec![],
+                    tiers::T0,
+                    None,
+                    &files,
+                )
+                .unwrap();
+            assert!(!delivers_nomination(id, site, old_leg, &[claim], &builder));
+        });
+    }
+
+    #[test]
+    fn wp448_requires_a_directive_claim_independent_of_using_shadows() {
+        with_anchor(|id, _| {
+            let mut row = Row {
+                id,
+                terminal: id,
+                class: RowClass::D,
+                proposal: Proposal::Prefix,
+                at: None,
+                site: None,
+                landing: None,
+                body: None,
+                head: None,
+                demanded: vec![],
+                unseen: None,
+                through: vec![],
+                route_decls: vec![],
+                bringers: vec![],
+            };
+            assert!(independent_nomination(std::slice::from_ref(&row), id));
+            row.through.push(DeclId::new(1));
+            assert!(!independent_nomination(std::slice::from_ref(&row), id));
+            row.through.clear();
+            row.class = RowClass::N;
+            assert!(!independent_nomination(&[row], id));
         });
     }
 
