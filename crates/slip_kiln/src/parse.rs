@@ -3,14 +3,20 @@
 //! (`spec/model.md` §8, §8.4, `spec/exec.md` §5.1). Work packages WP-010,
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kiln_driver::args::Args;
-use kiln_driver::front_end::{Content, FrontEnd, FrontEndError, FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{
+    Content, FirstError, FrontEnd, FrontEndError, FrontEndOptions, run_front_end,
+};
 use slip_model::formats::clip_message;
 use slip_model::hash::content_digest;
-use slip_model::{Counter, Digest, FileRef, Observer, Outcome, Phase, Shard, Status};
+use slip_model::{
+    Counter, DiagnosticPoint, Digest, FileRef, MigrationDiagnostic, Observer, Outcome, Phase,
+    Shard, Status,
+};
 
 use crate::check::{
     front_end_line, kiln_switch_in_environment, not_modelled, program, utf8_command,
@@ -21,7 +27,7 @@ use crate::kiln::oven::Oven;
 use crate::kiln::pp::PpRecord;
 use crate::kiln::source::fx::FxHashSet;
 use crate::kiln::source::{
-    DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, WorkDir,
+    DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, Span, WorkDir,
 };
 use crate::lookups::{Driver, Lookups};
 
@@ -47,6 +53,8 @@ pub struct ParseOptions<'a> {
     /// stays `false` unless `written` is set, and `written_refs` unless
     /// `written` or [`ParseOptions::written_refs`] is.
     pub written: bool,
+    /// Record ODR uses for migration definition facts.
+    pub odr_uses: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) alone,
     /// without its declaration-extent table (§19). Plain `slip parse` and
     /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
@@ -163,6 +171,18 @@ impl<'u> Tokens<'u> {
         }
         let Some((file, pos)) = self.sm.offset_of(at) else { return false };
         self.starts.of(file, || self.lex_starts(file)).binary_search(&pos).is_ok()
+    }
+
+    /// The last written token ending at or before `at` in this file entry.
+    #[must_use]
+    pub fn token_before(&self, at: Loc) -> Option<Span> {
+        let (file, offset) = self.sm.offset_of(at)?;
+        let starts = self.starts.of(file, || self.lex_starts(file));
+        let index = starts.partition_point(|&start| start < offset).checked_sub(1)?;
+        let (base, _) = self.sm.entry_bounds(at)?;
+        let lo = base.with_offset(starts[index]);
+        let hi = self.token_end(lo)?;
+        (hi <= at).then_some(Span::new(lo, hi))
     }
 
     /// The kinds of the tokens around bytes `lo..hi` of `file`, as Kiln's
@@ -634,6 +654,26 @@ impl<'r> Unit<'r> {
     ) -> Result<crate::openings::Placement, crate::openings::PlacementReason> {
         crate::openings::placement_admissible(self.ast, self.sm, self.pp_record, file, offset)
     }
+
+    /// Whether a paste is admissible inside the given outer namespace opening.
+    ///
+    /// # Errors
+    /// The first Kiln placement refusal, or `NoRecord` without a PP record.
+    pub fn placement_admissible_in(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: crate::kiln::ast::ids::DeclId,
+    ) -> Result<crate::openings::Placement, crate::openings::PlacementReason> {
+        crate::openings::placement_admissible_in(
+            self.ast,
+            self.sm,
+            self.pp_record,
+            file,
+            offset,
+            outer,
+        )
+    }
 }
 
 impl std::fmt::Debug for Unit<'_> {
@@ -767,7 +807,25 @@ pub fn parse_observer_with<R: Send>(
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
 ) -> Result<(Shard, Option<R>), String> {
-    parse_observer_hooked(observer, phase, round, options, f, |_| {})
+    parse_observer_hooked(observer, phase, round, options, f, |_| {}, None)
+}
+
+/// As [`parse_observer_with`], with optional physical error carets and typed
+/// ambiguity candidate notes from Kiln. The shard's error count also includes
+/// errors whose physical locations are unavailable.
+///
+/// # Errors
+///
+/// As [`parse_observer_with`].
+pub fn parse_with_migration_diagnostics<R: Send>(
+    observer: &Observer,
+    phase: Phase,
+    round: u64,
+    options: ParseOptions<'_>,
+    f: impl FnOnce(&Unit<'_>) -> R + Send,
+    points: Option<&mut Vec<MigrationDiagnostic>>,
+) -> Result<(Shard, Option<R>), String> {
+    parse_observer_hooked(observer, phase, round, options, f, |_| {}, points)
 }
 
 /// Why another unit may see the main file: by the job's options (`given`
@@ -802,7 +860,12 @@ fn parse_observer_hooked<R: Send>(
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
     before_collect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+    mut points: Option<&mut Vec<MigrationDiagnostic>>,
 ) -> Result<(Shard, Option<R>), String> {
+    if let Some(out) = &mut points {
+        out.clear();
+    }
+    let capture = points.is_some();
     let shard = |outcome, parsed| new_shard(observer, phase, round, outcome, parsed);
 
     let (argv0, rest) = match utf8_command(&observer.command) {
@@ -834,7 +897,7 @@ fn parse_observer_hooked<R: Send>(
     let (program_ref, line_ref) = (&program, &line);
     let overlay_ref = overlay.as_deref();
     let overlaid_real_ref: &[(Vec<u8>, Arc<[u8]>)] = &overlaid_real;
-    let see = move |fe: &FrontEnd<'_, '_>| -> Result<(Vec<FileRef>, Tally, R), String> {
+    let see = move |fe: &FrontEnd<'_, '_>| -> Result<Seen<R>, String> {
         before_collect(fe);
         let effective_dir = fe.sm.work_dir().dir().unwrap_or(dir);
         let (inputs, buffers, respelled) =
@@ -861,7 +924,8 @@ fn parse_observer_hooked<R: Send>(
             errors: fe.diags.error_count(),
         };
         let value = f(&unit);
-        Ok((inputs, Tally { tokens: fe.tokens, respelled }, value))
+        let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
+        Ok(Seen { inputs, tally: Tally { tokens: fe.tokens, respelled }, value, diagnostic_inputs })
     };
     let report = match run_front_end(
         &program,
@@ -885,16 +949,37 @@ fn parse_observer_hooked<R: Send>(
         return Err(format!("the overlay's {} failed to load: {why}", path.display()));
     }
     let parsed = report.value.transpose()?;
+    let outcome = parse_outcome(
+        u64::from(report.errors),
+        u64::from(report.warnings),
+        report.first_error.as_ref(),
+        parsed.is_some(),
+    )?;
+    match parsed {
+        Some(seen) => {
+            if outcome.status == Status::Diagnosed
+                && let (Some(out), Some(inputs)) = (points, &seen.diagnostic_inputs)
+            {
+                inputs.append_diagnostics(report.errors, &report.diagnostics, &seen.inputs, out);
+            }
+            Ok((shard(outcome, Some((seen.inputs, seen.tally))), Some(seen.value)))
+        }
+        None => Ok((shard(outcome, None), None)),
+    }
+}
 
-    let errors = u64::from(report.errors);
-    let warnings = u64::from(report.warnings);
-    let outcome = if errors == 0 {
-        if parsed.is_none() {
+fn parse_outcome(
+    errors: u64,
+    warnings: u64,
+    first: Option<&FirstError>,
+    parsed: bool,
+) -> Result<Outcome, String> {
+    Ok(if errors == 0 {
+        if !parsed {
             return Err("the front end did not parse and reported no error".into());
         }
         Outcome { status: Status::Ok, errors, warnings, message: String::new() }
     } else {
-        let first = report.first_error.as_ref();
         let driver = first.and_then(|e| e.id).is_some_and(|id| id.name().starts_with("drv_"));
         let message = match first {
             Some(e) => match &e.at {
@@ -909,10 +994,81 @@ fn parse_observer_hooked<R: Send>(
             warnings,
             message: clip_message(&message).to_owned(),
         }
-    };
-    match parsed {
-        Some((inputs, tally, value)) => Ok((shard(outcome, Some((inputs, tally))), Some(value))),
-        None => Ok((shard(outcome, None), None)),
+    })
+}
+
+struct Seen<R> {
+    inputs: Vec<FileRef>,
+    tally: Tally,
+    value: R,
+    diagnostic_inputs: Option<DiagnosticInputs>,
+}
+
+struct DiagnosticInputs {
+    errors: u32,
+    by_buffer: BTreeMap<FileId, (usize, String)>,
+}
+
+impl DiagnosticInputs {
+    fn collect(fe: &FrontEnd<'_, '_>, buffers: Buffers) -> Option<Self> {
+        let errors = fe.diags.error_count();
+        // An error that is held or captured may still be rolled back before
+        // the driver adds this engine's final count to the report.
+        if errors == 0 || fe.diags.held_len() != 0 || fe.diags.captured_len() != 0 {
+            return None;
+        }
+        let by_buffer = buffers
+            .into_iter()
+            .filter(|&(file, _)| fe.sm.load_report(file).is_clean())
+            .map(|(file, index)| (file, (index, fe.sm.file_name(file).to_owned())))
+            .collect();
+        Some(Self { errors, by_buffer })
+    }
+
+    fn append_diagnostics(
+        &self,
+        total: u32,
+        diagnostics: &[kiln_diag::DiagRecord],
+        inputs: &[FileRef],
+        out: &mut Vec<MigrationDiagnostic>,
+    ) {
+        // FileId belongs to one SourceManager. The completed driver report
+        // also contains diagnostics from its own engine and may include
+        // in-process module diagnostics. Its error total is a sum of each
+        // engine's counts. The finished unit's stable count binds the
+        // primary errors only when it accounts for the entire total.
+        if self.errors == total {
+            out.extend(diagnostics.iter().filter_map(|d| {
+                use kiln_diag::{DiagId, Level};
+                if !matches!(d.level, Level::Error | Level::Fatal) {
+                    return None;
+                }
+                let primary = self.point(d, inputs)?;
+                let candidates = if d.id == Some(DiagId::sema_ambiguous_reference) {
+                    d.notes
+                        .iter()
+                        .filter(|note| note.id == Some(DiagId::note_ambiguous_candidate))
+                        .map(|note| self.point(note, inputs))
+                        .collect::<Option<Vec<_>>>()
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                Some(MigrationDiagnostic { primary, candidates })
+            }));
+        }
+    }
+
+    fn point(&self, d: &kiln_diag::DiagRecord, inputs: &[FileRef]) -> Option<DiagnosticPoint> {
+        let loc = d.physical.loc()?;
+        // Attribute a macro caret only when Kiln also reports it as the
+        // exact written spelling.
+        if d.physical.macro_chain().is_some_and(|chain| chain.spelling.as_ref() != Some(loc)) {
+            return None;
+        }
+        let (input, loaded_path) = self.by_buffer.get(&loc.file)?;
+        (loc.path == *loaded_path && u64::from(loc.offset) < inputs[*input].size)
+            .then_some(DiagnosticPoint { input: *input, offset: loc.offset })
     }
 }
 
@@ -955,6 +1111,7 @@ fn fe_options(
     // (`spec/digest.md` §2.3).
     fe.written_ref_keys = fe.written_refs;
     fe.decl_extents = options.written;
+    fe.odr_uses = options.odr_uses;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
@@ -1278,6 +1435,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn wp438_uses_only_typed_candidate_notes_for_ambiguity() {
+        use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, MemorySink, diag_records};
+        use kiln_source::{SourceManager, Span};
+        use slip_model::DiagnosticPoint;
+
+        let dir = test_dir("ambiguity-note");
+        let path = dir.join("note.cpp");
+        let source = "a b c";
+        std::fs::write(&path, source).unwrap();
+        let sm = SourceManager::new();
+        let name = path.to_str().unwrap();
+        let file = sm.load_file(&path).unwrap();
+        let span = |offset| Span::empty(sm.loc(file, offset));
+        let sink = MemorySink::new();
+        let options = DiagOptions::default();
+        let engine = DiagEngine::new(&sm, &options, sink.clone());
+        engine.emit(
+            Diag::new(DiagId::sema_ambiguous_reference, span(0))
+                .arg("a")
+                .with_note(Diag::new(DiagId::note_ambiguous_candidate, span(2)).arg("b"))
+                .with_note(Diag::text_note("related context only", span(4))),
+        );
+        let diagnostics = diag_records(&sm, &options, &sink.take());
+        assert_eq!(diagnostics[0].notes.len(), 2);
+        let capture =
+            super::DiagnosticInputs { errors: 1, by_buffer: [(file, (0, name.to_owned()))].into() };
+        let input = FileRef {
+            path: path_bytes(&path),
+            size: source.len() as u64,
+            content: content_digest(source.as_bytes()),
+        };
+        let mut out = Vec::new();
+        capture.append_diagnostics(1, &diagnostics, &[input], &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].primary, DiagnosticPoint { input: 0, offset: 0 });
+        assert_eq!(out[0].candidates, [DiagnosticPoint { input: 0, offset: 2 }]);
+    }
+
     // spec/model.md §8.4 "Inputs" (WP-066): two buffers of one real path
     // that differ are `Err`; the same bytes twice are one entry. A file
     // cannot be made to change between two reads of one parse from
@@ -1341,10 +1537,16 @@ mod tests {
     // substitution keys' spelling records), WP-5127 (318,
     // `OverloadCandidateSet::dm_discarded`), and WP-5121 (319, the graph of
     // late-charge waits in `TemplState::late`), WP-5142 (320, late selection
-    // bits and marks), and WP-5133 (321, ODR-use driver options) extend snapshots.
+    // bits and marks), WP-5133 (321, ODR-use driver options), WP-5134
+    // (322, pattern friend identity), WP-5141 (323, ODR-use records),
+    // WP-4972 (324, `_Pragma` operand fates), WP-5182 (325, conditional
+    // provenance), WP-5183 (326, skipped include guard proofs), and
+    // WP-5013 (327, selected-constructor rows), WP-4977 (328, immediate
+    // escalation diagnostic), WP-5197 (329, converted dependent alias arguments),
+    // and WP-5196 (330, skipped probes in the include lookup log).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-321");
+        let base = test_dir("pch-330");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1363,8 +1565,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &321u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x33bd_9f35_2e3d_1d89u64.to_le_bytes());
+        assert_eq!(&header[..4], &330u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x5ae7_d2fb_0943_4231u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1413,7 +1615,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &204u32.to_le_bytes(), "expected current image format 204");
+        assert_eq!(&img.bytes[..4], &211u32.to_le_bytes(), "expected current image format 211");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1422,14 +1624,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Kiln WP-4687 carries each using-declaration's qualifier start in native BMI images.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // The previous Slip pin used image format 203. Kiln WP-5142 added
-        // selection bits and marks to the module image in format 204.
-        img.bytes[..4].copy_from_slice(&203u32.to_le_bytes());
+        // Kiln WP-5214 requires qualified routes to carry all winning origins.
+        // The previous format lacks that guarantee.
+        img.bytes[..4].copy_from_slice(&210u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
@@ -1463,6 +1664,7 @@ mod tests {
             move |_| {
                 std::fs::write(&header_hook, mutated_bytes).unwrap();
             },
+            None,
         )
         .expect("buffer bytes come from SourceManager");
         assert_eq!(shard.outcome.status, Status::Ok);
@@ -1502,6 +1704,7 @@ mod tests {
             move |_| {
                 std::fs::write(&data_hook, mutated_bytes).unwrap();
             },
+            None,
         )
         .expect_err("mutated consulted file must be rejected");
         assert!(err.contains("changed during the parse"), "{err}");
@@ -1558,6 +1761,7 @@ mod tests {
                         std::fs::write(&d_hook, b"MUTATED_ON_DISK").unwrap();
                     }
                 },
+                None,
             )
             .expect("overlaid inputs must record overlaid bytes");
             assert_eq!(shard.outcome.status, Status::Ok);

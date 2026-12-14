@@ -30,6 +30,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
 use slip_kiln::kiln::source::{FileId, SourceManager};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Stance, tiers};
@@ -39,7 +40,7 @@ use slip_model::transform::Ownership;
 use super::super::blocks::{
     MigrateClaimBuilder, RootSegments, opening_anchor, opening_file_span, opening_start,
 };
-use super::super::members::file_span_offsets;
+use super::super::members::{file_span_offsets, include_offset_in_file};
 use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
 
 /// Bound on every walk up a context chain.
@@ -321,6 +322,72 @@ impl<'u> World<'u> {
         }))
     }
 
+    /// Kiln WP-5210's prefix rule is valid only when every source opening
+    /// this reader sees moves whole. WP-5220 is needed for a partial move.
+    pub(super) fn whole_namespace_renamed(&self) -> bool {
+        !self.roots.is_empty()
+            && self.roots.values().all(|p| *p == Planned::Renamed)
+            && !self.has_wrapped_openings()
+            && !self.has_refused_openings()
+    }
+
+    /// Encode the planned sides of written entities. Selecting a namespace
+    /// would select its entire subtree, including members in retained segments.
+    pub(super) fn identity_move<'a>(
+        &self,
+        rename: NamespaceRename<'a>,
+    ) -> Option<DeclIdentityMove<'a>>
+    where
+        'u: 'a,
+    {
+        let ast = self.ast;
+        let mut placements = HashMap::new();
+        for decl in ast.decls.ids() {
+            if is_synthetic_or_invalid(ast, decl)
+                || ast.decl_extents.get(decl).is_none()
+                || !ast
+                    .semantic_parent(decl)
+                    .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
+                || ast.in_anonymous_namespace(decl)
+                || matches!(
+                    ast.decls.get(decl).kind(),
+                    DeclKind::Namespace
+                        | DeclKind::UsingDirective
+                        | DeclKind::StaticAssert
+                        | DeclKind::Empty
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                )
+                || ast
+                    .spec_info(decl)
+                    .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization)
+                || self.root_of(decl).is_none()
+            {
+                continue;
+            }
+            let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
+            let side = self.compute_side(decl);
+            if side == Side::Out || placements.insert(entity, side).is_some_and(|old| old != side) {
+                return None;
+            }
+        }
+        let mut moved = Vec::new();
+        let mut retained = Vec::new();
+        for (entity, side) in placements {
+            if side == Side::M {
+                moved.push(entity);
+            } else if ast.partial_spec_info(entity).is_some() || ast.spec_info(entity).is_some() {
+                retained.push(entity);
+            }
+        }
+        if moved.is_empty() {
+            return None;
+        }
+        moved.sort_unstable();
+        retained.sort_unstable();
+        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).ok()
+    }
+
     pub(super) fn has_wrapped_openings(&self) -> bool {
         !self.wrapped.is_empty()
     }
@@ -466,9 +533,9 @@ impl<'u> World<'u> {
     /// namespace opening (a nested opening is its own carrier), at the span its
     /// member row is recorded at (`members.rs`'s `file_span_offsets`). A using-shadow
     /// is written by its using-declaration (Kiln's `shadow_using`), whose span its
-    /// unit shares (`members.rs`'s `shadow_units`). Text in no segment of the root's
-    /// file (an `#include`d header, a macro expansion) is in no run: `M`. A carrier
-    /// across a segment boundary is `Out`, which H reports.
+    /// unit shares (`members.rs`'s `shadow_units`). Included declarations use
+    /// the directive that placed them in this opening. A carrier across a
+    /// segment boundary is `Out`, which H reports.
     fn segment_side(&self, segs: &RootSegments, d: DeclId) -> Side {
         let ast = self.ast;
         // Kiln lists implicit variable-template instances among an
@@ -507,8 +574,14 @@ impl<'u> World<'u> {
         } else {
             file_span_offsets(self.sm, ext.full)
         };
-        let Some((file, lo, hi)) = span else { return Side::M };
-        if file != segs.file || hi <= segs.body_lo || segs.body_hi <= lo {
+        let Some((file, mut lo, mut hi)) = span else { return Side::M };
+        if file != segs.file {
+            let Some(at) = include_offset_in_file(self.sm, segs.file, ext.full.lo) else {
+                return Side::M;
+            };
+            (lo, hi) = (at, at);
+        }
+        if hi <= segs.body_lo || segs.body_hi <= lo {
             return Side::M;
         }
         segs.segments

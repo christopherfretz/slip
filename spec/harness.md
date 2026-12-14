@@ -1899,7 +1899,7 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
 ```
 cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
         [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-        [--only <substring>]… [--max-rounds <n>] [-j <n>]
+        [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
         [--slip <path>] [--verify-timeout <seconds>] [--keep]
 cargo xtask corpus migrate-plot <corpus>
 ```
@@ -1920,7 +1920,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - a round with new pins or newly failed maps joins both sets and runs again
     within the round and pin limits;
   - it stops with `pin_none` when the round's refusals include a `pin none`
-    site and the round offers neither a new pin nor a new freeze;
+    site and the round offers neither a new pin nor a new freeze. When a
+    positive residue budget admits every remaining site, the stop is
+    `residue` and the accepted plan carries those sites (`migrate.md` §8.3);
   - it stops with `stuck` when no refusal is `pin none` and there is neither
     a new pin nor a new freeze;
   - it stops with `max_pins` when `--max-pins <n>` is given and the new pins
@@ -1928,6 +1930,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `--max-rounds`;
   - the last round with a newly failed map stops `map_incomplete`;
   - a set with a blocking refusal is never applied.
+
+  The target registry can supply an inherited integer `residue_budget`,
+  with 0 as the default. With admitted residue, verify considers every
+  selected observer, including those whose main file was not edited.
+  The result reports the site list and its count beside moved percentages
+  and judge counts. Observers that see residue have outcome
+  `unverified` and cause `residue`. They are outside both verified tiers
+  and the judged denominators. Clang diagnostics and independent verify
+  evidence remain available.
 
   It writes each round's JSON record plus the final round's unified patch,
   clang VFS overlay JSON (in §6.5's shape), `DECL` container, and summary
@@ -2031,8 +2042,14 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     `observers.plan` must equal the stored plan's observer count, and its
     `run` path bytes must match the path decoded from the child's run line.
     A non-object or a missing or mismatched identity field fails the run.
-    Acceptance requires the matching report selection and count, a
-    positive state, and no applicable per-observer or run-wide failure.
+    Acceptance requires the matching report selection and count. Reports
+    with D-1 `migration_verdicts` use the explicit grade for each selected
+    observer (`spec/verify.md` §10.5). A missing, duplicate or unknown
+    observer in that section invalidates the grades. A scoped grade still
+    requires the external Clang verdict. The whole-run verify verdict
+    must agree with the verify exit status in both report forms.
+    Without `migration_verdicts`, acceptance requires a positive state
+    and no applicable per-observer or run-wide failure.
     `--verify-timeout <seconds>`
     sets the deadline for each of `slip parse` and `slip verify`, with a
     default of 900 seconds (15 minutes). Parse finishes at status 0 or 1
@@ -2057,6 +2074,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     the run before counting the record's RSS. Syntactically malformed JSON
     or an identity-matched report that does not establish a consistent
     verdict gives `indeterminate:verify_report`.
+    A report with status 4 supplies acceptance only if it has at least
+    one non-accepting observer and each such observer has residue with an
+    underlying `verified` or `unchanged` grade. An independent failure
+    anywhere in the report withholds its positive grades.
   - **Limit `verify-report-detail`.** The harness checks report identity
     and the consistency of the report's own verdict evidence. It trusts
     `slip verify` to report each observer's acceptance accurately. The
@@ -2066,7 +2087,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     mappings, presentation limits, finding details and unused diagnostic
     counters also remain the producer's responsibility.
 - **Mutually exclusive outcomes.** Every selected TU receives exactly one
-  of ten outcomes, whose sum equals the selected TU count. An unmapped
+  outcome, and the outcome counts sum to the selected TU count. An unmapped
   TU has a failed or missing final map, a failed round-0 parse, or belongs
   to the final frozen set. The map state never exempts a TU from a judge.
   - `wrong`: `verify` accepts and `clang` rejects. Printed first. Any
@@ -2079,7 +2100,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - `broken`: an unmapped TU has an image that `clang` rejects (cause
     `clang:<detail>`) or that `verify` rejects (cause `verify:<cause>`).
     Printed second on every run. A nonzero count fails the command with
-    exit 1 when `plan_state` is `complete` or `partial`.
+    exit 1 when `plan_state` is `complete`, `partial` or `residue`.
   - `frozen`: a TU in the final frozen set reads no changed file and
     needs no judges, or both judges accept. Its cause is its map failure.
   - `verified`: both judges accept and the final map completed without
@@ -2104,14 +2125,17 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - `clang_rejected`: `verify` did not accept and `clang` rejects an image
     whose plan claimed completeness.
   - `unchanged`: unedited with no refusal and clean round-0 parse.
+  - `unverified`: an observer of an admitted residue site. Its cause is
+    `residue`. Clang and verify can report independent evidence for it.
   - `indeterminate`: an unmapped TU needed judging and a verdict is missing
     or indeterminate, or a mapped TU has an indeterminate verdict. Causes
     include `clang_report`, `verify_report` and verify's own indeterminate
     cause. Digest `unaccounted` and `unsupported` stay as diagnostic counts.
 
   `clang_failed` counts every TU `clang` rejected, across all outcomes. A
-  `complete` or `partial` plan must never classify a clang rejection as
-  `refused`.
+  `complete`, `partial` or `residue` plan must never classify a clang
+  rejection as `refused`. A Clang rejection of a residue observer remains
+  visible as independent evidence on its `unverified: residue` outcome.
 
 - **Failed planning.** A missing or failed map freezes its observer from the
   next fold (S8). Each following round maps the frozen observer again and
@@ -2122,11 +2146,14 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   the fold failed. A `refusal_free` run with frozen observers and only the
   reducer's `no_edit` sentinel still reports `partial`. The raw
   `edit_set_state` preserves the reducer's verdict for that empty set.
-  The plan is `incomplete` for any other stop besides
-  `refusal_free` or if a selected observer's round-0 parse failed. An
-  incomplete plan's overlay and patch are diagnostic. A `refusal_free`
-  run with all round-zero surveys parsed is `partial` with frozen observers
-  and `complete` with an empty frozen set. An observer's `frozen_round` gives
+  The plan is `incomplete` for a stop other than `refusal_free` or
+  `residue`, a failed round-zero survey, or a failed final map of an
+  unfrozen observer. An incomplete plan's overlay and patch are diagnostic.
+  A `refusal_free` run without those failures is `partial` with frozen
+  observers and `complete` with an empty frozen set. A `residue` stop
+  without those failures has `plan_state: residue` and lists its admitted
+  sites. The corpus harness checks the other observers as in a complete
+  or partial plan. An observer's `frozen_round` gives
   the first fold affected by its failure, or null. The `frozen_observers`
   report records the first failed round and cause, the unvouched files and
   incomplete blobs, and the units each observer pins. Only `complete` and

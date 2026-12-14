@@ -203,6 +203,12 @@ from the canonical candidate, once, so the unit does not depend on which
 specialisation came first, and a definition another candidate holds is
 no part of it (that definition is its class specialisation's).
 
+When Kiln identifies a pattern friend with a separate redeclaration
+chain (WP-5134), the pattern friend shares its unit with that chain if
+the chain contains a written declaration. A chain made entirely by
+instantiation adds a derived unit and retains the pattern friend's
+declared unit (WP-434).
+
 A declaration in the body of a templated function, or of an instantiation
 of one, that names an entity outside that function (a block-scope
 `extern` declaration of a function or variable, a friend of a local
@@ -701,11 +707,12 @@ friend class template on the friend's unit (never scanning defaults, since a
 friend template's outer parameter list cannot carry default template arguments
 — nested template-template parameter defaults are legal in C++ and are omitted
 from the friend's key-form head too — and member targets' defaults belong to
-their own declaration). In a class template's pattern an unqualified
-friend class template redeclares nothing Kiln records since Kiln WP-3781
-(it is linked only in a specialisation, as clang does): it is keyed in its
-class (`keys.rs` `friend_class`) and the pair fails closed (ledger row 77,
-WP-218). A qualified one (a resolved `Class` row of
+their own declaration). Kiln WP-5134 records the unqualified friend in a
+class template's pattern as a redeclaration when it names an existing
+namespace declaration. When the friend comes first, `Ast::entity_key`
+links it to the later namespace declaration and `Ast::pattern_friend_declared`
+provides the chain used for linkage and other properties (WP-434).
+A qualified one (a resolved `Class` row of
 `Ast::friend_form` with a head of its own) leaves them to the befriending
 class, so an entry that class holds is the friend's when Kiln records it in
 that friend's own template-heads (`Ast::friend_head_refs`, Kiln WP-3782;
@@ -3025,16 +3032,17 @@ five conditions hold (any failure keeps byte `0`, strict):
    `MadeKind::Paste`), any paste-operand hop (`ParamUse::PasteOperand`,
    including placemarker paste `a ## b`), or a middle macro that re-stringises
    the literal (`#`) fails closed and stays strict.
-3. **One token (KG1 interim).** `ast.exprs.end_loc(expr)` is absent or equal to
-   `loc`, and `kiln_lex::literal::decode_string` of `pp.made_text(sm, made_loc)`
-   succeeds as an ordinary string with no ud-suffix whose bytes equal the AST
-   `StringLiteral`'s bytes. Adjacent concatenation (`"x" #e`, `#e ""`) fails
-   here.
-4. **Alignment (KG5 interim).** With `t_1 … t_n` the tokens of `args(e)[arg]`
-   (`n >= 1`) and `sp_j` the raw bytes at each token's spelling location
-   (measured by `kiln_lex::token_end` with a fresh interner, none beginning with
-   `' '`), the literal's bytes are uniquely `sp_1 s_2 sp_2 … s_n sp_n` with each
-   `s_j` empty or one ASCII space.
+3. **Literal pieces.** `Ast::string_token_locs` supplies the source-ordered
+   locations of every literal token. Exactly one reaches the recorded
+   stringise origin. Decode that piece from `pp.made_text` and every adjacent
+   piece from its Kiln token spelling. Each piece must be an ordinary string
+   without a user-defined suffix. Concatenation must reproduce the complete
+   AST value. The prefix and suffix bytes are unmarked content.
+4. **Alignment.** `PpRecord::stringized_tokens` supplies the argument tokens
+   and their actual space flags. With at least one token, the raw Kiln
+   spelling and the recorded separator of each token must reproduce the
+   decoded stringised piece exactly. Unrecognized or unsupported spellings
+   keep the strict payload.
 5. **Edited tokens and run boundaries.** Each `t_j` spelled in a real,
    un-recoded file (`!is_written_in_scratch_space`, `load_report.is_clean()`)
    matching a markable edit `m` whose range for this image contains `t_j`
@@ -4041,11 +4049,20 @@ true by mechanism, not by review alone.
     *instantiation copy*), verifying exact AST `DeclId` ownership
     (`ExprOwnerMap`) so instantiation copies at the same raw `Loc` cannot hide
     live lookups; anything in no class lands in `unaccounted` and fails
-    closed. The gate test `tests/reach.rs` enforces zero unaccounted nodes
-    (save exactly the blessed Kiln K1 tripwire, which fails when it vanishes)
-    and checks the `(class, construct, count, example)` table against
+    closed. The gate test `tests/reach.rs` checks the
+    `(class, construct, count, example)` table against
     `tests/reach/expected.txt`, and each node's class against
     `tests/reach/nodes.txt`, over both sides of every pair directory.
+    The unaccounted-node and refusal lists must match the pinned WP-433
+    residual exactly. The fixture `equal/_/friend-head-constraint-requires-fn`
+    has one unaccounted `BinaryOperator` at `main.cpp:9:47` on each side
+    and six reach-net refusals. The broad libstdc++ TU has seven unaccounted
+    `DependentScopeDeclRefExpr` nodes and nine reach-net refusals: three
+    nodes at `streambuf:155:68` and four at column 61 of lines 84, 90, 95
+    and 101 in `bits/streambuf_iterator.h`. Production map and verify
+    leave `reach_net` off, and the ordinary digest streams leave these
+    nodes unread. Kiln WP-5216 owns the copy-accounting record. Restore
+    the zero assertions when the Kiln pin includes its correction.
     Behind `Options::reach_net` (off by default; implies `parse.written = true`
     in the worker so exact `decl_extents` are populated), `UnitLocator`
     locates strictly by exact `Ast::decl_extents` (never a fallback span,

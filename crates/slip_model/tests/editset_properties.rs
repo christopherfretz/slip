@@ -320,6 +320,7 @@ fn gen_set(r: &mut Lcg) -> EditSet {
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
+        residue: Vec::new(),
     }
 }
 
@@ -382,7 +383,14 @@ fn gen_overlay(r: &mut Lcg) -> Overlay {
         spellings.sort();
         spellings.dedup();
     }
-    Overlay { edits: d(4), files, spellings, heads: Vec::new() }
+    Overlay {
+        edits: d(4),
+        files,
+        spellings,
+        heads: Vec::new(),
+        spelling_roles: Vec::new(),
+        residue: Vec::new(),
+    }
 }
 
 // spec/edits.md §6.1, §7.1, spec/model.md §10: a generated value that
@@ -573,6 +581,7 @@ fn crossing_checks_agree_with_every_pair() {
             unresolved_reasons: Vec::new(),
             insertions: slip_model::editset::SetInsertions::default(),
             pins: Vec::new(),
+            residue: Vec::new(),
         };
         let want = brute_geometry(&x);
         found[match want {

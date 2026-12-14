@@ -86,11 +86,18 @@ pub mod kiln {
     pub use kiln_snap as snap;
     pub use kiln_source as source;
 
+    pub mod definition_lookup {
+        pub use kiln_driver::{
+            DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidate_row,
+            definition_candidates, definition_candidates_after_move,
+        };
+    }
+
     pub mod requal {
         pub use kiln_driver::{
             AddedUsingDirective, BoundarySide, MemberDeclaratorForm, OpeningWrapSegment,
             RequalReason, RequalSession, SplitSegmentRefusal, SplitSide, UnchangedDeclarator,
-            respell_admissible, respell_member_declarator_admissible,
+            UnplacedMember, respell_admissible, respell_member_declarator_admissible,
             respell_member_declarator_in_place, respell_namespace_declarator_admissible,
             respell_out_of_line_in_place,
         };
@@ -111,7 +118,10 @@ mod written_ops;
 
 pub use check::KilnCheck;
 pub use lookups::Lookups;
-pub use parse::{ParseOptions, Tokens, Unit, parse_observer, parse_observer_with};
+pub use parse::{
+    ParseOptions, Tokens, Unit, parse_observer, parse_observer_with,
+    parse_with_migration_diagnostics,
+};
 pub use toolchain::{GccInstallInfo, HostToolchain, PROBE_FLAG_SETS, SearchProbe, host_toolchain};
 
 /// The 9-hex-digit commit pin of the `kiln` submodule this build of Slip

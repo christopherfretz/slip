@@ -984,6 +984,7 @@ fn plan_observer_full(
     let parse = |phase_round: u64| {
         let mut opts = ParseOptions::default();
         opts.pp_record = true;
+        opts.odr_uses = true;
         opts.written = true;
         (opts, phase_round)
     };
@@ -1139,17 +1140,16 @@ fn migration_harness_uses_the_product_plan() {
 
 /// §6.6, MF-1. The reduced set supplies the pin loop with its refusal and
 /// pins. The subsequent clean set no longer reports those refusals. The stayer
-/// `anchor` is spelled by a macro expansion, so no run covers it and the root
-/// refuses (WP-300, 194r §2.3: written plainly it would wrap).
+/// `anchor` needs a wrap through an inline namespace, which P-open refuses.
 #[test]
 fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
     use slip_refactor::relocate::harness::{collect_refusal_pins, count_edit_set_refusals};
     let files = [
-        ("dep/keep.h", "namespace legacy { int anchor(); }"),
+        ("dep/keep.h", "namespace legacy { inline namespace sub { int anchor(); } }"),
         (
             "a.cpp",
-            "#include \"dep/keep.h\"\n#define DECL int anchor();\n\
-             namespace legacy { DECL int mover() { return 1; } }",
+            "#include \"dep/keep.h\"\n\
+             namespace legacy { inline namespace sub { int anchor(); } int mover() { return 1; } }",
         ),
     ];
     let run = |name, policy| {
@@ -7548,9 +7548,9 @@ fn as_refs<'a>(files: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
 
 /// A WP-250 shape whose renamed root holds the stayer, under rule H-F: the
 /// pre-image compiles; renaming the root opening at `tu`'s line `root_line` whole
-/// is rejected by clang (the dependency names the stayer by its old path); and in
-/// both wraps modes round 1 refuses exactly `refused`, round 2 converges with every
-/// file as written, and that image compiles.
+/// is rejected by Clang because the dependency names the stayer by its old path.
+/// Unwired pins the root. Wired checks the local pin and, for an inline opening,
+/// the subsequent map refusal. Both final images must compile.
 #[allow(
     clippy::too_many_arguments,
     reason = "one WP-250 shape, its stayer and its expected refusal"
@@ -7564,6 +7564,7 @@ fn wp250_h_f_kept(
     stayer: &str,
     root_line: usize,
     refused: &[&str],
+    wired_span_and_map_pins: Option<(&str, Option<&str>)>,
 ) {
     let owned = with_dep_naming(files, tu, stayer);
     let files = as_refs(&owned);
@@ -7592,10 +7593,41 @@ fn wp250_h_f_kept(
     let (_compile_scratch, _compile_tree, compiled) =
         compile(&format!("{name}-naive"), &naive, None);
     assert!(compiled.is_err(), "{name}: renaming the root whole must not compile");
-    for wraps in BOTH_WRAPS {
-        let tag = format!("{name}-{wraps:?}");
-        let lp = pin_loop_wraps(&tag, r, policy, &files, None, wraps);
+    let tag = format!("{name}-Unwired");
+    let lp = pin_loop_wraps(&tag, r, policy, &files, None, Wraps::Unwired);
+    assert_refused_then_kept(&tag, &lp, refused, &files, None);
+
+    let tag = format!("{name}-Wired");
+    let lp = pin_loop_wraps(&tag, r, policy, &files, None, Wraps::Wired);
+    let Some((span, map)) = wired_span_and_map_pins else {
         assert_refused_then_kept(&tag, &lp, refused, &files, None);
+        return;
+    };
+    let pin = |name: &str| {
+        BTreeSet::from([format!("refuse(stay_not_honoured) {tu}:{root_line}:1 pin {name}")])
+    };
+    let mut rounds = vec![pin(span)];
+    if let Some(mover) = map {
+        rounds.push(pin(mover));
+    }
+    rounds.push(BTreeSet::new());
+    assert_eq!(
+        (&lp.end, lp.rounds, &lp.refusals),
+        (&End::Converged, rounds.len(), &rounds),
+        "{tag}"
+    );
+    image_compiles(&tag, &lp, None);
+    if map.is_some() {
+        assert_eq!(post(&lp, tu), text, "{tag}");
+    } else {
+        let image = post(&lp, tu);
+        assert!(image.contains(&format!("namespace {new_leaf} {{")), "{tag}: {image}");
+        assert!(image.contains(&format!("namespace {old_leaf} {{")), "{tag}: {image}");
+        for &(path, pre) in &files {
+            if path != tu && !path.starts_with("dep/") {
+                assert_eq!(post(&lp, path), pre, "{tag}: {path}");
+            }
+        }
     }
 }
 
@@ -7619,6 +7651,7 @@ fn wp250_nested_member_refusal_in_a_reopened_nested_namespace() {
         "legacy::sub::s()",
         5,
         &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m2(), legacy::sub::m()"],
+        Some(("legacy::sub::m()", None)),
     );
 
     // One-opening control.
@@ -7632,6 +7665,7 @@ fn wp250_nested_member_refusal_in_a_reopened_nested_namespace() {
         "legacy::sub::s()",
         1,
         &["refuse(stay_not_honoured) a.cpp:1:1 pin legacy::m2(), legacy::sub::m()"],
+        Some(("legacy::sub::m()", None)),
     );
 }
 
@@ -7703,8 +7737,8 @@ fn wp250_reopened_nested_first_opening_renamed_later_kept() {
 ///
 /// WP-252: round 1 pins `x()`, which `h.h`'s opening inside the second root then
 /// holds. Under `Unwired` (production) that root refuses `stay_not_honoured` in round
-/// 2 pinning `m()`, and round 3 keeps every file (WP-250's 2 rounds became 3). From
-/// WP-300 `Wired` does the same: `x` is the included text, in no run (194r §2.3).
+/// 2 pinning `m()`, and round 3 keeps the second root. Wired can retain the include
+/// in round 2, leaving `m()` on the moved side.
 #[test]
 fn wp250_nested_opening_decision_reopened_cpp17_nested_component() {
     let h = "namespace a::b {\ninline int x() { return 0; }\n}\n";
@@ -7755,19 +7789,16 @@ fn wp250_nested_opening_decision_reopened_cpp17_nested_component() {
     assert_eq!(post(&lp, "a.cpp"), a.replacen("namespace legacy {", "namespace acme {", 1));
     image_compiles("wp250-site2-loop", &lp, None);
 
-    // Wired: before WP-300 round 2 renamed the second opening with `x` (pinned,
-    // included in it) inside, so `x` moved against its stay, and the requalifier's
-    // world (RQ-1, WP-249) failed it closed as a broken basis. From WP-300 (194r
-    // §2.3) `x` lies in an `Include` barrier, in no run: H-F refuses the root as
-    // `Unwired` does, and the loop is the one above.
+    // Wired wraps the pinned header reading and lets the adjacent function move.
     let lp = pin_loop_wraps("wp250-site2-wired", &rule(), "", &files, None, Wraps::Wired);
-    let r2 = BTreeSet::from(["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m()".to_owned()]);
     assert_eq!(
         (&lp.end, lp.rounds, &lp.refusals[..]),
-        (&End::Converged, 3, &[r1, r2, BTreeSet::new()][..]),
+        (&End::Converged, 2, &[r1, BTreeSet::new()][..]),
         "wp250-site2-wired"
     );
-    assert_eq!(post(&lp, "a.cpp"), a.replacen("namespace legacy {", "namespace acme {", 1));
+    assert_eq!(post(&lp, "h.h"), h);
+    assert_eq!(post(&lp, "a.cpp").matches("namespace acme {").count(), 3);
+    image_compiles("wp250-site2-wired", &lp, None);
 }
 
 /// WP-250 adversarial variant 1: 3-level nested reopened namespace (`legacy::a::b`),
@@ -7787,6 +7818,7 @@ fn wp250_variant_three_level_nested_reopened() {
         "legacy::a::b::s()",
         5,
         &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m2(), legacy::a::b::m()"],
+        Some(("legacy::a::b::m()", None)),
     );
 }
 
@@ -7807,6 +7839,7 @@ fn wp250_variant_inline_nested_reopened() {
         "legacy::s()",
         5,
         &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m2(), legacy::m()"],
+        Some(("legacy::m()", Some("legacy::m2()"))),
     );
 }
 
@@ -7829,6 +7862,7 @@ fn wp250_variant_cpp17_nested_namespace_reopened() {
         "legacy::sub::s()",
         5,
         &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::sub::m()"],
+        None,
     );
 
     // Form B: `namespace legacy { namespace a::b { #include "inc.h" } ... }`
@@ -7843,6 +7877,7 @@ fn wp250_variant_cpp17_nested_namespace_reopened() {
         "legacy::a::b::s()",
         5,
         &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m2(), legacy::a::b::m()"],
+        Some(("legacy::a::b::m()", None)),
     );
 }
 
@@ -7863,6 +7898,7 @@ fn wp250_variant_macro_member_refusal_in_reopened_nested() {
         "legacy::sub::s()",
         6,
         &["refuse(stay_not_honoured) a.cpp:6:1 pin legacy::sub::m(), legacy::m2()"],
+        Some(("legacy::sub::m()", None)),
     );
 }
 
@@ -7883,6 +7919,7 @@ fn wp250_variant_cross_header_first_decl_reopened_in_tu() {
         "legacy::sub::s()",
         2,
         &["refuse(stay_not_honoured) a.cpp:2:1 pin legacy::m2(), legacy::sub::m()"],
+        Some(("legacy::sub::m()", None)),
     );
 }
 
@@ -7904,6 +7941,7 @@ fn wp250_variant_multi_component_from_reopened_nested() {
         "legacy::mid::sub::s()",
         6,
         &["refuse(stay_not_honoured) a.cpp:6:1 pin legacy::mid::m2(), legacy::mid::sub::m()"],
+        Some(("legacy::mid::sub::m()", None)),
     );
 }
 

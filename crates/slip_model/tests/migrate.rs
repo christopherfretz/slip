@@ -18,13 +18,13 @@ use slip_model::migrate::{
     FACT_KIND_MEMBERS, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS,
     FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts,
     FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
-    MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
-    ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry, StayReason,
-    StaySetPart, StayerRun, StayerRunEdge, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
-    normalise_signature, policy_name,
+    MemberPlacement, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OpeningRole,
+    OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
+    PrimaryLink, ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind, StayEntry,
+    StayReason, StaySetPart, StayerRun, StayerRunEdge, UnitRef, UnkeyedUnit, UnnamedUnit,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    local_unit_key, normalise_signature, policy_name,
 };
 use slip_model::unit_ref::{self, Resolution};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -269,12 +269,17 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             member: d(6),
             unit: d(1),
             is_virtual: true,
+            name: "legacy::C::m".to_owned(),
         }],
     };
     let used = UsedDeclaredOnlyFact { used: vec![d(6)], incomplete: false };
     let mem = MembersFact {
         outside: Vec::new(),
         openings: vec![NamespaceOpening {
+            macro_placements: vec![
+                MemberPlacement { lo: 20, hi: 35, paste_before: true, paste_after: false },
+                MemberPlacement { lo: 40, hi: 55, paste_before: true, paste_after: true },
+            ],
             namespace_path: vec![b"legacy".to_vec()],
             is_inline: false,
             owned_macro: true,
@@ -491,7 +496,7 @@ fn fact_blob_and_payload_reader_guards() {
     e.count(1).digest(&d(1)).count(1).digest(&d(1)).count(0);
     assert_eq!(DefinedFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     let mut e = Encoder::new();
-    e.count(0).count(0).count(1).digest(&d(1)).digest(&d(1)).u8(0);
+    e.count(0).count(0).count(1).digest(&d(1)).digest(&d(1)).u8(0).str("legacy::X");
     assert_eq!(DefinedFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // UsedDeclaredOnlyFact: empty (incomplete=false), bad bool, unsorted rejected.
@@ -525,6 +530,7 @@ fn fact_blob_and_payload_reader_guards() {
     // (a blob written before the bit reads `false`); a higher bit is malformed.
     let one = |is_inline: bool, owned_macro: bool| MembersFact {
         openings: vec![NamespaceOpening {
+            macro_placements: Vec::new(),
             namespace_path: vec![b"legacy".to_vec()],
             is_inline,
             owned_macro,
@@ -595,16 +601,19 @@ fn fact_blob_and_payload_reader_guards() {
     };
     for (code, kind) in [
         (6, BarrierKind::ForeignOpening),
-        (7, BarrierKind::ConditionalBranch),
-        (8, BarrierKind::ReadConditionalBranch),
-        (9, BarrierKind::ConditionalChain),
+        (7, BarrierKind::ConditionalEnvelope),
+        (8, BarrierKind::IncludeEnvelope),
+        (9, BarrierKind::MacroEnvelope),
+        (10, BarrierKind::ConditionalBranch),
+        (11, BarrierKind::ReadConditionalBranch),
+        (12, BarrierKind::ConditionalChain),
     ] {
         let ok = MembersFact::from_bytes(with_barrier(code).as_bytes()).unwrap();
         assert_eq!(ok.openings[0].barriers, [MemberBarrier { lo: 11, hi: 15, kind }]);
         assert_eq!(MembersFact::from_bytes(&ok.to_bytes()).unwrap(), ok);
         assert_eq!(kind.code(), code);
     }
-    let err = MembersFact::from_bytes(with_barrier(10).as_bytes()).unwrap_err();
+    let err = MembersFact::from_bytes(with_barrier(13).as_bytes()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Malformed);
     // FR10: `unkeyed` round-trips after `in_included_root`; an entry outside the body,
     // empty, unnamed or out of order is malformed, and a blob written before the field
@@ -2565,6 +2574,7 @@ fn reading_fact_and_opening_name_round_trip_and_guards() {
     // The opening's name: flags bit 2 and two offsets after `close_offset`; two
     // entries of one offset and view with different names are both kept.
     let op = |name: Option<(u64, u64)>| NamespaceOpening {
+        macro_placements: Vec::new(),
         namespace_path: vec![b"legacy".to_vec()],
         is_inline: false,
         owned_macro: false,

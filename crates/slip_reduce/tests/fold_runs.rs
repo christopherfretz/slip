@@ -129,6 +129,7 @@ fn opening(
     barriers: Vec<MemberBarrier>,
 ) -> NamespaceOpening {
     NamespaceOpening {
+        macro_placements: Vec::new(),
         namespace_path: path.iter().map(|p| p.as_bytes().to_vec()).collect(),
         is_inline: false,
         owned_macro: false,
@@ -320,6 +321,50 @@ fn nested_opening_ends_run() {
     let k41 = kind41(&out).expect("kind 41");
     assert_eq!(k41.roots[0].blocks, vec![0]);
     assert_eq!(k41.roots[0].movers, vec![d(M1)]);
+}
+
+#[test]
+fn wp430_enclosure_cannot_absorb_a_nested_opening() {
+    let outside = d(11);
+    for child_open in [72, 42] {
+        let out = fold_one(
+            vec![
+                ent(d(S1), true, "S1"),
+                ent(d(M1), false, "M1"),
+                ent(outside, false, "outside"),
+                OwnershipEntry {
+                    name: "legacy::inner::M2".to_owned(),
+                    namespace_path: vec![b"legacy".to_vec(), b"inner".to_vec()],
+                    ..ent(d(M2), false, "")
+                },
+            ],
+            vec![
+                opening(
+                    &["legacy"],
+                    0,
+                    100,
+                    vec![mem(20, 30, d(S1)), mem(33, 39, d(M1)), mem(91, 95, outside)],
+                    vec![
+                        bar(12, 65, BarrierKind::ConditionalEnvelope),
+                        bar(20, 30, BarrierKind::MacroExpansion),
+                    ],
+                ),
+                opening(
+                    &["legacy", "inner"],
+                    child_open,
+                    child_open + 16,
+                    vec![mem(child_open + 4, child_open + 9, d(M2))],
+                    Vec::new(),
+                ),
+            ],
+        );
+        let expected_pins =
+            if child_open == 72 { vec![d(M1)] } else { vec![d(M1), d(M2), outside] };
+        assert_eq!(
+            refusals_at(&out, 0),
+            [(0, 100, BlockRefusalKind::StayNotHonoured, expected_pins)]
+        );
+    }
 }
 
 #[test]

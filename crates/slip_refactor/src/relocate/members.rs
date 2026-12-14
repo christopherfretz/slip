@@ -18,15 +18,17 @@ use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::pp::{CondIx, CondKind, CondOutcome, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
+use slip_kiln::openings::PlacementReason;
 use slip_kiln::readings::Readings;
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BarrierKind, MemberBarrier, MemberUnit, MembersFact, NamespaceOpening, RoleGap, UnkeyedUnit,
-    UnnamedUnit,
+    BarrierKind, MemberBarrier, MemberPlacement, MemberUnit, MembersFact, NamespaceOpening,
+    RoleGap, UnkeyedUnit, UnnamedUnit,
 };
 use slip_model::transform::FileClass;
 
+use super::wrap_directives::{DirectiveWrap, checked_cuts, directives};
 use super::{
     FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
     unit_key_why,
@@ -59,6 +61,7 @@ struct FilePpRecords {
     incs: Vec<(u64, u64)>,
     /// `lo` offsets of file `#define` and `#undef` directives sorted ascending.
     defs_undefs: Vec<u64>,
+    wrap_directives: Vec<(u64, DirectiveWrap)>,
 }
 
 /// Candidate namespace opening discovered in Pass 1 before querying bucketed PP records.
@@ -111,6 +114,9 @@ struct OpeningState {
     /// invocation holding that end (Kiln's `SourceManager::expansion_span`). The units
     /// of one invocation share its text ([`merge_macro_shared_spans`]).
     macro_rows: Vec<(Span, (u64, u64))>,
+    /// Macro-written using and alias declarations whose lookup can depend on
+    /// names outside the invocation's placement certificate.
+    macro_lookup_spans: BTreeSet<(u64, u64)>,
 }
 
 impl OpeningState {
@@ -124,6 +130,27 @@ impl OpeningState {
                     self.macro_rows.push((inv, span));
                 }
             }
+        }
+    }
+
+    fn note_macro_member(
+        &mut self,
+        sm: &SourceManager,
+        full: Span,
+        span: (u64, u64),
+        kind: DeclKind,
+    ) {
+        self.note_macro_ends(sm, full, span);
+        if (full.lo.is_macro() || full.hi.is_macro())
+            && matches!(
+                kind,
+                DeclKind::UsingDirective
+                    | DeclKind::NamespaceAlias
+                    | DeclKind::Using
+                    | DeclKind::UsingEnum
+            )
+        {
+            self.macro_lookup_spans.insert(span);
         }
     }
 
@@ -151,6 +178,98 @@ impl OpeningState {
             self.unkeyed_set.insert(UnkeyedUnit { lo, hi, name, cause });
         }
     }
+}
+
+/// Ask Kiln about the file edges of each macro-spelled member, after shared
+/// invocation rows have been grouped to their physical span.
+fn classify_macro_members(
+    unit: &Unit<'_>,
+    opening: &OpeningCandidate,
+    state: &mut OpeningState,
+) -> Vec<MemberPlacement> {
+    let mut placements = Vec::new();
+    let mut macro_envelopes = Vec::new();
+    let keyless: BTreeSet<_> = state.keyless_ents.iter().map(|&(lo, hi, _)| (lo, hi)).collect();
+    state.barriers_set = std::mem::take(&mut state.barriers_set)
+        .into_iter()
+        .filter_map(|mut barrier| {
+            let MemberBarrier { lo, hi, kind } = barrier;
+            if kind != BarrierKind::MacroExpansion || lo == hi {
+                return Some(barrier);
+            }
+            let before = macro_member_side(unit, opening, lo, true);
+            let after = macro_member_side(unit, opening, hi, false);
+            placements.push(MemberPlacement {
+                lo,
+                hi,
+                paste_before: matches!(before, Ok(Some(_))),
+                paste_after: matches!(after, Ok(Some(_))),
+            });
+            if keyless.contains(&(lo, hi)) || state.macro_lookup_spans.contains(&(lo, hi)) {
+                return Some(barrier);
+            }
+            match (before, after) {
+                (Ok(Some(first)), Ok(Some(last))) => {
+                    // One adjacent namespace, linkage or export declaration can carry
+                    // several units of a single macro invocation.
+                    let aggregate = matches!(
+                        unit.ast().decls.get(first).kind(),
+                        DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+                    );
+                    let several = aggregate
+                        && state
+                            .members_set
+                            .range(MemberUnit { lo, hi, key: Digest([0; 32]) }..)
+                            .take_while(|member| (member.lo, member.hi) == (lo, hi))
+                            .nth(1)
+                            .is_some();
+                    if first == last && !several {
+                        return None;
+                    }
+                    macro_envelopes.push(MemberBarrier {
+                        lo,
+                        hi,
+                        kind: BarrierKind::MacroEnvelope,
+                    });
+                }
+                (Err(PlacementReason::InsideMacroInvocation), _)
+                | (_, Err(PlacementReason::InsideMacroInvocation)) => {}
+                _ => barrier.kind = BarrierKind::Unrecognised,
+            }
+            Some(barrier)
+        })
+        .collect();
+    state.barriers_set.extend(macro_envelopes);
+    // A conditional envelope is just a placement certificate. It cannot
+    // preserve the lookup of a macro-written directive whose supporting
+    // declarations are outside the envelope.
+    state.barriers_set.extend(state.macro_lookup_spans.iter().map(|&(lo, hi)| MemberBarrier {
+        lo,
+        hi,
+        kind: BarrierKind::Unrecognised,
+    }));
+    placements
+}
+
+fn macro_member_side(
+    unit: &Unit<'_>,
+    opening: &OpeningCandidate,
+    at: u64,
+    before: bool,
+) -> Result<Option<DeclId>, PlacementReason> {
+    let offset = u32::try_from(at).map_err(|_| PlacementReason::UnknownText)?;
+    let placement = unit.placement_admissible(opening.file, offset)?;
+    if placement.opening != opening.decl {
+        return Ok(None);
+    }
+    let neighbor = if before { placement.next } else { placement.prev };
+    Ok(neighbor.filter(|&decl| {
+        unit.ast().decl_extents.rows_of(decl).any(|extent| {
+            file_span_offsets(unit.sm(), extent.full).is_some_and(|(file, lo, hi)| {
+                opening.file == file && at == if before { lo } else { hi }
+            })
+        })
+    }))
 }
 
 #[allow(
@@ -549,7 +668,7 @@ pub(super) fn collect(
                 }
                 seen_3a_direct.insert(m);
                 st.member_spans.push((mlo, mhi));
-                st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
+                st.note_macro_member(sm, m_ext.full, (mlo, mhi), mk);
 
                 // MF1 / W4 / WA3 / MF-B: key each member by its enclosing namespace-scope unit.
                 let mu = member_units(
@@ -806,7 +925,7 @@ pub(super) fn collect(
                     );
                     let st = &mut states[cand_idx];
                     st.member_spans.push((mlo, mhi));
-                    st.note_macro_ends(sm, ext.full, (mlo, mhi));
+                    st.note_macro_member(sm, ext.full, (mlo, mhi), kind);
                     // A content key is recorded only at a non-empty span.
                     let unnamed_here = mu.key.is_ok() || mlo < mhi;
                     match mu.key {
@@ -962,6 +1081,7 @@ pub(super) fn collect(
             // MF2: a view outside `--from` records only its path (no members, no barriers).
             let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root, cand.name);
             by_file.entry(cand.file_path).or_default().entry(key).or_insert(NamespaceOpening {
+                macro_placements: Vec::new(),
                 namespace_path: cand.ns_path,
                 is_inline: cand.is_inline,
                 owned_macro: cand.owned_macro,
@@ -1081,6 +1201,8 @@ pub(super) fn collect(
         // `#include` or foreign-opening span of an opening holding a foreign opening.
         check_member_spans(&st.members_set, &st.barriers_set, &cand.file_path, &cand.ns_path)?;
 
+        let macro_placements = classify_macro_members(unit, &cand, &mut st);
+
         // Collapse member spans into sorted non-contained intervals for O(log M) containment tests.
         let merged_members = merge_non_contained_spans(st.member_spans);
 
@@ -1188,11 +1310,31 @@ pub(super) fn collect(
             }
         }
 
+        if let Some(file_pp) = pp_by_file.get(&file) {
+            let first = file_pp.wrap_directives.partition_point(|&(lo, _)| lo < body_lo);
+            for &(lo, directive) in &file_pp.wrap_directives[first..] {
+                if lo >= body_hi {
+                    break;
+                }
+                if let Some((_, hi)) = loc_offset(sm, directive.directive.hi)
+                    && hi <= body_hi
+                    && !strictly_inside_sorted(&merged_members, lo, hi)
+                    && let Some(cuts) = checked_cuts(unit, file, cand.decl, directive.directive)
+                    && let Some((_, lo, hi)) = file_span_offsets(sm, cuts)
+                    && body_lo <= lo
+                    && hi <= body_hi
+                {
+                    st.barriers_set.insert(MemberBarrier { lo, hi, kind: directive.kind });
+                }
+            }
+        }
+
         let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root, cand.name);
         let path = cand.file_path.clone();
         match by_file.entry(cand.file_path).or_default().entry(key) {
             std::collections::btree_map::Entry::Vacant(v) => {
                 v.insert(NamespaceOpening {
+                    macro_placements,
                     namespace_path: cand.ns_path,
                     is_inline: cand.is_inline,
                     owned_macro: cand.owned_macro,
@@ -1220,6 +1362,20 @@ pub(super) fn collect(
                     std::mem::take(&mut op.barriers).into_iter().chain(st.barriers_set).collect();
                 op.members = members.into_iter().collect();
                 op.barriers = barriers.into_iter().collect();
+                let mut placements: BTreeMap<_, _> = std::mem::take(&mut op.macro_placements)
+                    .into_iter()
+                    .map(|p| ((p.lo, p.hi), p))
+                    .collect();
+                for p in macro_placements {
+                    placements
+                        .entry((p.lo, p.hi))
+                        .and_modify(|prior| {
+                            prior.paste_before &= p.paste_before;
+                            prior.paste_after &= p.paste_after;
+                        })
+                        .or_insert(p);
+                }
+                op.macro_placements = placements.into_values().collect();
                 let unkeyed: BTreeSet<UnkeyedUnit> =
                     std::mem::take(&mut op.unkeyed).into_iter().chain(st.unkeyed_set).collect();
                 op.unkeyed = unkeyed.into_iter().collect();
@@ -1855,6 +2011,14 @@ fn bucket_pp_records(
 ) -> HashMap<FileId, FilePpRecords> {
     let mut by_file: HashMap<FileId, FilePpRecords> = HashMap::with_capacity(wanted_files.len());
 
+    for wrap in directives(pp) {
+        if let Some((file, lo)) = loc_offset(sm, wrap.directive.lo)
+            && wanted_files.contains(&file)
+        {
+            by_file.entry(file).or_default().wrap_directives.push((lo, wrap));
+        }
+    }
+
     for (idx, cond) in pp.conds().iter().enumerate() {
         if let Some((cf, clo, chi)) = directive_offsets(sm, cond.hash, cond.end)
             && let Some((entry, _)) = sm.entry_bounds(cond.hash)
@@ -1930,6 +2094,7 @@ fn bucket_pp_records(
     }
 
     for bucket in by_file.values_mut() {
+        bucket.wrap_directives.sort_unstable_by_key(|&(lo, _)| lo);
         bucket.conds.sort_unstable_by_key(|c| (c.lo, c.hi));
         bucket.incs.sort_unstable();
         bucket.defs_undefs.sort_unstable();
@@ -2067,6 +2232,8 @@ fn merge_macro_shared_spans(st: &mut OpeningState) {
     for e in &mut st.keyless_ents {
         (e.0, e.1) = at(e.0, e.1);
     }
+    st.macro_lookup_spans =
+        std::mem::take(&mut st.macro_lookup_spans).into_iter().map(|(lo, hi)| at(lo, hi)).collect();
 }
 
 /// SF-I1 (FR9): records every entity tied to a unit of `members` (`by_class`, WB4 and
@@ -2300,29 +2467,28 @@ fn include_span_in_file(
     file_incs: &[(u64, u64)],
     loc: Loc,
 ) -> Option<(u64, u64)> {
-    if file_incs.is_empty() || !loc.is_valid() {
+    if file_incs.is_empty() {
         return None;
     }
-    let mut cur = sm.expansion_loc(loc);
+    let off = include_offset_in_file(sm, target_file, loc)?;
+    let idx = file_incs.partition_point(|&(ilo, _)| ilo <= off);
+    let (ilo, ihi) = *file_incs.get(idx.checked_sub(1)?)?;
+    (off <= ihi && body_lo <= ilo && ilo < ihi && ihi <= body_hi).then_some((ilo, ihi))
+}
+
+/// Where the `SourceManager` entered this text's inclusion in `target_file`.
+pub(super) fn include_offset_in_file(
+    sm: &SourceManager,
+    target_file: FileId,
+    loc: Loc,
+) -> Option<u64> {
+    let mut at = loc;
     for _ in 0..64 {
-        let inc = sm.include_loc(cur);
-        if !inc.is_valid() {
-            return None;
+        at = sm.expansion_loc(sm.include_loc(at));
+        let (file, offset) = sm.offset_of(at)?;
+        if file == target_file {
+            return Some(u64::from(offset));
         }
-        let inc_exp = sm.expansion_loc(inc);
-        let (inc_file, inc_off) = sm.offset_of(inc_exp)?;
-        if inc_file == target_file {
-            let off = u64::from(inc_off);
-            let idx = file_incs.partition_point(|&(ilo, _)| ilo <= off);
-            if idx > 0 {
-                let (ilo, ihi) = file_incs[idx - 1];
-                if off <= ihi && body_lo <= ilo && ilo < ihi && ihi <= body_hi {
-                    return Some((ilo, ihi));
-                }
-            }
-            return None;
-        }
-        cur = inc_exp;
     }
     None
 }
@@ -3004,6 +3170,7 @@ mod tests {
             elaborated: vec![(0, 12, ka), (20, 30, kb)],
             member_spans: vec![s1, s2, other],
             macro_rows: vec![(inv, s1), (inv, s2)],
+            macro_lookup_spans: [s1, other].into(),
         };
         merge_macro_shared_spans(&mut st);
         let u = (0, 12);
@@ -3022,6 +3189,7 @@ mod tests {
         assert_eq!(st.keyless_ents, vec![(0, 12, d7), (20, 30, d8)]);
         assert_eq!(st.elaborated, vec![(0, 12, ka), (20, 30, kb)]);
         assert_eq!(st.member_spans, vec![u, u, other]);
+        assert_eq!(st.macro_lookup_spans, [u, other].into());
     }
 
     /// MF-I2 (FR9): the guard behind the elaborated-type-specifier fix. Equal spans (one

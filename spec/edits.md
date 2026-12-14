@@ -1645,6 +1645,16 @@ empty `unresolved_reasons` list. Older versions (1 and 2) are refused
 (`model.md` §2, `UnsupportedVersion`): no reader of earlier versions is
 kept before a release.
 
+**Migration residue** (`migrate.md` §8.3). The optional critical section
+4, `residue`, belongs to an accepted edit set. Its list records
+`path: bytes, lo: uv, hi: uv, expected_entities: list<digest>,
+reasons: list<str>, observers: list<digest>` in that order. Entries are
+strictly ascending by physical `(path, lo, hi)` and each list is strictly
+ascending. Reasons are nonempty. The sites correspond exactly to the
+located eligible refusals kept in the set. An insertion uses `lo == hi`.
+No site may carry a nonempty pin list. Omit the section when there are no
+entries. An accepted set may contain just residue and no edits.
+
 ### 6.1 Invariants
 
 The rows are checked in order. Within a row, its lists in field order,
@@ -1788,6 +1798,27 @@ Map shards that carry a transform add to their `counters`:
 `slip_apply` turns an accepted edit set into an **overlay**: for each file
 with an edit, the post-image bytes, and for each spelled piece, where its
 text landed.
+
+For an accepted migration with residue, apply copies the `residue` list
+verbatim into optional critical section 3 of the overlay. Include the
+checked pre-image file even if the post-image is identical, so the
+residue's physical pre-image range and content are bound to the overlay.
+The section is omitted for an empty list and leaves existing overlay
+bytes unchanged.
+
+For a D-1 candidate (`migrate.md` §11.9), optional critical section 4
+`spelling_roles` records the Kiln written-name role required by each
+observer of an ordinary spelling obligation. Each row is `spelling: uv`,
+`observer: digest`, `role: u8`, `pre_lo: uv`, `pre_hi: uv`, and
+`candidate_only: bool`, prefixed by the row count. Rows are strictly
+ascending by `(spelling, observer)`. The spelling index must name an
+ordinary obligation, and the role must be defined by the plan's Kiln pin.
+The two offsets locate the physical candidate in that file's pre-image.
+An exact applied span or unchanged range must map those offsets to the
+spelling obligation's range in the post-image.
+`candidate_only` is true if no ordinary edit independently requires the slot.
+The section is present only when it has a row. The ordinary obligation
+numbering and the bytes of overlays without role requirements are unchanged.
 
 **What the edits mean.** The edits of one file are disjoint or nested
 (§5.4). For a range `r` of a file, the **text of `r`** is the bytes of

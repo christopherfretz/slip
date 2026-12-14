@@ -295,6 +295,7 @@ DefinedFact        := defined:               list<digest>              strictly 
 DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member, or of an explicitly instantiated class (`member != unit`)
                       unit:       digest                               pre-image KeyId of its enclosing namespace-scope class unit
                       is_virtual: bool                                 1 iff virtual (written or overriding), or a class (its vtable group)
+                      name:       string                               the member's qualified display name, for the stay explanation only (never compared)
 ```
 
 At least one of `defined`, `declared_only` or `declared_only_members` must be non-empty.
@@ -449,7 +450,7 @@ KM1, ledger row 46):
 MembersFact      := openings: list<NamespaceOpening>   strictly ascending by (open_offset, namespace_path, in_included_root, name)
                     outside:  list<digest>             strictly ascending; at least one of `openings` and `outside` non-empty
 NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non-empty, no NUL
-                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bits 4..7 zero (malformed otherwise)
+                    flags:             u8              bit 0 `is_inline`; bit 1 `owned_macro`; bit 2 `name` present; bit 3 `unnamed` present; bit 4 `macro_placements` present; bits 5..7 zero (malformed otherwise)
                     open_offset:       uv              file byte offset of opening start
                     body_lo:           uv              byte offset immediately after the `{` token
                     body_hi:           uv              byte offset of the `}` token
@@ -461,14 +462,18 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
                     in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
                     unkeyed:           list<UnkeyedUnit>     strictly ascending by (lo, hi, name, cause)
                     unnamed:           list<UnnamedUnit>     iff flags bit 3: non-empty; strictly ascending by (lo, hi, key)
+                    macro_placements:  list<MemberPlacement> iff flags bit 4: non-empty; strictly ascending by (lo, hi)
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
 UnnamedUnit   := lo: uv, hi: uv, key: digest, flags: u8   body_lo <= lo < hi <= body_hi
                                                           bit 0 `using_directive`; bit 1 `tu_local`; bits 2..7 zero (malformed otherwise)
 UnkeyedUnit   := lo: uv, hi: uv, name: str, cause: str body_lo <= lo < hi <= body_hi; name non-empty
+MemberPlacement := lo: uv, hi: uv, flags: u8          body_lo <= lo < hi <= body_hi
+                                                      bit 0 `paste_before`; bit 1 `paste_after`; bits 2..7 zero
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
 BarrierKind   := directive = 1 | include = 2 | macro_expansion = 3 | unrecognised = 4 | skipped_group = 5
-               | foreign_opening = 6 | conditional_branch = 7 | read_conditional_branch = 8 | conditional_chain = 9
+               | foreign_opening = 6 | conditional_envelope = 7 | include_envelope = 8 | macro_envelope = 9
+               | conditional_branch = 10 | read_conditional_branch = 11 | conditional_chain = 12
 ```
 
 Offsets must satisfy `open_offset <= body_lo <= body_hi <= close_offset`.
@@ -770,6 +775,26 @@ keyless name. `09` §7:
   P0 records `directive_visibility_unknown` at the directive and pins
   those units.
 
+The U1 basis decision marks a pair shared when more than one survey
+reading contributes at the directive's physical offset. Identical fact
+blobs still count all contributing observers. Per-file basis extension 21
+encodes the marker in bit 3 of the decision code, only for `pair` and
+`pair_guarded`. When a shared pair cannot be written in one reading, a
+written tier-0 nomination vetoes a different reader's retarget over the
+same text. A macro-spelled nomination or an unwritable sole reading takes
+the per-use fallback.
+
+For a single-component root, P0 may replace the pair with a new-only
+nomination when Kiln's projected lookup certifies that both the written and
+canonical old paths are absent at the directive. Kiln must also certify
+that every opening and segment of the original nominee moves, including
+later openings, and that the new spelling names exactly that namespace.
+A visible old nominee keeps the pair. An available projection that fails
+to certify either case refuses the edit and pins the pair's subjects.
+When Kiln cannot form the projection, the ordinary paired decision
+applies. Kiln WP-5219 tracks semantic reopenings and exact-site answers
+before a disjoint refusing opening.
+
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
 image compiles and calls it:
@@ -894,60 +919,37 @@ At least one of `program_wide` or `local` must be non-empty.
 
 #### Kind 6 — `used_declared_only` (`FACT_KIND_USED_DECLARED_ONLY`)
 
-Records pre-image keys of declared-only class members used in `file` (explicit
-reference, call, address-of, or implicit call such as copy/move constructor,
-conversion operator, destructor, `new`/`delete`, or static data member use;
-in the main file's blob, also the uses that Kiln records and the scan cannot
-place, below) and whether this file's use record is incomplete (`09` §4 S2):
+Legacy record of declared-only class member uses. Existing observers may
+provide this row. New extraction writes kind 37.
 
 ```
-UsedDeclaredOnlyFact := incomplete: bool          1 iff this file's use record is incomplete (per-observer: counts as using only declared-only members seen by observers that reference this blob)
+UsedDeclaredOnlyFact := incomplete: bool
                         used:       list<digest>  strictly ascending member keys
 ```
 
-At least one of `used` must be non-empty or `incomplete == true`.
+At least one of `used` must be non-empty or `incomplete == true`. An
+incomplete legacy record holds the declared-only members seen by observers
+that reference its blob.
 
-The uses are found by a scan of the translation unit's expressions and
-declarations (implicit destructor calls included), because Kiln records
-whether a declaration is odr-used and not where (ledger row 13,
-`docs/requests/KR20-use-site-record.md`). The scan is **cross-checked**
-against Kiln's odr-use bit (`DeclFlags::USED`, on the member's first
-declaration), per translation unit (WP-217; fix round 1):
+#### Kind 37 — `odr_uses` (`FACT_KIND_ODR_USES`, WP-429)
 
-- **Kiln marks a member used and the scan placed no use** (an implicit use
-  the scan does not emulate, such as the destructor that `new M[2]`
-  odr-uses): the member is recorded as used in the translation unit's
-  **main file**, and counted in the extract's `used_attributed`. The fold
-  reads `used` only as a union over every blob (§4.3, S2), and a raw fact
-  is a function of one translation unit (§2), so the file it is recorded in
-  does not change the stay set. With no main file to record it in, the
-  extract fails closed (`unit_unknown: use_unplaced`), naming the member. A
-  virtual member is exempt (it holds its class anyway), and so is a
-  translation unit whose use record is already incomplete.
-A dependent member access (`CXXDependentScopeMemberExpr`, which Kiln builds
-type-dependent: it is in an uninstantiated template pattern) is no use: its
-instantiations resolve it and are scanned. Its name, an identifier, still marks
-the declared-only members of that name used (an over-pin); any other name
-(`P.operator->()`) marks nothing and does not make the use record incomplete
-(WP-295, D-B; before, it did, and every declared-only member the observer saw
-counted as used). An incomplete use record comes from the translation unit as a
-whole (incomplete preprocessing, errors, an invalid owned declaration), where no
-member can be classified. A silent substitution failure is not an invalid owned
-declaration in this sense: an invalid declaration Kiln marks
-`DeclArena::subst_failed` (made under a SFINAE trap, no error printed) is overload
-resolution discarding a candidate, and leaves the record complete (WP-295 B2; on LLVM
-`lib/Support` such candidates in `STLFunctionalExtras.h`, `raw_ostream.h`,
-`Hashing.h` and `StringRef.h` made 119 of 151 records incomplete). Kiln's invariant
-is that without a diagnosed error every invalid declaration carries the mark, so any
-other invalid owned declaration comes with an error.
+One row accompanies a kind 2 row with declared-only entities. Its key
+lists are strictly ascending, disjoint, and refer to declarations in
+that kind 2 row. Both may be empty.
 
-- **The scan found a use and Kiln does not mark it** (an unevaluated
-  operand, a template never instantiated, a dependent name matched by
-  spelling, a constant-expression read of a static data member, an overload
-  not selected): counted in `used_unconfirmed`, not refused. The use is
-  still recorded; it can only keep a class that could have moved.
+```
+OdrUsesFact := used:    list<OdrUsed>
+               unknown: list<digest>
+OdrUsed     := key:     digest
+               name:    str
+```
 
-Both counts are in `ObserverFacts`, for a census.
+Kiln's `Ast::odr_use` reports the per-entity state for the whole observer.
+`Used` includes implicit uses. Its display name is used in the T2 report.
+`Unknown` supplies conservative evidence.
+A key in neither list has Kiln's `NotUsed` answer. Synthetic vtable
+declarations continue to use Kiln's emission verdict and take the
+conservative arm when the vtable is emitted elsewhere.
 
 #### Kind 7 — `lookup_holds` (`FACT_KIND_LOOKUP_HOLDS`, WP-226, F1-ADL §3.2)
 
@@ -1783,17 +1785,16 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    writes its own qualifier through `--from` (`int legacy::S::m() {}`): that
    rebuilt qualifier binds by B-qual (§2.2 bit 5), so `S` stays `S1g` and the
    owned block splits around it. Under `Derived::Wired`, `S1g` is not applied.
-3. **S2 (`S2DeclaredOnly`)**:
-   - every namespace-scope entity in `union(declared_only) \ union(defined)`
-     not matched by policy `moves` stays (`moves` overrides S2 only; never S1 or S1g);
-   - for every `DeclaredOnlyMember { member, unit, is_virtual }` whose `member`
-     is not in `union(defined)`, its enclosing namespace-scope class or primary
-     template `unit` stays iff `is_virtual == true`, `member` is in
-     `union(used_declared_only)`, or some observer that saw `member` (in one of
-     that observer's own fact blobs) referenced a `UsedDeclaredOnlyFact` with
-     `incomplete == true` (per-observer incompleteness, never pooled across
-     observers; `09` §4 S2), and neither `member` nor `unit` is matched by
-     policy `moves`. A class member itself is never a unit in the stay set.
+3. **S2 (`S2DeclaredOnly`)**: For an entity declared in owned code,
+   `Used` or `Unknown` in any observer and no definition in any observer
+   holds its namespace-scope unit. For a declared-only member, this is
+   its enclosing class or primary template unless another observer
+   declares the entity at namespace scope. Policy `moves` for the
+   entity or its unit overrides S2. Unevaluated references go through
+   the ordinary rewriting and verification rules.
+   Old declaration rows retain their legacy rule when kind 37 is absent.
+   The T2 report lists entities with positive ODR-use evidence and no
+   observed definition.
 4. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
    `stay <namespace>::*`) stays (arm `policy`). **Arm `outside_only`**: when the
    policy has an `only` entry (§4.2), every owned unit under `--from` (an entity,
@@ -2188,14 +2189,13 @@ included inside another namespace) is not a block of the migration and has no
   fact merged over every observer and reading) whose unit stays: `m` is
   **covered** iff `FoldOptions::wraps` is `Wired`, `B` is not refused, and a
   stayer run of `B` itself holds `m`'s extent (`run.lo <= m.lo && m.hi <=
-  run.hi`). A `cond_split` chain supplies provisional coverage for its
-  own stayers while the round refuses and requests its mover pins. The run
-  cover is literal (design 194r §2.3, WP-300): a stayer in a
-  barrier row's span (an `#include`d file's text, a macro invocation, a
-  skipped group another observer reads, a foreign opening), at a member span
-  already refused (`include_split`, `macro_body`), or in a refused block is
-  in no run, so it is not covered. (FR6's ruling that counted a refused span
-  as covered is reverted.) If some such `m` is not covered, `R` refuses
+  run.hi`). A `cond_split` chain provisionally covers its stayers while that
+  round refuses and requests its mover pins. A barrier or a member refusal
+  excludes an ordinary run. A certified enclosing span can cover the whole
+  barrier or refused member.
+  If a certified span contains both stayers and movers, it reserves a run for
+  the next round. This round `R` refuses with the movers of the reserved spans
+  and skips its own edits. If any stayer lacks either form of cover, `R` refuses
   `stay_not_honoured` (`BlockRefusalKind` 7) at `(open_offset, close_offset)`,
   pinning `R`'s subtree movers across every view (read from the members fact,
   never from one observer's parse), and no block of `R`'s subtree has runs.
@@ -2208,8 +2208,11 @@ included inside another namespace) is not a block of the migration and has no
   `Unwired` stays for tests: no run is computed and no stayer is covered, so
   the rule reduces to **every `Mixed` root refuses `stay_not_honoured`**.
   Counters (`FoldOutput::counters`): `m4.fold.stay_not_honoured` (roots
-  refused by H-F) and `m4.fold.mixed_roots` (root openings whose disposition
-  is `Mixed`; equal under `Unwired`). (195r S2 designed this rule and it was
+  refused by H-F), `m4.fold.mixed_roots` (root openings whose disposition
+  is `Mixed`; equal under `Unwired`), `m4.fold.hf_span_roots` (roots that
+  refuse with only local spans' movers), `m4.fold.hf_uncovered_stayers`
+  (uncovered member rows), and `m4.fold.hf_uncovered_macro_stayers`
+  (uncovered rows with a macro barrier at the same span). (195r S2 designed this rule and it was
   not built; until WP-252 the map renamed every `Mixed` root whole, its
   stayers with it.)
 
@@ -2237,7 +2240,7 @@ between them and at their ends:
    stayers); conditional balance is certified at map (§9.2, P-cond).
 
 **Unread conditional chains (WP-436).** Before forming runs, the fold
-discards conditional rows of kinds 5, 7, 8 and 9 contained within a merged
+discards conditional rows of kinds 5, 10, 11 and 12 contained within a merged
 unit row. The remainder describes conditions at member level. It matches
 branch spans against the union of same-entry read witnesses and groups
 unread arms by their complete chain. When selected unread chains nest, the
@@ -2260,7 +2263,9 @@ following non-stayer's start in the same conditional context. An opening's
 brace supplies the edge at the opening boundary. Missing anchor evidence
 leaves the run uncovered. An `Empty` chain at the edge of a run stays
 outside it. A `Split` chain's exact refusal accounts for its own stayers
-for that refused round. Other stayers still require coverage by H-F.
+for that refused round. The enclosing migration root records that refusal
+at the chain's extent and withholds its edit for the round. Other stayers
+still require coverage by H-F.
 With `CondCover::Off`, runs intersecting unread chains are dropped.
 `CondCover::On` uses these rules and requires the map's Kiln placement
 evidence. Fully read chains retain the per-branch split in either mode.
@@ -2273,6 +2278,24 @@ are one run. A run's `lo` is its first row's `lo` and its `hi` its last row's
 except for the chain edges above;
 its keys are its stayers', strictly ascending. Runs are computed in
 `O((S + M + B) log(M + B))`; under `Unwired` no run is recorded.
+
+WP-430 records Kiln's two placement answers for a macro-spelled member.
+Two admissible file-text edges with the same adjacent declaration permit an
+ordinary run when the declaration is one member. Distinct members sharing
+one checked span, including within a namespace or linkage block, retain their
+`MacroExpansion` barrier and get a `MacroEnvelope`. An edge inside an
+invocation retains the barrier. Missing placement evidence remains a barrier.
+Keyless text and macro-written using or alias declarations retain their
+existing guards. File cuts alone do not establish that a using or alias
+declaration finds the same names on its projected side.
+
+WP-430 also records `ConditionalEnvelope` and `IncludeEnvelope` spans from
+complete conditional chains and inclusion directives in the PP record. Each
+edge must admit a paste in the exact opening. A stayer excluded from an
+ordinary run, or an ordinary run that would cut through a conditional,
+uses the smallest enclosing certificate clear of nested openings, unknown
+text and crossing member spans. Nested certificates covered by an outer
+certificate share that outer run. Crossing certificates fall back to H-F.
 
 **Root movers (file extension 41, `BASIS_FILE_EXT_ROOT_MOVERS`, WP-300).**
 After H-F, for every root opening of a file one of whose subtree's blocks has
@@ -2775,6 +2798,31 @@ combines their pin sets per site as a commutative, associative join:
 A `pin none` site does not end the pin loop while other sites of the round
 still offer new pins (WP-295, R-loop; design 09 §11.3).
 
+**D-3, residue budget.** After the ordinary pin and directive fallback loop
+settles, `slip migrate run --residue-budget N` may accept the remaining image
+with up to N distinct incurable physical sites. The default is 0. Corpus
+targets may set the same budget. With zero, or if the list exceeds the budget,
+the ordinary refusal and withheld image are returned. Sites that can still
+grow the pin or directive fallback set are processed before this decision.
+
+A residue site is a located final site refusal for which the migration has no
+usable pin (§11.9). Count it once per canonical pre-image file and byte range
+(regardless of the number of observers or reasons). At an insertion the end
+equals the start. The budget never admits a refusal of a subject or of the
+whole edit set, an invalid edit geometry, a failed ownership check, or an
+unresolved failure to map. All accepted namespace edits still form one
+indivisible move. The other ordinary checks, including the check for edits in
+files without a successful mapping reader, still apply.
+
+The accepted run reports `residue` entries with `path`, `lo`, `hi`,
+`expected_entities` (recorded keys, empty if no key was recorded), `reasons`
+and `observers` (pre-image readers and reporting observers). The entries are
+sorted by physical location and their lists are sorted and unique. The accepted
+edit set and its overlay carry the residue evidence as content-bound data.
+Every observer that reads a residue file in either image, or reported the
+site, gets the outcome `unverified: residue` (§10.2 of `verify.md`). Corpus
+reports include the sites and count beside movement and judge counts.
+
 For `slip migrate run` (Design 11 U4), each fold uses the sticky set of
 observers whose maps failed in earlier rounds (§4.3, S8). After the map,
 join its newly failed observers and new pins before the next fold. Every
@@ -2917,8 +2965,9 @@ lookup into shard section 41 (`consulted`):
   pins, the claim an observer reading the opening as a root writes too. Inside
   a root that is refused or kept, nothing moves in the round and nothing is
   checked. (a) and (b) are unreachable for a member-level refusal over one
-  stayer of the root: a stayer at a refused span is in no run (§4.4, literal
-  from WP-300), so rule H-F refuses the root. They stay reachable for a member-level refusal that
+  stayer of the root: H-F refuses the root while a span lacks cover or a
+  certified enclosing span still contains movers (§4.4). They stay reachable
+  for a member-level refusal that
   disagrees across views (`include_split` of a header whose nested opening one
   observer reads under the root and another under a different path, so the
   unit is a stayer in neither of this root's views): that root is `AllMovers`
@@ -3023,12 +3072,14 @@ runs, in order, stopping at the first failure:
 - **P-open**: the chain from the root to `o` is plain
   (`slip_kiln::openings::plain_chain`, design 194r §2.2): each opening has
   Kiln's `NamespaceDef`, no `inline` (written or the entity's), no
-  attribute, nothing in its header not spelled in its file, a name, keyword
-  and braces at file locations of one inclusion instance of one file, and a
+  attribute, nothing in its header outside its file, a keyword and braces at
+  file locations of one inclusion instance of one file, and a
   namespace or the translation unit as **immediate** lexical parent. A
   linkage specification or `export` block further out is not P-open's: P-place
   refuses it (`inside_linkage_or_export`). A comment, a line splice or a
-  digraph in a header does not matter: no header is copied.
+  digraph in a header does not matter: no header is copied. The root is named.
+  An unnamed component reopens as `namespace {` and requires Kiln's in-place
+  split session to admit the exact set of projected cuts.
 - **P-name**: no macro of the unit (`PpRecord::defs()`, anywhere in the
   unit; a record gap is a failure) is named `namespace`, a component name a
   half writes, or the `--from` and `--to` root components
@@ -3043,6 +3094,8 @@ runs, in order, stopping at the first failure:
   member's first token. A `Brace` edge binds after the opening brace or
   before the closing brace. Every cut offset matches the corresponding
   Kiln token boundary.
+  For a certified directive envelope, the map binds the first `#` and
+  the last directive token and repeats the PP and placement checks.
 - **P-cond**: every conditional directive of the run (`PpRecord::conds_in`
   over the cut-to-cut span) has its whole chain, opener to `#endif`,
   inside the run.
@@ -3066,7 +3119,8 @@ outermost first, ` namespace <names> {`, with the root component spelled
 component spelled `--to`'s. The prior token takes an `after` insertion
 and the following token a `before` insertion, according to P-place. `<names>`
 are the components' AST names joined by `::` (identifiers, never the
-source's spelling). Each half is an `insert` claim (`spec/edits.md`), tier
+source's spelling). Unnamed components use a separate `namespace {` brace.
+Each half is an `insert` claim (`spec/edits.md`), tier
 0, with the run's bound token, whose subjects are the root's movers; the
 apply puts each half on its own line. A run at the very start or end of an
 opening still gets both halves (W1 has no M4 omission): the image can hold
@@ -3086,7 +3140,8 @@ and this observer writes nothing else of the root: no rename and no half
 | `macro_name:<name>` | P-name |
 | `placement:<reason>` | P-place: Kiln's reason (`not_in_unit`, `not_editable`, `multiple_instances`, `outside_include_guard`, `skipped_group`, `inside_macro_invocation`, `inside_directive`, `inside_comment`, `not_member_boundary`, `inside_linkage_or_export`, `opening_spans_files`, `unknown_text`, `no_record`) |
 | `placement:opening_mismatch` | P-place: the paste is admissible in another opening than `o`, or this observer has no opening at the block |
-| `placement:bound_token` | P-place: the run's first or last row is not the member next to the paste, or the last row does not end in `;` or `}` |
+| `placement:bound_token` | P-place: the run's cut has no adjacent token guard |
+| `anonymous_projection:<reason>` | Kiln's split session refused the cuts for an unnamed namespace component |
 | `cond_imbalance` | P-cond |
 
 Design 09 §5.3's wrap reasons are these notes. The edit set's refusals carry
@@ -4011,6 +4066,114 @@ component the name wrote below a namespace that is not the view's (the leader
 plan is uncertified (`m4.rq.uncertified`); clang 19 and `slip verify` judge the
 applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason.
 
+**D-1, certify the selected spelling.** The table still fixes P0's initial
+choice. Read a site's candidates in the order below. Begin with P0's choice
+and continue with later candidates if needed. A numeric rung in the J0 table
+above identifies a J0 spelling. The physical spelling sets its D-1 starting
+rung. In particular, P0's existing full spelling with a leading `::` starts
+at rung 4.
+
+| Rung | Physical spelling |
+|---|---|
+| 0 | Keep the written name. |
+| 1 | Replace the root component or components of the written path with `--to`, preserving the written suffix and leading `::`, if present. |
+| 2 | Write a relative path supplied by Kiln for the destination and name. |
+| 3 | Write the full recorded namespace path and name. |
+| 4 | Write that full path with a leading `::`. |
+
+Each candidate's identifiers, extents, paths and expected binding come from
+Kiln records. The folded basis supplies the destination, ownership and rules
+that map a moved key into the pre-image key space. Rungs that cannot be formed
+from these inputs, or that fail the independent checks in §11.5 and §11.10,
+are skipped. A refusal to certify lookup alone admits a provisional candidate
+if its expected binding and exact physical range are known. The ordinary
+refusals still apply to a site with no such candidate or expected binding.
+Before certification, write a provisional candidate only to the judge
+overlay. Only the residue decision can admit its site without a
+certificate. Rung 0 can require a spelling obligation even though it
+writes no replacement bytes.
+
+A **site** is the canonical pre-image file and its content ID and half-open
+byte range. Keep each required observer's ID and expected binding with the
+site, including the name's role where Kiln distinguishes it. The exact edit
+correspondence identifies the obligation's range in the resulting overlay.
+The joined site has one spelling. Start with the highest rung required by
+any reader and choose one candidate at that rung that meets the independent
+checks for every reader. If several distinct candidates remain, order their
+exact byte strings lexicographically. Try the first. Any retry advances to a
+later rung. When no common candidate is available, advance past that rung.
+Order and identity are independent of worker completion. Existing overlap,
+group and claim-joining checks still apply to conflicts outside this choice.
+The full-path rungs use the path of the recorded view without a reader's
+relative starting context.
+
+For the selected spelling, use one of two certificates:
+
+- **C-plan** holds when the existing plan-time queries certify the binding
+  of those exact bytes for all required readers in the current basis. The
+  certificate applies to that spelling. The plan and final image still
+  undergo their ordinary checks.
+- **C-post** uses the existing verify parse of the provisional overlay.
+  Each required reader must answer the site's obligation and at least one
+  reader must answer. Every answer must match that reader's expected
+  binding under the declared rules and ownership. A dependent answer needs
+  Kiln's complete definition-time candidate record (KJ-1, Kiln WP-5210).
+  See `verify.md` §10.2 for reader scope, attribution and the failure rules.
+
+One judge pass verifies the joined provisional image for the folded basis.
+All its outstanding spelling obligations are judged together. First apply
+the ordinary pins and directive fallbacks for refusals without a common
+candidate. Re-fold before parsing a provisional image so the edits use
+the post-pin dispositions. Defer the candidate sites' pins during this
+step. A preview still preserves the explicit edit groups and overlap
+checks. It cannot become the final patch unless the exact judged image
+also satisfies the ordinary indivisible reduction.
+
+A refuted or unobserved site advances at most once per pass. If diagnosed
+readers account for all missing answers at a site, that site is blinded
+unless a physical diagnostic refutes its spelling. A blinded site keeps its
+rung while another site advances and the judge can check the new image.
+When the judge leaves the basis, any site still blinded returns to its
+ordinary refusal and pin rule (§11.9). If a site exhausts its ladder and
+pins, re-fold before rechecking the remaining eligible sites.
+
+For an ambiguous lookup at an unchanged name, the exact parse can supply
+Kiln's declaration candidate notes. When exactly one candidate lies in an
+edit, the other candidates must be on unchanged bytes. If the edited
+candidate lies inside a standalone guarded directive pair insertion,
+add the original directive to the WP-361 fallback set and re-fold. The
+reduction must identify one insertion and one original directive at
+that site. If the insertion shares a span or has competing origins,
+use the recorded pair subjects as pins. Match notes and carets only
+against the attempt, observer, image and file contents that produced
+them. Require a fresh parse of the re-folded image from every known
+reader of the affected file before applying it. If the fresh parse fails
+or cannot be obtained within the pass budget, withdraw the trial fallback
+and re-fold with the recorded pair subjects pinned. A diagnosis in a
+reader of another file does not veto the pair recheck.
+
+Avoid parsing again solely for byte-identical candidates when the proof inputs
+are also identical. A previously confirmed site stays at its rung while it
+continues to confirm in the resulting overlay. Evidence for a different
+overlay or basis is usable only when the existing verification identity
+checks establish that all of that reader's proof inputs are unchanged.
+
+`slip migrate run --judge-rounds N` takes a nonnegative integer. The default
+is 4. It bounds the number of provisional verify passes for the invocation,
+including passes of later folded bases. Zero uses C-plan alone. A judge pass
+keeps the basis fixed and does not count toward the outer `--max-rounds` fold
+limit. If no eligible rung or budget remains for a site without a certificate,
+follow §11.9. The ordinary final verification may reuse the final judge pass
+when the analyzed image and verification inputs are identical. Final
+verification cannot spend another judge pass to admit a provisional spelling.
+
+After the ladder has exhausted its certified choices and §11.9 has no
+usable pin, §8.3 may admit the site as residue. The ordinary claim and its
+reason remain available for the residue report. Admission keeps the site's
+written bytes when there is no eligible candidate to emit. It starts no
+new spelling attempt by itself. A proposed spelling that was not emitted
+still blocks the plan unless its exact file and range are admitted as residue.
+
 Class X (195-Ka §4): an owned name whose P0 is `spell` or `reroot` is
 `refuse(macro_body)` (tier 2), `refuse(rebuilt)` or `refuse(crossing)`, by the
 first component whose token `Sites::name_token` refuses, anchored at the
@@ -4086,6 +4249,12 @@ entity (with none, an `Identifier` with no key, counted
 `m4.rq.edits.unkeyed`). A verify obligation is answered by the reference
 ending at the site's end (`spec/verify.md` §10.2).
 
+Residue is recorded separately from spelling obligations. If an
+uncertified candidate is available from the existing ladder and independent
+placement checks permit it, the candidate may be emitted as residue. Its
+bytes carry no certificate of the expected binding. Without such a candidate,
+keep the site as written.
+
 Until Kiln's KR-5 (the spelling of a view, design 195-K §5), the view's path is
 read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
 `resolve_ns_path` (ledger rows 111 and 112):
@@ -4126,6 +4295,19 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
 
 Candidate spellings come from Kiln records. The operator check compares
 the recorded source extent to the canonical name to validate the edit.
+For D-1, distinguish lexical and structural admissibility from certification
+of the intended binding. An unresolved semantic lookup may defer to C-post.
+A candidate still needs valid written tokens, an editable range, and any
+required Kiln placement evidence. If `splice_keeps_tokens` returns false
+or Kiln reports `qualifier_glues`, skip the rung. A missing placement fact
+that prevents establishing valid edit geometry is a structural refusal.
+A semantic refusal within an otherwise admissible placement may defer only
+for the binding that the verifier can check. Macro ownership and the
+restrictions on written components apply to both certificates.
+The moved-view lookup can model cutting and re-homing all openings of one
+namespace. When it refuses such a cut at a child opening, the exact judge
+can instead check the written reference in the planned image. Every actual
+opening edit and namespace cut still requires its own placement evidence.
 
 For an out-of-line namespace definition at file scope, a moving view with
 single-component source and destination roots may use Kiln's
@@ -4255,11 +4437,35 @@ under J0); (3) every mover of the unit declaring a name the written name looked
 up (Kiln's `lookup_names` of each component, from the anchor to the leader;
 name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
 
+The final `pin none` sites are eligible for the budget in §8.3. A site
+with one or more recorded pins does not become residue because those pins
+failed to make progress.
+
+After D-1 exhausts the rungs or the judge budget, apply this same pin order
+using the site's recorded facts and refusal. Only an ordinary new pin or
+directive fallback triggers another fold. A judge failure without an exact
+site association supplies no pin and cannot spend residue budget. The
+migration preserves the failure under the ordinary verification rules.
+After the pin loop settles, an eligible located `pin none` can fall through
+to D-3 (§8.3). Only the configured residue budget may admit that site. If it
+does, use the lowest admissible unrefuted rung of the site's ladder if
+available, or keep the original bytes as §8.3 permits. D-2 forwarders are
+outside this decision.
+
 ### 11.10 Floor and placement
 
 The requalifier writes no insertion: every `replace` is at a written name in
 place, so nothing asks `placement_admissible`. The floor check (design
-195-K §2.7, C-B) lands with the judge (K3).
+195-K §2.7, C-B) applies to the plan-time probe that models a paste. D-1
+reparses a replacement at its original written site. If an existing query
+would require floor or placement evidence to establish lexical or structural
+admissibility, establish it before proposing that replacement. A C-post
+certificate answers binding only.
+
+Residue does not relax placement, group, or overlap checks. Keeping a
+site as written requires the accepted edits to preserve that site's bytes.
+If a necessary move would instead break the accepted edit geometry, the
+ordinary refusal stands.
 
 ### 11.11 Counters (K2)
 
@@ -4274,6 +4480,30 @@ place, so nothing asks `placement_admissible`. The floor check (design
 | `m4.rq.uncertified` | 1 under `Judge::Deferred` |
 | `m4.rq.t0_clash` | Tier-0 sites whose `replace`s differ, refused `uses_disagree` (§11.8, WP-375) |
 | `m4.rq.t1.tier_unified`, `m4.rq.t1.tier_clash` | Tier-1 sites also read at tier 0 whose readings are one `replace`; that refuse `uses_disagree` (§11.8, WP-375) |
+
+For a D-1 migration report, include these counters with zero values as
+applicable. The two certificate counts describe the final image. Pass and
+site-attempt counts cover the whole invocation, including failed attempts and
+discarded bases.
+
+| Counter | Definition |
+|---|---|
+| `m4.rq.cert.plan` | Distinct final physical sites whose selected spelling has C-plan. |
+| `m4.rq.cert.post` | Distinct final physical sites whose selected spelling needed and obtained C-post. |
+| `m4.rq.judge.refuted` | Sum of the number of distinct physical sites refuted in each pass. |
+| `m4.rq.judge.unobserved` | Sum of distinct physical sites unobserved in each pass. |
+| `m4.rq.judge.blinded` | Sum of distinct physical sites whose missing answers in each pass all come from diagnosed required readers. |
+| `m4.rq.judge.pre_pin` | Refusal classes that blocked provisional parsing until the next fold. |
+| `judge_passes[].sites_by_class` | Joined physical sites counted by their ordinary refusal class in this pass. |
+| `m4.rq.judge.passes` | Provisional verify passes started for this invocation. |
+| `judge_unattributed` | Distinct observers in the final judged image with at least one determinate rejection that lacks exact association with a provisional spelling. Carry the observer IDs and original evidence. |
+
+Each fold round's `judge_passes` array records the verify round and overlay
+ID for each provisional image, its C-plan and C-post confirmations, refuted,
+unobserved and blinded sites, ordinary refusal classes, and the IDs of
+observers with unattributed rejections.
+The per-pass confirmations describe that provisional image even when the
+image is later discarded.
 
 ### 11.12 DU-1: names found through a using-directive path (WP-245, design 232r §3.4)
 

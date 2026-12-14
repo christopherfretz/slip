@@ -244,6 +244,25 @@ fn wp436_split_pins_only_internal_movers_and_preserves_other_runs() {
 }
 
 #[test]
+fn wp436_nested_split_records_its_exact_range_on_the_migration_root() {
+    let outer = vec![mem(10, 18, d(M2))];
+    let inner = vec![mem(35, 39, d(S1)), mem(41, 45, d(M1))];
+    let branches = conditional((30, 65), &[(33, 47), (50, 62)], &[0]);
+    let mut options = opts();
+    options.cond_cover = CondCover::On;
+    let out = fold_with(
+        entities(&[outer.clone(), inner.clone()].concat()),
+        vec![
+            opening(&["legacy"], 0, 100, outer, vec![]),
+            opening(&["legacy", "nested"], 23, 80, inner, branches),
+        ],
+        &mut options,
+    );
+    assert_eq!(refusals_at(&out, 0), vec![(30, 65, BlockRefusalKind::CondSplit, vec![d(M1)])]);
+    assert!(refusals_at(&out, 23).is_empty());
+}
+
+#[test]
 fn wp436_nested_chains_use_the_outermost_unread_chain_and_stay_in_context() {
     let inside = [(35, 43), (47, 54)];
     for active in [0, 1] {

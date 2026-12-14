@@ -1418,21 +1418,29 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     use slip_model::migrate::{DirectiveAfter, DirectiveDecision, DirectiveDecisions};
     let dec = DirectiveDecisions {
         entries: vec![
-            DirectiveDecision { file_offset: 3, after: DirectiveAfter::Retarget, subjects: vec![] },
+            DirectiveDecision {
+                file_offset: 3,
+                after: DirectiveAfter::Retarget,
+                shared_pair: false,
+                subjects: vec![],
+            },
             DirectiveDecision {
                 file_offset: 40,
                 after: DirectiveAfter::Pair,
+                shared_pair: true,
                 subjects: vec![(d(1), "legacy::S".to_owned()), (d(2), "legacy::f()".to_owned())],
             },
             DirectiveDecision {
                 file_offset: 45,
                 after: DirectiveAfter::RefuseVisibility,
+                shared_pair: false,
                 subjects: vec![(d(2), "legacy::f()".to_owned())],
             },
             // WP-343: a pair behind its guard, code 4.
             DirectiveDecision {
                 file_offset: 50,
                 after: DirectiveAfter::PairGuarded,
+                shared_pair: false,
                 subjects: vec![(d(3), "legacy::g()".to_owned())],
             },
         ],
@@ -1462,6 +1470,7 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(bad(&[]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 0, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 9, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 16, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(5, 1, &[]), (5, 1, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 3, &[])]), ErrorKind::Malformed);

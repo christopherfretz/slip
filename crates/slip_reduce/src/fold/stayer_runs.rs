@@ -53,6 +53,17 @@ fn is_conditional(kind: BarrierKind) -> bool {
     )
 }
 
+fn is_hard_barrier(kind: BarrierKind) -> bool {
+    !is_conditional(kind)
+        && !matches!(
+            kind,
+            BarrierKind::Directive
+                | BarrierKind::ConditionalEnvelope
+                | BarrierKind::IncludeEnvelope
+                | BarrierKind::MacroEnvelope
+        )
+}
+
 impl ConditionalLayout {
     pub(super) fn from_block(block: &BlockAcc, nested: &[NestedOpening]) -> Option<Self> {
         if !block.barriers.iter().any(|barrier| is_conditional(barrier.kind)) {
@@ -369,12 +380,8 @@ pub(super) fn plan_runs(
     if stayers.is_empty() && layout.unread.is_empty() {
         return RunPlan::default();
     }
-    let barriers: Vec<_> = block
-        .barriers
-        .iter()
-        .filter(|b| !is_conditional(b.kind) && b.kind != BarrierKind::Directive)
-        .map(|b| (b.lo, b.hi))
-        .collect();
+    let barriers: Vec<_> =
+        block.barriers.iter().filter(|b| is_hard_barrier(b.kind)).map(|b| (b.lo, b.hi)).collect();
     let barrier_spans = Obstacles::new(
         barriers.iter().chain(&layout.skipped_barriers).copied().collect(),
         Vec::new(),

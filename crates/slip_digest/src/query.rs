@@ -183,9 +183,8 @@ impl<'a> Keys<'a> {
         }
     }
 
-    /// The declaration the digest treats as the entity of `d`
-    /// (`Walk::entity`): its first declaration, and for the pattern of a
-    /// template the template.
+    /// The representative of `d`'s entity for the digest walk.
+    /// See [`entity`] for template patterns and pattern friends.
     pub fn entity(&self, d: DeclId) -> DeclId {
         self.w.entity(d)
     }
@@ -876,16 +875,25 @@ pub struct WalkUnit {
     pub key_cause: Option<Cause>,
 }
 
-/// The entity a declaration is a declaration of: its first declaration, and
-/// for the pattern of a template the template ([`Keys::entity`], the walk's).
+/// The redeclaration-chain head for the digest unit. Promote a template
+/// pattern to its template. A first pattern friend can share a unit with
+/// a separate chain that has a written declaration. An instantiation-only
+/// chain has its own derived unit (§2.2) and leaves the pattern's unit in
+/// place even when Kiln identifies the two chains as one entity.
 #[must_use]
 pub fn entity(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> DeclId {
-    if let Some((slip_kiln::kiln::ast::decl::TemplLinkKind::Pattern, i)) = ast.templ_link(d).get()
-        && let Some(t) = ast.templates.info(i)
-    {
-        return ast.first(t.decl);
+    let d = ast.described_template(d).unwrap_or(d);
+    let key = ast.entity_key(d);
+    let Some(chain) = ast.pattern_friend_declared(key) else { return key };
+    if ast.first(d) == chain && !ast.is_pattern_friend_link(d) {
+        return chain;
     }
-    ast.first(d)
+
+    // A template's redeclarations and instantiation origins are recorded
+    // on its pattern. The first declaration can be instantiated even when
+    // a later declaration in the chain is written in the namespace.
+    let pattern = ast.template_info(chain).and_then(|i| i.pattern).unwrap_or(chain);
+    if ast.redecls_of(pattern).any(|r| ast.instantiated_from(r).is_none()) { chain } else { key }
 }
 
 /// Whether `e` is a TU-local unit's entity for its **unit id**

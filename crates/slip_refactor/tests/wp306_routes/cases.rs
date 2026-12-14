@@ -93,7 +93,7 @@ fn wp306_overloaded_operator_declarator_follows_selected_route_through_directive
     }
 }
 
-/// With both directives owned and a declared-only old view, the engine
+/// With both directives owned and a policy retaining the old view, the engine
 /// reroots the operator. WP-351 (the `SlowDynamicAPInt.cpp` shape): `detail` is
 /// found through `using namespace legacy;`, so its directive is written from the
 /// global namespace and paired, and the first is paired behind its guard; verify
@@ -105,7 +105,8 @@ fn wp306_owned_directives_with_old_view_are_paired() {
          {LOOKUP_DIRECTIVES}{INDIRECT_OPERATOR_BODY}"
     );
     let tag = "wp306_owned_directives";
-    let done = rq_case(tag, &[("m.cpp", &source)], &["m.cpp"]);
+    let done =
+        converge(tag, &[("m.cpp", &source)], &one("m.cpp"), "stay legacy::detail::stays()\n");
     let e = engine(&done);
     assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
     let image = engine_text(&done, "m.cpp");

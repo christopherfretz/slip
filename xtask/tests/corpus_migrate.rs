@@ -108,6 +108,7 @@ enum FixtureEdits {
     SharedMismatch,
     All { planted_wrong: bool },
     OnlyOk,
+    ClosedWorldRetry,
     None,
 }
 
@@ -189,13 +190,14 @@ impl MigrateFixture {
         unsupported_compiler: bool,
         c_name: Option<&str>,
     ) -> Self {
+        let closed_world = matches!(edits, FixtureEdits::ClosedWorldRetry);
         let shared_mismatch = matches!(edits, FixtureEdits::SharedMismatch);
         let broken_map = matches!(edits, FixtureEdits::BrokenMapShared) || shared_mismatch;
         let all_edits = matches!(edits, FixtureEdits::All { .. });
         let planted_wrong = matches!(edits, FixtureEdits::All { planted_wrong: true });
         let edited_count = match edits {
             FixtureEdits::All { .. } => 4,
-            FixtureEdits::OnlyOk => 1,
+            FixtureEdits::OnlyOk | FixtureEdits::ClosedWorldRetry => 1,
             FixtureEdits::BrokenMapShared | FixtureEdits::SharedMismatch => 2,
             FixtureEdits::None => 0,
         };
@@ -379,7 +381,7 @@ impl MigrateFixture {
         let db_path =
             fs::canonicalize(layout.database()).unwrap().into_os_string().into_encoded_bytes();
         let plan = Plan {
-            closed_world: false,
+            closed_world,
             tool_slip: "0.0.0".to_owned(),
             tool_kiln: "1.4.0".to_owned(),
             configurations: vec![Configuration {
@@ -440,6 +442,8 @@ impl MigrateFixture {
                 files: ov_files,
                 spellings: Vec::new(),
                 heads: Vec::new(),
+                spelling_roles: Vec::new(),
+                residue: Vec::new(),
             };
             let oid = (!ov.files.is_empty())
                 .then(|| store.publish_object(Object::Overlay, &ov.to_bytes()).unwrap());
@@ -498,7 +502,7 @@ impl MigrateFixture {
         let stop = if broken_map { "map_incomplete" } else { "refusal_free" };
         let plan_state = if broken_map { "incomplete" } else { "complete" };
         let clang_edit_path = if broken_map { &clang_rej_shared } else { &clang_rej_tu };
-        let summary_doc = Value::Object(vec![
+        let mut summary_doc = Value::Object(vec![
             ("plan".to_owned(), Value::Str(plan_id.to_string())),
             ("tool_slip".to_owned(), Value::Str("0.0.0".to_owned())),
             ("tool_kiln".to_owned(), Value::Str("1.4.0".to_owned())),
@@ -645,6 +649,12 @@ impl MigrateFixture {
             ),
             ("units".to_owned(), Value::Array(units)),
         ]);
+        if closed_world {
+            let Value::Array(rounds) = edit_field(&mut summary_doc, "rounds") else {
+                unreachable!();
+            };
+            *edit_field(rounds.last_mut().unwrap(), "m4.rq.cert.post") = Value::Int(1);
+        }
         fs::write(stage.join("summary.json"), json::write_pretty(&summary_doc).unwrap()).unwrap();
 
         // Build verify-report.json:
@@ -721,13 +731,60 @@ impl MigrateFixture {
         *edit_field(&mut report_doc, "run") = Value::Str(FIXTURE_RUN_PATH.into());
         fs::write(stage.join("verify-report.json"), json::write_pretty(&report_doc).unwrap())
             .unwrap();
-        for (name, phase, round) in [("parse", Phase::Map, 0), ("verify", Phase::Verify, 1)] {
+        let mut phases = vec![("parse", Phase::Map, 0), ("verify", Phase::Verify, 1)];
+        if closed_world {
+            let selection: Vec<_> = plan.observers.iter().map(|obs| obs.id.to_string()).collect();
+            let ids: Vec<_> = selection.iter().map(String::as_str).collect();
+            let count = i64::try_from(ids.len()).unwrap();
+            let failures = ids
+                .iter()
+                .map(|id| {
+                    object(&[
+                        ("observer", Value::Str((*id).to_owned())),
+                        ("state", Value::Str("mismatch".into())),
+                        ("message", Value::Str("pattern evidence unavailable".into())),
+                        ("findings", Value::Int(1)),
+                        ("indeterminate", Value::Int(1)),
+                    ])
+                })
+                .collect();
+            let mut incomplete = verify_report(&ids, count, 0, "not_verified", true, failures);
+            copy_verify_report_identity(&report_doc, &mut incomplete);
+            *edit_field(&mut incomplete, "migration_verdicts") = Value::Array(
+                ids.iter()
+                    .map(|id| {
+                        object(&[
+                            ("observer", Value::Str((*id).to_owned())),
+                            ("verdict", Value::Str("unverified".into())),
+                            (
+                                "reasons",
+                                Value::Array(vec![Value::Str(
+                                    "open_world_evidence_missing".into(),
+                                )]),
+                            ),
+                            ("sites", Value::Array(vec![])),
+                        ])
+                    })
+                    .collect(),
+            );
+            write_json(&stage.join("verify-report.json"), &incomplete);
+
+            let mut strict = verify_report(&ids, count, count, "verified", false, vec![]);
+            copy_verify_report_identity(&report_doc, &mut strict);
+            *edit_field(&mut strict, "round") = Value::Int(2);
+            *edit_field(&mut strict, "strict_patterns") = Value::Bool(true);
+            write_json(&stage.join("verify-strict-report.json"), &strict);
+            phases.push(("verify-strict", Phase::Verify, 2));
+        }
+        for (name, phase, round) in phases {
             let verify_observers = &ids[..edited_count];
             let jobs = plan
                 .observers
                 .iter()
                 .filter(|observer| {
-                    phase == Phase::Map || verify_observers.contains(&observer.id.to_string())
+                    phase == Phase::Map
+                        || closed_world
+                        || verify_observers.contains(&observer.id.to_string())
                 })
                 .map(|observer| Job {
                     observer: observer.id,
@@ -885,18 +942,43 @@ case "$cmd" in
     selected=""
     plan=""
     store=""
+    round=""
+    strict=""
     while [ $# -gt 0 ]; do
       case "$1" in
         --plan) plan="$2"; shift 2 ;;
         --store) store="$2"; shift 2 ;;
         --report) report="$2"; shift 2 ;;
         --harness-selection) selected="$2"; shift 2 ;;
+        --round) round="$2"; shift 2 ;;
+        --strict-patterns) strict=1; shift ;;
         *) shift ;;
       esac
     done
     cp "$selected" "$STAGE/verify-selection"
     if [ -f "$STAGE/record-verify-plan" ]; then
       printf '%s\n' "$plan" > "$STAGE/verify-plan"
+    fi
+    if [ -f "$STAGE/verify-strict-report.json" ]; then
+      case "$round:$strict" in
+        1:)
+          cp "$selected" "$STAGE/verify-first-selection"
+          cp "$STAGE/verify-report.json" "$report"
+          emit_run_records
+          exit 1
+          ;;
+        2:1)
+          cmp "$selected" "$STAGE/verify-first-selection"
+          cp "$STAGE/verify-strict-report.json" "$report"
+          cmd=verify-strict
+          emit_run_records
+          exit 0
+          ;;
+        *)
+          echo "expected an independent strict round after the incomplete closed-world report" >&2
+          exit 2
+          ;;
+      esac
     fi
     if [ -f "$STAGE/verify-report.json" ]; then
       cp "$STAGE/verify-report.json" "$report"
@@ -1653,6 +1735,12 @@ fn llvm_defaults_and_parse_args_validation() {
     let (corpus, opts) = parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme"])).unwrap();
     assert_eq!(corpus, "llvm");
     assert_eq!(opts.max_rounds, DEFAULT_MAX_ROUNDS);
+    assert_eq!(opts.residue_budget, 0);
+    let argv = strs(&["llvm", "--from", "llvm", "--to", "acme", "--residue-budget"]);
+    assert_eq!(parse_args(&[argv.clone(), strs(&["0"])].concat()).unwrap().1, opts);
+    for suffix in [strs(&["-1"]), strs(&["0", "--residue-budget", "1"]), vec![]] {
+        assert!(parse_args(&[argv.clone(), suffix].concat()).is_err());
+    }
     // WP-295 (conv-plan-2 §2): the harness runs to a fixed point.
     assert_eq!(DEFAULT_MAX_ROUNDS, 8);
     assert_eq!(opts.verify_timeout.as_secs(), 900);
@@ -1712,6 +1800,7 @@ fn history_parser_handles_blank_lines_and_rejects_corrupt_jsonl() {
             unchanged: 0,
             indeterminate: 0,
             unjudged: 0,
+            unverified: 0,
         }
     );
     assert!(parse_history_jsonl("{not valid json").is_err());
@@ -1737,6 +1826,33 @@ fn run_fixture(fx: &MigrateFixture, env: &Env) -> Result<bool, Failure> {
     let result = migrate::run(&fx.repo, &fixture_args(fx, "1"), env, &mut out);
     eprintln!("{}", String::from_utf8_lossy(&out));
     result
+}
+
+#[test]
+fn an_incomplete_closed_world_judge_retries_the_same_image_strictly() {
+    let fx = MigrateFixture::with_options(FixtureEdits::ClosedWorldRetry, "corpora", false, None);
+    fs::write(fx.stage.join("record-slip-args"), "").unwrap();
+    let (name, mut opts) = parse_args(&fixture_args(&fx, "1")).unwrap();
+    opts.closed_world = true;
+    let mut out = Vec::new();
+    assert_eq!(
+        migrate::run_recorded(&fx.repo, &name, &opts, &fx.env(), &migrate::Record::Curve, &mut out)
+            .map(|run| run.passed),
+        Ok(true),
+        "{}",
+        String::from_utf8_lossy(&out),
+    );
+    let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    let verify: Vec<_> = calls.lines().filter(|line| line.starts_with("verify ")).collect();
+    let [initial, strict] = verify.as_slice() else { panic!("{calls}") };
+    assert_eq!(
+        initial.strip_suffix(" --round 1"),
+        strict.strip_suffix(" --round 2 --strict-patterns"),
+        "{calls}",
+    );
+    assert!(initial.ends_with(" --round 1"), "{calls}");
+    let result = fixture_result(&fx);
+    assert_eq!(get_u64(get_field(&result, "totals").unwrap(), "verified"), Some(1));
 }
 
 fn fixture_args(fx: &MigrateFixture, jobs: &str) -> Vec<String> {
@@ -1858,6 +1974,337 @@ fn summary_unit(observer: &str) -> migrate::SummaryUnit {
     }
 }
 
+fn incomplete_with_independent_failure(residue_on: bool) -> Value {
+    let fx = MigrateFixture::new(true);
+    let summary_path = fx.stage.join("summary.json");
+    let mut summary = read_json(&summary_path);
+    let units = get_field(&summary, "units").unwrap().as_array().unwrap();
+    let observer = |name: &str| {
+        units
+            .iter()
+            .find_map(|unit| {
+                let path = get_field(unit, "main_path")?.as_str()?;
+                path.ends_with(name)
+                    .then(|| get_field(unit, "observer").unwrap().as_str().unwrap().to_owned())
+            })
+            .unwrap()
+    };
+    let pre = observer("clang_rejected_tu.cpp");
+    let post = observer("unchanged_tu.cpp");
+    let other = observer("verify_rejected_tu.cpp");
+    let ids: Vec<_> = units
+        .iter()
+        .map(|u| get_field(u, "observer").unwrap().as_str().unwrap().to_owned())
+        .collect();
+    let verify_path = fx.stage.join("verify-report.json");
+    let identity = read_json(&verify_path);
+    // Without residue the harness verifies only the edited units: keep the
+    // fixture's own selection so the report is accepted as consistent.
+    let judged: Vec<String> = get_field(&identity, "selected_observers")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    let selection: Vec<_> = if residue_on {
+        ids.iter().map(String::as_str).collect()
+    } else {
+        judged.iter().map(String::as_str).collect()
+    };
+    let other = if selection.contains(&other.as_str()) { other } else { judged[0].clone() };
+    if residue_on {
+        let site = object(&[
+            ("path", Value::Str(fx.layout.src.join("dep/shared.h").display().to_string())),
+            ("lo", Value::Int(5)),
+            ("hi", Value::Int(12)),
+            ("expected_entities", Value::Array(vec![])),
+            ("reasons", Value::Array(vec![Value::Str("macro_body".into())])),
+            ("observers", Value::Array(vec![Value::Str(pre.clone())])),
+        ]);
+        *edit_field(&mut summary, "stop_reason") = Value::Str("residue".into());
+        *edit_field(&mut summary, "plan_state") = Value::Str("residue".into());
+        *edit_field(&mut summary, "residue") = Value::Array(vec![site]);
+        write_json(&summary_path, &summary);
+    }
+    let residue = |id: &str| {
+        object(&[
+            ("observer", Value::Str(id.to_owned())),
+            ("state", Value::Str("unverifiable".into())),
+            ("message", Value::Str("residue".into())),
+            ("findings", Value::Int(0)),
+            ("indeterminate", Value::Int(0)),
+            (
+                "independent",
+                object(&[
+                    ("state", Value::Str("verified".into())),
+                    ("message", Value::Str(String::new())),
+                ]),
+            ),
+        ])
+    };
+    // The independent cause of incompleteness: one observer whose worker
+    // evidence is incomplete (the shape of verify_incomplete_exit_...).
+    let failed = object(&[
+        ("observer", Value::Str(other.clone())),
+        ("state", Value::Str("unverifiable".into())),
+        ("message", Value::Str("worker evidence incomplete".into())),
+        ("findings", Value::Int(0)),
+        ("indeterminate", Value::Int(0)),
+    ]);
+    let failures =
+        if residue_on { vec![residue(&pre), residue(&post), failed] } else { vec![failed] };
+    let n = selection.len() as i64;
+    let verified = n - failures.len() as i64;
+    let mut report = verify_report(&selection, n, verified, "incomplete", false, failures);
+    copy_verify_report_identity(&identity, &mut report);
+    write_json(&verify_path, &report);
+    fs::write(fx.stage.join("verify-exit"), "4").unwrap();
+    if residue_on {
+        replace_judge_record(&fx, "verify", |record| {
+            let template = record.jobs[0].clone();
+            record.jobs = ids
+                .iter()
+                .map(|id| Job { observer: Digest::from_hex(id).unwrap(), ..template.clone() })
+                .collect();
+            record.jobs.sort_by_key(|j| j.observer);
+        });
+    }
+    let mut args = fixture_args(&fx, "1");
+    if residue_on {
+        args.extend(strs(&["--residue-budget", "1"]));
+    }
+    migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap();
+    fixture_result(&fx)
+}
+
+#[test]
+fn incomplete_verify_with_independent_failure_accepts_nobody_even_with_residue() {
+    for residue in [false, true] {
+        let result = incomplete_with_independent_failure(residue);
+        let totals = get_field(&result, "totals").unwrap();
+        assert_eq!(get_u64(totals, "verified"), Some(0), "{totals:?}");
+        assert_eq!(get_u64(totals, "verified_by_outcome"), Some(0), "{totals:?}");
+        assert_eq!(get_u64(totals, "unverified"), residue.then_some(2));
+        let row = row_named(&result, "main", "ok_tu.cpp");
+        assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("indeterminate"));
+        assert_eq!(get_field(row, "cause").and_then(Value::as_str), Some("verify_report"));
+    }
+}
+
+#[test]
+fn incomplete_residue_does_not_mask_a_failed_underlying_grade() {
+    let affected = summary_unit("residue");
+    let other = summary_unit("other");
+    let selected = [&affected, &other];
+    for grade in ["verified", "unchanged", "failed", "unverifiable", "never_parsed"] {
+        let row = object(&[
+            ("observer", Value::Str("residue".into())),
+            ("state", Value::Str("unverifiable".into())),
+            ("message", Value::Str("residue".into())),
+            ("findings", Value::Int(0)),
+            ("indeterminate", Value::Int(0)),
+            (
+                "independent",
+                object(&[
+                    ("state", Value::Str(grade.into())),
+                    ("message", Value::Str(String::new())),
+                ]),
+            ),
+        ]);
+        let report = verify_report(&["residue", "other"], 2, 1, "incomplete", false, vec![row]);
+        let verdicts = parse_fixture_verdicts(&report, &selected).unwrap();
+        assert_eq!(
+            verdicts.get("other"),
+            matches!(grade, "verified" | "unchanged").then_some(&VerifyVerdict::Accepted),
+            "{grade}: {verdicts:?}"
+        );
+    }
+}
+
+#[test]
+fn corpus_residue_excludes_pre_and_post_readers_from_the_judged_tiers() {
+    // The pre-image reader is a planted `wrong` in the default run. The
+    // post-only reader is outside the ordinary edited-observer selection.
+    let fx = MigrateFixture::new(true);
+    let summary_path = fx.stage.join("summary.json");
+    let mut summary = read_json(&summary_path);
+    let units = get_field(&summary, "units").unwrap().as_array().unwrap();
+    let observer = |name: &str| {
+        units
+            .iter()
+            .find_map(|unit| {
+                let path = get_field(unit, "main_path")?.as_str()?;
+                path.ends_with(name)
+                    .then(|| get_field(unit, "observer").unwrap().as_str().unwrap().to_owned())
+            })
+            .unwrap()
+    };
+    let pre = observer("clang_rejected_tu.cpp");
+    let post = observer("unchanged_tu.cpp");
+    let ids: Vec<_> = units
+        .iter()
+        .map(|u| get_field(u, "observer").unwrap().as_str().unwrap().to_owned())
+        .collect();
+    let selection: Vec<_> = ids.iter().map(String::as_str).collect();
+
+    let site = object(&[
+        ("path", Value::Str(fx.layout.src.join("dep/shared.h").display().to_string())),
+        ("lo", Value::Int(5)),
+        ("hi", Value::Int(12)),
+        (
+            "expected_entities",
+            Value::Array(vec![Value::Str(content_digest(b"expected").to_string())]),
+        ),
+        ("reasons", Value::Array(vec![Value::Str("macro_body".into())])),
+        ("observers", Value::Array(vec![Value::Str(pre.clone())])),
+    ]);
+    *edit_field(&mut summary, "stop_reason") = Value::Str("residue".into());
+    *edit_field(&mut summary, "plan_state") = Value::Str("residue".into());
+    *edit_field(&mut summary, "residue") = Value::Array(vec![site.clone()]);
+    write_json(&summary_path, &summary);
+
+    let residue = |id: &str| {
+        object(&[
+            ("observer", Value::Str(id.to_owned())),
+            ("state", Value::Str("unverifiable".into())),
+            ("message", Value::Str("residue".into())),
+            ("findings", Value::Int(0)),
+            ("indeterminate", Value::Int(0)),
+            (
+                "independent",
+                object(&[
+                    ("state", Value::Str("verified".into())),
+                    ("message", Value::Str(String::new())),
+                ]),
+            ),
+        ])
+    };
+    let verify_path = fx.stage.join("verify-report.json");
+    let identity = read_json(&verify_path);
+    let mut report =
+        verify_report(&selection, 6, 4, "incomplete", false, vec![residue(&pre), residue(&post)]);
+    copy_verify_report_identity(&identity, &mut report);
+    write_json(&verify_path, &report);
+    fs::write(fx.stage.join("verify-exit"), "4").unwrap();
+    replace_judge_record(&fx, "verify", |record| {
+        let template = record.jobs[0].clone();
+        record.jobs = ids
+            .iter()
+            .map(|id| Job { observer: Digest::from_hex(id).unwrap(), ..template.clone() })
+            .collect();
+        record.jobs.sort_by_key(|j| j.observer);
+    });
+    fs::write(fx.stage.join("record-slip-args"), "").unwrap();
+    let mut args = fixture_args(&fx, "1");
+    args.extend(strs(&["--residue-budget", "1"]));
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap());
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("residue: 1 site(s) of budget 1, 2 unverified observer(s)"), "{out}");
+    assert!(out.contains("dep/shared.h:5..12 (macro_body)"), "{out}");
+    let child_calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(
+        child_calls
+            .lines()
+            .any(|line| line.starts_with("migrate ") && line.ends_with(" --residue-budget 1"))
+    );
+
+    let doc = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+    assert_eq!(get_u64(&doc, "residue_count"), Some(1));
+    assert_eq!(get_field(&doc, "plan_state").and_then(Value::as_str), Some("residue"));
+    assert_eq!(get_u64(&doc, "clang_failed"), Some(1));
+    let totals = get_field(&doc, "totals").unwrap();
+    assert_eq!(get_u64(totals, "unverified"), Some(2));
+    assert_eq!(get_u64(totals, "wrong"), Some(0));
+    assert_eq!(get_u64(totals, "verified"), Some(3));
+    assert_eq!(get_u64(totals, "verified_by_outcome"), Some(0));
+    for id in [&pre, &post] {
+        let unit = get_field(&doc, "units")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| get_field(u, "observer").and_then(Value::as_str) == Some(id))
+            .unwrap();
+        assert_eq!(get_field(unit, "outcome").and_then(Value::as_str), Some("unverified"));
+        assert_eq!(get_field(unit, "cause").and_then(Value::as_str), Some("residue"));
+        assert_eq!(get_field(unit, "clang_rejection").is_some(), id == &pre);
+    }
+    let history = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    assert_eq!(parse_history_jsonl(&history).unwrap()[0].totals.unverified, 2);
+    let latest = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+    assert_eq!(get_field(&latest, "plan_state").and_then(Value::as_str), Some("residue"));
+    assert_eq!(get_u64(&latest, "judged"), Some(3));
+    assert_eq!(get_u64(&latest, "judged_by_outcome"), Some(0));
+
+    // A mismatch behind the residue marker explains exit 1 but remains
+    // independent evidence, with the observer excluded from both tiers.
+    let mut mismatch = residue(&pre);
+    let independent = edit_field(&mut mismatch, "independent");
+    *edit_field(independent, "state") = Value::Str("mismatch".into());
+    *edit_field(independent, "message") = Value::Str("different binding".into());
+    *edit_field(&mut mismatch, "findings") = Value::Int(1);
+    let mut stronger =
+        verify_report(&selection, 6, 4, "not_verified", false, vec![mismatch, residue(&post)]);
+    copy_verify_report_identity(&identity, &mut stronger);
+    write_json(&verify_path, &stronger);
+    fs::write(fx.stage.join("verify-exit"), "1").unwrap();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap());
+    let doc = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+    let row = get_field(&doc, "units")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| get_field(unit, "observer").and_then(Value::as_str) == Some(pre.as_str()))
+        .unwrap();
+    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("unverified"));
+    let independent = get_field(row, "verify_independent").unwrap();
+    assert_eq!(get_field(independent, "state").and_then(Value::as_str), Some("mismatch"));
+    assert_eq!(get_u64(independent, "findings"), Some(1));
+
+    let (corpus, mut opts) = parse_args(&args).unwrap();
+    opts.plan_only = true;
+    let path = fx.stage.join("plan-only-result.json");
+    let record = migrate::Record::ResultOnly(path.clone());
+    fs::write(fx.stage.join("slip-args"), "").unwrap();
+    assert!(
+        migrate::run_recorded(&fx.repo, &corpus, &opts, &fx.env(), &record, &mut Vec::new())
+            .unwrap()
+            .passed
+    );
+    let child_calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert_eq!(child_calls.lines().count(), 1, "only the migration child runs: {child_calls}");
+    let plan_only = read_json(&path);
+    assert_eq!(get_field(&plan_only, "plan_state").and_then(Value::as_str), Some("residue"));
+    let totals = get_field(&plan_only, "totals").unwrap();
+    assert_eq!(get_u64(totals, "unverified"), Some(1));
+    assert_eq!(get_u64(totals, "unjudged"), Some(3));
+
+    // A child claiming the known reader is verified cannot pass the harness.
+    let mut inconsistent =
+        verify_report(&selection, 6, 5, "incomplete", false, vec![residue(&post)]);
+    copy_verify_report_identity(&identity, &mut inconsistent);
+    write_json(&verify_path, &inconsistent);
+    fs::write(fx.stage.join("verify-exit"), "4").unwrap();
+    assert!(matches!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()),
+        Err(Failure::Error(message)) if message.contains("does not account for")));
+
+    *edit_field(&mut summary, "plan_state") = Value::Str("complete".into());
+    write_json(&summary_path, &summary);
+    assert!(matches!(
+        migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()),
+        Err(Failure::Error(message)) if message.contains("inconsistent residue stop, state, or sites")
+    ));
+
+    *edit_field(&mut summary, "plan_state") = Value::Str("residue".into());
+    *edit_field(&mut summary, "residue") = Value::Array(vec![site.clone(), site]);
+    write_json(&summary_path, &summary);
+    assert!(matches!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()),
+        Err(Failure::Error(message)) if message.contains("exceeds the requested budget")));
+}
+
 /// §6.6, WA-1 x1 and R1. Exact membership, positive states, and a
 /// consistent run verdict are all needed.
 #[test]
@@ -1925,6 +2372,67 @@ fn verify_acceptance_ids_must_be_unique_members_of_the_edited_set() {
             Value::Array(ids.map(|id| Value::Str(id.to_owned())).to_vec());
         assert!(parse_fixture_verdicts(&report, &edited).is_none(), "IDs {ids:?}");
     }
+}
+
+#[test]
+fn migration_verdicts_grade_independent_observers_on_a_failed_run() {
+    let a = summary_unit("a");
+    let b = summary_unit("b");
+    let c = summary_unit("c");
+    let selected = [&a, &b, &c];
+    let failure = object(&[
+        ("observer", Value::Str("a".into())),
+        ("state", Value::Str("not_parsed".into())),
+        ("message", Value::Str("post parse failed".into())),
+        ("findings", Value::Int(0)),
+        ("indeterminate", Value::Int(0)),
+    ]);
+    let mut report = verify_report(&["a", "b", "c"], 3, 2, "not_verified", true, vec![failure]);
+    let row = |id: &str, verdict: &str, reasons: &[&str]| {
+        object(&[
+            ("observer", Value::Str(id.into())),
+            ("verdict", Value::Str(verdict.into())),
+            ("reasons", Value::Array(reasons.iter().map(|r| Value::Str((*r).into())).collect())),
+            ("sites", Value::Array(vec![])),
+        ])
+    };
+    let failed = row("a", "unverified", &["not_parsed"]);
+    let strict = row("b", "verified", &[]);
+    let unseen = row("c", "unverified", &["site_unobserved"]);
+    *edit_field(&mut report, "migration_verdicts") =
+        Value::Array(vec![failed.clone(), strict.clone(), unseen.clone()]);
+    let verdicts = parse_fixture_verdicts(&report, &selected).unwrap();
+    assert!(matches!(verdicts["a"], VerifyVerdict::Rejected { .. }));
+    assert_eq!(verdicts["b"], VerifyVerdict::Accepted);
+    assert_eq!(verdicts["c"], VerifyVerdict::Indeterminate { cause: "site_unobserved".into() },);
+
+    for rows in [
+        vec![failed.clone(), strict.clone()],
+        vec![failed.clone(), strict.clone(), strict.clone()],
+        vec![failed.clone(), strict.clone(), row("z", "verified", &[])],
+        vec![row("a", "verified", &[]), strict.clone(), unseen.clone()],
+        vec![failed.clone(), row("b", "verified_by_outcome", &[]), unseen.clone()],
+        vec![failed.clone(), row("b", "unverified", &["residue"]), unseen.clone()],
+        vec![failed, unseen, row("b", "verified", &["residue"])],
+    ] {
+        *edit_field(&mut report, "migration_verdicts") = Value::Array(rows);
+        assert!(parse_fixture_verdicts(&report, &selected).is_none());
+    }
+
+    let failure = object(&[
+        ("observer", Value::Str("a".into())),
+        ("state", Value::Str("unverifiable".into())),
+        ("message", Value::Str("worker evidence incomplete".into())),
+        ("findings", Value::Int(0)),
+        ("indeterminate", Value::Int(0)),
+    ]);
+    let mut incomplete = verify_report(&["a", "b", "c"], 3, 2, "incomplete", false, vec![failure]);
+    *edit_field(&mut incomplete, "migration_verdicts") = Value::Array(vec![
+        row("a", "unverified", &["coverage"]),
+        row("b", "verified", &[]),
+        row("c", "unverified", &["coverage"]),
+    ]);
+    assert!(parse_fixture_verdicts(&incomplete, &selected).is_none());
 }
 
 /// Malformed report contents on exit 0 certify no image.
@@ -4701,6 +5209,7 @@ fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
     let migrate_args = args.lines().find(|l| l.starts_with("migrate ")).unwrap();
     let policy = fx.repo.join("bench/policies/keep.policy");
     assert!(migrate_args.contains(&format!(" --policy {}", policy.display())), "{args}");
+    assert!(!migrate_args.contains("--residue-budget"), "{args}");
 
     let result = targets::result_path(&fx.repo, "mini-all.child");
     let doc = json::parse(&fs::read(&result).unwrap()).unwrap();
@@ -4710,6 +5219,8 @@ fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
     assert_eq!(get_u64(totals, "total"), Some(6));
     assert_eq!(get_u64(totals, "verified"), Some(1));
     assert!(get_field(totals, "unjudged").is_none());
+    assert!(get_field(totals, "unverified").is_none());
+    assert!(get_field(&doc, "residue").is_none());
     let selection = get_field(&doc, "selection").unwrap();
     assert_eq!(
         get_field(selection, "policy").and_then(Value::as_str),

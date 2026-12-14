@@ -2154,7 +2154,7 @@ properties of the command line, and a digest is relative to its command
 | `arg_origins` | written | out | - | first spelling (§4.2 rule 1) |
 | `reflection_arg_keys` | bookkeeping | out | - | canonical reflected argument keys without typedef alignment (Kiln WP-4401/WP-4402) |
 | `expr_origins` | written | out | - | first spelling (§4.2 rule 1) |
-| `alias_converted` | written | out | - | converted arguments of alias specialisations, which are sugar (§4.2 rule 2) |
+| `alias_converted` | written | out | - | storage of `AliasConvertedArgs` for alias specialisations, which are sugar (§4.2 rule 2) |
 | `nns` | bookkeeping | out | - | arena of nested-name-specifiers |
 | `args` | bookkeeping | out | - | arena of template arguments |
 | `profiles` | bookkeeping | out | - | arena of profiles |
@@ -2166,6 +2166,15 @@ properties of the command line, and a digest is relative to its command
 | `pack_bounds` | bookkeeping | out | - | the constant array bounds as written that hold an unexpanded pack (Kiln WP-2720, `kiln_ast/src/types/context.rs:285`): the array type's `TypeFlags` carry it |
 | `inst_bounds` | bookkeeping | out | - | the constant array bounds as written that are instantiation-dependent (Kiln WP-2720, `context.rs:292`): the array type's `TypeFlags` carry it, and §4.4 "Spellings" rule 7 reads the bound itself (`ConstArray` `size_expr`) |
 | `param_abis` | bookkeeping | out | - | storage of `FuncProto` `abis` |
+
+### `kiln_ast::types::context::AliasConvertedArgs`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `args` | written | out | - | canonical converted arguments of an alias specialisation |
+| `written` | written | out | - | first defaulted slot in that tuple, excluding a trailing parameter pack |
 
 ### `kiln_ast::types::context::TypeOptions`
 
@@ -3269,6 +3278,8 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `compound_literal` | entity | unsupported | - | the implicit variable of a file-scope compound literal has no name to key it by; a GNU extension in C++ |
 | `init_fp` | flag | in | record FpOverride? | the floating-point pragma state a constructor's member initialisers, a field's default member initialiser or a parameter's default argument were parsed in, when it is not the command line's: code generation emits the initialiser under it, not under the state of the place that uses it |
 | `closure_owner` | entity | in | keyed | the declaration whose text holds a closure's lambda-expression when that is not the closure's context: the parent of the closure's key (§10.4, digest §4.3); `docs/wp/WP-040.md` implements it, and until then a closure is `Pending(Area::Local)` |
+| `pattern_friend_key` | entity | out | - | the pattern friend that provides the identity of a later redeclaration through `Ast::entity_key` (Kiln WP-5134). The pin introduces the relation ahead of the Slip reader |
+| `pattern_friend_keyed` | bookkeeping | out | - | inverse of `pattern_friend_key`, exposed through `Ast::pattern_friend_declared` (Kiln WP-5134) |
 | `written_ns` | entity | out | - | the namespace opening a namespace-scope declaration belongs to when it is not `ctx` (Kiln WP-2725, `kiln_ast/src/decl.rs:1786`): the latest opening when a qualified declarator's qualifier named the namespace, the one an explicit specialisation of a function template is written in. Its one reader is code generation's walk for visibility (`kiln_codegen/src/visibility.rs:455-464`), and what that walk gives is the row `enclosing` (§1.7 item 3), which starts at the same opening |
 | `shadow_named` | entity | out | - | the using-shadow a using-declaration's lookup found when it found one (Kiln WP-3401, `kiln_ast/src/decl.rs:1889`): the declaration the using-declaration introduces is its target, which each shadow's key holds (§5.2); the shadow it was found through is how the name was reached (digest §1 rule 2), as `oper_lookups`' `found` |
 | `friend_form` | bookkeeping | out | - | index of the friend's written form in `DeclArena` `friend_forms` (Kiln WP-3164, `decl.rs:1921`); the form's rows are `FriendForm`'s |
@@ -6888,6 +6899,7 @@ compared: the fact is refused, not digested
 | `cmp_categories` | value | demand | - | §11.7 |
 | `tu` | entity | out | - | the translation unit's declaration: `Parent::root` |
 | `modules` | bookkeeping | out | - | `ModuleTable` (§10.7) |
+| `odr_uses` | bookkeeping | out | - | opt-in `OdrUses` witnesses (§10.10) |
 | `contract_semantic` | flag | out | - | an option of the compilation: rule above |
 | `lang_c` | flag | out | - | an option of the compilation: rule above |
 | `freestanding` | flag | out | - | an option of the compilation: rule above |
@@ -7244,6 +7256,106 @@ transient and off by default.
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `0` | location | out | - |  |
+
+### 10.10 ODR-use records
+
+Kiln records ODR-use witnesses on request. Their presence depends on
+recording options and PCH coverage, so the digest excludes this evidence.
+
+### `kiln_ast::odr_uses::OdrUseKind`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `Named` | bookkeeping | out | - | |
+| `Implicit` | bookkeeping | out | - | |
+| `DefaultArg` | bookkeeping | out | - | |
+| `DefaultMemberInit` | bookkeeping | out | - | |
+| `Reflection` | bookkeeping | out | - | |
+| `Recursive` | bookkeeping | out | - | |
+| `Imported` | bookkeeping | out | - | |
+| `ViaSpecialization` | bookkeeping | out | - | |
+| `Virtual` | bookkeeping | out | - | |
+| `ClassAllocation` | bookkeeping | out | - | |
+| `PatternInstantiated` | bookkeeping | out | - | |
+| `PatternUnheld` | bookkeeping | out | - | |
+| `Pattern` | bookkeeping | out | - | |
+| `UnconsumedDefault` | bookkeeping | out | - | |
+| `ConstEvalDefinition` | bookkeeping | out | - | |
+| `DefinitionOnly` | bookkeeping | out | - | |
+
+### `kiln_ast::odr_uses::OdrUseKinds`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `0` | bookkeeping | out | - | bitset of recorded use kinds |
+
+### `kiln_ast::odr_uses::OdrWitness`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `loc` | location | out | - | |
+| `holder` | bookkeeping | out | - | declaration that holds the witness |
+| `kind` | bookkeeping | out | - | recorded use kind |
+
+### `kiln_ast::odr_uses::Row`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `kinds` | bookkeeping | out | - | union of recorded use kinds |
+| `witness` | bookkeeping | out | - | first ODR-use witness |
+| `pattern` | bookkeeping | out | - | first pattern witness |
+
+### `kiln_ast::odr_uses::PatternRec`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `entity` | bookkeeping | out | - | entity named by the witness |
+| `unit` | bookkeeping | out | - | instantiation unit of the witness |
+| `loc` | location | out | - | |
+
+### `kiln_ast::odr_uses::DmiMark`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `field` | bookkeeping | out | - | field whose initializer holds the mark |
+| `entity` | bookkeeping | out | - | entity named by the mark |
+| `loc` | location | out | - | |
+| `kind` | bookkeeping | out | - | recorded use kind |
+
+### `kiln_ast::odr_uses::OdrUses`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `on` | bookkeeping | out | - | recording is enabled |
+| `prefix_unrecorded` | bookkeeping | out | - | PCH prefix coverage |
+| `invalid_unit` | bookkeeping | out | - | compiler reported errors |
+| `rows` | bookkeeping | out | - | use records by entity |
+| `patterns` | bookkeeping | out | - | witnesses in template patterns |
+| `pattern_seen` | bookkeeping | out | - | witness deduplication |
+| `instantiated` | bookkeeping | out | - | observed pattern instantiations |
+| `dmi` | bookkeeping | out | - | default member initializer marks |
+| `dmi_consumed` | bookkeeping | out | - | initializers consumed in this unit |
+| `decl_edges` | bookkeeping | out | - | declared-from edges in recording order |
+| `decl_edge_seen` | bookkeeping | out | - | declared-from edge deduplication |
+| `local_links` | bookkeeping | out | - | local variables linked to their patterns |
+| `closure_links` | bookkeeping | out | - | closures linked to their patterns |
+| `implicit_sites` | bookkeeping | out | - | witnesses of implicit uses |
+| `marks` | bookkeeping | out | - | recording count |
+| `derived` | bookkeeping | out | - | recomputed witness cache |
 
 ## 11. Demand-driven fields
 
@@ -8066,9 +8178,8 @@ compile) and by nothing else. `AttrKind` is a newtype: a new constant is
 caught only when a walk meets it.
 
 The `pin` values are checked by `tables.rs` against Kiln's descriptors.
-One pinned type, `kiln_ast::oper_lookup::SetSpan`, is private to Kiln,
-so its hash is compared when the test runs and not when `slip_digest`
-compiles (`crates/slip_digest/tests/tables/pins.txt`).
+The test checks the hashes of private types listed in
+`crates/slip_digest/tests/tables/pins.txt`.
 
 ### Questions for Kiln
 

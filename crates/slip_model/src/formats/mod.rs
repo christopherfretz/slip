@@ -61,6 +61,7 @@ mod plan;
 mod read_only_cuts;
 mod rebuilt_use;
 mod relaxed;
+mod residue;
 mod result;
 mod run;
 mod shard;

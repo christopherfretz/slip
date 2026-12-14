@@ -408,7 +408,11 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 
     // Read-only dependency header keeping `legacy::dep_anchor` in `legacy`.
     let dep_keep = dep.join("keep.h");
-    fs::write(&dep_keep, "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n").unwrap();
+    fs::write(
+        &dep_keep,
+        "#pragma once\nnamespace legacy { inline namespace v1 { int dep_anchor(); } }\n",
+    )
+    .unwrap();
 
     // 1. `verified`: clean rename, clang accepts & verify accepts. With the
     //    requalifier (WP-249) this includes the shape that was `verify_rejected`
@@ -429,26 +433,30 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     fs::write(&unchanged_tu, "namespace other {\nint untouched() { return 2; }\n}\n").unwrap();
 
     // 3. `refused`: Mixed root (read-only stayer `dep_anchor` + owned mover `local_mover`)
-    //    whose stayer is spelled by a macro expansion, so no stayer run covers it
-    //    (WP-300, 194r §2.3: a plain stayer would wrap) -> refused
-    //    `stay_not_honoured` in round 1, pinned in round 2 -> unedited with refusal.
+    //    whose stayer needs a cut through an inline namespace. P-open refuses it
+    //    with `stay_not_honoured` in round 1. Round 2 pins the mover and leaves
+    //    the source unedited with its refusal history.
     let refused_tu = src.join("refused_tu.cpp");
     fs::write(
         &refused_tu,
-        "#include \"dep/keep.h\"\n#define DECL(n) int n();\nnamespace legacy {\nDECL(dep_anchor)\nint local_mover() { return 3; }\n}\n",
+        "#include \"dep/keep.h\"\nnamespace legacy {\ninline namespace v1 { int dep_anchor(); }\nint local_mover() { return 3; }\n}\n",
     )
     .unwrap();
 
-    // 4. `clang_rejected`: WP-320 SF-3's first nested opening moves, while
-    //    the paired directive still names legacy before its first retained
-    //    opening. Keep a real Clang rejection and an emitted reroot here.
+    // 4. `clang_rejected`: P13 moves the owned class template, leaving its
+    //    read-only member definition behind. Clang rejects the new image.
+    let clang_rej_def = dep.join("clang-rejected-impl.h");
+    fs::write(
+        &clang_rej_def,
+        "namespace legacy { template<class T> int CrClass<T>::get() { return 7; } }\n",
+    )
+    .unwrap();
     let clang_rej_tu = src.join("clang_rejected_tu.cpp");
     fs::write(
         &clang_rej_tu,
-        "namespace legacy::sys2 { constexpr int cr_nested() { return 7; } }\n\
-         using namespace legacy;\n\
-         namespace legacy { constexpr int cr_fn() { return 4; } }\n\
-         int cr_caller() { return cr_fn() + legacy::sys2::cr_nested() - 11; }\n",
+        "namespace legacy { template<class T> struct CrClass { int get(); }; }\n\
+         #include \"dep/clang-rejected-impl.h\"\n\
+         int cr_caller() { return legacy::CrClass<int>{}.get(); }\n",
     )
     .unwrap();
 
@@ -513,6 +521,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         &ok_tu,
         &unchanged_tu,
         &refused_tu,
+        &clang_rej_def,
         &clang_rej_tu,
         &certified_tu,
         &verify_rej_tu,
@@ -693,7 +702,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(clang_check(&clang_rej_tu, false).0, Some(0));
     let (status, diagnostic) = clang_check(&clang_rej_tu, true);
     assert_eq!(status, Some(1), "{diagnostic}");
-    assert!(diagnostic.contains("error: expected namespace name"), "{diagnostic}");
+    assert!(diagnostic.contains("error: no template named 'CrClass'"), "{diagnostic}");
 
     // Parse and verify the four edited observers. The migration survey already
     // checked the two unedited pre-images.
@@ -833,13 +842,16 @@ fn migrate_run_respects_max_rounds_cap() {
     let summary_path = root.join("summary.json");
     fs::create_dir_all(&dep).unwrap();
 
-    fs::write(dep.join("keep.h"), "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n")
-        .unwrap();
-    // The stayer is spelled by a macro expansion, so the root cannot wrap
-    // (WP-300) and round 1 refuses: a second round is needed and the cap stops it.
+    fs::write(
+        dep.join("keep.h"),
+        "#pragma once\nnamespace legacy { inline namespace v1 { int dep_anchor(); } }\n",
+    )
+    .unwrap();
+    // The stayer needs a cut through an inline namespace, which P-open refuses.
+    // The first round pins the mover and the cap stops before the cure.
     fs::write(
         src.join("mixed.cpp"),
-        "#include \"dep/keep.h\"\n#define DECL(n) int n();\nnamespace legacy {\nDECL(dep_anchor)\nint local_mover() { return 1; }\n}\n",
+        "#include \"dep/keep.h\"\nnamespace legacy {\ninline namespace v1 { int dep_anchor(); }\nint local_mover() { return 1; }\n}\n",
     )
     .unwrap();
     let clangxx = oracle::oracle();
@@ -2030,7 +2042,8 @@ fn migrate_run_writes_stay_explanation() {
              struct P {};\n\
              int dead(P);\n}\n";
     let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
-             int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s(); }\n";
+             int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s()\n\
+                 + legacy::dead({}) + legacy::t<char>('x'); }\n";
     fs::write(src.join("h.h"), h).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
@@ -2137,8 +2150,8 @@ fn wp329_refused_opening_does_not_pin_other_paired_movers() {
     const PLAIN: &str = "namespace legacy {\nint formatv() { return 0; }\n}\n";
     const MACRO: &str = "#define OPEN_LEGACY namespace legacy {\nOPEN_LEGACY\n\
         int formatv() { return 0; }\n}\n";
-    const NESTED: &str = "namespace legacy {\nnamespace detail {\n\
-        #define STAYER int held() { return 0; }\nSTAYER\n\
+    const NESTED: &str = "namespace legacy {\nnamespace [[deprecated]] detail {\n\
+        int held() { return 0; }\n\
         int formatv() { return 0; }\n}\n}\n";
     for (tag, here, other, reason) in [
         ("plain", "", PLAIN, None),
@@ -2457,6 +2470,12 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
 
 #[path = "migrate_run/wp329_retained_spelling.rs"]
 mod wp329_retained_spelling;
+
+#[path = "migrate_run/wp438_judge.rs"]
+mod wp438_judge;
+
+#[path = "migrate_run/wp438_diagnostics.rs"]
+mod wp438_diagnostics;
 
 /// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
 /// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each
@@ -2962,3 +2981,12 @@ mod wp397_policy_asked;
 
 #[path = "migrate_run/wp397_witness_e2e.rs"]
 mod wp397_witness_e2e;
+
+#[path = "migrate_run/residue_budget.rs"]
+mod residue_budget;
+
+#[path = "migrate_run/wp406_paired_routes.rs"]
+mod wp406_paired_routes;
+
+#[path = "migrate_run/wp190_old_directive.rs"]
+mod wp190_old_directive;

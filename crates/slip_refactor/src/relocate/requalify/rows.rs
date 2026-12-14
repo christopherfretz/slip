@@ -1168,8 +1168,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         // WP-300 with U1: a step whose routes all found one namespace (Kiln's route
         // records, canonically) marks its `NsStep`s so ([`walk`]).
         if step && found.len() > 1 {
-            let first = self.ast.first(found[0]);
-            if found.iter().all(|&f| self.ast.first(f) == first) {
+            let first = self.ast.entity_key(found[0]);
+            if found.iter().all(|&f| self.ast.entity_key(f) == first) {
                 for e in routes.iter_mut().flatten() {
                     if let Event::NsStep { one, .. } = e {
                         *one = true;
@@ -3073,7 +3073,7 @@ fn is_friend_declarator(ast: &Ast, r: &WrittenRef) -> bool {
             DeclKind::CXXRecord
                 | DeclKind::ClassTemplateSpecialization
                 | DeclKind::ClassTemplatePartialSpecialization
-        ) && r.entity.is_none_or(|e| ast.first(e) != ast.first(h));
+        ) && r.entity.is_none_or(|e| ast.entity_key(e) != ast.entity_key(h));
         held_by_class
             || matches!(n.kind(), DeclKind::Friend | DeclKind::FriendTemplate)
             || n.misc().friend() != FriendKind::None

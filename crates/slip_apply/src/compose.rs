@@ -3164,6 +3164,7 @@ mod tests {
                 refusals: vec![],
             },
             pins: Vec::new(),
+            residue: Vec::new(),
         };
         let lay = layout(&set).unwrap();
         let files = OneFile(pre.into_bytes());

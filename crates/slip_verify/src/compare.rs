@@ -1309,7 +1309,11 @@ pub fn compare_groups_full(
                 declared.push((key, pk, qk));
             },
         );
-        let mut settled: Vec<Digest> = accepted.iter().map(|a| a.key).collect();
+        // A selection place identifies its holder. A holder with a changed
+        // string needs additional evidence tying the attempted deduction to
+        // that literal operand before it can discharge the attempt.
+        let mut settled: Vec<Digest> =
+            accepted.iter().filter(|a| a.strings == 0).map(|a| a.key).collect();
         settled.sort_unstable();
         let equal = |key: Digest| -> bool {
             if settled.binary_search(&key).is_ok() {

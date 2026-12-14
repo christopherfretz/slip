@@ -896,6 +896,7 @@ pub struct MigratedUnit {
     pub main: String,
     pub outcome: String,
     pub cause: Option<String>,
+    pub frozen: bool,
 }
 
 /// The units of a `corpus migrate` result file.
@@ -910,6 +911,7 @@ pub fn migrate_units(doc: &Value) -> Result<Vec<MigratedUnit>, String> {
                 main: field("main").ok_or("a migration unit has no main")?,
                 outcome: field("outcome").ok_or("a migration unit has no outcome")?,
                 cause: field("cause"),
+                frozen: u.get("frozen") == Some(&Value::Bool(true)),
             })
         })
         .collect()

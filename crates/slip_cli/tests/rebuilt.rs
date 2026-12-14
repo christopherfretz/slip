@@ -198,6 +198,8 @@ impl Tree {
                     files: entries,
                     spellings: Vec::new(),
                     heads: Vec::new(),
+                    spelling_roles: Vec::new(),
+                    residue: Vec::new(),
                 };
                 overlay.validate().unwrap();
                 let id = self.store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap();

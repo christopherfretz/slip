@@ -214,6 +214,7 @@ fn empty_set() -> EditSet {
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
         pins: Vec::new(),
+        residue: Vec::new(),
     }
 }
 
@@ -271,6 +272,8 @@ fn overlay_with(c: &Case, set: &EditSet, files: &[(&str, &str, &str)]) -> Overla
             .collect(),
         spellings,
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
+        residue: Vec::new(),
     };
     assert_eq!(o.validate(), Ok(()));
     o
@@ -5750,6 +5753,8 @@ fn wp178_fr2_variant_both_orders() {
         }],
         spellings: vec![Obligation { file: 0, lo: 10, hi: 14, key: d(KEY) }],
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
+        residue: Vec::new(),
     };
     let v_decl_bytes = Declared::none().to_bytes();
     let v_decl_id = formats::content_id(&v_decl_bytes).unwrap();

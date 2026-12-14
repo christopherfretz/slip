@@ -20,16 +20,17 @@ use slip_model::migrate::{
     Consulted, DefinedFact, DestinationExtension, DestinationFact, DestinationKind,
     DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact, FACT_KIND_DEFINED,
     FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
-    FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
+    FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
     FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
     LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy, PolicyEntry,
-    PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers,
-    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
+    NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy,
+    PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet,
+    RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, StayerRunEdge, UnitRef,
+    UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
+    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
+    consult_stay_key, is_wildcard_target, local_unit_key, normalise_signature,
+    parse_namespace_path,
 };
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
@@ -309,7 +310,7 @@ impl FoldOptions {
             max_fixed_point_steps: DEFAULT_MAX_FIXED_POINT_STEPS,
             ownership,
             wraps,
-            cond_cover: CondCover::Off,
+            cond_cover: CondCover::On,
             derived,
             unlisted_readonly: false,
         }
@@ -803,12 +804,22 @@ pub struct FoldOutput {
     pub adl_reach_lost: Vec<AdlReachLost>,
     /// WP-295: the files whose use record (`used_declared_only`) is incomplete, sorted.
     pub incomplete_use_files: Vec<Vec<u8>>,
+    /// Declared-only entities ODR-used in some observer and defined in none.
+    pub t2_entities: Vec<T2Entity>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
     pub frozen_explain: FrozenExplain,
 }
 
 // ---------------------------------------------------------------------------
 // Internal accumulator for one namespace block
+
+/// An ODR-used entity with no definition in the observed program.
+#[derive(Clone, Debug)]
+pub struct T2Entity {
+    pub key: Digest,
+    pub name: String,
+    pub declaration: Vec<u8>,
+}
 
 /// Per-opening intermediate fold state before Pass 5b's cross-file content-key
 /// collision check (WP-232, design 232r Rule C).
@@ -1225,7 +1236,13 @@ fn fold_from_summary(
     let mut all_declared_only: BTreeSet<Digest> = BTreeSet::new();
     // member_key -> (enclosing_unit_key, is_virtual)
     let mut all_declared_only_members: BTreeMap<Digest, (Digest, bool)> = BTreeMap::new();
+    // WP-406: a declared-only member's display name, for the stay explanation only (the
+    // least across observers, so the text does not depend on blob order).
+    let mut member_names: BTreeMap<Digest, String> = BTreeMap::new();
     let mut all_used_declared_only: BTreeSet<Digest> = BTreeSet::new();
+    let mut odr_used: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut odr_unknown = BTreeSet::new();
+    let mut legacy_virtual_members = BTreeSet::new();
     // WA3: every unit key recorded in at least one `MembersFact`, as a member of an
     // opening or (MF3) as a unit written outside every opening (`outside_opening`).
     let mut all_member_units: HashSet<Digest> = HashSet::new();
@@ -1490,13 +1507,73 @@ fn fold_from_summary(
                     for dm in &fact.declared_only_members {
                         note_least(&mut declared_only_file, dm.member, &blob.file);
                     }
+                    if let Some(payload) = blob.row(FACT_KIND_ODR_USES) {
+                        let evidence =
+                            OdrUsesFact::from_bytes(payload).map_err(|e| FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!("odr_uses row: {e}"),
+                            })?;
+                        if evidence
+                            .used
+                            .iter()
+                            .map(|entry| &entry.key)
+                            .chain(&evidence.unknown)
+                            .any(|key| {
+                                fact.declared_only.binary_search(key).is_err()
+                                    && fact
+                                        .declared_only_members
+                                        .binary_search_by_key(key, |m| m.member)
+                                        .is_err()
+                            })
+                        {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: "ODR use without a matching declared-only entity"
+                                    .to_owned(),
+                            });
+                        }
+                        for entry in evidence.used {
+                            match odr_used.entry(entry.key) {
+                                std::collections::btree_map::Entry::Occupied(mut name) => {
+                                    if entry.name < *name.get() {
+                                        name.insert(entry.name);
+                                    }
+                                }
+                                std::collections::btree_map::Entry::Vacant(name) => {
+                                    name.insert(entry.name);
+                                }
+                            }
+                        }
+                        odr_unknown.extend(evidence.unknown);
+                    } else {
+                        // Kind 6 never recorded uses of namespace-scope declarations.
+                        odr_unknown.extend(fact.declared_only.iter().copied());
+                        legacy_virtual_members.extend(
+                            fact.declared_only_members
+                                .iter()
+                                .filter(|dm| dm.is_virtual)
+                                .map(|dm| dm.member),
+                        );
+                    }
                     all_declared_only.extend(fact.declared_only);
-                    if !fact.declared_only_members.is_empty() {
+                    if blob.row(FACT_KIND_ODR_USES).is_none()
+                        && !fact.declared_only_members.is_empty()
+                    {
                         let members_here: Vec<Digest> =
                             fact.declared_only_members.iter().map(|dm| dm.member).collect();
                         blob_doms.insert(blob_idx, members_here);
                     }
                     for dm in fact.declared_only_members {
+                        match member_names.entry(dm.member) {
+                            std::collections::btree_map::Entry::Vacant(v) => {
+                                v.insert(dm.name);
+                            }
+                            std::collections::btree_map::Entry::Occupied(mut o) => {
+                                if dm.name < *o.get() {
+                                    o.insert(dm.name);
+                                }
+                            }
+                        }
                         all_declared_only_members
                             .entry(dm.member)
                             .and_modify(|cur| {
@@ -1506,6 +1583,14 @@ fn fold_from_summary(
                                 }
                             })
                             .or_insert((dm.unit, dm.is_virtual));
+                    }
+                }
+                FACT_KIND_ODR_USES => {
+                    if blob.row(FACT_KIND_DEFINED).is_none() {
+                        return Err(FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: "ODR-use row without a defined row".to_owned(),
+                        });
                     }
                 }
                 FACT_KIND_USED_DECLARED_ONLY => {
@@ -1981,9 +2066,25 @@ fn fold_from_summary(
             }
         }
     }
-    // S2 (namespace-scope): declared in owned code and defined in no observer (unless policy `moves`).
+    // S2 joins the ODR-use and definition evidence across observers.
+    let t2_entities = odr_used
+        .iter()
+        .filter(|(key, _)| !all_defined.contains(*key))
+        .filter_map(|(key, name)| {
+            Some(T2Entity {
+                key: *key,
+                name: name.clone(),
+                declaration: declared_only_file.get(key)?.clone(),
+            })
+        })
+        .collect();
     for key in &all_declared_only {
-        if !all_defined.contains(key) && !policy_moves.contains(key) {
+        if (odr_used.contains_key(key)
+            || odr_unknown.contains(key)
+            || all_used_declared_only.contains(key))
+            && !all_defined.contains(key)
+            && !policy_moves.contains(key)
+        {
             stay_set.entry(*key).or_default().insert(StayReason::S2DeclaredOnly);
             let mut p = Prov::arm("declared_only");
             p.at = declared_only_file.get(key).map(|f| (f.clone(), 0));
@@ -1991,23 +2092,27 @@ fn fold_from_summary(
         }
     }
     // S2 (class members, hidden friends, template instantiations, `09` §4 S2, WA3 & WA5):
-    // holds its enclosing class or primary template unit iff virtual, used in some observer,
-    // or seen by an observer with an incomplete use record. Skipped if defined in any observer
-    // or declared at namespace scope in any observer (not a hidden friend).
+    // An ODR-used or unknown member holds its enclosing class or primary template,
+    // unless defined or declared at namespace scope in an observer.
     // WP-295: the members holding each unit, by arm (0 virtual, 1 used, 2 incomplete).
     let mut member_holds: BTreeMap<Digest, Vec<(u8, Digest)>> = BTreeMap::new();
     for (member, &(unit, is_virtual)) in &all_declared_only_members {
         if all_defined.contains(member) || all_declared_only.contains(member) {
             continue;
         }
-        if (is_virtual || all_used_declared_only.contains(member))
+        if (odr_used.contains_key(member)
+            || odr_unknown.contains(member)
+            || legacy_virtual_members.contains(member)
+            || all_used_declared_only.contains(member))
             && !policy_moves.contains(member)
             && !policy_moves.contains(&unit)
         {
             stay_set.entry(unit).or_default().insert(StayReason::S2DeclaredOnly);
             let arm = if is_virtual {
                 0
-            } else if used_by_incomplete.contains(member) {
+            } else if !odr_used.contains_key(member)
+                && (odr_unknown.contains(member) || used_by_incomplete.contains(member))
+            {
                 2
             } else {
                 1
@@ -2390,6 +2495,9 @@ fn fold_from_summary(
     let mut opaque_blocks: u64 = 0;
     let mut macro_name_blocks: u64 = 0;
     let mut stay_not_honoured_roots: u64 = 0;
+    let mut hf_uncovered_stayers = 0;
+    let mut hf_uncovered_macro_stayers = 0;
+    let mut hf_span_roots = 0;
     let mut mixed_roots: u64 = 0;
     let mut chain_census = ChainCensus::default();
     for file in &touched_files {
@@ -2929,6 +3037,8 @@ fn fold_from_summary(
             // written, so none is computed: rule H-F below refuses every root that would
             // need one.
             let mut runs_all: Vec<Vec<StayerRun>> = vec![Vec::new(); n];
+            let mut enclosing_holds: Vec<EnclosingHolds> =
+                (0..n).map(|_| EnclosingHolds::default()).collect();
             let mut provisional = vec![Vec::new(); n];
             if options.wraps == Wraps::Wired {
                 let mut unread_by_block = vec![Vec::new(); n];
@@ -2959,12 +3069,29 @@ fn fold_from_summary(
                             &layout,
                             options.cond_cover,
                         );
-                        runs_all[i] = plan.runs;
+                        if layout.unread.is_empty() {
+                            let spans: Vec<_> =
+                                nested_spans[i].iter().map(|opening| opening.span).collect();
+                            let (runs, holds) = enclose_stayers(
+                                &direct_stayers[i],
+                                &direct_movers[i],
+                                acc,
+                                &refused_spans_all[i],
+                                &spans,
+                                plan.runs,
+                            );
+                            runs_all[i] = runs;
+                            enclosing_holds[i] = holds;
+                        } else {
+                            runs_all[i] = plan.runs;
+                        }
                         chain_census.add(&plan.census);
                         for split in plan.splits {
                             let (lo, hi) = split.span;
-                            refusal_maps[i]
-                                .insert((lo, hi, BlockRefusalKind::CondSplit), split.movers);
+                            refusal_maps[root_of[i]]
+                                .entry((lo, hi, BlockRefusalKind::CondSplit))
+                                .or_default()
+                                .extend(split.movers);
                             provisional[i].push(split.span);
                         }
                     }
@@ -2993,14 +3120,32 @@ fn fold_from_summary(
                 if root_of[r] != r || dispositions[r] == BlockDisposition::AllStayers {
                     continue;
                 }
-                let uncovered = subtree.iter().any(|&b| {
-                    direct_stayers[b].iter().any(|m| {
-                        !(options.wraps == Wraps::Wired
+                let mut uncovered = false;
+                for &b in subtree {
+                    for m in &direct_stayers[b] {
+                        let runs = &runs_all[b];
+                        let spans = &enclosing_holds[b].spans;
+                        let covered = options.wraps == Wraps::Wired
                             && !block_refused[b]
-                            && (covers(&runs_all[b], m) || contains(&provisional[b], (m.lo, m.hi))))
-                    })
-                });
-                if !uncovered {
+                            && (covers(runs, m)
+                                || contains(spans, (m.lo, m.hi))
+                                || contains(&provisional[b], (m.lo, m.hi)));
+                        if !covered {
+                            uncovered = true;
+                            hf_uncovered_stayers += 1;
+                            if ordered[b].1.barriers.contains(&MemberBarrier {
+                                lo: m.lo,
+                                hi: m.hi,
+                                kind: BarrierKind::MacroExpansion,
+                            }) {
+                                hf_uncovered_macro_stayers += 1;
+                            }
+                        }
+                    }
+                }
+                let local_pins: BTreeSet<_> =
+                    subtree.iter().flat_map(|&b| enclosing_holds[b].pins.iter().copied()).collect();
+                if !uncovered && local_pins.is_empty() {
                     continue;
                 }
                 if subtree_movers[r].is_empty() {
@@ -3017,12 +3162,15 @@ fn fold_from_summary(
                 refusal_maps[r]
                     .entry((root_open, root_acc.close_offset, BlockRefusalKind::StayNotHonoured))
                     .or_default()
-                    .extend(subtree_movers[r].iter().copied());
+                    .extend(
+                        if uncovered { &subtree_movers[r] } else { &local_pins }.iter().copied(),
+                    );
                 for &b in subtree {
                     block_refused[b] = true;
                     runs_all[b].clear();
                 }
                 stay_not_honoured_roots += 1;
+                hf_span_roots += u64::from(!uncovered);
             }
             mixed_roots += (0..n)
                 .filter(|&r| root_of[r] == r && dispositions[r] == BlockDisposition::Mixed)
@@ -3255,6 +3403,7 @@ fn fold_from_summary(
             .get(k)
             .or_else(|| scoped_to_local.get(k).and_then(|lp| local_entities.get(lp)))
             .map(|i| i.name.clone())
+            .or_else(|| member_names.get(k).cloned())
             .unwrap_or_default()
     };
     for entry in &mut frozen_observers {
@@ -3344,6 +3493,7 @@ fn fold_from_summary(
         stayer_units: stayer_units.into_iter().collect(),
         adl_reach_lost,
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
+        t2_entities,
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
@@ -3358,6 +3508,15 @@ fn fold_from_summary(
                 name: "m4.fold.stay_not_honoured".to_owned(),
                 value: stay_not_honoured_roots,
             },
+            Counter {
+                name: "m4.fold.hf_uncovered_stayers".to_owned(),
+                value: hf_uncovered_stayers,
+            },
+            Counter {
+                name: "m4.fold.hf_uncovered_macro_stayers".to_owned(),
+                value: hf_uncovered_macro_stayers,
+            },
+            Counter { name: "m4.fold.hf_span_roots".to_owned(), value: hf_span_roots },
             Counter { name: "m4.fold.mixed_roots".to_owned(), value: mixed_roots },
             Counter { name: "m4.fold.movers".to_owned(), value: movers },
             Counter { name: "m4.fold.stayers".to_owned(), value: stayers },
@@ -4335,6 +4494,268 @@ fn nesting_split_roots(
         }
     }
     flagged
+}
+
+#[derive(Default)]
+struct EnclosingHolds {
+    /// Checked spans with movers to pin before a retained wrap can be written.
+    spans: Vec<(u64, u64)>,
+    pins: BTreeSet<Digest>,
+}
+
+/// Assign the smallest checked enclosing span to a stayer that cannot use a
+/// member run. The fold releases the rest of the root once these spans settle.
+fn enclose_stayers(
+    stayers: &[&MemberUnit],
+    movers: &[&MemberUnit],
+    acc: &BlockAcc,
+    refused: &BTreeSet<(u64, u64)>,
+    nested: &[(u64, u64)],
+    normal: Vec<StayerRun>,
+) -> (Vec<StayerRun>, EnclosingHolds) {
+    let candidates: Vec<_> = acc
+        .barriers
+        .iter()
+        .filter(|barrier| {
+            matches!(
+                barrier.kind,
+                BarrierKind::ConditionalEnvelope
+                    | BarrierKind::IncludeEnvelope
+                    | BarrierKind::MacroEnvelope
+            )
+        })
+        .collect();
+    let mut holds = EnclosingHolds::default();
+    if stayers.is_empty() || candidates.is_empty() {
+        return (normal, holds);
+    }
+
+    let mut selected = BTreeSet::new();
+    let mut admissible = BTreeMap::new();
+    for member in stayers {
+        let i = normal.partition_point(|run| run.hi < member.hi);
+        let ordinary = normal.get(i).filter(|run| run.lo <= member.lo);
+        let candidate = candidates
+            .iter()
+            .copied()
+            .take_while(|span| span.lo <= member.lo)
+            .filter(|span| member.hi <= span.hi)
+            .filter(|span| {
+                ordinary.is_none_or(|run| {
+                    span.kind == BarrierKind::ConditionalEnvelope
+                        && ((run.lo < span.lo && span.lo < run.hi && run.hi < span.hi)
+                            || (span.lo < run.lo && run.lo < span.hi && span.hi < run.hi))
+                })
+            })
+            .filter(|&span| {
+                *admissible.entry(span).or_insert_with(|| {
+                    usable_enclosure(span, stayers, movers, nested, &acc.barriers)
+                })
+            })
+            .min_by_key(|span| (span.hi - span.lo, span.lo, span.kind));
+        if let Some(span) = candidate {
+            selected.insert((span.lo, std::cmp::Reverse(span.hi)));
+        }
+    }
+    if selected.is_empty() {
+        return (normal, holds);
+    }
+
+    let mut envelopes = Vec::<(u64, u64)>::new();
+    for (lo, std::cmp::Reverse(hi)) in selected {
+        if let Some(&(_, prior_hi)) = envelopes.last() {
+            if hi <= prior_hi {
+                continue;
+            }
+            if lo < prior_hi {
+                return (normal, holds);
+            }
+        }
+        envelopes.push((lo, hi));
+    }
+    let ordinary: Vec<_> = stayers
+        .iter()
+        .copied()
+        .filter(|m| {
+            let i = envelopes.partition_point(|&(lo, _)| lo <= m.lo);
+            i == 0 || envelopes[i - 1].1 < m.hi
+        })
+        .collect();
+    let obstacles: Vec<_> = nested.iter().chain(&envelopes).copied().collect();
+    let mut runs = compute_stayer_runs(&ordinary, movers, acc, refused, &obstacles);
+    for (lo, hi) in envelopes {
+        let first = movers.partition_point(|m| m.lo < lo);
+        let movers: Vec<_> =
+            movers[first..].iter().take_while(|m| m.lo < hi).map(|m| m.key).collect();
+        if movers.is_empty() {
+            let first = stayers.partition_point(|m| m.lo < lo);
+            let keys: BTreeSet<_> =
+                stayers[first..].iter().take_while(|m| m.lo < hi).map(|m| m.key).collect();
+            runs.push(row_run(lo, hi, keys));
+        } else {
+            holds.spans.push((lo, hi));
+            holds.pins.extend(movers);
+        }
+    }
+    runs.sort_unstable_by_key(|run| (run.lo, run.hi));
+    (runs, holds)
+}
+
+fn usable_enclosure(
+    span: &MemberBarrier,
+    stayers: &[&MemberUnit],
+    movers: &[&MemberUnit],
+    nested: &[(u64, u64)],
+    barriers: &BTreeSet<MemberBarrier>,
+) -> bool {
+    let overlaps = |lo, hi| lo < span.hi && span.lo < hi;
+    let crosses = |m: &&MemberUnit| overlaps(m.lo, m.hi) && (m.lo < span.lo || span.hi < m.hi);
+    !stayers.iter().chain(movers).any(crosses)
+        && !nested.iter().any(|&(lo, hi)| overlaps(lo, hi))
+        && !barriers.iter().any(|b| {
+            overlaps(b.lo, b.hi)
+                && (matches!(b.kind, BarrierKind::Unrecognised | BarrierKind::ForeignOpening)
+                    || (matches!(b.kind, BarrierKind::Include | BarrierKind::MacroExpansion)
+                        && (b.lo < span.lo || span.hi < b.hi)))
+        })
+}
+
+/// Computes the stayer runs of one `Mixed` namespace opening from its member rows only
+/// (design 194r §2.3, `spec/migrate.md` §4.4): no file byte is read.
+///
+/// A run is a maximal sequence of consecutive stayer rows with, between them, no mover
+/// row, no nested opening, no keyless or unnamed unit row, and no barrier row other than
+/// `Directive` (a `#define` between two stayers lies inside a run; conditional balance is
+/// certified at map). A stayer row inside a barrier span of any other kind, or at a span
+/// already refused (`refused`), is in no run; rule H-F then refuses its root. Stayer
+/// rows at one range, or overlapping, are one run.
+///
+/// Runs in `O((S + M + B) log(M + B))` by indexing point obstacles and merged disjoint
+/// obstacle intervals before sweeping stayers.
+fn compute_stayer_runs(
+    stayers: &[&MemberUnit],
+    movers: &[&MemberUnit],
+    acc: &BlockAcc,
+    refused: &BTreeSet<(u64, u64)>,
+    nested_spans: &[(u64, u64)],
+) -> Vec<StayerRun> {
+    let ending = |b: &&MemberBarrier| {
+        !matches!(
+            b.kind,
+            BarrierKind::Directive
+                | BarrierKind::ConditionalEnvelope
+                | BarrierKind::IncludeEnvelope
+                | BarrierKind::MacroEnvelope
+        )
+    };
+    // Stayers a run may hold: not refused, and in no run-ending barrier's span.
+    let barrier_spans: Vec<(u64, u64)> = {
+        let mut v: Vec<(u64, u64)> = acc
+            .barriers
+            .iter()
+            .filter(ending)
+            .filter(|b| b.lo < b.hi)
+            .map(|b| (b.lo, b.hi))
+            .collect();
+        v.sort_unstable();
+        merge_spans(v)
+    };
+    let in_barrier = |m: &MemberUnit| {
+        let idx = barrier_spans.partition_point(|&(lo, _)| lo <= m.lo);
+        idx > 0 && m.hi <= barrier_spans[idx - 1].1
+    };
+    let wrappable: Vec<&MemberUnit> = stayers
+        .iter()
+        .copied()
+        .filter(|m| !refused.contains(&(m.lo, m.hi)) && !in_barrier(m))
+        .collect();
+    if wrappable.is_empty() {
+        return Vec::new();
+    }
+
+    // Every other row is an obstacle: a point (`lo == hi`) or a non-empty interval.
+    let mut points: Vec<u64> = Vec::new();
+    let mut raw_spans: Vec<(u64, u64)> = Vec::with_capacity(
+        movers.len() + acc.barriers.len() + nested_spans.len() + acc.unnamed.len(),
+    );
+    let mut obstacle = |lo: u64, hi: u64| {
+        if lo == hi {
+            points.push(lo);
+        } else if lo < hi {
+            raw_spans.push((lo, hi));
+        }
+    };
+    for mv in movers {
+        obstacle(mv.lo, mv.hi);
+    }
+    for b in acc.barriers.iter().filter(ending) {
+        obstacle(b.lo, b.hi);
+    }
+    for &(nlo, nhi) in nested_spans {
+        obstacle(nlo, nhi);
+    }
+    for u in &acc.unnamed {
+        obstacle(u.lo, u.hi);
+    }
+    for u in &acc.unkeyed {
+        obstacle(u.lo, u.hi);
+    }
+    points.sort_unstable();
+    points.dedup();
+    raw_spans.sort_unstable();
+    let span_obstacles = merge_spans(raw_spans);
+
+    let mut runs: Vec<StayerRun> = Vec::new();
+    let mut cur_lo = wrappable[0].lo;
+    let mut cur_hi = wrappable[0].hi;
+    let mut cur_keys: BTreeSet<Digest> = BTreeSet::new();
+    cur_keys.insert(wrappable[0].key);
+
+    for m in &wrappable[1..] {
+        let merges = if m.lo <= cur_hi {
+            true
+        } else {
+            let (gap_lo, gap_hi) = (cur_hi, m.lo);
+            // Any point obstacle in `[gap_lo, gap_hi]`.
+            let p_idx = points.partition_point(|&p| p < gap_lo);
+            let point_between = p_idx < points.len() && points[p_idx] <= gap_hi;
+            // Any interval obstacle overlapping `(gap_lo, gap_hi)`.
+            let s_idx = span_obstacles.partition_point(|&(_, hi)| hi <= gap_lo);
+            let span_between = s_idx < span_obstacles.len() && span_obstacles[s_idx].0 < gap_hi;
+            !point_between && !span_between
+        };
+        if merges {
+            cur_hi = cur_hi.max(m.hi);
+            cur_keys.insert(m.key);
+        } else {
+            runs.push(row_run(cur_lo, cur_hi, cur_keys));
+            cur_lo = m.lo;
+            cur_hi = m.hi;
+            cur_keys = BTreeSet::new();
+            cur_keys.insert(m.key);
+        }
+    }
+    runs.push(row_run(cur_lo, cur_hi, cur_keys));
+    runs
+}
+
+fn row_run(lo: u64, hi: u64, keys: BTreeSet<Digest>) -> StayerRun {
+    StayerRun { lo, hi, keys: keys.into_iter().collect(), edges: [StayerRunEdge::Row; 2] }
+}
+
+/// Merges sorted intervals that overlap or touch into disjoint ones.
+fn merge_spans(sorted: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(sorted.len());
+    for (lo, hi) in sorted {
+        if let Some(last) = out.last_mut()
+            && lo <= last.1
+        {
+            last.1 = last.1.max(hi);
+        } else {
+            out.push((lo, hi));
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------

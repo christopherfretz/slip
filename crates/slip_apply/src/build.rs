@@ -163,13 +163,7 @@ pub fn build_counted(
         }
     }
     one_name_per_file(set, files)?;
-    let mut kept_by_file = BTreeMap::<u64, BTreeSet<(Place, Digest)>>::new();
-    for &(place, key) in kept_spellings {
-        if place.lo >= place.hi || set.kept.binary_search(&place).is_err() {
-            return Err(ApplyError::Invalid(format!("spelling site {place:?} was not kept")));
-        }
-        kept_by_file.entry(place.file).or_default().insert((place, key));
-    }
+    let kept_by_file = group_kept_spellings(set, kept_spellings)?;
     let heads_by_file = merge_heads(set, heads)?;
     let mut work = Work::new(&lay);
     let mut out_files = Vec::new();
@@ -178,11 +172,13 @@ pub fn build_counted(
     let mut spellings = Vec::new();
     let mut head_out = Vec::new();
     for (f, slot) in overlay_index.iter_mut().enumerate() {
+        let file = &set.files[f];
+        let has_residue = set.residue.binary_search_by(|site| site.path.cmp(&file.path)).is_ok();
         let kept = kept_by_file.get(&(f as u64));
         let file_heads = heads_by_file.get(&(f as u64));
         let (post, spells, spans) = if lay.post_sizes[f].is_some() {
             work.post_image(f, files)?
-        } else if kept.is_some() || file_heads.is_some() {
+        } else if kept.is_some() || file_heads.is_some() || has_residue {
             (read_checked(set, f, files)?, Vec::new(), Vec::new())
         } else {
             continue;
@@ -194,7 +190,6 @@ pub fn build_counted(
         if let Some(planned_size) = lay.post_sizes[f].filter(|_| !has_inserts) {
             assert_eq!(size, planned_size, "a post-image has the length plan computed");
         }
-        let file = &set.files[f];
         let entry = OverlayFile {
             path: file.path.clone(),
             pre: Content { size: file.size, content: file.content },
@@ -204,11 +199,9 @@ pub fn build_counted(
         sink(&entry, &post).map_err(|e| ApplyError::Io(file.path.clone(), e.to_string()))?;
         let ofile = out_files.len() as u64;
         *slot = Some(ofile);
-        if let Some(kept) = kept {
-            for &(place, key) in kept {
-                let (lo, hi) = kept_post_range(&entry, place)?;
-                spellings.push(Obligation { file: ofile, lo, hi, key });
-            }
+        for &(place, key) in kept.into_iter().flatten() {
+            let (lo, hi) = kept_post_range(&entry, place)?;
+            spellings.push(Obligation { file: ofile, lo, hi, key });
         }
         for (&hi, members) in file_heads.into_iter().flatten() {
             let place = Place { file: f as u64, lo: hi - 1, hi };
@@ -250,9 +243,32 @@ pub fn build_counted(
         spellings.windows(2).all(|w| w[0] < w[1]),
         "two landings of spelled text are distinct ranges of a post-image"
     );
-    let overlay = Overlay { edits: set_id, files: out_files, spellings, heads: head_out };
+    let overlay = Overlay {
+        edits: set_id,
+        files: out_files,
+        spellings,
+        heads: head_out,
+        spelling_roles: Vec::new(),
+        residue: set.residue.clone(),
+    };
     debug_assert_eq!(overlay.validate(), Ok(()), "build makes a valid overlay");
     Ok((overlay, line_counts))
+}
+
+type KeptSpellings = BTreeMap<u64, BTreeSet<(Place, Digest)>>;
+
+fn group_kept_spellings(
+    set: &EditSet,
+    spellings: &[(Place, Digest)],
+) -> Result<KeptSpellings, ApplyError> {
+    let mut by_file = KeptSpellings::new();
+    for &(place, key) in spellings {
+        if place.lo >= place.hi || set.kept.binary_search(&place).is_err() {
+            return Err(ApplyError::Invalid(format!("spelling site {place:?} was not kept")));
+        }
+        by_file.entry(place.file).or_default().insert((place, key));
+    }
+    Ok(by_file)
 }
 
 /// The head obligations by file and `hi`, each one's members by spelling
@@ -296,17 +312,12 @@ fn merge_heads(set: &EditSet, heads: &[PreHead]) -> Result<Heads, ApplyError> {
 }
 
 /// Locate unchanged bytes using the last applied edit before the keep.
+///
+/// # Errors
+/// The range is outside the pre-image or meets an applied edit.
 fn kept_post_range(file: &OverlayFile, place: Place) -> Result<(u64, u64), ApplyError> {
-    let bad = || ApplyError::Invalid(format!("retained spelling {place:?} meets an edit"));
-    let at = file.spans.partition_point(|span| span.pre_hi <= place.lo);
-    if place.hi > file.pre.size || file.spans.get(at).is_some_and(|span| span.pre_lo < place.hi) {
-        return Err(bad());
-    }
-    let Some(prior) = at.checked_sub(1).and_then(|i| file.spans.get(i)) else {
-        return Ok((place.lo, place.hi));
-    };
-    let post = |pre| prior.post_hi.checked_add(pre - prior.pre_hi).ok_or_else(bad);
-    Ok((post(place.lo)?, post(place.hi)?))
+    file.kept_post_range(place.lo, place.hi)
+        .ok_or_else(|| ApplyError::Invalid(format!("retained spelling {place:?} meets an edit")))
 }
 
 /// Reads one file of the pre-image and checks it against its `FileRef`.

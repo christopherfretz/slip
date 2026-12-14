@@ -8,10 +8,11 @@
 
 mod bodies;
 pub mod claims;
+mod judge;
 mod landings;
 pub mod propose;
 pub mod rejected;
-mod retained;
+pub(super) mod retained;
 pub mod rows;
 mod spell;
 mod udir;
@@ -34,6 +35,10 @@ use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Counter, Digest, FileRef};
 
 pub use claims::{write_claims, write_claims_declining};
+pub use judge::{
+    ExpectedBinding, JudgeAction, JudgeCandidate, JudgeCertificate, JudgeRung, JudgeSite,
+    PostReason,
+};
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};

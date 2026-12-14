@@ -9,6 +9,7 @@ use slip_model::formats::{dump, undump};
 use slip_model::json;
 use slip_model::overlay::{
     Content, HeadMember, HeadObligation, Obligation, ObligationAt, Overlay, OverlayFile,
+    OverlaySpan, SpellingRole,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 
@@ -52,6 +53,8 @@ fn overlay() -> Overlay {
                 members: vec![member("a", 0x23), member("b", 0x23), member("c", 0x24)],
             },
         ],
+        spelling_roles: Vec::new(),
+        residue: Vec::new(),
     }
 }
 
@@ -77,6 +80,51 @@ fn raw(x: &Overlay) -> Vec<u8> {
 
 fn parse(text: &str) -> json::Value {
     json::parse(text.as_bytes()).unwrap()
+}
+
+#[test]
+fn d1_roles_bind_one_ordinary_spelling_and_observer() {
+    let mut x = overlay();
+    x.files[0].spans = vec![
+        OverlaySpan { pre_lo: 0, pre_hi: 0, post_lo: 0, post_hi: 3 },
+        OverlaySpan { pre_lo: 95, pre_hi: 100, post_lo: 98, post_hi: 98 },
+    ];
+    x.spelling_roles = vec![
+        SpellingRole {
+            spelling: 0,
+            observer: d(1),
+            role: 0,
+            pre_lo: 7,
+            pre_hi: 8,
+            candidate_only: true,
+        },
+        SpellingRole {
+            spelling: 0,
+            observer: d(2),
+            role: 4,
+            pre_lo: 7,
+            pre_hi: 8,
+            candidate_only: true,
+        },
+    ];
+    x.validate().unwrap();
+    let bytes = x.to_bytes();
+    let r = Reader::open(&bytes, Overlay::KIND, Overlay::VERSION).unwrap();
+    assert_eq!(r.ids().collect::<Vec<_>>(), vec![1, 2, 4]);
+    assert_eq!(Overlay::from_bytes(&bytes).unwrap(), x);
+    assert_eq!(Overlay::from_json(&x.to_json()).unwrap(), x);
+    assert_eq!(undump(&parse(&dump(&bytes).unwrap())).unwrap(), bytes);
+    assert_eq!(x.spelling_role(0, d(1)), Some(0));
+    assert_eq!(x.spelling_role(0, d(2)), Some(4));
+    assert_eq!(x.spelling_role(1, d(1)), None);
+
+    x.spelling_roles[1].pre_lo = 6;
+    assert!(x.validate().is_err(), "a role's range misses the exact post-image placement");
+    x.spelling_roles[1].pre_lo = 7;
+    x.spelling_roles[1].observer = d(1);
+    assert!(x.validate().is_err(), "two roles for the same spelling and observer");
+    x.spelling_roles[1].spelling = x.spellings.len() as u64;
+    assert!(x.validate().is_err(), "a role points past ordinary spellings");
 }
 
 #[test]
