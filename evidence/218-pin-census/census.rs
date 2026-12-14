@@ -201,7 +201,7 @@ fn adopted_sites(
             witness.expected_readers = note.observers;
             witness.first.extend(note.first.iter().copied());
             for &observer in &witness.first {
-                bases.insert((ordinal, observer), set.basis);
+                bases.insert((ordinal, observer), digest(round, "basis_id"));
             }
         }
     }
@@ -266,7 +266,8 @@ fn replay(
     assert!(matches!(ToCoordinator::decode(&ready).unwrap(), ToCoordinator::Ready { .. }));
     let result = read_frame(&mut stdout, FRAME_MAX).unwrap().unwrap();
     assert!(child.wait().unwrap().success());
-    assert!(matches!(ToCoordinator::decode(&result).unwrap(), ToCoordinator::Done { .. }));
+    let result = ToCoordinator::decode(&result).unwrap();
+    assert!(matches!(result, ToCoordinator::Done { .. }), "round {ordinal}: {result:?}");
 
     let mut actual =
         Shard::from_bytes(&fs::read(store_file(store, plan, replay_round, observer.id)).unwrap())
