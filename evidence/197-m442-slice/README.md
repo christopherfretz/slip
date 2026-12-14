@@ -1,0 +1,2 @@
+-197 head e497d0d3d (Kiln d52e3d1b9), lib-support-slice: 972/2837 wrong 0. Final round pins-explain.7/frozen-explain.7 in migrate-store.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
