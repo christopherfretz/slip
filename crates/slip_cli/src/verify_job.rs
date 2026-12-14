@@ -324,8 +324,26 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.operands_one_sided = comparison.operands_one_sided;
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`.
-    if forwarder_projection.is_none() {
-        post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
+    let projected = forwarder_projection
+        .as_ref()
+        .filter(|_| pre_image.forwarders_checked)
+        .and_then(|projection| projection.proposed.as_ref());
+    if let Some(projected) = projected {
+        let groups = match at_sums(&pre_image.digests, &projected.digests) {
+            AtSums::Equal => Vec::new(),
+            AtSums::Differing(groups) => groups,
+        };
+        post.outcome = tier(
+            &comparison.findings,
+            &groups,
+            &pre_image,
+            &pre.shard.counters,
+            &post,
+            &projected.digests,
+        );
+    } else if forwarder_projection.is_none() {
+        post.outcome =
+            tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post, &post.digests);
     }
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
@@ -359,13 +377,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     }
     if v.kind != VerdictKind::Unverifiable {
         post.counters.append(&mut pre_image.forwarder_counters);
-    }
-    if v.kind == VerdictKind::Verified
-        && pre_image.forwarders_checked
-        && let Some(projected) = forwarder_projection.and_then(|projection| projection.proposed)
-        && let Some(rule_use) = &mut post.rule_use
-    {
-        projected.apply_rule_use(rule_use);
+        if let Some(projected) = projected
+            && let Some(rule_use) = &mut post.rule_use
+        {
+            projected.apply_rule_use(rule_use);
+        }
     }
     Ok(post.finish(&mut shard, v))
 }
@@ -397,7 +413,7 @@ pub fn job_parse_options_for<'a>(
     mut base: ParseOptions<'a>,
     sites_enabled: bool,
 ) -> ParseOptions<'a> {
-    if relaxed_active_for(declared, sites_enabled) || !declared.forwarders().is_empty() {
+    if relaxed_active_for(declared, sites_enabled) {
         base.written = true;
         base.pp_record = true;
     }
@@ -1601,12 +1617,13 @@ fn tier(
     pre: &PreImage,
     pre_counters: &[Counter],
     post: &Post,
+    post_digests: &Digests,
 ) -> Option<Result<ByOutcome, outcome::Refused>> {
     tier_of(
         findings,
         g,
         TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
-        TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
+        TierSide { digests: post_digests, keys: &post.outcome_keys, counters: &post.counters },
         post.relaxed.len(),
     )
 }

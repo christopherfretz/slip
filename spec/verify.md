@@ -2081,10 +2081,14 @@ comparison keys of its actual shadow targets. The observer's failure
 IDs, observations, and reference routes are attached to that exact comparison.
 An unbound or unparsed observer supplies no positive receipt.
 
-After a verified comparison, the rule-use census omits the same
-certified added declaration and shadow entities. The census filters
-exact typed declarations before counting or capping named entries. The
-ownership lists already exclude these repeatable declaration kinds.
+After checking the forwarder declarations against the pre-image, the
+rule-use census omits the same certified added declaration and shadow
+entities. The census filters exact typed declarations before counting
+or capping named entries. The ownership lists already exclude these
+repeatable declaration kinds. The comparison still reports all
+remaining findings. The by-outcome tier uses the differing groups of
+the checked projection and applies its ordinary finding and completeness
+guards.
 
 Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
 

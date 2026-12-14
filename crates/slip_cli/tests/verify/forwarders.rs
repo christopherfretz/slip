@@ -7,6 +7,10 @@ use super::{
     Declared, Digest, KeyKind, Name, Parent, Rule, Shard, Tree, VerdictKind, kind, rename_ns, write,
 };
 
+fn direct(shard: &Shard) -> u64 {
+    shard.rule_use.as_ref().unwrap().uses.iter().map(|rule| rule.direct).sum()
+}
+
 fn namespace(names: &[&str]) -> Digest {
     let mut parent = Parent::Root;
     for name in names {
@@ -78,6 +82,44 @@ template<class T> int holder(T t) { return pick(t); }
 ";
 
 #[test]
+fn unrelated_forwarder_declarations_leave_verify_inert() {
+    let post = PRE.replace("legacy::", "acme::");
+    let tree = prepare(PRE, &post);
+    let rule = rename_ns("acme", "legacy");
+    let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let strict = compare_tree(&tree, rule.clone(), vec![]);
+    let mut checked = compare_tree(&tree, rule, vec![declaration]);
+    assert_eq!(kind(&checked), VerdictKind::Verified);
+    checked.binding.clone_from(&strict.binding);
+    assert_eq!(checked, strict);
+}
+
+#[test]
+fn declared_forwarder_preserves_existing_outcome_tier_for_equal_indeterminate_units() {
+    // Reuse the WP-342 control with two equal indeterminate substitutions.
+    let substitutions = include_str!("../wrong-images/wp342/c1-control/pre/a.cpp");
+    let pre = format!("{substitutions}\n{PRE}");
+    let post = format!(
+        "{substitutions}\n\
+         namespace mason::detail {{ int pick(int) {{ return 1; }} }}\n\
+         namespace legacy::detail {{\n\
+         using ::mason::detail::pick;\n\
+         template<class T> int holder(T t) {{ return pick(t); }}\n\
+         }}\n"
+    );
+    let declaration = forwarder(&["legacy", "detail"], &["mason", "detail"]);
+    let checked = compare_tree(
+        &prepare(&pre, &post),
+        rename_ns("mason", "legacy"),
+        vec![declaration.clone()],
+    );
+    assert_observed_and_used(&checked, &declaration);
+    assert_eq!(kind(&checked), VerdictKind::Mismatch);
+    let tier = checked.by_outcome.expect("the two substitutions are still waivable");
+    assert_eq!(tier.keys, 2);
+}
+
+#[test]
 fn declared_old_root_forwarder_preserves_a_dependent_found_set() {
     let post = "
 namespace acme::detail { int pick(int) { return 1; } }
@@ -95,9 +137,6 @@ template<class T> int holder(T t) { return pick(t); }
     let strict = compare_tree(&tree, rule, vec![]);
     assert_eq!(kind(&strict), VerdictKind::Mismatch, "{:?}", strict.verdict);
     assert_eq!(checked.digests, strict.digests, "the published digests stay strict");
-    let direct = |shard: &Shard| -> u64 {
-        shard.rule_use.as_ref().unwrap().uses.iter().map(|rule| rule.direct).sum()
-    };
     assert_eq!(direct(&strict), direct(&checked) + 2, "only the two added rows leave the census");
 }
 
@@ -351,7 +390,8 @@ int main() { return legacy::detail::holder(1L) + legacy::detail::direct(); }
     let checked = compare_tree(&tree, rule.clone(), vec![declaration.clone()]);
     assert_observed_and_used(&checked, &declaration);
     let strict = compare_tree(&tree, rule, vec![]);
-    assert_eq!(checked.rule_use, strict.rule_use, "a differing comparison keeps the full census");
+    assert_eq!(direct(&strict), direct(&checked) + 2, "the checked additions leave the census");
+    assert!(checked.by_outcome.is_none(), "a changed callee must not be waived");
     let verdict = checked.verdict.unwrap();
     assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
     for name in ["holder", "direct"] {
