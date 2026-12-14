@@ -2149,7 +2149,10 @@ fn render_summary_json(
         ("closed_world", Value::Bool(closed_world)),
         (
             "placement_a5_external_defs_neutral",
-            Value::Bool(slip_kiln::openings::probe_placement_options().a5_external_defs_neutral),
+            Value::Bool(
+                slip_kiln::openings::probe_placement_options().a5
+                    == slip_kiln::openings::A5ExternalMacroPolicy::DiscoverAll,
+            ),
         ),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),
