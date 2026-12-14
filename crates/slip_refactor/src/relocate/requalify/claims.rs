@@ -3144,6 +3144,8 @@ mod tests {
                 &builder
             ));
             assert!(!delivers_nomination(id, site, old_leg, &[keep], &builder));
+            let truncated = Claim::one(id, at.clone(), replace(b"::legacy"), false);
+            assert!(!delivers_nomination(id, site, old_leg, &[truncated], &builder));
             let wrong = Claim::one(id, at, replace(b"::acme::detail"), false);
             assert!(!delivers_nomination(id, site, old_leg, &[wrong], &builder));
 
