@@ -6,7 +6,7 @@ use std::path::Path;
 use slip_exec::store::{Access, Store};
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::lex::{Punct, TokKind};
-use slip_kiln::kiln::pp::{CondIx, ExpIx, Origin, ParamUse};
+use slip_kiln::kiln::pp::{CondIx, DefIx, ExpIx, Origin, ParamUse};
 use slip_kiln::kiln::source::Loc;
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::json::{self, Value};
@@ -58,6 +58,57 @@ fn origin(unit: &Unit<'_>, at: Loc) -> String {
     }
 }
 
+fn definition_row(
+    unit: &Unit<'_>,
+    ownership: &Ownership,
+    id: DefIx,
+    prefix: &str,
+    offset: u32,
+    parent: &str,
+) -> String {
+    let pp = unit.pp_record().expect("record enabled");
+    let sm = unit.sm();
+    let def = pp.def(id);
+    let name = def.def.name().as_str(unit.interner());
+    let (def_path, def_off) = physical(unit, def.hash).unwrap_or_default();
+    let owner = sm
+        .offset_of(def.hash)
+        .and_then(|(id, _)| unit.real_path(id))
+        .map_or_else(|| format!("{:?}", def.source), |path| format!("{:?}", ownership.class(path)));
+    let form = if def.def.is_function_like() { "function" } else { "object" };
+    let paste = def.def.body().any(|token| token.kind == TokKind::Punct(Punct::HashHash));
+    let stringize = (0..def.def.params().len()).any(|parameter| {
+        pp.param_uses(id, parameter).iter().any(|op| op.kind == ParamUse::Stringized)
+    });
+    let body_braces = def
+        .def
+        .body()
+        .any(|token| matches!(token.kind, TokKind::Punct(Punct::LBrace | Punct::RBrace)));
+    let conditional = pp
+        .conds()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, cond)| {
+            let group = pp.group(sm, CondIx::from_index(i))?;
+            if def.hash < group.lo || def.hash >= group.hi {
+                return None;
+            }
+            let (left, _) = sm.offset_of(group.lo)?;
+            let (right, _) = sm.offset_of(def.hash)?;
+            if left != right {
+                return None;
+            }
+            let guard = pp.cond(cond.opener()?).is_guard();
+            let (_, cond_offset) = physical(unit, cond.hash)?;
+            Some(format!("{}:{:?}:{guard}", cond_offset, cond.kind()))
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "definition\t{prefix}\t{offset}\t{name}\t{parent}\t{form}\t{owner}\t{def_path}\t{def_off}\t{paste}\t{stringize}\t{body_braces}\t{conditional}"
+    )
+}
+
 fn inspect(unit: &Unit<'_>, ownership: &Ownership, sites: &BTreeSet<Site>) -> Vec<String> {
     let pp = unit.pp_record().expect("record enabled");
     let sm = unit.sm();
@@ -75,6 +126,18 @@ fn inspect(unit: &Unit<'_>, ownership: &Ownership, sites: &BTreeSet<Site>) -> Ve
             expansions.entry(point).or_default().push(ExpIx::from_index(i));
         }
     }
+    let definitions: BTreeMap<(String, u32), Vec<DefIx>> = pp
+        .defs()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, def)| {
+            let point = eligible(def.def.span().lo)?;
+            Some((point, DefIx::from_index(i)))
+        })
+        .fold(BTreeMap::new(), |mut map, (point, id)| {
+            map.entry(point).or_default().push(id);
+            map
+        });
     let mut out = BTreeSet::new();
     for site in sites {
         let prefix = format!("{}\t{}\t{}\t{}", site.file, site.lo, site.hi, site.name);
@@ -91,50 +154,27 @@ fn inspect(unit: &Unit<'_>, ownership: &Ownership, sites: &BTreeSet<Site>) -> Ve
                     continue;
                 }
                 found |= site.name.is_empty() || name == site.name;
-                let (def_path, def_off) = physical(unit, def.hash).unwrap_or_default();
-                let owner =
-                    sm.offset_of(def.hash).and_then(|(id, _)| unit.real_path(id)).map_or_else(
-                        || format!("{:?}", def.source),
-                        |path| format!("{:?}", ownership.class(path)),
-                    );
-                let form = if def.def.is_function_like() { "function" } else { "object" };
-                let paste =
-                    def.def.body().any(|token| token.kind == TokKind::Punct(Punct::HashHash));
-                let stringize = (0..def.def.params().len()).any(|parameter| {
-                    pp.param_uses(expansion.def, parameter)
-                        .iter()
-                        .any(|op| op.kind == ParamUse::Stringized)
-                });
-                let body_braces = def.def.body().any(|token| {
-                    matches!(token.kind, TokKind::Punct(Punct::LBrace | Punct::RBrace))
-                });
-                let conditional = pp
-                    .conds()
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(i, cond)| {
-                        let group = pp.group(sm, CondIx::from_index(i))?;
-                        if def.hash < group.lo || def.hash >= group.hi {
-                            return None;
-                        }
-                        let (left, _) = sm.offset_of(group.lo)?;
-                        let (right, _) = sm.offset_of(def.hash)?;
-                        if left != right {
-                            return None;
-                        }
-                        let guard = pp.cond(cond.opener()?).is_guard();
-                        let (_, cond_offset) = physical(unit, cond.hash)?;
-                        Some(format!("{}:{:?}:{guard}", cond_offset, cond.kind()))
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
                 let parent = pp
                     .parent(*id)
                     .map(|parent| pp.def(pp.exp(parent).def).def.name().as_str(unit.interner()))
                     .unwrap_or("");
-                out.insert(format!(
-                    "definition\t{prefix}\t{offset}\t{name}\t{parent}\t{form}\t{owner}\t{def_path}\t{def_off}\t{paste}\t{stringize}\t{body_braces}\t{conditional}"
+                out.insert(definition_row(
+                    unit,
+                    ownership,
+                    expansion.def,
+                    &prefix,
+                    *offset,
+                    parent,
                 ));
+            }
+        }
+        if let Some(ids) = definitions.get(&(site.file.clone(), site.lo)) {
+            for id in ids {
+                let name = pp.def(*id).def.name().as_str(unit.interner());
+                if site.name.is_empty() || name == site.name {
+                    found = true;
+                    out.insert(definition_row(unit, ownership, *id, &prefix, site.lo, ""));
+                }
             }
         }
         if !found {
