@@ -4412,6 +4412,20 @@ under J0); (3) every mover of the unit declaring a name the written name looked
 up (Kiln's `lookup_names` of each component, from the anchor to the leader;
 name equality, no lookup); (4) `pin none`, counted `m4.rq.pin_none`.
 
+For a nominal image lookup refusal, the claim writer can ask Kiln for a
+spelling in the concrete split session. It claims the rooted spelling
+only after the usual splice checks. Every reading observer must agree
+under the ordinary claim join. A stringized macro argument uses Kiln's
+stringized-argument certificate, the ordinary argument-fate join and
+Verify's stringization rule.
+
+When a file-text lookup refuses because one opening prevented construction
+of its split session, all refusing readers must identify that same
+opening. If its block refusal contributes a new pin, postpone only the
+lookup's pins for that fold. The image remains refused. Once the opening's
+pin is adopted, the next map re-asks the lookup. Each opening can trigger
+this retry once. A later refusal contributes its usual pins.
+
 The final `pin none` sites are eligible for the budget in §8.3. A site
 with one or more recorded pins does not become residue because those pins
 failed to make progress.
