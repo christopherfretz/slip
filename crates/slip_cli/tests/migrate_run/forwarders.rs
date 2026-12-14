@@ -1,6 +1,6 @@
 use super::*;
 
-const BOTH: &str = r#"
+const BOTH: &str = r"
 namespace legacy::leading {
 int f(int n) { return n + 1; }
 int f(long n) { return int(n) + 4; }
@@ -15,7 +15,7 @@ int other() { return 3; }
 int main() {
     return legacy::leading::holder(1) + legacy::leading::holder(1L) + legacy::trailing::holder(1) - 10;
 }
-"#;
+";
 
 const POLICY: &str =
     "stay legacy::leading::holder\nstay legacy::leading::f(long)\nstay legacy::trailing::f\n";
@@ -103,7 +103,7 @@ fn d2a_both_w1_halves_preserve_the_selected_calls() {
 
 #[test]
 fn d2a_existing_using_routes_keep_their_ties() {
-    let source = r#"
+    let source = r"
 namespace legacy {
 namespace target { int f(int n) { return n; } }
 using ::legacy::target::f;
@@ -111,7 +111,7 @@ template<class T> int user(T n) { return f(n); }
 int other() { return 0; }
 }
 int main() { return legacy::other(); }
-"#;
+";
     let candidate = test_root("d2a-using");
     let summary =
         run(&candidate, "--forwarders=on", "stay legacy::user\n", &[("m.cpp", source)], &["m.cpp"]);
@@ -124,12 +124,12 @@ int main() { return legacy::other(); }
 
 #[test]
 fn d2a_a_whole_staying_opening_has_no_w1_anchor() {
-    let source = r#"
+    let source = r"
 namespace legacy { int f(int n) { return n; } }
 namespace legacy { template<class T> int holder(T n) { return f(n); } }
 namespace legacy { int other() { return 1; } }
 int main() { return legacy::holder(0); }
-"#;
+";
     let candidate = test_root("d2a-no-anchor");
     let summary = run(
         &candidate,
@@ -147,14 +147,14 @@ int main() { return legacy::holder(0); }
 
 #[test]
 fn d2a_unnamed_namespace_functions_keep_their_ties() {
-    let source = r#"
+    let source = r"
 namespace legacy {
 namespace { int f(int n) { return n; } }
 template<class T> int holder(T n) { return f(n); }
 int other() { return 0; }
 }
 int main() { return legacy::other(); }
-"#;
+";
     let candidate = test_root("d2a-unnamed");
     let summary = run(
         &candidate,
@@ -180,14 +180,14 @@ int main() { return legacy::other(); }
 
 #[test]
 fn d2a_a_pin_does_not_hold_a_chain_of_callers() {
-    let source = r#"
+    let source = r"
 namespace legacy::chain {
 int seed(int n) { return n; }
 template<class T> int middle(T n) { return seed(n); }
 template<class T> int tail(T n) { return middle(n); }
 }
 int main() { return legacy::chain::tail(0); }
-"#;
+";
     let candidate = test_root("d2a-chain");
     let summary = run(
         &candidate,
@@ -217,12 +217,12 @@ int main() { return legacy::chain::tail(0); }
 
 #[test]
 fn d2a_an_extra_reader_without_the_forwarded_overload_reinstates_the_pair() {
-    let header = r#"
+    let header = r"
 namespace legacy {
 template<class T> int holder(T n) { return f(n); }
 int other() { return 1; }
 }
-"#;
+";
     let initial = r#"
 namespace legacy { int f(int n) { return n; } }
 #include "h.h"
@@ -255,7 +255,7 @@ int other_tu() { return legacy::other(); }
 
 #[test]
 fn d2a_destination_resident_reinstates_without_taking_a_pin() {
-    let source = r#"
+    let source = r"
 namespace acme::leading { int f(long n) { return int(n) + 10; } }
 namespace legacy::leading {
 int f(int n) { return n; }
@@ -263,7 +263,7 @@ template<class T> int holder(T n) { return f(n); }
 int other() { return 1; }
 }
 int main() { return legacy::leading::holder(0); }
-"#;
+";
     let candidate = test_root("d2a-resident");
     let summary = run(
         &candidate,
@@ -311,7 +311,7 @@ int main() { return legacy::leading::holder(0); }
 
 #[test]
 fn d2a_a_colliding_destination_class_alias_reinstates_without_taking_a_pin() {
-    let source = r#"
+    let source = r"
 namespace acme::trailing { struct Data {}; using f = Data; }
 namespace legacy::trailing {
 int f(int n) { return n; }
@@ -319,7 +319,7 @@ template<class T> int holder(T n) { return f(n); }
 int other() { return 0; }
 }
 int main() { return legacy::trailing::other(); }
-"#;
+";
     let candidate = test_root("d2a-resident-type");
     let summary = run(
         &candidate,
