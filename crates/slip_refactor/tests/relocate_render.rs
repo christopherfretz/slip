@@ -18306,7 +18306,7 @@ fn wp426_rule_m_moves_class_in_demangle_shaped_macro() {
 }
 
 #[test]
-fn wp426_rule_m_verify_rejects_a_withdrawn_root_companion() {
+fn wp426_rule_m_verifies_both_root_and_nested_companions() {
     const HEADER: &str = "#pragma once\n\
         namespace legacy { int moved(); }\n\
         #define OPEN namespace legacy { namespace detail {\n\
@@ -18330,34 +18330,56 @@ fn wp426_rule_m_verify_rejects_a_withdrawn_root_companion() {
         &one("ItaniumDemangle.cpp"),
         "stay legacy::detail::Keep\n",
     );
-    let run = engine(&done);
-    assert!(run.accepted && run.edited && run.clang_ok, "{}", t1_images(&done));
+    assert_t1_verified(tag, &done, &["ItaniumDemangle.cpp"]);
     assert_eq!(case_exits(&done, &["ItaniumDemangle.cpp"]), (Some(0), Some(0)));
     let image = engine_text(&done, "ItaniumDemangle.cpp");
-    // Kiln WP-5273: MemberSpecialization refuses the retained member's
-    // spelling through both pairs. The mapper withdraws the root companion.
+    // Kiln WP-5273 certifies the retained explicit specialization's member
+    // with the rooted qualifier, so both companions can remain in the image.
+    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
     assert!(
-        image.contains("using namespace legacy;\nusing namespace legacy::detail; using namespace ::acme::detail;\n"),
+        image.contains("using namespace legacy::detail; using namespace ::acme::detail;"),
         "{image}"
     );
-    assert!(image.contains("constexpr const char *detail::Keep<float>::member;"), "{image}");
+    assert!(
+        image.contains("constexpr const char *::legacy::detail::Keep<float>::member;"),
+        "{image}"
+    );
     assert!(image.contains("int acme::moved()"), "{image}");
-    if verify_target() {
-        let Some((verify_cli::Outcome::Rejected(rejection), _)) =
-            run.shared.as_ref().and_then(|shared| shared.outcome.as_ref())
-        else {
-            panic!("expected a Verify nomination mismatch\n{image}");
-        };
-        assert_eq!(
-            rejection.lines,
-            [
-                "finding added 1 <using_directive legacy (the part the rule moves)>",
-                "finding removed 1 <using_directive legacy>",
-                "observers mismatch=1",
-                "verdict not_verified",
-            ]
-        );
-    }
+}
+
+#[test]
+fn wp426_unnamed_namespace_verifies_both_relative_directive_companions() {
+    const HEADER: &str = "namespace legacy {\n\
+        namespace detail {\n\
+        inline int keep() { return 1; }\n\
+        inline int lift() { return 2; }\n\
+        }\n\
+        inline int root() { return 3; }\n\
+        }\n";
+    const SOURCE: &str = "#include \"scope.h\"\n\
+        namespace {\n\
+        using namespace legacy;\n\
+        using namespace detail;\n\
+        int use_both() { return keep() + lift() + root(); }\n\
+        }\n\
+        int main() { return use_both() - 6; }\n";
+    let tag = "wp426-unnamed-relative-directive-companions";
+    let done = converge(
+        tag,
+        &[("scope.h", HEADER), ("ProgramTest.cpp", SOURCE)],
+        &one("ProgramTest.cpp"),
+        "stay legacy::detail::keep()\n",
+    );
+    assert_t1_verified(tag, &done, &["ProgramTest.cpp"]);
+    let image = engine_text(&done, "ProgramTest.cpp");
+    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
+    assert!(
+        image.contains("using namespace ::legacy::detail; using namespace ::acme::detail;"),
+        "{image}"
+    );
+    assert!(done.stays("legacy::detail::keep()"), "{}", done.summary());
+    assert!(!done.stays("legacy::detail::lift()"), "{}", done.summary());
+    assert!(!done.stays("legacy::root()"), "{}", done.summary());
 }
 
 #[test]
