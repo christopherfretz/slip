@@ -1,0 +1,2 @@
+-206 head 97e6585c7 (Kiln 6c57c29bc), SupportTests: 1602/3889, vr 1, wrong 0; control 51c5046f3 = 1592 (probes/206c-support-store).
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
