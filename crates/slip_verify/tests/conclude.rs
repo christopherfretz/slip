@@ -954,6 +954,7 @@ fn random_run(g: &mut Rng, set: &EditSet) -> (Option<Report>, u64, Bad, Option<O
                         files: vec![],
                         spellings: vec![],
                         heads: Vec::new(),
+                        spelling_roles: Vec::new(),
                         residue: Vec::new(),
                     },
                 ),
