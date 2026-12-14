@@ -4,8 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use slip_model::declared::Forwarder as DeclaredForwarder;
+use slip_model::edits::Side;
+use slip_model::editset::{Cause, EditSet};
 use slip_model::forwarders::{
-    BASIS_FILE_EXT_FORWARDERS, BridgeLimit, BridgePair, FileForwarders, Forwarder, ForwarderPaths,
+    BASIS_FILE_EXT_FORWARDERS, BridgeLimit, BridgePair, FileForwarders, Forwarder, ForwarderHalf,
+    ForwarderPaths,
 };
 use slip_model::hash::content_digest;
 use slip_model::migrate::MigrateRule;
@@ -13,7 +16,7 @@ use slip_model::overlay::{Overlay, OverlayFile};
 use slip_model::{Digest, Piece};
 use slip_reduce::fold::FoldOutput;
 use slip_verify::forwarders::ForwarderUse;
-use slip_verify::run::migration::MigrationReport;
+use slip_verify::run::migration::{MigrationReason, MigrationReport};
 
 use super::UnitTrack;
 use crate::commands::{Failure, Result};
@@ -62,7 +65,8 @@ impl Forwarders {
                     })
                     .collect::<Result<Vec<_>>>()?
                     .concat();
-                let declaration = DeclaredForwarder { scope, qualifier, name: plan.target.name.clone() };
+                let declaration =
+                    DeclaredForwarder { scope, qualifier, name: plan.target.name.clone() };
                 entries.push(Entry { file: file.clone(), plan, declaration, bytes });
             }
         }
@@ -88,6 +92,41 @@ impl Forwarders {
             .collect()
     }
 
+    pub fn map_refusals(&self, set: &EditSet) -> BTreeMap<BridgePair, BridgeLimit> {
+        let seams: BTreeSet<_> = set
+            .reports
+            .iter()
+            .filter_map(|row| {
+                let cut =
+                    row.report.message.strip_prefix(b"stay_not_honoured: forwarder_cut_seam:")?;
+                let (opening, at) = std::str::from_utf8(cut).ok()?.split_once(':')?;
+                Some((
+                    row.report.place?.file,
+                    opening.parse::<u64>().ok()?,
+                    at.parse::<u64>().ok()?,
+                ))
+            })
+            .collect();
+        let mut refused = BTreeMap::new();
+        for entry in &self.entries {
+            let Some(file) = set.file_index(&entry.file) else { continue };
+            let plan = &entry.plan;
+            let side = match plan.half {
+                ForwarderHalf::Lead => Side::Before,
+                ForwarderHalf::Trail => Side::After,
+            };
+            if seams.contains(&(file, plan.opening, plan.at))
+                || set.insertions.refusals.iter().any(|r| {
+                    (r.file, r.at, r.side, r.rank) == (file, plan.at, side, 0)
+                        && r.cause != Cause::NoEdit
+                })
+            {
+                refused.extend(plan.uses.iter().map(|site| (site.pair, BridgeLimit::NoAnchor)));
+            }
+        }
+        refused
+    }
+
     pub fn image(&self) -> Image<'_> {
         Image { forwarders: self, ranges: BTreeMap::new() }
     }
@@ -107,10 +146,12 @@ impl Forwarders {
             let join = |keys: BTreeSet<Digest>| {
                 keys.iter().map(Digest::to_string).collect::<Vec<_>>().join(",")
             };
-            let decision = e.plan.uses.iter().find_map(|site| refused.get(&site.pair)).map_or(
-                if certified { "certified" } else { "pending" },
-                |reason| reason.name(),
-            );
+            let decision = e
+                .plan
+                .uses
+                .iter()
+                .find_map(|site| refused.get(&site.pair))
+                .map_or(if certified { "certified" } else { "pending" }, |reason| reason.name());
             let namespace = e
                 .plan
                 .target
@@ -151,17 +192,18 @@ impl Forwarders {
     pub fn counts(&self, uses: &Uses) -> [u64; 5] {
         let entities: BTreeSet<_> =
             uses.values().flatten().map(|usage| usage.route.entity).collect();
-        let names: BTreeSet<_> = self
+        let names: BTreeSet<_> =
+            self.entries.iter().map(|e| (e.plan.half, &e.declaration)).collect();
+        let bridged: BTreeSet<_> = self
             .entries
             .iter()
-            .map(|e| (e.plan.half, &e.declaration))
+            .flat_map(|e| e.plan.uses.iter().map(|site| (&site.file, site.site, site.pair.holder)))
             .collect();
-        let bridged: BTreeSet<_> = self.entries.iter().flat_map(|e| {
-            e.plan.uses.iter().map(|site| (&site.file, site.site, site.pair.holder))
-        }).collect();
-        let observed_sites: BTreeSet<_> = uses.values().flatten().map(|usage| {
-            (usage.route.file, usage.route.lo, usage.route.hi)
-        }).collect();
+        let observed_sites: BTreeSet<_> = uses
+            .values()
+            .flatten()
+            .map(|usage| (usage.route.file, usage.route.lo, usage.route.hi))
+            .collect();
         [
             self.entries.len() as u64,
             names.len() as u64,
@@ -181,13 +223,12 @@ pub(super) struct Image<'a> {
 
 impl Image<'_> {
     pub fn bind_file(&mut self, file: &OverlayFile, post: &[u8]) {
-        for (i, entry) in self.forwarders.entries.iter().enumerate().filter(|(_, e)| e.file == file.path) {
+        for (i, entry) in
+            self.forwarders.entries.iter().enumerate().filter(|(_, e)| e.file == file.path)
+        {
             let at = entry.plan.at;
-            let mut matches = file
-                .spans
-                .iter()
-                .filter(|s| s.pre_lo <= at && at <= s.pre_hi)
-                .flat_map(|s| {
+            let mut matches =
+                file.spans.iter().filter(|s| s.pre_lo <= at && at <= s.pre_hi).flat_map(|s| {
                     post[s.post_lo as usize..s.post_hi as usize]
                         .windows(entry.bytes.len())
                         .enumerate()
@@ -222,28 +263,59 @@ impl Image<'_> {
                 })
             };
             let implicated = report.forwarder_refusals.values().any(|keys| keys.contains(&id))
-                || report.forwarder_diagnostic_points.iter().any(|&(file, offset)| in_file(file, offset))
+                || report
+                    .forwarder_diagnostic_points
+                    .iter()
+                    .any(|&(file, offset)| in_file(file, offset))
                 || endpoints(&report.forwarder_comparison_keys)
                 || report.forwarder_uses.values().flatten().any(|row| {
-                    row.forwarder == id && row.route.holder.is_some_and(|holder| {
-                        report.forwarder_comparison_keys.contains(&holder)
-                    })
+                    row.forwarder == id
+                        && row.route.holder.is_some_and(|holder| {
+                            report.forwarder_comparison_keys.contains(&holder)
+                        })
                 });
             if implicated {
                 add_pairs(&mut direct, entry);
                 continue;
             }
             let readers = tracks.iter().filter(|track| track.inputs.contains(&entry.file));
-            let parsed = report.reparsed_file(&entry.file, readers.clone().map(|track| track.observer));
+            let parsed =
+                report.reparsed_file(&entry.file, readers.clone().map(|track| track.observer));
             let file = content_digest(&entry.file);
             let observed = self.ranges.get(&index).is_some_and(|span| {
                 readers.clone().all(|track| {
                     report.forwarder_observations.get(&track.observer).is_some_and(|receipts| {
-                        receipts.iter().any(|r| r.forwarder == id && r.file == file && span.contains(&r.offset))
+                        receipts.iter().any(|r| {
+                            r.forwarder == id && r.file == file && span.contains(&r.offset)
+                        })
                     })
                 })
             });
-            if !parsed || !observed {
+            let compromised = report.observers.iter().any(|reader| {
+                let affected = readers.clone().any(|track| track.observer == reader.observer)
+                    || report
+                        .forwarder_uses
+                        .get(&reader.observer)
+                        .is_some_and(|uses| uses.iter().any(|usage| usage.forwarder == id));
+                affected
+                    && (report.forwarder_incomplete_comparisons.contains(&reader.observer)
+                        || reader.reasons.iter().any(|reason| {
+                            matches!(
+                                reason,
+                                MigrationReason::Coverage
+                                    | MigrationReason::Spelling
+                                    | MigrationReason::Stale
+                                    | MigrationReason::Ownership
+                            )
+                        })
+                        || (report.unattributed.contains(&reader.observer)
+                            && report.forwarder_uses.get(&reader.observer).is_some_and(|uses| {
+                                uses.iter().any(|usage| {
+                                    usage.forwarder == id && usage.route.holder.is_none()
+                                })
+                            })))
+            });
+            if !parsed || !observed || compromised {
                 add_pairs(&mut missing, entry);
             }
         }

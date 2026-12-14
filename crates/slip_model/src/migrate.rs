@@ -4337,6 +4337,40 @@ impl FileBasisPart {
             if i > 0 && self.extensions[i - 1].kind >= ext.kind {
                 return Err("FileBasisPart extensions are not strictly ascending by kind");
             }
+            if ext.kind == crate::forwarders::BASIS_FILE_EXT_FORWARDERS {
+                self.validate_forwarders(&ext.payload)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_forwarders(&self, bytes: &[u8]) -> Result<(), &'static str> {
+        use crate::forwarders::{FileForwarders, ForwarderHalf};
+        let forwarders =
+            FileForwarders::from_bytes(bytes).map_err(|_| "invalid FileBasisPart forwarders")?;
+        for entry in &forwarders.entries {
+            let block = self.block(entry.opening).ok_or("forwarder has no W1 opening")?;
+            let run = block
+                .runs
+                .iter()
+                .find(|run| {
+                    entry.at == if entry.half == ForwarderHalf::Lead { run.lo } else { run.hi }
+                })
+                .ok_or("forwarder has no W1 cut")?;
+            for site in &entry.uses {
+                let stayer = match entry.half {
+                    ForwarderHalf::Lead => {
+                        if site.file != self.file || site.site < run.lo || site.site >= run.hi {
+                            return Err("lead forwarder does not cover the site");
+                        }
+                        site.pair.holder
+                    }
+                    ForwarderHalf::Trail => site.pair.candidate,
+                };
+                if run.keys.binary_search(&stayer).is_err() {
+                    return Err("forwarder has no stayer in its run");
+                }
+            }
         }
         Ok(())
     }

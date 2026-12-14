@@ -45,6 +45,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
+               [--forwarders <off|on>]
                [--slip <path>] [--verify-timeout <seconds>] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
@@ -81,6 +82,8 @@ pub struct Options {
     pub closed_world: bool,
     pub max_rounds: u64,
     pub residue_budget: u64,
+    /// An explicit benchmark override. Without it, use the Slip binary's default.
+    pub forwarders: Option<bool>,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
     pub verify_timeout: Duration,
@@ -467,6 +470,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut only: Vec<String> = Vec::new();
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
+    let mut forwarders = None;
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
     let mut verify_timeout: Option<Duration> = None;
@@ -489,6 +493,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--residue-budget" if residue_budget.is_none() => {
                 residue_budget = Some(parse_limit(arg, &value()?, 0)?);
             }
+            "--forwarders" if forwarders.is_none() => {
+                forwarders = Some(parse_forwarders(&value()?)?);
+            }
             "-j" if jobs.is_none() => {
                 let v = value()?;
                 let n = v
@@ -510,7 +517,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             }
             "--keep" if !keep => keep = true,
             "--from" | "--to" | "--max-rounds" | "--residue-budget" | "-j" | "--slip"
-            | "--verify-timeout" | "--keep" => {
+            | "--verify-timeout" | "--forwarders" | "--keep" => {
                 return Err(twice());
             }
             other => return Err(format!("unknown argument `{other}`")),
@@ -542,6 +549,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             only,
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget: residue_budget.unwrap_or(0),
+            forwarders,
             jobs,
             slip,
             verify_timeout: verify_timeout.unwrap_or(DEFAULT_VERIFY_TIMEOUT),
@@ -553,6 +561,14 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             plan_only: false,
         },
     ))
+}
+
+pub(super) fn parse_forwarders(value: &str) -> Result<bool, String> {
+    match value {
+        "off" => Ok(false),
+        "on" => Ok(true),
+        _ => Err("`--forwarders` needs `off` or `on`".to_owned()),
+    }
 }
 
 fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, String> {
@@ -1016,6 +1032,9 @@ fn execute_run(
     ];
     if opts.closed_world {
         m_args.push("--closed-world".into());
+    }
+    if let Some(enabled) = opts.forwarders {
+        m_args.extend(["--forwarders".into(), if enabled { "on" } else { "off" }.into()]);
     }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);
@@ -1650,6 +1669,10 @@ fn execute_run(
         ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
         ("moved_pct", summary.pins.moved_pct().map_or(Value::Null, Value::Float)),
+        ("moved_pct_movable", summary.moved_pct_movable.clone()),
+        ("owned_units", summary.owned_units.map_or(Value::Null, u64_val)),
+        ("movable_units", summary.movable_units.map_or(Value::Null, u64_val)),
+        ("forwarders", summary.forwarders.clone()),
         ("stayer_census", summary.pins.stayer_census.clone()),
         (
             "excluded_entries",
@@ -2619,6 +2642,10 @@ struct MigrateSummary {
     /// The ordinary routes the paired-route rule judged alive (WP-406); `None` from a
     /// slip that does not report them.
     paired_routes: Option<u64>,
+    moved_pct_movable: Value,
+    owned_units: Option<u64>,
+    movable_units: Option<u64>,
+    forwarders: Value,
     rounds_raw: Value,
     survey: PhaseMetrics,
     plan: PhaseMetrics,
@@ -2975,6 +3002,12 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         .transpose()?;
     let paired_routes =
         get_field(v, "paired_routes").map(|_| summary_number(v, "paired_routes")).transpose()?;
+    let moved_pct_movable = get_field(v, "moved_pct_movable").cloned().unwrap_or(Value::Null);
+    let owned_units =
+        get_field(v, "owned_units").map(|_| summary_number(v, "owned_units")).transpose()?;
+    let movable_units =
+        get_field(v, "movable_units").map(|_| summary_number(v, "movable_units")).transpose()?;
+    let forwarders = get_field(v, "forwarders").cloned().unwrap_or(Value::Null);
     let rounds_raw = summary_records(v, "rounds")?;
     if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
@@ -3024,6 +3057,10 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         line_shifting_edits,
         certified_sites,
         paired_routes,
+        moved_pct_movable,
+        owned_units,
+        movable_units,
+        forwarders,
         rounds_raw,
         survey: phase("survey")?,
         plan: phase("plan")?,

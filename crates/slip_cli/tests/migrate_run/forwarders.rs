@@ -1,0 +1,227 @@
+use super::*;
+
+const BOTH: &str = r#"
+namespace legacy::leading {
+int f(int n) { return n + 1; }
+template<class T> int holder(T value) { return f(value); }
+int other() { return 2; }
+}
+namespace legacy::trailing {
+int g(int n) { return n + 2; }
+template<class T> int holder(T value) { return g(value); }
+int other() { return 3; }
+}
+int main() { return legacy::leading::holder(1) + legacy::trailing::holder(1) - 5; }
+"#;
+
+const POLICY: &str = "stay legacy::leading::holder\nstay legacy::trailing::g\n";
+
+fn run(root: &Path, mode: &str, policy: &str, files: &[(&str, &str)], units: &[&str]) -> Value {
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for (file, source) in files {
+        fs::write(src.join(file), source).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), units);
+    let policy_path = root.join("policy");
+    fs::write(&policy_path, policy).unwrap();
+    let summary = root.join("summary.json");
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--closed-world",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--judge-rounds",
+        "0",
+        mode,
+    ]);
+    for (flag, path) in [
+        ("--db", cdb),
+        ("--owned", src),
+        ("--policy", policy_path),
+        ("--store", root.join("store")),
+        ("--summary", summary.clone()),
+        ("--declared", root.join("declared")),
+        ("--patch", root.join("final.patch")),
+        ("--vfs", root.join("vfs.json")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    json::parse(&fs::read(summary).unwrap()).unwrap()
+}
+
+fn forwarders(summary: &Value) -> &Value {
+    get_field(summary, "forwarders").unwrap()
+}
+
+#[test]
+fn d2a_both_w1_halves_preserve_the_selected_calls() {
+    let control = test_root("d2a-off");
+    let candidate = test_root("d2a-on");
+    let files = [("m.cpp", BOTH)];
+    let off = run(&control, "--forwarders=off", POLICY, &files, &["m.cpp"]);
+    let on = run(&candidate, "--forwarders=on", POLICY, &files, &["m.cpp"]);
+    assert_eq!(get_u64(forwarders(&off), "declarations"), Some(0), "{off:?}");
+    assert_eq!(get_u64(forwarders(&on), "declarations"), Some(2), "{on:?}");
+    assert_eq!(get_u64(forwarders(&on), "entities"), Some(2), "{on:?}");
+    assert_eq!(get_field(forwarders(&on), "kill"), Some(&Value::Bool(true)), "{on:?}");
+    assert_eq!(get_str(&on, "plan_state"), Some("complete"), "{on:?}");
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    assert!(patch.contains("using ::acme::leading::f;"), "{patch}");
+    assert!(patch.contains("using ::legacy::trailing::g;"), "{patch}");
+    let main = candidate.join("src/m.cpp");
+    let final_round = get_u64(&on, "rounds_run").unwrap();
+    let ledger = fs::read_to_string(
+        candidate.join("store").join(format!("forwarders-explain.{final_round}")),
+    )
+    .unwrap();
+    assert_eq!(ledger.matches("\tcertified\n").count(), 2, "{ledger}");
+    assert_eq!(ledger.lines().filter(|line| line.starts_with("bridge\t")).count(), 2, "{ledger}");
+    assert!(
+        ledger.lines().filter(|line| line.starts_with("post-route\t")).count() >= 2,
+        "{ledger}"
+    );
+    assert_eq!(clang_runs_fixture(&main, &candidate.join("pre"), None), 0);
+    assert_eq!(
+        clang_runs_fixture(&main, &candidate.join("post"), Some(&candidate.join("vfs.json"))),
+        0
+    );
+}
+
+#[test]
+fn d2a_existing_using_routes_keep_their_ties() {
+    let source = r#"
+namespace legacy {
+namespace target { int f(int n) { return n; } }
+using ::legacy::target::f;
+template<class T> int user(T n) { return f(n); }
+}
+int main() { return legacy::user(0); }
+"#;
+    let candidate = test_root("d2a-using");
+    let summary =
+        run(&candidate, "--forwarders=on", "stay legacy::user\n", &[("m.cpp", source)], &["m.cpp"]);
+    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
+    let round = get_u64(&summary, "rounds_run").unwrap();
+    let why =
+        fs::read_to_string(candidate.join("store").join(format!("stay-explain.{round}"))).unwrap();
+    assert!(why.contains("ordinary_lookup:using_declaration"), "{why}");
+}
+
+#[test]
+fn d2a_a_whole_staying_opening_has_no_w1_anchor() {
+    let source = r#"
+namespace legacy { int f(int n) { return n; } }
+namespace legacy { template<class T> int holder(T n) { return f(n); } }
+namespace legacy { int other() { return 1; } }
+int main() { return legacy::holder(0); }
+"#;
+    let candidate = test_root("d2a-no-anchor");
+    let summary = run(
+        &candidate,
+        "--forwarders=on",
+        "stay legacy::holder\n",
+        &[("m.cpp", source)],
+        &["m.cpp"],
+    );
+    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
+    let reinstated = get_field(forwarders(&summary), "reinstated").unwrap();
+    assert_eq!(get_u64(reinstated, "no_anchor"), Some(1), "{summary:?}");
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace acme { int other()"), "{patch}");
+}
+
+#[test]
+fn d2a_an_extra_reader_without_the_forwarded_overload_reinstates_the_pair() {
+    let header = r#"
+namespace legacy {
+template<class T> int holder(T n) { return f(n); }
+int other() { return 1; }
+}
+"#;
+    let initial = r#"
+namespace legacy { int f(int n) { return n; } }
+#include "h.h"
+int main() { return legacy::holder(0); }
+"#;
+    let other = r#"
+#include "h.h"
+int other_tu() { return legacy::other(); }
+"#;
+    let candidate = test_root("d2a-unequal-readers");
+    let summary = run(
+        &candidate,
+        "--forwarders=on",
+        "stay legacy::holder\n",
+        &[("h.h", header), ("m.cpp", initial), ("other.cpp", other)],
+        &["m.cpp", "other.cpp"],
+    );
+    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
+    let reinstated = get_field(forwarders(&summary), "reinstated").unwrap();
+    assert_eq!(get_u64(reinstated, "not_declared_before"), Some(1), "{summary:?}");
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    wp343_compile_image(
+        "d2a-two-readers",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp", "other.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn d2a_destination_resident_reinstates_without_taking_a_pin() {
+    let source = r#"
+namespace acme::leading { int f(long n) { return int(n) + 10; } }
+namespace legacy::leading {
+int f(int n) { return n; }
+template<class T> int holder(T n) { return f(n); }
+int other() { return 1; }
+}
+int main() { return legacy::leading::holder(0); }
+"#;
+    let candidate = test_root("d2a-resident");
+    let summary = run(
+        &candidate,
+        "--forwarders=on",
+        "stay legacy::leading::holder\n",
+        &[("m.cpp", source)],
+        &["m.cpp"],
+    );
+    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
+    let reinstated = get_field(forwarders(&summary), "reinstated").unwrap();
+    assert_eq!(get_u64(reinstated, "post_image"), Some(1), "{summary:?}");
+    let first = &get_field(&summary, "rounds").unwrap().as_array().unwrap()[0];
+    assert_eq!(get_u64(first, "pins_added"), Some(0), "{first:?}");
+    assert_eq!(get_u64(first, "forwarder_reinstated"), Some(1), "{first:?}");
+    let final_round = get_u64(&summary, "rounds_run").unwrap();
+    assert!(final_round >= 2, "{summary:?}");
+    let basis = BasisRoot::from_bytes(
+        &fs::read(candidate.join("store").join(format!("basis.{final_round}"))).unwrap(),
+    )
+    .unwrap();
+    let extension = basis
+        .extensions
+        .iter()
+        .find(|ext| ext.kind == slip_model::forwarders::BASIS_EXT_FORWARDER_STATE)
+        .unwrap();
+    let reinstated =
+        slip_model::forwarders::ForwarderState::from_bytes(&extension.payload).unwrap();
+    assert_eq!(reinstated.reinstated.len(), 1);
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    assert!(!patch.contains("using ::acme::leading::f;"), "{patch}");
+    wp343_compile_image(
+        "d2a-resident",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}

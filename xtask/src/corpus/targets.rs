@@ -44,7 +44,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
        cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
-               [--test-timeout <seconds>] [--fresh-baseline]
+               [--test-timeout <seconds>] [--fresh-baseline] [--forwarders <off|on>]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
        cargo xtask corpus target plot [--history-dir <dir>]";
@@ -842,6 +842,8 @@ pub struct RunOptions {
     pub work: Option<PathBuf>,
     /// Overrides the row's `max_rounds` (`support-tests --max-rounds`).
     pub max_rounds: Option<u64>,
+    /// Run the same binary with kind-35 forwarders disabled or enabled.
+    pub forwarders: Option<bool>,
 }
 
 /// Parses the arguments after `corpus target run`.
@@ -868,6 +870,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--verify-timeout" if o.verify_timeout.is_none() => {
                 o.verify_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
+            "--forwarders" if o.forwarders.is_none() => {
+                o.forwarders = Some(migrate::parse_forwarders(&value()?)?);
+            }
             "--history-dir" if o.history_dir.is_none() => {
                 o.history_dir = Some(PathBuf::from(value()?));
             }
@@ -876,7 +881,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "--plan-only" | "--no-tests" | "--keep" | "-j" | "--slip" | "--verify-timeout"
-            | "--history-dir" | "--test-timeout" | "--fresh-baseline" => {
+            | "--history-dir" | "--test-timeout" | "--fresh-baseline" | "--forwarders" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -1021,6 +1026,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         residue_budget: t.residue_budget,
+        forwarders: o.forwarders,
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
         slip: o.slip.clone(),
         verify_timeout: o.verify_timeout.unwrap_or(migrate::DEFAULT_VERIFY_TIMEOUT),

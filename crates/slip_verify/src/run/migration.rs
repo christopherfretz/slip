@@ -205,6 +205,8 @@ pub struct MigrationReport {
     pub forwarder_diagnostic_points: BTreeSet<(usize, u64)>,
     /// Known determinate mismatch groups. Keyed by their normalized unit ID.
     pub forwarder_comparison_keys: BTreeSet<Digest>,
+    /// Readers whose determinate findings did not all have listed comparison keys.
+    pub forwarder_incomplete_comparisons: BTreeSet<Digest>,
     /// Failed declared-forwarder identities by exact post-image reader.
     pub forwarder_refusals: BTreeMap<Digest, BTreeSet<Digest>>,
     /// Exact post-image declarations whose own forwarder checks passed.
@@ -615,11 +617,19 @@ impl Report {
         let forwarder_comparison_keys = self
             .groups
             .values()
-            .filter(|g| !matches!(
-                g.shown.kind,
-                FindingKind::Indeterminate | FindingKind::DerivedIndeterminate
-            ))
+            .filter(|g| {
+                !matches!(
+                    g.shown.kind,
+                    FindingKind::Indeterminate | FindingKind::DerivedIndeterminate
+                )
+            })
             .filter_map(|g| g.shown.key)
+            .collect();
+        let forwarder_incomplete_comparisons = self
+            .not_verified
+            .values()
+            .filter(|row| row.findings.saturating_sub(row.indeterminate) > row.listed)
+            .map(|row| row.observer)
             .collect();
         let forwarder_refusals = site_overlay
             .into_iter()
@@ -650,6 +660,7 @@ impl Report {
             unparsed_files,
             forwarder_diagnostic_points,
             forwarder_comparison_keys,
+            forwarder_incomplete_comparisons,
             forwarder_refusals,
             forwarder_observations,
             forwarder_uses,

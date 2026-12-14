@@ -2020,8 +2020,8 @@ fn fold_once(
                 .and_modify(|old| *old = (*old).min(arm))
                 .or_insert(arm);
         } else if let (Some(UnitRef::Keyed(key)), UnitRef::Pinned | UnitRef::Fixed)
-            | (Some(UnitRef::Pinned | UnitRef::Fixed), UnitRef::Keyed(key)) =
-                (hold.holder, hold.routes[0].found)
+        | (Some(UnitRef::Pinned | UnitRef::Fixed), UnitRef::Keyed(key)) =
+            (hold.holder, hold.routes[0].found)
         {
             ordinary_seeds.entry(key).or_insert((file.clone(), hold.site));
         }

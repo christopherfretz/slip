@@ -246,7 +246,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                         .next()
                         .is_some()
                 {
-                    return refuse("forwarder_cut_seam".to_owned());
+                    return refuse(format!("forwarder_cut_seam:{b}:{}", run.lo));
                 }
                 previous.hi = run.hi;
                 previous.extent.hi = extent.hi;

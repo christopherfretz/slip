@@ -5,14 +5,6 @@
 //! alongside it.
 
 use std::collections::{BTreeMap, BTreeSet};
-
-/// The same generated pieces used in the W1 half, for exact-image attribution.
-pub fn forwarder_pieces(
-    forwarder: &slip_model::forwarders::Forwarder,
-    rule: &slip_model::migrate::MigrateRule,
-) -> Result<Vec<slip_model::Piece>, String> {
-    super::forwarders::render(std::iter::once(forwarder), rule).map(|(pieces, _)| pieces)
-}
 use std::ffi::OsStr;
 
 use slip_digest::query::Keys;
@@ -21,8 +13,20 @@ use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::edits::{Edits, PinSite, Place, Reason, tiers};
 use slip_model::editset::{Cause, EditSet, InsertSite, SetState};
+use slip_model::forwarders::Forwarder;
 use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::Ownership;
+
+/// The same generated pieces used in the W1 half, for exact-image attribution.
+///
+/// # Errors
+/// The planned target is outside the migration rule's original namespace.
+pub fn forwarder_pieces(
+    forwarder: &Forwarder,
+    rule: &MigrateRule,
+) -> Result<Vec<slip_model::Piece>, String> {
+    super::forwarders::render(std::iter::once(forwarder), rule).map(|(pieces, _)| pieces)
+}
 
 use super::blocks::{
     MigrateClaimBuilder, MigratePlan, finish_unit_plan, plan_blocks, unit_plan_input,

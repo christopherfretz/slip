@@ -738,8 +738,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         .map_err(crate::transform::failure)?;
 
         let mut judge_counts = judge::Counts::default();
+        judge_counts.forwarder_refusals = forwarders.map_refusals(&edit_set);
         final_judged = None;
         if (judge_offers.is_some() || !forwarders.is_empty())
+            && judge_counts.forwarder_refusals.is_empty()
             && failed.is_empty()
             && selected.len() == plan.observers.len()
             && tracks.iter().all(|t| t.round0_status == Status::Ok)
@@ -768,7 +770,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &offers,
                 &observed,
                 residue_proposals.as_ref().map_or(&empty, |p| &p.dropped),
-                || build_declared(&rule, &ownership, &fold_out, &store, &survey_shards, &forwarders),
+                || {
+                    build_declared(
+                        &rule,
+                        &ownership,
+                        &fold_out,
+                        &store,
+                        &survey_shards,
+                        &forwarders,
+                    )
+                },
                 &mut judge_driver,
                 err,
             )?;
@@ -859,8 +870,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     .as_bytes(),
             )?;
         }
-        let [forwarder_declarations, forwarder_names, forwarder_entities, forwarder_sites, forwarder_routes] =
-            forwarders.counts(&judge_counts.forwarder_uses);
+        let [
+            forwarder_declarations,
+            forwarder_names,
+            forwarder_entities,
+            forwarder_sites,
+            forwarder_routes,
+        ] = forwarders.counts(&judge_counts.forwarder_uses);
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
         let split = if refusal_pins.fallback_grows {
@@ -1023,8 +1039,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // applied. On a pin or round limit report the stop with an empty image.
         final_edit_set = if (pair_blocked || forwarders_unchecked) && stop_reason != "continue" {
             for track in &mut tracks {
-                let reason =
-                    if forwarders_unchecked { "forwarder_unchecked" } else { "directive_visibility_unknown" };
+                let reason = if forwarders_unchecked {
+                    "forwarder_unchecked"
+                } else {
+                    "directive_visibility_unknown"
+                };
                 track.mark_withheld_edits(reason);
             }
             None
@@ -2253,7 +2272,10 @@ fn render_summary_json(
         fields.push(("moved_pct_movable", moved_pct_json(movers, movable_stayers)));
         fields.push(("owned_units", json_u64(owned)));
         fields.push(("movable_units", json_u64(movers + movable_stayers)));
-        fields.push(("forwarders", forwarder_summary(fold, rounds.last(), overlay_id.is_some(), owned)));
+        fields.push((
+            "forwarders",
+            forwarder_summary(fold, rounds.last(), overlay_id.is_some(), owned),
+        ));
     }
     if let Some((last, previous)) = rounds.split_last()
         && let Some(mut total) = last.judge.clone()

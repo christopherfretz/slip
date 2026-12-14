@@ -189,7 +189,10 @@ pub struct ForwarderState {
 
 impl ForwarderState {
     /// Return how many new pairs were reinstated, retaining the first reason.
-    pub fn reinstate(&mut self, refused: impl IntoIterator<Item = (BridgePair, BridgeLimit)>) -> usize {
+    pub fn reinstate(
+        &mut self,
+        refused: impl IntoIterator<Item = (BridgePair, BridgeLimit)>,
+    ) -> usize {
         let mut old: BTreeMap<_, _> = self.reinstated.iter().copied().collect();
         let before = old.len();
         for (pair, reason) in refused {
@@ -288,6 +291,9 @@ impl FileForwarders {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let mut d = Decoder::new(bytes);
         let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(&d, "empty file forwarder section"));
+        }
         let mut entries = Vec::with_capacity(n.min(256));
         for _ in 0..n {
             let opening = d.uv()?;
@@ -341,9 +347,8 @@ impl<'a> ForwarderPaths<'a> {
     pub fn keys(&self) -> Option<(Digest, Digest)> {
         use crate::keys::Parent;
         use crate::migrate::namespace_parent;
-        let key = |path: &[&[u8]]| {
-            namespace_parent(&path.iter().map(|p| p.to_vec()).collect::<Vec<_>>())
-        };
+        let key =
+            |path: &[&[u8]]| namespace_parent(&path.iter().map(|p| p.to_vec()).collect::<Vec<_>>());
         match (key(&self.scope), key(&self.qualifier)) {
             (Parent::Unit(scope), Parent::Unit(qualifier)) => Some((scope, qualifier)),
             _ => None,
