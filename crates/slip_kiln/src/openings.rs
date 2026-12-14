@@ -291,6 +291,23 @@ pub fn placement_admissible(
     kiln_driver::placement_admissible(ast, sm, pp, file, offset)
 }
 
+/// Whether a paste is admissible relative to a file-written outer namespace
+/// opening (Kiln WP-5224, `kiln/spec/ast.md` §4.3.1).
+///
+/// # Errors
+/// The first placement refusal, or `NoRecord` without a preprocessing record.
+pub fn placement_admissible_in(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: Option<&PpRecord>,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+) -> Result<Placement, PlacementReason> {
+    let pp = pp.ok_or(PlacementReason::NoRecord)?;
+    kiln_driver::placement_admissible_in(ast, sm, pp, file, offset, outer)
+}
+
 /// Whether a macro of the unit is named like an identifier
 /// ([`macro_clear`]).
 #[derive(Clone, Debug, PartialEq, Eq)]

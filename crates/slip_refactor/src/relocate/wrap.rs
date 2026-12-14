@@ -263,7 +263,7 @@ fn trace_cut(unit: &Unit<'_>, root: &WrapRoot<'_>, block: u64, cut: u32) {
         value => format!("{value:?}"),
     };
     let global = describe(unit.placement_admissible(root.file, cut));
-    let scoped = describe(unit.placement_admissible_in(root.file, cut, root.decl));
+    let scoped = describe(openings::placement_admissible_in(unit.ast(), sm, unit.pp_record(), root.file, cut, root.decl));
     eprintln!("wp194\t{}\t{}\t{block}\t{cut}\t{global}\t{scoped}", name(root.file), root.open_offset);
 }
 
