@@ -788,7 +788,11 @@ fn collect_ordinary_definition(
                     (UnitRef::Keyed(holder), UnitRef::Keyed(found)) => Some(OrdinaryBridge {
                         pair: BridgePair { holder, candidate: found },
                         site,
-                        target: direct_bridge(ast, keys, candidate, rule),
+                        target: if udirs.is_empty() {
+                            direct_bridge(ast, keys, candidate, rule)
+                        } else {
+                            Err(BridgeLimit::UsingDirective)
+                        },
                     }),
                     _ => None,
                 };

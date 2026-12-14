@@ -46,9 +46,10 @@ pub enum BridgeLimit {
     UnnamedNamespace = 2,
     UsingDeclaration = 3,
     NotNamespaceFunction = 4,
-    NoAnchor = 5,
-    NotDeclaredBefore = 6,
-    PostImage = 7,
+    UsingDirective = 5,
+    NoAnchor = 6,
+    NotDeclaredBefore = 7,
+    PostImage = 8,
 }
 
 impl BridgeLimit {
@@ -58,6 +59,7 @@ impl BridgeLimit {
             Self::UnnamedNamespace => "unnamed_namespace",
             Self::UsingDeclaration => "using_declaration",
             Self::NotNamespaceFunction => "not_namespace_function",
+            Self::UsingDirective => "using_directive",
             Self::NoAnchor => "no_anchor",
             Self::NotDeclaredBefore => "not_declared_before",
             Self::PostImage => "post_image",
@@ -70,9 +72,10 @@ impl BridgeLimit {
             2 => Ok(Self::UnnamedNamespace),
             3 => Ok(Self::UsingDeclaration),
             4 => Ok(Self::NotNamespaceFunction),
-            5 => Ok(Self::NoAnchor),
-            6 => Ok(Self::NotDeclaredBefore),
-            7 => Ok(Self::PostImage),
+            5 => Ok(Self::UsingDirective),
+            6 => Ok(Self::NoAnchor),
+            7 => Ok(Self::NotDeclaredBefore),
+            8 => Ok(Self::PostImage),
             _ => Err(malformed(d, "unknown ordinary bridge limit")),
         }
     }
@@ -160,7 +163,7 @@ impl OrdinaryLookupFact {
                 Ok(target)
             } else {
                 let limit = BridgeLimit::decode(&d, code)?;
-                if limit > BridgeLimit::NotNamespaceFunction {
+                if limit >= BridgeLimit::NoAnchor {
                     return Err(malformed(&d, "runtime limit in ordinary lookup facts"));
                 }
                 Err(limit)
@@ -377,5 +380,49 @@ impl<'a> ForwarderPaths<'a> {
             ForwarderHalf::Trail => (moved, old),
         };
         Ok(Self { scope, qualifier })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::migrate::{HoldClass, HoldRoute, HoldRow, RouteKind};
+
+    use super::*;
+
+    const PAIR: BridgePair = BridgePair { holder: Digest([1; 32]), candidate: Digest([2; 32]) };
+
+    #[test]
+    fn kind_35_codec_preserves_legacy_requirements_and_all_sites() {
+        let holds = LookupHoldsFact::from_rows(vec![HoldRow {
+            site: 10,
+            class: HoldClass::HDep,
+            holder: Some(UnitRef::Keyed(PAIR.holder)),
+            routes: vec![HoldRoute { found: UnitRef::Keyed(PAIR.candidate), kind: RouteKind::OrdNs }],
+        }])
+        .unwrap();
+        let legacy = holds.into_ordinary_lookup_row();
+        let from_legacy = OrdinaryLookupFact::from_bytes(&legacy.payload).unwrap();
+        assert_eq!(from_legacy.holds, holds);
+        assert!(from_legacy.bridges.is_empty());
+
+        let decorated = OrdinaryLookupFact {
+            holds: holds.clone(),
+            bridges: [10, 32]
+                .into_iter()
+                .map(|site| OrdinaryBridge { pair: PAIR, site, target: Err(BridgeLimit::UsingDeclaration) })
+                .collect(),
+        };
+        let encoded = decorated.into_row();
+        assert_eq!(OrdinaryLookupFact::from_bytes(&encoded.payload).unwrap(), decorated);
+        assert_eq!(LookupHoldsFact::from_ordinary_lookup_bytes(&encoded.payload).unwrap(), holds);
+    }
+
+    #[test]
+    fn reinstated_pairs_round_trip_and_keep_the_first_failure() {
+        let mut state = ForwarderState::default();
+        assert_eq!(state.reinstate([(PAIR, BridgeLimit::NoAnchor)]), 1);
+        assert_eq!(state.reinstate([(PAIR, BridgeLimit::PostImage)]), 0);
+        assert_eq!(state.reinstated, [(PAIR, BridgeLimit::NoAnchor)]);
+        assert_eq!(ForwarderState::from_bytes(&state.to_bytes()).unwrap(), state);
     }
 }

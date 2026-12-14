@@ -613,13 +613,10 @@ impl Report {
             })
             .collect();
         let (parsed_readers, unparsed_files) = parse_coverage(overlay, &readers);
-        let ambiguity_candidates = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
-            .filter_map(|row| row.diagnostics.as_ref())
+        let bound = || site_overlay.into_iter().flat_map(|_| readers.values().copied());
+        let ambiguity_candidates = diagnosed_rows(bound())
             .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
             .collect();
-        let bound = || site_overlay.into_iter().flat_map(|_| readers.values().copied());
         let forwarder_refusals = forwarder_receipts(bound(), |row| &row.forwarder_refusals);
         let forwarder_observations = forwarder_receipts(bound(), |row| &row.forwarder_observations);
         let forwarder_uses = forwarder_receipts(bound(), |row| &row.forwarder_uses);
@@ -647,8 +644,7 @@ impl Report {
         &self,
         rows: impl Iterator<Item = &'a ObserverRow>,
     ) -> (BTreeSet<(usize, u64)>, BTreeSet<Digest>, BTreeSet<Digest>) {
-        let forwarder_diagnostic_points = rows
-            .filter_map(|row| row.diagnostics.as_ref())
+        let forwarder_diagnostic_points = diagnosed_rows(rows)
             .flat_map(|errors| errors.points.iter().copied())
             .collect();
         let forwarder_comparison_keys = self
@@ -730,6 +726,12 @@ impl Report {
             .map(|entry| entry.observer)
             .collect()
     }
+}
+
+fn diagnosed_rows<'a>(
+    rows: impl Iterator<Item = &'a ObserverRow>,
+) -> impl Iterator<Item = &'a PhysicalErrors> {
+    rows.filter_map(|row| row.diagnostics.as_ref())
 }
 
 fn parse_coverage(

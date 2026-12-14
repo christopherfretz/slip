@@ -8,7 +8,7 @@ use slip_model::edits::Side;
 use slip_model::editset::{Cause, EditSet};
 use slip_model::forwarders::{
     BASIS_FILE_EXT_FORWARDERS, BridgeLimit, BridgePair, FileForwarders, Forwarder, ForwarderHalf,
-    ForwarderPaths,
+    ForwarderPaths, ForwarderState,
 };
 use slip_model::hash::content_digest;
 use slip_model::migrate::MigrateRule;
@@ -36,6 +36,7 @@ pub(super) struct Forwarders {
 }
 
 pub(super) type Uses = BTreeMap<Digest, BTreeSet<ForwarderUse>>;
+pub(super) type Targets = BTreeMap<usize, BTreeSet<Digest>>;
 
 impl Forwarders {
     pub fn from_fold(fold: &FoldOutput, rule: &MigrateRule) -> Result<Self> {
@@ -137,16 +138,22 @@ impl Forwarders {
         certified: bool,
         uses: &Uses,
         tracks: &[UnitTrack],
+        state: &ForwarderState,
+        targets: &Targets,
     ) -> String {
         use std::fmt::Write;
         let mut out = String::new();
-        for e in &self.entries {
+        for &(pair, reason) in &state.reinstated {
+            let _ = writeln!(out, "reinstated\t{}\t{}\t{}", pair.holder, pair.candidate, reason.name());
+        }
+        for (index, e) in self.entries.iter().enumerate() {
             let id = e.declaration.id();
             let members: BTreeSet<_> = e.plan.uses.iter().map(|site| site.pair.candidate).collect();
             let holders: BTreeSet<_> = e.plan.uses.iter().map(|site| site.pair.holder).collect();
-            let join = |keys: BTreeSet<Digest>| {
+            let join = |keys: &BTreeSet<Digest>| {
                 keys.iter().map(Digest::to_string).collect::<Vec<_>>().join(",")
             };
+            let actual = targets.get(&index).map_or_else(String::new, join);
             let decision = e
                 .plan
                 .uses
@@ -163,13 +170,13 @@ impl Forwarders {
                 .join("::");
             let _ = writeln!(
                 out,
-                "{id}\t{}\t{}\t{}\t{namespace}\t{}\t{}\t{}\t{decision}",
+                "{id}\t{}\t{}\t{}\t{namespace}\t{}\trequested={}\tactual={actual}\tholders={}\t{decision}",
                 e.plan.half.name(),
                 String::from_utf8_lossy(&e.file),
                 e.plan.at,
                 String::from_utf8_lossy(&e.plan.target.spelling),
-                join(members),
-                join(holders),
+                join(&members),
+                join(&holders),
             );
             for site in &e.plan.uses {
                 let _ = writeln!(
@@ -339,6 +346,19 @@ impl Image<'_> {
         // Retry only the attributed failures first. Their parse failures
         // can hide otherwise valid blocks in the same units.
         if direct.is_empty() { missing } else { direct }
+    }
+
+    pub fn targets(&self, report: &MigrationReport) -> Targets {
+        self.ranges.iter().map(|(&index, span)| {
+            let entry = &self.forwarders.entries[index];
+            let file = content_digest(&entry.file);
+            let id = entry.declaration.id();
+            let targets = report.forwarder_observations.values().flatten()
+                .filter(|row| row.file == file && row.forwarder == id && span.contains(&row.offset))
+                .flat_map(|row| row.targets.iter().copied())
+                .collect();
+            (index, targets)
+        }).collect()
     }
 }
 

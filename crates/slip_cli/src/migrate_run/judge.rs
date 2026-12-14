@@ -109,6 +109,7 @@ pub(super) struct Counts {
     pub unattributed: BTreeSet<Digest>,
     pub forwarder_refusals: BTreeMap<BridgePair, BridgeLimit>,
     pub forwarder_uses: super::forwarders::Uses,
+    pub forwarder_targets: super::forwarders::Targets,
 }
 
 #[derive(Clone, Debug)]
@@ -348,6 +349,7 @@ impl Basis<'_> {
                 })?;
             counts.forwarder_refusals = forwarder_image.refusals(&overlay, &checked, self.tracks);
             counts.forwarder_uses.clone_from(&checked.forwarder_uses);
+            counts.forwarder_targets = forwarder_image.targets(&checked);
             let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
             let rechecked = driver.limit_pair_fallback(
                 &mut repairs,

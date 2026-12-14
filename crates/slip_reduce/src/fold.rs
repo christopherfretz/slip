@@ -4305,6 +4305,7 @@ fn ordinary_bridge_arm(limit: BridgeLimit) -> &'static str {
         BridgeLimit::UnnamedNamespace => "ordinary_lookup:unnamed_namespace",
         BridgeLimit::UsingDeclaration => "ordinary_lookup:using_declaration",
         BridgeLimit::NotNamespaceFunction => "ordinary_lookup:not_namespace_function",
+        BridgeLimit::UsingDirective => "ordinary_lookup:using_directive",
         BridgeLimit::NoAnchor => "ordinary_lookup:no_anchor",
         BridgeLimit::NotDeclaredBefore => "ordinary_lookup:not_declared_before",
         BridgeLimit::PostImage => "ordinary_lookup:post_image",

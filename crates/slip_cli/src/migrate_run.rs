@@ -857,7 +857,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             state.reinstate(judge_counts.forwarder_refusals.iter().map(|(&pair, &why)| (pair, why)))
         }) as u64;
         refusal_pins.fallback_grows |= reinstated > 0;
-        if forwarder_state.is_some() {
+        if let Some(state) = &forwarder_state {
             write_store_file_atomic(
                 &store,
                 &format!("forwarders-explain.{round}"),
@@ -867,6 +867,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         final_judged.is_some(),
                         &judge_counts.forwarder_uses,
                         &tracks,
+                        state,
+                        &judge_counts.forwarder_targets,
                     )
                     .as_bytes(),
             )?;

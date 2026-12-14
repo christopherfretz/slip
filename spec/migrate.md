@@ -1049,8 +1049,9 @@ one side. A forwarder-aware payload starts with a zero byte, followed by
 the length-prefixed legacy payload and a non-empty sorted list of
 `(holder key, candidate key, site offset, status)` incidences. A zero
 status carries the candidate's Kiln designator. Other statuses mark an
-unnamed namespace, an existing using-declaration, or a name outside the
-namespace-function class. Every keyed pair has an incidence. The
+unnamed namespace, a route through an existing using-declaration or
+using-directive, or a name outside the namespace-function class. Every
+keyed pair has an incidence. The
 incidences retain every site even when the legacy rows coalesce a pair.
 An unavailable route record or
 canonical endpoint for an applicable candidate fails closed as
