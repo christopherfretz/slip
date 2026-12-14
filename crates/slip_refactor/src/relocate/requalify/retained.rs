@@ -7,7 +7,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, SplitSegment};
+use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, SplitDirectivePair, SplitSegment};
 use slip_kiln::kiln::ast::written_refs::RefRole;
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
@@ -23,14 +23,14 @@ use super::world::World;
 use crate::relocate::blocks::RootSegments;
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER};
 
-struct Projection {
-    edited: Vec<DeclId>,
-    segments: Vec<OpeningWrapSegment>,
-    pair_boundaries: BTreeMap<Loc, BoundarySide>,
+pub(super) struct Projection {
+    pub(super) edited: Vec<DeclId>,
+    pub(super) segments: Vec<OpeningWrapSegment>,
+    pub(super) pair_boundaries: BTreeMap<Loc, BoundarySide>,
 }
 
 impl Projection {
-    fn from_plan(
+    pub(super) fn from_plan(
         unit: &Unit<'_>,
         openings: &[(DeclId, Option<&RootSegments>)],
     ) -> Result<Self, SplitSegmentRefusal> {
@@ -152,7 +152,7 @@ pub(super) fn namespace_projection<'u>(
     NamespaceLookupAt::with_split_segments(unit.ast(), unit.sm(), &segments, new_root, &[]).ok()
 }
 
-fn added_directive<'a>(
+pub(super) fn added_directive<'a>(
     unit: &Unit<'_>,
     decl: DeclId,
     file: FileId,
@@ -194,12 +194,15 @@ pub(super) fn session<'u>(
     rows: &[Row],
     after_image: &AfterImage,
 ) -> Result<Option<Proof<'u>>, String> {
-    let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+    let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
         return Ok(None);
     };
-    let (Some(openings), Some(pp), Ok(new_root)) =
-        (world.retained_openings(), unit.pp_record(), std::str::from_utf8(new_root))
-    else {
+    let (Some(openings), Some(pp), Ok(old_root), Ok(new_root)) = (
+        world.retained_openings(),
+        unit.pp_record(),
+        std::str::from_utf8(old_root),
+        std::str::from_utf8(new_root),
+    ) else {
         return Ok(None);
     };
     let ast = unit.ast();
@@ -211,7 +214,19 @@ pub(super) fn session<'u>(
         return Ok(None);
     }
     let new_root = ast.symbols().intern(new_root);
-    let projection = if world.has_wrapped_openings() {
+    let mut omitted = None;
+    for (&decl, applied) in after_image {
+        if let UdirEdit::Pair { path, omit_guard: true, .. } = &applied.edit {
+            let old_root = ast.symbols().intern(old_root);
+            let path =
+                std::iter::once(old_root).chain(path.iter().skip(1).copied()).collect::<Vec<_>>();
+            if omitted.replace((decl, path)).is_some() {
+                // Kiln can certify one in-place nomination replacement.
+                return Ok(None);
+            }
+        }
+    }
+    let projection = if omitted.is_some() || world.has_wrapped_openings() {
         match Projection::from_plan(unit, &openings) {
             Ok(projection) => {
                 check_coverage(&projection.edited, &projection.segments)?;
@@ -225,7 +240,15 @@ pub(super) fn session<'u>(
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { return Ok(None) };
+        let UdirEdit::Pair { file, at, path, rooted, omit_guard, .. } = &applied.edit else {
+            return Ok(None);
+        };
+        if *omit_guard {
+            continue;
+        }
+        if *rooted && omitted.is_some() {
+            return Ok(None);
+        }
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
             Err(refusal) => return Ok(Some(Err(refusal))),
@@ -236,15 +259,27 @@ pub(super) fn session<'u>(
     additions.sort_unstable_by_key(|(decl, _)| *decl);
     let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
     let result = if let Some(projection) = projection {
-        RequalSession::with_split_segments(
-            ast,
-            sm,
-            pp,
-            &projection.edited,
-            &projection.segments,
-            new_root,
-            &additions,
-        )
+        if let Some((retained_directive, retained)) = omitted {
+            RequalSession::with_split_directive_pair(
+                ast,
+                sm,
+                pp,
+                (&projection.edited, &projection.segments),
+                new_root,
+                &additions,
+                SplitDirectivePair { retained_directive, retained: &retained, guard: None },
+            )
+        } else {
+            RequalSession::with_split_segments(
+                ast,
+                sm,
+                pp,
+                &projection.edited,
+                &projection.segments,
+                new_root,
+                &additions,
+            )
+        }
     } else {
         let mut roots: Vec<_> = openings.into_iter().map(|(root, _)| root).collect();
         roots.sort_unstable();
