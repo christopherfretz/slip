@@ -50,6 +50,8 @@ pub struct ParseOptions<'a> {
     /// Kiln `spec/pp.md` "Preprocessing record"), which the closure reads
     /// as [`Unit::pp_record`].
     pub pp_record: bool,
+    /// Resolve literal skipped include operands in Kiln's preprocessing record.
+    pub resolve_skipped_includes: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) and
     /// its declaration-extent table (§19), which the closure reads through
     /// [`crate::written`]. Passed to Kiln via `FrontEndOptions::written_refs`
@@ -1252,6 +1254,7 @@ fn fe_options(
     let mut fe = FrontEndOptions::default();
     fe.response_files = false;
     fe.pp_record = options.pp_record;
+    fe.pp_record_resolve_skipped = options.resolve_skipped_includes;
     // WP-180's `macro_walk` requires macro definitions, `#undef`s, push/pop
     // events, and condition reads, which `PpRecordScope::Structure` omits
     // (Kiln #976 / WP-3729). Request `-fkiln-pp-record=full` explicitly.

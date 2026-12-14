@@ -593,6 +593,7 @@ fn map_shard_survey(
     let options = placement.map(|(_, pass)| pass.options());
     let checks = placement.and_then(|(_, pass)| pass.policy());
     parse.placement = options.as_ref();
+    parse.resolve_skipped_includes = options.is_some();
     parse.placement_checks = checks.as_ref();
     parse.lookups = true;
     parse.written = true;
@@ -839,6 +840,7 @@ fn map_placement_check(
 ) -> Result<Shard, String> {
     let mut parse = ParseOptions::default();
     parse.pp_record = true;
+    parse.resolve_skipped_includes = true;
     let (shard, evidence) =
         parse_observer_with(observer, Phase::Map, round, parse, |unit| pass.evidence(unit))?;
     if shard.outcome.status == Status::Ok
@@ -881,6 +883,7 @@ fn map_shard_migrate_plan(
     let fact_options = mp.fact_placement.as_ref().map(placement::Pass::options);
     let mut parse = ParseOptions::default();
     parse.placement = placement_options.as_ref();
+    parse.resolve_skipped_includes = placement_options.is_some() || fact_options.is_some();
     parse.placement_checks = placement_checks.as_ref();
     parse.fact_placement = fact_options.as_ref().map(|options| slip_kiln::PlacementPolicy {
         options,
