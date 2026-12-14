@@ -631,6 +631,137 @@ fn finish(
     Ok(out)
 }
 
+thread_local! {
+    static PROBE_CENSUS: std::cell::RefCell<Option<ProbeCensus>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Default)]
+struct ProbeCensus {
+    admitted: BTreeSet<WrittenRefId>,
+    rows: Vec<String>,
+}
+
+#[doc(hidden)]
+pub fn probe_ordinary(admitted: BTreeSet<WrittenRefId>, run: impl FnOnce()) -> Vec<String> {
+    let state = ProbeCensus { admitted, rows: Vec::new() };
+    PROBE_CENSUS.with(|slot| assert!(slot.replace(Some(state)).is_none()));
+    run();
+    PROBE_CENSUS.with(|slot| slot.take().unwrap().rows)
+}
+
+#[allow(clippy::too_many_arguments, reason = "diagnostic census of the original kind-35 row")]
+fn probe_row(
+    ast: &Ast,
+    refs: &WrittenRefs,
+    id: WrittenRefId,
+    candidate: DeclId,
+    file: &[u8],
+    site: u64,
+    holder: UnitRef,
+    found: UnitRef,
+    owner: DeclId,
+    (selected, selections): (Option<&BTreeSet<DeclId>>, &Selections<'_>),
+    is_owned: bool,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+) {
+    let row = refs.get(id);
+    let (mut witnessed, mut ordinary, mut both) = (false, false, false);
+    let origin = ast.first(candidate);
+    let group = refs.selection_group(ast, &selections.coverage, id).ok();
+    for entry in std::iter::once(id).chain(group.into_iter().flat_map(|g| g.twins)) {
+        let pattern = refs.get(entry);
+        let mut classify = |how, chosen, builtin: bool| {
+            witnessed = true;
+            if chosen && !builtin {
+                ordinary |= how == RefLookup::Unqualified;
+                both |= how == RefLookup::Both;
+            }
+        };
+        for found in selections.specs.get(&entry).into_iter().flatten().copied() {
+            let how =
+                if found.how == RefLookup::None { found.default_how(pattern) } else { found.how };
+            let chosen = refs.spec_routes(found).iter().any(|r| {
+                matches!(r.kind, KilnRouteKind::Ordinary { .. })
+                    && ast.first(r.found) == origin
+                    && refs.spec_route_selected(found, r)
+            });
+            classify(how, chosen, found.flags & SPEC_BUILTIN != 0);
+        }
+        for found in selections.substs.get(&entry).into_iter().flatten().copied() {
+            if found.flags & SUBST_DEPENDENT != 0 {
+                continue;
+            }
+            let how =
+                if found.how == RefLookup::None { found.default_how(pattern) } else { found.how };
+            let chosen = refs.subst_routes(found).iter().any(|r| {
+                matches!(r.kind, KilnRouteKind::Ordinary { .. })
+                    && ast.first(r.found) == origin
+                    && refs.subst_route_selected(found, r)
+            });
+            classify(how, chosen, found.flags & SPEC_BUILTIN != 0);
+        }
+    }
+    let k1 = match refs.selection_coverage(ast, &selections.coverage, id) {
+        SelectionCoverage::Incomplete(gap) => gap.class(),
+        SelectionCoverage::Complete if selected.is_none() => "incomplete-route-join",
+        SelectionCoverage::Complete => "-",
+    };
+    let k3 = match (ordinary, both) {
+        (true, true) => "ordinary+both",
+        (true, false) => "ordinary",
+        (false, true) => "both",
+        (false, false) => "-",
+    };
+    if let Some(selected) = selected {
+        assert_eq!(selected.contains(&origin), k3 != "-");
+    }
+    let k4 =
+        is_using_shadow(ast, candidate) && !ns_cache.under_from(ast, ast.strip_shadow(candidate));
+    let k5 = refs.template_args(id).is_some();
+    let op = row.role == RefRole::Operator;
+    let unit_ref = |u| match u {
+        UnitRef::Keyed(d) => format!("{d}"),
+        UnitRef::Fixed => "fixed".to_owned(),
+        UnitRef::Pinned => "pinned".to_owned(),
+    };
+    let mut decl = Some(owner);
+    let mut static_assert = false;
+    for _ in 0..128 {
+        let Some(d) = decl else { break };
+        if ast.decls.get(d).kind() == DeclKind::StaticAssert {
+            static_assert = true;
+            break;
+        }
+        decl = ast.decls.lexical_ctx(d).filter(|&p| p != d);
+    }
+    PROBE_CENSUS.with_borrow_mut(|probe| {
+        let Some(probe) = probe else { return };
+        let k2 = if static_assert {
+            "static_assert"
+        } else if !is_owned {
+            "unowned_definition"
+        } else if matches!(keys.key_id(owner), Err(slip_digest::query::NoKey::ContentKeyed)) {
+            "content_keyed"
+        } else if !probe.admitted.contains(&id) {
+            "no_admitted_set"
+        } else {
+            "-"
+        };
+        let path = file.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        probe.rows.push(format!(
+            "{path}\t{site}\t{}\t{}\t{}\t{k1}\t{k2}\t{k3}\t{}\t{}\t{}",
+            unit_ref(holder),
+            unit_ref(found),
+            if op { "operator" } else { "named" },
+            u8::from(k4),
+            u8::from(k5),
+            u8::from(witnessed),
+        ));
+    });
+}
+
 /// One observer's completed selection rows indexed by written entry.
 struct Selections<'a> {
     coverage: SelectionCoverageIndex,
@@ -651,6 +782,17 @@ impl<'a> Selections<'a> {
             }
         }
         Self { coverage: refs.selection_coverage_index(ast, sm), specs, substs }
+    }
+
+    fn witnessed(&self, ast: &Ast, refs: &WrittenRefs, id: WrittenRefId) -> bool {
+        let group = refs.selection_group(ast, &self.coverage, id).ok();
+        std::iter::once(id).chain(group.into_iter().flat_map(|g| g.twins)).any(|entry| {
+            self.specs.contains_key(&entry)
+                || self
+                    .substs
+                    .get(&entry)
+                    .is_some_and(|rows| rows.iter().any(|row| row.flags & SUBST_DEPENDENT == 0))
+        })
     }
 
     fn ordinary_found(
@@ -755,6 +897,17 @@ fn collect_ordinary_definition(
     if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
     {
         return Ok(());
+    }
+    if PROBE_CENSUS.with_borrow(Option::is_some)
+        && let Some((selections, _)) = selection.as_ref()
+        && selections.witnessed(ast, refs, id)
+        && let Ok((file, site)) = resolve_site(sm, main_file, file_cache, row.range.lo)
+    {
+        let path = file.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let role = if row.role == RefRole::Operator { "operator" } else { "named" };
+        PROBE_CENSUS.with_borrow_mut(|probe| {
+            probe.as_mut().unwrap().rows.push(format!("witness\t{path}\t{site}\t{role}"));
+        });
     }
     let Some(found) = refs.found_at_definition(id).filter(|set| set.how == RefLookup::Unqualified)
     else {
@@ -876,7 +1029,7 @@ fn collect_ordinary_definition(
             credit_paired_route(&udirs, found, paired_reach);
             continue;
         }
-        for &holder in &holder_units {
+        for (&holder, &owner) in holder_units.iter().zip(holders) {
             // A directive in the holder's or the candidate's own text adds no endpoint.
             let others: Vec<UnitRef> =
                 directives.iter().copied().filter(|&d| d != holder && d != found).collect();
@@ -886,6 +1039,31 @@ fn collect_ordinary_definition(
                 continue;
             }
             if others.is_empty() {
+                if PROBE_CENSUS.with_borrow(Option::is_some) {
+                    let audit_owner =
+                        if row.role == RefRole::Operator { refs.text_owner(owner) } else { owner };
+                    let is_owned = file_cache
+                        .expansion_file(sm, ast.decls.get(audit_owner).loc())
+                        .is_some_and(|(_, class)| class == FileClass::Owned);
+                    probe_row(
+                        ast,
+                        refs,
+                        id,
+                        candidate,
+                        &file,
+                        site,
+                        holder,
+                        found,
+                        owner,
+                        (
+                            selected.as_ref(),
+                            selection.as_ref().expect("selection enabled in census").0,
+                        ),
+                        is_owned,
+                        keys,
+                        ns_cache,
+                    );
+                }
                 if required && let Some((_, required)) = &mut selection {
                     required.entry(file.clone()).or_default().insert((holder, found));
                 }

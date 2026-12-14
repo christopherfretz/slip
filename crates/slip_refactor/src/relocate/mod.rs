@@ -14,6 +14,8 @@ pub(crate) mod fates;
 #[doc(hidden)]
 pub mod harness;
 mod holds;
+#[doc(hidden)]
+pub use holds::probe_ordinary;
 mod keyless;
 mod members;
 mod ownership;

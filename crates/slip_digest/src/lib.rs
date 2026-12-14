@@ -280,7 +280,7 @@ pub use owned::{Class, ReadOnly, ReadOnlyFiles};
 pub use relax::{
     Candidate, CandidateKind, MarkedPart, Relax, RelaxMissing, RelaxTables, RelaxedSite,
     RelaxedUnit, SetElem, SetElemMeta, SetSiteData, SiteDecision, SiteKind, SitePredicate,
-    StringSiteData, encode_marked_content, encode_sel,
+    StringSiteData, encode_marked_content, encode_sel, probe_admitted,
 };
 pub use relax_str::{MarkableEdit, RelaxSide, markable_edits_from_overlay};
 pub use rule_use::{CutDetail, Declares, RebuiltOutput};

@@ -258,7 +258,11 @@ pub struct FoldOptions {
     pub unlisted_readonly: bool,
     /// Every observer declared by the closed-world plan supplied a usable survey.
     pub selection_coverage: bool,
+    /// A read-only counterfactual's exact surviving kind-35 rows.
+    pub probe_ordinary: Option<ProbeOrdinary>,
 }
+
+pub type ProbeOrdinary = HashSet<(Vec<u8>, UnitRef, UnitRef)>;
 
 impl fmt::Debug for FoldOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -299,6 +303,7 @@ impl FoldOptions {
             derived,
             unlisted_readonly: false,
             selection_coverage: false,
+            probe_ordinary: None,
         }
     }
 }
@@ -1787,6 +1792,13 @@ fn fold_from_summary(
                         }
                         let holder = hold.holder.expect("ordinary route has a holder");
                         let found = hold.routes[0].found;
+                        if options
+                            .probe_ordinary
+                            .as_ref()
+                            .is_some_and(|rows| !rows.contains(&(blob.file.clone(), holder, found)))
+                        {
+                            continue;
+                        }
                         match (holder, found) {
                             (UnitRef::Keyed(a), UnitRef::Keyed(b)) if a != b => {
                                 ordinary_edges.entry(a).or_default().insert(b);
@@ -2197,6 +2209,31 @@ fn fold_from_summary(
             (StayReason::S7Primary, s7_arm)
         }
     };
+    if std::env::var_os("SLIP_PROBE_C6_GRAPH").is_some() {
+        for (key, reasons) in &stay_set {
+            for reason in reasons {
+                let arm = prov.get(&(*key, *reason)).map_or("", |p| p.arm.as_str());
+                eprintln!("c6-seed\t{key}\t{reason:?}\t{arm}");
+            }
+        }
+        for (kind, edges) in [
+            ("s6", &ordinary_edges),
+            ("s7", &primary_to_dependents),
+            ("s7", &dependent_to_primaries),
+        ] {
+            for (from, next) in edges {
+                for to in next {
+                    let kind =
+                        if kind == "s7" && physical_friends.contains(&unordered_link(*from, *to)) {
+                            "friend"
+                        } else {
+                            kind
+                        };
+                    eprintln!("c6-edge\t{kind}\t{from}\t{to}");
+                }
+            }
+        }
+    }
     // Fixed-point loop: bidirectional links (worklist, O(V + E) total, WA4)
     // and pluggable rules, with an explicit iteration cap that fails closed.
     let mut s7_frontier: Vec<Digest> = stay_set.keys().copied().collect();

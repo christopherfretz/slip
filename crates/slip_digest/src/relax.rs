@@ -21,6 +21,18 @@ use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
+thread_local! {
+    static PROBE_ADMITTED: std::cell::RefCell<Option<BTreeSet<WrittenRefId>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[doc(hidden)]
+pub fn probe_admitted(run: impl FnOnce()) -> BTreeSet<WrittenRefId> {
+    PROBE_ADMITTED.with(|rows| assert!(rows.replace(Some(Default::default())).is_none()));
+    run();
+    PROBE_ADMITTED.with(|rows| rows.take().unwrap())
+}
+
 pub use slip_model::relaxed::{RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{
     frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked,
@@ -1560,6 +1572,11 @@ fn finalize_set_site(
     match join {
         SetJoin::Pattern { entries, site_name } => {
             let (sel_rows, rows) = crate::gpat::encode_sel_rows(w, entries, specs_by_entry)?;
+            PROBE_ADMITTED.with_borrow_mut(|seen| {
+                if let Some(seen) = seen {
+                    seen.extend(entries.iter().map(|&(_, id)| id));
+                }
+            });
             let chain = entries.first().map_or(crate::gpat::Chain::Closed, |&(_, id)| {
                 rule_scope.chain_on_lexical_chain(w.ast, w.sm, w.rules, id, *site_name)
             });
