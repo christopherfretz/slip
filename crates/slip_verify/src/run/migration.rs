@@ -234,6 +234,17 @@ pub(super) struct ObserverRow {
     forwarder_uses: BTreeSet<ForwarderUse>,
 }
 
+fn forwarder_receipts<'a, T: Clone + 'a>(
+    readers: impl Iterator<Item = &'a ObserverRow>,
+    receipts: impl Fn(&'a ObserverRow) -> &'a BTreeSet<T>,
+) -> BTreeMap<Digest, BTreeSet<T>> {
+    readers
+        .map(|row| (row.id, receipts(row)))
+        .filter(|(_, set)| !set.is_empty())
+        .map(|(id, set)| (id, set.clone()))
+        .collect()
+}
+
 impl ObserverRow {
     pub(super) fn new(
         id: Digest,
@@ -601,24 +612,10 @@ impl Report {
             .filter_map(|row| row.diagnostics.as_ref())
             .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
             .collect();
-        let forwarder_refusals = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
-            .filter(|row| !row.forwarder_refusals.is_empty())
-            .map(|row| (row.id, row.forwarder_refusals.clone()))
-            .collect();
-        let forwarder_observations = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
-            .filter(|row| !row.forwarder_observations.is_empty())
-            .map(|row| (row.id, row.forwarder_observations.clone()))
-            .collect();
-        let forwarder_uses = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
-            .filter(|row| !row.forwarder_uses.is_empty())
-            .map(|row| (row.id, row.forwarder_uses.clone()))
-            .collect();
+        let bound = || site_overlay.into_iter().flat_map(|_| readers.values().copied());
+        let forwarder_refusals = forwarder_receipts(bound(), |row| &row.forwarder_refusals);
+        let forwarder_observations = forwarder_receipts(bound(), |row| &row.forwarder_observations);
+        let forwarder_uses = forwarder_receipts(bound(), |row| &row.forwarder_uses);
         Some(MigrationReport {
             verdict,
             run_wide_failure,

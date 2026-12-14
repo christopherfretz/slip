@@ -589,17 +589,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
     } else {
         Vec::new()
     };
-    let existing_openings = if opened.version >= 6 {
-        o.existing_openings = d.offset();
-        dec_list(&mut d, Some(&mut o.existing_opening_at), |d| {
-            let key = d.digest()?;
-            o.existing_opening_file_at.push(d.offset());
-            let file = d.bytes()?.to_vec();
-            Ok(ExistingOpening { key, file })
-        })?
-    } else {
-        Vec::new()
-    };
+    let existing_openings = decode_openings(&mut d, &mut o, opened.version)?;
     let forwarders = if opened.version >= 7 {
         o.forwarders = d.offset();
         dec_list(&mut d, Some(&mut o.forwarder_at), |d| {
@@ -632,6 +622,23 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
         return Err(malformed(o.of(l), what));
     }
     Ok((x, opened.extras, opened.content_id, opened.version))
+}
+
+fn decode_openings(
+    d: &mut Decoder<'_>,
+    o: &mut Offsets,
+    version: u32,
+) -> Result<Vec<ExistingOpening>> {
+    if version < 6 {
+        return Ok(Vec::new());
+    }
+    o.existing_openings = d.offset();
+    dec_list(d, Some(&mut o.existing_opening_at), |d| {
+        let key = d.digest()?;
+        o.existing_opening_file_at.push(d.offset());
+        let file = d.bytes()?.to_vec();
+        Ok(ExistingOpening { key, file })
+    })
 }
 
 /// The offsets [`violation`]'s locations name in a binary file.
