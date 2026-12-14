@@ -1,0 +1,2 @@
+-191 R3 head d62df7c1d SupportTests (Kiln 1a397ef62): moved 1408/3889, wrong 0, refused 129. Runner log: runner.log.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
