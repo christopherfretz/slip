@@ -5844,6 +5844,35 @@ fn one_declining(
     .unwrap()
 }
 
+/// WP-448 and `spec/migrate.md` §11.4. An operator can use the split
+/// projection only if its required nomination actually has a replacement
+/// claim. Withdraw that claim after Kiln gives its answer, as a conflicting
+/// landing can do, and require the planner to regenerate without it.
+#[test]
+fn wp448_a_declined_nomination_withdraws_the_retained_declarator_receipt() {
+    let dep = "namespace legacy {
+int anchor();
+namespace detail { struct Big { int v; Big operator+(long) const; }; }
+}
+";
+    let source = "#include \"dep/keep.h\"
+namespace legacy { int owned_fn() { return 1; } namespace detail { int moving() { return 2; } } }
+using namespace legacy;
+using namespace detail;
+Big detail::Big::operator+(long b) const { return Big{v + int(b)}; }
+int user() { return owned_fn() + anchor() + moving() + (Big{1} + 2).v; }
+";
+    let files = [("dep/keep.h", dep), ("a.cpp", source)];
+    let control = one("wp448-nomination-emitted", &files, Some("dep"), "");
+    assert_eq!(control.claim("a.cpp", "detail").image, "::legacy::detail");
+    assert_eq!(control.claim("a.cpp", "detail::Big").image, "legacy::detail::Big");
+
+    let declined =
+        one_declining("wp448-nomination-withdrawn", &files, Some("dep"), "", &["4:detail"]);
+    let declarator = declined.claim("a.cpp", "detail::Big");
+    assert_ne!(declarator.stance, Stance::Replace, "{declarator:?}\n{}", dump(&declined));
+}
+
 /// A refusal claim with `reason` and at least one pin.
 fn assert_refused(s: &Seen, file: &str, text: &str, reason: Reason) {
     let c = s.claim(file, text);
