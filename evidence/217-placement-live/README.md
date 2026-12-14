@@ -1,4 +1,6 @@
-# Placement after an inactive constant fallback
+# Placement after conditional macro definitions
+
+## Inactive constant fallback
 
 Kiln `8cf3da2062fc765c0d761362501575eb3d2e9461` on Linux with glibc.
 `uint64-max.cpp` is one C++17 translation unit. At byte 164, immediately
@@ -15,6 +17,24 @@ whether Kiln can prove neutrality for this numeric token-paste alias, or
 certify that the inactive fallback arm is immaterial to this cut and
 return the A6 arm receipt. The A5 allowlist excludes the name until
 there is a proof.
+
+## Live visibility attribute arm
+
+`visibility.cpp` is one C++17 translation unit with no extra flags. At
+byte 235, before `int stay();`, strict, A6 alone and qualified A5+A6 all
+return `ConditionalArmChangesScope`. The refusal names the taken
+`#if !defined(ALT)` arm at byte 38. Its inactive sibling starts at
+120 and the chain closes at 152. The two macro bodies contain a balanced
+visibility attribute or an empty replacement. The file also tests the
+externally open macro name and later undefines it.
+
+Discovery accepts the cut with A5 dependencies `Unknown` and no A6
+dependency. Removing the one use of the macro from the declaration
+makes strict placement succeed. This isolates the same live-arm
+refusal and discovery shape seen through `abi-breaking.h` when
+placing cuts in CommandLine.h and ADL.h.
+
+## Commands
 
 From the probe checkout, initialize the `kiln` submodule and build
 `slip_kiln` and `slip_model` in a fresh target directory. Link the runner
@@ -36,5 +56,8 @@ rustc --edition=2024 -L "dependency=$deps" \
 mkdir -p "$CARGO_TARGET_DIR/scratch"
 "$CARGO_TARGET_DIR/repro" "$CARGO_TARGET_DIR/scratch" \
     evidence/217-placement-live/uint64-max.cpp
+"$CARGO_TARGET_DIR/repro" "$CARGO_TARGET_DIR/scratch" \
+    evidence/217-placement-live/visibility.cpp
 clang++ -fsyntax-only -std=c++17 evidence/217-placement-live/uint64-max.cpp
+clang++ -fsyntax-only -std=c++17 evidence/217-placement-live/visibility.cpp
 ```
