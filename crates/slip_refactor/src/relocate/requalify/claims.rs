@@ -74,6 +74,7 @@ use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::pp::{NoWritten, Place, SpelledIn};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
+use slip_kiln::openings::probe_placement_options;
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
@@ -374,6 +375,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 pp,
                 &slip_kiln::kiln::ast::NsCounterfactual::NONE,
             )
+            .with_placement_options(probe_placement_options())
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
