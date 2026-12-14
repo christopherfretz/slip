@@ -39,7 +39,7 @@ use slip_model::transform::Ownership;
 use super::super::blocks::{
     MigrateClaimBuilder, RootSegments, opening_anchor, opening_file_span, opening_start,
 };
-use super::super::members::file_span_offsets;
+use super::super::members::{file_span_offsets, include_offset_in_file};
 use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
 
 /// Bound on every walk up a context chain.
@@ -466,9 +466,9 @@ impl<'u> World<'u> {
     /// namespace opening (a nested opening is its own carrier), at the span its
     /// member row is recorded at (`members.rs`'s `file_span_offsets`). A using-shadow
     /// is written by its using-declaration (Kiln's `shadow_using`), whose span its
-    /// unit shares (`members.rs`'s `shadow_units`). Text in no segment of the root's
-    /// file (an `#include`d header, a macro expansion) is in no run: `M`. A carrier
-    /// across a segment boundary is `Out`, which H reports.
+    /// unit shares (`members.rs`'s `shadow_units`). Included declarations use
+    /// the directive that placed them in this opening. A carrier across a
+    /// segment boundary is `Out`, which H reports.
     fn segment_side(&self, segs: &RootSegments, d: DeclId) -> Side {
         let ast = self.ast;
         // Kiln lists implicit variable-template instances among an
@@ -507,8 +507,14 @@ impl<'u> World<'u> {
         } else {
             file_span_offsets(self.sm, ext.full)
         };
-        let Some((file, lo, hi)) = span else { return Side::M };
-        if file != segs.file || hi <= segs.body_lo || segs.body_hi <= lo {
+        let Some((file, mut lo, mut hi)) = span else { return Side::M };
+        if file != segs.file {
+            let Some(at) = include_offset_in_file(self.sm, segs.file, ext.full.lo) else {
+                return Side::M;
+            };
+            (lo, hi) = (at, at);
+        }
+        if hi <= segs.body_lo || segs.body_hi <= lo {
             return Side::M;
         }
         segs.segments
