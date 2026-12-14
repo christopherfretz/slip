@@ -12,7 +12,7 @@ mod judge;
 mod landings;
 pub mod propose;
 pub mod rejected;
-mod retained;
+pub(super) mod retained;
 pub mod rows;
 mod spell;
 mod udir;

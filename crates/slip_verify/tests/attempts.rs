@@ -7,7 +7,7 @@
 
 use slip_model::Digest;
 use slip_model::digests::{Group, GroupClass, Unit, group_digest};
-use slip_model::relaxed::AttemptFeed;
+use slip_model::relaxed::{AttemptFeed, RelaxedSite, RelaxedUnit, SiteKind};
 use slip_model::verdict::FindingKind;
 use slip_verify::compare::{Comparison, Exemptions, RelaxedContext, compare_groups_relaxed};
 
@@ -92,6 +92,57 @@ fn one_sided_attempt_with_its_holders_equal_is_accepted() {
     assert!(c.findings.is_empty(), "{:?}", c.findings);
     assert_eq!(c.relaxed_stats.attempts_accepted, 1);
     assert_eq!(c.relaxed_stats.attempts_unproven, 0);
+}
+
+#[test]
+fn a_stringized_holder_does_not_discharge_an_unattributed_attempt() {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
+    let caller = |strict, payload| RelaxedUnit {
+        class: GroupClass::Declared,
+        key: d(CALLER),
+        digest: d(strict),
+        relaxed: d(7),
+        frame: d(8),
+        sites: vec![RelaxedSite {
+            kind: SiteKind::String,
+            payload: d(payload),
+            keep: false,
+            rows: 0,
+            hider: false,
+            clear: false,
+            hider_refs: vec![],
+            elems: vec![],
+            main: true,
+            marks: vec![0],
+        }],
+        name: "caller()".into(),
+    };
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    let cx = RelaxedContext {
+        pre: &[caller(5, 3)],
+        post: &[caller(6, 4)],
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        closed_world: None,
+        claim_holds: &|claim| claim == 0,
+        pre_attempts: &feeds,
+        post_attempts: &[],
+    };
+    let c = compare_groups_relaxed(
+        &[&pre_d, &pre_v],
+        &[&post_d, &post_v],
+        &Exemptions::none(),
+        Some(&cx),
+    )
+    .expect("comparison");
+    assert_eq!(c.accepted.len(), 1);
+    assert_eq!(c.accepted[0].strings, 1);
+    assert_eq!(c.findings.len(), 1);
+    assert!(attempt_finding(&c), "{:?}", c.findings);
 }
 
 /// A holder whose group no image's comparison is given (§4.1) is the

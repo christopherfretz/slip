@@ -2475,6 +2475,9 @@ fn fold_from_summary(
     let mut opaque_blocks: u64 = 0;
     let mut macro_name_blocks: u64 = 0;
     let mut stay_not_honoured_roots: u64 = 0;
+    let mut hf_uncovered_stayers = 0;
+    let mut hf_uncovered_macro_stayers = 0;
+    let mut hf_span_roots = 0;
     let mut mixed_roots: u64 = 0;
     for file in &touched_files {
         let mut pending_openings: Vec<PendingOpening<'_>> = Vec::new();
@@ -3006,19 +3009,31 @@ fn fold_from_summary(
             // written, so none is computed: rule H-F below refuses every root that would
             // need one.
             let mut runs_all: Vec<Vec<StayerRun>> = vec![Vec::new(); n];
+            let mut enclosing_holds: Vec<EnclosingHolds> =
+                (0..n).map(|_| EnclosingHolds::default()).collect();
             if options.wraps == Wraps::Wired {
                 for i in 0..n {
                     if dispositions[i] != BlockDisposition::Mixed || block_refused[i] {
                         continue;
                     }
                     let acc = ordered[i].1;
-                    runs_all[i] = compute_stayer_runs(
+                    let stayer_runs = compute_stayer_runs(
                         &direct_stayers[i],
                         &direct_movers[i],
                         acc,
                         &refused_spans_all[i],
                         &nested_spans[i],
                     );
+                    let (runs, holds) = enclose_stayers(
+                        &direct_stayers[i],
+                        &direct_movers[i],
+                        acc,
+                        &refused_spans_all[i],
+                        &nested_spans[i],
+                        stayer_runs,
+                    );
+                    runs_all[i] = runs;
+                    enclosing_holds[i] = holds;
                 }
             }
 
@@ -3041,14 +3056,35 @@ fn fold_from_summary(
                 if root_of[r] != r || dispositions[r] == BlockDisposition::AllStayers {
                     continue;
                 }
-                let uncovered = subtree.iter().any(|&b| {
-                    direct_stayers[b].iter().any(|m| {
-                        !(options.wraps == Wraps::Wired
+                let mut uncovered = false;
+                for &b in subtree {
+                    for m in &direct_stayers[b] {
+                        let runs = &runs_all[b];
+                        let spans = &enclosing_holds[b].spans;
+                        let covered = options.wraps == Wraps::Wired
                             && !block_refused[b]
-                            && runs_all[b].iter().any(|run| run.lo <= m.lo && m.hi <= run.hi))
-                    })
-                });
-                if !uncovered {
+                            && (runs
+                                .get(runs.partition_point(|r| r.hi < m.hi))
+                                .is_some_and(|r| r.lo <= m.lo)
+                                || spans
+                                    .get(spans.partition_point(|&(_, hi)| hi < m.hi))
+                                    .is_some_and(|&(lo, _)| lo <= m.lo));
+                        if !covered {
+                            uncovered = true;
+                            hf_uncovered_stayers += 1;
+                            if ordered[b].1.barriers.contains(&MemberBarrier {
+                                lo: m.lo,
+                                hi: m.hi,
+                                kind: BarrierKind::MacroExpansion,
+                            }) {
+                                hf_uncovered_macro_stayers += 1;
+                            }
+                        }
+                    }
+                }
+                let local_pins: BTreeSet<_> =
+                    subtree.iter().flat_map(|&b| enclosing_holds[b].pins.iter().copied()).collect();
+                if !uncovered && local_pins.is_empty() {
                     continue;
                 }
                 if subtree_movers[r].is_empty() {
@@ -3065,12 +3101,15 @@ fn fold_from_summary(
                 refusal_maps[r]
                     .entry((root_open, root_acc.close_offset, BlockRefusalKind::StayNotHonoured))
                     .or_default()
-                    .extend(subtree_movers[r].iter().copied());
+                    .extend(
+                        if uncovered { &subtree_movers[r] } else { &local_pins }.iter().copied(),
+                    );
                 for &b in subtree {
                     block_refused[b] = true;
                     runs_all[b].clear();
                 }
                 stay_not_honoured_roots += 1;
+                hf_span_roots += u64::from(!uncovered);
             }
             mixed_roots += (0..n)
                 .filter(|&r| root_of[r] == r && dispositions[r] == BlockDisposition::Mixed)
@@ -3408,6 +3447,15 @@ fn fold_from_summary(
                 name: "m4.fold.stay_not_honoured".to_owned(),
                 value: stay_not_honoured_roots,
             },
+            Counter {
+                name: "m4.fold.hf_uncovered_stayers".to_owned(),
+                value: hf_uncovered_stayers,
+            },
+            Counter {
+                name: "m4.fold.hf_uncovered_macro_stayers".to_owned(),
+                value: hf_uncovered_macro_stayers,
+            },
+            Counter { name: "m4.fold.hf_span_roots".to_owned(), value: hf_span_roots },
             Counter { name: "m4.fold.mixed_roots".to_owned(), value: mixed_roots },
             Counter { name: "m4.fold.movers".to_owned(), value: movers },
             Counter { name: "m4.fold.stayers".to_owned(), value: stayers },
@@ -4384,6 +4432,130 @@ fn nesting_split_roots(
     flagged
 }
 
+#[derive(Default)]
+struct EnclosingHolds {
+    /// Checked spans with movers to pin before a retained wrap can be written.
+    spans: Vec<(u64, u64)>,
+    pins: BTreeSet<Digest>,
+}
+
+/// Assign the smallest checked enclosing span to a stayer that cannot use a
+/// member run. The fold releases the rest of the root once these spans settle.
+fn enclose_stayers(
+    stayers: &[&MemberUnit],
+    movers: &[&MemberUnit],
+    acc: &BlockAcc,
+    refused: &BTreeSet<(u64, u64)>,
+    nested: &[(u64, u64)],
+    normal: Vec<StayerRun>,
+) -> (Vec<StayerRun>, EnclosingHolds) {
+    let candidates: Vec<_> = acc
+        .barriers
+        .iter()
+        .filter(|barrier| {
+            matches!(
+                barrier.kind,
+                BarrierKind::ConditionalEnvelope
+                    | BarrierKind::IncludeEnvelope
+                    | BarrierKind::MacroEnvelope
+            )
+        })
+        .collect();
+    let mut holds = EnclosingHolds::default();
+    if stayers.is_empty() || candidates.is_empty() {
+        return (normal, holds);
+    }
+
+    let mut selected = BTreeSet::new();
+    let mut admissible = BTreeMap::new();
+    for member in stayers {
+        let i = normal.partition_point(|run| run.hi < member.hi);
+        let ordinary = normal.get(i).filter(|run| run.lo <= member.lo);
+        let candidate = candidates
+            .iter()
+            .copied()
+            .take_while(|span| span.lo <= member.lo)
+            .filter(|span| member.hi <= span.hi)
+            .filter(|span| {
+                ordinary.is_none_or(|run| {
+                    span.kind == BarrierKind::ConditionalEnvelope
+                        && ((run.lo < span.lo && span.lo < run.hi && run.hi < span.hi)
+                            || (span.lo < run.lo && run.lo < span.hi && span.hi < run.hi))
+                })
+            })
+            .filter(|&span| {
+                *admissible.entry(span).or_insert_with(|| {
+                    usable_enclosure(span, stayers, movers, nested, &acc.barriers)
+                })
+            })
+            .min_by_key(|span| (span.hi - span.lo, span.lo, span.kind));
+        if let Some(span) = candidate {
+            selected.insert((span.lo, std::cmp::Reverse(span.hi)));
+        }
+    }
+    if selected.is_empty() {
+        return (normal, holds);
+    }
+
+    let mut envelopes = Vec::<(u64, u64)>::new();
+    for (lo, std::cmp::Reverse(hi)) in selected {
+        if let Some(&(_, prior_hi)) = envelopes.last() {
+            if hi <= prior_hi {
+                continue;
+            }
+            if lo < prior_hi {
+                return (normal, holds);
+            }
+        }
+        envelopes.push((lo, hi));
+    }
+    let ordinary: Vec<_> = stayers
+        .iter()
+        .copied()
+        .filter(|m| {
+            let i = envelopes.partition_point(|&(lo, _)| lo <= m.lo);
+            i == 0 || envelopes[i - 1].1 < m.hi
+        })
+        .collect();
+    let obstacles: Vec<_> = nested.iter().chain(&envelopes).copied().collect();
+    let mut runs = compute_stayer_runs(&ordinary, movers, acc, refused, &obstacles);
+    for (lo, hi) in envelopes {
+        let first = movers.partition_point(|m| m.lo < lo);
+        let movers: Vec<_> =
+            movers[first..].iter().take_while(|m| m.lo < hi).map(|m| m.key).collect();
+        if movers.is_empty() {
+            let first = stayers.partition_point(|m| m.lo < lo);
+            let keys: BTreeSet<_> =
+                stayers[first..].iter().take_while(|m| m.lo < hi).map(|m| m.key).collect();
+            runs.push(StayerRun { lo, hi, keys: keys.into_iter().collect() });
+        } else {
+            holds.spans.push((lo, hi));
+            holds.pins.extend(movers);
+        }
+    }
+    runs.sort_unstable_by_key(|run| (run.lo, run.hi));
+    (runs, holds)
+}
+
+fn usable_enclosure(
+    span: &MemberBarrier,
+    stayers: &[&MemberUnit],
+    movers: &[&MemberUnit],
+    nested: &[(u64, u64)],
+    barriers: &BTreeSet<MemberBarrier>,
+) -> bool {
+    let overlaps = |lo, hi| lo < span.hi && span.lo < hi;
+    let crosses = |m: &&MemberUnit| overlaps(m.lo, m.hi) && (m.lo < span.lo || span.hi < m.hi);
+    !stayers.iter().chain(movers).any(crosses)
+        && !nested.iter().any(|&(lo, hi)| overlaps(lo, hi))
+        && !barriers.iter().any(|b| {
+            overlaps(b.lo, b.hi)
+                && (matches!(b.kind, BarrierKind::Unrecognised | BarrierKind::ForeignOpening)
+                    || (matches!(b.kind, BarrierKind::Include | BarrierKind::MacroExpansion)
+                        && (b.lo < span.lo || span.hi < b.hi)))
+        })
+}
+
 /// Computes the stayer runs of one `Mixed` namespace opening from its member rows only
 /// (design 194r §2.3, `spec/migrate.md` §4.4): no file byte is read.
 ///
@@ -4403,7 +4575,15 @@ fn compute_stayer_runs(
     refused: &BTreeSet<(u64, u64)>,
     nested_spans: &[(u64, u64)],
 ) -> Vec<StayerRun> {
-    let ending = |b: &&MemberBarrier| b.kind != BarrierKind::Directive;
+    let ending = |b: &&MemberBarrier| {
+        !matches!(
+            b.kind,
+            BarrierKind::Directive
+                | BarrierKind::ConditionalEnvelope
+                | BarrierKind::IncludeEnvelope
+                | BarrierKind::MacroEnvelope
+        )
+    };
     // Stayers a run may hold: not refused, and in no run-ending barrier's span.
     let barrier_spans: Vec<(u64, u64)> = {
         let mut v: Vec<(u64, u64)> = acc

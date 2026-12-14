@@ -13,13 +13,11 @@
 //!    `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }` at
 //!    `made_loc`; `pp.made(sm, made_loc)` has `arg` and `!va_opt` and
 //!    `!invalid`, and `e` is not `REGROUPED`.
-//! 3. **One token (KG1):** no concatenated second token (`end_loc` absent or
-//!    equal to `loc`), and the literal's AST bytes equal `decode_string` of
-//!    `pp.made_text(sm, made_loc)`.
-//! 4. **Alignment (KG5):** with `t_1 … t_n` the tokens of `args(e)[arg]`
-//!    (`n >= 1`) and `sp_j` the raw bytes at each token's spelling location,
-//!    the literal's bytes are uniquely `sp_1 s_2 sp_2 … s_n sp_n` with each
-//!    `s_j` empty or one ASCII space.
+//! 3. **Literal pieces:** Kiln records the location of every token of the
+//!    literal. Exactly one of them is stringized. Its decoded bytes and the
+//!    surrounding ordinary pieces must reconstruct the complete AST value.
+//! 4. **Alignment:** the generated piece must contain exactly the argument
+//!    tokens and their separators from Kiln's stringization record.
 //! 5. **Edited tokens & run boundaries:** each `t_j` spelled in a real,
 //!    un-recoded file matching a [`MarkableEdit`] whose range for `side`
 //!    contains `t_j` completely is edited by it; a partly covered token fails
@@ -202,6 +200,12 @@ struct RawAlignedTok<'a> {
     sep_before: bool,
 }
 
+struct AlignedLiteral<'a> {
+    prefix: Vec<u8>,
+    argument: Vec<RawAlignedTok<'a>>,
+    suffix: Vec<u8>,
+}
+
 /// Outcome of evaluating §4.2 conditions 2, 3 (KG1), and 4 (KG5) on one
 /// `StringLiteral` AST node. Shared by both [`eval_string_site`] and
 /// [`kg5_alignment_counts`] (SF-c: single source of truth).
@@ -213,15 +217,15 @@ enum AlignOutcome<'a> {
     /// Failed condition 2 (non-ordinary kind, missing/invalid/`va_opt` made
     /// token, missing `arg`, or `REGROUPED` expansion).
     Cond2Fail,
-    /// Failed condition 3 (KG1: concatenated second token or decoded
-    /// `made_text` differs from the AST literal's bytes).
+    /// Failed condition 3 (multiple stringized pieces, unrecognized
+    /// adjacent pieces, or the decoded tokens do not match the AST value).
     Cond3Fail,
     /// Condition 4: the stringised argument has zero tokens (`S()`).
     EmptyArg,
     /// Failed condition 4 (KG5) with a diagnostic reason and lossy literal text.
     AlignFail(&'static str, String),
     /// Conditions 2–4 succeeded with the uniquely aligned argument tokens.
-    Aligned(Vec<RawAlignedTok<'a>>),
+    Aligned(AlignedLiteral<'a>),
 }
 
 /// Evaluates §4.2 conditions 2, 3 (KG1), and 4 (KG5) on a `StringLiteral`
@@ -240,13 +244,15 @@ fn align_stringize_literal<'a>(
     lex_opts: LexOptions,
 ) -> AlignOutcome<'a> {
     let node = ast.exprs.get(expr);
-    let loc = node.loc();
-
-    // Condition 2 (origin): follow zero or more plain `Origin::Arg` hops back
-    // to `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }`.
-    let Some((made_loc, e)) = resolve_stringize_origin(sm, pp, loc) else {
+    let mut stringized = ast.string_token_locs(expr).enumerate().filter_map(|(i, loc)| {
+        resolve_stringize_origin(sm, pp, loc).map(|(made, exp)| (i, made, exp))
+    });
+    let Some((piece, made_loc, e)) = stringized.next() else {
         return AlignOutcome::NotStringize;
     };
+    if stringized.next().is_some() {
+        return AlignOutcome::Cond3Fail;
+    }
 
     // Condition 2 (continued): ordinary kind, `made(made_loc)` has `arg` and is
     // not `va_opt` or `invalid`, and `e` is not `REGROUPED`.
@@ -265,43 +271,17 @@ fn align_stringize_literal<'a>(
     if made.kind != MadeKind::Stringize || made.exp != Some(e) || made.va_opt || made.invalid {
         return AlignOutcome::Cond2Fail;
     }
-    let Some(arg_ix) = made.arg else {
-        return AlignOutcome::Cond2Fail;
-    };
-    if pp.flags(e).contains(ExpFlags::REGROUPED) {
+    if made.arg.is_none() || pp.flags(e).contains(ExpFlags::REGROUPED) {
         return AlignOutcome::Cond2Fail;
     }
 
-    // Condition 3 (One token, KG1): no concatenated second token (catches even
-    // `#x ""`, comparing against the AST literal's `loc`), and decoded
-    // `made_text(made_loc)` equals the AST literal's bytes.
-    if ast.exprs.end_loc(expr).is_some_and(|end| end != loc) {
-        return AlignOutcome::Cond3Fail;
-    }
-    let Some(made_text) = pp.made_text(sm, made_loc) else {
+    let Some(piece_bytes) = pp.made_text(sm, made_loc).and_then(decode_ordinary_piece) else {
         return AlignOutcome::Cond3Fail;
     };
-    let decoded = decode_string(made_text, LiteralOptions::default());
-    if decoded.has_error
-        || decoded.had_error
-        || decoded.encoding != Encoding::Ordinary
-        || decoded.ud_suffix.is_some()
-    {
-        return AlignOutcome::Cond3Fail;
-    }
-    let CodeUnits::U8(decoded_bytes) = decoded.units else {
-        return AlignOutcome::Cond3Fail;
-    };
-    if decoded_bytes.as_slice() != lit_bytes {
-        return AlignOutcome::Cond3Fail;
-    }
-
-    // Condition 4 (Alignment, KG5): tokens of `args(e)[arg]` (`n >= 1`).
-    let Some(arg) = pp.args(e).nth(arg_ix as usize) else {
+    let Some(toks) = pp.stringized_tokens(sm, made_loc) else {
         return AlignOutcome::AlignFail("missing_arg", lit_str());
     };
-    let toks = arg.toks;
-    if toks.is_empty() {
+    if toks.len() == 0 {
         return AlignOutcome::EmptyArg;
     }
 
@@ -313,66 +293,86 @@ fn align_stringize_literal<'a>(
         &local_interner
     };
 
-    let mut raw: Vec<RawAlignedTok<'a>> = Vec::with_capacity(toks.len());
-    for &tok_loc in toks {
-        let sp_loc = sm.spelling_loc(tok_loc);
-        let Some((file, lo)) = sm.offset_of(sp_loc) else {
-            return AlignOutcome::AlignFail("no_offset", lit_str());
-        };
-        let Some(end_loc) = token_end(sm, interner, sp_loc, lex_opts) else {
-            return AlignOutcome::AlignFail("no_token_end", lit_str());
-        };
-        let Some((end_file, hi)) = sm.offset_of(end_loc) else {
-            return AlignOutcome::AlignFail("no_end_offset", lit_str());
-        };
-        if end_file != file || lo >= hi {
-            return AlignOutcome::AlignFail("bad_span", lit_str());
+    let mut prefix = Vec::new();
+    let mut suffix = Vec::new();
+    for (index, loc) in ast.string_token_locs(expr).enumerate() {
+        if index == piece {
+            continue;
         }
-        let Some(sp_bytes) = sm.text(file).as_bytes().get(lo as usize..hi as usize) else {
-            return AlignOutcome::AlignFail("oob_bytes", lit_str());
+        let Some((_, _, bytes)) = spelling_token(sm, interner, loc, lex_opts) else {
+            return AlignOutcome::Cond3Fail;
         };
-        // Uniqueness guard: no C++ pp-token begins with an ASCII space.
-        if sp_bytes.is_empty() || sp_bytes[0] == b' ' {
-            return AlignOutcome::AlignFail("leading_space_tok", lit_str());
+        let Some(decoded) = std::str::from_utf8(bytes).ok().and_then(decode_ordinary_piece) else {
+            return AlignOutcome::Cond3Fail;
+        };
+        if index < piece {
+            prefix.extend_from_slice(&decoded);
+        } else {
+            suffix.extend_from_slice(&decoded);
         }
-        raw.push(RawAlignedTok {
-            sp_loc,
-            file,
-            tok_lo: lo,
-            tok_hi: hi,
-            sp_bytes,
-            sep_before: false,
-        });
+    }
+    if lit_bytes
+        .strip_prefix(prefix.as_slice())
+        .and_then(|rest| rest.strip_suffix(suffix.as_slice()))
+        != Some(piece_bytes.as_slice())
+    {
+        return AlignOutcome::Cond3Fail;
     }
 
-    // Condition 4 (continued): unique alignment of `lit_bytes` to
-    // `sp_1 s_2 sp_2 … s_n sp_n` where each `s_j` is `""` or `" "`.
-    let mut cursor = 0usize;
-    for (j, tok) in raw.iter_mut().enumerate() {
-        let sp = tok.sp_bytes;
-        if j == 0 {
-            if !lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
+    let mut raw = Vec::with_capacity(toks.len());
+    let mut cursor = 0;
+    for (loc, sep_before) in toks {
+        let sp_loc = sm.spelling_loc(loc);
+        let Some((file, (lo, hi), sp_bytes)) = spelling_token(sm, interner, loc, lex_opts) else {
+            return AlignOutcome::AlignFail("no_token_spelling", lit_str());
+        };
+        if sep_before {
+            if piece_bytes.get(cursor) != Some(&b' ') {
                 return AlignOutcome::AlignFail("byte_mismatch", lit_str());
             }
-            tok.sep_before = false;
-            cursor += sp.len();
-        } else if lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
-            tok.sep_before = false;
-            cursor += sp.len();
-        } else if lit_bytes.get(cursor) == Some(&b' ')
-            && lit_bytes.get(cursor + 1..).is_some_and(|rest| rest.starts_with(sp))
-        {
-            tok.sep_before = true;
-            cursor += 1 + sp.len();
-        } else {
+            cursor += 1;
+        }
+        if !piece_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp_bytes)) {
             return AlignOutcome::AlignFail("byte_mismatch", lit_str());
         }
+        cursor += sp_bytes.len();
+        raw.push(RawAlignedTok { sp_loc, file, tok_lo: lo, tok_hi: hi, sp_bytes, sep_before });
     }
-    if cursor != lit_bytes.len() {
+    if cursor != piece_bytes.len() {
         return AlignOutcome::AlignFail("byte_mismatch", lit_str());
     }
 
-    AlignOutcome::Aligned(raw)
+    AlignOutcome::Aligned(AlignedLiteral { prefix, argument: raw, suffix })
+}
+
+fn spelling_token<'a>(
+    sm: &'a SourceManager,
+    interner: &Interner,
+    loc: Loc,
+    lex_opts: LexOptions,
+) -> Option<(FileId, (u32, u32), &'a [u8])> {
+    let loc = sm.spelling_loc(loc);
+    let (file, lo) = sm.offset_of(loc)?;
+    let end = token_end(sm, interner, loc, lex_opts)?;
+    let (end_file, hi) = sm.offset_of(end)?;
+    if lo >= hi || file != end_file {
+        return None;
+    }
+    let bytes = sm.text(file).as_bytes().get(lo as usize..hi as usize)?;
+    Some((file, (lo, hi), bytes))
+}
+
+fn decode_ordinary_piece(text: &str) -> Option<Vec<u8>> {
+    let decoded = decode_string(text, LiteralOptions::default());
+    if decoded.has_error
+        || decoded.had_error
+        || decoded.encoding != Encoding::Ordinary
+        || decoded.ud_suffix.is_some()
+    {
+        return None;
+    }
+    let CodeUnits::U8(bytes) = decoded.units else { return None };
+    Some(bytes)
 }
 
 /// One aligned argument token of `args(e)[arg]` annotated with Condition 5
@@ -408,7 +408,7 @@ pub(crate) fn eval_string_site(
     // Conditions 2, 3 (KG1), and 4 (KG5) via the single shared production path.
     // Ordinary non-stringised literals return `NotStringize` -> `NotSite`
     // without inflating `not_admitted` or allocating an `Interner`.
-    let raw = match align_stringize_literal(ast, sm, pp, expr, None, LexOptions::default()) {
+    let literal = match align_stringize_literal(ast, sm, pp, expr, None, LexOptions::default()) {
         AlignOutcome::NotStringize => return SiteDecision::NotSite,
         AlignOutcome::Cond2Fail
         | AlignOutcome::Cond3Fail
@@ -431,8 +431,8 @@ pub(crate) fn eval_string_site(
     // Condition 5 (Edited tokens): determine whether each aligned token is
     // covered by a markable edit in a clean, non-scratch file.
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
-    let mut aligned: Vec<AlignedTok<'_>> = Vec::with_capacity(raw.len());
-    for tok in raw {
+    let mut aligned: Vec<AlignedTok<'_>> = Vec::with_capacity(literal.argument.len());
+    for tok in literal.argument {
         let mut edited_by: Option<usize> = None;
         if !sm.is_written_in_scratch_space(tok.sp_loc) && sm.load_report(tok.file).is_clean() {
             let path = paths.entry(tok.file).or_insert_with(|| subject_path(tok.file));
@@ -473,7 +473,7 @@ pub(crate) fn eval_string_site(
     // spans is ever dropped (WA1/MF1).
     let mut parts: Vec<MarkedPart> = Vec::new();
     let mut marks: Vec<u64> = Vec::new();
-    let mut unmarked: Vec<u8> = Vec::new();
+    let mut unmarked = literal.prefix;
     let mut i = 0usize;
     while i < aligned.len() {
         if let Some(m_idx) = aligned[i].edited_by {
@@ -515,6 +515,7 @@ pub(crate) fn eval_string_site(
             i += 1;
         }
     }
+    unmarked.extend_from_slice(&literal.suffix);
     if !unmarked.is_empty() {
         parts.push(MarkedPart::Unmarked(unmarked));
     }

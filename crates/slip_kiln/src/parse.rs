@@ -27,7 +27,7 @@ use crate::kiln::oven::Oven;
 use crate::kiln::pp::PpRecord;
 use crate::kiln::source::fx::FxHashSet;
 use crate::kiln::source::{
-    DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, WorkDir,
+    DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, Span, WorkDir,
 };
 use crate::lookups::{Driver, Lookups};
 
@@ -171,6 +171,18 @@ impl<'u> Tokens<'u> {
         }
         let Some((file, pos)) = self.sm.offset_of(at) else { return false };
         self.starts.of(file, || self.lex_starts(file)).binary_search(&pos).is_ok()
+    }
+
+    /// The last written token ending at or before `at` in this file entry.
+    #[must_use]
+    pub fn token_before(&self, at: Loc) -> Option<Span> {
+        let (file, offset) = self.sm.offset_of(at)?;
+        let starts = self.starts.of(file, || self.lex_starts(file));
+        let index = starts.partition_point(|&start| start < offset).checked_sub(1)?;
+        let (base, _) = self.sm.entry_bounds(at)?;
+        let lo = base.with_offset(starts[index]);
+        let hi = self.token_end(lo)?;
+        (hi <= at).then_some(Span::new(lo, hi))
     }
 
     /// The kinds of the tokens around bytes `lo..hi` of `file`, as Kiln's
