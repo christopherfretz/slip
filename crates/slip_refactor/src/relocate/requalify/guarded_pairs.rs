@@ -10,7 +10,7 @@ use slip_kiln::kiln::ast::ns_lookup::{
     NamespaceLookupAt, NsRef, SplitDirectivePair, SplitGuardedImport, SplitNomineeEmptiness,
 };
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
-use slip_kiln::kiln::requal::RequalSession;
+use slip_kiln::kiln::requal::{RequalSession, SplitSegmentRefusal};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
 
@@ -187,8 +187,37 @@ fn decide(
     let ast = unit.ast();
     let sm = unit.sm();
     let refs = &ast.written_refs;
-    let UdirEdit::Pair { file, at, .. } = image.get(&decl)?.edit else { return None };
-    let anchor = added_directive(unit, decl, file, at, path, None).ok()?.at;
+    let report = |stage: &str, error: SplitSegmentRefusal| {
+        if trace {
+            let boundary = error.boundary.and_then(|loc| {
+                sm.offset_of(sm.expansion_loc(loc)).map(|(file, offset)| {
+                    let path = sm.file_name(file);
+                    let name = path.rsplit('/').next().unwrap_or(path);
+                    (name, offset)
+                })
+            });
+            eprintln!(
+                "guard-check stage={stage} reason={:?} segment={:?} opening={:?} decl={:?} boundary={boundary:?}",
+                error.reason, error.segment, error.opening, error.decl
+            );
+        }
+    };
+    let Some(applied) = image.get(&decl) else {
+        if trace {
+            eprintln!("guard-check stage=no-image-edit");
+        }
+        return None;
+    };
+    let UdirEdit::Pair { file, at, .. } = applied.edit else {
+        if trace {
+            eprintln!("guard-check stage=image-edit-is-not-pair");
+        }
+        return None;
+    };
+    let anchor = added_directive(unit, decl, file, at, path, None)
+        .inspect_err(|&error| report("guard-anchor", error))
+        .ok()?
+        .at;
     let heads: Vec<_> = heads
         .iter()
         .filter(|head| {
@@ -199,8 +228,39 @@ fn decide(
     if heads.is_empty() {
         return Some(Decision::Keep);
     }
-    let projection = Projection::from_plan(unit, &world.retained_openings()?).ok()?;
-    let pp = unit.pp_record()?;
+    if trace {
+        eprintln!("guard-check stage=retained-heads count={}", heads.len());
+    }
+    let Some(openings) = world.retained_openings() else {
+        if trace {
+            eprintln!(
+                "guard-check stage=no-retained-openings refused={} wrapped={}",
+                world.has_refused_openings(),
+                world.has_wrapped_openings()
+            );
+            let refused = world.refused_openings_for_probe().collect::<BTreeSet<_>>();
+            for opening in refused {
+                let loc = sm.expansion_loc(ast.decls.get(opening).loc());
+                let location = sm.offset_of(loc).map(|(file, offset)| {
+                    let path = sm.file_name(file);
+                    (path.rsplit('/').next().unwrap_or(path), offset)
+                });
+                eprintln!(
+                    "guard-check stage=refused-opening opening={opening:?} location={location:?}"
+                );
+            }
+        }
+        return None;
+    };
+    let projection = Projection::from_plan(unit, &openings)
+        .inspect_err(|&error| report("w1-projection", error))
+        .ok()?;
+    let Some(pp) = unit.pp_record() else {
+        if trace {
+            eprintln!("guard-check stage=no-pp-record");
+        }
+        return None;
+    };
     let mut additions = Vec::new();
     for (&other, applied) in image.iter().filter(|&(other, _)| *other != decl) {
         match &applied.edit {
@@ -215,6 +275,7 @@ fn decide(
                         path,
                         Some(&projection.pair_boundaries),
                     )
+                    .inspect_err(|&error| report("other-directive-anchor", error))
                     .ok()?,
                 ));
             }
@@ -275,7 +336,12 @@ fn decide(
         return Some(Decision::Keep);
     }
     let unguarded = session(None)?;
-    let old = ast.using_target(decl)?;
+    let Some(old) = ast.using_target(decl) else {
+        if trace {
+            eprintln!("guard-check stage=no-using-target");
+        }
+        return None;
+    };
     let emptiness = unguarded.split_nominee_emptiness(old);
     if trace {
         eprintln!("guard-check nominee={old:?} emptiness={emptiness:?}");

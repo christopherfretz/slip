@@ -329,6 +329,10 @@ impl<'u> World<'u> {
         !self.refused.is_empty()
     }
 
+    pub(super) fn refused_openings_for_probe(&self) -> impl Iterator<Item = DeclId> + '_ {
+        self.refused.iter().copied()
+    }
+
     /// Every opening the plan renames, along with its W1 runs when it wraps.
     /// A refused opening leaves the planned partition unknown.
     pub(super) fn retained_openings(&self) -> Option<Vec<(DeclId, Option<&RootSegments>)>> {

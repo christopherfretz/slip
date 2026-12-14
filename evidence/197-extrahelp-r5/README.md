@@ -9,7 +9,9 @@ The judged slice differed by one mover at Slip `e497d0d3d` against
 Use the original inputs, original Kiln resource directory and a scratch
 copy of the retained migration store. This runs one map job from the
 exact round-5 basis, checks the replay's input identities, and logs the
-guard's binding and emptiness decisions.
+guard's binding and emptiness decisions. Every early exit names its
+stage, including the planned openings and checked directive anchors.
+Projection errors carry only typed reasons and file basenames with offsets.
 
 ```sh
 cargo build -p slip_cli --bin slip
