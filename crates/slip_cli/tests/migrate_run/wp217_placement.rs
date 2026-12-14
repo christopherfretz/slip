@@ -203,6 +203,11 @@ fn assert_a6_arm_closure(second_reads_arm: bool, opt_in: bool, expected_move: bo
             .arg(file)
             .output()
             .unwrap();
-        assert!(out.status.success(), "{file:?}: {}", String::from_utf8_lossy(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            file.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 }

@@ -68,7 +68,7 @@ pub(crate) fn admit(
                 match macros {
                     AssumedExternalMacros::None => {}
                     AssumedExternalMacros::Known(names) => {
-                        check.names.extend(names.iter().cloned())
+                        check.names.extend(names.iter().cloned());
                     }
                     AssumedExternalMacros::Unknown => check.incomplete = true,
                 }

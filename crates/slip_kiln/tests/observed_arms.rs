@@ -1,3 +1,5 @@
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
 mod common;
 
 use std::collections::BTreeSet;
@@ -11,8 +13,9 @@ use slip_model::Phase;
 #[test]
 fn observed_arms_depend_on_each_entered_instance() {
     let header = "#if MODE\n#include \"leaf.h\"\n#endif\n";
+    let parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(
-        &common::work_root(),
+        &parent,
         "a6-arms",
         &[
             ("arm.h", header.as_bytes()),
