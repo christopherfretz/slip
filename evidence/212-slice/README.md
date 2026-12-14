@@ -1,0 +1,2 @@
+-212 freeze 06166fafa, Kiln bc441d23d, lib-support-slice: refusal_free r4, 1417/2837 = 49.9%, wrong 0 (= main).
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
