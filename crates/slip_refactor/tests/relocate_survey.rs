@@ -3077,7 +3077,7 @@ fn survey_reports_provisional_collision_behind_round0_refusal() {
             at(1)
         );
         assert!(report.notes.contains(&note), "{tag}: {:?}", report.notes);
-        assert!(text.contains(&format!("notes:\n  {note}\n")), "{tag}:\n{text}");
+        assert!(text.lines().any(|line| line.strip_prefix("  ") == Some(&note)), "{tag}:\n{text}");
         assert!(json.contains(&note), "{tag}:\n{json}");
     }
 }

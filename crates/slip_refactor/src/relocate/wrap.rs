@@ -713,15 +713,19 @@ CLOSE
                 assert_eq!(unit.errors(), 0);
                 let ast = unit.ast();
                 let sm = unit.sm();
-                let opening = ast.namespace_defs().next().unwrap();
+                let mut openings = ast.namespace_defs();
+                let opening = openings.next().unwrap();
+                let detail = openings.next().unwrap();
                 let (file, open_offset) =
                     sm.offset_of(sm.expansion_loc(opening.namespace_kw)).unwrap();
                 assert_ne!(unit.main_file(), Some(file));
-                let offset = sm.text(file).find("int move_me").unwrap() as u32;
-                let placement = unit.placement_admissible(file, offset).unwrap();
-                let at = ast.decl_extents.get(placement.next.unwrap()).unwrap().full.lo;
-                assert_eq!(sm.offset_of(at), Some((file, offset)));
+                let member = ast.decls.members(detail.decl).next().unwrap();
+                let at = ast.decl_extents.get(member).unwrap().full.lo;
+                let (member_file, offset) = sm.offset_of(at).unwrap();
+                assert_eq!(member_file, file);
                 assert_ne!(at, sm.loc(file, offset));
+                let placement = unit.placement_admissible(file, offset).unwrap();
+                assert_eq!(placement.next, Some(member));
 
                 let root = WrapRoot {
                     decl: opening.decl,
