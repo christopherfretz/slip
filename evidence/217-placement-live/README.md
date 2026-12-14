@@ -104,3 +104,12 @@ In the `UINT64_MAX` repro, the same integration pin changes
 neutrality to `Unknown(SkippedDefine)`. Discovery still reports the
 named A5 dependency with no A6 receipt and the qualified query
 still refuses the cut.
+
+WP-5295 corrects this fixture on Kiln `68b7b8fa4b054194a8cf769c869fad3d87212af9`
+with Slip `4abe7032d9002a2d3cb4409647db8d655a4b74f8`. The combined
+request returns the `#else` receipt for bytes [120,125) with A5
+dependencies `None`. The same two commands close 10 cuts and one
+arm with zero unknown A5 dependencies. Both entities move in round
+1. Its round ledger reports two A6 receipts, and Clang 19 accepts
+both post-image commands. The UINT64_MAX query remains unchanged
+from the previous integration pin.
