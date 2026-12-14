@@ -743,7 +743,15 @@ CLOSE
                     path: b"body.h",
                     open_offset: u64::from(open_offset),
                 };
-                let (cut, claim) = leading_cut(unit, &root, offset, b"acme", &[]).unwrap();
+                let (cut, claim) = leading_cut(
+                    unit,
+                    &root,
+                    offset,
+                    b"acme",
+                    &[],
+                    &mut PlacementAssumptions::default(),
+                )
+                .unwrap();
                 assert_eq!(cut.at, at);
                 assert_eq!(cut.openings, [opening.decl, placement.opening]);
                 assert_eq!(
