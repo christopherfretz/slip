@@ -7,6 +7,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::types::Nns;
 use slip_kiln::kiln::ast::{Ast, DeclId, NnsId};
 use slip_model::Digest;
+use slip_model::agreement::RuleUse;
 use slip_model::declared::{Forwarder, ForwarderEvidence, ForwarderUnits};
 use slip_model::digests::{Digests, GroupClass};
 use slip_model::keys::{Key, KeyKind, Name, Parent};
@@ -25,7 +26,24 @@ mod routes;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Projection {
     pub evidence: Vec<ForwarderEvidence>,
-    pub proposed: Option<Digests>,
+    pub proposed: Option<Projected>,
+}
+
+/// The comparison and ownership views of the same typed declarations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Projected {
+    pub digests: Digests,
+    census: crate::rule_use::Finished,
+}
+
+impl Projected {
+    /// Publish the census of relocated entities after Verify accepts the view.
+    pub fn apply_rule_use(&self, rule_use: &mut RuleUse) {
+        rule_use.uses.clone_from(&self.census.uses);
+        rule_use.kept.clone_from(&self.census.kept);
+        rule_use.named.clone_from(&self.census.named);
+        rule_use.named_more = self.census.named_more;
+    }
 }
 
 pub fn digest(
@@ -34,20 +52,26 @@ pub fn digest(
     kept: &[Digest],
     relax: Option<Relax<'_>>,
     declared: &[Forwarder],
-) -> Output {
-    crate::walk::run_relaxed(input, options, kept, relax, |walk, written, mut strict| {
+) -> (Output, Option<Box<Projection>>) {
+    crate::walk::run_relaxed(input, options, kept, relax, |walk, written, strict, counting| {
         let (evidence, omitted) = collect(walk, written, declared);
-        if !evidence.is_empty() {
+        let projection = (!evidence.is_empty()).then(|| {
             let proposed = evidence.iter().all(|row| row.check.is_ok()).then(|| {
                 let kept = written.iter().filter(|row| {
                     !matches!(row.kind, KeyKind::UsingDeclaration | KeyKind::UsingShadow)
                         || row.entity.is_none_or(|d| !omitted.contains(&d))
                 });
-                crate::groups::build_selected(kept, &crate::Detail::All).0
+                let digests = crate::groups::build_selected(kept, &crate::Detail::All).0;
+                let census = crate::rule_use::finish(
+                    counting,
+                    &|entity| crate::names::display_name(walk.ast, entity),
+                    |entity| omitted.contains(&entity),
+                );
+                Projected { digests, census }
             });
-            strict.forwarder_projection = Some(Box::new(Projection { evidence, proposed }));
-        }
-        strict
+            Box::new(Projection { evidence, proposed })
+        });
+        (strict, projection)
     })
 }
 

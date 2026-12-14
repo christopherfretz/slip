@@ -460,8 +460,6 @@ pub struct Output {
     /// work package WP-187), sorted by `(class, key, digest)`. Empty when
     /// `Relax` is not given or no site fires.
     pub relaxed: Vec<RelaxedUnit>,
-    /// Optional in-memory Verify proposal, separate from strict digests.
-    pub forwarder_projection: Option<Box<forwarders::Projection>>,
     /// What each failed substitution attempt unit's selection places
     /// prove (`attempts.rs`, WP-345), sorted by `(key, digest)`; part of
     /// no digest and of no shard. The comparison reads it only through
@@ -736,5 +734,5 @@ pub fn digest_relaxed(
     kept: &[Digest],
     relax: Relax<'_>,
 ) -> Output {
-    walk::run_relaxed(input, options, kept, Some(relax), |_, _, o| o)
+    walk::run_relaxed(input, options, kept, Some(relax), |_, _, o, _| o)
 }

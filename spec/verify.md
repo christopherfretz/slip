@@ -2081,6 +2081,11 @@ comparison keys of its actual shadow targets. The observer's failure
 IDs, observations, and reference routes are attached to that exact comparison.
 An unbound or unparsed observer supplies no positive receipt.
 
+After a verified comparison, the rule-use census omits the same
+certified added declaration and shadow entities. The census filters
+exact typed declarations before counting or capping named entries. The
+ownership lists already exclude these repeatable declaration kinds.
+
 Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
 
 1. **Indeterminate.** Every key that has a unit with the indeterminate
