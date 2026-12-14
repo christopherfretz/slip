@@ -70,17 +70,21 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::pp::{NoWritten, Place, SpelledIn};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
-use slip_model::edits::{InsertClaim, InsertStance, MacroSite, Piece, Reason, TokenRange, tiers};
-use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
+use slip_model::edits::{
+    InsertClaim, InsertStance, MacroSite, Piece, Reason, Stance as EditStance, TokenRange, tiers,
+};
+use slip_model::migrate::{BasisLookup, BasisPartLoader, DirectiveAfter, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
 
 use super::bodies;
+use super::judge::{JudgeSite, Offer};
 use super::landings::{self, Combined, Fault, Want};
 use super::propose::{self, Decision, Judge};
 use super::rejected::{SPELL_NOTE, SpellRejected, Why};
@@ -314,6 +318,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             .collect();
         return Err(format!("h_violation: broken basis (RQ-1): {}", names.join(", ")));
     }
+    let partial_paths = if builder.judge_sites.is_some() && !world.whole_namespace_renamed() {
+        spell::namespace_paths(rule)
+    } else {
+        None
+    };
+    let partial_move = partial_paths
+        .as_ref()
+        .and_then(|(from, to)| world.identity_move(NamespaceRename { from, to }));
     let mut ns_cache = NsCache::new(rule);
     // The units each paired nominee holds ([`nominee_units_of`]), built on first use.
     let mut nominee_units: HashMap<(DeclId, bool), Vec<DeclId>> = HashMap::new();
@@ -340,6 +352,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         t1_counters,
         rooted_via,
         fallen_unseen,
+        mut judge_offers,
     ) = loop {
         let (
             classifier,
@@ -377,6 +390,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // the fates' (C) reads), and the sites some landing would edit.
         let mut bodies_at: HashMap<Site, BodySite> = HashMap::new();
         let mut body_edits: HashSet<Site> = HashSet::new();
+        let mut judge_offers = HashMap::new();
         for row in &rows {
             if let Some(site) = row.landing
                 && !matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
@@ -444,6 +458,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 && let Some(v) = classifier.found_view(row.id, &mut world)
             {
                 found_views.insert(row.id, v);
+            }
+        }
+        // Later D-1 rungs need the recorded view even when P0's keep or
+        // reroot did not need one. Ask before the requalifier borrows π.
+        let mut judge_views = HashMap::new();
+        if builder.judge_sites.is_some() {
+            for row in &rows {
+                if matches!(row.proposal, Proposal::Keep | Proposal::None | Proposal::Reroot)
+                    && row.head.is_none()
+                    && row.site.is_some()
+                    && row.site != row.landing
+                    && !t0_readings.contains_key(&row.id)
+                    && let Some(view) = classifier.found_view(row.id, &mut world)
+                {
+                    judge_views.insert(row.id, view);
+                }
             }
         }
         for row in &rows {
@@ -547,6 +577,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let decision = propose::decide(row, propose::qualified(r.qualifier.link()));
                     let declined =
                         decline(row.id) && matches!(decision, Decision::Keep | Decision::Edit(_));
+                    let collect = builder.judge_sites.is_some()
+                        && tier == Tier::File
+                        && file_cache.class(file) == FileClass::Owned
+                        && row.head.is_none()
+                        && !t0_readings.contains_key(&row.id);
+                    let mut offer = None;
                     let refusal_pins = |row: &Row, keys: &mut Keys<'_>| match row.unseen {
                         // 253r2 §2.6: every declaration on the routes read, and
                         // the holder.
@@ -559,7 +595,45 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             pins: refusal_pins(row, keys),
                         },
                         Decision::Nothing => continue,
-                        Decision::Keep => Stance::Keep,
+                        Decision::Keep => {
+                            if collect {
+                                let target = judge_views.get(&row.id).copied();
+                                let ask = Ask {
+                                    unit,
+                                    rule,
+                                    sites: &sites,
+                                    world: &world,
+                                    partial_move: partial_move.as_ref(),
+                                    requal: requal.as_ref(),
+                                    retained: None,
+                                    refuse_wrapped_retained: false,
+                                    anchor: row.id,
+                                    terminal: row.terminal,
+                                    site,
+                                    tier,
+                                    qualifiers: qualifier_sets(&classifier, ast, row.id),
+                                    head: false,
+                                };
+                                offer = spell::judge_binding(&ask, keys).map(|expected| {
+                                    let alternatives = target.and_then(|target| {
+                                        let spellings = spell::judge_spellings(
+                                            &ask,
+                                            keys,
+                                            spell::Rung::Reroot,
+                                            Some(target),
+                                            Some(expected),
+                                        );
+                                        Offer::from_edit(spellings, expected)
+                                    });
+                                    Offer::keep(
+                                        expected,
+                                        row.proposal == Proposal::Keep,
+                                        alternatives,
+                                    )
+                                });
+                            }
+                            Stance::Keep
+                        }
                         Decision::Edit(rung) => {
                             // H2: a head site's edit is always rooted (a
                             // reroot's written head led by `::`).
@@ -595,11 +669,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // Pinning a pair now could stop an unrelated mover in
                             // every subsequent round.
                             let wrapped_fallback = wrapped && !matches!(retained, Some(Ok(_)));
+                            let judge_target = if collect && rung == spell::Rung::Reroot {
+                                judge_views.get(&row.id).copied()
+                            } else {
+                                Some((view_side, view))
+                            };
                             let ask = Ask {
                                 unit,
                                 rule,
                                 sites: &sites,
                                 world: &world,
+                                partial_move: partial_move.as_ref(),
                                 requal: requal.as_ref(),
                                 retained: if wrapped_fallback { None } else { retained },
                                 refuse_wrapped_retained: wrapped_fallback
@@ -611,7 +691,29 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 qualifiers,
                                 head: row.head.is_some(),
                             };
-                            match spell::spell(&ask, keys, rung, view_side, view) {
+                            let planned = spell::spell(&ask, keys, rung, view_side, view);
+                            if collect {
+                                offer = if matches!(
+                                    planned,
+                                    Err(Why::Spell(SpellRejected::AnchorUnnamed))
+                                ) && let Some((expected, replacement, rooted)) =
+                                    spell::judge_unnamed_reroot(&ask, keys)
+                                {
+                                    Offer::unnamed_reroot(expected, &replacement, rooted)
+                                } else if let Some(expected) = spell::judge_binding(&ask, keys) {
+                                    let spellings = spell::judge_spellings(
+                                        &ask,
+                                        keys,
+                                        rung,
+                                        judge_target,
+                                        Some(expected),
+                                    );
+                                    Offer::from_edit(spellings, expected)
+                                } else {
+                                    None
+                                };
+                            }
+                            match planned {
                                 Ok(spell::Spelled::Replace(s)) => Stance::Replace {
                                     pieces: s.pieces,
                                     rung: s.rung,
@@ -733,6 +835,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         notes.push((file, at.lo, at.hi, fallback_note(off)));
                     }
                     if !argument && body.is_none() && !t0_readings.contains_key(&row.id) {
+                        if let Some(offer) = offer {
+                            judge_offers.insert(row.id, offer);
+                        }
                         claims.push(Claim::one(row.id, at, stance, false));
                         continue;
                     }
@@ -755,6 +860,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
+                                    partial_move: None,
                                     requal: requal.as_ref(),
                                     retained: None,
                                     refuse_wrapped_retained: false,
@@ -1009,6 +1115,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             t1_counters,
             kept_rooted.into_iter().flat_map(|(_, via)| via).collect::<HashSet<DeclId>>(),
             fallen_unseen.into_iter().collect::<HashMap<DeclId, Vec<Vec<u8>>>>(),
+            judge_offers,
         );
     };
     for (file, lo, hi, note) in notes {
@@ -1068,6 +1175,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
     for (k, group) in groups {
+        if !judge_offers.is_empty() && group.len() != 1 {
+            for claim in &group {
+                judge_offers.remove(&claim.anchor);
+            }
+        }
         if let Some(c) = settle(group, &mut counters)? {
             by_site.insert(k, c);
         }
@@ -1146,6 +1258,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // A site `plan_blocks` already claims (an invocation both anchor a
         // refusal at): a keep there adds nothing.
         let taken = !builder.stances_at(file, lo, hi).is_empty();
+        let original = match &c.stance {
+            Stance::Keep | Stance::KeepSpelling(_) => EditStance::Keep,
+            Stance::Replace { .. } => EditStance::Replace,
+            Stance::Refuse { .. } => EditStance::Refuse,
+        };
+        let offer = judge_offers.remove(&c.anchor).filter(|_| {
+            !taken
+                && tier == tiers::T0
+                && votes == 1
+                && !matches!(
+                    &c.stance,
+                    Stance::Refuse { reason: Why::Other(Reason::ShadowDeclined), .. }
+                )
+        });
         match c.stance {
             Stance::Keep | Stance::KeepSpelling(_) => {
                 if taken {
@@ -1278,6 +1404,19 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
             }
         }
+        if let (Some(offer), Some(sites)) = (offer, &mut builder.judge_sites)
+            && let (Some(file), Ok(lo), Ok(hi)) =
+                (files(file), u32::try_from(lo), u32::try_from(hi))
+        {
+            sites.push(JudgeSite {
+                file,
+                lo,
+                hi,
+                original,
+                start: offer.start,
+                candidates: offer.candidates,
+            });
+        }
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
     write_directive_edits(image, (&rooted_via, &fallen_unseen), builder, files, &mut counters)?;
@@ -1391,6 +1530,12 @@ fn write_directive_edits(
                     builder.ensure_subject(*k, name.clone());
                 }
                 let (side, rank) = udir::PAIR_ORDER;
+                let notes = sites
+                    .get(d)
+                    .filter(|_| applied.after == DirectiveAfter::PairGuarded)
+                    .map(|(_, offset)| format!("{GUARDED_PAIR_NOTE}{offset}").into_bytes())
+                    .into_iter()
+                    .collect();
                 let claim = InsertClaim {
                     file: 0,
                     at: *at,
@@ -1404,7 +1549,7 @@ fn write_directive_edits(
                     tiers: tiers::T0,
                     macro_site: None,
                     votes: 1,
-                    notes: Vec::new(),
+                    notes,
                 };
                 builder.push_insertion(*file, claim, None, files)?;
                 if rooted_via.contains(d)
@@ -1544,6 +1689,9 @@ fn keep_old_leg(
 pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
     format!("{FALLBACK_NOTE}{offset}").into_bytes()
 }
+
+/// The prefix of a guarded insertion’s original directive offset.
+pub(in crate::relocate) const GUARDED_PAIR_NOTE: &str = "guarded_directive_pair: ";
 
 /// The prefix of [`fallback_note`]'s message.
 pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";

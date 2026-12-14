@@ -259,6 +259,7 @@ impl Tree {
             files,
             spellings: Vec::new(),
             heads: Vec::new(),
+            spelling_roles: Vec::new(),
             residue: Vec::new(),
         }
     }
@@ -1000,6 +1001,7 @@ fn s5_1_two_entries_of_one_file_fail_the_job() {
         files: vec![tree.entry("m.h", m1, m2)],
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let only = tree.put_overlay(&only, &[m2]);
@@ -1010,6 +1012,7 @@ fn s5_1_two_entries_of_one_file_fail_the_job() {
         files: vec![tree.entry("m.h", m1, m2), tree.entry("m2.h", m1, m1)],
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let both = tree.put_overlay(&both, &[m2, m1]);
@@ -1058,6 +1061,7 @@ fn s5_1_two_entries_of_one_file_in_two_cases_fail_the_job() {
         files,
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let both = tree.put_overlay(&both, &[&w_h, w3]);
@@ -1084,6 +1088,7 @@ fn s5_3_another_name_of_an_overlay_file() {
         files: vec![tree.entry("m.h", m1, m2)],
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let only = tree.put_overlay(&only, &[m2]);
@@ -1123,6 +1128,7 @@ fn s5_1_an_overlay_file_gone_since_the_map_phase() {
         files,
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let not_read = tree.put_overlay(&not_read, &[c_alone, w2]);
@@ -1207,6 +1213,7 @@ fn s5_3_left_behind_in_the_overlay_form() {
         files: vec![tree.entry("c.cpp", &c_pre, c_post)],
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let ovly = tree.put_overlay(&overlay, &[c_post]);
@@ -1274,6 +1281,7 @@ fn s5_1_a_diagnosed_parse_that_loading_fixes() {
         files,
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let ovly = tree.put_overlay(&overlay, &[c_post, z_post]);
@@ -1301,6 +1309,7 @@ fn s5_1_embed_of_an_overlay_file() {
         files,
         spellings: Vec::new(),
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let ovly = tree.put_overlay(&overlay, &[post, b"AB"]);

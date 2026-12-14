@@ -4010,6 +4010,107 @@ component the name wrote below a namespace that is not the view's (the leader
 plan is uncertified (`m4.rq.uncertified`); clang 19 and `slip verify` judge the
 applied image. A spelling §11.5 does not admit is `refuse` with §11.5's reason.
 
+**D-1, certify the selected spelling.** The table still fixes P0's initial
+choice. Read a site's candidates in the order below. Begin with P0's choice
+and continue with later candidates if needed. A numeric rung in the J0 table
+above identifies a J0 spelling. The physical spelling sets its D-1 starting
+rung. In particular, P0's existing full spelling with a leading `::` starts
+at rung 4.
+
+| Rung | Physical spelling |
+|---|---|
+| 0 | Keep the written name. |
+| 1 | Replace the root component or components of the written path with `--to`, preserving the written suffix and leading `::`, if present. |
+| 2 | Write a relative path supplied by Kiln for the destination and name. |
+| 3 | Write the full recorded namespace path and name. |
+| 4 | Write that full path with a leading `::`. |
+
+Each candidate's identifiers, extents, paths and expected binding come from
+Kiln records. The folded basis supplies the destination, ownership and rules
+that map a moved key into the pre-image key space. Rungs that cannot be formed
+from these inputs, or that fail the independent checks in §11.5 and §11.10,
+are skipped. A refusal to certify lookup alone admits a provisional candidate
+if its expected binding and exact physical range are known. The ordinary
+refusals still apply to a site with no such candidate or expected binding.
+Before certification, write a provisional candidate only to the judge
+overlay. Only the residue decision can admit its site without a
+certificate. Rung 0 can require a spelling obligation even though it
+writes no replacement bytes.
+
+A **site** is the canonical pre-image file and its content ID and half-open
+byte range. Keep each required observer's ID and expected binding with the
+site, including the name's role where Kiln distinguishes it. The exact edit
+correspondence identifies the obligation's range in the resulting overlay.
+The joined site has one spelling. Start with the highest rung required by
+any reader and choose one candidate at that rung that meets the independent
+checks for every reader. If several distinct candidates remain, order their
+exact byte strings lexicographically. Try the first. Any retry advances to a
+later rung. When no common candidate is available, advance past that rung.
+Order and identity are independent of worker completion. Existing overlap,
+group and claim-joining checks still apply to conflicts outside this choice.
+The full-path rungs use the path of the recorded view without a reader's
+relative starting context.
+
+For the selected spelling, use one of two certificates:
+
+- **C-plan** holds when the existing plan-time queries certify the binding
+  of those exact bytes for all required readers in the current basis. The
+  certificate applies to that spelling. The plan and final image still
+  undergo their ordinary checks.
+- **C-post** uses the existing verify parse of the provisional overlay.
+  Each required reader must answer the site's obligation and at least one
+  reader must answer. Every answer must match that reader's expected
+  binding under the declared rules and ownership. A dependent answer needs
+  Kiln's complete definition-time candidate record (KJ-1, Kiln WP-5210).
+  See `verify.md` §10.2 for reader scope, attribution and the failure rules.
+
+One judge pass verifies the joined provisional image for the folded basis.
+All its outstanding spelling obligations are judged together. First apply
+the ordinary pins and directive fallbacks for refusals without a common
+candidate. Re-fold before parsing a provisional image so the edits use
+the post-pin dispositions. Defer the candidate sites' pins during this
+step. A preview still preserves the explicit edit groups and overlap
+checks. It cannot become the final patch unless the exact judged image
+also satisfies the ordinary indivisible reduction.
+
+A refuted or unobserved site advances at most once per pass. If diagnosed
+readers account for all missing answers at a site, that site is blinded
+unless a physical diagnostic refutes its spelling. A blinded site keeps its
+rung while another site advances and the judge can check the new image.
+When the judge leaves the basis, any site still blinded returns to its
+ordinary refusal and pin rule (§11.9). If a site exhausts its ladder and
+pins, re-fold before rechecking the remaining eligible sites.
+
+For an ambiguous lookup at an unchanged name, the exact parse can supply
+Kiln's declaration candidate notes. When exactly one candidate lies in an
+edit, the other candidates must be on unchanged bytes. If the edited
+candidate lies inside a standalone guarded directive pair insertion,
+add the original directive to the WP-361 fallback set and re-fold. The
+reduction must identify one insertion and one original directive at
+that site. If the insertion shares a span or has competing origins,
+use the recorded pair subjects as pins. Match notes and carets only
+against the attempt, observer, image and file contents that produced
+them. Require a fresh parse of the re-folded image from every known
+reader of the affected file before applying it. If the fresh parse fails
+or cannot be obtained within the pass budget, withdraw the trial fallback
+and re-fold with the recorded pair subjects pinned. A diagnosis in a
+reader of another file does not veto the pair recheck.
+
+Avoid parsing again solely for byte-identical candidates when the proof inputs
+are also identical. A previously confirmed site stays at its rung while it
+continues to confirm in the resulting overlay. Evidence for a different
+overlay or basis is usable only when the existing verification identity
+checks establish that all of that reader's proof inputs are unchanged.
+
+`slip migrate run --judge-rounds N` takes a nonnegative integer. The default
+is 4. It bounds the number of provisional verify passes for the invocation,
+including passes of later folded bases. Zero uses C-plan alone. A judge pass
+keeps the basis fixed and does not count toward the outer `--max-rounds` fold
+limit. If no eligible rung or budget remains for a site without a certificate,
+follow §11.9. The ordinary final verification may reuse the final judge pass
+when the analyzed image and verification inputs are identical. Final
+verification cannot spend another judge pass to admit a provisional spelling.
+
 After the ladder has exhausted its certified choices and §11.9 has no
 usable pin, §8.3 may admit the site as residue. The ordinary claim and its
 reason remain available for the residue report. Admission keeps the site's
@@ -4138,6 +4239,19 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
 
 Candidate spellings come from Kiln records. The operator check compares
 the recorded source extent to the canonical name to validate the edit.
+For D-1, distinguish lexical and structural admissibility from certification
+of the intended binding. An unresolved semantic lookup may defer to C-post.
+A candidate still needs valid written tokens, an editable range, and any
+required Kiln placement evidence. If `splice_keeps_tokens` returns false
+or Kiln reports `qualifier_glues`, skip the rung. A missing placement fact
+that prevents establishing valid edit geometry is a structural refusal.
+A semantic refusal within an otherwise admissible placement may defer only
+for the binding that the verifier can check. Macro ownership and the
+restrictions on written components apply to both certificates.
+The moved-view lookup can model cutting and re-homing all openings of one
+namespace. When it refuses such a cut at a child opening, the exact judge
+can instead check the written reference in the planned image. Every actual
+opening edit and namespace cut still requires its own placement evidence.
 
 For an out-of-line namespace definition at file scope, a moving view with
 single-component source and destination roots may use Kiln's
@@ -4271,11 +4385,26 @@ The final `pin none` sites are eligible for the budget in §8.3. A site
 with one or more recorded pins does not become residue because those pins
 failed to make progress.
 
+After D-1 exhausts the rungs or the judge budget, apply this same pin order
+using the site's recorded facts and refusal. Only an ordinary new pin or
+directive fallback triggers another fold. A judge failure without an exact
+site association supplies no pin and cannot spend residue budget. The
+migration preserves the failure under the ordinary verification rules.
+After the pin loop settles, an eligible located `pin none` can fall through
+to D-3 (§8.3). Only the configured residue budget may admit that site. If it
+does, use the lowest admissible unrefuted rung of the site's ladder if
+available, or keep the original bytes as §8.3 permits. D-2 forwarders are
+outside this decision.
+
 ### 11.10 Floor and placement
 
 The requalifier writes no insertion: every `replace` is at a written name in
 place, so nothing asks `placement_admissible`. The floor check (design
-195-K §2.7, C-B) lands with the judge (K3).
+195-K §2.7, C-B) applies to the plan-time probe that models a paste. D-1
+reparses a replacement at its original written site. If an existing query
+would require floor or placement evidence to establish lexical or structural
+admissibility, establish it before proposing that replacement. A C-post
+certificate answers binding only.
 
 Residue does not relax placement, group, or overlap checks. Keeping a
 site as written requires the accepted edits to preserve that site's bytes.
@@ -4295,6 +4424,30 @@ ordinary refusal stands.
 | `m4.rq.uncertified` | 1 under `Judge::Deferred` |
 | `m4.rq.t0_clash` | Tier-0 sites whose `replace`s differ, refused `uses_disagree` (§11.8, WP-375) |
 | `m4.rq.t1.tier_unified`, `m4.rq.t1.tier_clash` | Tier-1 sites also read at tier 0 whose readings are one `replace`; that refuse `uses_disagree` (§11.8, WP-375) |
+
+For a D-1 migration report, include these counters with zero values as
+applicable. The two certificate counts describe the final image. Pass and
+site-attempt counts cover the whole invocation, including failed attempts and
+discarded bases.
+
+| Counter | Definition |
+|---|---|
+| `m4.rq.cert.plan` | Distinct final physical sites whose selected spelling has C-plan. |
+| `m4.rq.cert.post` | Distinct final physical sites whose selected spelling needed and obtained C-post. |
+| `m4.rq.judge.refuted` | Sum of the number of distinct physical sites refuted in each pass. |
+| `m4.rq.judge.unobserved` | Sum of distinct physical sites unobserved in each pass. |
+| `m4.rq.judge.blinded` | Sum of distinct physical sites whose missing answers in each pass all come from diagnosed required readers. |
+| `m4.rq.judge.pre_pin` | Refusal classes that blocked provisional parsing until the next fold. |
+| `judge_passes[].sites_by_class` | Joined physical sites counted by their ordinary refusal class in this pass. |
+| `m4.rq.judge.passes` | Provisional verify passes started for this invocation. |
+| `judge_unattributed` | Distinct observers in the final judged image with at least one determinate rejection that lacks exact association with a provisional spelling. Carry the observer IDs and original evidence. |
+
+Each fold round's `judge_passes` array records the verify round and overlay
+ID for each provisional image, its C-plan and C-post confirmations, refuted,
+unobserved and blinded sites, ordinary refusal classes, and the IDs of
+observers with unattributed rejections.
+The per-pass confirmations describe that provisional image even when the
+image is later discarded.
 
 ### 11.12 DU-1: names found through a using-directive path (WP-245, design 232r §3.4)
 
