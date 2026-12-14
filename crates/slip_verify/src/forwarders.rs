@@ -28,6 +28,8 @@ pub struct ForwarderObservation {
     /// Content hash of the subject path bytes.
     pub file: Digest,
     pub offset: u64,
+    /// Sorted unique comparison keys of the declaration's actual shadow targets.
+    pub targets: Vec<Digest>,
 }
 
 /// A route to a declared forwarder, in the same parse as its observation.
@@ -39,7 +41,12 @@ pub struct ForwarderUse {
 
 impl ForwarderObservation {
     pub fn counter_name(&self) -> String {
-        format!("{OBSERVED}{}.{}.{}", self.forwarder, self.file, self.offset)
+        use std::fmt::Write as _;
+        let mut name = format!("{OBSERVED}{}.{}.{}", self.forwarder, self.file, self.offset);
+        for target in &self.targets {
+            write!(&mut name, ".{target}").expect("a String write cannot fail");
+        }
+        name
     }
 
     pub(crate) fn from_counter(name: &str) -> Option<Self> {
@@ -47,7 +54,13 @@ impl ForwarderObservation {
         let forwarder = Digest::from_hex(parts.next()?)?;
         let file = Digest::from_hex(parts.next()?)?;
         let offset = parts.next()?.parse().ok()?;
-        parts.next().is_none().then_some(Self { forwarder, file, offset })
+        let targets = parts.map(Digest::from_hex).collect::<Option<Vec<_>>>()?;
+        (!targets.is_empty() && targets.windows(2).all(|pair| pair[0] < pair[1])).then_some(Self {
+            forwarder,
+            file,
+            offset,
+            targets,
+        })
     }
 }
 

@@ -58,14 +58,16 @@ fn compare(pre: &str, post: &str, forwarders: Vec<Forwarder>) -> Shard {
 
 fn assert_observed_and_used(shard: &Shard, declaration: &Forwarder) {
     let id = declaration.id();
-    for prefix in ["observed", "use"] {
-        assert!(
-            shard.counters.iter().any(|c| {
-                c.name.starts_with(&format!("verify.forwarders.{prefix}.{id}.")) && c.value == 1
-            }),
-            "missing {prefix} receipt for {id}"
-        );
-    }
+    let observed_prefix = format!("verify.forwarders.observed.{id}.");
+    let use_prefix = format!("verify.forwarders.use.{id}.");
+    let receipt = |prefix: &str| {
+        shard.counters.iter().filter(|c| c.value == 1).find_map(|c| c.name.strip_prefix(prefix))
+    };
+    let observation = receipt(&observed_prefix).expect("observed declaration receipt");
+    let targets: Vec<_> = observation.split('.').skip(2).collect();
+    let route = receipt(&use_prefix).expect("route receipt");
+    let entity = route.split('.').nth(5).expect("route's normalized target");
+    assert!(targets.contains(&entity), "{route} did not target a recorded shadow in {observation}");
 }
 
 const PRE: &str = "
@@ -147,6 +149,64 @@ template<class T> int holder(T t) { return pick(t); }
 }
 
 #[test]
+fn declared_operator_forwarder_preserves_the_definition_time_operator_targets() {
+    let pre = "
+namespace arg { struct Value {}; }
+namespace legacy::detail {
+int operator+(arg::Value, arg::Value) { return 1; }
+template<class T> int holder(T t) { return t + t; }
+}
+int main() { return legacy::detail::holder(arg::Value{}); }
+";
+    let post = "
+namespace arg { struct Value {}; }
+namespace acme::detail { int operator+(arg::Value, arg::Value) { return 1; } }
+namespace legacy::detail {
+using ::acme::detail::operator+;
+template<class T> int holder(T t) { return t + t; }
+}
+int main() { return legacy::detail::holder(arg::Value{}); }
+";
+    let declaration = Forwarder {
+        // The digest kind table assigns the plus operator tag 5.
+        name: Name::Operator(5),
+        ..forwarder(&["legacy", "detail"], &["acme", "detail"])
+    };
+    let checked = compare(pre, post, vec![declaration.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+    assert_observed_and_used(&checked, &declaration);
+}
+
+#[test]
+fn declared_forwarder_preserves_a_late_overload_found_by_adl() {
+    let pre = "
+namespace legacy::detail {
+enum Arg { Value };
+int pick(int) { return 1; }
+template<class T> int holder(T t) { return pick(t); }
+int pick(Arg) { return 2; }
+}
+int main() { return legacy::detail::holder(legacy::detail::Value); }
+";
+    let post = "
+namespace acme::detail {
+enum Arg { Value };
+int pick(int) { return 1; }
+}
+namespace legacy::detail {
+using ::acme::detail::pick;
+template<class T> int holder(T t) { return pick(t); }
+}
+namespace acme::detail { int pick(Arg) { return 2; } }
+int main() { return legacy::detail::holder(acme::detail::Value); }
+";
+    let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let checked = compare(pre, post, vec![declaration.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+    assert_observed_and_used(&checked, &declaration);
+}
+
+#[test]
 fn declaring_one_forwarder_does_not_exempt_another_using_declaration() {
     let pre = "
 namespace legacy::detail { int pick(int); int other(long); }
@@ -173,7 +233,7 @@ fn refuses(pre: &str, post: &str, forwarder: Forwarder, reason: &str) {
     let shard = compare(pre, post, vec![forwarder]);
     let verdict = shard.verdict.unwrap();
     assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
-    assert!(verdict.findings.iter().any(|f| f.name.contains(reason)), "{verdict:?}",);
+    assert!(verdict.findings.iter().any(|f| f.name.contains(reason)), "{verdict:?}");
     assert!(
         shard
             .counters

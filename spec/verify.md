@@ -2068,7 +2068,7 @@ cannot approve a differing projected comparison.
 | Stream position | Comparison for D-2a |
 | --- | --- |
 | `UnresolvedLookupExpr` ordinary found set and its `Fact::Found` spelling fact | Transparent for certified shadows. Both represent the same namespace function candidates as their underlying declarations. |
-| Operator lookup sets and `Fact::Oper` | Strict. |
+| Operator lookup sets and `Fact::Oper` | Strict. `Fact::Oper` already records Kiln's operator function targets. The separate `found` fields retain any shadow used to reach those targets. |
 | `TypeView::Using` and `TemplateName::Using` | Strict. |
 | Namespace qualifier routes and namespace fingerprints | Strict. |
 | Scope member lists and template/member lookup records | Strict. |
@@ -2076,8 +2076,9 @@ cannot approve a differing projected comparison.
 | Selected bindings, ADL and instantiated selections | Compare as before. |
 
 Bound Verify shards carry forwarder receipts for the migration judge.
-The observer's failure IDs, the post-image declaration locations, and
-the recorded reference routes are attached to that exact comparison.
+Each observation records the post-image declaration location and the
+comparison keys of its actual shadow targets. The observer's failure
+IDs, observations, and reference routes are attached to that exact comparison.
 An unbound or unparsed observer supplies no positive receipt.
 
 Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
