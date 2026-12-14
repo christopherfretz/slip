@@ -30,6 +30,51 @@ fn added(patch: &str, lines: &[&str]) -> bool {
     patch.contains(&block)
 }
 
+/// A W1 wrap leaves the definition in `legacy` but carries the earlier using
+/// directive into `acme`. U1 has no moved part of `sys`. The relative spelling
+/// would stop parsing, so the root rename must be refused before apply.
+#[test]
+fn moving_root_refuses_an_unwritten_relative_directive_target() {
+    let header = "namespace legacy {
+namespace sys { int member(); }
+namespace detail { struct Unit { static const char value; }; }
+}
+namespace imported = ::legacy::sys;
+";
+    for (tag, target, refused) in [
+        ("relative", "sys", true),
+        ("rooted", "::legacy::sys", false),
+        ("visible-alias", "imported", false),
+    ] {
+        let source = format!(
+            "#include \"dep/keep.h\"
+namespace legacy {{
+using namespace {target};
+const char legacy::detail::Unit::value = 'z';
+int moving() {{ return 1; }}
+}}
+namespace legacy {{ int elsewhere() {{ return 2; }} }}
+"
+        );
+        let (patch, _, summary) = wp343_run_summary(
+            &format!("root-wrap-{tag}"),
+            &[("dep/keep.h", header), ("a.cpp", &source)],
+            &["a.cpp"],
+        );
+        let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else {
+            panic!("{summary:?}");
+        };
+        let refusals = get_field(&rounds[0], "block_refusals").unwrap();
+        assert_eq!(
+            get_u64(refusals, "directive_visibility_unknown").unwrap_or(0),
+            u64::from(refused)
+        );
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+        assert_eq!(patch.contains("\n+namespace acme {\n"), !refused, "{patch}");
+        assert!(patch.contains("+namespace acme { int elsewhere()"), "{patch}");
+    }
+}
+
 /// The review's repro (`lib/Support` shape: `CommandLine.cpp`, `Process.cpp`, ...): a
 /// translation-unit directive followed by a directive whose target is written
 /// relative to it. Both nominees keep a part on each side. The follower's target
