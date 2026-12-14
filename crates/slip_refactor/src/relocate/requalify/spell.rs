@@ -1559,10 +1559,111 @@ mod wp404_tests {
     use slip_kiln::kiln::source::SourceManager;
     use slip_kiln::sites::Reason as SiteReason;
     use slip_kiln::{ParseOptions, tree::Tree};
+    use slip_model::FileRef;
     use slip_model::transform::Ownership;
 
     use crate::case_scratch::Scratch;
     use crate::relocate::blocks::MigrateClaimBuilder;
+
+    fn world_with_file_header_rename<'u>(
+        unit: &'u Unit<'u>,
+        rule: &MigrateRule,
+        ownership: &Ownership,
+        name: Span,
+        main: &FileRef,
+    ) -> World<'u> {
+        let Located::At { file, lo, hi, tier: tiers::T0, macro_site: None } =
+            Sites::new(unit, ownership).name_token(name, b"legacy")
+        else {
+            panic!("the moving opening has a file-written name")
+        };
+        assert_eq!(unit.main_file(), Some(file));
+        let mut builder = MigrateClaimBuilder::new();
+        builder
+            .push_replace(
+                file,
+                lo,
+                hi,
+                vec![Piece::Literal(b"acme".to_vec())],
+                Vec::new(),
+                tiers::T0,
+                None,
+                &|candidate| (file == candidate).then(|| main.clone()),
+            )
+            .unwrap();
+        World::build(unit, rule, ownership, &builder).unwrap()
+    }
+
+    fn check_member_edit_case(
+        unit: &Unit<'_>,
+        rule: &MigrateRule,
+        ownership: &Ownership,
+        main: &FileRef,
+        tag: &str,
+        argument: bool,
+    ) {
+        assert_eq!(unit.errors(), 0, "{tag}");
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let file = unit.main_file().unwrap();
+        let roots: Vec<_> = ast.namespace_defs().collect();
+        let [_, moving] = roots.as_slice() else { panic!("{tag}: expected two root openings") };
+        let sites = Sites::new(unit, ownership);
+        let world =
+            world_with_file_header_rename(unit, rule, ownership, moving.name.unwrap(), main);
+        let session =
+            RequalSession::new(ast, sm, unit.pp_record().unwrap(), &NsCounterfactual::NONE);
+        let (terminal, row) = ast
+            .written_refs
+            .iter()
+            .find(|(_, row)| {
+                row.role == RefRole::Redecl
+                    && row.entity.is_some_and(|decl| {
+                        ast.decls.get(decl).name().as_ident() == Some(ast.symbols().intern("get"))
+                    })
+            })
+            .unwrap();
+        let (components, global) = chain(ast, terminal).unwrap();
+        let [root, class, _] = components.as_slice() else { panic!("{tag}: {components:?}") };
+        assert!(!global, "{tag}");
+        let start = sm.offset_of(ast.written_refs.get(*root).range.lo).unwrap().1;
+        let class_lo = sm.offset_of(ast.written_refs.get(*class).range.lo).unwrap().1;
+        let end = sm.offset_of(row.range.hi).unwrap().1;
+        let edit = respell_member_declarator_in_place(
+            &session,
+            terminal,
+            &[moving.decl],
+            ast.symbols().intern("acme"),
+            MemberDeclaratorForm::Unrooted,
+        )
+        .unwrap();
+        assert_eq!(edit.renamed_headers.len(), 1, "{tag}");
+        assert_eq!(edit.macro_argument_edits.len(), usize::from(argument), "{tag}");
+        let ask = Ask {
+            unit,
+            rule,
+            sites: &sites,
+            world: &world,
+            partial_move: None,
+            requal: Some(&session),
+            retained: None,
+            refuse_wrapped_retained: false,
+            split_reference: false,
+            anchor: *class,
+            terminal,
+            site: (file, start, end),
+            tier: Tier::File,
+            qualifiers: vec![vec![moving.decl]],
+            head: false,
+        };
+        let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
+        let expected = if argument {
+            Err(Reason::DeclaratorPlacementUnknown)
+        } else {
+            Ok(vec![b"acme".to_vec()])
+        };
+        assert_eq!(answer, expected, "{tag}");
+    }
 
     #[test]
     fn wp426_in_place_member_requires_all_certified_edits() {
@@ -1600,94 +1701,7 @@ mod wp404_tests {
             let observer = tree.observer("m.cpp", "c++17", &[]);
             let (_, result) = tree
                 .parse(&observer, &options, |unit| {
-                    assert_eq!(unit.errors(), 0, "{tag}");
-                    let ast = unit.ast();
-                    let sm = unit.sm();
-                    let file = unit.main_file().unwrap();
-                    let roots: Vec<_> = ast.namespace_defs().collect();
-                    let [_, moving] = roots.as_slice() else {
-                        panic!("{tag}: expected two root openings")
-                    };
-                    let sites = Sites::new(unit, &ownership);
-                    let Located::At { lo, hi, tier: tiers::T0, .. } =
-                        sites.name_token(moving.name.unwrap(), b"legacy")
-                    else {
-                        panic!("{tag}: the moving opening has a file-written name")
-                    };
-                    let mut builder = MigrateClaimBuilder::new();
-                    builder
-                        .push_replace(
-                            file,
-                            lo,
-                            hi,
-                            vec![Piece::Literal(b"acme".to_vec())],
-                            Vec::new(),
-                            tiers::T0,
-                            None,
-                            &|candidate| (file == candidate).then(|| observer.main.clone()),
-                        )
-                        .unwrap();
-                    let world = World::build(unit, &rule, &ownership, &builder).unwrap();
-                    let session = RequalSession::new(
-                        ast,
-                        sm,
-                        unit.pp_record().unwrap(),
-                        &NsCounterfactual::NONE,
-                    );
-                    let (terminal, row) = ast
-                        .written_refs
-                        .iter()
-                        .find(|(_, row)| {
-                            row.role == RefRole::Redecl
-                                && row.entity.is_some_and(|decl| {
-                                    ast.decls.get(decl).name().as_ident()
-                                        == Some(ast.symbols().intern("get"))
-                                })
-                        })
-                        .unwrap();
-                    let (components, global) = chain(ast, terminal).unwrap();
-                    let [root, class, _] = components.as_slice() else {
-                        panic!("{tag}: {components:?}")
-                    };
-                    assert!(!global, "{tag}");
-                    let start = sm.offset_of(ast.written_refs.get(*root).range.lo).unwrap().1;
-                    let class_lo = sm.offset_of(ast.written_refs.get(*class).range.lo).unwrap().1;
-                    let end = sm.offset_of(row.range.hi).unwrap().1;
-                    let edit = respell_member_declarator_in_place(
-                        &session,
-                        terminal,
-                        &[moving.decl],
-                        ast.symbols().intern("acme"),
-                        MemberDeclaratorForm::Unrooted,
-                    )
-                    .unwrap();
-                    assert_eq!(edit.renamed_headers.len(), 1, "{tag}");
-                    assert_eq!(edit.macro_argument_edits.len(), usize::from(argument), "{tag}");
-                    let ask = Ask {
-                        unit,
-                        rule: &rule,
-                        sites: &sites,
-                        world: &world,
-                        partial_move: None,
-                        requal: Some(&session),
-                        retained: None,
-                        refuse_wrapped_retained: false,
-                        split_reference: false,
-                        anchor: *class,
-                        terminal,
-                        site: (file, start, end),
-                        tier: Tier::File,
-                        qualifiers: vec![vec![moving.decl]],
-                        head: false,
-                    };
-                    let answer =
-                        in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
-                    let expected = if argument {
-                        Err(Reason::DeclaratorPlacementUnknown)
-                    } else {
-                        Ok(vec![b"acme".to_vec()])
-                    };
-                    assert_eq!(answer, expected, "{tag}");
+                    check_member_edit_case(unit, &rule, &ownership, &observer.main, tag, argument);
                 })
                 .unwrap();
             result.unwrap();
