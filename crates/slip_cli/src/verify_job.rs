@@ -1216,7 +1216,10 @@ fn forwarder_counters(evidence: &[slip_model::declared::ForwarderEvidence]) -> V
         let (Some(offset), Ok(units)) = (row.offset, &row.check) else { continue };
         let forwarder = row.forwarder.id();
         let file = content_digest(&row.file);
-        counters.push(ForwarderObservation { forwarder, file, offset }.counter_name());
+        let mut targets = units.targets.clone();
+        targets.sort_unstable();
+        targets.dedup();
+        counters.push(ForwarderObservation { forwarder, file, offset, targets }.counter_name());
         counters.extend(
             units
                 .routes

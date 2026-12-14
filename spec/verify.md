@@ -2076,8 +2076,9 @@ cannot approve a differing projected comparison.
 | Selected bindings, ADL and instantiated selections | Compare as before. |
 
 Bound Verify shards carry forwarder receipts for the migration judge.
-The observer's failure IDs, the post-image declaration locations, and
-the recorded reference routes are attached to that exact comparison.
+Each observation records the post-image declaration location and the
+comparison keys of its actual shadow targets. The observer's failure
+IDs, observations, and reference routes are attached to that exact comparison.
 An unbound or unparsed observer supplies no positive receipt.
 
 Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
