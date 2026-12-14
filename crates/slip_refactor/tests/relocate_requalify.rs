@@ -1842,13 +1842,9 @@ fn rq_contest_from_h_violating_forward_decl() {
     }
 }
 
-/// F8: `World::build` fails closed when the plan renames a root opening whose name
-/// is not a tier-0 file token. On `main` the plan never does: each of these
-/// openings (a macro-spelled name, a macro writing the whole opening, a macro
-/// argument) is refused `macro_body` (`spec/migrate.md` §9, ledger row 49), so the
-/// refusal fires first and π reads `S`. A `replace` planted where the rename would
-/// be written (the body token, tier 2, as 193-G2 will; the argument's file range,
-/// tier 1) fails the world instead of reading `S`.
+/// F8: `World::build` rejects a planted replacement at a macro-spelled name.
+/// Rule M can move a body-written opening through a certified cut. The macro
+/// argument still refuses as `macro_body`. Neither case edits the name token.
 #[test]
 fn rq_world_macro_opening_fails_closed() {
     for (name, text, f_line, tier1) in [
@@ -1873,17 +1869,17 @@ fn rq_world_macro_opening_fails_closed() {
     ] {
         let s = one(name, &[("a.cpp", text)], None, "");
         let d = dump(&s);
-        assert_eq!(s.side("legacy::f()", f_line), Side::S, "{name}: {d}");
-        assert_eq!(s.row(f_line + 2, "legacy::f").proposal_text, "keep", "{name}: {d}");
+        let (side, proposal, claims): (_, _, &[_]) = if tier1 {
+            (Side::S, "keep", &[(Stance::Refuse, Reason::MacroBody)])
+        } else {
+            (Side::M, "reroot", &[])
+        };
+        assert_eq!(s.side("legacy::f()", f_line), side, "{name}: {d}");
+        assert_eq!(s.row(f_line + 2, "legacy::f").proposal_text, proposal, "{name}: {d}");
         assert_eq!(s.macro_roots.len(), 1, "{name}: {:?}", s.macro_roots);
         let m = &s.macro_roots[0];
-        // Kiln's sites: a macro argument is a tier-1 file token, a macro body refused.
         assert_eq!(matches!(m.located, Located::At { .. }), tier1, "{name}: {m:?}");
-        assert!(
-            m.claims.contains(&(Stance::Refuse, Reason::MacroBody)),
-            "{name}: the refusal fires first: {m:?}"
-        );
-        assert!(m.claims.iter().all(|&(st, _)| st != Stance::Replace), "{name}: {m:?}");
+        assert_eq!(m.claims, claims, "{name}: {m:?}");
         let e = m.planted.as_ref().expect_err("a planted replace fails the world");
         assert!(e.contains("renames no root opening"), "{name}: {e}");
     }
@@ -1895,8 +1891,8 @@ fn rq_world_macro_opening_fails_closed() {
 /// FR2 R1: every `replace` in the plan must rename a root opening at its tier-0
 /// name token; `World::build` fails closed on any other, whatever the anchor. The
 /// review's case: a `replace` at the macro invocation of a macro-spelled opening
-/// name (`namespace NSNAME {`), where `plan_blocks` anchors its `macro_body`
-/// refusal (the body token is F8's case). Variants: a written qualifier, a nested
+/// name (`namespace NSNAME {`). A certified Rule M cut still moves the
+/// declaration. F8 tests the body token. Variants: a written qualifier, a nested
 /// opening's own name, part of the root's name token, a function's name. Control:
 /// a second `replace` at the root's own name token is placed.
 #[test]
@@ -1920,7 +1916,7 @@ fn rq_world_unplaced_replace_fails_closed() {
     })
     .pop()
     .unwrap();
-    assert_eq!(s.side("legacy::f()", 3), Side::S, "{}", dump(&s));
+    assert_eq!(s.side("legacy::f()", 3), Side::M, "{}", dump(&s));
     let e = s.planted[0].as_ref().expect_err("a replace at the invocation fails the world");
     assert!(e.contains("renames no root opening"), "{e}");
 
