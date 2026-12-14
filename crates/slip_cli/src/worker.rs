@@ -87,6 +87,7 @@ pub struct MapTask {
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
     survey_cover_records: bool,
+    survey_forwarders: bool,
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
     /// under the stored basis (`docs/wp/WP-272.md`, N-D2).
     migrate_plan: Option<MigratePlanWorker>,
@@ -290,13 +291,13 @@ impl Task for MapTask {
                     &mut self.published,
                 );
             }
-            if self.survey_cover_records && job.round != 0 {
-                return Err("cover records require a round-0 survey job".to_owned());
+            if (self.survey_cover_records || self.survey_forwarders) && job.round != 0 {
+                return Err("survey records require a round-0 survey job".to_owned());
             }
             return map_shard_survey(
                 &job.observer,
                 job.round,
-                self.survey_cover_records,
+                (self.survey_cover_records, self.survey_forwarders),
                 rule,
                 (*files_id, ownership),
                 store,
@@ -568,7 +569,7 @@ fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
 fn map_shard_survey(
     observer: &Observer,
     round: u64,
-    cover_records: bool,
+    (cover_records, forwarders): (bool, bool),
     rule: &MigrateRule,
     (files_id, ownership): (Digest, &Ownership),
     store: &Store,
@@ -602,13 +603,15 @@ fn map_shard_survey(
                 let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
                 let options = slip_refactor::relocate::digest_options(&rules, &ro);
                 let digest_out = slip_digest::digest(input, &options);
-                let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
-                    unit,
-                    &digest_out,
-                    rule,
-                    ownership,
-                    &classify_path,
-                )?;
+                let obs_facts =
+                    slip_refactor::relocate::extract_facts_with_forwarder_introductions(
+                        unit,
+                        &digest_out,
+                        rule,
+                        ownership,
+                        &classify_path,
+                        forwarders,
+                    )?;
                 let records = if cover_records {
                     let records = slip_digest::records::cover_records(input)?;
                     Some(crate::declare::cover_records::encode(&records))
@@ -634,6 +637,11 @@ fn map_shard_survey(
     };
     if shard.outcome.status == Status::Ok {
         shard.counters.extend(counters(&output));
+        if forwarders {
+            shard
+                .counters
+                .push(Counter { name: crate::survey_key::FORWARDER_SURVEY.to_owned(), value: 1 });
+        }
         let mut sink = StoreBlobSink { store, published };
         let facts_section = slip_refactor::relocate::publish_facts(&obs_facts, &mut sink)?;
         shard.facts = Some(facts_section);
@@ -1176,6 +1184,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     }
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
+    task.map.survey_forwarders = args.survey_forwarders;
     task.verify.closed_world = args.closed_world;
     task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {

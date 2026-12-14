@@ -7,7 +7,7 @@ use slip_model::declared::Forwarder as DeclaredForwarder;
 use slip_model::edits::Side;
 use slip_model::editset::{Cause, EditSet};
 use slip_model::forwarders::{
-    BASIS_FILE_EXT_FORWARDERS, BridgeLimit, BridgePair, FileForwarders, Forwarder, ForwarderHalf,
+    BASIS_FILE_EXT_FORWARDERS, BridgeLimit, BridgePair, FileForwarders, Forwarder,
     ForwarderPaths, ForwarderState,
 };
 use slip_model::hash::content_digest;
@@ -174,17 +174,14 @@ impl Forwarders {
         for entry in &self.entries {
             let Some(file) = set.file_index(&entry.file) else { continue };
             let plan = &entry.plan;
-            let side = match plan.half {
-                ForwarderHalf::Lead => Side::Before,
-                ForwarderHalf::Trail => Side::After,
-            };
+            let side = if plan.half.is_trailing() { Side::After } else { Side::Before };
             if seams.contains(&(file, plan.opening, plan.at))
                 || set.insertions.refusals.iter().any(|r| {
                     (r.file, r.at, r.side, r.rank) == (file, plan.at, side, 0)
                         && r.cause != Cause::NoEdit
                 })
             {
-                refused.extend(plan.uses.iter().map(|site| (site.pair, BridgeLimit::NoAnchor)));
+                refused.extend(plan.uses.iter().map(|site| (site.pair, BridgeLimit::NoSeam)));
             }
         }
         refused

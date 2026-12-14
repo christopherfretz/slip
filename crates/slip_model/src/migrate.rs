@@ -77,6 +77,8 @@ pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 /// Kiln ODR-use evidence for the declared-only entities in this file.
 pub const FACT_KIND_ODR_USES: u64 = 37;
+/// Namespace member introductions and name limits for candidate-side forwarders.
+pub const FACT_KIND_FORWARDER_INTRODUCTIONS: u64 = 38;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -877,6 +879,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         }
         FACT_KIND_ORDINARY_LOOKUP => {
             crate::forwarders::OrdinaryLookupFact::from_bytes(payload)?;
+        }
+        FACT_KIND_FORWARDER_INTRODUCTIONS => {
+            crate::forwarders::IntroductionsFact::from_bytes(payload)?;
         }
         FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
@@ -4350,12 +4355,16 @@ impl FileBasisPart {
             FileForwarders::from_bytes(bytes).map_err(|_| "invalid FileBasisPart forwarders")?;
         for entry in &forwarders.entries {
             let block = self.block(entry.opening).ok_or("forwarder has no W1 opening")?;
+            if entry.half.at_end() {
+                if entry.at != block.body_hi {
+                    return Err("forwarder has no closing cut");
+                }
+                continue;
+            }
             let run = block
                 .runs
                 .iter()
-                .find(|run| {
-                    entry.at == if entry.half == ForwarderHalf::Lead { run.lo } else { run.hi }
-                })
+                .find(|run| entry.at == if entry.half.is_trailing() { run.hi } else { run.lo })
                 .ok_or("forwarder has no W1 cut")?;
             for site in &entry.uses {
                 let stayer = match entry.half {
@@ -4365,7 +4374,9 @@ impl FileBasisPart {
                         }
                         site.pair.holder
                     }
-                    ForwarderHalf::Trail => site.pair.candidate,
+                    ForwarderHalf::Trail | ForwarderHalf::NextNew => site.pair.candidate,
+                    ForwarderHalf::NextOld => continue,
+                    ForwarderHalf::EndOld | ForwarderHalf::EndNew => unreachable!(),
                 };
                 if run.keys.binary_search(&stayer).is_err() {
                     return Err("forwarder has no stayer in its run");

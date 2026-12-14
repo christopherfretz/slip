@@ -248,6 +248,67 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     Ok(WrapPlan::Wrap { halves, runs, pins })
 }
 
+/// A closing cut after all members of a written namespace opening. Close the
+/// current physical chain, emit the counterpart opening, then reopen the
+/// current chain so the written closing braces and later siblings keep their
+/// original scope.
+pub(super) fn plan_forwarder_tails(
+    unit: &Unit<'_>,
+    openings: &OpeningsAt,
+    root: &WrapRoot<'_>,
+    names: (&[u8], &[u8]),
+    root_end: u64,
+    renamed: bool,
+    planned: &FileForwarders,
+    rule: &MigrateRule,
+) -> Result<(Vec<InsertClaim>, Vec<(u64, u64)>), String> {
+    let mut claims = Vec::new();
+    let mut refused = Vec::new();
+    let entries = planned.entries.iter().filter(|entry| {
+        entry.half.at_end() && root.open_offset <= entry.opening && entry.at < root_end
+    });
+    for ((opening, at), group) in &group_tails(entries) {
+        let cut = offset32(*at)?;
+        let certificate = (|| {
+            let inner = openings.innermost(unit, root.file, *opening).ok().flatten()?;
+            let chain = openings::plain_chain(unit, root.decl, inner).ok()?;
+            let groups = brace_groups(unit, &chain, root.decl);
+            if reopen_macro(unit, &groups, names).is_some()
+                || unit.placement_admissible(root.file, cut).ok()?.opening != inner
+            {
+                return None;
+            }
+            let brace = unit.ast().namespace_def(inner)?.rbrace?;
+            let sm = unit.sm();
+            if brace.is_macro() || sm.offset_of(brace) != Some((root.file, cut)) {
+                return None;
+            }
+            let (file, hi) = sm.offset_of(unit.token_end(brace)?)?;
+            (file == root.file && cut < hi).then_some((groups, u64::from(hi)))
+        })();
+        let Some((groups, hi)) = certificate else {
+            refused.push((*opening, *at));
+            continue;
+        };
+        let (middle, units) = super::forwarders::render(group.iter().copied(), rule)?;
+        let pieces = half_pieces(&groups, if renamed { names.1 } else { names.0 }, middle);
+        let guard = TokenRange { lo: *at, hi };
+        let subjects: Vec<_> = units.into_iter().collect();
+        claims.push(insert_claim(*at, LEAD_ORDER, guard, &pieces, &subjects, false));
+    }
+    Ok((claims, refused))
+}
+
+fn group_tails<'a>(
+    entries: impl Iterator<Item = &'a slip_model::forwarders::Forwarder>,
+) -> BTreeMap<(u64, u64), Vec<&'a slip_model::forwarders::Forwarder>> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for entry in entries {
+        groups.entry((entry.opening, entry.at)).or_default().push(entry);
+    }
+    groups
+}
+
 /// The bound tokens of a certified run.
 struct Certified {
     lead: TokenRange,
@@ -630,6 +691,10 @@ pub(super) fn placement_note(why: PlacementReason) -> String {
         PlacementReason::InsideLinkageOrExport => "inside_linkage_or_export",
         PlacementReason::OpeningSpansFiles => "opening_spans_files",
         PlacementReason::UnknownText => "unknown_text",
+        PlacementReason::ConditionalArmChangesScope { .. } => "conditional_arm_changes_scope",
+        PlacementReason::OuterNotEnclosing => "outer_not_enclosing",
+        PlacementReason::ConditionalEntry { .. } => "conditional_entry",
+        PlacementReason::SystemIncludesUserText => "system_includes_user_text",
         PlacementReason::NoRecord => "no_record",
     };
     format!("placement:{name}")

@@ -13,7 +13,7 @@ use std::fmt;
 use slip_model::Digest;
 use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::forwarders::{
-    BASIS_EXT_FORWARDER_STATE, BridgeLimit, BridgePair, ForwarderState, OrdinaryLookupFact,
+    BASIS_EXT_FORWARDER_STATE, BridgeLimit, BridgePair, ForwarderState, IntroductionsFact, OrdinaryLookupFact,
 };
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
@@ -23,7 +23,7 @@ use slip_model::migrate::{
     Consulted, DefinedFact, DestinationExtension, DestinationFact, DestinationKind,
     DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact, FACT_KIND_DEFINED,
     FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
-    FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
+    FACT_KIND_FORWARDER_INTRODUCTIONS, FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
     FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
     LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
@@ -1287,11 +1287,6 @@ fn fold_once(
     let mut ordinary_edges = BTreeMap::<Digest, BTreeMap<Digest, &'static str>>::new();
     let mut ordinary_holds = Vec::new();
     let mut bridges = forwarders::Bridges::default();
-    let (blob_readers, file_readers) = options
-        .forwarders
-        .as_ref()
-        .map(|_| forwarders::readers(&observer_blobs, &owned_inputs))
-        .unwrap_or_default();
     let mut ordinary_seeds = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
@@ -1799,6 +1794,12 @@ fn fold_once(
                         seeds.names(blob_id, fact);
                     }
                 }
+                FACT_KIND_FORWARDER_INTRODUCTIONS if options.forwarders.is_some() => {
+                    let fact = IntroductionsFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob { blob: blob_id, detail: format!("forwarder introductions: {e}") }
+                    })?;
+                    bridges.record_introductions(&blob.file, fact);
+                }
                 FACT_KIND_ORDINARY_LOOKUP => {
                     let fact = OrdinaryLookupFact::from_bytes(&row.payload).map_err(|e| {
                         FoldError::BadBlob {
@@ -1806,11 +1807,11 @@ fn fold_once(
                             detail: format!("ordinary_lookup row: {e}"),
                         }
                     })?;
-                    if let Some(readers) = blob_readers.get(&blob_idx) {
+                    if options.forwarders.is_some() {
                         let typed: BTreeSet<_> =
                             fact.bridges.iter().map(|mark| mark.pair).collect();
                         for mark in fact.bridges {
-                            bridges.record(&blob.file, mark, readers);
+                            bridges.record(&blob.file, mark);
                         }
                         for hold in &fact.holds.rows {
                             if let Some(pair) = ordinary_pair(hold)
@@ -3356,7 +3357,6 @@ fn fold_once(
             |key| stay_set.contains_key(key),
             state,
             &file_parts,
-            &file_readers,
             &options.rule,
         );
         if !refused.is_empty() {
@@ -4309,6 +4309,11 @@ fn ordinary_bridge_arm(limit: BridgeLimit) -> &'static str {
         BridgeLimit::NoAnchor => "ordinary_lookup:no_anchor",
         BridgeLimit::NotDeclaredBefore => "ordinary_lookup:not_declared_before",
         BridgeLimit::PostImage => "ordinary_lookup:post_image",
+        BridgeLimit::NoIntroduction => "ordinary_lookup:no_introduction",
+        BridgeLimit::NoSeam => "ordinary_lookup:no_seam",
+        BridgeLimit::InlineNamespace => "ordinary_lookup:inline_namespace",
+        BridgeLimit::DestinationResident => "ordinary_lookup:destination_resident",
+        BridgeLimit::NotFunction => "ordinary_lookup:not_function",
     }
 }
 

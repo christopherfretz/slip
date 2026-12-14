@@ -37,6 +37,7 @@ use slip_model::edits::{
     SCHEME, Severity, Stance, Subject, tiers,
 };
 use slip_model::editset::InsertSite;
+use slip_model::forwarders::{BASIS_FILE_EXT_FORWARDERS, FileForwarders};
 use slip_model::migrate::{
     BASIS_EXT_DESTINATION, BasisLookup, BasisPartLoader, BasisRoot, BlockDecision,
     BlockDisposition, BlockRefusalKind, Consulted, DestinationExtension, MigrateRule, policy_name,
@@ -45,7 +46,7 @@ use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
 use super::requalify::{JudgeSite, Side as WorldSide};
-use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_root_wraps};
+use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_forwarder_tails, plan_root_wraps};
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
     unit_key,
@@ -1013,6 +1014,32 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             }
                         }
                     }
+                }
+                if let Some(root_end) = close_offset
+                    && let Some(bytes) = basis.file_extension(&file_path, BASIS_FILE_EXT_FORWARDERS)?
+                {
+                    let planned = FileForwarders::from_bytes(&bytes).map_err(|e| e.to_string())?;
+                    if planned.entries.iter().any(|entry| entry.half.at_end()) {
+                        let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
+                        let root = WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+                        let (claims, refused) = plan_forwarder_tails(
+                            unit, at, &root, (old_ident, &new_tail[0]), root_end,
+                            needs_rename && !keep_only, &planned, rule,
+                        )?;
+                        for (opening, cut) in refused {
+                            builder.push_note(name_file, lo, hi,
+                                format!("stay_not_honoured: forwarder_cut_seam:{opening}:{cut}")
+                                    .into_bytes());
+                        }
+                        for claim in claims {
+                            for &key in &claim.subjects {
+                                builder.ensure_subject(key, key.to_string());
+                            }
+                            builder.push_insertion(open_file, claim, None, files)?;
+                        }
+                    }
+                }
+                if needs_rename && !keep_only {
                     renamed_roots.insert(d);
                     builder.push_replace(
                         name_file,

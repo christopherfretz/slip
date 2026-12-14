@@ -13,7 +13,7 @@ pub(super) fn at_half(
     at: u64,
     half: ForwarderHalf,
 ) -> impl Iterator<Item = &Forwarder> {
-    planned.entries.iter().filter(move |f| f.opening == opening && f.at == at && f.half == half)
+    planned.entries.iter().filter(move |f| f.opening == opening && f.at == at && !f.half.at_end() && f.half.is_trailing() == half.is_trailing())
 }
 
 pub(super) fn render<'a>(
@@ -25,7 +25,8 @@ pub(super) fn render<'a>(
     for forwarder in forwarders {
         let scope: Vec<_> = forwarder.target.scope.iter().map(|c| c.name.as_slice()).collect();
         let names = ForwarderPaths::new(&scope, rule, forwarder.half)?;
-        for name in &names.scope {
+        let scope = &names.scope[rule.from.len() - 1..];
+        for name in scope {
             pieces.push(Piece::Literal(b" namespace ".to_vec()));
             pieces.push(identifier(name));
             pieces.push(Piece::Literal(b" {".to_vec()));
@@ -43,7 +44,7 @@ pub(super) fn render<'a>(
             _ => Piece::Literal(forwarder.target.spelling.clone()),
         });
         let mut close = vec![b';'];
-        close.extend(std::iter::repeat_n(b'}', names.scope.len()));
+        close.extend(std::iter::repeat_n(b'}', scope.len()));
         pieces.push(Piece::Literal(close));
         for usage in &forwarder.uses {
             units.extend([usage.pair.holder, usage.pair.candidate]);

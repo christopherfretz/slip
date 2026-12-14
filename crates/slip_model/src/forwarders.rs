@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Digest;
 use crate::designator::{Designator, DesignatorHow};
-use crate::migrate::{FACT_KIND_ORDINARY_LOOKUP, FactRow, LookupHoldsFact, UnitRef};
+use crate::migrate::{
+    FACT_KIND_FORWARDER_INTRODUCTIONS, FACT_KIND_ORDINARY_LOOKUP, FactRow, LookupHoldsFact, UnitRef,
+};
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 
@@ -50,6 +52,11 @@ pub enum BridgeLimit {
     NoAnchor = 6,
     NotDeclaredBefore = 7,
     PostImage = 8,
+    NoIntroduction = 9,
+    NoSeam = 10,
+    InlineNamespace = 11,
+    DestinationResident = 12,
+    NotFunction = 13,
 }
 
 impl BridgeLimit {
@@ -63,6 +70,11 @@ impl BridgeLimit {
             Self::NoAnchor => "no_anchor",
             Self::NotDeclaredBefore => "not_declared_before",
             Self::PostImage => "post_image",
+            Self::NoIntroduction => "no_introduction",
+            Self::NoSeam => "no_seam",
+            Self::InlineNamespace => "inline_namespace",
+            Self::DestinationResident => "destination_resident",
+            Self::NotFunction => "not_function",
         }
     }
 
@@ -76,6 +88,11 @@ impl BridgeLimit {
             6 => Ok(Self::NoAnchor),
             7 => Ok(Self::NotDeclaredBefore),
             8 => Ok(Self::PostImage),
+            9 => Ok(Self::NoIntroduction),
+            10 => Ok(Self::NoSeam),
+            11 => Ok(Self::InlineNamespace),
+            12 => Ok(Self::DestinationResident),
+            13 => Ok(Self::NotFunction),
             _ => Err(malformed(d, "unknown ordinary bridge limit")),
         }
     }
@@ -163,7 +180,7 @@ impl OrdinaryLookupFact {
                 Ok(target)
             } else {
                 let limit = BridgeLimit::decode(&d, code)?;
-                if limit >= BridgeLimit::NoAnchor {
+                if limit >= BridgeLimit::NoAnchor && limit != BridgeLimit::InlineNamespace {
                     return Err(malformed(&d, "runtime limit in ordinary lookup facts"));
                 }
                 Err(limit)
@@ -180,6 +197,82 @@ impl OrdinaryLookupFact {
         }
         d.finish()?;
         Ok(Self { holds, bridges })
+    }
+}
+
+/// A Kiln-proven, directly written member introduction in the fact's file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Introduction {
+    pub key: Digest,
+    pub opening: u64,
+    pub lo: u64,
+    pub hi: u64,
+}
+
+/// Static name-wide limits observed in the original namespace.
+/// The scope of a destination limit is mapped back to the original path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum NameLimit {
+    NotFunction,
+    DestinationResident,
+}
+
+/// First member introductions and name-wide restrictions from a survey.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IntroductionsFact {
+    pub members: Vec<Introduction>,
+    pub limits: Vec<(Designator, NameLimit)>,
+}
+
+impl IntroductionsFact {
+    pub fn into_row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(self.members.len());
+        for member in &self.members {
+            e.digest(&member.key).uv(member.opening).uv(member.lo).uv(member.hi);
+        }
+        e.count(self.limits.len());
+        for (name, limit) in &self.limits {
+            name.encode(&mut e);
+            e.u8(match limit {
+                NameLimit::NotFunction => 0,
+                NameLimit::DestinationResident => 1,
+            });
+        }
+        FactRow { kind: FACT_KIND_FORWARDER_INTRODUCTIONS, payload: e.into_bytes() }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let count = d.count()?;
+        let mut members = Vec::with_capacity(count.min(256));
+        for _ in 0..count {
+            let row = Introduction { key: d.digest()?, opening: d.uv()?, lo: d.uv()?, hi: d.uv()? };
+            if row.opening >= row.lo
+                || row.lo >= row.hi
+                || members.last().is_some_and(|last| *last >= row)
+            {
+                return Err(malformed(&d, "invalid or unsorted forwarder introduction"));
+            }
+            members.push(row);
+        }
+        let count = d.count()?;
+        let mut limits = Vec::with_capacity(count.min(256));
+        for _ in 0..count {
+            let name = Designator::decode(&mut d)?;
+            let limit = match d.u8()? {
+                0 => NameLimit::NotFunction,
+                1 => NameLimit::DestinationResident,
+                _ => return Err(malformed(&d, "invalid forwarder name limit")),
+            };
+            let row = (name, limit);
+            if !named(&row.0) || limits.last().is_some_and(|last| *last >= row) {
+                return Err(malformed(&d, "invalid or unsorted forwarder name limit"));
+            }
+            limits.push(row);
+        }
+        d.finish()?;
+        Ok(Self { members, limits })
     }
 }
 
@@ -241,13 +334,41 @@ impl ForwarderState {
 pub enum ForwarderHalf {
     Lead,
     Trail,
+    EndOld,
+    EndNew,
+    NextOld,
+    NextNew,
 }
 
 impl ForwarderHalf {
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Lead => "A-lead",
-            Self::Trail => "A-trail",
+            Self::Lead | Self::Trail => "A-next",
+            Self::EndOld | Self::EndNew => "A-next-end",
+            Self::NextOld | Self::NextNew => "A-next",
+        }
+    }
+
+    pub const fn into_old(self) -> bool {
+        matches!(self, Self::Lead | Self::EndOld | Self::NextOld)
+    }
+
+    pub const fn at_end(self) -> bool {
+        matches!(self, Self::EndOld | Self::EndNew)
+    }
+
+    pub const fn is_trailing(self) -> bool {
+        matches!(self, Self::Trail | Self::NextNew)
+    }
+
+    const fn code(self) -> u8 {
+        match self {
+            Self::Lead => 0,
+            Self::Trail => 1,
+            Self::EndOld => 2,
+            Self::EndNew => 3,
+            Self::NextOld => 4,
+            Self::NextNew => 5,
         }
     }
 }
@@ -280,7 +401,7 @@ impl FileForwarders {
         let mut e = Encoder::new();
         e.count(self.entries.len());
         for entry in &self.entries {
-            e.uv(entry.opening).uv(entry.at).u8(u8::from(entry.half == ForwarderHalf::Trail));
+            e.uv(entry.opening).uv(entry.at).u8(entry.half.code());
             entry.target.encode(&mut e);
             e.count(entry.uses.len());
             for usage in &entry.uses {
@@ -304,6 +425,10 @@ impl FileForwarders {
             let half = match d.u8()? {
                 0 => ForwarderHalf::Lead,
                 1 => ForwarderHalf::Trail,
+                2 => ForwarderHalf::EndOld,
+                3 => ForwarderHalf::EndNew,
+                4 => ForwarderHalf::NextOld,
+                5 => ForwarderHalf::NextNew,
                 _ => return Err(malformed(&d, "unknown W1 forwarder half")),
             };
             let target = Designator::decode(&mut d)?;
@@ -375,10 +500,7 @@ impl<'a> ForwarderPaths<'a> {
             .chain(original[rule.from.len()..].iter().copied())
             .collect();
         let old = original.to_vec();
-        let (scope, qualifier) = match half {
-            ForwarderHalf::Lead => (old, moved),
-            ForwarderHalf::Trail => (moved, old),
-        };
+        let (scope, qualifier) = if half.into_old() { (old, moved) } else { (moved, old) };
         Ok(Self { scope, qualifier })
     }
 }

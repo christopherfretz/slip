@@ -4,27 +4,39 @@ use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::forwarders::{
     BridgeLimit, BridgePair, BridgeUse, FileForwarders, Forwarder, ForwarderHalf, ForwarderState,
-    OrdinaryBridge,
+    Introduction, IntroductionsFact, NameLimit, OrdinaryBridge,
 };
-use slip_model::migrate::{FileBasisPart, MigrateRule};
-
-type Readers = BTreeSet<usize>;
-type FileReaders = BTreeMap<Vec<u8>, Readers>;
+use slip_model::migrate::{BlockDisposition, FileBasisPart, MigrateRule};
 
 #[derive(Default)]
 pub(super) struct Bridges {
     by_pair: BTreeMap<BridgePair, Witnesses>,
+    introductions: BTreeMap<Digest, BTreeSet<(Vec<u8>, Introduction)>>,
+    name_limits: BTreeMap<Designator, BridgeLimit>,
     pub(super) ties: BTreeMap<BridgePair, BridgeLimit>,
 }
 
 #[derive(Default)]
 struct Witnesses {
-    sites: BTreeMap<BridgeUse, Readers>,
+    sites: BTreeSet<BridgeUse>,
     target: Option<Designator>,
 }
 
 impl Bridges {
-    pub(super) fn record(&mut self, file: &[u8], observation: OrdinaryBridge, readers: &Readers) {
+    pub(super) fn record_introductions(&mut self, file: &[u8], facts: IntroductionsFact) {
+        for introduction in facts.members {
+            self.introductions.entry(introduction.key).or_default().insert((file.to_vec(), introduction));
+        }
+        for (name, limit) in facts.limits {
+            let limit = match limit {
+                NameLimit::NotFunction => BridgeLimit::NotFunction,
+                NameLimit::DestinationResident => BridgeLimit::DestinationResident,
+            };
+            self.name_limits.entry(name).and_modify(|old| *old = (*old).min(limit)).or_insert(limit);
+        }
+    }
+
+    pub(super) fn record(&mut self, file: &[u8], observation: OrdinaryBridge) {
         let OrdinaryBridge { pair, site, target } = observation;
         match target {
             Ok(target) => {
@@ -33,11 +45,7 @@ impl Bridges {
                     self.ties.insert(pair, BridgeLimit::NotNamespaceFunction);
                 } else {
                     witness.target = Some(target);
-                    witness
-                        .sites
-                        .entry(BridgeUse { file: file.to_vec(), site, pair })
-                        .or_default()
-                        .extend(readers);
+                    witness.sites.insert(BridgeUse { file: file.to_vec(), site, pair });
                 }
             }
             Err(limit) => {
@@ -50,10 +58,15 @@ impl Bridges {
         if let Ok(index) = state.reinstated.binary_search_by_key(&pair, |&(key, _)| key) {
             return Some(state.reinstated[index].1);
         }
-        self.ties
-            .get(&pair)
-            .copied()
-            .or_else(|| (!self.by_pair.contains_key(&pair)).then_some(BridgeLimit::LegacyFact))
+        if let Some(&limit) = self.ties.get(&pair) {
+            return Some(limit);
+        }
+        let Some(target) = self.by_pair.get(&pair).and_then(|witness| witness.target.as_ref()) else {
+            return Some(BridgeLimit::LegacyFact);
+        };
+        self.name_limits.get(target).copied().or_else(|| {
+            (!self.introductions.contains_key(&pair.candidate)).then_some(BridgeLimit::NoIntroduction)
+        })
     }
 
     pub(super) fn place(
@@ -61,136 +74,90 @@ impl Bridges {
         stays: impl Fn(&Digest) -> bool,
         state: &ForwarderState,
         parts: &BTreeMap<Vec<u8>, FileBasisPart>,
-        readers: &FileReaders,
         rule: &MigrateRule,
     ) -> (BTreeMap<Vec<u8>, FileForwarders>, BTreeMap<BridgePair, BridgeLimit>) {
-        let runs = index_runs(parts);
-        let mut groups = BTreeMap::<_, Planned>::new();
+        let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
         let mut refused = BTreeMap::new();
         for (&pair, witness) in &self.by_pair {
-            if self.keep(pair, state).is_some() || stays(&pair.holder) == stays(&pair.candidate) {
+            let candidate_stays = stays(&pair.candidate);
+            if self.keep(pair, state).is_some() || stays(&pair.holder) == candidate_stays {
                 continue;
             }
             let target = witness.target.as_ref().expect("recorded target");
-            let scope: Vec<_> = target.scope.iter().map(|seg| seg.name.as_slice()).collect();
-            if scope.len() < rule.from.len() || !scope.iter().zip(&rule.from).all(|(a, b)| *a == b)
+            if target.scope.len() < rule.from.len()
+                || !target.scope.iter().zip(&rule.from).all(|(a, b)| a.name == *b)
             {
-                refused.insert(pair, BridgeLimit::NoAnchor);
+                refused.insert(pair, BridgeLimit::NoSeam);
                 continue;
             }
-            let half = if stays(&pair.holder) { ForwarderHalf::Lead } else { ForwarderHalf::Trail };
-            for (site, seen) in &witness.sites {
-                let run = match half {
-                    ForwarderHalf::Lead => lead_anchor(&runs, site),
-                    ForwarderHalf::Trail => trail_anchor(&runs, site, seen, readers),
-                };
-                let Some(run) = run else {
-                    refused.insert(pair, BridgeLimit::NoAnchor);
-                    break;
-                };
-                let at = if half == ForwarderHalf::Lead { run.lo } else { run.hi };
-                let group =
-                    groups.entry((run.file, run.opening, at, half, target.clone())).or_default();
-                group.uses.insert(site.clone());
-                group.witnessed.extend(seen);
+            let Some(anchors) = self.introductions[&pair.candidate].iter()
+                .map(|(file, introduction)| {
+                    anchor(parts.get(file)?, *introduction, candidate_stays)
+                        .map(|(opening, at, half)| (file, opening, at, half))
+                })
+                .collect::<Option<BTreeSet<_>>>()
+            else {
+                refused.insert(pair, BridgeLimit::NoSeam);
+                continue;
+            };
+            for (file, opening, at, half) in anchors {
+                groups.entry((file, opening, at, half, target.clone()))
+                    .or_default().extend(witness.sites.iter().cloned());
             }
         }
-
         let mut files = BTreeMap::<_, FileForwarders>::new();
-        for ((file, opening, at, half, target), group) in groups {
-            if half == ForwarderHalf::Lead
-                && !readers.get(file).is_some_and(|all| all.is_subset(&group.witnessed))
-            {
-                for site in group.uses {
-                    refused.entry(site.pair).or_insert(BridgeLimit::NotDeclaredBefore);
-                }
-                continue;
-            }
-            let uses = group.uses.into_iter().collect();
-            files.entry(file.to_vec()).or_default().entries.push(Forwarder {
+        for ((file, opening, at, half, target), uses) in groups {
+            files.entry(file.clone()).or_default().entries.push(Forwarder {
                 opening,
                 at,
                 half,
                 target,
-                uses,
+                uses: uses.into_iter().collect(),
             });
         }
         (files, refused)
     }
 }
 
-#[derive(Default)]
-struct Planned {
-    uses: BTreeSet<BridgeUse>,
-    witnessed: Readers,
-}
-
-#[derive(Clone, Copy)]
-struct Run<'a> {
-    file: &'a [u8],
-    opening: u64,
-    lo: u64,
-    hi: u64,
-}
-
-type Runs<'a> = BTreeMap<Digest, Vec<Run<'a>>>;
-
-fn index_runs(parts: &BTreeMap<Vec<u8>, FileBasisPart>) -> Runs<'_> {
-    let mut runs = BTreeMap::<_, Vec<_>>::new();
-    for (file, part) in parts {
-        for block in &part.blocks {
-            for run in &block.runs {
-                let anchor = Run { file, opening: block.open_offset, lo: run.lo, hi: run.hi };
-                for &key in &run.keys {
-                    runs.entry(key).or_default().push(anchor);
-                }
-            }
-        }
+/// Finds a seam after the first introduction in its own file. A W1 run
+/// represents retained text; text outside these runs in a renamed root
+/// moves. A seam can carry a forwarder to an enclosing namespace.
+fn anchor(
+    part: &FileBasisPart,
+    introduction: Introduction,
+    candidate_stays: bool,
+) -> Option<(u64, u64, ForwarderHalf)> {
+    let opening = part.blocks.iter().find(|block| block.open_offset == introduction.opening)?;
+    if part.blocks.iter().any(|block| {
+        block.open_offset <= introduction.opening && opening.close_offset <= block.close_offset
+            && !block.refusals.is_empty()
+    })
+        || introduction.lo < opening.body_lo || introduction.hi > opening.body_hi
+    {
+        return None;
     }
-    runs
-}
+    let covering = part.blocks.iter().flat_map(|block| {
+        block.runs.iter().map(move |run| (block.open_offset, run))
+    }).filter(|(_, run)| run.lo <= introduction.lo && introduction.hi <= run.hi)
+        .min_by_key(|(offset, run)| (run.hi, *offset));
 
-fn lead_anchor<'p>(runs: &Runs<'p>, site: &BridgeUse) -> Option<Run<'p>> {
-    let mut matches = runs
-        .get(&site.pair.holder)?
-        .iter()
-        .filter(|r| r.file == site.file && r.lo <= site.site && site.site < r.hi);
-    let first = *matches.next()?;
-    matches.next().is_none().then_some(first)
-}
-
-fn trail_anchor<'p>(
-    runs: &Runs<'p>,
-    site: &BridgeUse,
-    seen: &Readers,
-    readers: &FileReaders,
-) -> Option<Run<'p>> {
-    runs.get(&site.pair.candidate)?
-        .iter()
-        .copied()
-        .filter(|r| {
-            if r.file == site.file {
-                r.hi <= site.site
-            } else {
-                readers.get(r.file).is_some_and(|all| seen.is_subset(all))
-            }
-        })
-        .min_by_key(|r| (r.file != site.file, r.file, r.hi, r.opening))
-}
-
-pub(super) fn readers(
-    observer_blobs: &[Vec<u32>],
-    owned_inputs: &[Vec<Vec<u8>>],
-) -> (BTreeMap<u32, Readers>, FileReaders) {
-    let mut by_blob = BTreeMap::<_, Readers>::new();
-    let mut by_file = FileReaders::new();
-    for (observer, ids) in observer_blobs.iter().enumerate() {
-        for &id in ids {
-            by_blob.entry(id).or_default().insert(observer);
+    if candidate_stays {
+        if let Some((offset, run)) = covering {
+            return Some((offset, run.hi, ForwarderHalf::NextNew));
         }
-        for file in &owned_inputs[observer] {
-            by_file.entry(file.clone()).or_default().insert(observer);
-        }
+        return (opening.disposition == BlockDisposition::AllStayers)
+            .then_some((opening.open_offset, opening.body_hi, ForwarderHalf::EndNew));
     }
-    (by_blob, by_file)
+
+    if covering.is_some() || opening.disposition == BlockDisposition::AllStayers {
+        return None;
+    }
+    let next = part.blocks.iter().flat_map(|block| {
+        block.runs.iter().map(move |run| (block.open_offset, run))
+    }).filter(|(_, run)| introduction.hi <= run.lo && run.lo < opening.body_hi)
+        .min_by_key(|(offset, run)| (run.lo, *offset));
+    Some(next.map_or(
+        (opening.open_offset, opening.body_hi, ForwarderHalf::EndOld),
+        |(offset, run)| (offset, run.lo, ForwarderHalf::NextOld),
+    ))
 }

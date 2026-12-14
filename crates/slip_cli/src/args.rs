@@ -524,6 +524,7 @@ pub struct WorkerArgs {
     pub survey_to: Option<String>,
     /// The round-0 survey also records the unruled pre-image keys for DECL.
     pub survey_cover_records: bool,
+    pub survey_forwarders: bool,
     /// `--migrate-basis` / `--migrate-transform`: hidden harness-only round >= 1
     /// migration planning parameters (`docs/wp/WP-272.md`, N-D2).
     pub migrate_basis: Option<slip_model::Digest>,
@@ -1651,6 +1652,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--survey-from",
             "--survey-to",
             "--survey-cover-records",
+            "--survey-forwarders",
             "--migrate-basis",
             "--migrate-transform",
             "--migrate-sites-dir",
@@ -1658,7 +1660,12 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-diagnostics-dir",
             "--closed-world",
         ],
-        &["--survey-cover-records", "--closed-world", "--migrate-judge-sites"],
+        &[
+            "--survey-cover-records",
+            "--survey-forwarders",
+            "--closed-world",
+            "--migrate-judge-sites",
+        ],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1699,6 +1706,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if survey_cover_records && (survey_from.is_none() || migrate_basis.is_some()) {
         return usage("`--survey-cover-records` requires a round-0 survey");
     }
+    let survey_forwarders = values.flag("--survey-forwarders");
+    if survey_forwarders && (survey_from.is_none() || migrate_basis.is_some()) {
+        return usage("`--survey-forwarders` requires a round-0 survey");
+    }
     Ok(Invocation::Worker(WorkerArgs {
         closed_world: values.flag("--closed-world"),
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
@@ -1707,6 +1718,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         survey_from,
         survey_cover_records,
+        survey_forwarders,
         survey_to,
         migrate_basis,
         migrate_transform,

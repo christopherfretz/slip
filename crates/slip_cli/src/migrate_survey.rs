@@ -97,6 +97,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
         rule: rule.clone(),
         files: files_id,
         cover_records: false,
+        forwarders: false,
         tool: survey_key::require_running_image("migrate survey")?,
     };
     let (expected, _) = round0_shards(&store, &key, &selected, &a.run, err)?;
@@ -235,6 +236,9 @@ fn run_round0_map(
     worker.args.push(MigrateRule::format_path(&key.rule.to).into());
     if key.cover_records {
         worker.args.push("--survey-cover-records".into());
+    }
+    if key.forwarders {
+        worker.args.push("--survey-forwarders".into());
     }
     let extra = JobExtra { transform: None, post: None, files: Some(key.files) };
     let run = pool::run_with(

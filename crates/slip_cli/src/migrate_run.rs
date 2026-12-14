@@ -317,6 +317,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         rule: rule.clone(),
         files: files_id,
         cover_records: a.declared.is_some() || a.judge_rounds > 0,
+        forwarders: a.forwarders,
         tool: survey_key::require_running_image("migrate run")?,
     };
 

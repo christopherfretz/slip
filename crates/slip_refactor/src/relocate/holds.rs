@@ -621,6 +621,9 @@ fn direct_bridge(
     if designator.scope.iter().any(|seg| seg.unnamed) {
         return Err(BridgeLimit::UnnamedNamespace);
     }
+    if designator.scope.iter().any(|seg| seg.inline) {
+        return Err(BridgeLimit::InlineNamespace);
+    }
     if designator.how != DesignatorHow::Declared
         || designator.scope.len() < rule.from.len()
         || !designator.scope.iter().zip(&rule.from).all(|(seg, name)| seg.name == *name)

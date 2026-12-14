@@ -94,6 +94,7 @@ pub mod kiln {
     }
 
     pub mod requal {
+        pub use kiln_driver::{NamespaceIntroductionKind, NamespaceIntroductionVisibility, namespace_introductions};
         pub use kiln_driver::{
             AddedUsingDirective, BoundarySide, MemberDeclaratorForm, OpeningWrapSegment,
             RequalReason, RequalSession, SplitSegmentRefusal, SplitSide, UnchangedDeclarator,
