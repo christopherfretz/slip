@@ -1,0 +1,61 @@
+prototype	68f1d87f5ddc51ee4ce49ece3f03943ae058efdb42333331311ef6bc7728359c	1746	1091
+observed	4360	7196	1243
+census	incidence	named	K1	incomplete-route-join	6
+census	incidence	named	K1	key-account	13
+census	incidence	named	K2	no_admitted_set	101
+census	incidence	named	K3	both	520
+census	incidence	named	K3	ordinary	1185
+census	incidence	named	K3	ordinary+both	17
+census	incidence	named	K4	outside_using_shadow	1863
+census	incidence	named	K6	unwitnessed_named_proxy	26988
+census	incidence	named	R-W	-	2234
+census	incidence	operator	K1	incomplete-route-join	3
+census	incidence	operator	K1	key-account	2
+census	incidence	operator	K1	unclassified-position	87
+census	incidence	operator	K2	static_assert	310
+census	incidence	operator	K3	both	10
+census	incidence	operator	R-U	-	37746
+census	incidence	operator	R-W	-	3596
+census	site_candidate	named	K1	incomplete-route-join	3
+census	site_candidate	named	K1	key-account	2
+census	site_candidate	named	K2	no_admitted_set	1
+census	site_candidate	named	K3	both	83
+census	site_candidate	named	K3	ordinary	111
+census	site_candidate	named	K3	ordinary+both	10
+census	site_candidate	named	K4	outside_using_shadow	16
+census	site_candidate	named	K6	unwitnessed_named_proxy	478
+census	site_candidate	named	R-W	-	225
+census	site_candidate	operator	K1	incomplete-route-join	3
+census	site_candidate	operator	K1	key-account	1
+census	site_candidate	operator	K1	unclassified-position	9
+census	site_candidate	operator	K2	static_assert	41
+census	site_candidate	operator	K3	both	6
+census	site_candidate	operator	R-U	-	3963
+census	site_candidate	operator	R-W	-	2418
+census	site	named	K1	incomplete-route-join	3
+census	site	named	K1	key-account	2
+census	site	named	K2	no_admitted_set	1
+census	site	named	K3	both	79
+census	site	named	K3	ordinary	106
+census	site	named	K3	ordinary+both	10
+census	site	named	K4	outside_using_shadow	16
+census	site	named	K6	unwitnessed_named_proxy	227
+census	site	named	R-W	-	123
+census	site	operator	K1	incomplete-route-join	1
+census	site	operator	K1	key-account	1
+census	site	operator	K1	unclassified-position	3
+census	site	operator	K2	static_assert	7
+census	site	operator	K3	both	6
+census	site	operator	R-U	-	487
+census	site	operator	R-W	-	348
+result	V0	1034b103f51de590e9b968cced56990b378e06d305bb17fe810439f110fdab73	1181	1656	0	0	4360
+result	V1	ee593670b4c2ca5fb2cf8f5810b851601c9e4c78dd618b02844d746fd9ffc28a	1299	1538	118	0	3194
+result	V2	b3eef7ac48a088e1ae2dd990e4c19ff83bcdefbc17405e8a7ec4a1c61531f91a	1543	1294	362	0	587
+result	V3	786ab2b256d4348019322bc7bfa2d083d0ff29b0d521ed1a0fa3197864354f7b	1680	1157	499	0	190
+result	V4	e864ccf5ba26d445a2c6471f0d477197d8c53d834bd477be38ae7b459b010c92	1550	1287	369	0	575
+result	only-K1	603069a8cd752385056452138cf5d0a082cf72b65c966538d0ad34746032b0c9	1830	1007	649	0	18
+result	only-K2	b5564f0d482728321af291ce7697bf596366d41640997630f4a27409d58f54c5	1775	1062	594	0	27
+result	only-K3	48f4c8fc02a764f368098bbbdd088e1a4482d61996fac58ce81f45087141d46a	1750	1087	569	0	149
+result	only-K4	1a5d7c832ac5a58480d319a2ff3731ce1d405f246989f023ae8abded000dc709	1835	1002	654	0	10
+result	only-K5	482effe6b16377215422ec839d726696549f4a7303ddc4813a990fdd72469468	1835	1002	654	0	0
+result	only-K6	05385dd2a4c5f24673208c6e9a803e4a46fe6210e9973bd7e07e5bfbf3acbd78	1721	1116	540	0	406
