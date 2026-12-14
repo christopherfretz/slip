@@ -1,0 +1,2 @@
+-206 control 51c5046f3 (Kiln 6c57c29bc), SupportTests: 1592/3889, vr 1, wrong 0.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
