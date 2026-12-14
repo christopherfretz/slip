@@ -1,0 +1,2 @@
+-177 head 2ebb88a21 (Kiln 6c57c29bc), lib-support-slice: 1417/2837, wrong 0. Slice companion of probes/177-m177g-support-store 61f34f82e.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
