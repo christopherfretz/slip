@@ -7,7 +7,7 @@ use std::path::Path;
 
 use slip_kiln::Unit;
 use slip_kiln::observed_arms::{self, Arm, ArmKind};
-use slip_kiln::openings::{ExternalMacroNeutrality, PlacementOptions};
+use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions, PlacementOptions};
 use slip_kiln::placement_checks::{Allowlist, Check, Checks, Policy};
 use slip_model::hash::content_digest;
 use slip_model::json::Value;
@@ -112,28 +112,34 @@ impl Pass {
                 }
             }
             Self::Check(names, _) | Self::Plan(names, _) => {
-                let refused = names
-                    .iter()
-                    .filter_map(|name| {
-                        let verdict = unit.external_macro_neutrality(name);
-                        let reason = match verdict {
-                            ExternalMacroNeutrality::HeadNeutral => return None,
-                            ExternalMacroNeutrality::Unknown(reason) => {
-                                format!("unknown: {reason:?}")
+                let mut evidence = Evidence { names: names.clone(), input, ..Evidence::default() };
+                if let Self::Check(_, arms) = self {
+                    evidence.inactive = observed_arms::inactive(unit, arms);
+                }
+                for name in names {
+                    let answer = unit.external_macro_neutrality_with_a6(name);
+                    let refusal = match answer.verdict {
+                        ExternalMacroNeutrality::HeadNeutral => {
+                            let uses_a6 = answer
+                                .assumptions
+                                .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+                            match observed_arms::canonical(unit, &answer.assumed_observed_arms) {
+                                Some(arms) if arms.is_empty() && !uses_a6 => continue,
+                                Some(arms) if !arms.is_empty() && uses_a6 => {
+                                    evidence.macro_waivers.insert(name.clone(), arms);
+                                    continue;
+                                }
+                                _ => "unknown: incomplete macro neutrality waiver".to_owned(),
                             }
-                            ExternalMacroNeutrality::NonNeutral(at) => {
-                                format!("non-neutral: {}:{}: {:?}", at.file, at.line, at.reason)
-                            }
-                        };
-                        Some((name.clone(), reason))
-                    })
-                    .collect();
-                let inactive = if let Self::Check(_, arms) = self {
-                    observed_arms::inactive(unit, arms)
-                } else {
-                    BTreeSet::new()
-                };
-                Evidence { names: names.clone(), refused, inactive, input, ..Evidence::default() }
+                        }
+                        ExternalMacroNeutrality::Unknown(reason) => format!("unknown: {reason:?}"),
+                        ExternalMacroNeutrality::NonNeutral(at) => {
+                            format!("non-neutral: {}:{}: {:?}", at.file, at.line, at.reason)
+                        }
+                    };
+                    evidence.refused.insert(name.clone(), refusal);
+                }
+                evidence
             }
         }
     }
@@ -156,6 +162,7 @@ pub(crate) struct Evidence {
     refused: BTreeMap<String, String>,
     checks: Checks,
     inactive: BTreeSet<Arm>,
+    macro_waivers: BTreeMap<String, BTreeSet<Arm>>,
     input: [u8; 32],
 }
 
@@ -171,6 +178,11 @@ impl Evidence {
         }
         enc.digest(&Digest(self.input));
         encode_arms(&mut enc, &self.inactive);
+        enc.count(self.macro_waivers.len());
+        for (name, arms) in &self.macro_waivers {
+            enc.str(name);
+            encode_arms(&mut enc, arms);
+        }
         enc.count(self.checks.len());
         for (key, check) in &self.checks {
             enc.digest(key);
@@ -207,6 +219,18 @@ impl Evidence {
             }
             let input = decode(dec.digest())?.0;
             let inactive = decode_arms(&mut dec)?;
+            let mut macro_waivers = BTreeMap::new();
+            for _ in 0..decode(dec.count())? {
+                let name = decode(dec.str())?;
+                let arms = decode_arms(&mut dec)?;
+                if !names.contains(name)
+                    || refused.contains_key(name)
+                    || arms.is_empty()
+                    || macro_waivers.insert(name.to_owned(), arms).is_some()
+                {
+                    return Err("invalid macro neutrality waiver".to_owned());
+                }
+            }
             let mut checks = Checks::new();
             for _ in 0..decode(dec.count())? {
                 let key = decode(dec.digest())?;
@@ -218,7 +242,7 @@ impl Evidence {
                 }
             }
             decode(dec.finish())?;
-            Ok(Self { names, unknown, refused, checks, inactive, input })
+            Ok(Self { names, unknown, refused, checks, inactive, macro_waivers, input })
         };
         decode().map(Some).map_err(|err| Failure::Input(format!("{}: {err}", path.display())))
     }
@@ -328,8 +352,29 @@ fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
 #[derive(Default)]
 pub(super) struct Prepared {
     names: BTreeSet<String>,
+    macro_waivers: MacroWaivers,
     cuts: Allowlist,
     inputs: BTreeMap<Digest, [u8; 32]>,
+}
+
+type MacroWaivers = BTreeMap<String, BTreeSet<(Arm, Digest)>>;
+
+fn closed_macro_waivers(
+    checked: &BTreeMap<Digest, Evidence>,
+    allowed_names: &BTreeSet<String>,
+) -> MacroWaivers {
+    let mut waivers = MacroWaivers::new();
+    for (&observer, evidence) in checked {
+        for (name, arms) in &evidence.macro_waivers {
+            if allowed_names.contains(name) {
+                waivers
+                    .entry(name.clone())
+                    .or_default()
+                    .extend(arms.iter().cloned().map(|arm| (arm, observer)));
+            }
+        }
+    }
+    waivers
 }
 
 impl Prepared {
@@ -359,6 +404,7 @@ pub(super) struct Report {
     refused: BTreeMap<String, (Digest, String)>,
     unknown_dependencies: u64,
     closed_arms: BTreeSet<Arm>,
+    macro_waivers: MacroWaivers,
     refused_arms: BTreeMap<Arm, Digest>,
     closed_cuts: BTreeSet<Digest>,
     refused_cuts: BTreeSet<Digest>,
@@ -418,8 +464,9 @@ impl Report {
             return Ok(Prepared::default());
         }
         Pass::Plan(names.clone(), cuts.clone()).write(sites)?;
+        let macro_waivers = closed_macro_waivers(&checked, &names);
         let inputs = checked.into_iter().map(|(id, proof)| (id, proof.input)).collect();
-        Ok(Prepared { names, cuts, inputs })
+        Ok(Prepared { names, macro_waivers, cuts, inputs })
     }
 
     pub(super) fn validate_plan(
@@ -437,13 +484,19 @@ impl Report {
                 .get(&observer.id)
                 .is_some_and(|proof| prepared.inputs.get(&observer.id) == Some(&proof.input))
         });
-        if !unchanged || self.close_names(&checked, observers, &prepared.names) != prepared.names {
+        if !unchanged
+            || self.close_names(&checked, observers, &prepared.names) != prepared.names
+            || closed_macro_waivers(&checked, &prepared.names) != prepared.macro_waivers
+        {
             return Err(Failure::Input(
                 "migrate run: placement evidence changed during planning; rerun on stable inputs"
                     .to_owned(),
             ));
         }
         self.allowed.extend(prepared.names.iter().cloned());
+        for (name, arms) in &prepared.macro_waivers {
+            self.macro_waivers.entry(name.clone()).or_default().extend(arms.iter().cloned());
+        }
         self.closed_arms.extend(prepared.cuts.values().flatten().cloned());
         self.closed_cuts.extend(prepared.cuts.keys().copied());
         Ok(())
@@ -548,6 +601,27 @@ impl Report {
                 json_obj(vec![
                     ("requested", Value::Bool(self.requested)),
                     ("enabled", Value::Bool(self.enabled)),
+                    (
+                        "macro_neutrality",
+                        Value::Array(
+                            self.macro_waivers
+                                .iter()
+                                .map(|(name, arms)| {
+                                    json_obj(vec![
+                                        ("name", Value::Str(name.clone())),
+                                        (
+                                            "waived_sites",
+                                            Value::Array(
+                                                arms.iter()
+                                                    .map(|(arm, id)| arm_json(arm, Some(*id)))
+                                                    .collect(),
+                                            ),
+                                        ),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
                     (
                         "closed",
                         Value::Array(

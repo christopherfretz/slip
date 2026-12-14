@@ -33,6 +33,7 @@ use crate::lookups::{Driver, Lookups};
 use crate::openings::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
 };
+use kiln_driver::{AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions};
 
 /// What the front end of [`parse_observer_with`] keeps beyond what the
 /// parse task needs. Every option is off by default, and the shard does not
@@ -771,7 +772,7 @@ impl<'r> Unit<'r> {
         &self,
         keys: impl FnOnce() -> Vec<Digest>,
         macros: &AssumedExternalMacros,
-        arms: &kiln_driver::AssumedObservedArms,
+        arms: &AssumedObservedArms,
     ) -> bool {
         self.check_placement(self.placement_options(), self.placement_checks, keys, macros, arms)
     }
@@ -782,7 +783,7 @@ impl<'r> Unit<'r> {
         policy: Option<&crate::placement_checks::Policy<'_>>,
         keys: impl FnOnce() -> Vec<Digest>,
         macros: &AssumedExternalMacros,
-        arms: &kiln_driver::AssumedObservedArms,
+        arms: &AssumedObservedArms,
     ) -> bool {
         self.record_placement_macros_with(options, macros);
         if policy.is_none() {
@@ -801,14 +802,25 @@ impl<'r> Unit<'r> {
         std::mem::take(&mut *evidence)
     }
 
-    /// Asks Kiln about one external macro in this command's complete record.
-    pub fn external_macro_neutrality(&self, name: &str) -> ExternalMacroNeutrality {
+    /// Checks one external macro in this command under the observed-configuration
+    /// assumption. The caller closes the evidence over the full database.
+    pub fn external_macro_neutrality_with_a6(&self, name: &str) -> ExternalMacroNeutralityEvidence {
         let Some(record) = self.pp_record else {
-            return ExternalMacroNeutrality::Unknown(
-                kiln_driver::UnknownNeutralityReason::IncompleteRecord,
-            );
+            return ExternalMacroNeutralityEvidence {
+                verdict: ExternalMacroNeutrality::Unknown(
+                    kiln_driver::UnknownNeutralityReason::IncompleteRecord,
+                ),
+                assumptions: PlacementAssumptions::NONE,
+                assumed_observed_arms: AssumedObservedArms::None,
+            };
         };
-        kiln_driver::external_macro_neutrality(self.ast, self.sm, record, name)
+        kiln_driver::external_macro_neutrality_with_options(
+            self.ast,
+            self.sm,
+            record,
+            name,
+            &PlacementOptions::off().with_a6_observed_configurations(true),
+        )
     }
 }
 

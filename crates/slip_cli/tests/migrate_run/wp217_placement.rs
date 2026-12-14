@@ -1,5 +1,7 @@
 //! `spec/migrate.md` §9.2. The placement allowlist closes over the database, including commands that
 //! never see the edited file. A waived conditional arm must also close across all readers.
+use std::path::Path;
+
 use slip_model::Shard;
 
 use super::{
@@ -23,32 +25,29 @@ fn placement_a5_requires_neutrality_in_every_command() {
          int main() { return legacy::move() + legacy::stay() + legacy::other() - 6; }\n",
     )
     .unwrap();
-    fs::write(&other, "int unrelated();\n").unwrap();
+    fs::write(
+        &other,
+        "#ifdef WP217_READ_CONFIG\n#include \"external-config.h\"\n#endif\nint unrelated();\n",
+    )
+    .unwrap();
+    fs::write(root.join("external-config.h"), "#undef UINT64_MAX\n#define UINT64_MAX namespace\n")
+        .unwrap();
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
 
     for (label, closed, requested, only, definition, expected) in [
         ("allowed", true, true, false, "-DUINT64_MAX=99", true),
         ("foreign-definition", true, true, false, "-DUINT64_MAX=namespace", false),
+        ("active-include", true, true, false, "-DUINT64_MAX=99", false),
         ("open", false, true, false, "-DUINT64_MAX=99", false),
         ("partial", true, true, true, "-DUINT64_MAX=99", false),
         ("default-off", true, false, false, "-DUINT64_MAX=99", false),
     ] {
-        let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
-        let commands = [(&source, None), (&other, Some(definition))].map(|(file, extra)| {
-            let file = file.to_string_lossy().into_owned();
-            let arguments = [compiler.clone(), "-std=c++17".to_owned(), "-c".to_owned()]
-                .into_iter()
-                .chain(extra.map(str::to_owned))
-                .chain([file.clone()])
-                .map(Value::Str)
-                .collect();
-            Value::Object(vec![
-                ("directory".into(), Value::Str(root.to_string_lossy().into_owned())),
-                ("file".into(), Value::Str(file)),
-                ("arguments".into(), Value::Array(arguments)),
-            ])
-        });
-        fs::write(&db, json::write_pretty(&Value::Array(commands.into())).unwrap()).unwrap();
+        let commands =
+            [(source.as_path(), None), (other.as_path(), Some(definition))].into_iter().chain(
+                (label == "active-include")
+                    .then_some((other.as_path(), Some("-DWP217_READ_CONFIG"))),
+            );
+        write_commands(&root, &db, commands);
 
         let store = root.join(format!("{label}-store"));
         let summary = root.join(format!("{label}-summary.json"));
@@ -76,20 +75,34 @@ fn placement_a5_requires_neutrality_in_every_command() {
         let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
         assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
         let report = json::parse(&fs::read(summary).unwrap()).unwrap();
-        let a5 = get_field(get_field(&report, "assumptions").unwrap(), "a5").unwrap();
+        let assumptions = get_field(&report, "assumptions").unwrap();
+        let a5 = get_field(assumptions, "a5").unwrap();
         assert_eq!(get_field(a5, "enabled"), Some(&Value::Bool(closed && requested && !only)));
         let Some(Value::Array(allowed)) = get_field(a5, "allowed") else {
             panic!("{label}: {a5:?}");
         };
         let name = Value::Str("UINT64_MAX".to_owned());
         assert_eq!(allowed.contains(&name), expected, "{label}: {a5:?}");
-        if label == "foreign-definition" {
+        if matches!(label, "foreign-definition" | "active-include") {
             let Some(Value::Array(refused)) = get_field(a5, "refused") else {
                 panic!("{a5:?}");
             };
             assert!(refused.iter().any(|row| get_str(row, "name") == Some("UINT64_MAX")
                 && get_str(row, "reason").unwrap().starts_with("non-neutral:")));
         }
+        let a6 = get_field(assumptions, "a6").unwrap();
+        let waivers = get_field(a6, "macro_neutrality").unwrap().as_array().unwrap();
+        let waived_include = waivers.iter().any(|row| {
+            get_str(row, "name") == Some("UINT64_MAX")
+                && get_field(row, "waived_sites").unwrap().as_array().unwrap().iter().any(|site| {
+                    get_str(site, "kind") == Some("skipped_include")
+                        && get_str(site, "file").is_some_and(|file| file.ends_with("other.cpp"))
+                        && get_str(site, "condition_text")
+                            .is_some_and(|text| text.contains("external-config.h"))
+                        && get_str(site, "observer").is_some()
+                })
+        });
+        assert_eq!(waived_include, expected, "{label}: {a6:?}");
         let patch = fs::read_to_string(patch).unwrap_or_default();
         assert_eq!(patch.contains("acme::move()"), expected, "{label}: {patch}");
         // The anonymous run requires a second certificate from RequalSession.
@@ -160,23 +173,9 @@ fn assert_a6_arm_closure(
     }
     fs::write(&policy, stays).unwrap();
 
-    let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
     let second_flag = if second_reads_arm { "-DA6_SCOPE" } else { "-UA6_SCOPE" };
     let configurations = [(&first, "-UA6_SCOPE"), (&second, second_flag)];
-    let commands = configurations.map(|(file, flag)| {
-        let file = file.to_string_lossy().into_owned();
-        let arguments =
-            [compiler.clone(), "-std=c++17".into(), flag.into(), "-c".into(), file.clone()]
-                .into_iter()
-                .map(Value::Str)
-                .collect();
-        Value::Object(vec![
-            ("directory".into(), Value::Str(root.to_string_lossy().into_owned())),
-            ("file".into(), Value::Str(file)),
-            ("arguments".into(), Value::Array(arguments)),
-        ])
-    });
-    fs::write(&db, json::write_pretty(&Value::Array(commands.into())).unwrap()).unwrap();
+    write_commands(&root, &db, configurations.map(|(file, flag)| (file.as_path(), Some(flag))));
 
     let mut args =
         os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1", "--closed-world"]);
@@ -215,24 +214,7 @@ fn assert_a6_arm_closure(
     });
     assert_eq!(used, expected_move, "{assumptions:?}");
     if !conditional.is_empty() {
-        let plan = Digest::from_hex(get_str(&report, "plan").unwrap()).unwrap();
-        let basis = BasisRoot::from_bytes(&fs::read(store.join("basis.1")).unwrap()).unwrap();
-        let store = Store::open(&store, Access::Shared).unwrap();
-        assert_eq!(basis.observers.len(), 2);
-        for observer in basis.observers {
-            let facts = |round| {
-                let bytes = store.read_shard(&plan, Phase::Map, round, &observer).unwrap().unwrap();
-                Shard::from_bytes(&bytes).unwrap().facts.unwrap()
-            };
-            let qualified = facts(1 << 61);
-            assert_ne!(facts(0), qualified, "the member envelope needs a closed assumption");
-            assert_eq!(facts(1), qualified, "every member fact must recheck byte for byte");
-        }
-        assert!(
-            assumptions
-                .iter()
-                .all(|round| get_field(round, "basis_verified") == Some(&Value::Bool(true)))
-        );
+        assert_same_qualified_facts(&store, &report);
     }
 
     let patch = fs::read_to_string(patch).unwrap_or_default();
@@ -253,4 +235,47 @@ fn assert_a6_arm_closure(
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+fn write_commands<'a>(
+    root: &Path,
+    db: &Path,
+    configurations: impl IntoIterator<Item = (&'a Path, Option<&'a str>)>,
+) {
+    let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+    let commands = configurations.into_iter().map(|(file, flag)| {
+        let file = file.to_string_lossy().into_owned();
+        let arguments = [compiler.clone(), "-std=c++17".to_owned(), "-c".to_owned()]
+            .into_iter()
+            .chain(flag.map(str::to_owned))
+            .chain([file.clone()])
+            .map(Value::Str)
+            .collect();
+        Value::Object(vec![
+            ("directory".into(), Value::Str(root.to_string_lossy().into_owned())),
+            ("file".into(), Value::Str(file)),
+            ("arguments".into(), Value::Array(arguments)),
+        ])
+    });
+    fs::write(db, json::write_pretty(&Value::Array(commands.collect())).unwrap()).unwrap();
+}
+
+fn assert_same_qualified_facts(store: &Path, report: &Value) {
+    let plan = Digest::from_hex(get_str(report, "plan").unwrap()).unwrap();
+    let basis = BasisRoot::from_bytes(&fs::read(store.join("basis.1")).unwrap()).unwrap();
+    let store = Store::open(store, Access::Shared).unwrap();
+    assert_eq!(basis.observers.len(), 2);
+    for observer in basis.observers {
+        let facts = |round| {
+            let bytes = store.read_shard(&plan, Phase::Map, round, &observer).unwrap().unwrap();
+            Shard::from_bytes(&bytes).unwrap().facts.unwrap()
+        };
+        let qualified = facts(1 << 61);
+        assert_ne!(facts(0), qualified, "the member envelope needs a closed assumption");
+        assert_eq!(facts(1), qualified, "every member fact must recheck byte for byte");
+    }
+    let rounds = get_field(report, "rounds").unwrap().as_array().unwrap();
+    assert!(
+        rounds.iter().all(|round| get_field(round, "basis_verified") == Some(&Value::Bool(true)))
+    );
 }
