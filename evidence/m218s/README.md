@@ -1,0 +1,2 @@
+Hub SupportTests -218 1e4407069 on main 6030658ba / Kiln bc441d23d: moved 1722/3889 = 44.3% (main 1592), wrong 0, verified 16, vbo 138, refused 97, verify_rejected 2, indeterminate 33, unchanged 11 (main control 467381: 16/140/129/1/0/11).
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
