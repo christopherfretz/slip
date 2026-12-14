@@ -110,7 +110,12 @@ pub fn check(pre: &Digests, evidence: &[ForwarderEvidence]) -> Vec<(ForwarderRef
                     Some("pre-image unit coverage is incomplete")
                 } else if row.offset.is_none() || row.file.is_empty() {
                     Some("using-declaration has no exact post-image location")
-                } else if units.added.iter().any(|key| pre_keys.contains_key(key)) {
+                } else if units
+                    .added
+                    .iter()
+                    .chain(&units.unmapped)
+                    .any(|key| pre_keys.contains_key(key))
+                {
                     Some("using-declaration or shadow is present in the pre-image")
                 } else if units.destination.iter().any(|key| pre_keys.contains_key(key)) {
                     Some("shadow targets a destination resident")

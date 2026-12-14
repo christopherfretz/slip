@@ -1,0 +1,248 @@
+//! Declared forwarders through the production Verify worker.
+
+use slip_model::declared::Forwarder;
+use slip_model::keys::Key;
+
+use super::{
+    Declared, Digest, KeyKind, Name, Parent, Rule, Shard, Tree, VerdictKind, kind, rename_ns, write,
+};
+
+fn namespace(names: &[&str]) -> Digest {
+    let mut parent = Parent::Root;
+    for name in names {
+        parent = Parent::Unit(
+            Key {
+                kind: KeyKind::Namespace,
+                parent,
+                name: Name::Identifier(name.as_bytes().to_vec()),
+                disc: None,
+            }
+            .id(),
+        );
+    }
+    let Parent::Unit(key) = parent else { panic!("nonempty namespace") };
+    key
+}
+
+fn forwarder(scope: &[&str], qualifier: &[&str]) -> Forwarder {
+    Forwarder {
+        scope: namespace(scope),
+        qualifier: namespace(qualifier),
+        name: Name::Identifier(b"pick".to_vec()),
+    }
+}
+
+fn prepare(pre: &str, post: &str) -> Tree {
+    let tree = Tree::new("d2a-forwarder", &[("a.cpp", pre)]);
+    write(&tree.post.join("a.cpp"), post);
+    let observer = tree.observer();
+    let map = tree.map(&observer);
+    assert_eq!(map.outcome.status, slip_model::Status::Ok, "{:?}", map.outcome);
+    tree
+}
+
+fn compare_tree(tree: &Tree, rule: Rule, forwarders: Vec<Forwarder>) -> Shard {
+    let declared = Declared::new(vec![rule], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(tree.files(&[])))
+        .with_forwarders(forwarders)
+        .unwrap();
+    let shard = tree.verify_with(&tree.observer(), &tree.params(declared)).unwrap();
+    assert_eq!(shard.outcome.status, slip_model::Status::Ok, "{:?}", shard.outcome);
+    shard
+}
+
+fn compare(pre: &str, post: &str, forwarders: Vec<Forwarder>) -> Shard {
+    compare_tree(&prepare(pre, post), rename_ns("acme", "legacy"), forwarders)
+}
+
+fn assert_observed_and_used(shard: &Shard, declaration: &Forwarder) {
+    let id = declaration.id();
+    for prefix in ["observed", "use"] {
+        assert!(
+            shard.counters.iter().any(|c| {
+                c.name.starts_with(&format!("verify.forwarders.{prefix}.{id}.")) && c.value == 1
+            }),
+            "missing {prefix} receipt for {id}"
+        );
+    }
+}
+
+const PRE: &str = "
+namespace legacy::detail {
+int pick(int) { return 1; }
+template<class T> int holder(T t) { return pick(t); }
+}
+";
+
+#[test]
+fn declared_old_root_forwarder_preserves_a_dependent_found_set() {
+    let post = "
+namespace acme::detail { int pick(int) { return 1; } }
+namespace legacy::detail {
+using ::acme::detail::pick;
+template<class T> int holder(T t) { return pick(t); }
+}
+";
+    let tree = prepare(PRE, post);
+    let rule = rename_ns("acme", "legacy");
+    let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let checked = compare_tree(&tree, rule.clone(), vec![declaration.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+    assert_observed_and_used(&checked, &declaration);
+    let strict = compare_tree(&tree, rule, vec![]);
+    assert_eq!(kind(&strict), VerdictKind::Mismatch, "{:?}", strict.verdict);
+    assert_eq!(checked.digests, strict.digests, "the published digests stay strict");
+}
+
+#[test]
+fn declared_new_root_forwarder_preserves_a_dependent_found_set() {
+    let post = "
+namespace legacy::detail { int pick(int) { return 1; } }
+namespace acme::detail {
+using ::legacy::detail::pick;
+template<class T> int holder(T t) { return pick(t); }
+}
+";
+    let declaration = forwarder(&["acme", "detail"], &["legacy", "detail"]);
+    let checked = compare(PRE, post, vec![declaration.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+    assert_observed_and_used(&checked, &declaration);
+}
+
+#[test]
+fn declared_forwarder_accepts_an_exact_nested_relocation_rule() {
+    let pre = "namespace outer::legacy { int pick(int) { return 1; } }";
+    let post = "
+namespace outer::acme { int pick(int) { return 1; } }
+namespace outer::legacy { using ::outer::acme::pick; }
+";
+    let mut rule = rename_ns("acme", "legacy");
+    rule.parent = Parent::Unit(namespace(&["outer"]));
+    rule.to_parent = rule.parent;
+    let declaration = forwarder(&["outer", "legacy"], &["outer", "acme"]);
+    let checked = compare_tree(&prepare(pre, post), rule, vec![declaration]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+}
+
+fn refuses(pre: &str, post: &str, forwarder: Forwarder, reason: &str) {
+    let id = forwarder.id();
+    let shard = compare(pre, post, vec![forwarder]);
+    let verdict = shard.verdict.unwrap();
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    assert!(verdict.findings.iter().any(|f| f.name.contains(reason)), "{verdict:?}",);
+    assert!(
+        shard
+            .counters
+            .iter()
+            .any(|c| { c.name == format!("verify.forwarders.refused.{id}") && c.value == 1 })
+    );
+}
+
+#[test]
+fn declared_forwarder_in_the_wrong_scope_cannot_hide_an_overload() {
+    let post = "
+namespace acme::detail { int pick(int) { return 1; } }
+namespace legacy::wrong {
+using ::acme::detail::pick;
+template<class T> int holder(T t) { return pick(t); }
+}
+";
+    refuses(
+        PRE,
+        post,
+        forwarder(&["legacy", "wrong"], &["acme", "detail"]),
+        "namespaces are not counterparts",
+    );
+}
+
+#[test]
+fn declared_forwarder_cannot_bring_a_destination_resident() {
+    let pre = "
+namespace acme::detail { int pick(long) { return 2; } }
+namespace legacy::detail { int pick(int) { return 1; } }
+";
+    let post = "
+namespace acme::detail {
+int pick(long) { return 2; }
+int pick(int) { return 1; }
+}
+namespace legacy::detail { using ::acme::detail::pick; }
+";
+    refuses(
+        pre,
+        post,
+        forwarder(&["legacy", "detail"], &["acme", "detail"]),
+        "shadow targets a destination resident",
+    );
+}
+
+#[test]
+fn declared_forwarder_cannot_bring_a_new_function_or_an_object() {
+    let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let pre = "namespace legacy::detail { int pick(int); }";
+    let post = "
+namespace acme::detail { int pick(int); int pick(long); }
+namespace legacy::detail { using ::acme::detail::pick; }
+";
+    refuses(
+        pre,
+        post,
+        declaration.clone(),
+        "shadow target has no unique determinate pre-image unit",
+    );
+    let pre = "namespace legacy::detail { int pick; }";
+    let post = "
+namespace acme::detail { int pick; }
+namespace legacy::detail { using ::acme::detail::pick; }
+";
+    refuses(pre, post, declaration, "shadow target is not a direct namespace-scope function");
+}
+
+#[test]
+fn declared_forwarder_cannot_hide_a_preexisting_using_declaration() {
+    let source = "
+namespace acme::detail { int pick(int); }
+namespace legacy::detail { using ::acme::detail::pick; }
+";
+    refuses(
+        source,
+        source,
+        forwarder(&["legacy", "detail"], &["acme", "detail"]),
+        "using-declaration or shadow is present in the pre-image",
+    );
+}
+
+#[test]
+fn declared_forwarder_cannot_waive_a_changed_selected_overload() {
+    let pre = "
+namespace legacy::detail {
+int pick(int) { return 1; }
+int pick(long) { return 2; }
+template<class T> int holder(T t) { return pick(t); }
+int direct() { return pick(1L); }
+}
+int main() { return legacy::detail::holder(1L) + legacy::detail::direct(); }
+";
+    let post = "
+namespace acme::detail { int pick(int) { return 1; } }
+namespace legacy::detail {
+using ::acme::detail::pick;
+template<class T> int holder(T t) { return pick(t); }
+int direct() { return pick(1L); }
+}
+namespace acme::detail { int pick(long) { return 2; } }
+int main() { return legacy::detail::holder(1L) + legacy::detail::direct(); }
+";
+    let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let checked = compare(pre, post, vec![declaration.clone()]);
+    assert_observed_and_used(&checked, &declaration);
+    let verdict = checked.verdict.unwrap();
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    for name in ["holder", "direct"] {
+        assert!(
+            verdict.findings.iter().any(|f| f.name.contains(name)),
+            "changed {name} selection absent from findings: {verdict:?}"
+        );
+    }
+}

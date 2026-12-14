@@ -78,6 +78,9 @@ pub struct ForwarderEvidence {
 pub struct ForwarderUnits {
     /// Comparison keys of the declaration and its shadow units.
     pub added: Vec<Digest>,
+    /// Unmapped keys detect a pre-existing declaration whose comparison
+    /// key changes with its namespace.
+    pub unmapped: Vec<Digest>,
     /// Comparison keys of each namespace function the shadows target.
     pub targets: Vec<Digest>,
     /// Raw keys of targets physically in the migration destination. A

@@ -6,18 +6,18 @@ use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::written_refs::Route;
 use slip_kiln::kiln::source::Span;
 use slip_kiln::using_routes::{
-    self, AdlUsingRoutes, NamespaceRename, UsingDeclarationBinding, UsingDeclarationRoutes,
+    self, AdlUsingRoutes, UsingDeclarationBinding, UsingDeclarationRoutes,
 };
 use slip_model::Digest;
 use slip_model::declared::{ForwarderEvidence, ForwarderRoute};
 use slip_model::hash::content_digest;
-use slip_model::keys::{KeyKind, Name, Parent};
 
+use crate::keys::KeyRes;
 use crate::units::Written;
 use crate::walk::Walk;
 
 pub(super) fn collect(
-    w: &Walk<'_>,
+    w: &mut Walk<'_>,
     written: &[Written],
     using: &BTreeMap<DeclId, usize>,
     evidence: &mut [ForwarderEvidence],
@@ -25,15 +25,8 @@ pub(super) fn collect(
     if using.is_empty() {
         return;
     }
-    let Some((from, to)) = roots(w) else {
-        for &index in using.values() {
-            evidence[index].check = Err("using-declaration route has no unique inverse rule");
-        }
-        return;
-    };
-    let (from, to) = ([from], [to]);
-    let rule = Some(NamespaceRename { from: &from, to: &to });
     let ast = w.ast;
+    let sm = w.sm;
     let refs = &ast.written_refs;
     let owners = written
         .iter()
@@ -43,8 +36,7 @@ pub(super) fn collect(
                 .flatten()
         })
         .collect::<BTreeMap<_, _>>();
-    let owner = |id: Option<DeclId>| id.and_then(|d| owners.get(&w.entity(d)).copied());
-    let mut collector = Collector { w, using, evidence };
+    let mut collector = Collector { w, using, evidence, owners };
     for (id, row) in refs.iter() {
         let definition = refs.found_at_definition(id);
         let candidates = definition.as_ref().into_iter().flat_map(|set| set.decls.iter());
@@ -55,9 +47,9 @@ pub(super) fn collect(
             collector.record(
                 row.range,
                 None,
-                owner(row.enclosing),
+                row.enclosing,
                 origins,
-                using_routes::written(ast, w.sm, id, rule),
+                using_routes::written(ast, sm, id, None),
             );
         }
     }
@@ -70,30 +62,19 @@ pub(super) fn collect(
             collector.record(
                 refs.get(row.entry).range,
                 Some(id.index() as u64),
-                owner(refs.get(row.entry).enclosing),
+                refs.get(row.entry).enclosing,
                 origins,
-                using_routes::specialized(ast, w.sm, id, rule),
+                using_routes::specialized(ast, sm, id, None),
             );
         }
     }
 }
 
-fn roots<'a>(w: &Walk<'a>) -> Option<(&'a str, &'a str)> {
-    let mut rules = w.rules.rules().iter().filter(|r| r.kind == KeyKind::Namespace);
-    let rule = rules.next()?;
-    if rules.next().is_some() || rule.parent != Parent::Root || rule.to_parent != Parent::Root {
-        return None;
-    }
-    let (Name::Identifier(from), Name::Identifier(to)) = (&rule.name, &rule.to_name) else {
-        return None;
-    };
-    Some((std::str::from_utf8(from).ok()?, std::str::from_utf8(to).ok()?))
-}
-
 struct Collector<'a, 'w> {
-    w: &'a Walk<'w>,
+    w: &'a mut Walk<'w>,
     using: &'a BTreeMap<DeclId, usize>,
     evidence: &'a mut [ForwarderEvidence],
+    owners: BTreeMap<DeclId, Digest>,
 }
 
 impl Collector<'_, '_> {
@@ -120,7 +101,7 @@ impl Collector<'_, '_> {
         &mut self,
         span: Span,
         specialization: Option<u64>,
-        holder: Option<Digest>,
+        enclosing: Option<DeclId>,
         origins: BTreeSet<usize>,
         answer: UsingDeclarationRoutes,
     ) {
@@ -148,7 +129,14 @@ impl Collector<'_, '_> {
         };
         let mut certified = BTreeSet::new();
         let path = (self.w.subject_path)(file);
+        let holder = enclosing.and_then(|d| self.owners.get(&self.w.entity(d)).copied());
         for binding in bindings {
+            // Kiln's route identifies the actual entity in this parse. The
+            // digest walk applies the relocation with the same existing
+            // and owned views that it used when writing the selection.
+            let KeyRes::Key { id: entity, cause: None, .. } = self.w.key(binding.entity) else {
+                continue;
+            };
             let indices = binding.chain.iter().filter_map(|step| self.using.get(&step.decl));
             for &index in indices {
                 if let Ok(units) = &mut self.evidence[index].check {
@@ -158,7 +146,7 @@ impl Collector<'_, '_> {
                         hi: u64::from(hi),
                         specialization,
                         holder,
-                        entity: content_digest(&binding.entity_key),
+                        entity,
                         chain: binding.chain.iter().map(|step| content_digest(&step.key)).collect(),
                     });
                     certified.insert(index);
