@@ -8675,11 +8675,20 @@ fn render_wp221_libcxx_class_traits_has_xxx() {
         "#define BEGIN_NS namespace $(legacy|~x.h:struct K:legacy) {{\n#define END_NS }}\n\
          BEGIN_NS\n{body}END_NS\n"
     );
-    for (pn, pol) in [("none", ""), ("stay_k", "stay legacy::K\n")] {
-        let t = format!("wp221_libcxx_has_xxx_macro_ns_{pn}");
-        let r = run(&t, &[("x.h", &xh), ("m.cpp", &m)], &one("m.cpp"), pol);
-        check(pn, &r);
-    }
+    let files = [("x.h", xh.as_str()), ("m.cpp", m.as_str())];
+    let r = run("wp221_libcxx_has_xxx_macro_ns_none", &files, &one("m.cpp"), "");
+    check("none", &r);
+
+    // The reference renderer models a renamed header. Rule M keeps the
+    // macro header and emits a leading cut, which the engine image exercises.
+    let tag = "wp221_libcxx_has_xxx_macro_ns_stay_k";
+    let r = converge(tag, &files, &one("m.cpp"), "stay legacy::K\n");
+    check("stay_k", &r);
+    assert_t1_verified(tag, &r, &["m.cpp"]);
+    let image = engine_text(&r, "x.h");
+    assert!(image.contains("#define BEGIN_NS namespace legacy {"), "{image}");
+    assert!(image.contains("} namespace acme { struct false_type"), "{image}");
+    assert!(image.contains("} namespace legacy { struct K"), "{image}");
 }
 
 /// WP-221 variants (the brief's list): each relocates under no policy and under each
