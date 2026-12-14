@@ -143,6 +143,7 @@ fn main() {
         println!("gained\t{key}\t{kind}\t{name}");
     }
     for key in original.difference(&projected) {
-        println!("lost\t{key}");
+        let why = attempt.stay_why.iter().find(|why| why.key == *key);
+        println!("lost\t{key}\t{why:?}");
     }
 }
