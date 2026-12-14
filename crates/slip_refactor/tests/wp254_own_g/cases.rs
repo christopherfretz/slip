@@ -1221,23 +1221,19 @@ fn own_g_rebuilt_unqualified_instantiation_in_rebuilt_root_stays_s1g() {
 
 /// `cxx/d06`: a rebuilt fragment `int legacy::S::m() {}` included inside an owned
 /// opening. The opening's name is owned, but the fragment's own `legacy::` is rebuilt
-/// text: `S` stays `S1g` (a move needs every binding token editable). Until WP-300 `mv`
-/// moved and the owned block split around the `#include`; W1 wraps no `#include`, so
-/// the root refuses and `mv` is pinned (194r §2.3).
+/// text: `S` stays `S1g` (a move needs every binding token editable). The include
+/// of the generated fragment stays in a retained wrap, so `mv` moves.
 #[test]
 fn own_g_rebuilt_fragment_qualified_through_from_in_owned_opening_stays_s1g() {
     let api = "#pragma once\nnamespace legacy { struct S { int m(); }; int mv(); }\n";
     let frag = "int legacy::S::m() { return 2; }\n";
     let a = "#include \"api.h\"\nnamespace legacy {\n#include \"gen/frag.inc\"\nint mv() { return 1; }\n}\n\
-             int main() { return $(legacy::S|legacy::S){}.m() + $(legacy::mv|legacy::mv)(); }\n";
+             int main() { return $(legacy::S|legacy::S){}.m() + $(legacy::mv)(); }\n";
     let files = [("api.h", api), ("gen/frag.inc", frag), ("a.cpp", a)];
     let r = run("own_g_fr3_d06", &files, &one("a.cpp"), "");
-    // WP-300 (194r §2.3): `S::m`'s definition is the included text, in an `Include`
-    // barrier and so in no run: the root refuses `stay_not_honoured` once and `mv`
-    // is pinned (it moved when an `#include` was a run of its own).
-    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert_eq!(r.rounds.len(), 1, "{}", r.summary());
     assert_s1g_released(&r, "legacy::S");
-    assert!(r.stays("legacy::mv()"), "{}", r.summary());
+    assert!(!r.stays("legacy::mv()"), "{}", r.summary());
     assert_eq!(post(&r, "gen/frag.inc"), frag);
 }
 

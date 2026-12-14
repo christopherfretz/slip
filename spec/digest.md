@@ -3032,16 +3032,17 @@ five conditions hold (any failure keeps byte `0`, strict):
    `MadeKind::Paste`), any paste-operand hop (`ParamUse::PasteOperand`,
    including placemarker paste `a ## b`), or a middle macro that re-stringises
    the literal (`#`) fails closed and stays strict.
-3. **One token (KG1 interim).** `ast.exprs.end_loc(expr)` is absent or equal to
-   `loc`, and `kiln_lex::literal::decode_string` of `pp.made_text(sm, made_loc)`
-   succeeds as an ordinary string with no ud-suffix whose bytes equal the AST
-   `StringLiteral`'s bytes. Adjacent concatenation (`"x" #e`, `#e ""`) fails
-   here.
-4. **Alignment (KG5 interim).** With `t_1 … t_n` the tokens of `args(e)[arg]`
-   (`n >= 1`) and `sp_j` the raw bytes at each token's spelling location
-   (measured by `kiln_lex::token_end` with a fresh interner, none beginning with
-   `' '`), the literal's bytes are uniquely `sp_1 s_2 sp_2 … s_n sp_n` with each
-   `s_j` empty or one ASCII space.
+3. **Literal pieces.** `Ast::string_token_locs` supplies the source-ordered
+   locations of every literal token. Exactly one reaches the recorded
+   stringise origin. Decode that piece from `pp.made_text` and every adjacent
+   piece from its Kiln token spelling. Each piece must be an ordinary string
+   without a user-defined suffix. Concatenation must reproduce the complete
+   AST value. The prefix and suffix bytes are unmarked content.
+4. **Alignment.** `PpRecord::stringized_tokens` supplies the argument tokens
+   and their actual space flags. With at least one token, the raw Kiln
+   spelling and the recorded separator of each token must reproduce the
+   decoded stringised piece exactly. Unrecognized or unsupported spellings
+   keep the strict payload.
 5. **Edited tokens and run boundaries.** Each `t_j` spelled in a real,
    un-recoded file (`!is_written_in_scratch_space`, `load_report.is_clean()`)
    matching a markable edit `m` whose range for this image contains `t_j`
