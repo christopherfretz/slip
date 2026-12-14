@@ -559,6 +559,10 @@ pub(super) fn placement_note(why: PlacementReason) -> String {
         PlacementReason::InsideLinkageOrExport => "inside_linkage_or_export",
         PlacementReason::OpeningSpansFiles => "opening_spans_files",
         PlacementReason::UnknownText => "unknown_text",
+        PlacementReason::ConditionalArmChangesScope { .. } => "conditional_arm_changes_scope",
+        PlacementReason::OuterNotEnclosing => "outer_not_enclosing",
+        PlacementReason::ConditionalEntry { .. } => "conditional_entry",
+        PlacementReason::SystemIncludesUserText => "system_includes_user_text",
         PlacementReason::NoRecord => "no_record",
     };
     format!("placement:{name}")
