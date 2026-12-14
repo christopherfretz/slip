@@ -61,7 +61,7 @@ fn tab_columns(line: &str) -> impl Iterator<Item = &str> {
 }
 
 struct Witness {
-    keys: BTreeSet<Digest>,
+    keys: BTreeMap<Digest, Vec<String>>,
     display: BTreeSet<String>,
     expected_readers: u64,
     first: BTreeSet<Digest>,
@@ -71,7 +71,7 @@ struct Witness {
 impl Witness {
     fn new() -> Self {
         Self {
-            keys: BTreeSet::new(),
+            keys: BTreeMap::new(),
             display: BTreeSet::new(),
             expected_readers: 0,
             first: BTreeSet::new(),
@@ -109,17 +109,52 @@ fn adopted_sites(
         if added == 0 {
             continue;
         }
-        let ledger = fs::read_to_string(store.join(format!("pins-explain.{ordinal}"))).unwrap();
-        let mut first_admissions = BTreeSet::new();
-        for mut row in ledger.lines().map(tab_columns) {
-            if row.next() != Some("pin") {
-                continue;
+        let capture = fs::read_to_string(store.join(format!("wp218-adopted.{ordinal}.tsv"))).ok();
+        let mut deferred = BTreeSet::new();
+        let mut first_admissions = BTreeMap::new();
+        if let Some(capture) = &capture {
+            for mut row in capture.lines().map(tab_columns) {
+                match row.next() {
+                    Some("key") => {
+                        let key = parse_digest(row.next().unwrap());
+                        let classes: Vec<_> = row.map(str::to_owned).collect();
+                        if final_pins.contains_key(&key)
+                            && classes.iter().any(|c| c == &format!("{CLASS}:{CODE}"))
+                        {
+                            first_admissions.insert(key, classes);
+                        }
+                    }
+                    Some("deferred") => {
+                        let path = row.next().unwrap().as_bytes().to_vec();
+                        let lo = row.next().unwrap().parse().unwrap();
+                        let hi = row.next().unwrap().parse().unwrap();
+                        deferred.insert(Site { path, lo, hi });
+                    }
+                    _ => panic!("unsupported captured row in round {ordinal}"),
+                }
             }
-            let key = parse_digest(row.next().unwrap());
-            let _site_count = row.next().unwrap();
-            let classes = row.next().unwrap().strip_prefix("classes=").unwrap();
-            if earlier.insert(key) && final_pins.contains_key(&key) && classes == CLASS {
-                first_admissions.insert(key);
+        } else {
+            let ledger = fs::read_to_string(store.join(format!("pins-explain.{ordinal}"))).unwrap();
+            for mut row in ledger.lines().map(tab_columns) {
+                if row.next() != Some("pin") {
+                    continue;
+                }
+                let key = parse_digest(row.next().unwrap());
+                let _site_count = row.next().unwrap();
+                let classes: Vec<_> = row
+                    .next()
+                    .unwrap()
+                    .strip_prefix("classes=")
+                    .unwrap()
+                    .split(',')
+                    .map(str::to_owned)
+                    .collect();
+                if earlier.insert(key)
+                    && final_pins.contains_key(&key)
+                    && classes.iter().any(|c| c == CLASS)
+                {
+                    first_admissions.insert(key, classes);
+                }
             }
         }
         let set_id = digest(round, "edit_set_id");
@@ -139,41 +174,28 @@ fn adopted_sites(
                 }
             }
         }
-        let mut by_key = BTreeMap::<Digest, BTreeSet<&[u8]>>::new();
-        for refusal in &set.refusals {
-            if refusal.cause != Cause::SiteRefused || refusal.reason != Reason::SpellRejected {
-                continue;
-            }
-            let place = Place { file: refusal.file.unwrap(), lo: refusal.lo, hi: refusal.hi };
-            for key in set.pins_of(PinSite::Range(place)).unwrap_or_default() {
-                if first_admissions.contains(key) {
-                    let code_set = by_key.entry(*key).or_default();
-                    if let Some(codes) = codes.get(&place) {
-                        code_set.extend(codes);
-                    } else {
-                        code_set.insert(b"unnoted");
-                    }
-                }
-            }
-        }
         for refusal in &set.refusals {
             if refusal.cause != Cause::SiteRefused || refusal.reason != Reason::SpellRejected {
                 continue;
             }
             let place = Place { file: refusal.file.unwrap(), lo: refusal.lo, hi: refusal.hi };
             let Some(note) = exact_notes.get(&place) else { continue };
-            let keys: BTreeSet<_> = set
+            let site = site_of(&set.files, place);
+            if codes[&place].len() != 1
+                || (refusal.macro_site.is_none() && deferred.contains(&site))
+            {
+                continue;
+            }
+            let keys: BTreeMap<_, _> = set
                 .pins_of(PinSite::Range(place))
                 .unwrap_or_default()
                 .iter()
-                .filter(|key| by_key.get(key).is_some_and(|codes| codes.contains(NOTE)))
-                .copied()
+                .filter_map(|key| first_admissions.get(key).map(|class| (*key, class.clone())))
                 .collect();
             if keys.is_empty() {
                 continue;
             }
-            let witness =
-                out.entry((ordinal, site_of(&set.files, place))).or_insert_with(Witness::new);
+            let witness = out.entry((ordinal, site)).or_insert_with(Witness::new);
             witness.keys.extend(keys);
             witness.display.extend(refusal.display.iter().cloned());
             witness.expected_readers = note.observers;
@@ -278,34 +300,41 @@ fn main() {
     let last = summary.get("rounds_run").and_then(Value::as_u64).unwrap();
     let final_pins = final_s6(&store, last);
     let (mut witnesses, mut bases) = adopted_sites(&store, &summary, &final_pins);
-    let mut keys = BTreeSet::new();
+    let mut keys = BTreeMap::new();
     let mut rows = fs::File::create(out.join("key-sites.tsv")).unwrap();
-    writeln!(rows, "round\tkey\tunit\tpath\tlo\thi\trefusal\treaders").unwrap();
+    writeln!(rows, "round\tkey\tunit\tpath\tlo\thi\trefusal\treaders\tkey_classes").unwrap();
     for ((round, site), witness) in &witnesses {
         let path = String::from_utf8_lossy(&site.path);
         let display = witness.display.iter().map(String::as_str).collect::<Vec<_>>().join(" + ");
-        for key in &witness.keys {
-            keys.insert(*key);
+        for (key, classes) in &witness.keys {
+            keys.insert(*key, classes);
             let unit = &final_pins[key];
             writeln!(
                 rows,
-                "{round}\t{key}\t{unit}\t{path}\t{}\t{}\t{display}\t{}",
-                site.lo, site.hi, witness.expected_readers
+                "{round}\t{key}\t{unit}\t{path}\t{}\t{}\t{display}\t{}\t{}",
+                site.lo,
+                site.hi,
+                witness.expected_readers,
+                classes.join("|")
             )
             .unwrap();
         }
     }
-    let expected = summary
-        .get("stayer_census")
-        .and_then(|value| value.get("pinned_by_class"))
-        .and_then(|value| value.get(&format!("{CLASS}:{CODE}")))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    println!(
-        "{} candidate keys, {} sites, summary pure count {expected}",
-        keys.len(),
-        witnesses.len()
-    );
+    let exact = summary.get("rounds").and_then(Value::as_array).unwrap().iter().all(|round| {
+        let ordinal = round.get("round").and_then(Value::as_u64).unwrap();
+        let added = round.get("pins_added").and_then(Value::as_u64).unwrap();
+        added == 0 || store.join(format!("wp218-adopted.{ordinal}.tsv")).is_file()
+    });
+    let code = format!("{CLASS}:{CODE}");
+    let expected = summary.get("stayer_census").and_then(|value| value.get("pinned_by_class"));
+    let pure = expected.and_then(|table| table.get(&code)).and_then(Value::as_u64).unwrap_or(0);
+    let roster = if exact {
+        assert_eq!(keys.values().filter(|classes| classes.len() == 1).count() as u64, pure);
+        "captured"
+    } else {
+        "candidate"
+    };
+    println!("{} {roster} keys, {} sites, summary pure count {pure}", keys.len(), witnesses.len());
 
     let Some(slip) = rest.first() else { return };
     let workers = rest

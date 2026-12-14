@@ -13,3 +13,5 @@ CARGO_TARGET_DIR=/scratch/wp218-target \
 Publish `key-sites.tsv`, `site-coverage.tsv`, `replay.tsv` and the per-round `*.trace` and `*.judge` files. The candidate join includes raw notes at sites that may have been deferred by the judge. The first-adopted pure counts in `summary.json` remain the census denominator.
 
 Trace columns in order are `wp218`, path, start byte, end byte, typed error, softened lookup category, culprit declaration and location, probed namespace path, reference role, tier, flags, extra flags, qualifier count, operator and routes.
+
+For a fresh exact-cohort capture, set `SLIP_PROBE_WP218_ADMIT=1` on the normal SupportTests target run as well. Include `migrate-store/wp218-adopted.*.tsv` from that run. Those files record the effective key classes and judge-deferred ranges when the coordinator adopts pins. `census` uses them if present. With the replay output and a captured roster, produce one row per key and a count by typed signature using `python3 evidence/218-pin-census/aggregate.py ROSTER REPLAY_DIR OUTPUT`.

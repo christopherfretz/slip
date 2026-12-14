@@ -870,6 +870,28 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         macro_block_new_pins.insert(cause.to_owned(), held);
                     }
                 }
+                if std::env::var_os("SLIP_PROBE_WP218_ADMIT").is_some() {
+                    use std::fmt::Write as _;
+                    let mut lines = String::new();
+                    for k in &new_pins {
+                        let mut classes = by_class.key_classes(k);
+                        if pins.pairs.contains(k) {
+                            classes.insert("directive_visibility_unknown".to_owned());
+                        }
+                        let joined = classes.into_iter().collect::<Vec<_>>().join("\t");
+                        let _ = writeln!(lines, "key\t{k}\t{joined}");
+                    }
+                    for place in &deferred {
+                        let file = &edit_set.files[usize::try_from(place.file).unwrap()];
+                        let path = String::from_utf8_lossy(&file.path);
+                        let _ = writeln!(lines, "deferred\t{path}\t{}\t{}", place.lo, place.hi);
+                    }
+                    write_store_file_atomic(
+                        &store,
+                        &format!("wp218-adopted.{round}.tsv"),
+                        lines.as_bytes(),
+                    )?;
+                }
                 for k in &new_pins {
                     pinned_by.entry(*k).or_insert_with(|| {
                         let mut classes = by_class.key_classes(k);
