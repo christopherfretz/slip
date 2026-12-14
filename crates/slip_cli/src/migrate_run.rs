@@ -172,7 +172,7 @@ struct RoundSummary {
     wraps: u64,
     /// The wrap refusals by cause note (WP-300, design 194r §2.6).
     wrap_causes: BTreeMap<String, u64>,
-    /// Kiln WP-5271 assumptions on successful W1 cut queries, by root and observer.
+    /// Kiln placement assumptions on successful wrap and forwarder cut queries.
     placement_assumptions: BTreeMap<String, u64>,
     judge: Option<judge::Counts>,
     fold_error: Option<String>,

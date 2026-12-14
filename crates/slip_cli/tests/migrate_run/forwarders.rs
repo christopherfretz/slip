@@ -211,6 +211,13 @@ int main() { return legacy::other(); }
 fn d2r2_whole_moving_opening_uses_closing_cut() {
     let source = padded(
         r"
+#ifdef CLOSING_CUT_SCOPE
+#define WRAP namespace hidden {
+WRAP
+#undef WRAP
+#define WRAP }
+WRAP
+#endif
 namespace legacy { int f(int n) { return n; } }
 namespace legacy { template<class T> int holder(T n) { return f(n); } }
 namespace legacy { int other() { return 1; } }
@@ -218,15 +225,23 @@ int main() { return legacy::holder(0); }
 ",
     );
     let candidate = test_root("d2r2-end");
-    let summary = run(
+    let summary = run_with(
         &candidate,
         "--forwarders=on",
         "stay legacy::holder\n",
         &[("m.cpp", &source)],
         &["m.cpp"],
+        &["--placement-assumptions"],
     );
     assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(1), "{summary:?}");
     assert_eq!(get_str(stage(&summary, "result"), "stage"), Some("lift"));
+    let lift = stage(&summary, "lift");
+    let final_round = stage_rounds(lift).last().unwrap();
+    assert_eq!(
+        get_u64(stage(final_round, "placement_assumptions"), "A6-observed-configurations"),
+        Some(1),
+        "{lift:?}"
+    );
     let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
     assert!(patch.contains("using ::acme::f;"), "{patch}");
     let tsv = fs::read_to_string(candidate.join("store/forwarders.tsv")).unwrap();

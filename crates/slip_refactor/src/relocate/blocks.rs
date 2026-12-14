@@ -497,6 +497,13 @@ impl MigrateClaimBuilder {
         *self.counters.entry(name.to_owned()).or_insert(0) += delta;
     }
 
+    fn record_placement_assumptions(&mut self, assumptions: openings::PlacementAssumptions) {
+        for tag in assumptions.tags() {
+            let name = tag.to_ascii_lowercase().replace(['/', '-'], "_").replace('\'', "");
+            self.add_counter(&format!("m4.w1.placement_assumption.{name}"), 1);
+        }
+    }
+
     /// Finalises into canonical `(Edits, Option<Vec<PinEntry>>, Vec<Counter>)`.
     pub fn finish(self, transform_id: Digest) -> (Edits, Option<Vec<PinEntry>>, Vec<Counter>) {
         // Deduplicate files by canonical real path, sorted ascending.
@@ -997,10 +1004,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 basis,
                 &mut assumptions,
             )?;
-            for tag in assumptions.tags() {
-                let name = tag.to_ascii_lowercase().replace(['/', '-'], "_").replace('\'', "");
-                builder.add_counter(&format!("m4.w1.placement_assumption.{name}"), 1);
-            }
+            builder.record_placement_assumptions(assumptions);
             let (note, pins) = match planned {
                 WrapPlan::Refuse { note, pins } => (note, pins),
                 WrapPlan::Wrap { halves, runs, pins, first_cut } => {
@@ -1107,6 +1111,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             &planned,
                             rule,
                         )?;
+                        builder.record_placement_assumptions(tails.assumptions);
                         for (opening, cut, reason) in tails.refused {
                             builder.push_note(
                                 name_file,

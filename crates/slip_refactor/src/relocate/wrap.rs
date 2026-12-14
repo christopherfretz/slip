@@ -383,6 +383,7 @@ fn check_macro_names(
 pub(super) struct ForwarderTails {
     pub claims: Vec<InsertClaim>,
     pub refused: Vec<(u64, u64, String)>,
+    pub assumptions: PlacementAssumptions,
 }
 
 /// A closing cut after all members of a written namespace opening. Close the
@@ -418,7 +419,9 @@ pub(super) fn plan_forwarder_tails(
                 .map_err(|failure| failure.why.note())?;
             let groups = brace_groups(unit, &chain, root.decl);
             check_macro_names(unit, &groups, &[names.0, names.1])?;
-            if unit.placement_admissible(root.file, cut).map_err(placement_note)?.opening != inner {
+            let evidence =
+                unit.placement_admissible_with_evidence(root.file, cut).map_err(placement_note)?;
+            if evidence.placement.opening != inner {
                 return Err("placement:opening_mismatch".to_owned());
             }
             let sm = unit.sm();
@@ -432,9 +435,9 @@ pub(super) fn plan_forwarder_tails(
                 .filter(|&(file, hi)| file == root.file && cut < hi)
                 .map(|(_, hi)| u64::from(hi))
                 .ok_or_else(|| "placement:bound_token".to_owned())?;
-            Ok((groups, hi))
+            Ok((groups, hi, evidence.assumptions))
         })();
-        let (groups, hi) = match certificate {
+        let (groups, hi, assumptions) = match certificate {
             Ok(parts) => parts,
             Err(reason) => {
                 tails.refused.push((*opening, *at, reason));
@@ -446,6 +449,7 @@ pub(super) fn plan_forwarder_tails(
         let guard = TokenRange { lo: *at, hi };
         let subjects: Vec<_> = units.into_iter().collect();
         tails.claims.push(insert_claim(*at, LEAD_ORDER, guard, &pieces, &subjects, false));
+        tails.assumptions.insert(assumptions);
     }
     Ok(tails)
 }
