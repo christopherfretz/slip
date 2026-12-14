@@ -25,7 +25,7 @@ struct Head {
     expected: Vec<NsRef>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Decision {
     Keep,
     Omit,
@@ -65,11 +65,21 @@ pub(super) fn check(
         .iter()
         .filter(|(_, applied)| applied.after == DirectiveAfter::PairGuarded)
         .filter_map(|(&decl, applied)| {
-            let UdirEdit::Pair { path, omit_guard: false, .. } = &applied.edit else { return None };
+            let UdirEdit::Pair { at, path, omit_guard: false, .. } = &applied.edit else {
+                return None;
+            };
             let child = *path.get(1)?;
             let heads = heads.get(&child)?;
-            let answer = decide(unit, world, image, decl, path, (old_root, new_root), heads)
-                .unwrap_or(Decision::Refuse);
+            let trace = unit.main_file().is_some_and(|file| {
+                unit.sm().file_name(file).ends_with("CommandLine.cpp")
+                    && std::env::var_os("SLIP_PROBE_GUARDED_COMMANDLINE").is_some()
+            });
+            let outcome =
+                decide(unit, world, image, decl, path, (old_root, new_root), heads, trace);
+            if trace {
+                eprintln!("guard-check pair={at} path={path:?} decision={outcome:?}");
+            }
+            let answer = outcome.unwrap_or(Decision::Refuse);
             (!matches!(answer, Decision::Keep)).then_some((decl, answer))
         })
         .collect();
@@ -172,6 +182,7 @@ fn decide(
     path: &[Symbol],
     (old_root, new_root): (Symbol, Symbol),
     heads: &[Head],
+    trace: bool,
 ) -> Option<Decision> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -209,7 +220,15 @@ fn decide(
             }
             UdirEdit::RefuseVisibility { .. } => {}
             // The Kiln query models one rooted nomination replacement.
-            UdirEdit::Pair { .. } | UdirEdit::Retarget { .. } => return None,
+            UdirEdit::Pair { .. } | UdirEdit::Retarget { .. } => {
+                if trace {
+                    eprintln!(
+                        "guard-check cannot compose other={other:?} after={:?}",
+                        applied.after
+                    );
+                }
+                return None;
+            }
         }
     }
     additions.sort_unstable_by_key(|(decl, _)| *decl);
@@ -225,11 +244,26 @@ fn decide(
             &added,
             SplitDirectivePair { retained_directive: decl, retained: &retained, guard },
         )
+        .inspect_err(|err| {
+            if trace {
+                eprintln!("guard-check projection guard={} error={err:?}", guard.is_some());
+            }
+        })
         .ok()
     };
     let guarded = session(Some(SplitGuardedImport { at: anchor, target: path, id: at }))?;
     let preserves = |session: &RequalSession<'_, '_>, head: &Head| {
-        let answer = session.retained_namespace_lookup(head.terminal).ok()?;
+        let answer = session.retained_namespace_lookup(head.terminal);
+        if trace {
+            let loc = sm.expansion_loc(refs.get(head.first).range.lo);
+            let offset = sm.offset_of(loc).map(|(_, offset)| offset);
+            eprintln!(
+                "guard-check head offset={offset:?} role={:?} expected={:?} answer={answer:?}",
+                refs.get(head.terminal).role,
+                head.expected
+            );
+        }
+        let answer = answer.ok()?;
         Some(
             answer.components.len() == head.expected.len()
                 && answer.components.iter().zip(&head.expected).all(|(binding, expected)| {
@@ -242,7 +276,11 @@ fn decide(
     }
     let unguarded = session(None)?;
     let old = ast.using_target(decl)?;
-    if unguarded.split_nominee_emptiness(old).ok()? != SplitNomineeEmptiness::Empty
+    let emptiness = unguarded.split_nominee_emptiness(old);
+    if trace {
+        eprintln!("guard-check nominee={old:?} emptiness={emptiness:?}");
+    }
+    if emptiness.ok()? != SplitNomineeEmptiness::Empty
         || !heads.iter().all(|head| {
             !refs.get(head.first).range.lo.is_macro() && preserves(&unguarded, head) == Some(true)
         })
