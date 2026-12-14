@@ -466,7 +466,12 @@ fn write_set_fact(
 ) {
     s.uv(tag);
     let start = s.as_bytes().len();
-    let encoded = w.write_refs_sorted_encoded(s, &ds);
+    let encoded = if kind == crate::relax::CandidateKind::FactFound {
+        let found = w.forwarded_found(&ds);
+        w.write_refs_sorted_encoded(s, &found)
+    } else {
+        w.write_refs_sorted_encoded(s, &ds)
+    };
     let end = s.as_bytes().len();
     if let Some(lp) = list_prime {
         lp.uv(tag);

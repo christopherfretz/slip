@@ -11,7 +11,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::source::SourceManager;
 use slip_model::Digest;
 use slip_model::hash::tagged_digest;
-use slip_model::keys::{Key, RuleTable};
+use slip_model::keys::{Key, KeyKind, RuleTable};
 use slip_model::wire::Encoder;
 
 use crate::keys::KeyRes;
@@ -382,6 +382,7 @@ pub(crate) struct Walk<'a> {
     /// Pre-existing owned namespace openings (`spec/verify.md` §2.1, WP-223):
     /// presence-only (`stays`/`holds[0]`, never `listed`).
     pub existing_openings: &'a [slip_model::declared::ExistingOpening],
+    pub(crate) forwarders: Option<&'a crate::forwarders::Edits>,
     /// Ownership of entities and namespace views (`owned.rs`).
     pub owned_state: crate::owned::OwnedState,
     /// State for `existing` / `existing_local` (`owned.rs`, WP-144).
@@ -979,6 +980,7 @@ impl<'a> Walk<'a> {
             existing: &[],
             existing_local: &[],
             existing_openings: &[],
+            forwarders: None,
             owned_state: crate::owned::OwnedState::default(),
             existing_state: crate::owned::ExistingState::default(),
             probe: 0,
@@ -1687,7 +1689,7 @@ pub(crate) fn stack_probe() {
 
 /// The walk: units, then collisions, groups, counters, causes and names.
 pub(crate) fn run(input: &Input<'_>, options: &Options<'_>) -> Output {
-    run_decided(input, options, &[], None, false, false, false, |_, _, o| o)
+    run_decided(input, options, &[], None, None, false, false, false, |_, _, o| o)
 }
 
 /// The walk, with its context and its written units still at hand.
@@ -1696,7 +1698,7 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, false, false, true, f)
+    run_decided(input, options, &[], None, None, false, false, true, f)
 }
 
 /// The walk with the reach record enabled (`reach.rs`, WP-122), its
@@ -1706,7 +1708,7 @@ pub(crate) fn run_with_reach<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, true, false, true, f)
+    run_decided(input, options, &[], None, None, true, false, true, f)
 }
 
 /// The cause of `<order>` when Kiln instantiated something no unit holds
@@ -1972,7 +1974,7 @@ pub(crate) fn run_kept<R>(
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, kept, None, false, false, false, f)
+    run_decided(input, options, kept, None, None, false, false, false, f)
 }
 
 /// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
@@ -1984,7 +1986,17 @@ pub(crate) fn run_relaxed<R>(
     relax: Option<crate::relax::Relax<'_>>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, kept, relax, false, false, false, f)
+    run_decided(input, options, kept, relax, None, false, false, false, f)
+}
+
+pub(crate) fn run_forwarded(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::relax::Relax<'_>>,
+    forwarders: &crate::forwarders::Edits,
+) -> Output {
+    run_decided(input, options, kept, relax, Some(forwarders), false, false, false, |_, _, o| o)
 }
 
 /// The walk, deciding the pending skipped-group causes of `<order>`
@@ -2009,6 +2021,7 @@ fn run_decided<R>(
     options: &Options<'_>,
     kept: &[Digest],
     relax: Option<crate::relax::Relax<'_>>,
+    forwarders: Option<&crate::forwarders::Edits>,
     record_reach: bool,
     force: bool,
     keep_ledger: bool,
@@ -2022,6 +2035,7 @@ fn run_decided<R>(
     w.existing = options.existing;
     w.existing_local = options.existing_local;
     w.existing_openings = options.existing_openings;
+    w.forwarders = forwarders;
     if let Some(cfg) = relax {
         w.relax = Some(crate::relax::RelaxState::new(cfg));
     }
@@ -2096,6 +2110,13 @@ fn run_decided<R>(
     // Before the alternates, so an indeterminate unit never gets one.
     crate::operands::inherit_causes(&mut written);
     crate::ns_refs::alternates(&mut w, &mut written);
+    let name_strings = name_strings(&w, &written, &fed);
+    if let Some(forwarders) = forwarders {
+        written.retain(|row| {
+            !matches!(row.kind, KeyKind::UsingDeclaration | KeyKind::UsingShadow)
+                || row.entity.is_none_or(|d| !forwarders.omit.contains(&d))
+        });
+    }
     let namespace_parts = crate::ns_refs::notes(&mut w, &written);
     let namespace_openings = crate::ns_refs::openings(&mut w, &written);
     let names = if options.names { crate::names::names(&w, &written) } else { Vec::new() };
@@ -2125,7 +2146,6 @@ fn run_decided<R>(
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
     let counting = w.rule_use.take();
-    let name_strings = name_strings(&w, &written, &fed);
     // Last: the lists form keys of their own (`own_lists.rs`, inert).
     let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
     let rebuilt = crate::rule_use::rebuilt(
@@ -2143,7 +2163,17 @@ fn run_decided<R>(
         #[cfg(test)]
         late_tests::rerun();
         drop(w);
-        return run_decided(input, options, kept, relax, record_reach, true, keep_ledger, f);
+        return run_decided(
+            input,
+            options,
+            kept,
+            relax,
+            forwarders,
+            record_reach,
+            true,
+            keep_ledger,
+            f,
+        );
     }
     let crate::rule_use::Finished { uses: rule_use, kept, named, named_more } = finished;
     // The causes the decision dropped (no rule matched a key of the unit):
@@ -2180,6 +2210,7 @@ fn run_decided<R>(
         existing_use,
         skipped_group_opener: w.owned_state.skipped_group_opener.clone(),
         relaxed: Vec::new(),
+        forwarder_projection: None,
         attempts: Vec::new(),
         relax_missing: Vec::new(),
         relax_scope: None,
@@ -2430,7 +2461,7 @@ fn outcome_keys(
                 (o.subst_kind, o.template) = crate::subst::outcome_facts(w, part);
             }
         } else if o.subst_kind.is_empty()
-            && u.kind == slip_model::keys::KeyKind::Operands
+            && u.kind == KeyKind::Operands
             && let Some(e) = u.read.or(u.entity)
         {
             // WP-350: an operand unit's census names its entity, but only
