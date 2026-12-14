@@ -36,6 +36,7 @@ def main():
     parser.add_argument("roster", type=Path)
     parser.add_argument("replay", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--require-covered-keys", action="store_true")
     args = parser.parse_args()
     by_site = read_traces(args.replay)
     args.output.mkdir(parents=True, exist_ok=True)
@@ -45,7 +46,7 @@ def main():
 
     with args.roster.open(newline="") as source, (args.output / "site-evidence.tsv").open("w", newline="") as dest:
         writer = csv.writer(dest, delimiter="\t", lineterminator="\n")
-        writer.writerow(("key", "unit", "round", "path", "lo", "hi", "class", "culprit", "image", "role", "tier", "flags", "extra", "qualifiers", "operator", "routes"))
+        writer.writerow(("key", "unit", "round", "path", "lo", "hi", "availability", "class", "culprit", "image", "role", "tier", "flags", "extra", "qualifiers", "operator", "routes"))
         for row in csv.DictReader(source, delimiter="\t"):
             key = row["key"]
             classes = row.get("key_classes") or "raw-candidate"
@@ -56,7 +57,7 @@ def main():
                 untraced[key].add(site)
             for typed in sorted(traces):
                 errors[key].add(typed[0])
-                writer.writerow((key, row["unit"], *site, *typed))
+                writer.writerow((key, row["unit"], *site, row.get("availability", "candidate"), *typed))
 
     counts = Counter()
     with (args.output / "key-evidence.tsv").open("w", newline="") as dest:
@@ -67,6 +68,9 @@ def main():
             writer.writerow((key, unit, classes, signature, len(untraced[key])))
             cohort = "pure" if classes == NOTE else "mixed" if NOTE in classes.split("|") else "candidate"
             counts[cohort, signature] += 1
+    if args.require_covered_keys and any(not errors[key] for key in keys):
+        missing = sum(not errors[key] for key in keys)
+        raise SystemExit(f"{missing} roster keys have no typed observer trace")
     print("cohort\ttyped_signature\tkeys")
     for (cohort, signature), count in sorted(counts.items()):
         print(f"{cohort}\t{signature}\t{count}")

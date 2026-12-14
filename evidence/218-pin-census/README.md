@@ -15,3 +15,16 @@ Publish `key-sites.tsv`, `site-coverage.tsv`, `replay.tsv` and the per-round `*.
 Trace columns in order are `wp218`, path, start byte, end byte, typed error, softened lookup category, culprit declaration and location, probed namespace path, reference role, tier, flags, extra flags, qualifier count, operator and routes.
 
 For a fresh exact-cohort capture, set `SLIP_PROBE_WP218_ADMIT=1` on the normal SupportTests target run as well. Include `migrate-store/wp218-adopted.*.tsv` from that run. Those files record the effective key classes and judge-deferred ranges when the coordinator adopts pins. `census` uses them if present. With the replay output and a captured roster, produce one row per key and a count by typed signature using `python3 evidence/218-pin-census/aggregate.py ROSTER REPLAY_DIR OUTPUT`.
+
+## Reconstruct the archived cohorts
+
+Compile `ledger-geometry.rs` like `census.rs`, with only the `slip_model` extern. The geometry reader opens the archived `summary.json`, `migrate-store/edits` and no input C++ files. A fresh corpus run is unnecessary for the cohort membership.
+
+```sh
+wp218-ledger-geometry KEPT_RUN > geometry.tsv
+python3 evidence/218-pin-census/resolve-ledger.py KEPT_RUN geometry.tsv RESOLVED
+python3 evidence/218-pin-census/aggregate.py \
+  RESOLVED/key-sites.tsv REPLAY_DIR OUT --require-covered-keys
+```
+
+The rosters reproduce the archived exact key classes. Both have 18 keys whose individual active site is not uniquely determined from the archived aggregates. For those keys the roster lists each feasible site. The typed join preserves all observed signatures there. The roster uses original absolute paths to join the hub's trace positions.
