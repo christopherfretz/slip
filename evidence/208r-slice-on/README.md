@@ -1,0 +1,2 @@
+D-2r-1 freeze e8a6ea0e5 (Kiln 6c57c29bc), lib-support-slice --forwarders on: floor 1417, lift 1528 not converged (max_rounds), result=floor. Lift round_details in summary.json; pins-explain.N / stay-explain.N / forwarders-explain.* in migrate-store.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
