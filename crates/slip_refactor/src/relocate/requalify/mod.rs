@@ -16,6 +16,8 @@ pub mod rows;
 mod spell;
 mod udir;
 pub mod world;
+#[cfg(test)]
+mod zz_unplaced_anon;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
