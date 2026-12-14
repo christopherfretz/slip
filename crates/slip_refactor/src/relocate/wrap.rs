@@ -206,9 +206,8 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                     }
                 }
             };
-            let extent = cert.extent;
-            let trail =
-                insert_claim(run.hi, TRAIL_ORDER, cert.trail, &trail_pieces, &pins, cert.directive);
+            let Certified { lead, trail, extent, directive } = cert;
+            let trail = insert_claim(run.hi, TRAIL_ORDER, trail, &trail_pieces, &pins, directive);
             if previous_directive_trail
                 && let Some(previous) = runs.last_mut().filter(|r| r.extent.hi == extent.lo)
                 && let Some(last_half) = halves.last_mut()
@@ -221,18 +220,11 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 previous.extent.hi = extent.hi;
                 *last_half = (root.file, trail);
             } else {
-                let lead = insert_claim(
-                    run.lo,
-                    LEAD_ORDER,
-                    cert.lead,
-                    &lead_pieces,
-                    &pins,
-                    cert.directive,
-                );
+                let lead = insert_claim(run.lo, LEAD_ORDER, lead, &lead_pieces, &pins, directive);
                 halves.extend([(root.file, lead), (root.file, trail)]);
                 runs.push(WrapRun { lo: run.lo, hi: run.hi, extent, openings: openings.clone() });
             }
-            previous_directive_trail = cert.directive;
+            previous_directive_trail = directive;
         }
     }
     let anonymous = runs
