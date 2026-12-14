@@ -1,0 +1,2 @@
+-194 pin-only freeze e68673653, Kiln 4ec98fc9e (WP-5217+5224), lib-support-slice: refusal_free r6 but moved 178/2837 = 6.3% (control -212 freeze 06166fafa: 1417/2837 = 49.9%), pins 1535, verify_rejected 2, indeterminate 6, wrong 0.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
