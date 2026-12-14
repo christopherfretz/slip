@@ -337,12 +337,6 @@ fn main() {
     };
     println!("{} {roster} keys, {} sites, summary pure count {pure}", keys.len(), witnesses.len());
 
-    let Some(slip) = rest.first() else { return };
-    let workers = rest
-        .get(1)
-        .and_then(|value| value.to_str())
-        .map_or(1, |value| value.parse::<usize>().unwrap());
-    assert!(workers > 0 && workers <= 32);
     let first_round = summary.get("rounds").and_then(Value::as_array).unwrap().first().unwrap();
     let set_id = digest(first_round, "edit_set_id");
     let set =
@@ -393,7 +387,22 @@ fn main() {
         )
         .unwrap();
     }
+    let mut site_observers = fs::File::create(out.join("site-observers.tsv")).unwrap();
+    writeln!(site_observers, "round\tpath\tlo\thi\tobserver").unwrap();
+    for ((round, site), witness) in &witnesses {
+        let path = String::from_utf8_lossy(&site.path);
+        for observer in &witness.actual {
+            writeln!(site_observers, "{round}\t{path}\t{}\t{}\t{observer}", site.lo, site.hi)
+                .unwrap();
+        }
+    }
     println!("{} exact observer/round replays", originals.len());
+    let Some(slip) = rest.first() else { return };
+    let workers = rest
+        .get(1)
+        .and_then(|value| value.to_str())
+        .map_or(1, |value| value.parse::<usize>().unwrap());
+    assert!(workers > 0 && workers <= 32);
     let tasks: Vec<_> = originals.into_iter().collect();
     let next = AtomicUsize::new(0);
     let slip = fs::canonicalize(slip).unwrap();

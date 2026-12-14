@@ -11,10 +11,19 @@ from pathlib import Path
 NOTE = "spell_rejected:admit_image_lookup_failed"
 
 
-def read_traces(replay_root):
+def read_site_observers(path):
+    with path.open(newline="") as source:
+        return {
+            tuple(row[field] for field in ("round", "path", "lo", "hi", "observer"))
+            for row in csv.DictReader(source, delimiter="\t")
+        }
+
+
+def read_traces(replay_root, site_observers):
     by_site = defaultdict(set)
     for trace in sorted(replay_root.glob("round-*/*.trace")):
         round_number = trace.parent.name.removeprefix("round-")
+        observer = trace.stem
         with trace.open(encoding="utf-8", errors="replace") as rows:
             for line in rows:
                 if not line.startswith("wp218\t"):
@@ -23,9 +32,12 @@ def read_traces(replay_root):
                 if len(cols) != 15:
                     raise ValueError(f"{trace}: unexpected trace format: {line!r}")
                 _, path, lo, hi, error, softened, culprit, image, role, tier, flags, extra, qualifiers, operator, routes = cols
+                site = (round_number, path, lo, hi)
+                if site_observers is not None and (*site, observer) not in site_observers:
+                    continue
                 kind = re.match(r"^\w+", error).group()
                 category = f"{kind}:lookup" if kind == "Unanswerable" or softened == "true" else f"{kind}:structural"
-                by_site[(round_number, path, lo, hi)].add(
+                by_site[site].add(
                     (category, culprit, image, role, tier, flags, extra, qualifiers, operator, routes)
                 )
     return by_site
@@ -63,8 +75,13 @@ def main():
     parser.add_argument("replay", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--require-covered-keys", action="store_true")
+    parser.add_argument("--site-observers", type=Path)
     args = parser.parse_args()
-    by_site = read_traces(args.replay)
+    site_observers_path = args.site_observers or args.replay / "site-observers.tsv"
+    site_observers = read_site_observers(site_observers_path) if site_observers_path.is_file() else None
+    if args.site_observers and site_observers is None:
+        raise SystemExit(f"no such observer membership file: {args.site_observers}")
+    by_site = read_traces(args.replay, site_observers)
     args.output.mkdir(parents=True, exist_ok=True)
     keys = {}
     errors = defaultdict(set)

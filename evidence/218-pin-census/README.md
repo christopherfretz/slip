@@ -28,3 +28,11 @@ python3 evidence/218-pin-census/aggregate.py \
 ```
 
 The rosters reproduce the archived exact key classes. Both have 18 keys whose individual active site is not uniquely determined from the archived aggregates. For those keys the roster lists each feasible site. The typed join preserves all observed signatures there. The roster uses original absolute paths to join the hub's trace positions.
+
+Pull original per-site observer membership without re-running Kiln by
+invoking the census binary with just the kept run and an output directory.
+Pass the resulting `site-observers.tsv` to `aggregate.py --site-observers`
+if the typed replay predates that output. The join then uses only observers
+whose original shard carried the census refusal at the same round and
+physical range. This excludes incidental trace lines at the same range from
+workers replayed for another site.
