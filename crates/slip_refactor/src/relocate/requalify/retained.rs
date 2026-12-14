@@ -288,6 +288,12 @@ type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
 /// Sets up the plan's exact projection for retained declarator queries. Directive
 /// or alias replacements are outside the added-directive API. An incomplete
 /// payload is a map error; a Kiln refusal leaves the existing cure available.
+fn trace_no_session(reason: &str) {
+    if std::env::var_os("SLIP_PROBE_WP218_PROJECTION").is_some() {
+        eprintln!("wp218_session_unavailable\t{reason}");
+    }
+}
+
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
@@ -296,14 +302,21 @@ pub(super) fn session<'u>(
     after_image: &AfterImage,
 ) -> Result<Option<Proof<'u>>, String> {
     let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+        trace_no_session("multi_component_root");
         return Ok(None);
     };
-    let (Some(openings), Some(pp), Ok(old_root), Ok(new_root)) = (
-        world.retained_openings(),
-        unit.pp_record(),
-        std::str::from_utf8(old_root),
-        std::str::from_utf8(new_root),
-    ) else {
+    let Some(openings) = world.retained_openings() else {
+        trace_no_session(if world.has_refused_openings() {
+            "refused_opening"
+        } else {
+            "no_edited_opening"
+        });
+        return Ok(None);
+    };
+    let (Some(pp), Ok(old_root), Ok(new_root)) =
+        (unit.pp_record(), std::str::from_utf8(old_root), std::str::from_utf8(new_root))
+    else {
+        trace_no_session("unavailable_pp_or_root");
         return Ok(None);
     };
     let ast = unit.ast();
@@ -312,6 +325,7 @@ pub(super) fn session<'u>(
         matches!(row.proposal, Proposal::Reroot | Proposal::Spell { .. })
             && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
     }) {
+        trace_no_session("alias_edit");
         return Ok(None);
     }
     let new_root = ast.symbols().intern(new_root);
@@ -323,6 +337,7 @@ pub(super) fn session<'u>(
                 std::iter::once(old_root).chain(path.iter().skip(1).copied()).collect::<Vec<_>>();
             if omitted.replace((decl, path)).is_some() {
                 // Kiln can certify one in-place nomination replacement.
+                trace_no_session("multiple_retained_directives");
                 return Ok(None);
             }
         }
@@ -342,12 +357,14 @@ pub(super) fn session<'u>(
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
         let UdirEdit::Pair { file, at, path, rooted, omit_guard, .. } = &applied.edit else {
+            trace_no_session("non_pair_directive_edit");
             return Ok(None);
         };
         if *omit_guard {
             continue;
         }
         if *rooted && omitted.is_some() {
+            trace_no_session("rooted_added_with_retained_directive");
             return Ok(None);
         }
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
