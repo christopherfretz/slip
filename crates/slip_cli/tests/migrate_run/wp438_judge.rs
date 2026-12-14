@@ -276,6 +276,14 @@ const PAIR_FILES: &[(&str, &str)] = &[
     ("late.cpp", "namespace legacy::yaml { int late_mover() { return 7; } }\n"),
 ];
 
+fn pair_with_failed_recheck() -> String {
+    // Removing the ambiguous pair still leaves the moved function's assertion false.
+    PAIR_SOURCE.replace(
+        "struct Moved {};",
+        "struct Moved {}; void scope() { static_assert(__PRETTY_FUNCTION__[5] == 'l'); }",
+    )
+}
+
 #[test]
 fn wp438_refolds_the_guarded_pair_named_by_an_ambiguity_note() {
     let root = test_root("wp438-guarded-pair");
@@ -310,12 +318,7 @@ fn wp438_refolds_the_guarded_pair_named_by_an_ambiguity_note() {
 #[test]
 fn wp438_pins_the_guarded_pair_when_its_refold_still_does_not_parse() {
     let root = test_root("wp438-pair-recheck-fails");
-    // Kiln can attribute the first image's yaml ambiguity to the pair.
-    // Removing that pair still leaves the moved function's assertion false.
-    let source = PAIR_SOURCE.replace(
-        "struct Moved {};",
-        "struct Moved {}; void scope() { static_assert(__PRETTY_FUNCTION__[5] == 'l'); }",
-    );
+    let source = pair_with_failed_recheck();
     let summary = run_with_options(&root, "2", &source, "", PAIR_FILES, &["--max-pins", "0"]);
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
     let [trial, recheck] = rounds else {
@@ -341,6 +344,17 @@ fn wp438_pins_the_guarded_pair_when_its_refold_still_does_not_parse() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
     assert!(get_str(&summary, "overlay").is_none(), "{summary:?}");
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
+#[test]
+fn wp438_default_limits_keep_an_unchecked_pair_out_of_the_final_patch() {
+    let root = test_root("wp438-default-limits-pair-patch");
+    let summary = run(&root, "2", &pair_with_failed_recheck(), "", PAIR_FILES);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+using namespace ::legacy::yaml;"), "{patch}");
+    assert!(!patch.contains("+namespace acme::yaml"), "{patch}");
+    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(1), "{summary:?}");
+    assert!(count(&summary, "m4.rq.judge.pair_pins") > 0, "{summary:?}");
 }
 
 #[test]
