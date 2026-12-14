@@ -1,0 +1,2 @@
+-177 rule M cut-fix freeze a62569365 (Kiln 6c57c29bc), SupportTests: 1241/3889 (31.9%) wrong 0 clang_rejected 0 verify_rejected 15, vs pin-only control m203b 1057/3889 (probes/203-m203b-support-store). stay-explain.N/pins-explain.N in migrate-store.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
