@@ -100,32 +100,36 @@ fn placement_a5_requires_neutrality_in_every_command() {
             assert!(refused.iter().any(|row| get_str(row, "name") == Some("UINT64_MAX")
                 && get_str(row, "reason").unwrap().starts_with("non-neutral:")));
         }
-        let a6 = get_field(assumptions, "a6").unwrap();
-        let waivers = get_field(a6, "macro_neutrality").unwrap().as_array().unwrap();
-        let waived_include = waivers.iter().any(|row| {
-            get_str(row, "name") == Some("UINT64_MAX")
-                && get_field(row, "waived_sites").unwrap().as_array().unwrap().iter().any(|site| {
-                    get_str(site, "kind") == Some("skipped_include")
-                        && get_str(site, "file").is_some_and(|file| file.ends_with("other.cpp"))
-                        && get_str(site, "condition_text")
-                            .is_some_and(|text| text.contains("external-config.h"))
-                        && get_str(site, "observer").is_some()
-                })
-        });
-        assert_eq!(waived_include, expected, "{label}: {a6:?}");
-        assert!(
-            waivers.iter().all(|row| {
-                get_field(row, "waived_sites").unwrap().as_array().unwrap().iter().all(|site| {
-                    get_str(site, "condition_text").is_none_or(|text| !text.contains("neutral.h"))
-                })
-            }),
-            "{label}: the reread does not need an include waiver: {a6:?}",
-        );
+        assert_skipped_include_waivers(assumptions, label, expected);
         let patch = fs::read_to_string(patch).unwrap_or_default();
         assert_eq!(patch.contains("acme::move()"), expected, "{label}: {patch}");
         // The anonymous run requires a second certificate from RequalSession.
         assert_eq!(patch.contains("namespace legacy { namespace {"), expected, "{label}: {patch}");
     }
+}
+
+fn assert_skipped_include_waivers(assumptions: &Value, label: &str, expected: bool) {
+    let a6 = get_field(assumptions, "a6").unwrap();
+    let waivers = get_field(a6, "macro_neutrality").unwrap().as_array().unwrap();
+    let waived_include = waivers.iter().any(|row| {
+        get_str(row, "name") == Some("UINT64_MAX")
+            && get_field(row, "waived_sites").unwrap().as_array().unwrap().iter().any(|site| {
+                get_str(site, "kind") == Some("skipped_include")
+                    && get_str(site, "file").is_some_and(|file| file.ends_with("other.cpp"))
+                    && get_str(site, "condition_text")
+                        .is_some_and(|text| text.contains("external-config.h"))
+                    && get_str(site, "observer").is_some()
+            })
+    });
+    assert_eq!(waived_include, expected, "{label}: {a6:?}");
+    assert!(
+        waivers.iter().all(|row| {
+            get_field(row, "waived_sites").unwrap().as_array().unwrap().iter().all(|site| {
+                get_str(site, "condition_text").is_none_or(|text| !text.contains("neutral.h"))
+            })
+        }),
+        "{label}: the reread does not need an include waiver: {a6:?}",
+    );
 }
 
 #[test]
