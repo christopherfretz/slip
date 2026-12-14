@@ -654,6 +654,26 @@ impl<'r> Unit<'r> {
     ) -> Result<crate::openings::Placement, crate::openings::PlacementReason> {
         crate::openings::placement_admissible(self.ast, self.sm, self.pp_record, file, offset)
     }
+
+    /// The paste position and the assumptions Kiln used to certify it.
+    ///
+    /// # Errors
+    /// The same conditions as [`Self::placement_admissible`].
+    pub fn placement_admissible_with_evidence(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
+        let pp = self.pp_record.ok_or(kiln_driver::PlacementReason::NoRecord)?;
+        kiln_driver::placement_admissible_with_options(
+            self.ast,
+            self.sm,
+            pp,
+            file,
+            offset,
+            crate::openings::probe_placement_options(),
+        )
+    }
 }
 
 impl std::fmt::Debug for Unit<'_> {
@@ -1523,10 +1543,14 @@ mod tests {
     // provenance), WP-5183 (326, skipped include guard proofs), and
     // WP-5013 (327, selected-constructor rows), WP-4977 (328, immediate
     // escalation diagnostic), WP-5197 (329, converted dependent alias arguments),
-    // and WP-5196 (330, skipped probes in the include lookup log).
+    // WP-5196 (330, skipped probes in the include lookup log), WP-5249
+    // (331, ADL reach on dependent patterns), WP-5243 (332, template-id
+    // recognition), WP-5217 (333, conditional placement checks), and
+    // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
+    // (335, selection coverage), and WP-5232 (336, deduction input provenance).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-330");
+        let base = test_dir("pch-336");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1545,8 +1569,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &330u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x5ae7_d2fb_0943_4231u64.to_le_bytes());
+        assert_eq!(&header[..4], &336u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x09fb_3048_6859_1294u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1595,7 +1619,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &211u32.to_le_bytes(), "expected current image format 211");
+        assert_eq!(&img.bytes[..4], &215u32.to_le_bytes(), "expected current image format 215");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1608,9 +1632,8 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln WP-5214 requires qualified routes to carry all winning origins.
-        // The previous format lacks that guarantee.
-        img.bytes[..4].copy_from_slice(&210u32.to_le_bytes());
+        // Kiln WP-5232 adds function-template deduction-input provenance.
+        img.bytes[..4].copy_from_slice(&214u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

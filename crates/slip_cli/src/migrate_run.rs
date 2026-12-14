@@ -152,6 +152,8 @@ struct RoundSummary {
     wraps: u64,
     /// The wrap refusals by cause note (WP-300, design 194r §2.6).
     wrap_causes: BTreeMap<String, u64>,
+    /// Kiln WP-5271 assumptions on successful W1 cut queries, by root and observer.
+    placement_assumptions: BTreeMap<String, u64>,
     judge: Option<judge::Counts>,
     fold_error: Option<String>,
     /// The fold error's own text (WP-378): `fold_error` is its stable kind, this
@@ -482,6 +484,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     stay_not_honoured: 0,
                     wraps: 0,
                     wrap_causes: BTreeMap::new(),
+                    placement_assumptions: BTreeMap::new(),
                     judge: (a.judge_rounds > 0).then(judge::Counts::default),
                     fold_error: Some(reason.clone()),
                     fold_error_detail: Some(e.to_string()),
@@ -567,6 +570,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut h_violation = 0u64;
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
         let mut requalify_refusals: BTreeMap<String, u64> = BTreeMap::new();
+        let mut placement_assumptions = BTreeMap::new();
         let mut t2_sites = BTreeSet::new();
         let mut residue_proposals =
             (a.residue_budget != 0 || a.judge_rounds > 0).then(ResidueProposals::default);
@@ -634,7 +638,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
             }
             for c in &shard.counters {
-                if c.name == "m4.rq.h_violation" {
+                if let Some(name) = c.name.strip_prefix("m4.w1.placement_assumption.") {
+                    let tag = match name {
+                        "a1_a3_unresolvable" => "A1/A3'-unresolvable",
+                        "a2_platform" => "A2'-platform",
+                        "r1_transitive_lex" => "R1-transitive-lex",
+                        "a4_guard_reentry" => "A4-guard-reentry",
+                        _ => name,
+                    };
+                    *placement_assumptions.entry(tag.to_owned()).or_insert(0) += c.value;
+                } else if c.name == "m4.rq.h_violation" {
                     h_violation += c.value;
                     if let Some(evidence) = track.rounds.last_mut() {
                         evidence.h_violation = c.value;
@@ -944,6 +957,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             stay_not_honoured: counts.stay_not_honoured,
             wraps: counts.wraps,
             wrap_causes: counts.wrap_causes,
+            placement_assumptions,
             judge: (a.judge_rounds > 0).then_some(judge_counts),
             fold_error: None,
             fold_error_detail: None,
@@ -2021,6 +2035,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("stay_not_honoured", json_u64(rs.stay_not_honoured)),
         ("wraps", json_u64(rs.wraps)),
         ("wrap_causes", map_to_json(&rs.wrap_causes)),
+        ("placement_assumptions", map_to_json(&rs.placement_assumptions)),
         ("fold_error", opt_str(rs.fold_error.as_deref())),
         ("fold_error_detail", opt_str(rs.fold_error_detail.as_deref())),
         ("blocked_by_fold", json_u64(rs.blocked_by_fold)),
@@ -2121,6 +2136,10 @@ fn render_summary_json(
     let mut fields = vec![
         ("plan", Value::Str(plan_id.to_string())),
         ("closed_world", Value::Bool(closed_world)),
+        (
+            "placement_a5_external_defs_neutral",
+            Value::Bool(slip_kiln::openings::probe_placement_options().a5_external_defs_neutral),
+        ),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),
         ("from", Value::Str(MigrateRule::format_path(&rule.from))),

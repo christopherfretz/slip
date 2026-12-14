@@ -15,6 +15,7 @@ use slip_kiln::kiln::requal::{
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
+use slip_kiln::openings::probe_placement_options;
 use slip_model::migrate::MigrateRule;
 
 use super::rows::{Proposal, Row};
@@ -152,7 +153,7 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
     let ast = unit.ast();
     let record = unit.pp_record().ok_or_else(missing)?;
     let projection = Projection::from_plan(unit, &[(root, runs)])?;
-    let session = RequalSession::with_split_segments(
+    let session = RequalSession::with_split_segments_options(
         ast,
         unit.sm(),
         record,
@@ -160,6 +161,7 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
         &projection.segments,
         ast.symbols().intern(path),
         &[],
+        probe_placement_options(),
     )?;
     require_placed_members(session.unplaced_members())
 }
@@ -302,8 +304,9 @@ pub(super) fn session<'u>(
     // Same insertion order as `claims::write_directive_edits` at one position.
     additions.sort_unstable_by_key(|(decl, _)| *decl);
     let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
+    let options = probe_placement_options();
     let result = if let Some(projection) = projection {
-        RequalSession::with_split_segments(
+        RequalSession::with_split_segments_options(
             ast,
             sm,
             pp,
@@ -311,19 +314,21 @@ pub(super) fn session<'u>(
             &projection.segments,
             new_root,
             &additions,
+            options,
         )
     } else {
         let mut roots: Vec<_> = openings.into_iter().map(|(root, _)| root).collect();
         roots.sort_unstable();
-        RequalSession::with_retained_openings(ast, sm, pp, &roots, new_root, &additions).map_err(
-            |reason| SplitSegmentRefusal {
-                segment: None,
-                opening: None,
-                boundary: None,
-                decl: None,
-                reason,
-            },
+        RequalSession::with_retained_openings_options(
+            ast, sm, pp, &roots, new_root, &additions, options,
         )
+        .map_err(|reason| SplitSegmentRefusal {
+            segment: None,
+            opening: None,
+            boundary: None,
+            decl: None,
+            reason,
+        })
     };
     // The payload models directive insertions only. Every respelling Kiln
     // assumes would need a certified edit to the written nomination itself.

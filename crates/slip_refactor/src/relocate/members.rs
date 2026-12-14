@@ -1279,7 +1279,8 @@ pub(super) fn collect(
                 if let Some((_, hi)) = loc_offset(sm, directive.directive.hi)
                     && hi <= body_hi
                     && !strictly_inside_sorted(&merged_members, lo, hi)
-                    && let Some(cuts) = checked_cuts(unit, file, cand.decl, directive.directive)
+                    && let Some((cuts, _)) =
+                        checked_cuts(unit, file, cand.decl, directive.directive)
                     && let Some((_, lo, hi)) = file_span_offsets(sm, cuts)
                     && body_lo <= lo
                     && hi <= body_hi
