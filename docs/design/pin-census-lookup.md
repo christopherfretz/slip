@@ -7,6 +7,8 @@ The D-2a OFF run planned 1,408 of 3,889 owned units to move. At convergence, 344
 | D-2a OFF | `6ea71191d` | `probes/208a-support-off-store` | 344 | 13 | 357 |
 | Rule M control | `51c5046f3` | `probes/206c-support-store` | 339 | 19 | 358 |
 
+The control contains all 1,827 OFF key and site rows, including their round and availability status. Five `llvm::ms_demangle` keys acquire a second `macro_split_kiln_refused` reason. `llvm::ms_demangle::BackrefContext` adds one mixed key across three new ranges. The matching rows let a typed control observation inform the corresponding historical OFF site analysis. The typed observations retain their control-run provenance.
+
 ## Where the refusal comes from
 
 `spell_rejected:admit_image_lookup_failed` is the string attached by `admit_moved` in `crates/slip_refactor/src/relocate/requalify/spell.rs`. It resolves the proposed namespace path with Kiln's `resolve_ns_path` after introducing the destination namespace and rehoming the first child on the path. The query has yet to look up the terminal declaration. The string identifies the failing namespace projection and loses the typed `NsViewError`.
