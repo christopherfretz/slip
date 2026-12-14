@@ -1,0 +1,2 @@
+-191 R3 control main 191dbc19a SupportTests (Kiln 1a397ef62): moved 1145/3889, wrong 0.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
