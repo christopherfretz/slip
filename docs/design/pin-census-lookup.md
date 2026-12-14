@@ -219,3 +219,19 @@ The 104-key projection adds all 36 stringized keys and gives 1,680 of
 keys and loses 15 prior movers, a net gain of 88 or 2.3 percentage
 points. This is an upper bound because nine stringized keys have
 other evidence to resolve.
+
+Adding the 37 candidates blocked only by the MemoryBuffer opening gives
+1,727 of 3,889 movers. The fold gains 118 directly released keys and 32
+downstream keys and loses the same 15 prior movers. The net gain is 135
+movers, or 3.5 percentage points. The replay removes pins without writing
+edits, so this figure is an upper bound for the implementation.
+
+All 15 losses have an explicit stay witness. Ten follow S4 ADL rows
+(one `h_ent`, two `h_op`, seven `h_reach`). The `adl_begin` witness
+holds `llvm::Record` at `ADT/ADL.h@4136`. The record in turn holds
+three primary-tied types and seven TableGen functions. The Google Test
+raw-ostream lookup holds `line_iterator` and `SpecialCaseList`. The
+iterator holds two physical comparison friends. These are fold
+decisions on the changed pin set. The four Google Test-associated keys
+also move in the measured slice control. Their slice verdict needs a
+separate run because the SupportTests witnesses come from its own readers.
