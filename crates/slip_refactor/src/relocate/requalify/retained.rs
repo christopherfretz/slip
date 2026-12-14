@@ -15,7 +15,6 @@ use slip_kiln::kiln::requal::{
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
-use slip_kiln::openings::probe_placement_options;
 use slip_model::migrate::MigrateRule;
 
 use super::rows::{Proposal, Row};
@@ -161,8 +160,9 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
         &projection.segments,
         ast.symbols().intern(path),
         &[],
-        probe_placement_options(),
+        unit.placement_options(),
     )?;
+    unit.record_placement_macros(&session.assumed_external_macros());
     require_placed_members(session.unplaced_members())
 }
 
@@ -304,7 +304,7 @@ pub(super) fn session<'u>(
     // Same insertion order as `claims::write_directive_edits` at one position.
     additions.sort_unstable_by_key(|(decl, _)| *decl);
     let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
-    let options = probe_placement_options();
+    let options = unit.placement_options();
     let result = if let Some(projection) = projection {
         RequalSession::with_split_segments_options(
             ast,
@@ -332,6 +332,9 @@ pub(super) fn session<'u>(
     };
     // The payload models directive insertions only. Every respelling Kiln
     // assumes would need a certified edit to the written nomination itself.
+    if let Ok(session) = &result {
+        unit.record_placement_macros(&session.assumed_external_macros());
+    }
     if let Ok(session) = &result
         && let Some(&directive) = session.respelled_directives().first()
     {

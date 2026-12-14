@@ -105,6 +105,7 @@ pub mod kiln {
 }
 
 pub mod openings;
+pub use parse::PlacementDiscovery;
 pub mod readings;
 pub mod scan;
 pub mod session;

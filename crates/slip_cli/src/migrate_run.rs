@@ -67,6 +67,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+pub(crate) mod placement;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -346,6 +347,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         tracks.push(track);
     }
 
+    let complete_placement_population = plan.closed_world
+        && plan.excluded.is_empty()
+        && !selected.is_empty()
+        && selected.len() == plan.observers.len()
+        && tracks.iter().all(|track| track.round0_status == Status::Ok);
+    let mut placement_report =
+        placement::Report::new(a.placement_assumptions, complete_placement_population);
+
     // Synthetic transform request shared across rounds (all rounds share rule & ownership).
     let transform = Transform {
         kind: TransformKind::Script,
@@ -535,21 +544,32 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fs::create_dir(&sites_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", sites_dir.display())))?;
 
-        let map_summary = run_plan_map(
-            &store,
-            &plan_id,
-            &selected,
-            round,
-            &rule,
-            files_id,
-            basis_id,
-            transform_id,
-            &sites_dir,
-            a.judge_rounds > 0,
-            &a.run,
-            err,
-        );
-        let map_summary = match map_summary {
+        let mut map = |round, dir: &Path, judge| {
+            run_plan_map(
+                &store,
+                &plan_id,
+                &selected,
+                round,
+                &rule,
+                files_id,
+                basis_id,
+                transform_id,
+                dir,
+                judge,
+                &a.run,
+                err,
+            )
+        };
+        let planned = (|| {
+            let allowed =
+                placement_report.prepare(round, &sites_dir, &selected, |probe, dir| {
+                    map(probe, dir, false).map(drop)
+                })?;
+            let summary = map(round, &sites_dir, a.judge_rounds > 0)?;
+            placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
+            Ok(summary)
+        })();
+        let map_summary = match planned {
             Ok(s) => s,
             Err(e) => {
                 let _ = fs::remove_dir_all(&sites_dir);
@@ -1116,6 +1136,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let doc = render_summary_json(
             &plan_id,
             plan.closed_world,
+            &placement_report,
             &tool,
             &rule,
             a.max_rounds,
@@ -2093,6 +2114,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
 fn render_summary_json(
     plan_id: &Digest,
     closed_world: bool,
+    placement: &placement::Report,
     tool: &slip_cdb::plan::Tool,
     rule: &MigrateRule,
     max_rounds: u64,
@@ -2136,10 +2158,7 @@ fn render_summary_json(
     let mut fields = vec![
         ("plan", Value::Str(plan_id.to_string())),
         ("closed_world", Value::Bool(closed_world)),
-        (
-            "placement_a5_external_defs_neutral",
-            Value::Bool(slip_kiln::openings::probe_placement_options().a5_external_defs_neutral),
-        ),
+        ("assumptions", placement.json()),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),
         ("from", Value::Str(MigrateRule::format_path(&rule.from))),

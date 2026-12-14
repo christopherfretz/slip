@@ -1015,7 +1015,7 @@ fn execute_run(
         layout.src.clone().into(),
     ];
     if opts.closed_world {
-        m_args.push("--closed-world".into());
+        m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
     }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);
