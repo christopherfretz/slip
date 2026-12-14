@@ -52,6 +52,12 @@ codes! {
     // pieces_of()
     /// The written chain and the classifier's qualifier sets differ in length.
     QualifierCountMismatch = "qualifier_count_mismatch",
+    /// The checked macro-opening split session is unavailable.
+    MacroSplitNoSession = "macro_split_no_session",
+    /// The projected query's qualifier count does not fit in `u8`.
+    MacroSplitTooDeep = "macro_split_too_deep",
+    /// Kiln refused the spelling against the macro-opening split.
+    MacroSplitKilnRefused = "macro_split_kiln_refused",
     /// A judge-only spelling has no recorded binding for its obligation.
     JudgeBindingUnkeyed = "judge_binding_unkeyed",
     // in_place_path()

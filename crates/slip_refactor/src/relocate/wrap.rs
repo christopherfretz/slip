@@ -28,21 +28,22 @@ use std::collections::BTreeMap;
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::decl_extents::DeclEnd;
+use slip_kiln::kiln::ast::decl_extents::{DeclEnd, NamespaceDef};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::CondKind;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
-use slip_kiln::openings::{self, MacroClear, PlacementReason, PlainOpening};
+use slip_kiln::openings::{self, MacroClear, PlacementAssumptions, PlacementReason};
 use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
 use slip_model::forwarders::{BASIS_FILE_EXT_FORWARDERS, FileForwarders, ForwarderHalf};
 use slip_model::migrate::MigrateRule;
 use slip_model::migrate::{
-    BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, RootMovers, StayerRun,
+    BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, MacroRootCut as BasisMacroRootCut,
+    RootMoverSet, RootMovers, StayerRun,
 };
 
-use super::blocks::opening_start;
+use super::blocks::{MacroRootCut, opening_start};
 use super::is_synthetic_or_invalid;
 use super::requalify::retained::certify_anonymous_wraps;
 use super::wrap_directives::{checked_cuts, directives};
@@ -83,14 +84,54 @@ impl OpeningsAt {
     /// depth there (one text read twice).
     fn innermost(&self, unit: &Unit<'_>, file: FileId, offset: u64) -> Result<Option<DeclId>, ()> {
         let Some(cands) = self.at.get(&(file, offset)) else { return Ok(None) };
-        let depth = |d: DeclId| unit.ast().namespace_def(d).map_or(0, |def| def.component_index);
-        let deepest = cands.iter().map(|&d| depth(d)).max().unwrap_or(0);
-        let mut it = cands.iter().copied().filter(|&d| depth(d) == deepest);
-        let first = it.next();
-        if it.next().is_some() {
-            return Err(());
+        let ast = unit.ast();
+        let mut inner = cands[0];
+        let ancestor = |outer, mut child| {
+            for _ in 0..256 {
+                if child == outer {
+                    return true;
+                }
+                let Some(def) = ast.namespace_def(child) else { break };
+                child = def.parent;
+            }
+            false
+        };
+        for &candidate in &cands[1..] {
+            if ancestor(inner, candidate) {
+                inner = candidate;
+            } else if !ancestor(candidate, inner) {
+                return Err(());
+            }
         }
-        Ok(first)
+        Ok(Some(inner))
+    }
+
+    fn wrap_chain(
+        &self,
+        unit: &Unit<'_>,
+        root: &WrapRoot<'_>,
+        block: u64,
+        first_run: u32,
+        macro_opened: bool,
+    ) -> Result<(DeclId, Vec<NamespaceDef>), String> {
+        let inner = match self.innermost(unit, root.file, block) {
+            Ok(Some(inner)) => inner,
+            Ok(None) => {
+                let note = match unit.placement_admissible(root.file, first_run) {
+                    Err(why) => placement_note(why),
+                    Ok(_) => "placement:opening_mismatch".to_owned(),
+                };
+                return Err(note);
+            }
+            Err(()) => return Err(placement_note(PlacementReason::MultipleInstances)),
+        };
+        let chain = if macro_opened {
+            openings::reopen_chain(unit, root.decl, inner)
+        } else {
+            openings::plain_chain(unit, root.decl, inner)
+                .map(|openings| openings.into_iter().map(|opening| opening.def).collect())
+        };
+        chain.map(|chain| (inner, chain)).map_err(|at| at.why.note())
     }
 }
 
@@ -99,7 +140,12 @@ impl OpeningsAt {
 pub(super) enum WrapPlan {
     /// Every run certified: the halves to insert (in `FileId` space, `file` 0) and
     /// the runs `[lo, hi)` they wrap, in the root's file.
-    Wrap { halves: Vec<(FileId, InsertClaim)>, runs: Vec<WrapRun>, pins: Vec<Digest> },
+    Wrap {
+        halves: Vec<(FileId, InsertClaim)>,
+        runs: Vec<WrapRun>,
+        pins: Vec<Digest>,
+        first_cut: Option<MacroRootCut>,
+    },
     /// The one refusal (§2.6): its cause note and the basis' root movers.
     Refuse { note: String, pins: Vec<Digest> },
 }
@@ -135,23 +181,22 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     unit: &Unit<'_>,
     openings_at: &OpeningsAt,
     root: &WrapRoot<'_>,
-    names: (&[u8], &[u8]),
     rule: &MigrateRule,
+    macro_cut: Option<&BasisMacroRootCut>,
     basis: &mut BasisLookup<'_, L>,
+    assumptions: &mut PlacementAssumptions,
 ) -> Result<WrapPlan, String> {
-    let (_, to_ident) = names;
+    let from_ident = rule.from.last().ok_or("wrap source is empty")?.as_slice();
+    let to_ident = rule.to.last().ok_or("wrap destination is empty")?.as_slice();
     let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
-    let bytes = basis.file_extension(root.path, BASIS_FILE_EXT_ROOT_MOVERS)?.ok_or_else(|| {
-        format!(
-            "plan_wraps: the mixed root at {} has no root movers row (kind 41) in the basis",
-            site()
-        )
-    })?;
-    let rows = RootMovers::from_bytes(&bytes)
-        .map_err(|e| format!("plan_wraps: root movers row (kind 41) of {}: {e}", site()))?;
-    let set = rows.root(root.open_offset).ok_or_else(|| {
-        format!("plan_wraps: the mixed root at {} has no entry in its root movers row", site())
-    })?;
+    let first_mover = macro_cut.map(|cut| cut.first_mover);
+    let wrapped_root;
+    let set = if let Some(cut) = macro_cut {
+        &cut.root
+    } else {
+        wrapped_root = read_root_movers(root, basis)?;
+        &wrapped_root
+    };
     if set.movers.is_empty() {
         return Err(format!(
             "wrap_pins_empty: the root movers of {} are empty; the one wrap refusal must pin \
@@ -169,6 +214,17 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         .unwrap_or_default();
     let mut halves = Vec::new();
     let mut runs: Vec<WrapRun> = Vec::new();
+    let first_cut = if let Some(cut) = first_mover {
+        match leading_cut(unit, root, offset32(cut)?, to_ident, &pins, assumptions) {
+            Ok((cut, half)) => {
+                halves.push((root.file, half));
+                Some(cut)
+            }
+            Err(note) => return refuse(note),
+        }
+    } else {
+        None
+    };
     for &b in &set.blocks {
         let decision = basis.block_decision(root.path, b)?.ok_or_else(|| {
             format!("plan_wraps: root movers of {} list block {b}, which has no decision", site())
@@ -180,38 +236,33 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             ));
         }
         let first_lo = offset32(decision.runs[0].lo)?;
-        let inner = match openings_at.innermost(unit, root.file, b) {
-            Ok(Some(d)) => d,
-            // This observer reads the file and has no opening there: P-place says why.
-            Ok(None) => {
-                return refuse(match unit.placement_admissible(root.file, first_lo) {
-                    Err(why) => placement_note(why),
-                    Ok(_) => "placement:opening_mismatch".to_owned(),
-                });
-            }
-            Err(()) => return refuse(placement_note(PlacementReason::MultipleInstances)),
-        };
-        // P-open.
-        let chain = match openings::plain_chain(unit, root.decl, inner) {
-            Ok(c) => c,
-            Err(at) => return refuse(at.why.note()),
-        };
+        let (inner, chain) =
+            match openings_at.wrap_chain(unit, root, b, first_lo, first_cut.is_some()) {
+                Ok(opening) => opening,
+                Err(note) => return refuse(note),
+            };
         let groups = brace_groups(unit, &chain, root.decl);
-        if let Some(name) = reopen_macro(unit, &groups, names) {
-            return refuse(format!("macro_name:{}", String::from_utf8_lossy(name)));
+        if let Err(note) = check_macro_names(unit, &groups, &[from_ident, to_ident]) {
+            return refuse(note);
         }
-        let claims = WrapClaims::new(&groups, names, &pins, &forwarders, rule);
-        let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
+        let claims = WrapClaims::new(&groups, (from_ident, to_ident), &pins, &forwarders, rule);
+        let openings: Vec<_> = chain.iter().map(|p| p.decl).collect();
         let mut previous_directive_trail = false;
         for run in &decision.runs {
-            let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
+            if let Some(cut) = first_mover {
+                if run.hi <= cut {
+                    continue;
+                }
+                if run.lo <= cut {
+                    return refuse("placement:stayer_crosses_first_cut".to_owned());
+                }
+            }
+            let cert = match certify_run(unit, root.file, inner, run.lo, run.hi, assumptions)? {
                 Ok(c) => c,
-                Err(note) => match certify_directive_run(unit, root.file, inner, run.lo, run.hi) {
-                    Some(c) => c,
-                    None => return refuse(note),
-                },
+                Err(note) => return refuse(note),
             };
             let extent = cert.extent;
+            let directive = cert.directive;
             let (lead, trail, lead_has_forwarder) = claims.at_run(b, run, &cert)?;
             if previous_directive_trail
                 && let Some(previous) = runs.last_mut().filter(|r| r.extent.hi == extent.lo)
@@ -235,17 +286,96 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 halves.extend([(root.file, lead), (root.file, trail)]);
                 runs.push(WrapRun { lo: run.lo, hi: run.hi, extent, openings: openings.clone() });
             }
-            previous_directive_trail = cert.directive;
+            previous_directive_trail = directive;
         }
     }
-    let anonymous = runs
-        .iter()
-        .flat_map(|run| &run.openings)
-        .any(|&opening| unit.ast().namespace_def(opening).is_some_and(|def| def.name.is_none()));
-    if anonymous && let Err(refusal) = certify_anonymous_wraps(unit, root.decl, to_ident, &runs) {
+    if let Err(refusal) = certify_anonymous_wraps(unit, root.decl, to_ident, &runs) {
         return refuse(format!("anonymous_projection:{:?}", refusal.reason));
     }
-    Ok(WrapPlan::Wrap { halves, runs, pins })
+    Ok(WrapPlan::Wrap { halves, runs, pins, first_cut })
+}
+
+/// Loads the shared pins and stayer runs for an ordinary file-written root.
+fn read_root_movers<L: BasisPartLoader>(
+    root: &WrapRoot<'_>,
+    basis: &mut BasisLookup<'_, L>,
+) -> Result<RootMoverSet, String> {
+    let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
+    let bytes = basis.file_extension(root.path, BASIS_FILE_EXT_ROOT_MOVERS)?.ok_or_else(|| {
+        format!(
+            "plan_wraps: the mixed root at {} has no root movers row (kind 41) in the basis",
+            site()
+        )
+    })?;
+    let rows = RootMovers::from_bytes(&bytes)
+        .map_err(|e| format!("plan_wraps: root movers row (kind 41) of {}: {e}", site()))?;
+    rows.roots.into_iter().find(|row| row.open_offset == root.open_offset).ok_or_else(|| {
+        format!("plan_wraps: the mixed root at {} has no entry in its root movers row", site())
+    })
+}
+
+/// The first Rule M transition, before the first mover's written token.
+fn leading_cut(
+    unit: &Unit<'_>,
+    root: &WrapRoot<'_>,
+    offset: u32,
+    to: &[u8],
+    pins: &[Digest],
+    assumptions: &mut PlacementAssumptions,
+) -> Result<(MacroRootCut, InsertClaim), String> {
+    let evidence =
+        unit.placement_admissible_with_evidence(root.file, offset).map_err(placement_note)?;
+    let placement = evidence.placement;
+    assumptions.insert(evidence.assumptions);
+    let ast = unit.ast();
+    let sm = unit.sm();
+    // The extent belongs to the live entry Kiln certified. Its file position
+    // can match the buffer offset while its location carries a different include stack.
+    let bound = || "placement:bound_token".to_owned();
+    let at = placement
+        .next
+        .and_then(|decl| ast.decl_extents.get(decl))
+        .map(|extent| extent.full.lo)
+        .filter(|&at| sm.offset_of(at) == Some((root.file, offset)))
+        .ok_or_else(bound)?;
+    let end = unit
+        .token_end(at)
+        .and_then(|end| sm.offset_of(end))
+        .filter(|&(file, hi)| file == root.file && hi > offset)
+        .map(|(_, end)| end)
+        .ok_or_else(bound)?;
+    let chain =
+        openings::reopen_chain(unit, root.decl, placement.opening).map_err(|at| at.why.note())?;
+    let groups = brace_groups(unit, &chain, root.decl);
+    check_macro_names(unit, &groups, &[to])?;
+    let pieces = half_pieces(&groups, to, Vec::new());
+    let lo = u64::from(offset);
+    let half =
+        insert_claim(lo, LEAD_ORDER, TokenRange { lo, hi: u64::from(end) }, &pieces, pins, false);
+    let cut = MacroRootCut { at, openings: chain.iter().map(|def| def.decl).collect() };
+    Ok((cut, half))
+}
+
+/// Every identifier the inserted C++ spells must survive preprocessing (P-name).
+fn check_macro_names(
+    unit: &Unit<'_>,
+    groups: &[Vec<Name>],
+    root_names: &[&[u8]],
+) -> Result<(), String> {
+    let other = groups.iter().flatten().filter_map(|component| match component {
+        Name::Root => None,
+        Name::Other(name) => Some(name.as_slice()),
+    });
+    let written = std::iter::once(b"namespace".as_slice()).chain(root_names.iter().copied());
+    for name in written.chain(other) {
+        if !matches!(
+            openings::macro_clear(unit.pp_record(), unit.ast().symbols(), name),
+            MacroClear::Clear
+        ) {
+            return Err(format!("macro_name:{}", String::from_utf8_lossy(name)));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -282,12 +412,11 @@ pub(super) fn plan_forwarder_tails(
                 .innermost(unit, root.file, *opening)
                 .map_err(|()| placement_note(PlacementReason::MultipleInstances))?
                 .ok_or_else(|| "placement:opening_mismatch".to_owned())?;
-            let chain = openings::plain_chain(unit, root.decl, inner)
+            let chain: Vec<_> = openings::plain_chain(unit, root.decl, inner)
+                .map(|openings| openings.into_iter().map(|opening| opening.def).collect())
                 .map_err(|failure| failure.why.note())?;
             let groups = brace_groups(unit, &chain, root.decl);
-            if let Some(name) = reopen_macro(unit, &groups, names) {
-                return Err(format!("macro_name:{}", String::from_utf8_lossy(name)));
-            }
+            check_macro_names(unit, &groups, &[names.0, names.1])?;
             if unit.placement_admissible(root.file, cut).map_err(placement_note)?.opening != inner {
                 return Err("placement:opening_mismatch".to_owned());
             }
@@ -346,14 +475,32 @@ fn certify_run(
     inner: DeclId,
     lo: u64,
     hi: u64,
+    assumptions: &mut PlacementAssumptions,
+) -> Result<Result<Certified, String>, String> {
+    Ok(match certify_member_run(unit, file, inner, lo, hi, assumptions)? {
+        Ok(cert) => Ok(cert),
+        Err(note) => certify_directive_run(unit, file, inner, lo, hi, assumptions).ok_or(note),
+    })
+}
+
+fn certify_member_run(
+    unit: &Unit<'_>,
+    file: FileId,
+    inner: DeclId,
+    lo: u64,
+    hi: u64,
+    assumptions: &mut PlacementAssumptions,
 ) -> Result<Result<Certified, String>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     // P-place, at both ends, in the run's innermost opening.
     let mut ends = Vec::with_capacity(2);
     for at in [lo, hi] {
-        match unit.placement_admissible(file, offset32(at)?) {
-            Ok(p) if p.opening == inner => ends.push(p),
+        match unit.placement_admissible_with_evidence(file, offset32(at)?) {
+            Ok(evidence) if evidence.placement.opening == inner => {
+                assumptions.insert(evidence.assumptions);
+                ends.push(evidence.placement);
+            }
             Ok(_) => return Ok(Err("placement:opening_mismatch".to_owned())),
             Err(why) => return Ok(Err(placement_note(why))),
         }
@@ -398,6 +545,7 @@ fn certify_directive_run(
     inner: DeclId,
     lo: u64,
     hi: u64,
+    assumptions: &mut PlacementAssumptions,
 ) -> Option<Certified> {
     let pp = unit.pp_record()?;
     let sm = unit.sm();
@@ -411,7 +559,9 @@ fn certify_directive_run(
         if raw_lo < lo || raw_lo - lo > 1 {
             continue;
         }
-        let Some(extent) = checked_cuts(unit, file, inner, wrap.directive) else { continue };
+        let Some((extent, evidence)) = checked_cuts(unit, file, inner, wrap.directive) else {
+            continue;
+        };
         if offset(extent.lo) != Some(lo) || offset(extent.hi) != Some(hi) {
             continue;
         }
@@ -422,6 +572,7 @@ fn certify_directive_run(
         let last = unit.tokens().token_before(wrap.directive.hi)?;
         let trail = TokenRange { lo: offset(last.lo)?, hi: offset(last.hi)? };
         if wrap.last_hash <= last.lo && trail.hi <= hi {
+            assumptions.insert(evidence);
             return Some(Certified { lead, trail, extent, directive: true });
         }
     }
@@ -509,46 +660,27 @@ enum Name {
     Other(Vec<u8>),
 }
 
-/// P-name: the first spelling of a reopened namespace or keyword whose macro
-/// state does not certify that it can be written.
-fn reopen_macro<'a>(
-    unit: &Unit<'_>,
-    groups: &'a [Vec<Name>],
-    (from, to): (&'a [u8], &'a [u8]),
-) -> Option<&'a [u8]> {
-    let nested = groups.iter().flatten().filter_map(|name| match name {
-        Name::Root => None,
-        Name::Other(name) => Some(name.as_slice()),
-    });
-    [b"namespace".as_slice(), from, to].into_iter().chain(nested).find(|name| {
-        !matches!(
-            openings::macro_clear(unit.pp_record(), unit.ast().symbols(), name),
-            MacroClear::Clear
-        )
-    })
-}
-
 /// The brace openings of `chain` (root first), outermost first: the components
 /// each brace opens, in order. A nested-name definition (`namespace a::b {`) is
 /// one brace for all its components, those before the root included
 /// (`namespace outer::legacy {` with `--from outer::legacy`).
-fn brace_groups(unit: &Unit<'_>, chain: &[PlainOpening], root: DeclId) -> Vec<Vec<Name>> {
+fn brace_groups(unit: &Unit<'_>, chain: &[NamespaceDef], root: DeclId) -> Vec<Vec<Name>> {
     let ast = unit.ast();
     let mut groups: Vec<Vec<Name>> = Vec::new();
-    let mut last_brace: Option<(FileId, u32)> = None;
-    for p in chain {
-        let brace = (p.file, p.lbrace);
+    let mut last_brace = None;
+    for def in chain {
+        let brace = def.lbrace;
         if last_brace == Some(brace) {
             continue;
         }
         last_brace = Some(brace);
-        if p.def.name.is_none() {
+        if def.name.is_none() {
             groups.push(Vec::new());
             continue;
         }
         let group = ast
             .decl_extents
-            .namespace_openings(p.def.decl)
+            .namespace_openings(def.decl)
             .map(|c| {
                 if c == root {
                     Name::Root
@@ -719,4 +851,74 @@ pub(super) fn placement_note(why: PlacementReason) -> String {
         PlacementReason::NoRecord => "no_record",
     };
     format!("placement:{name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::{ParseOptions, tree::Tree};
+
+    use super::*;
+    use crate::case_scratch::Scratch;
+
+    #[test]
+    fn wp426_rule_m_leading_cut_keeps_the_live_header_location() {
+        const HEADER: &[u8] = b"#pragma once
+#define OPEN namespace legacy { namespace detail {
+#define CLOSE } }
+OPEN
+int move_me() { return 1; }
+CLOSE
+";
+        let scratch = Scratch::in_test_root_or_temp("wp426-leading-header-cut").unwrap();
+        let tree =
+            Tree::new(&scratch, "case", &[("a.cpp", b"#include \"body.h\"\n"), ("body.h", HEADER)])
+                .unwrap();
+        let observer = tree.observer("a.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        let (_, result) = tree
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let mut openings = ast.namespace_defs();
+                let opening = openings.next().unwrap();
+                let detail = openings.next().unwrap();
+                let (file, open_offset) =
+                    sm.offset_of(sm.expansion_loc(opening.namespace_kw)).unwrap();
+                assert_ne!(unit.main_file(), Some(file));
+                let member = ast.decls.members(detail.decl).next().unwrap();
+                let at = ast.decl_extents.get(member).unwrap().full.lo;
+                let (member_file, offset) = sm.offset_of(at).unwrap();
+                assert_eq!(member_file, file);
+                assert_ne!(at, sm.loc(file, offset));
+                let placement = unit.placement_admissible(file, offset).unwrap();
+                assert_eq!(placement.next, Some(member));
+
+                let root = WrapRoot {
+                    decl: opening.decl,
+                    file,
+                    path: b"body.h",
+                    open_offset: u64::from(open_offset),
+                };
+                let (cut, claim) = leading_cut(
+                    unit,
+                    &root,
+                    offset,
+                    b"acme",
+                    &[],
+                    &mut PlacementAssumptions::default(),
+                )
+                .unwrap();
+                assert_eq!(cut.at, at);
+                assert_eq!(cut.openings, [opening.decl, placement.opening]);
+                assert_eq!(
+                    claim.token,
+                    Some(TokenRange { lo: u64::from(offset), hi: u64::from(offset) + 3 })
+                );
+            })
+            .unwrap();
+        result.expect("Kiln parsed the macro-opened header");
+    }
 }

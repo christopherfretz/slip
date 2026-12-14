@@ -70,6 +70,7 @@ mod forwarders;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+pub(crate) mod placement;
 mod stage_verify;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
@@ -158,6 +159,7 @@ struct RoundSummary {
     /// macro sites with `pin none`, by class (as `pin_none_by_reason`); and its
     /// accepted edits at a macro site by tier (1 = argument, 2 = replacement list).
     macro_held: u64,
+    macro_block_new_pins: BTreeMap<String, u64>,
     macro_pin_none: BTreeMap<String, u64>,
     macro_edited_t1: u64,
     macro_edited_t2: u64,
@@ -170,6 +172,8 @@ struct RoundSummary {
     wraps: u64,
     /// The wrap refusals by cause note (WP-300, design 194r §2.6).
     wrap_causes: BTreeMap<String, u64>,
+    /// Kiln WP-5271 assumptions on successful W1 cut queries, by root and observer.
+    placement_assumptions: BTreeMap<String, u64>,
     judge: Option<judge::Counts>,
     fold_error: Option<String>,
     /// The fold error's own text (WP-378): `fold_error` is its stable kind, this
@@ -363,6 +367,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         tracks.push(track);
     }
 
+    let complete_placement_population = plan.closed_world
+        && plan.excluded.is_empty()
+        && !selected.is_empty()
+        && selected.len() == plan.observers.len()
+        && tracks.iter().all(|track| track.round0_status == Status::Ok);
+    let mut placement_report =
+        placement::Report::new(a.placement_assumptions, complete_placement_population);
+
     // Synthetic transform request shared across rounds (all rounds share rule & ownership).
     let transform = Transform {
         kind: TransformKind::Script,
@@ -412,7 +424,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         transform: &transform,
     };
     let floor_tracks = if a.forwarders { tracks.clone() } else { std::mem::take(&mut tracks) };
-    let Some(mut floor) = run_stage(&planner, floor_tracks, StageStart::default(), err)? else {
+    let Some(mut floor) =
+        run_stage(&planner, floor_tracks, StageStart::default(), &mut placement_report, err)?
+    else {
         return Ok(status::USAGE);
     };
     let mut comparison = a.forwarders.then(|| StageComparison {
@@ -443,7 +457,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 BTreeSet::new()
             },
         };
-        let lift = match run_stage(&planner, tracks, lift_start, err) {
+        let lift = match run_stage(&planner, tracks, lift_start, &mut placement_report, err) {
             Ok(lift) => lift,
             Err(Failure::Interrupted) => return Err(Failure::Interrupted),
             Err(e) => {
@@ -654,6 +668,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let doc = render_summary_json(
             &plan_id,
             plan.closed_world,
+            &placement_report,
             &tool,
             &rule,
             a.max_rounds,
@@ -873,6 +888,7 @@ fn run_stage(
     context: &Planner<'_>,
     mut tracks: Vec<UnitTrack>,
     start: StageStart,
+    placement_report: &mut placement::Report,
     err: &mut dyn Write,
 ) -> Result<Option<StagePlan>> {
     let &Planner {
@@ -996,6 +1012,7 @@ fn run_stage(
                     hf_uncovered_macro_stayers: 0,
                     hf_span_roots: 0,
                     macro_held: 0,
+                    macro_block_new_pins: BTreeMap::new(),
                     macro_pin_none: BTreeMap::new(),
                     macro_edited_t1: 0,
                     macro_edited_t2: 0,
@@ -1007,6 +1024,7 @@ fn run_stage(
                     stay_not_honoured: 0,
                     wraps: 0,
                     wrap_causes: BTreeMap::new(),
+                    placement_assumptions: BTreeMap::new(),
                     judge: (a.judge_rounds > 0).then(judge::Counts::default),
                     fold_error: Some(reason.clone()),
                     fold_error_detail: Some(e.to_string()),
@@ -1059,21 +1077,31 @@ fn run_stage(
         fs::create_dir(&sites_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", sites_dir.display())))?;
 
-        let map_summary = run_plan_map(
-            store,
-            &plan_id,
-            selected,
-            round,
-            rule,
-            files_id,
-            basis_id,
-            transform_id,
-            &sites_dir,
-            a.judge_rounds > 0,
-            &a.run,
-            err,
-        );
-        let map_summary = match map_summary {
+        let mut map = |round, dir: &Path, judge| {
+            run_plan_map(
+                store,
+                &plan_id,
+                selected,
+                round,
+                rule,
+                files_id,
+                basis_id,
+                transform_id,
+                dir,
+                judge,
+                &a.run,
+                err,
+            )
+        };
+        let planned = (|| {
+            let allowed = placement_report.prepare(round, &sites_dir, selected, |probe, dir| {
+                map(probe, dir, false).map(drop)
+            })?;
+            let summary = map(round, &sites_dir, a.judge_rounds > 0)?;
+            placement_report.validate_plan(&sites_dir, selected, &allowed)?;
+            Ok(summary)
+        })();
+        let map_summary = match planned {
             Ok(s) => s,
             Err(e) => {
                 let _ = fs::remove_dir_all(&sites_dir);
@@ -1093,6 +1121,7 @@ fn run_stage(
         let mut unparsed = 0u64;
         let mut h_violation = 0u64;
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
+        let mut placement_assumptions = BTreeMap::new();
         let mut requalify_refusals: BTreeMap<String, u64> = BTreeMap::new();
         let mut t2_sites = BTreeSet::new();
         let mut residue_proposals =
@@ -1175,6 +1204,8 @@ fn run_stage(
                             evidence.digest_indeterminate.insert(cause.to_owned(), c.value);
                         }
                     }
+                } else if let Some(tag) = c.name.strip_prefix("m4.w1.placement_assumption.") {
+                    *placement_assumptions.entry(tag.to_owned()).or_insert(0) += c.value;
                 } else if (c.name == "m4.rq.p0_split"
                     || c.name == "m4.rq.p0_view_split"
                     || c.name == "m4.rq.pin_none.no_unit_holder"
@@ -1409,6 +1440,7 @@ fn run_stage(
         )?;
         let mut pins_added = 0u64;
         let mut macro_held = 0u64;
+        let mut macro_block_new_pins = BTreeMap::new();
         let mut frozen_added = 0u64;
         let mut fallback_added = 0u64;
         let owned = fold_out.mover_units.len() as u64 + fold_out.stayer_units.len() as u64;
@@ -1469,6 +1501,12 @@ fn run_stage(
             Step::Continue(new_pins) => {
                 pins_added = new_pins.len() as u64;
                 macro_held = new_pins.iter().filter(|k| by_class.macro_only(k)).count() as u64;
+                for (&cause, keys) in &fold_out.macro_block_pins {
+                    let held = new_pins.iter().filter(|key| keys.contains(key)).count() as u64;
+                    if held > 0 {
+                        macro_block_new_pins.insert(cause.to_owned(), held);
+                    }
+                }
                 for k in &new_pins {
                     pinned_by.entry(*k).or_insert_with(|| {
                         let mut classes = by_class.key_classes(k);
@@ -1547,6 +1585,7 @@ fn run_stage(
             hf_uncovered_macro_stayers: fold_count("m4.fold.hf_uncovered_macro_stayers"),
             hf_span_roots: fold_count("m4.fold.hf_span_roots"),
             macro_held,
+            macro_block_new_pins,
             macro_pin_none: by_class.macro_pin_none.clone(),
             macro_edited_t1: macro_edits.tier1,
             macro_edited_t2: macro_edits.tier2,
@@ -1558,6 +1597,7 @@ fn run_stage(
             stay_not_honoured: counts.stay_not_honoured,
             wraps: counts.wraps,
             wrap_causes: counts.wrap_causes,
+            placement_assumptions,
             judge: (a.judge_rounds > 0 || lift).then_some(judge_counts),
             fold_error: None,
             fold_error_detail: None,
@@ -2512,6 +2552,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("hf_uncovered_macro_stayers", json_u64(rs.hf_uncovered_macro_stayers)),
         ("hf_span_roots", json_u64(rs.hf_span_roots)),
         ("macro_held", json_u64(rs.macro_held)),
+        ("macro_block_new_pins_by_cause", map_to_json(&rs.macro_block_new_pins)),
         ("macro_pin_none", json_u64(rs.macro_pin_none.values().sum())),
         ("macro_pin_none_by_reason", map_to_json(&rs.macro_pin_none)),
         ("macro_edited_t1", json_u64(rs.macro_edited_t1)),
@@ -2524,6 +2565,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("stay_not_honoured", json_u64(rs.stay_not_honoured)),
         ("wraps", json_u64(rs.wraps)),
         ("wrap_causes", map_to_json(&rs.wrap_causes)),
+        ("placement_assumptions", map_to_json(&rs.placement_assumptions)),
         ("fold_error", opt_str(rs.fold_error.as_deref())),
         ("fold_error_detail", opt_str(rs.fold_error_detail.as_deref())),
         ("blocked_by_fold", json_u64(rs.blocked_by_fold)),
@@ -2584,6 +2626,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 16] {
 fn render_summary_json(
     plan_id: &Digest,
     closed_world: bool,
+    placement: &placement::Report,
     tool: &slip_cdb::plan::Tool,
     rule: &MigrateRule,
     max_rounds: u64,
@@ -2628,6 +2671,7 @@ fn render_summary_json(
     let mut fields = vec![
         ("plan", Value::Str(plan_id.to_string())),
         ("closed_world", Value::Bool(closed_world)),
+        ("assumptions", placement.json()),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),
         ("from", Value::Str(MigrateRule::format_path(&rule.from))),

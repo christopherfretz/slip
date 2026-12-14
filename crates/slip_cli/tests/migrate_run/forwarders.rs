@@ -108,8 +108,13 @@ fn d2r2_both_w1_halves_preserve_the_selected_calls() {
     let candidate = test_root("d2a-on");
     let source = padded(BOTH);
     let files = [("m.cpp", source.as_str())];
-    let off = run(&control, "--forwarders=off", POLICY, &files, &["m.cpp"]);
-    let on = run(&candidate, "--forwarders=on", POLICY, &files, &["m.cpp"]);
+    let options = ["--placement-assumptions"];
+    let off = run_with(&control, "--forwarders=off", POLICY, &files, &["m.cpp"], &options);
+    let on = run_with(&candidate, "--forwarders=on", POLICY, &files, &["m.cpp"], &options);
+    for summary in [&off, &on] {
+        let a6 = stage(stage(summary, "assumptions"), "a6");
+        assert_eq!(get_field(a6, "enabled"), Some(&Value::Bool(true)));
+    }
     assert_eq!(get_u64(forwarders(&off), "declarations"), Some(0), "{off:?}");
     assert_eq!(get_u64(forwarders(&on), "declarations"), Some(2), "{on:?}");
     assert_eq!(get_u64(forwarders(&on), "entities"), Some(2), "{on:?}");

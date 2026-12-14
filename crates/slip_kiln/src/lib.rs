@@ -97,9 +97,9 @@ pub mod kiln {
         pub use kiln_driver::{
             AddedUsingDirective, BoundarySide, MemberDeclaratorForm, OpeningWrapSegment,
             RequalReason, RequalSession, SplitSegmentRefusal, SplitSide, UnchangedDeclarator,
-            UnplacedMember, respell_admissible, respell_member_declarator_admissible,
-            respell_member_declarator_in_place, respell_namespace_declarator_admissible,
-            respell_out_of_line_in_place,
+            UnplacedMember, respell_admissible, respell_admissible_projected,
+            respell_member_declarator_admissible, respell_member_declarator_in_place,
+            respell_namespace_declarator_admissible, respell_out_of_line_in_place,
         };
         pub use kiln_driver::{
             NamespaceIntroduction, NamespaceIntroductionKind, NamespaceIntroductionVisibility,
@@ -108,7 +108,10 @@ pub mod kiln {
     }
 }
 
+pub mod observed_arms;
 pub mod openings;
+pub mod placement_checks;
+pub use parse::PlacementDiscovery;
 pub mod readings;
 pub mod scan;
 pub mod session;

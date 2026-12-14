@@ -17,6 +17,7 @@ pub mod harness;
 mod holds;
 mod introductions;
 mod keyless;
+mod macro_openings;
 mod members;
 mod ownership;
 mod primaries;
@@ -316,6 +317,12 @@ pub fn extract_facts_with_forwarder_introductions(
     }
     for (file, fact) in read_rows {
         by_file.entry(file).or_default().push(fact.into_row());
+    }
+
+    let root_name = rule.from.last().expect("validated migration root");
+    for (file, uses) in macro_openings::collect(unit, root_name, &mut ns_cache, &mut file_cache) {
+        let row = slip_model::migrate::MacroOpeningUse::fact_row(&uses);
+        by_file.entry(file).or_default().push(row);
     }
 
     let (survey_fact_bytes, directive_table_passes) = collect_survey_rows(

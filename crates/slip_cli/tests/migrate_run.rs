@@ -2148,8 +2148,7 @@ fn wp329_refused_opening_does_not_pin_other_paired_movers() {
         namespace sys {\nint moving() { return 0; }\nvoid run();\n\
         int moving2() { return 0; }\n}\n}\n";
     const PLAIN: &str = "namespace legacy {\nint formatv() { return 0; }\n}\n";
-    const MACRO: &str = "#define OPEN_LEGACY namespace legacy {\nOPEN_LEGACY\n\
-        int formatv() { return 0; }\n}\n";
+    const MACRO: &str = "#define LEGACY_DEFINITION namespace legacy { int formatv() { return 0; } }\nLEGACY_DEFINITION\n";
     const NESTED: &str = "namespace legacy {\nnamespace [[deprecated]] detail {\n\
         int held() { return 0; }\n\
         int formatv() { return 0; }\n}\n}\n";
@@ -2993,3 +2992,6 @@ mod wp190_old_directive;
 
 #[path = "migrate_run/forwarders.rs"]
 mod forwarders;
+
+#[path = "migrate_run/wp217_placement.rs"]
+mod wp217_placement;

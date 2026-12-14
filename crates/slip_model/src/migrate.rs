@@ -75,6 +75,8 @@ pub const FACT_KIND_READING: u64 = 33;
 pub const FACT_KIND_PHYSICAL_FRIENDS: u64 = 34;
 /// Fact kind 35 (WP-316): definition-time ordinary lookup edges for S6.
 pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
+/// Fact kind 36: every observed fate of a root-name token in an owned macro body.
+pub const FACT_KIND_MACRO_OPENINGS: u64 = 36;
 /// Kiln ODR-use evidence for the declared-only entities in this file.
 pub const FACT_KIND_ODR_USES: u64 = 37;
 /// Namespace member introductions and name limits for candidate-side forwarders.
@@ -91,6 +93,8 @@ pub const BASIS_EXT_DIRECTIVE_FALLBACK: u64 = 33;
 /// a run), its subtree movers over every observer (the one refusal's pin set) and
 /// the openings of its subtree whose block holds runs ([`RootMovers`]).
 pub const BASIS_FILE_EXT_ROOT_MOVERS: u64 = 41;
+/// Each root that keeps its macro header and begins moving at a file-text cut.
+pub const BASIS_FILE_EXT_MACRO_ROOT_CUTS: u64 = 42;
 
 pub use crate::migrate_survey::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BASIS_EXT_DIRECTIVES,
@@ -106,6 +110,139 @@ pub use crate::migrate_survey::{
     SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause,
     UncoveredFact, UncoveredRange, WrittenIdent,
 };
+
+/// A fate of the definition's name token in one observer.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MacroOpeningFate {
+    /// Kiln delivered the token as a written opening of the migration root.
+    Root {
+        /// Canonical file path of the expansion, which can differ from the definition's.
+        file: Vec<u8>,
+        /// Offset of the opening in that file.
+        offset: u64,
+    },
+    /// Delivered in another role, including an opening of a different namespace.
+    OtherRole,
+    /// Read by a paste.
+    Pasted,
+    /// Read by stringizing.
+    Stringized,
+    /// Dropped during substitution.
+    Dropped,
+    /// Used during preprocessing to invoke a macro.
+    Invoked,
+    /// Consumed by a directive.
+    Directive,
+    /// Kiln did not give a closed account.
+    Unrecorded,
+    /// The definition was read and its token has no expansion in this observer.
+    Unused,
+    /// The written root name is in a read-only macro definition. The row's range
+    /// belongs to the opening's invocation file.
+    ReadOnlyDefinition,
+    /// The namespace header or its braces involve a macro, with no body-name edit.
+    MacroBraces,
+}
+
+/// One distinct fate at a replacement-list token's name range in the fact blob's file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MacroOpeningUse {
+    /// Start of the token in the owning definition file.
+    pub lo: u64,
+    /// End of the token in the owning definition file.
+    pub hi: u64,
+    /// Kiln's fate, joined with its opening role for a delivered token.
+    pub fate: MacroOpeningFate,
+}
+
+impl MacroOpeningUse {
+    /// Encodes an observer's evidence for one definition file.
+    pub fn fact_row(uses: &BTreeSet<Self>) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(uses.len());
+        for row in uses {
+            e.uv(row.lo).uv(row.hi);
+            match &row.fate {
+                MacroOpeningFate::Root { file, offset } => {
+                    e.u8(0).bytes(file).uv(*offset);
+                }
+                MacroOpeningFate::OtherRole => {
+                    e.u8(1);
+                }
+                MacroOpeningFate::Pasted => {
+                    e.u8(2);
+                }
+                MacroOpeningFate::Stringized => {
+                    e.u8(3);
+                }
+                MacroOpeningFate::Dropped => {
+                    e.u8(4);
+                }
+                MacroOpeningFate::Invoked => {
+                    e.u8(5);
+                }
+                MacroOpeningFate::Directive => {
+                    e.u8(6);
+                }
+                MacroOpeningFate::Unrecorded => {
+                    e.u8(7);
+                }
+                MacroOpeningFate::Unused => {
+                    e.u8(8);
+                }
+                MacroOpeningFate::ReadOnlyDefinition => {
+                    e.u8(9);
+                }
+                MacroOpeningFate::MacroBraces => {
+                    e.u8(10);
+                }
+            }
+        }
+        FactRow { kind: FACT_KIND_MACRO_OPENINGS, payload: e.into_bytes() }
+    }
+
+    /// Decodes and validates the evidence from one definition file.
+    pub fn read_row(bytes: &[u8]) -> Result<Vec<Self>, Error> {
+        let mut d = Decoder::new(bytes);
+        let len = d.count()?;
+        let mut rows = Vec::with_capacity(len.min(64));
+        for _ in 0..len {
+            let at = d.offset();
+            let lo = d.uv()?;
+            let hi = d.uv()?;
+            if lo >= hi {
+                return Err(malformed(at, "macro opening token has an empty range"));
+            }
+            let fate = match d.u8()? {
+                0 => {
+                    let file = d.bytes()?.to_vec();
+                    if !is_file_path(&file) {
+                        return Err(malformed(at, "macro opening expansion needs a file path"));
+                    }
+                    MacroOpeningFate::Root { file, offset: d.uv()? }
+                }
+                1 => MacroOpeningFate::OtherRole,
+                2 => MacroOpeningFate::Pasted,
+                3 => MacroOpeningFate::Stringized,
+                4 => MacroOpeningFate::Dropped,
+                5 => MacroOpeningFate::Invoked,
+                6 => MacroOpeningFate::Directive,
+                7 => MacroOpeningFate::Unrecorded,
+                8 => MacroOpeningFate::Unused,
+                9 => MacroOpeningFate::ReadOnlyDefinition,
+                10 => MacroOpeningFate::MacroBraces,
+                _ => return Err(malformed(at, "unknown macro opening fate")),
+            };
+            let row = MacroOpeningUse { lo, hi, fate };
+            if rows.last().is_some_and(|prev| prev >= &row) {
+                return Err(malformed(at, "macro opening rows are not strictly ascending"));
+            }
+            rows.push(row);
+        }
+        d.finish()?;
+        Ok(rows)
+    }
+}
 
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
@@ -892,7 +1029,10 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_READING => {
             ReadingFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`8..=15`, `30..=31`, `36..`) are admitted without error
+        FACT_KIND_MACRO_OPENINGS => {
+            MacroOpeningUse::read_row(payload)?;
+        }
+        // Unknown future fact kinds (`8..=15`, `30..=31`, `37..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }
@@ -4061,8 +4201,101 @@ pub struct RootMoverSet {
     pub movers: Vec<Digest>,
     /// The `open_offset`s of the openings of the root's subtree in this file whose
     /// [`BlockDecision::runs`] is not empty (the root's own included), strictly
-    /// ascending and not empty.
+    /// ascending and not empty for kind 41.
     pub blocks: Vec<u64>,
+}
+
+/// A macro-opened root with a leading transition and optional stayer runs.
+#[derive(Clone, Debug)]
+pub struct MacroRootCut {
+    /// First mover's file offset, after the macro-written header.
+    pub first_mover: u64,
+    /// Root opening, shared mover pins and blocks with stayer runs.
+    pub root: RootMoverSet,
+}
+
+/// Kind 42, sorted by the file offset of the root openings.
+#[derive(Debug)]
+pub struct MacroRootCuts(pub Vec<MacroRootCut>);
+
+impl MacroRootCuts {
+    /// Encodes the leading cuts and their shared pin and run sets.
+    pub fn into_row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(self.0.len());
+        for cut in &self.0 {
+            e.uv(cut.first_mover);
+            cut.root.encode(&mut e);
+        }
+        FactRow { kind: BASIS_FILE_EXT_MACRO_ROOT_CUTS, payload: e.into_bytes() }
+    }
+
+    /// Decodes the canonical, ascending entries.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(0, "MacroRootCuts must have at least one root"));
+        }
+        let mut rows: Vec<MacroRootCut> = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            let at = d.offset();
+            let first_mover = d.uv()?;
+            let root = RootMoverSet::decode(&mut d)?;
+            if first_mover <= root.open_offset
+                || root.movers.is_empty()
+                || rows.last().is_some_and(|prev| prev.root.open_offset >= root.open_offset)
+            {
+                return Err(malformed(at, "invalid MacroRootCuts entry"));
+            }
+            rows.push(MacroRootCut { first_mover, root });
+        }
+        d.finish()?;
+        Ok(Self(rows))
+    }
+
+    /// Returns the cut and pins for this root opening.
+    pub fn into_cut(self, open_offset: u64) -> Option<MacroRootCut> {
+        self.0.into_iter().find(|entry| entry.root.open_offset == open_offset)
+    }
+}
+
+impl RootMoverSet {
+    fn encode(&self, e: &mut Encoder) {
+        e.uv(self.open_offset).count(self.movers.len());
+        for key in &self.movers {
+            e.digest(key);
+        }
+        e.count(self.blocks.len());
+        for &block in &self.blocks {
+            e.uv(block);
+        }
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Self, Error> {
+        let open_offset = d.uv()?;
+        let m = d.count()?;
+        let mut movers = Vec::with_capacity(m.min(64));
+        for _ in 0..m {
+            let at = d.offset();
+            let key = d.digest()?;
+            if movers.last().is_some_and(|p| *p >= key) {
+                return Err(malformed(at, "RootMoverSet movers not strictly ascending"));
+            }
+            movers.push(key);
+        }
+        let b = d.count()?;
+        let mut blocks = Vec::with_capacity(b.min(64));
+        for _ in 0..b {
+            let at = d.offset();
+            let off = d.uv()?;
+            if blocks.last().is_some_and(|p| *p >= off) {
+                return Err(malformed(at, "RootMoverSet blocks not strictly ascending"));
+            }
+            blocks.push(off);
+        }
+        Ok(Self { open_offset, movers, blocks })
+    }
 }
 
 /// Per-file basis extension kind 41 ([`BASIS_FILE_EXT_ROOT_MOVERS`], design 194r
@@ -4089,15 +4322,8 @@ impl RootMovers {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut e = Encoder::new();
         e.count(self.roots.len());
-        for r in &self.roots {
-            e.uv(r.open_offset).count(r.movers.len());
-            for k in &r.movers {
-                e.digest(k);
-            }
-            e.count(r.blocks.len());
-            for &b in &r.blocks {
-                e.uv(b);
-            }
+        for root in &self.roots {
+            root.encode(&mut e);
         }
         e.into_bytes()
     }
@@ -4116,36 +4342,15 @@ impl RootMovers {
         let mut roots: Vec<RootMoverSet> = Vec::with_capacity(n.min(64));
         for _ in 0..n {
             let at = d.offset();
-            let open_offset = d.uv()?;
-            if roots.last().is_some_and(|p| p.open_offset >= open_offset) {
+            let root = RootMoverSet::decode(&mut d)?;
+            if roots.last().is_some_and(|p| p.open_offset >= root.open_offset) {
                 return Err(malformed(at, "RootMovers roots not strictly ascending"));
             }
-            // An empty mover list decodes: the map, not the codec, refuses it
-            // (`wrap_pins_empty`, design 194r §2.6), so the rule has one owner.
-            let m = d.count()?;
-            let mut movers: Vec<Digest> = Vec::with_capacity(m.min(64));
-            for _ in 0..m {
-                let k_at = d.offset();
-                let k = d.digest()?;
-                if movers.last().is_some_and(|p| *p >= k) {
-                    return Err(malformed(k_at, "RootMoverSet movers not strictly ascending"));
-                }
-                movers.push(k);
-            }
-            let b = d.count()?;
-            if b == 0 {
+            if root.blocks.is_empty() {
                 return Err(malformed(at, "RootMoverSet blocks empty"));
             }
-            let mut blocks: Vec<u64> = Vec::with_capacity(b.min(64));
-            for _ in 0..b {
-                let b_at = d.offset();
-                let off = d.uv()?;
-                if blocks.last().is_some_and(|p| *p >= off) {
-                    return Err(malformed(b_at, "RootMoverSet blocks not strictly ascending"));
-                }
-                blocks.push(off);
-            }
-            roots.push(RootMoverSet { open_offset, movers, blocks });
+            // The map rejects empty movers (design 194r §2.6).
+            roots.push(root);
         }
         d.finish()?;
         Ok(RootMovers { roots })

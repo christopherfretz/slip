@@ -374,6 +374,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 pp,
                 &slip_kiln::kiln::ast::NsCounterfactual::NONE,
             )
+            .with_placement_options(unit.placement_options().clone())
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
@@ -606,6 +607,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     partial_move: partial_move.as_ref(),
                                     requal: requal.as_ref(),
                                     retained: None,
+                                    split_reference: false,
                                     refuse_wrapped_retained: false,
                                     anchor: row.id,
                                     terminal: row.terminal,
@@ -647,13 +649,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             let retained_declarator = view_side == Side::S
                                 && rung != spell::Rung::Reroot
                                 && spell::function_or_variable_declarator(ast, row.terminal);
+                            let split_reference = tier == Tier::File
+                                && row.head.is_none()
+                                && rung != spell::Rung::Reroot
+                                && !spell::function_or_variable_declarator(ast, row.terminal)
+                                && world.has_macro_cut_for(view);
                             let wrapped = retained_declarator && world.has_wrapped_openings();
                             let wrapped_cures = if wrapped && !has_refused_openings {
                                 paired_route_movers(row, after_image)
                             } else {
                                 Vec::new()
                             };
-                            let retained = if retained_declarator {
+                            let retained = if retained_declarator || split_reference {
                                 retained_requal
                                     .get_or_init(|| {
                                         retained::session(unit, rule, &world, &rows, after_image)
@@ -682,6 +689,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 partial_move: partial_move.as_ref(),
                                 requal: requal.as_ref(),
                                 retained: if wrapped_fallback { None } else { retained },
+                                split_reference,
                                 refuse_wrapped_retained: wrapped_fallback
                                     && !wrapped_cures.is_empty(),
                                 anchor: row.id,
@@ -863,6 +871,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     partial_move: None,
                                     requal: requal.as_ref(),
                                     retained: None,
+                                    split_reference: false,
                                     refuse_wrapped_retained: false,
                                     anchor: row.id,
                                     terminal: row.terminal,
@@ -1420,6 +1429,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
     write_directive_edits(image, (&rooted_via, &fallen_unseen), builder, files, &mut counters)?;
+    udir::refuse_unwritten_moved_targets(
+        unit,
+        rule,
+        &mut world,
+        (&after_image, &dir_sites),
+        &sites,
+        builder,
+        files,
+    )?;
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }

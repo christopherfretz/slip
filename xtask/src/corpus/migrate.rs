@@ -1059,7 +1059,7 @@ fn execute_run(
         layout.src.clone().into(),
     ];
     if opts.closed_world {
-        m_args.push("--closed-world".into());
+        m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
     }
     if let Some(enabled) = opts.forwarders {
         m_args.extend(["--forwarders".into(), if enabled { "on" } else { "off" }.into()]);
