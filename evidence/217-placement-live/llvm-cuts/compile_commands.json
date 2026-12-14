@@ -1,0 +1,20 @@
+[
+ {
+  "directory": "$LLVM_BUILD/lib/Support",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/Support -I$LLVM_SRC/llvm/lib/Support -I$LLVM_BUILD/include -I$LLVM_SRC/llvm/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -Werror=global-constructors -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMSupport.dir/APFloat.cpp.o -c $LLVM_SRC/llvm/lib/Support/APFloat.cpp",
+  "file": "$LLVM_SRC/llvm/lib/Support/APFloat.cpp",
+  "output": "lib/Support/CMakeFiles/LLVMSupport.dir/APFloat.cpp.o"
+ },
+ {
+  "directory": "$LLVM_BUILD/lib/Support",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/Support -I$LLVM_SRC/llvm/lib/Support -I$LLVM_BUILD/include -I$LLVM_SRC/llvm/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -Werror=global-constructors -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMSupport.dir/CommandLine.cpp.o -c $LLVM_SRC/llvm/lib/Support/CommandLine.cpp",
+  "file": "$LLVM_SRC/llvm/lib/Support/CommandLine.cpp",
+  "output": "lib/Support/CMakeFiles/LLVMSupport.dir/CommandLine.cpp.o"
+ },
+ {
+  "directory": "$LLVM_BUILD/lib/Support",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/Support -I$LLVM_SRC/llvm/lib/Support -I$LLVM_BUILD/include -I$LLVM_SRC/llvm/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -Werror=global-constructors -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMSupport.dir/Path.cpp.o -c $LLVM_SRC/llvm/lib/Support/Path.cpp",
+  "file": "$LLVM_SRC/llvm/lib/Support/Path.cpp",
+  "output": "lib/Support/CMakeFiles/LLVMSupport.dir/Path.cpp.o"
+ }
+]
