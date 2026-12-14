@@ -38,8 +38,9 @@ use slip_model::edits::{
 };
 use slip_model::editset::InsertSite;
 use slip_model::migrate::{
-    BASIS_EXT_DESTINATION, BasisLookup, BasisPartLoader, BasisRoot, BlockDecision,
-    BlockDisposition, BlockRefusalKind, Consulted, DestinationExtension, MigrateRule, policy_name,
+    BASIS_EXT_DESTINATION, BASIS_FILE_EXT_MACRO_ROOT_CUTS, BasisLookup, BasisPartLoader, BasisRoot,
+    BlockDecision, BlockDisposition, BlockRefusalKind, Consulted, DestinationExtension,
+    MacroRootCuts, MigrateRule, policy_name,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
@@ -72,6 +73,15 @@ pub struct RootSegments {
     pub segments: Vec<RootSegment>,
     /// These runs also preserve W1's exact semantic placement for WP-329.
     pub(super) wraps: Vec<WrapRun>,
+    /// The leading transition when the first segment keeps its written header.
+    pub(super) first_cut: Option<MacroRootCut>,
+}
+
+/// A checked leading cut that reopens the macro-written chain under the new root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct MacroRootCut {
+    pub at: Loc,
+    pub openings: Vec<DeclId>,
 }
 
 /// Tiles `[body_lo, body_hi)` by the disjoint, ascending wrap runs (`S`) and
@@ -107,7 +117,7 @@ pub(super) fn build_root_segments(
     if cursor < body_hi || segments.is_empty() {
         segments.push(RootSegment { lo: cursor, hi: body_hi, side: WorldSide::M });
     }
-    Ok(RootSegments { file, body_lo, body_hi, segments, wraps })
+    Ok(RootSegments { file, body_lo, body_hi, segments, wraps, first_cut: None })
 }
 
 /// Result of planning one translation unit under a migration basis.
@@ -927,6 +937,109 @@ pub fn plan_blocks<L: BasisPartLoader>(
 
         // Classify the root opening's name token (`ext.name`).
         let located = sites.name_token(ext.name, old_ident);
+        let macro_cut = if needs_rename && !keep_only && ext.name.lo.is_macro() {
+            basis
+                .file_extension(&file_path, BASIS_FILE_EXT_MACRO_ROOT_CUTS)?
+                .map(|bytes| MacroRootCuts::from_bytes(&bytes))
+                .transpose()
+                .map_err(|e| format!("plan_blocks: macro root cuts: {e}"))?
+                .and_then(|cuts| cuts.into_cut(open_offset))
+        } else {
+            None
+        };
+        let first_mover = macro_cut.as_ref().map(|cut| cut.first_mover);
+        let file_wraps = decision.disposition == BlockDisposition::Mixed
+            && matches!(located, Located::At { tier: tiers::T0, macro_site: None, .. });
+        if needs_rename && !keep_only && (first_mover.is_some() || file_wraps) {
+            if let Some(rf) = member_refusal {
+                if builder.waive() {
+                    continue;
+                }
+                return Err(unplanned_refusal(sm, open_file, &file_path, rf));
+            }
+            let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
+            let root = WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+            let planned = plan_root_wraps(
+                unit,
+                at,
+                &root,
+                (old_ident, &new_tail[0]),
+                macro_cut.as_ref(),
+                basis,
+            )?;
+            let (note, pins) = match planned {
+                WrapPlan::Refuse { note, pins } => (note, pins),
+                WrapPlan::Wrap { halves, runs, pins, first_cut } => {
+                    let cut_offset = first_mover.unwrap_or(decision.body_lo);
+                    let mut segs =
+                        build_root_segments(open_file, cut_offset, decision.body_hi, runs)?;
+                    let proof = if let Some(first) = first_cut {
+                        if decision.body_lo < cut_offset {
+                            segs.segments.insert(
+                                0,
+                                RootSegment {
+                                    lo: decision.body_lo,
+                                    hi: cut_offset,
+                                    side: WorldSide::S,
+                                },
+                            );
+                        }
+                        segs.body_lo = decision.body_lo;
+                        segs.first_cut = Some(first);
+                        super::requalify::retained::check_root_cut(unit, d, &segs, &new_tail[0])
+                    } else {
+                        Ok(())
+                    };
+                    if let Err(note) = proof {
+                        (note, pins)
+                    } else {
+                        for key in pins {
+                            let display =
+                                movers.get(&key).cloned().unwrap_or_else(|| key.to_string());
+                            builder.ensure_subject(key, display);
+                        }
+                        for (file, claim) in halves {
+                            builder.push_insertion(file, claim, None, files)?;
+                            wrap_halves += 1;
+                        }
+                        wraps += segs.wraps.len() as u64;
+                        builder.set_root_segments(d, segs);
+                        if first_mover.is_some() {
+                            renamed_roots.insert(d);
+                            continue;
+                        }
+                        (String::new(), Vec::new())
+                    }
+                }
+            };
+            if !pins.is_empty() {
+                for &key in &pins {
+                    let display = movers.get(&key).cloned().unwrap_or_else(|| key.to_string());
+                    builder.ensure_subject(key, display);
+                }
+                let (file, lo, hi, anchor_tier, macro_site) =
+                    opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
+                let reason =
+                    if first_mover.is_some() { Reason::MacroBody } else { Reason::StayNotHonoured };
+                builder.push_refuse(
+                    file,
+                    lo,
+                    hi,
+                    reason,
+                    pins.clone(),
+                    pins,
+                    anchor_tier,
+                    macro_site,
+                    files,
+                )?;
+                builder.note_last_claim(note.clone().into_bytes());
+                let label = if first_mover.is_some() { "macro_body" } else { "stay_not_honoured" };
+                builder.push_note(file, lo, hi, format!("{label}: {note}").into_bytes());
+                refused += 1;
+                wrap_refused += 1;
+                continue;
+            }
+        }
         match located {
             // Tier 0 in an owned file: M1 / M3 rename, or M2 keep vote.
             Located::At { file: name_file, lo, hi, tier: tiers::T0, macro_site: None } => {
@@ -936,72 +1049,6 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             continue;
                         }
                         return Err(unplanned_refusal(sm, open_file, &file_path, rf));
-                    }
-                    // W1 (design 194r §2.4 to §2.6, WP-300): a `Mixed` root the fold
-                    // left to the map is renamed only with the wraps of every run of its
-                    // subtree, each certified from Kiln's records; any failure is the one
-                    // refusal, and then nothing of the root is written (RA).
-                    if decision.disposition == BlockDisposition::Mixed {
-                        let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
-                        let root =
-                            WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
-                        match plan_root_wraps(unit, at, &root, (old_ident, &new_tail[0]), basis)? {
-                            WrapPlan::Refuse { note, pins } => {
-                                for &k in &pins {
-                                    let disp =
-                                        movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
-                                    builder.ensure_subject(k, disp);
-                                }
-                                let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
-                                    opening_anchor(
-                                        unit,
-                                        ext.full.lo,
-                                        open_file,
-                                        open_offset,
-                                        close_offset,
-                                    );
-                                builder.push_refuse(
-                                    anc_file,
-                                    anc_lo,
-                                    anc_hi,
-                                    Reason::StayNotHonoured,
-                                    pins.clone(),
-                                    pins,
-                                    anc_tier,
-                                    anc_macro,
-                                    files,
-                                )?;
-                                builder.note_last_claim(note.clone().into_bytes());
-                                builder.push_note(
-                                    anc_file,
-                                    anc_lo,
-                                    anc_hi,
-                                    format!("stay_not_honoured: {note}").into_bytes(),
-                                );
-                                refused += 1;
-                                wrap_refused += 1;
-                                continue;
-                            }
-                            WrapPlan::Wrap { halves, runs, pins } => {
-                                for &k in &pins {
-                                    let disp =
-                                        movers.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
-                                    builder.ensure_subject(k, disp);
-                                }
-                                for (file, claim) in halves {
-                                    builder.push_insertion(file, claim, None, files)?;
-                                    wrap_halves += 1;
-                                }
-                                wraps += runs.len() as u64;
-                                let segs = build_root_segments(
-                                    open_file,
-                                    decision.body_lo,
-                                    decision.body_hi,
-                                    runs,
-                                )?;
-                                builder.set_root_segments(d, segs);
-                            }
-                        }
                     }
                     renamed_roots.insert(d);
                     builder.push_replace(
@@ -1089,6 +1136,14 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             ref_macro,
                             files,
                         )?;
+                        let cause = match ranges::body_range(unit, ext.name) {
+                            Some(body) if !file_cache.is_owned(body.range.file) => {
+                                "read_only_definition"
+                            }
+                            Some(_) => "opening_projection",
+                            None => "no_owned_body_token",
+                        };
+                        builder.note_last_claim(cause.as_bytes().to_vec());
                         refused += 1;
                     }
                 }
