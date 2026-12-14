@@ -174,6 +174,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             Ok(Some(d)) => d,
             // This observer reads the file and has no opening there: P-place says why.
             Ok(None) => {
+                trace_cut(unit, root, b, first_lo);
                 return refuse(match unit.placement_admissible(root.file, first_lo) {
                     Err(why) => placement_note(why),
                     Ok(_) => "placement:opening_mismatch".to_owned(),
@@ -195,6 +196,8 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
         let mut previous_directive_trail = false;
         for run in &decision.runs {
+            trace_cut(unit, root, b, offset32(run.lo)?);
+            trace_cut(unit, root, b, offset32(run.hi)?);
             let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
                 Ok(c) => c,
                 Err(note) => match certify_directive_run(unit, root.file, inner, run.lo, run.hi) {
@@ -239,6 +242,29 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         return refuse(format!("anonymous_projection:{:?}", refusal.reason));
     }
     Ok(WrapPlan::Wrap { halves, runs, pins })
+}
+
+/// Diagnostic only. Print typed queries without changing the wrap plan.
+fn trace_cut(unit: &Unit<'_>, root: &WrapRoot<'_>, block: u64, cut: u32) {
+    if std::env::var_os("SLIP_PROBE_WP194_CUTS").is_none() {
+        return;
+    }
+    let sm = unit.sm();
+    let name = |file| sm.file_name(file).rsplit('/').next().unwrap_or("").to_owned();
+    let point = |loc| {
+        sm.offset_of(loc).map(|(file, offset)| (name(file), offset, sm.line_col(loc)))
+    };
+    let describe = |answer: Result<_, PlacementReason>| match answer {
+        Err(PlacementReason::ConditionalArmChangesScope { chain, arm }) => {
+            let pp = unit.pp_record().expect("placement query has a PP record");
+            format!("scope chain={:?} arm={:?}", point(pp.cond(chain).hash), point(pp.cond(arm).hash))
+        }
+        Err(PlacementReason::ConditionalEntry { file }) => format!("entry file={}", name(file)),
+        value => format!("{value:?}"),
+    };
+    let global = describe(unit.placement_admissible(root.file, cut));
+    let scoped = describe(unit.placement_admissible_in(root.file, cut, root.decl));
+    eprintln!("wp194\t{}\t{}\t{block}\t{cut}\t{global}\t{scoped}", name(root.file), root.open_offset);
 }
 
 /// The bound tokens of a certified run.
