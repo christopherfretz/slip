@@ -2136,6 +2136,10 @@ fn render_summary_json(
     let mut fields = vec![
         ("plan", Value::Str(plan_id.to_string())),
         ("closed_world", Value::Bool(closed_world)),
+        (
+            "placement_a5_external_defs_neutral",
+            Value::Bool(slip_kiln::openings::probe_placement_options().a5_external_defs_neutral),
+        ),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),
         ("from", Value::Str(MigrateRule::format_path(&rule.from))),

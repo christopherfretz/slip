@@ -665,7 +665,14 @@ impl<'r> Unit<'r> {
         offset: u32,
     ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
         let pp = self.pp_record.ok_or(kiln_driver::PlacementReason::NoRecord)?;
-        kiln_driver::placement_admissible_with_evidence(self.ast, self.sm, pp, file, offset)
+        kiln_driver::placement_admissible_with_options(
+            self.ast,
+            self.sm,
+            pp,
+            file,
+            offset,
+            crate::openings::probe_placement_options(),
+        )
     }
 }
 

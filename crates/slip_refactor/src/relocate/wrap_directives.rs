@@ -4,6 +4,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::pp::{CondKind, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, Span};
+use slip_kiln::openings::PlacementAssumptions;
 use slip_model::migrate::BarrierKind;
 
 #[derive(Clone, Copy)]
@@ -43,7 +44,7 @@ pub(super) fn checked_cuts(
     file: FileId,
     opening: DeclId,
     directive: Span,
-) -> Option<Span> {
+) -> Option<(Span, PlacementAssumptions)> {
     let sm = unit.sm();
     let ((first_file, first), (last_file, last)) =
         (sm.offset_of(directive.lo)?, sm.offset_of(directive.hi)?);
@@ -54,15 +55,18 @@ pub(super) fn checked_cuts(
     if directive.hi > end {
         return None;
     }
-    let admits = |off| {
-        base.with_offset(off) <= end
-            && unit.placement_admissible(file, off).is_ok_and(|p| p.opening == opening)
+    let certify = |off| {
+        if base.with_offset(off) > end {
+            return None;
+        }
+        let evidence = unit.placement_admissible_with_evidence(file, off).ok()?;
+        (evidence.placement.opening == opening).then_some((off, evidence.assumptions))
     };
-    let lo = [Some(first), first.checked_sub(1)].into_iter().flatten().find(|&off| admits(off))?;
+    let (lo, mut assumptions) =
+        [Some(first), first.checked_sub(1)].into_iter().flatten().find_map(certify)?;
     // Bind after the final directive token, across the line ending.
-    let hi = [last.checked_add(1), last.checked_add(2)]
-        .into_iter()
-        .flatten()
-        .find(|&off| admits(off))?;
-    Some(Span::new(base.with_offset(lo), base.with_offset(hi)))
+    let (hi, trailing) =
+        [last.checked_add(1), last.checked_add(2)].into_iter().flatten().find_map(certify)?;
+    assumptions.insert(trailing);
+    Some((Span::new(base.with_offset(lo), base.with_offset(hi)), assumptions))
 }

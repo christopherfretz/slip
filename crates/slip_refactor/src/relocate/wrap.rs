@@ -198,10 +198,13 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         for run in &decision.runs {
             let cert = match certify_run(unit, root.file, inner, run.lo, run.hi, assumptions)? {
                 Ok(c) => c,
-                Err(note) => match certify_directive_run(unit, root.file, inner, run.lo, run.hi) {
-                    Some(c) => c,
-                    None => return refuse(note),
-                },
+                Err(note) => {
+                    match certify_directive_run(unit, root.file, inner, run.lo, run.hi, assumptions)
+                    {
+                        Some(c) => c,
+                        None => return refuse(note),
+                    }
+                }
             };
             let extent = cert.extent;
             let trail =
@@ -314,6 +317,7 @@ fn certify_directive_run(
     inner: DeclId,
     lo: u64,
     hi: u64,
+    assumptions: &mut PlacementAssumptions,
 ) -> Option<Certified> {
     let pp = unit.pp_record()?;
     let sm = unit.sm();
@@ -327,7 +331,9 @@ fn certify_directive_run(
         if raw_lo < lo || raw_lo - lo > 1 {
             continue;
         }
-        let Some(extent) = checked_cuts(unit, file, inner, wrap.directive) else { continue };
+        let Some((extent, evidence)) = checked_cuts(unit, file, inner, wrap.directive) else {
+            continue;
+        };
         if offset(extent.lo) != Some(lo) || offset(extent.hi) != Some(hi) {
             continue;
         }
@@ -338,6 +344,7 @@ fn certify_directive_run(
         let last = unit.tokens().token_before(wrap.directive.hi)?;
         let trail = TokenRange { lo: offset(last.lo)?, hi: offset(last.hi)? };
         if wrap.last_hash <= last.lo && trail.hi <= hi {
+            assumptions.insert(evidence);
             return Some(Certified { lead, trail, extent, directive: true });
         }
     }
