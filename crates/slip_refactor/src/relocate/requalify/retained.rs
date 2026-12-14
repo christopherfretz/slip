@@ -254,6 +254,7 @@ type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
 /// Sets up the plan's exact projection for retained declarator queries. Directive
 /// or alias replacements are outside the added-directive API. An incomplete
 /// payload is a map error; a Kiln refusal leaves the existing cure available.
+#[allow(clippy::too_many_lines, reason = "build and check the exact directive payload")]
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
@@ -496,6 +497,7 @@ using namespace sys;
                             pieces: vec![],
                             subjects: vec![],
                             rooted: false,
+                            omit_guard: false,
                             old_site: None,
                         },
                     },

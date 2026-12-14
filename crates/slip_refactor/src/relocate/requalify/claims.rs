@@ -1448,6 +1448,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 /// because it writes the target so. A pair withheld for the fallback set whose
 /// nominee has no stayers' opening in this unit's image (`fallen_unseen`) is
 /// refused ([`write_kept_pairs`]).
+#[allow(clippy::too_many_lines, reason = "emit each directive edit and its associated claims")]
 fn write_directive_edits(
     (after_image, withheld, demoted, sites): (
         &udir::AfterImage,

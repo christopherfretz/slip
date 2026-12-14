@@ -8,9 +8,10 @@ use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::ns_lookup::{
     NamespaceLookupAt, NsRef, SplitDirectivePair, SplitGuardedImport, SplitNomineeEmptiness,
+    SplitOpeningIndependence,
 };
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
-use slip_kiln::kiln::requal::RequalSession;
+use slip_kiln::kiln::requal::{AddedUsingDirective, RequalSession};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
 
@@ -164,6 +165,38 @@ fn retained_heads(
     heads
 }
 
+fn other_directives<'a>(
+    unit: &Unit<'_>,
+    image: &'a AfterImage,
+    guarded: DeclId,
+    projection: &Projection,
+) -> Option<Vec<AddedUsingDirective<'a>>> {
+    let mut additions = Vec::new();
+    for (&other, applied) in image.iter().filter(|&(other, _)| *other != guarded) {
+        match &applied.edit {
+            UdirEdit::Pair { file, at, path, rooted: false, omit_guard: false, .. } => {
+                additions.push((
+                    other,
+                    added_directive(
+                        unit,
+                        other,
+                        *file,
+                        *at,
+                        path,
+                        Some(&projection.pair_boundaries),
+                    )
+                    .ok()?,
+                ));
+            }
+            UdirEdit::RefuseVisibility { .. } => {}
+            // The Kiln query models one rooted nomination replacement.
+            UdirEdit::Pair { .. } | UdirEdit::Retarget { .. } => return None,
+        }
+    }
+    additions.sort_unstable_by_key(|(decl, _)| *decl);
+    Some(additions.into_iter().map(|(_, directive)| directive).collect())
+}
+
 fn decide(
     unit: &Unit<'_>,
     world: &World<'_>,
@@ -188,35 +221,14 @@ fn decide(
     if heads.is_empty() {
         return Some(Decision::Keep);
     }
-    let projection = Projection::from_openings(unit, &world.retained_openings()?).ok()?;
+    let projection = Projection::from_openings(unit, &world.placed_openings()?).ok()?;
+    let unresolved = world.unresolved_openings();
+    let watched: Vec<_> = heads.iter().map(|head| head.terminal).collect();
     let pp = unit.pp_record()?;
-    let mut additions = Vec::new();
-    for (&other, applied) in image.iter().filter(|&(other, _)| *other != decl) {
-        match &applied.edit {
-            UdirEdit::Pair { file, at, path, rooted: false, omit_guard: false, .. } => {
-                additions.push((
-                    other,
-                    added_directive(
-                        unit,
-                        other,
-                        *file,
-                        *at,
-                        path,
-                        Some(&projection.pair_boundaries),
-                    )
-                    .ok()?,
-                ));
-            }
-            UdirEdit::RefuseVisibility { .. } => {}
-            // The Kiln query models one rooted nomination replacement.
-            UdirEdit::Pair { .. } | UdirEdit::Retarget { .. } => return None,
-        }
-    }
-    additions.sort_unstable_by_key(|(decl, _)| *decl);
-    let added: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
+    let added = other_directives(unit, image, decl, &projection)?;
     let retained: Vec<_> = std::iter::once(old_root).chain(path.iter().skip(1).copied()).collect();
     let session = |guard| {
-        RequalSession::with_split_directive_pair(
+        let session = RequalSession::with_split_directive_pair(
             ast,
             sm,
             pp,
@@ -225,7 +237,16 @@ fn decide(
             &added,
             SplitDirectivePair { retained_directive: decl, retained: &retained, guard },
         )
-        .ok()
+        .ok()?;
+        // This payload replaces the guarded pair's old leg and inserts the
+        // other legs. It contains no implicit rewrites of other directives.
+        if !session.respelled_directives().is_empty() {
+            return None;
+        }
+        (unresolved.is_empty()
+            || session.split_directive_pair_independence(&unresolved, &watched)
+                == SplitOpeningIndependence::Independent)
+            .then_some(session)
     };
     let guarded = session(Some(SplitGuardedImport { at: anchor, target: path, id: at }))?;
     let preserves = |session: &RequalSession<'_, '_>, head: &Head| {
@@ -255,4 +276,169 @@ fn decide(
         return Some(Decision::Refuse);
     }
     Some(Decision::Omit)
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::ParseOptions;
+    use slip_kiln::kiln::ast::NsCounterfactual;
+    use slip_kiln::tree::Tree;
+    use slip_model::edits::{Reason, tiers};
+    use slip_model::transform::Ownership;
+    use slip_model::{FileRef, Piece};
+
+    use super::*;
+    use crate::case_scratch::Scratch;
+    use crate::relocate::blocks::{MigrateClaimBuilder, opening_anchor, opening_file_span};
+    use crate::relocate::requalify::udir::Applied;
+
+    fn world_with_refused_opening<'u>(unit: &'u Unit<'u>) -> World<'u> {
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let main = unit.main_file().unwrap();
+        let position = |at| sm.offset_of(at).map(|(f, b)| (f, u64::from(b))).unwrap();
+        let roots: Vec<_> = ast.namespace_defs().filter(|n| n.parent == ast.tu).collect();
+        let moved = roots.iter().find(|n| position(n.namespace_kw).0 == main).unwrap();
+        let early = roots
+            .iter()
+            .find(|n| sm.file_name(position(n.namespace_kw).0).ends_with("early.h"))
+            .unwrap();
+        let files = |f| {
+            let bytes = sm.original_bytes(f)?;
+            Some(FileRef {
+                path: unit.real_path(f)?.to_vec(),
+                size: bytes.len() as u64,
+                content: slip_model::hash::content_digest(&bytes),
+            })
+        };
+        let ownership =
+            Ownership { owned: vec![files(main).unwrap().path], readonly: vec![], rebuilt: vec![] };
+        let mut builder = MigrateClaimBuilder::new();
+        let span = moved.name.unwrap();
+        builder
+            .push_replace(
+                main,
+                position(span.lo).1,
+                position(span.hi).1,
+                vec![Piece::Literal(b"acme".to_vec())],
+                vec![],
+                tiers::T0,
+                None,
+                &files,
+            )
+            .unwrap();
+        let span = ast.decl_extents.get(early.decl).unwrap().full;
+        let (file, offset) = position(span.lo);
+        let end = opening_file_span(sm, span).map(|(_, _, hi)| hi);
+        let (file, lo, hi, tier, macro_site) = opening_anchor(unit, span.lo, file, offset, end);
+        builder
+            .push_refuse(
+                file,
+                lo,
+                hi,
+                Reason::StayNotHonoured,
+                vec![],
+                vec![],
+                tier,
+                macro_site,
+                &files,
+            )
+            .unwrap();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let world = World::build(unit, &rule, &ownership, &builder).unwrap();
+        assert_eq!(world.unresolved_openings(), [early.decl]);
+        world
+    }
+
+    /// WP-442 / Kiln WP-5254: a sibling namespace in an unresolved root can
+    /// be independent, while an unresolved opening of the guarded nominee
+    /// prevents the omission.
+    #[test]
+    fn wp442_omits_a_guard_only_when_unresolved_openings_are_independent() {
+        let main = b"#include \"early.h\"\n#include \"keep.h\"\n\
+            namespace legacy { struct Moved {}; }\n\
+            using namespace legacy;\nusing namespace cl;\nvoid cl::keep() {}\n";
+        let keep = b"namespace legacy::cl { void keep(); }\n";
+        for (name, omitted) in [("sys", true), ("cl", false)] {
+            let early = format!("namespace legacy {{ namespace {name} {{ int other; }} }}\n");
+            let scratch = Scratch::in_test_root_or_temp("wp442-opening-independence").unwrap();
+            let tree = Tree::new(
+                &scratch,
+                name,
+                &[("main.cpp", main), ("early.h", early.as_bytes()), ("keep.h", keep)],
+            )
+            .unwrap();
+            let observer = tree.observer("main.cpp", "c++17", &[]);
+            let mut options = ParseOptions::default();
+            options.pp_record = true;
+            options.written = true;
+            let (_, checked) = tree
+                .parse(&observer, &options, |unit| {
+                    assert_eq!(unit.errors(), 0);
+                    let ast = unit.ast();
+                    let sm = unit.sm();
+                    let position = |at| sm.offset_of(at).map(|(f, b)| (f, u64::from(b))).unwrap();
+                    let world = world_with_refused_opening(unit);
+                    let sym = |text| ast.symbols().intern(text);
+                    let (old, new, cl) = (sym("legacy"), sym("acme"), sym("cl"));
+                    let mut image = AfterImage::new();
+                    let mut pair = None;
+                    for (_, row) in ast
+                        .written_refs
+                        .iter()
+                        .filter(|(_, row)| row.role == RefRole::UsingDirective)
+                    {
+                        let using = row.enclosing.unwrap();
+                        let target = ast.using_target(using).unwrap();
+                        let nested = ast.decls.get(target).name().as_ident() == Some(cl);
+                        if nested {
+                            pair = Some((using, target));
+                        }
+                        let semi = ast.decl_extents.get(using).unwrap().semi().unwrap();
+                        let (file, semi_lo) = position(semi.lo);
+                        let path = if nested { vec![new, cl] } else { vec![new] };
+                        let after =
+                            if nested { DirectiveAfter::PairGuarded } else { DirectiveAfter::Pair };
+                        image.insert(
+                            using,
+                            Applied {
+                                after,
+                                edit: UdirEdit::Pair {
+                                    file,
+                                    at: position(semi.hi).1,
+                                    semi_lo,
+                                    pieces: vec![],
+                                    path,
+                                    subjects: vec![],
+                                    rooted: false,
+                                    omit_guard: false,
+                                    old_site: None,
+                                },
+                            },
+                        );
+                    }
+                    let (pair, target) = pair.unwrap();
+                    let (terminal, row) = ast
+                        .written_refs
+                        .iter()
+                        .find(|(_, row)| row.role == RefRole::Redecl)
+                        .unwrap();
+                    let QualLink::Entry(first) = row.qualifier.link() else {
+                        panic!("expected the written cl qualifier")
+                    };
+                    let original =
+                        NamespaceLookupAt::new(ast, sm, &NsCounterfactual::NONE).unwrap();
+                    let heads = [Head {
+                        terminal,
+                        first,
+                        expected: vec![original.namespace(NsRef::Real(target)).unwrap()],
+                    }];
+                    let decision =
+                        decide(unit, &world, &image, pair, &[new, cl], (old, new), &heads);
+                    assert_eq!(matches!(decision, Some(Decision::Omit)), omitted, "{name}");
+                })
+                .unwrap();
+            checked.expect("Kiln parsed the pair fixture");
+        }
+    }
 }
