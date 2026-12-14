@@ -272,6 +272,7 @@ mod wp383_tests;
 mod tests;
 
 pub use gpat::RelaxScope;
+pub mod forwarders;
 pub use kiln::ast::DeclId;
 pub use names::display_name;
 pub use ns_refs::{NamespaceOpening, NamespacePart};
@@ -459,6 +460,8 @@ pub struct Output {
     /// work package WP-187), sorted by `(class, key, digest)`. Empty when
     /// `Relax` is not given or no site fires.
     pub relaxed: Vec<RelaxedUnit>,
+    /// Optional in-memory Verify proposal, separate from strict digests.
+    pub forwarder_projection: Option<Box<forwarders::Projection>>,
     /// What each failed substitution attempt unit's selection places
     /// prove (`attempts.rs`, WP-345), sorted by `(key, digest)`; part of
     /// no digest and of no shard. The comparison reads it only through

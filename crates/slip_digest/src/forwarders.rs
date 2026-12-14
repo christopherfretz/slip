@@ -1,0 +1,292 @@
+//! Verify-only projection of declared namespace function forwarders.
+//! A shadow's target comes from Kiln's typed shadow record.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+
+use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::types::Nns;
+use slip_kiln::kiln::ast::{Ast, DeclId, NnsId};
+use slip_model::Digest;
+use slip_model::declared::{Forwarder, ForwarderEvidence, ForwarderUnits};
+use slip_model::digests::GroupClass;
+use slip_model::keys::{Key, KeyKind, Name, Parent};
+
+use crate::keys::KeyRes;
+use crate::owned::ProbeKey;
+use crate::units::Written;
+use crate::walk::Walk;
+use crate::{Input, Options, Output, Relax};
+
+mod routes;
+
+#[derive(Default)]
+pub(crate) struct Edits {
+    pub omit: BTreeSet<DeclId>,
+    pub found: BTreeMap<DeclId, DeclId>,
+}
+
+impl Walk<'_> {
+    /// Replace only exact recorded shadow elements in ordinary found sets.
+    pub(crate) fn forwarded_found<'d>(&self, found: &'d [DeclId]) -> Cow<'d, [DeclId]> {
+        if let Some(edits) = self.forwarders
+            && self.in_key == 0
+            && self.probe == 0
+            && found.iter().any(|d| edits.found.contains_key(d))
+        {
+            return Cow::Owned(
+                found.iter().map(|d| edits.found.get(d).copied().unwrap_or(*d)).collect(),
+            );
+        }
+        Cow::Borrowed(found)
+    }
+}
+
+/// Readings of actual using-declarations and a proposed post-image view.
+/// Verify must validate every evidence row against the strict pre-image
+/// before comparing the proposed view. The original Output stays strict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Projection {
+    pub evidence: Vec<ForwarderEvidence>,
+    pub proposed: Option<Output>,
+}
+
+pub fn digest(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<Relax<'_>>,
+    declared: &[Forwarder],
+) -> Output {
+    let (mut strict, evidence, edits) =
+        crate::walk::run_relaxed(input, options, kept, relax, |walk, written, output| {
+            let (evidence, edits) = collect(walk, written, declared);
+            (output, evidence, edits)
+        });
+    if evidence.is_empty() {
+        return strict;
+    }
+    let proposed = evidence.iter().all(|row| row.check.is_ok()).then(|| {
+        let all = Options { detail: crate::Detail::All, ..*options };
+        crate::walk::run_forwarded(input, &all, kept, None, &edits)
+    });
+    strict.forwarder_projection = Some(Box::new(Projection { evidence, proposed }));
+    strict
+}
+
+fn collect(
+    w: &mut Walk<'_>,
+    written: &[Written],
+    declared: &[Forwarder],
+) -> (Vec<ForwarderEvidence>, Edits) {
+    let mut edits = Edits::default();
+    let mut evidence = Vec::new();
+    if declared.is_empty() {
+        return (evidence, edits);
+    }
+    let using_units = written
+        .iter()
+        .filter(|row| matches!(row.kind, KeyKind::UsingDeclaration | KeyKind::UsingShadow))
+        .filter_map(|row| row.entity.map(|d| (d, row)))
+        .collect::<BTreeMap<_, _>>();
+    let ast = w.ast;
+    let mut matched = BTreeMap::new();
+    for u in ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Using) {
+        let Some((forwarder, scope, qualifier, nns)) = identity(w, u) else {
+            continue;
+        };
+        if declared.binary_search(&forwarder).is_err() {
+            continue;
+        }
+        let row = using_units.get(&w.entity(u)).copied();
+        let check = certify(w, u, (&scope, &qualifier, nns), &using_units);
+        let check = check.map(|(units, shadows)| {
+            matched.insert(u, evidence.len());
+            edits.omit.insert(w.entity(u));
+            for (shadow, target) in shadows {
+                edits.omit.insert(w.entity(shadow));
+                edits.found.insert(shadow, target);
+            }
+            units
+        });
+        evidence.push(ForwarderEvidence {
+            forwarder,
+            file: w.unit_file(u).to_vec(),
+            offset: w.sm.offset_of(ast.decls.get(u).loc()).map(|(_, offset)| u64::from(offset)),
+            unit: row.map(|unit| unit.key),
+            check,
+        });
+    }
+    routes::collect(w, written, &matched, &mut evidence);
+    (evidence, edits)
+}
+
+type Identity = (Forwarder, Vec<Name>, Vec<Name>, NnsId);
+
+fn identity(w: &mut Walk<'_>, u: DeclId) -> Option<Identity> {
+    let ast = w.ast;
+    let scope = namespace_path(ast, ast.decls.lexical_ctx(u)?)?;
+    let nns = ast.using_qualifier(u)?;
+    let qualifier = match ast.types.nns_view(nns) {
+        Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => namespace_path(ast, ns)?,
+        _ => return None,
+    };
+    let (name, None) = crate::expr_dep::decl_name(w, ast.decls.get(u).name().to_raw())? else {
+        return None;
+    };
+    let id =
+        Forwarder { scope: namespace_key(&scope)?, qualifier: namespace_key(&qualifier)?, name };
+    Some((id, scope, qualifier, nns))
+}
+
+fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<Name>> {
+    let mut path = Vec::new();
+    for _ in 0..64 {
+        if ns == ast.tu {
+            path.reverse();
+            return (!path.is_empty()).then_some(path);
+        }
+        let node = ast.decls.get(ns);
+        if node.kind() != DeclKind::Namespace {
+            return None;
+        }
+        let slip_kiln::kiln::ast::names::DeclNameView::Identifier(name) =
+            ast.names.view(node.name())
+        else {
+            return None;
+        };
+        path.push(Name::Identifier(ast.symbols().as_str(name).as_bytes().to_vec()));
+        ns = ast.semantic_parent(ns)?;
+    }
+    None
+}
+
+fn namespace_key(path: &[Name]) -> Option<Digest> {
+    let mut parent = Parent::Root;
+    for name in path {
+        parent = Parent::Unit(
+            Key { parent, kind: KeyKind::Namespace, name: name.clone(), disc: None }.id(),
+        );
+    }
+    match parent {
+        Parent::Unit(key) => Some(key),
+        _ => None,
+    }
+}
+
+fn rooted_qualifier(ast: &Ast, mut nns: NnsId, path: &[Name]) -> bool {
+    for len in (1..=path.len()).rev() {
+        let Nns::Namespace { prefix: Some(prefix), ns } = ast.types.nns_view(nns) else {
+            return false;
+        };
+        if namespace_path(ast, ns).as_deref() != Some(&path[..len]) {
+            return false;
+        }
+        nns = prefix;
+    }
+    matches!(ast.types.nns_view(nns), Nns::Global)
+}
+
+/// The answer says whether the qualifier is physically in the migration
+/// destination. Verify rules point from that root back to the source.
+fn counterpart(w: &Walk<'_>, scope: &[Name], qualifier: &[Name]) -> Option<bool> {
+    let ((scope_root, scope_path), (qualifier_root, qualifier_path)) =
+        (scope.split_first()?, qualifier.split_first()?);
+    if scope_path != qualifier_path {
+        return None;
+    }
+    let mut matches = w.rules.rules().iter().filter_map(|rule| {
+        if rule.kind != KeyKind::Namespace
+            || rule.parent != Parent::Root
+            || rule.to_parent != Parent::Root
+            || rule.disc.is_some()
+        {
+            return None;
+        }
+        if &rule.name == qualifier_root && &rule.to_name == scope_root {
+            Some(true)
+        } else if &rule.name == scope_root && &rule.to_name == qualifier_root {
+            Some(false)
+        } else {
+            None
+        }
+    });
+    let direction = matches.next()?;
+    matches.next().is_none().then_some(direction)
+}
+
+type ShadowTargets = Vec<(DeclId, DeclId)>;
+
+fn certify(
+    w: &mut Walk<'_>,
+    u: DeclId,
+    (scope, qualifier, nns): (&[Name], &[Name], NnsId),
+    written: &BTreeMap<DeclId, &Written>,
+) -> Result<(ForwarderUnits, ShadowTargets), &'static str> {
+    let ast = w.ast;
+    let destination = counterpart(w, scope, qualifier).ok_or("namespaces are not counterparts")?;
+    if !rooted_qualifier(ast, nns, qualifier)
+        || ast.semantic_parent(u).and_then(|p| namespace_path(ast, p)).as_deref() != Some(scope)
+    {
+        return Err("using-declaration lacks a direct rooted namespace qualifier and scope");
+    }
+    let location = ast.decls.get(u).loc();
+    if w.sm.expansion_loc(location) != location || !w.owned(u) || w.sm.offset_of(location).is_none()
+    {
+        return Err("using-declaration is not written directly in owned code");
+    }
+    let key_of = |d, kind| match written.get(&d) {
+        Some(row)
+            if row.class == GroupClass::Declared && row.kind == kind && row.causes().is_empty() =>
+        {
+            Ok(row.key)
+        }
+        _ => Err("using-declaration or shadow has no determinate declaration unit"),
+    };
+    let mut units = ForwarderUnits {
+        added: vec![key_of(w.entity(u), KeyKind::UsingDeclaration)?],
+        targets: Vec::new(),
+        destination: Vec::new(),
+        routes: Vec::new(),
+    };
+    let mut shadows = Vec::new();
+    if ast.using_shadows(u).len() == 0 {
+        return Err("using-declaration introduces no shadow");
+    }
+    for shadow in ast.using_shadows(u) {
+        if ast.decls.get(shadow).kind() != DeclKind::UsingShadow
+            || ast.shadow_using(shadow) != Some(u)
+            || ast.shadow_hider(shadow).is_some()
+            || ast.shadow_named(shadow).is_some()
+        {
+            return Err("using-declaration does not introduce a direct visible function shadow");
+        }
+        let target = ast.using_target(shadow).ok_or("shadow has no recorded target")?;
+        if !matches!(ast.decls.get(target).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+            || ast.spec_info(target).is_some()
+            || ast.decls.get(target).name() != ast.decls.get(u).name()
+            || ast.semantic_parent(target).and_then(|p| namespace_path(ast, p)).as_deref()
+                != Some(qualifier)
+        {
+            return Err("shadow target is not a direct namespace-scope function");
+        }
+        let KeyRes::Key { id, kind: KeyKind::Function | KeyKind::FunctionTemplate, cause: None } =
+            w.key(target)
+        else {
+            return Err("function has no determinate comparison key");
+        };
+        if destination {
+            if w.existing_res(target) != (false, None) {
+                return Err("shadow targets a destination resident");
+            }
+            let ProbeKey::Key(raw) = w.probe_u(target) else {
+                return Err("function has no determinate unmapped key");
+            };
+            units.destination.push(raw);
+        }
+        units.added.push(key_of(w.entity(shadow), KeyKind::UsingShadow)?);
+        units.targets.push(id);
+        shadows.push((shadow, target));
+    }
+    Ok((units, shadows))
+}

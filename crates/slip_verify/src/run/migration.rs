@@ -8,6 +8,8 @@ use slip_model::spellings::Spellings;
 use slip_model::verdict::FindingKind;
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
+use crate::forwarders::{ForwarderObservation, ForwarderUse, REFUSED_COUNTER_PREFIX};
+
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
 
 /// The canonical file, its pre-image content, and the half-open byte range.
@@ -203,6 +205,12 @@ pub struct MigrationReport {
     pub forwarder_diagnostic_points: BTreeSet<(usize, u64)>,
     /// Known determinate mismatch groups. Keyed by their normalized unit ID.
     pub forwarder_comparison_keys: BTreeSet<Digest>,
+    /// Failed declared-forwarder identities by exact post-image reader.
+    pub forwarder_refusals: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// Exact post-image declarations whose own forwarder checks passed.
+    pub forwarder_observations: BTreeMap<Digest, BTreeSet<ForwarderObservation>>,
+    /// Kiln routes through declared forwarders, anchored to the same readers.
+    pub forwarder_uses: BTreeMap<Digest, BTreeSet<ForwarderUse>>,
 }
 
 impl MigrationReport {
@@ -226,6 +234,9 @@ pub(super) struct ObserverRow {
     /// The ordinary section already accepted by `Report::read_sections`.
     spellings: Option<Spellings>,
     diagnostics: Option<PhysicalErrors>,
+    forwarder_refusals: BTreeSet<Digest>,
+    forwarder_observations: BTreeSet<ForwarderObservation>,
+    forwarder_uses: BTreeSet<ForwarderUse>,
 }
 
 impl ObserverRow {
@@ -255,7 +266,37 @@ impl ObserverRow {
         } else {
             None
         };
-        Self { id, state, post_scope_known, post_files, spellings, diagnostics: None }
+        let counters = post
+            .filter(|_| {
+                overlay.is_some()
+                    && post_scope_known
+                    && matches!(state, State::Verified | State::Mismatch)
+            })
+            .into_iter()
+            .flat_map(|s| &s.counters)
+            .filter(|c| c.value == 1)
+            .map(|c| c.name.as_str());
+        let forwarder_refusals = counters
+            .clone()
+            .filter_map(|name| {
+                (state == State::Mismatch).then_some(())?;
+                Digest::from_hex(name.strip_prefix(REFUSED_COUNTER_PREFIX)?)
+            })
+            .collect();
+        let forwarder_observations =
+            counters.clone().filter_map(ForwarderObservation::from_counter).collect();
+        let forwarder_uses = counters.filter_map(ForwarderUse::from_counter).collect();
+        Self {
+            id,
+            state,
+            post_scope_known,
+            post_files,
+            spellings,
+            diagnostics: None,
+            forwarder_refusals,
+            forwarder_observations,
+            forwarder_uses,
+        }
     }
 
     fn spelling_answer(&self, index: usize) -> SiteAnswer {
@@ -363,12 +404,19 @@ impl MigrationReport {
                             obj(vec![("path", bytes(&s.path)), ("lo", uv(s.lo)), ("hi", uv(s.hi))])
                         })
                         .collect();
-                    obj(vec![
+                    let mut fields = vec![
                         ("observer", digest(&row.observer)),
                         ("verdict", Value::Str(row.tier.name().to_owned())),
                         ("reasons", Value::Array(reasons)),
                         ("sites", Value::Array(sites)),
-                    ])
+                    ];
+                    if let Some(ids) = self.forwarder_refusals.get(&row.observer) {
+                        fields.push((
+                            "forwarder_refusals",
+                            Value::Array(ids.iter().map(digest).collect()),
+                        ));
+                    }
+                    obj(fields)
                 })
                 .collect(),
         )
@@ -573,6 +621,24 @@ impl Report {
             ))
             .filter_map(|g| g.shown.key)
             .collect();
+        let forwarder_refusals = site_overlay
+            .into_iter()
+            .flat_map(|_| readers.values())
+            .filter(|row| !row.forwarder_refusals.is_empty())
+            .map(|row| (row.id, row.forwarder_refusals.clone()))
+            .collect();
+        let forwarder_observations = site_overlay
+            .into_iter()
+            .flat_map(|_| readers.values())
+            .filter(|row| !row.forwarder_observations.is_empty())
+            .map(|row| (row.id, row.forwarder_observations.clone()))
+            .collect();
+        let forwarder_uses = site_overlay
+            .into_iter()
+            .flat_map(|_| readers.values())
+            .filter(|row| !row.forwarder_uses.is_empty())
+            .map(|row| (row.id, row.forwarder_uses.clone()))
+            .collect();
         Some(MigrationReport {
             verdict,
             run_wide_failure,
@@ -584,6 +650,9 @@ impl Report {
             unparsed_files,
             forwarder_diagnostic_points,
             forwarder_comparison_keys,
+            forwarder_refusals,
+            forwarder_observations,
+            forwarder_uses,
         })
     }
 
