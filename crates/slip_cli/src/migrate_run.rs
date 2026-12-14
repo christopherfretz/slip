@@ -48,7 +48,8 @@ use slip_reduce::fold::{
 use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
     PinSplit, RefusalPins, collect_refusal_pins_deferring, count_edit_set_refusals,
-    directive_contests, macro_edits_by_tier, pins_by_class_deferring, require_harness_gate,
+    directive_contests, lookup_retries, macro_edits_by_tier, pins_by_class_deferring,
+    require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
@@ -801,7 +802,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut contests = directive_contests(&edit_set)
             .new_only(&fallback.iter().chain(judge_driver.pair_origins()).cloned().collect());
         contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
-        let deferred = judge::places(&edit_set, &judge_counts.deferred);
+        let retries = lookup_retries(&edit_set, &pins.adopted, &pins.retried_openings);
+        let mut deferred = judge::places(&edit_set, &judge_counts.deferred);
+        deferred.extend(retries.keys().copied());
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
@@ -832,7 +835,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let stop_reason = match step {
             Step::Stop("pin_none")
                 if a.residue_budget != 0
-                    && judge_counts.deferred.is_empty()
+                    && deferred.is_empty()
                     && let Some(proposals) = &residue_proposals =>
             {
                 let readers = residue_readers(&edit_set, &tracks);
@@ -882,6 +885,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 pins.adopted.extend(new_pins);
                 if !refusal_pins.fallback_grows {
                     pins.pairs.clear();
+                    pins.retried_openings.extend(retries.into_values());
                 }
                 let before = fallback.len();
                 fallback.extend(contests.sites);
@@ -1244,6 +1248,7 @@ fn next_step(
 #[derive(Default)]
 struct RunPins {
     adopted: BTreeSet<Digest>,
+    retried_openings: BTreeSet<Digest>,
     pairs: BTreeSet<Digest>,
     pair_pin_none: bool,
 }

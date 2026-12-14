@@ -405,6 +405,21 @@ impl<'u> World<'u> {
         !self.refused.is_empty()
     }
 
+    /// The block claim that prevents a split session, when there is exactly
+    /// one refused root and its physical anchor is known.
+    pub(super) fn split_blocker(&self, unit: &Unit<'_>) -> Option<(FileId, u64, u64)> {
+        let root = *self.refused.iter().next()?;
+        if self.refused.len() != 1 || !self.roots.contains_key(&root) {
+            return None;
+        }
+        let extent = self.ast.decl_extents.get(root)?;
+        let (open_file, open_offset) = opening_start(self.sm, extent.full)?;
+        let close = opening_file_span(self.sm, extent.full).map(|(_, _, hi)| hi);
+        let (file, lo, hi, _, _) =
+            opening_anchor(unit, extent.full.lo, open_file, open_offset, close);
+        Some((file, lo, hi))
+    }
+
     /// Every opening the plan renames, along with its W1 runs when it wraps.
     /// A refused opening leaves the planned partition unknown.
     pub(super) fn retained_openings(&self) -> Option<Vec<(DeclId, Option<&RootSegments>)>> {

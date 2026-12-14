@@ -44,10 +44,11 @@ use slip_kiln::kiln::ast::written_refs::{
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
 use slip_kiln::kiln::requal::{
-    MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
-    respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
+    LandingReason, MemberDeclaratorForm, RequalReason, RequalSession, SplitSegmentRefusal,
+    UnchangedDeclarator, projected_respell_target, respell_admissible,
+    respell_admissible_projected, respell_member_declarator_admissible,
     respell_member_declarator_in_place, respell_namespace_declarator_admissible,
-    respell_out_of_line_in_place,
+    respell_out_of_line_in_place, respell_stringized_argument_admissible,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Span};
@@ -333,6 +334,56 @@ pub(super) fn spell(
 ) -> Result<Spelled, Why> {
     let out = pieces_of(ask, keys, rung.into(), side, view, None)?;
     checked(ask, out.candidate).map(|candidate| candidate.spelling)
+}
+
+/// Whether the exact split query can replace the nominal lookup check.
+pub(super) fn split_lookup_site(ask: &Ask<'_>) -> bool {
+    let terminal = ask.unit.ast().written_refs.get(ask.terminal);
+    !ask.head
+        && !ask.refuse_wrapped_retained
+        && !matches!(
+            terminal.role,
+            RefRole::Redecl
+                | RefRole::SpecTarget
+                | RefRole::UsingDirective
+                | RefRole::NamespaceAlias
+        )
+}
+
+/// Certify a reference against the concrete edits in the block plan.
+pub(super) fn split_lookup_spelling(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    session: &RequalSession<'_, '_>,
+) -> Result<Spelled, Why> {
+    let (components, global) = chain(ask.unit.ast(), ask.anchor)?;
+    if components.len() != ask.qualifiers.len() + 1 {
+        return Err(R::QualifierCountMismatch.into());
+    }
+    let anchor = anchor_piece(ask, keys, false)?;
+    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
+    let replaced = u8::try_from(ask.qualifiers.len()).map_err(|_| R::MacroSplitTooDeep)?;
+    let prefix = match respell_admissible_projected(session, ask.anchor, replaced, true) {
+        Err(RequalReason::Landing(LandingReason::Stringized))
+            if ask.tier == Tier::MacroArgument =>
+        {
+            let target = projected_respell_target(session, ask.anchor, replaced)
+                .map_err(|_| R::MacroSplitKilnRefused)?;
+            // The ordinary argument-fate join and G-str still have to account
+            // for every copy of this edit and for its changed diagnostic literal.
+            respell_stringized_argument_admissible(session, ask.anchor, replaced, target, true)
+                .map(|(prefix, _)| prefix)
+        }
+        answer => answer,
+    }
+    .map_err(|_| R::MacroSplitKilnRefused)?;
+    let symbols = ask.unit.ast().symbols();
+    let path = prefix.iter().map(|part| part.as_str(symbols).as_bytes().to_vec()).collect();
+    let candidate = BuiltSpelling::certified(
+        Spelled::Replace(spelled(true, path, anchor, 3)),
+        JudgeRung::Rooted,
+    );
+    checked(ask, candidate.candidate).map(|candidate| candidate.spelling)
 }
 
 /// Produce P0's candidate and the later rungs for one reader. A refused
