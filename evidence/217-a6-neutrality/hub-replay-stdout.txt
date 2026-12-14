@@ -1,0 +1,19 @@
+    Finished `test` profile [unoptimized] target(s) in 3m 35s
+     Running tests/zz_a6_neutrality_replay.rs ($BUILD/target-m177g/debug/deps/zz_a6_neutrality_replay-dbd62e01db5c5383)
+
+running 1 test
+observer	343e7f57c74c00378fedd608e57a063481059c6d198c74a1d6fa4b0d6e4602db	$CORPUS/llvm/src/llvm/lib/Support/UnicodeNameToCodepointGenerated.cpp
+skipped-live-elsewhere	Some(("$WORKTREE/kiln/resource/include/stddef.h", 4178))	<__stddef_null.h>	HeaderName	Unresolved
+neutrality	Owner	Unknown(NeverEnteredHeader)
+neutrality	Pointer	Unknown(NeverEnteredHeader)
+neutrality	gsl	Unknown(NeverEnteredHeader)
+neutrality	nodiscard	Unknown(NeverEnteredHeader)
+neutrality	visibility	Unknown(NeverEnteredHeader)
+neutrality	UINT64_MAX	Unknown(MacroAlias)
+definition	UINT64_MAX	File	Some(("/usr/include/stdint.h", 3001))	Some("# define UINT64_MAX\t\t(__UINT64_C(18446744073709551615))")
+neutrality	__UINT64_MAX__	Unknown(NeverEnteredHeader)
+definition	__UINT64_MAX__	Predefined	Some(("<built-in>", 14813))	Some("#define __UINT64_MAX__ 18446744073709551615UL")
+test report_neutrality_refusals ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.39s
+
