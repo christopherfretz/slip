@@ -745,3 +745,89 @@ fn wp218_lookup_over_a_guarded_reopening() {
         assert_eq!(checked, Some(()));
     }
 }
+
+/// WP-218 probe. An arbitrary generated opening may shift a token paste,
+/// but the exact in-place opening keeps its original line.
+#[test]
+fn wp218_position_builtin_in_place() {
+    use slip_kiln::kiln::ast::written_refs::RefRole;
+    use slip_kiln::kiln::ast::{NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
+    use slip_kiln::kiln::requal::{RequalSession, respell_admissible_projected};
+
+    const SOURCE: &str =
+        include_str!("../../../../evidence/218-pin-census/repros/position-builtin/main.cpp");
+    const HEADER: &str =
+        include_str!("../../../../evidence/218-pin-census/repros/position-builtin/dep/lookup.h");
+    let scratch = case_scratch::Scratch::from_root(common::work_root, "wp218-position").unwrap();
+    let tree = Tree::new(
+        &scratch,
+        "before",
+        &[("m.cpp", SOURCE.as_bytes()), ("dep/lookup.h", HEADER.as_bytes())],
+    )
+    .unwrap();
+    let observer = tree.observer("m.cpp", "c++17", &[]);
+    let mut options = ParseOptions::default();
+    options.written = true;
+    options.pp_record = true;
+    let (shard, checked) = tree
+        .parse(&observer, &options, |unit| {
+            assert_eq!(unit.errors(), 0);
+            let ast = unit.ast();
+            let file = unit.main_file().unwrap();
+            let legacy = ast.symbols().intern("legacy");
+            let acme = ast.symbols().intern("acme");
+            let detail = ast.symbols().intern("detail");
+            let root = ast
+                .namespace_defs()
+                .find(|opening| {
+                    ast.decls.get(opening.decl).name().as_ident() == Some(legacy)
+                        && unit
+                            .sm()
+                            .offset_of(opening.namespace_kw)
+                            .is_some_and(|(fid, _)| fid == file)
+                })
+                .unwrap()
+                .decl;
+            let child = ast
+                .namespace_defs()
+                .find(|opening| ast.decls.get(opening.decl).name().as_ident() == Some(detail))
+                .unwrap()
+                .decl;
+            let cf = NsCounterfactual {
+                new_ns: &[NewNs { parent: NsRef::Real(ast.tu), name: acme, inline: false }],
+                rehome_ns: &[(child, NsRef::New(0))],
+                ..NsCounterfactual::NONE
+            };
+            assert_eq!(
+                resolve_ns_path(ast, &cf, NsRef::Real(ast.tu), &[acme, detail]),
+                Err(NsViewError::PositionBuiltin)
+            );
+            let session = RequalSession::with_retained_openings(
+                ast,
+                unit.sm(),
+                unit.pp_record().unwrap(),
+                &[root],
+                acme,
+                &[],
+            )
+            .unwrap();
+            let start = SOURCE.find("detail::f(S{})").unwrap() as u32;
+            for (offset, role, prefix) in [(8, RefRole::Expr, 1), (10, RefRole::Type, 0)] {
+                let (row, _) = ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, row)| {
+                        row.role == role
+                            && unit.sm().offset_of(row.range.lo) == Some((file, start + offset))
+                    })
+                    .unwrap();
+                assert_eq!(
+                    respell_admissible_projected(&session, row, prefix, true),
+                    Ok(vec![acme, detail])
+                );
+            }
+        })
+        .unwrap();
+    assert_eq!(shard.outcome.status, slip_model::Status::Ok);
+    assert_eq!(checked, Some(()));
+}

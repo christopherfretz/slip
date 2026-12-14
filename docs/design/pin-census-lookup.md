@@ -32,3 +32,9 @@ The potential active ranges put 276 control keys exclusively in file text, 79 ex
 The reduction in `evidence/218-pin-census/repros/guarded-reopening` puts a guarded, read-only reopening of `legacy::detail` in a header and moves a different opening. The whole-child counterfactual returns `NotPlainText` on the read-only opening. The actual split retains that opening. The call `detail::f` and the type `S` have the same failure in file text and in macro argument text. D-1 post-certifies the file-text pair. The macro-argument pair emits zero offers and pins both keys.
 
 Kiln `RequalSession::with_retained_openings` models this exact split. `respell_admissible_projected` certifies the rooted `::acme::detail` prefix at each site, including the macro argument landings. Clang 19 and GCC accept the before and after sources. The reduction isolates a Slip certificate-consumption gap. Its corpus reach requires replaying the actual planned opening segments, directives and landings per reader.
+
+## Position-dependent builtin with an existing in-place proof
+
+The reduction in `evidence/218-pin-census/repros/position-builtin` has a plain read-only reopening and a token-pasted `marker_8` at a fixed line in the owned file. The old query has an unpositioned generated namespace opening. Kiln correctly returns `PositionBuiltin` because an insertion could change the paste. Slip records this as a structural refusal and offers no D-1 rung. The file-tier call and type both become pins.
+
+The planned declaration move renames the already-entered opening in place. `RequalSession::with_retained_openings` and `respell_admissible_projected` certify both references while the paste stays on its original line. The native Map replay confirms the same typed answers from Slip's current split-session builder and matches the stored inputs, edits, and pins. This is a second fixture for the certificate-consumption gap, at file tier.
