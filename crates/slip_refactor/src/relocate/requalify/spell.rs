@@ -1126,7 +1126,7 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
                     if got.is_some() {
                         Ok(())
                     } else {
-                        admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)
+                        admit_moved(ask, &path, from.len(), &syms[..to.len()], &syms, target)
                     }
                 });
             // `--to`'s components are never inline here: the root keeps its own
@@ -1150,13 +1150,14 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
 /// `--to` and gives it the root's child on the view's path (or, for the root
 /// itself, the new `--to`), the path must name the view (or `--to`).
 fn admit_moved(
-    ast: &Ast,
+    ask: &Ask<'_>,
     path: &[Component],
     root_len: usize,
     to: &[Symbol],
     image: &[Symbol],
     target: NsRef,
 ) -> Result<(), ImageLookupError> {
+    let ast = ask.unit.ast();
     let tu = NsRef::Real(ast.tu);
     // The longest prefix of `--to` that exists.
     let mut parent = tu;
@@ -1186,13 +1187,91 @@ fn admit_moved(
     // An actual migration edits the individually planned openings in place.
     // A refusal to cut a whole child opening supplies no lookup answer for
     // that image. The reducer still requires all actual placement claims.
-    if let Err(NsViewError::NotPlainText(opening)) = result
-        && let [(child, _)] = rehome.as_slice()
-        && ast.primary_context(opening) == ast.primary_context(*child)
+    let softened = matches!(result, Err(NsViewError::NotPlainText(opening))
+        if matches!(rehome.as_slice(), [(child, _)]
+            if ast.primary_context(opening) == ast.primary_context(*child)));
+    if let Err(error) = result
+        && std::env::var_os("SLIP_PROBE_WP218_ADMIT").is_some()
     {
+        trace_admit(ask, image, error, softened);
+    }
+    if softened {
         return Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
     }
     admit_verdict(result, expected)
+}
+
+/// WP-218 replay instrumentation. Stderr only, so every shard can still be
+/// compared to its original byte for byte after normalizing the replay round.
+fn trace_admit(ask: &Ask<'_>, image: &[Symbol], error: NsViewError, softened: bool) {
+    use slip_kiln::kiln::ast::written_refs::QualStep;
+    let ast = ask.unit.ast();
+    let refs = &ast.written_refs;
+    let terminal = refs.get(ask.terminal);
+    let (file, lo, hi) = ask.site;
+    let path = |file| {
+        ask.unit.real_path(file).map_or_else(
+            || std::borrow::Cow::Borrowed(ask.unit.sm().file_name(file)),
+            String::from_utf8_lossy,
+        )
+    };
+    let offender = match error {
+        NsViewError::NotPlainText(decl)
+        | NsViewError::Unanswerable(decl)
+        | NsViewError::InlineNamespaceCollision(decl)
+        | NsViewError::SplitRedeclaration(decl)
+        | NsViewError::UsingNamesNothing(decl)
+        | NsViewError::ImportedOrPchNamespace(decl)
+        | NsViewError::MacroNamespaceName { decl, .. } => Some(decl),
+        _ => None,
+    };
+    let culprit = offender.map_or_else(String::new, |decl| {
+        let decl = ast.decls.get(decl);
+        let at = ask.unit.sm().expansion_loc(decl.loc());
+        let loc = ask
+            .unit
+            .sm()
+            .offset_of(at)
+            .map_or_else(String::new, |(file, byte)| format!("{}@{byte}", path(file)));
+        format!("{:?}@{loc}", decl.kind())
+    });
+    let route = |route: &slip_kiln::kiln::ast::written_refs::Route| {
+        let kind = match route.kind {
+            RouteKind::Ordinary { .. } => "ordinary",
+            RouteKind::AdlNamespace { .. } => "adl",
+            RouteKind::AdlFriend { .. } => "adl_friend",
+            RouteKind::Qualified { .. } => "qualified",
+            RouteKind::Member { .. } => "member",
+        };
+        let directive = refs.qual_steps(route).iter().any(|step| matches!(step, QualStep::Udir(_)));
+        let shadow = ast.decls.get(route.found).kind() == DeclKind::UsingShadow;
+        format!(
+            "{kind}:selected={}:directive={directive}:shadow={shadow}",
+            refs.route_selected(ask.terminal, route)
+        )
+    };
+    let selected_routes = refs
+        .routes(ask.terminal)
+        .iter()
+        .map(route)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>()
+        .join(",");
+    let operator = terminal
+        .found
+        .or(terminal.entity)
+        .is_some_and(|decl| ast.decls.get(decl).name().as_operator().is_some());
+    let image = image.iter().map(|&part| ast.symbols().as_str(part)).collect::<Vec<_>>().join("::");
+    eprintln!(
+        "wp218\t{}\t{lo}\t{hi}\t{error:?}\t{softened}\t{culprit}\t{image}\t{:?}\t{:?}\t{}\t{}\t{}\t{operator}\t{selected_routes}",
+        path(file),
+        terminal.role,
+        ask.tier,
+        terminal.flags,
+        terminal.extra_flags,
+        ask.qualifiers.len(),
+    );
 }
 
 /// WP-404: the anchor's name token where the site's tier allows it: a tier-0
