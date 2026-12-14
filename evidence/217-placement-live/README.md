@@ -70,3 +70,37 @@ mkdir -p "$CARGO_TARGET_DIR/scratch"
 clang++ -fsyntax-only -std=c++17 evidence/217-placement-live/uint64-max.cpp
 clang++ -fsyntax-only -std=c++17 evidence/217-placement-live/visibility.cpp
 ```
+
+## Discovery route on Kiln integration
+
+On Kiln `e22447b9114d909f107597aa32525be511b58c36`, strict placement
+still refuses the live visibility repro. A6 alone returns a receipt
+for the inactive `#else` at byte 120. The combined DiscoverAll+A6
+request returns A5 `Unknown` and no A6 dependency for the same cut.
+An external-macro allowlist excluding `HIDDEN_VISIBILITY` succeeds
+with the A6 receipt when A6 is enabled. The combined discovery reply
+leaves the caller with no arm to close before enabling A6.
+
+The `discovery/` fixture uses two closed-world compile commands that
+read the same header with the inactive alternative. Build Slip
+integration freeze `19a0866cb14dcc2a2624258e9897f049315b2013` and run
+the script with a fresh scratch directory and the same Kiln resource
+directory as that checkout.
+
+```sh
+export KILN_RESOURCE_DIR=/path/to/slip-integration/kiln/resource
+CXX=clang++-19 bash evidence/217-placement-live/discovery/run.sh \
+    /path/to/slip-integration/target/debug/slip /tmp/wrap-discovery
+```
+
+The measured tool returns six unknown A5 dependencies, zero closed
+A6 arms or cuts, and an empty patch after round 1 pins both movers
+on `placement:conditional_arm_changes_scope`. A future producer or
+consumer must supply the exact A6 receipt before Slip closes it
+across observers. A configuration that takes the alternative must
+still prevent the waiver.
+
+In the `UINT64_MAX` repro, the same integration pin changes
+neutrality to `Unknown(SkippedDefine)`. Discovery still reports the
+named A5 dependency with no A6 receipt and the qualified query
+still refuses the cut.
