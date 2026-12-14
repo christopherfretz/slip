@@ -1,0 +1,2 @@
+-177 rule M 0982f1124 (Kiln 0dd00a704), SupportTests: 1057/3889 wrong 0, identical to m202 control. Final round pins-explain.N/frozen-explain.N in migrate-store.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
