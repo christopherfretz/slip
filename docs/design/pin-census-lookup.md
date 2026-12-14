@@ -188,7 +188,10 @@ through one invocation. The block refusal clears in round three.
 while a block is refused. The candidate release can defer lookup-only
 pins while the opening's own refusal is adopted, then query the exact
 projection after refolding. The 37 still need successful answers on
-that new image.
+that new image. The native `memorybuffer-gate` reduction changes
+`no_session` to a checked spelling at both lookup sites when the
+unrelated block pin is supplied. The independently constructed post
+image parses under Clang 19 and GCC.
 
 Among the 75 keys with an exact-query refusal, 36 reach
 `Landing(Stringized)`, 19 `NoEvidence`, seven `DependentName`, six

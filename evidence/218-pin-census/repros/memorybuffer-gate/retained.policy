@@ -1,0 +1,2 @@
+stay legacy::Buffer
+stay legacy::unwrap(Opaque *)
