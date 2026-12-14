@@ -1,1 +1,1 @@
-checked observer/rounds: 689; covered sites: 1731; reader/site notes: 23451
+checked observer/rounds: 689; covered sites: 1676; reader/site notes: 23316

@@ -2,12 +2,9 @@ cohort	typed_signature	keys
 mixed	MacroStateDiffers:structural	6
 mixed	MacroStateDiffers:structural|PositionBuiltin:structural	1
 mixed	NotPlainText:lookup	4
-mixed	NotPlainText:lookup|PositionBuiltin:structural	1
-mixed	PositionBuiltin:structural	7
-pure	MacroStateDiffers:structural	14
-pure	MacroStateDiffers:structural|NotPlainText:lookup	1
+mixed	PositionBuiltin:structural	8
+pure	MacroStateDiffers:structural	15
 pure	MacroStateDiffers:structural|NotPlainText:lookup|PositionBuiltin:structural	11
 pure	MacroStateDiffers:structural|PositionBuiltin:structural	19
 pure	NotPlainText:lookup	102
-pure	NotPlainText:lookup|PositionBuiltin:structural	1
-pure	PositionBuiltin:structural	191
+pure	PositionBuiltin:structural	192

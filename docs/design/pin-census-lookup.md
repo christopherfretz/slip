@@ -14,39 +14,45 @@ The control contains all 1,827 OFF key and site rows, including their round and 
 The Rule M control replay published on `probes/218-replay-out` at
 `e1b8c0b2e` matched all 689 observer-round records against their stored
 inputs, edits and pins. All 2,065 candidate ranges matched the original
-25,478 observer-note incidences. The exact control roster selects 1,731
-physical range and round pairs covering 23,451 incidences. Every selected
-range had a typed refusal for each expected observer. The historical
-roster selects 1,728 pairs and 23,448 incidences from the same control
-replay.
+25,478 observer-note incidences. The exact control roster has 1,676
+adopting ranges covering 23,316 incidences. Every adopting range had a
+typed refusal for each expected observer. The historical roster selects
+1,728 adopting or feasible ranges and 23,448 incidences from the same
+control replay.
 
 | Typed answer at the adopting ranges | Control sole | Control mixed | Historical sole | Historical mixed |
 | --- | ---: | ---: | ---: | ---: |
-| `PositionBuiltin` | 191 | 7 | 191 | 7 |
+| `PositionBuiltin` | 192 | 8 | 191 | 7 |
 | `NotPlainText` (lookup) | 102 | 4 | 102 | 4 |
-| `MacroStateDiffers` | 14 | 6 | 19 | 0 |
+| `MacroStateDiffers` | 15 | 6 | 19 | 0 |
 | `MacroStateDiffers` + `PositionBuiltin` | 19 | 1 | 19 | 1 |
-| `NotPlainText` + `PositionBuiltin` | 1 | 1 | 1 | 1 |
-| `MacroStateDiffers` + `NotPlainText` | 1 | 0 | 1 | 0 |
+| `NotPlainText` + `PositionBuiltin` | 0 | 0 | 1 | 1 |
+| `MacroStateDiffers` + `NotPlainText` | 0 | 0 | 1 | 0 |
 | All three | 11 | 0 | 11 | 0 |
 | Total | 339 | 19 | 344 | 13 |
 
-The typed answer is exact where the adopting range is known. Eighteen
-keys have more than one possible adopting range in the archived ledgers.
-Eleven have the same `NotPlainText` answer at every possible range.
-The table includes the observed union for the other seven, which have
-different typed answers across feasible ranges or readers. The
-membership of all 358 keys is exact. The control has 78 physical ranges
-where readers produced more than one class.
+The archival counts alone leave 94 feasible ranges across 18 control
+keys. The checked D-1 sidecars prove that 39 of these ranges had a
+refusing reader with no judge offer. D-1 cannot defer such a range.
+Adding those facts to the archived counts fixes every control range.
+The control still has 78 adopting ranges where different readers
+returned different classes.
+
+The historical archive does not have its own D-1 sidecars. For its 18
+keys with an unresolved effective range, the table transfers typed
+answers from the control to the historically feasible ranges. Eleven
+have the same `NotPlainText` answer at all feasible ranges. The seven
+remaining keys retain the union of observed classes. The historical
+key membership and sole or mixed adoption type are exact.
 
 | Name shape in the control | Keys with a witness |
 | --- | ---: |
-| Expression | 207 |
+| Expression | 204 |
 | Type | 126 |
 | Written qualified name | 119 |
 | Dependent name | 69 |
 | Ordinary lookup route | 55 |
-| Template name | 48 |
+| Template name | 37 |
 | Base | 24 |
 | ADL route | 22 |
 | Dependent call | 20 |
@@ -78,7 +84,7 @@ Constrain each raw refusal to be active or deferred. A macro or an ineligible re
 
 Five lookup-class keys could also have an `anchor_unnamed` pin after local propagation. The global mixed-class count requires two of the five. Of the ten candidate pairs, only the two `llvm::dyn_cast_if_present` keys (`1a814c93f…`, `659c9a65b…`) satisfy the retained evidence on both runs. The three sole-reason keys are `llvm::support::detail::RepeatAdapter`, `llvm::support::detail::PadAdapter`, and `llvm::support::endian::Writer`.
 
-The potential active ranges put 276 control keys exclusively in file text, 79 exclusively in macro text, and 3 in both. The corresponding OFF counts are 275, 79, and 3. The archives retain a macro marker on the refusal. Exact tier, looked-up name role, and binding routes require the typed replay.
+The active ranges put 276 control keys exclusively in file text, 79 exclusively in macro text, and 3 in both. The corresponding OFF counts are 275, 79, and 3. The archives retain a macro marker on the refusal. Exact tier, looked-up name role, and binding routes require the typed replay.
 
 ## Guarded reopening with an existing split proof
 

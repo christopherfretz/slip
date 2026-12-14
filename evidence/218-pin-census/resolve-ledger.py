@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Recover the exact lookup-pin cohort from a pre-preview SupportTests ledger."""
 
+import argparse
 from collections import Counter, defaultdict
 import csv
 from dataclasses import dataclass
 from itertools import combinations
 import json
 from pathlib import Path
-import sys
 
 
 LOOKUP = "admit_image_lookup_failed"
@@ -140,18 +140,33 @@ def final_s6(root, ordinal):
     return result
 
 
-def geometry(file):
+def geometry(file, nondeferable):
     rounds = defaultdict(list)
     with file.open(newline="") as source:
         for r, reason, optional, path, lo, hi, spell, keys in csv.reader(source, delimiter="\t"):
+            can_defer = optional == "true" and (r, path, lo, hi) not in nondeferable
             rounds[int(r)].append(
-                Refusal(reason, optional == "true", path, lo, hi, spell, tuple(filter(None, keys.split(","))))
+                Refusal(reason, can_defer, path, lo, hi, spell, tuple(filter(None, keys.split(","))))
             )
     return rounds
 
 
 def main():
-    store, file, output = map(Path, sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("store", type=Path)
+    parser.add_argument("geometry", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--nondeferable", type=Path)
+    args = parser.parse_args()
+    store, output = args.store, args.output
+    nondeferable = set()
+    if args.nondeferable:
+        with args.nondeferable.open(newline="") as source:
+            nondeferable = {
+                tuple(row[field] for field in ("round", "path", "lo", "hi"))
+                for row in csv.DictReader(source, delimiter="\t")
+                if int(row["without_offer"]) > 0
+            }
     output.mkdir(parents=True, exist_ok=True)
     summary = json.loads((store / "summary.json").read_text())
     root = store / "migrate-store"
@@ -163,7 +178,7 @@ def main():
     }
     rounds = {
         r: Round(r, rows, root / f"pins-explain.{r}", summary["rounds"][r - 1])
-        for r, rows in sorted(geometry(file).items())
+        for r, rows in sorted(geometry(args.geometry, nondeferable).items())
     }
     seen = set()
     cohort = {}
