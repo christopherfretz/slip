@@ -91,3 +91,27 @@ fn zz_pair_refold_with_two_judge_passes_completes() {
     let summary = run(&root, "2", PAIR_SOURCE, "", PAIR_FILES);
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
 }
+
+/// The PR's own guarded-pair fixture ran with --judge-rounds 4 (the default)
+/// before this round; head changed it to 2. Check the default budget still
+/// takes the clean fallback path (pair_fallback 1, pair_pins 0).
+#[test]
+fn zz_pair_refold_with_the_default_four_passes_takes_the_fallback() {
+    for limit in ["3", "4"] {
+        let root = test_root(&format!("zz-wp438-pair-budget-{limit}"));
+        let summary = run(&root, limit, PAIR_SOURCE, "", PAIR_FILES);
+        eprintln!("limit {limit}: {summary:?}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{limit} {summary:?}");
+        assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(1), "{limit} {summary:?}");
+        assert_eq!(get_u64(&summary, "m4.rq.judge.pair_pins"), Some(0), "{limit} {summary:?}");
+        assert_eq!(count(&summary, "fallback_added"), 1, "{limit} {summary:?}");
+    }
+}
+fn count(summary: &Value, name: &str) -> u64 {
+    get_field(summary, "rounds")
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .filter_map(|round| get_u64(round, name))
+        .sum()
+}
