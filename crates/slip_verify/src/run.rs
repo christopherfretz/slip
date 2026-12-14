@@ -43,6 +43,8 @@ use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
+pub mod migration;
+
 /// The report's format name (§7.1).
 const REPORT: &str = "slip.verify.v1";
 
@@ -899,6 +901,8 @@ pub struct Report {
     /// The plan positions and the observers added (§7.3: each at most once).
     positions: BTreeSet<u64>,
     observers: BTreeSet<Digest>,
+    /// D-1 keeps independent states in plan order, including accepted observers.
+    migration_observers: Option<BTreeMap<u64, migration::ObserverRow>>,
     states: [u64; 7],
     /// Observers with an independently valid comparison, including those
     /// whose final grade is residue. This is evidence for closed-world checks.
@@ -1047,6 +1051,7 @@ impl Report {
             selected: 0,
             positions: BTreeSet::new(),
             observers: BTreeSet::new(),
+            migration_observers: None,
             states: [0; 7],
             compared: 0,
             indeterminate_only: 0,
@@ -1377,6 +1382,7 @@ impl Report {
                 listed: 0,
                 independent: None,
             },
+            None,
         );
     }
 
@@ -1955,6 +1961,7 @@ impl Report {
                 listed,
                 independent: None,
             },
+            ours,
         );
     }
 
@@ -2013,10 +2020,20 @@ impl Report {
                 listed: 0,
                 independent: None,
             },
+            None,
         );
     }
 
-    fn record_state(&mut self, position: u64, mut entry: NotVerified) {
+    fn record_state(&mut self, position: u64, mut entry: NotVerified, post: Option<&Shard>) {
+        if let Some(observers) = &mut self.migration_observers {
+            let row = migration::ObserverRow::new(
+                entry.observer,
+                entry.state,
+                self.overlay.as_deref(),
+                post,
+            );
+            observers.insert(position, row);
+        }
         self.compared += u64::from(matches!(entry.state, State::Verified | State::Mismatch));
         self.any_bad |= matches!(entry.state, State::Mismatch | State::NotParsed);
         if self.has_residue(&entry.observer) {
@@ -2510,6 +2527,10 @@ impl Report {
     /// [`combine`] of the states' verdict, the stale pairs, the obligations
     /// that did not pass, and the ownership conflicts + unkeyable entries.
     pub fn verdict(&self) -> RunVerdict {
+        self.verdict_with_gate(self.run_wide_failure())
+    }
+
+    fn verdict_with_gate(&self, run_wide_failure: bool) -> RunVerdict {
         let states = if self.any_bad || !self.pattern_residue().is_empty() {
             RunVerdict::NotVerified
         } else if self.selected > 0 && self.all_good {
@@ -2520,7 +2541,7 @@ impl Report {
         combine(
             states,
             self.stale_count,
-            usize::from(self.run_wide_failure()),
+            usize::from(run_wide_failure),
             0,
             self.ownership_pending.len(),
         )

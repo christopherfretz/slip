@@ -91,6 +91,7 @@ pub const DEFAULT_LOCATE: u64 = 16;
 
 /// `--max-rounds` default for hidden `slip migrate run` (`docs/wp/WP-272.md`).
 pub const DEFAULT_MIGRATE_MAX_ROUNDS: u64 = 4;
+pub const DEFAULT_MIGRATE_JUDGE_ROUNDS: u64 = 4;
 
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -485,6 +486,8 @@ pub struct MigrateRunArgs {
     /// 09 §11.3; WP-295). Absent, the harness measures past the budget.
     pub max_pins: Option<u64>,
     pub residue_budget: u64,
+    /// Total post-image judge pass limit. Zero uses C-plan only.
+    pub judge_rounds: u64,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -516,6 +519,9 @@ pub struct WorkerArgs {
     /// `--migrate-sites-dir`: scratch directory for per-observer requalify site
     /// proposals aggregated by `ContestTally` (`docs/wp/WP-272.md`).
     pub migrate_sites_dir: Option<PathBuf>,
+    pub migrate_judge_sites: bool,
+    /// Scratch directory for D-1 post-parse physical diagnostic points.
+    pub verify_diagnostics_dir: Option<PathBuf>,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -1471,6 +1477,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--max-rounds",
         "--max-pins",
         "--residue-budget",
+        "--judge-rounds",
         "--patch",
         "--vfs",
         "--declared",
@@ -1508,6 +1515,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
+    let judge_rounds = values.number("--judge-rounds", 0)?.unwrap_or(DEFAULT_MIGRATE_JUDGE_ROUNDS);
     let patch = values.one("--patch").map(PathBuf::from);
     let vfs = values.one("--vfs").map(PathBuf::from);
     let declared = values.one("--declared").map(PathBuf::from);
@@ -1527,6 +1535,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         max_rounds,
         max_pins,
         residue_budget,
+        judge_rounds,
         patch,
         vfs,
         declared,
@@ -1611,9 +1620,11 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-basis",
             "--migrate-transform",
             "--migrate-sites-dir",
+            "--migrate-judge-sites",
+            "--verify-diagnostics-dir",
             "--closed-world",
         ],
-        &["--survey-cover-records", "--closed-world"],
+        &["--survey-cover-records", "--closed-world", "--migrate-judge-sites"],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1646,6 +1657,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         return usage("`--migrate-basis` requires `--survey-from` and `--survey-to`");
     }
     let migrate_sites_dir = values.one("--migrate-sites-dir").map(PathBuf::from);
+    let migrate_judge_sites = values.flag("--migrate-judge-sites");
+    if migrate_judge_sites && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
+        return usage("`--migrate-judge-sites` requires the migration plan and sites directory");
+    }
     let survey_cover_records = values.flag("--survey-cover-records");
     if survey_cover_records && (survey_from.is_none() || migrate_basis.is_some()) {
         return usage("`--survey-cover-records` requires a round-0 survey");
@@ -1662,6 +1677,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_basis,
         migrate_transform,
         migrate_sites_dir,
+        migrate_judge_sites,
+        verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }
 

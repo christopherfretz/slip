@@ -52,6 +52,8 @@ codes! {
     // pieces_of()
     /// The written chain and the classifier's qualifier sets differ in length.
     QualifierCountMismatch = "qualifier_count_mismatch",
+    /// A judge-only spelling has no recorded binding for its obligation.
+    JudgeBindingUnkeyed = "judge_binding_unkeyed",
     // in_place_path()
     /// The in-place query needs a one-component `--from` and `--to`.
     InPlaceRuleNotSimple = "in_place_rule_not_simple",
