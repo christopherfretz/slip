@@ -3082,6 +3082,28 @@ runs, in order, stopping at the first failure:
   basis' (rule H-M of §11.2 over `RootSegments`, the tiling of the root body
   by the runs); a failure is a map **error**, never a refusal.
 
+**Placement assumptions.** A closed-world corpus target may opt into
+`--placement-assumptions` for its complete compilation database. Before
+the first fold, a provisional survey discovers the placement assumptions
+needed by member and envelope facts. The fold uses a survey that re-extracts
+those facts under the closed policy. Every planning map uses that same fixed
+policy and input digests when it re-extracts facts for the basis check.
+Each round separately discovers placement assumptions for edits under the
+projected basis. A5 is available only for names Kiln proves
+head-neutral in every compile command, and the same allowlist controls
+direct placement and requalification. A command's neutrality proof may
+waive an inactive include under A6 with a known site. An active reader
+still needs its own neutrality proof for that name. The publishing map
+rechecks the same observer and site receipts for the allowed names. A6
+is available at a physical cut only if each command proves the waived
+arm inactive or independently
+certifies that same cut. A command that reads a waived arm and cannot
+certify the cut prevents use of the waiver. An unknown set cannot be
+closed. The publishing map checks the actual assumptions against both
+allowlists on the same inputs. The summary records allowed and refused
+A5 names, the A6 sites waived by each command's macro-neutrality proof, and
+closed and refused A6 arms and cuts for placement.
+
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
 skips) fails P-place there.
