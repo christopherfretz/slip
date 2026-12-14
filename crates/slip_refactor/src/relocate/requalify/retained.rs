@@ -285,15 +285,15 @@ pub(super) fn added_directive<'a>(
 
 type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
 
-/// Sets up the plan's exact projection for retained declarator queries. Directive
-/// or alias replacements are outside the added-directive API. An incomplete
-/// payload is a map error; a Kiln refusal leaves the existing cure available.
 fn trace_no_session(reason: &str) {
     if std::env::var_os("SLIP_PROBE_WP218_PROJECTION").is_some() {
         eprintln!("wp218_session_unavailable\t{reason}");
     }
 }
 
+/// Sets up the plan's exact projection for retained declarator queries. Directive
+/// or alias replacements are outside the added-directive API. An incomplete
+/// payload is a map error; a Kiln refusal leaves the existing cure available.
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
