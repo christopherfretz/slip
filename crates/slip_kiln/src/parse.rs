@@ -1701,10 +1701,11 @@ mod tests {
     // (331, ADL reach on dependent patterns), WP-5243 (332, template-id
     // recognition), WP-5217 (333, conditional placement checks), and
     // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
-    // (335, selection coverage), and WP-5232 (336, deduction input provenance).
+    // (335, selection coverage), WP-5232 (336, deduction input provenance),
+    // and WP-5268 (337, the transient using-declaration ID in diagnostics).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-336");
+        let base = test_dir("pch-337");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1723,8 +1724,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &336u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x15af_5756_c847_8fd7u64.to_le_bytes());
+        assert_eq!(&header[..4], &337u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x7b37_0a08_1dbc_392eu64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
