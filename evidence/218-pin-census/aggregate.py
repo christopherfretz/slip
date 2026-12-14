@@ -21,6 +21,7 @@ def read_site_observers(path):
 
 def read_traces(replay_root, site_observers):
     by_site = defaultdict(set)
+    by_reader = defaultdict(lambda: defaultdict(set))
     for trace in sorted(replay_root.glob("round-*/*.trace")):
         round_number = trace.parent.name.removeprefix("round-")
         observer = trace.stem
@@ -37,10 +38,39 @@ def read_traces(replay_root, site_observers):
                     continue
                 kind = re.match(r"^\w+", error).group()
                 category = f"{kind}:lookup" if kind == "Unanswerable" or softened == "true" else f"{kind}:structural"
+                by_reader[site][observer].add(category)
                 by_site[site].add(
                     (category, culprit, image, role, tier, flags, extra, qualifiers, operator, routes)
                 )
-    return by_site
+    return by_site, by_reader
+
+
+def coverage(replay, sites, by_reader):
+    with (replay / "replay.tsv").open() as stream:
+        rows = [line.rstrip("\n").split("\t") for line in stream if line.startswith("checked\t")]
+    checked = {(round_number, observer) for _, round_number, observer in rows}
+    traces = {
+        (trace.parent.name.removeprefix("round-"), trace.stem)
+        for trace in replay.glob("round-*/*.trace")
+    }
+    if len(rows) != len(checked) or checked != traces:
+        raise SystemExit("checked observer/round entries differ from replay trace files")
+    matched = set()
+    incidences = 0
+    with (replay / "site-coverage.tsv").open() as stream:
+        for row in csv.DictReader(stream, delimiter="\t"):
+            site = tuple(row[field] for field in ("round", "path", "lo", "hi"))
+            if row["first_matched"] != "true" or row["recorded"] != row["matched"]:
+                raise SystemExit(f"original refusal notes do not match for {site}")
+            if site in sites:
+                seen = by_reader.get(site, {})
+                if len(seen) != int(row["recorded"]) or any(len(types) != 1 for types in seen.values()):
+                    raise SystemExit(f"typed refusal coverage does not match the original notes for {site}")
+                matched.add(site)
+                incidences += len(seen)
+    if matched != sites:
+        raise SystemExit(f"{len(sites - matched)} roster sites are absent from the coverage ledger")
+    return len(checked), len(matched), incidences
 
 
 def name_shapes(typed):
@@ -75,18 +105,20 @@ def main():
     parser.add_argument("replay", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--require-covered-keys", action="store_true")
+    parser.add_argument("--require-complete-coverage", action="store_true")
     parser.add_argument("--site-observers", type=Path)
     args = parser.parse_args()
     site_observers_path = args.site_observers or args.replay / "site-observers.tsv"
     site_observers = read_site_observers(site_observers_path) if site_observers_path.is_file() else None
     if args.site_observers and site_observers is None:
         raise SystemExit(f"no such observer membership file: {args.site_observers}")
-    by_site = read_traces(args.replay, site_observers)
+    by_site, by_reader = read_traces(args.replay, site_observers)
     args.output.mkdir(parents=True, exist_ok=True)
     keys = {}
     errors = defaultdict(set)
     shapes = defaultdict(set)
     untraced = defaultdict(set)
+    sites = set()
 
     with args.roster.open(newline="") as source, (args.output / "site-evidence.tsv").open("w", newline="") as dest:
         writer = csv.writer(dest, delimiter="\t", lineterminator="\n")
@@ -96,6 +128,7 @@ def main():
             classes = row.get("key_classes") or "raw-candidate"
             keys[key] = row["unit"], classes
             site = tuple(row[field] for field in ("round", "path", "lo", "hi"))
+            sites.add(site)
             traces = by_site.get(site, ())
             if not traces:
                 untraced[key].add(site)
@@ -124,6 +157,9 @@ def main():
     if args.require_covered_keys and any(not errors[key] for key in keys):
         missing = sum(not errors[key] for key in keys)
         raise SystemExit(f"{missing} roster keys have no typed observer trace")
+    if args.require_complete_coverage:
+        checked, matched, incidences = coverage(args.replay, sites, by_reader)
+        print(f"checked observer/rounds: {checked}; covered sites: {matched}; reader/site notes: {incidences}")
     print("cohort\ttyped_signature\tkeys")
     for (cohort, signature), count in sorted(counts.items()):
         print(f"{cohort}\t{signature}\t{count}")

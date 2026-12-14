@@ -9,6 +9,59 @@ The D-2a OFF run planned 1,408 of 3,889 owned units to move. At convergence, 344
 
 The control contains all 1,827 OFF key and site rows, including their round and availability status. Five `llvm::ms_demangle` keys acquire a second `macro_split_kiln_refused` reason. `llvm::ms_demangle::BackrefContext` adds one mixed key across three new ranges. The matching rows let a typed control observation inform the corresponding historical OFF site analysis. The typed observations retain their control-run provenance.
 
+## Typed SupportTests replay
+
+The Rule M control replay published on `probes/218-replay-out` at
+`e1b8c0b2e` matched all 689 observer-round records against their stored
+inputs, edits and pins. All 2,065 candidate ranges matched the original
+25,478 observer-note incidences. The exact control roster selects 1,731
+physical range and round pairs covering 23,451 incidences. Every selected
+range had a typed refusal for each expected observer. The historical
+roster selects 1,728 pairs and 23,448 incidences from the same control
+replay.
+
+| Typed answer at the adopting ranges | Control sole | Control mixed | Historical sole | Historical mixed |
+| --- | ---: | ---: | ---: | ---: |
+| `PositionBuiltin` | 191 | 7 | 191 | 7 |
+| `NotPlainText` (lookup) | 102 | 4 | 102 | 4 |
+| `MacroStateDiffers` | 14 | 6 | 19 | 0 |
+| `MacroStateDiffers` + `PositionBuiltin` | 19 | 1 | 19 | 1 |
+| `NotPlainText` + `PositionBuiltin` | 1 | 1 | 1 | 1 |
+| `MacroStateDiffers` + `NotPlainText` | 1 | 0 | 1 | 0 |
+| All three | 11 | 0 | 11 | 0 |
+| Total | 339 | 19 | 344 | 13 |
+
+The typed answer is exact where the adopting range is known. Eighteen
+keys have more than one possible adopting range in the archived ledgers.
+Eleven have the same `NotPlainText` answer at every possible range.
+The table includes the observed union for the other seven, which have
+different typed answers across feasible ranges or readers. The
+membership of all 358 keys is exact. The control has 78 physical ranges
+where readers produced more than one class.
+
+| Name shape in the control | Keys with a witness |
+| --- | ---: |
+| Expression | 207 |
+| Type | 126 |
+| Written qualified name | 119 |
+| Dependent name | 69 |
+| Ordinary lookup route | 55 |
+| Template name | 48 |
+| Base | 24 |
+| ADL route | 22 |
+| Dependent call | 20 |
+| Route through a using-directive | 20 |
+| Using-declaration name | 3 |
+| Member initializer | 2 |
+| File text | 279 |
+| Macro argument | 80 |
+| Macro body | 2 |
+
+Shape rows overlap. The trace records the looked-up name independently
+from the pinned key. No selected range recorded an operator name or a
+using-shadow route. The per-key signatures and shape counts are in
+`evidence/218-pin-census/typed`.
+
 ## Where the refusal comes from
 
 `spell_rejected:admit_image_lookup_failed` is the string attached by `admit_moved` in `crates/slip_refactor/src/relocate/requalify/spell.rs`. It resolves the proposed namespace path with Kiln's `resolve_ns_path` after introducing the destination namespace and rehoming the first child on the path. The query has yet to look up the terminal declaration. The string identifies the failing namespace projection and loses the typed `NsViewError`.
@@ -38,6 +91,42 @@ Kiln `RequalSession::with_retained_openings` models this exact split. `respell_a
 The reduction in `evidence/218-pin-census/repros/position-builtin` has a plain read-only reopening and a token-pasted `marker_8` at a fixed line in the owned file. The old query has an unpositioned generated namespace opening. Kiln correctly returns `PositionBuiltin` because an insertion could change the paste. Slip records this as a structural refusal and offers no D-1 rung. The file-tier call and type both become pins.
 
 The planned declaration move renames the already-entered opening in place. `RequalSession::with_retained_openings` and `respell_admissible_projected` certify both references while the paste stays on its original line. The native Map replay confirms the same typed answers from Slip's current split-session builder and matches the stored inputs, edits, and pins. This is a second fixture for the certificate-consumption gap, at file tier.
+
+## Macro state with an exact edit location
+
+`MacroStateDiffers` says there is an eligible placement epoch with a
+different macro state under the requested view. That matters for a
+hypothetical cut and paste. It can be irrelevant when the actual plan
+changes namespace tokens in place. The `macro-state` reduction makes
+the new namespace spelling temporarily macro-defined at a later eligible
+epoch. The `macro-state-child` reduction changes the macro used by the
+rehomed child after the child closes. Both broad queries return
+`MacroStateDiffers`. Both exact retained-opening sessions certify the
+rooted call and type, and both post images preserve the original macro
+expansions under Clang 19 and GCC.
+
+## Range examples and attribution
+
+| Typed answer | Recorded range | Looked-up spelling |
+| --- | --- | --- |
+| `PositionBuiltin` | Round 1, `include/llvm/ADT/APInt.h` bytes 15318–15331 | `isPowerOf2_64`, expression in file text |
+| `PositionBuiltin` | Round 1, `include/llvm/ADT/DenseMap.h` bytes 2012–2026 | `DebugEpochBase`, base in file text |
+| `NotPlainText` | Round 1, `include/llvm/ADT/STLExtras.h` bytes 33588–33607 | `ZipLongestTupleType`, type in file text. Kiln identifies the reopening at `APFloat.h` byte 13750. |
+| `NotPlainText` | Round 1, `include/llvm/Support/JSON.h` bytes 12010–12016 | `isUTF8`, expression in a macro argument. Kiln identifies the reopening in the same file at byte 2508. |
+| `MacroStateDiffers` | Round 1, `lib/Support/SipHash.cpp` bytes 3288–3304 | `endian::read64le`, expression in file text |
+| `MacroStateDiffers` | Round 2, `include/llvm/Demangle/MicrosoftDemangleNodes.h` bytes 7167–7175 | `NodeKind`, type in file text |
+
+The primary evidence identifies three failure classes at the same Slip
+query boundary. Each class has a reduced case where the exact
+in-place edit already certifies through Kiln. These are demonstrated Slip
+certificate-consumption gaps. A case with a real placement change, a
+live macro landing without a certificate, or an unmodeled opening or
+directive still requires its own proof. The primary census does not
+classify every key as releasable. It proves no direct K-2 attribution
+and no over-refusal by Kiln for the requested hypothetical placement.
+The projection replay checks how often the current exact session is
+available and agrees across original refusing readers. The normal
+cross-reader edit join and final Verify still determine what can move.
 
 ## Five-observer scout
 

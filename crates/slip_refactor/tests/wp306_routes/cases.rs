@@ -750,19 +750,41 @@ fn wp218_lookup_over_a_guarded_reopening() {
 /// but the exact in-place opening keeps its original line.
 #[test]
 fn wp218_position_builtin_in_place() {
+    wp218_in_place_macro_geometry(
+        include_str!("../../../../evidence/218-pin-census/repros/position-builtin/main.cpp"),
+        include_str!("../../../../evidence/218-pin-census/repros/position-builtin/dep/lookup.h"),
+        None,
+    );
+}
+
+#[test]
+fn wp218_macro_state_in_place() {
+    wp218_in_place_macro_geometry(
+        include_str!("../../../../evidence/218-pin-census/repros/macro-state/main.cpp"),
+        include_str!("../../../../evidence/218-pin-census/repros/macro-state/dep/lookup.h"),
+        Some("acme"),
+    );
+}
+
+#[test]
+fn wp218_rehomed_child_macro_state_in_place() {
+    wp218_in_place_macro_geometry(
+        include_str!("../../../../evidence/218-pin-census/repros/macro-state-child/main.cpp"),
+        include_str!("../../../../evidence/218-pin-census/repros/macro-state-child/dep/lookup.h"),
+        Some("VALUE"),
+    );
+}
+
+fn wp218_in_place_macro_geometry(source: &str, header: &str, macro_state: Option<&str>) {
     use slip_kiln::kiln::ast::written_refs::RefRole;
     use slip_kiln::kiln::ast::{NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
     use slip_kiln::kiln::requal::{RequalSession, respell_admissible_projected};
 
-    const SOURCE: &str =
-        include_str!("../../../../evidence/218-pin-census/repros/position-builtin/main.cpp");
-    const HEADER: &str =
-        include_str!("../../../../evidence/218-pin-census/repros/position-builtin/dep/lookup.h");
     let scratch = case_scratch::Scratch::from_root(common::work_root, "wp218-position").unwrap();
     let tree = Tree::new(
         &scratch,
         "before",
-        &[("m.cpp", SOURCE.as_bytes()), ("dep/lookup.h", HEADER.as_bytes())],
+        &[("m.cpp", source.as_bytes()), ("dep/lookup.h", header.as_bytes())],
     )
     .unwrap();
     let observer = tree.observer("m.cpp", "c++17", &[]);
@@ -800,7 +822,11 @@ fn wp218_position_builtin_in_place() {
             };
             assert_eq!(
                 resolve_ns_path(ast, &cf, NsRef::Real(ast.tu), &[acme, detail]),
-                Err(NsViewError::PositionBuiltin)
+                Err(if let Some(name) = macro_state {
+                    NsViewError::MacroStateDiffers(ast.symbols().intern(name))
+                } else {
+                    NsViewError::PositionBuiltin
+                })
             );
             let session = RequalSession::with_retained_openings(
                 ast,
@@ -811,7 +837,7 @@ fn wp218_position_builtin_in_place() {
                 &[],
             )
             .unwrap();
-            let start = SOURCE.find("detail::f(S{})").unwrap() as u32;
+            let start = source.find("detail::f(S{})").unwrap() as u32;
             for (offset, role, prefix) in [(8, RefRole::Expr, 1), (10, RefRole::Type, 0)] {
                 let (row, _) = ast
                     .written_refs
