@@ -600,6 +600,7 @@ fn defer_surviving_sites<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrate_run::forwarders::Forwarders;
 
     #[test]
     fn wp438_failed_refold_reader_prevents_publication_and_releases_pair_pins() {
@@ -767,7 +768,7 @@ mod tests {
             tracks: &[],
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
-            forwarders: &Default::default(),
+            forwarders: &Forwarders::default(),
         };
         let path = b"/s/a.cc".to_vec();
         let mut driver = Driver::default();
