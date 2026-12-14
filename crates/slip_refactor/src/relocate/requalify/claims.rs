@@ -903,7 +903,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             _ => found_views.get(&row.id).copied(),
                         };
                         Some(match target {
-                            Some((side, view)) => {
+                            Some((target_side, view)) => {
                                 let ask = Ask {
                                     unit,
                                     rule,
@@ -922,7 +922,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     head: row.head.is_some(),
                                 };
                                 let rung = head_rung(row, spell::Rung::Full);
-                                match spell_reference(&ask, keys, rung, side, view)? {
+                                match spell_reference(&ask, keys, rung, target_side, view)? {
                                     // H5, before the pieces join into one.
                                     Ok(spell::Spelled::Replace(s))
                                         if body.is_some_and(|key| {
