@@ -3083,17 +3083,17 @@ runs, in order, stopping at the first failure:
   by the runs); a failure is a map **error**, never a refusal.
 
 **Placement assumptions.** A closed-world corpus target may opt into
-`--placement-assumptions` for its complete compilation database. With A5,
-a provisional planning pass asks Kiln which external macro names its
-placement answers depend on. For each name, Slip requires Kiln's
-`HeadNeutral` answer in every compile command, including commands that
-do not read the edited file. A non-neutral or unknown answer excludes
-that name, as does missing coverage. A placement with unknown
-dependencies cannot use A5. The resulting allowlist is used for the
-actual cut and requalification queries, and the planning passes recheck
-its neutrality before Slip reduces the claims. The run summary lists
-the approved and refused names under `assumptions.a5`. A run without
-the opt-in or complete closed-world survey uses Kiln's default policy.
+`--placement-assumptions` for its complete compilation database. A
+provisional map discovers the placement assumptions for the projected
+basis. It cannot emit edits. A5 is available only for names Kiln proves
+head-neutral in every compile command, and the same allowlist controls
+direct placement and requalification. A6 is available at a physical cut
+only if each command proves the waived arm inactive or independently
+certifies that same cut. A command that reads a waived arm and cannot
+certify the cut prevents use of the waiver. An unknown set cannot be
+closed. The publishing map checks the actual assumptions against both
+allowlists on the same inputs. The summary records allowed and refused
+A5 names and closed and refused A6 arms and cuts.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it

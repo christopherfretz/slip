@@ -821,7 +821,7 @@ fn map_shard_migrate_plan(
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
     slip_refactor::relocate::harness::require_harness_gate()?;
-    if let Some(pass @ placement::Pass::Check(_)) = &mp.placement {
+    if let Some(pass @ placement::Pass::Check(..)) = &mp.placement {
         let mut parse = ParseOptions::default();
         parse.pp_record = true;
         let (shard, evidence) =
@@ -843,8 +843,10 @@ fn map_shard_migrate_plan(
 
     let identity = |path: &[u8]| path.to_vec();
     let placement_options = mp.placement.as_ref().map(placement::Pass::options);
+    let placement_checks = mp.placement.as_ref().and_then(placement::Pass::policy);
     let mut parse = ParseOptions::default();
     parse.placement = placement_options.as_ref();
+    parse.placement_checks = placement_checks.as_ref();
     parse.lookups = negatives;
     parse.written = true;
     parse.pp_record = true;

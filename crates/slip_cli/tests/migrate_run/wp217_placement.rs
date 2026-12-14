@@ -1,5 +1,5 @@
 //! `spec/migrate.md` §9.2. The placement allowlist closes over the database, including commands that
-//! never see the edited file.
+//! never see the edited file. A waived conditional arm must also close across all readers.
 use super::{Value, fs, get_field, get_str, json, oracle, os, run_slip_env, test_root};
 
 #[test]
@@ -89,5 +89,120 @@ fn placement_a5_requires_neutrality_in_every_command() {
         assert_eq!(patch.contains("acme::move()"), expected, "{label}: {patch}");
         // The anonymous run requires a second certificate from RequalSession.
         assert_eq!(patch.contains("namespace legacy { namespace {"), expected, "{label}: {patch}");
+    }
+}
+
+#[test]
+fn placement_a6_refuses_an_arm_read_by_a_command_that_refuses_the_cut() {
+    assert_a6_arm_closure(true, true, false);
+}
+
+#[test]
+fn placement_a6_closes_an_arm_read_by_no_command() {
+    assert_a6_arm_closure(false, true, true);
+    assert_a6_arm_closure(false, false, false);
+}
+
+/// Both commands read the same header and cut. The active command executes the
+/// scope-changing macro redefinition, which Kiln refuses even with A6 enabled.
+fn assert_a6_arm_closure(second_reads_arm: bool, opt_in: bool, expected_move: bool) {
+    let root = test_root("placement-a6");
+    let header = root.join("placement.h");
+    let first = root.join("first.cpp");
+    let second = root.join("second.cpp");
+    let policy = root.join("policy");
+    let db = root.join("compile_commands.json");
+    let store = root.join("store");
+    let summary = root.join("summary.json");
+    let patch = root.join("change.patch");
+    let vfs = root.join("vfs.json");
+    let arm = "#ifdef A6_SCOPE";
+    fs::write(
+        &header,
+        format!(
+            "{arm}\n#define WRAP namespace hidden {{\nWRAP\n#undef WRAP\n#define WRAP }}\nWRAP\n#endif\n\
+             namespace legacy {{\ninline int move() {{ return 1; }}\nnamespace {{\n\
+             int stay() {{ return 2; }}\nint other() {{ return 3; }}\n}}\n}}\n"
+        ),
+    )
+    .unwrap();
+    for (name, source) in [("first", &first), ("second", &second)] {
+        fs::write(
+            source,
+            format!(
+                "#include \"placement.h\"\nint {name}() {{ return legacy::move() + legacy::stay() + legacy::other(); }}\n"
+            ),
+        )
+        .unwrap();
+    }
+    fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
+
+    let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+    let second_flag = if second_reads_arm { "-DA6_SCOPE" } else { "-UA6_SCOPE" };
+    let configurations = [(&first, "-UA6_SCOPE"), (&second, second_flag)];
+    let commands = configurations.map(|(file, flag)| {
+        let file = file.to_string_lossy().into_owned();
+        let arguments =
+            [compiler.clone(), "-std=c++17".into(), flag.into(), "-c".into(), file.clone()]
+                .into_iter()
+                .map(Value::Str)
+                .collect();
+        Value::Object(vec![
+            ("directory".into(), Value::Str(root.to_string_lossy().into_owned())),
+            ("file".into(), Value::Str(file)),
+            ("arguments".into(), Value::Array(arguments)),
+        ])
+    });
+    fs::write(&db, json::write_pretty(&Value::Array(commands.into())).unwrap()).unwrap();
+
+    let mut args =
+        os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1", "--closed-world"]);
+    for (flag, path) in [
+        ("--db", db.as_path()),
+        ("--owned", root.as_ref()),
+        ("--policy", policy.as_path()),
+        ("--store", store.as_path()),
+        ("--summary", summary.as_path()),
+        ("--patch", patch.as_path()),
+        ("--vfs", vfs.as_path()),
+    ] {
+        args.extend([flag.into(), path.as_os_str().to_owned()]);
+    }
+    if opt_in {
+        args.push("--placement-assumptions".into());
+    }
+    let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(status, 0, "{stdout}\n{stderr}");
+    let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+    let a6 = get_field(get_field(&report, "assumptions").unwrap(), "a6").unwrap();
+    let has_arm = |decisions| {
+        let Some(Value::Array(rows)) = get_field(a6, decisions) else { panic!("{a6:?}") };
+        rows.iter().any(|row| {
+            get_str(row, "file").is_some_and(|file| file.ends_with("placement.h"))
+                && get_str(row, "condition_text") == Some(arm)
+        })
+    };
+    assert_eq!(has_arm("closed"), opt_in && !second_reads_arm, "{a6:?}");
+    assert_eq!(has_arm("refused"), opt_in && second_reads_arm, "{a6:?}");
+
+    let assumptions = get_field(&report, "rounds").unwrap().as_array().unwrap();
+    let used = assumptions.iter().any(|round| {
+        get_field(round, "placement_assumptions")
+            .is_some_and(|used| get_field(used, "A6-observed-configurations").is_some())
+    });
+    assert_eq!(used, expected_move, "{assumptions:?}");
+
+    let patch = fs::read_to_string(patch).unwrap_or_default();
+    assert_eq!(patch.contains("+namespace acme {"), expected_move, "{patch}");
+    assert_eq!(patch.matches("acme::move()").count(), if expected_move { 2 } else { 0 }, "{patch}");
+    for (file, flag) in configurations {
+        let out = oracle::oracle()
+            .compile()
+            .args(["-std=c++17", "-fsyntax-only", flag, "-ivfsoverlay"])
+            .arg(&vfs)
+            .arg(file)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{file:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 }

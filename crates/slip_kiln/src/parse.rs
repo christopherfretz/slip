@@ -80,6 +80,7 @@ pub struct ParseOptions<'a> {
     pub overlay: &'a [(&'a [u8], Arc<[u8]>)],
     /// Placement policy for this migration planning parse.
     pub placement: Option<&'a PlacementOptions>,
+    pub placement_checks: Option<&'a crate::placement_checks::Policy<'a>>,
 }
 
 /// Complete A5 sets observed during a provisional planning pass.
@@ -87,6 +88,7 @@ pub struct ParseOptions<'a> {
 pub struct PlacementDiscovery {
     pub names: BTreeSet<String>,
     pub unknown: u64,
+    pub checks: crate::placement_checks::Checks,
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -443,6 +445,7 @@ pub struct Unit<'r> {
     inputs: &'r [FileRef],
     errors: u32,
     placement: Option<&'r PlacementOptions>,
+    placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
 }
 
@@ -482,6 +485,7 @@ impl<'r> Unit<'r> {
             inputs: &[],
             errors,
             placement: None,
+            placement_checks: None,
             placement_discovery: std::sync::Mutex::default(),
         }
     }
@@ -617,8 +621,12 @@ impl<'r> Unit<'r> {
     /// `path` (the real path). `None` for any other buffer (the
     /// predefines, the command line's macros, a lazy buffer never read).
     pub fn real_path(&self, file: FileId) -> Option<&'r [u8]> {
+        self.input_for_file(file).map(|input| input.path.as_slice())
+    }
+
+    pub(crate) fn input_for_file(&self, file: FileId) -> Option<&'r FileRef> {
         let at = self.buffers.binary_search_by_key(&file, |&(f, _)| f).ok()?;
-        Some(&self.inputs[self.buffers[at].1].path)
+        Some(&self.inputs[self.buffers[at].1])
     }
 
     /// The shard's `inputs` (every file read, real path, size, digest),
@@ -689,7 +697,14 @@ impl<'r> Unit<'r> {
             offset,
             self.placement_options(),
         )?;
-        self.record_placement_macros(&answer.assumed_external_macros);
+        let key = || crate::placement_checks::direct(self, file, offset).into_iter().collect();
+        if !self.certify_placement(
+            key,
+            &answer.assumed_external_macros,
+            &answer.assumed_observed_arms,
+        ) {
+            return Err(kiln_driver::PlacementReason::UnknownText);
+        }
         Ok(answer)
     }
 
@@ -711,6 +726,30 @@ impl<'r> Unit<'r> {
             AssumedExternalMacros::Known(names) => evidence.names.extend(names.iter().cloned()),
             AssumedExternalMacros::Unknown => evidence.unknown += 1,
         }
+    }
+
+    /// Records the provisional certificate or checks its closed arm set.
+    pub fn certify_placement(
+        &self,
+        keys: impl FnOnce() -> Vec<Digest>,
+        macros: &AssumedExternalMacros,
+        arms: &kiln_driver::AssumedObservedArms,
+    ) -> bool {
+        self.record_placement_macros(macros);
+        if self.placement_checks.is_none() {
+            return arms.is_none();
+        }
+        let keys = keys();
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::placement_checks::admit(
+            self,
+            self.placement_checks,
+            &mut evidence.checks,
+            &keys,
+            macros,
+            arms,
+        )
     }
 
     /// Returns the A5 dependencies gathered by the provisional map.
@@ -978,6 +1017,7 @@ fn parse_observer_hooked<R: Send>(
             inputs: &inputs,
             errors: fe.diags.error_count(),
             placement: options.placement,
+            placement_checks: options.placement_checks,
             placement_discovery: std::sync::Mutex::default(),
         };
         let value = f(&unit);

@@ -666,6 +666,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         "a2_platform" => "A2'-platform",
                         "r1_transitive_lex" => "R1-transitive-lex",
                         "a4_guard_reentry" => "A4-guard-reentry",
+                        "a6_observed_configurations" => "A6-observed-configurations",
                         _ => name,
                     };
                     *placement_assumptions.entry(tag.to_owned()).or_insert(0) += c.value;

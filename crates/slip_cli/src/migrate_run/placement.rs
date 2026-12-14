@@ -6,7 +6,10 @@ use std::fs;
 use std::path::Path;
 
 use slip_kiln::Unit;
+use slip_kiln::observed_arms::{self, Arm, ArmKind};
 use slip_kiln::openings::{ExternalMacroNeutrality, PlacementOptions};
+use slip_kiln::placement_checks::{Allowlist, Check, Checks, Policy};
+use slip_model::hash::content_digest;
 use slip_model::json::Value;
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, Observer};
@@ -16,16 +19,27 @@ use crate::commands::Failure;
 #[derive(Clone, Debug)]
 pub(crate) enum Pass {
     Discover,
-    Check(BTreeSet<String>),
-    Plan(BTreeSet<String>),
+    Check(BTreeSet<String>, BTreeSet<Arm>),
+    Plan(BTreeSet<String>, Allowlist),
 }
 
 impl Pass {
     pub(crate) fn options(&self) -> PlacementOptions {
         match self {
-            Self::Discover => PlacementOptions::with_a5_discover_all(),
-            Self::Check(_) => PlacementOptions::off(),
-            Self::Plan(names) => PlacementOptions::with_a5_allowlist(names.iter().cloned()),
+            Self::Discover => {
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)
+            }
+            Self::Check(..) => PlacementOptions::off(),
+            Self::Plan(names, cuts) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
+                .with_a6_observed_configurations(!cuts.is_empty()),
+        }
+    }
+
+    pub(crate) fn policy(&self) -> Option<Policy<'_>> {
+        match self {
+            Self::Discover => Some(Policy::Discover),
+            Self::Plan(_, cuts) if !cuts.is_empty() => Some(Policy::Checked(cuts)),
+            Self::Check(..) | Self::Plan(..) => None,
         }
     }
 
@@ -35,13 +49,19 @@ impl Pass {
             Self::Discover => {
                 enc.u8(0);
             }
-            Self::Check(names) => {
+            Self::Check(names, arms) => {
                 enc.u8(1);
                 encode_names(&mut enc, names);
+                encode_arms(&mut enc, arms);
             }
-            Self::Plan(names) => {
+            Self::Plan(names, cuts) => {
                 enc.u8(2);
                 encode_names(&mut enc, names);
+                enc.count(cuts.len());
+                for (key, arms) in cuts {
+                    enc.digest(key);
+                    encode_arms(&mut enc, arms);
+                }
             }
         }
         let path = dir.join("placement-request");
@@ -60,8 +80,18 @@ impl Pass {
         let mut dec = Decoder::new(&bytes);
         let pass = match dec.u8().map_err(|err| err.to_string())? {
             0 => Self::Discover,
-            1 => Self::Check(decode_names(&mut dec)?),
-            2 => Self::Plan(decode_names(&mut dec)?),
+            1 => Self::Check(decode_names(&mut dec)?, decode_arms(&mut dec)?),
+            2 => {
+                let names = decode_names(&mut dec)?;
+                let mut cuts = BTreeMap::new();
+                for _ in 0..decode(dec.count())? {
+                    let key = decode(dec.digest())?;
+                    if cuts.insert(key, decode_arms(&mut dec)?).is_some() {
+                        return Err("duplicate placement check".to_owned());
+                    }
+                }
+                Self::Plan(names, cuts)
+            }
             _ => return Err("invalid placement pass".to_owned()),
         };
         dec.finish().map_err(|err| err.to_string())?;
@@ -69,16 +99,25 @@ impl Pass {
     }
 
     pub(crate) fn evidence(&self, unit: &Unit<'_>) -> Evidence {
+        let mut input = Encoder::new();
+        input.count(unit.inputs().len());
+        for file in unit.inputs() {
+            input.bytes(&file.path);
+            input.digest(&file.content);
+        }
+        let input = content_digest(&input.into_bytes()).0;
         match self {
             Self::Discover => {
                 let discovery = unit.take_placement_discovery();
                 Evidence {
                     names: discovery.names,
                     unknown: discovery.unknown,
-                    refused: BTreeMap::new(),
+                    checks: discovery.checks,
+                    input,
+                    ..Evidence::default()
                 }
             }
-            Self::Check(names) | Self::Plan(names) => {
+            Self::Check(names, _) | Self::Plan(names, _) => {
                 let refused = names
                     .iter()
                     .filter_map(|name| {
@@ -95,7 +134,12 @@ impl Pass {
                         Some((name.clone(), reason))
                     })
                     .collect();
-                Evidence { names: names.clone(), unknown: 0, refused }
+                let inactive = if let Self::Check(_, arms) = self {
+                    observed_arms::inactive(unit, arms)
+                } else {
+                    BTreeSet::new()
+                };
+                Evidence { names: names.clone(), refused, inactive, input, ..Evidence::default() }
             }
         }
     }
@@ -106,6 +150,9 @@ pub(crate) struct Evidence {
     names: BTreeSet<String>,
     unknown: u64,
     refused: BTreeMap<String, String>,
+    checks: Checks,
+    inactive: BTreeSet<Arm>,
+    input: [u8; 32],
 }
 
 impl Evidence {
@@ -117,6 +164,15 @@ impl Evidence {
         for (name, reason) in &self.refused {
             enc.str(name);
             enc.str(reason);
+        }
+        enc.digest(&Digest(self.input));
+        encode_arms(&mut enc, &self.inactive);
+        enc.count(self.checks.len());
+        for (key, check) in &self.checks {
+            enc.digest(key);
+            encode_names(&mut enc, &check.names);
+            encode_arms(&mut enc, &check.arms);
+            enc.bool(check.incomplete);
         }
         let path = dir.join(format!("{observer}.placement"));
         let tmp = dir.join(format!(".{observer}.placement.{}.tmp", std::process::id()));
@@ -145,8 +201,20 @@ impl Evidence {
                     return Err("invalid refused placement name".to_owned());
                 }
             }
-            dec.finish().map_err(|err| err.to_string())?;
-            Ok(Self { names, unknown, refused })
+            let input = decode(dec.digest())?.0;
+            let inactive = decode_arms(&mut dec)?;
+            let mut checks = Checks::new();
+            for _ in 0..decode(dec.count())? {
+                let key = decode(dec.digest())?;
+                let names = decode_names(&mut dec)?;
+                let arms = decode_arms(&mut dec)?;
+                let incomplete = decode(dec.bool())?;
+                if checks.insert(key, Check { names, arms, incomplete }).is_some() {
+                    return Err("duplicate placement observation".to_owned());
+                }
+            }
+            decode(dec.finish())?;
+            Ok(Self { names, unknown, refused, checks, inactive, input })
         };
         decode().map(Some).map_err(|err| Failure::Input(format!("{}: {err}", path.display())))
     }
@@ -170,6 +238,96 @@ fn decode_names(dec: &mut Decoder<'_>) -> Result<BTreeSet<String>, String> {
     Ok(names)
 }
 
+fn decode<T, E: std::fmt::Display>(v: Result<T, E>) -> Result<T, String> {
+    v.map_err(|err| err.to_string())
+}
+
+fn encode_arms(enc: &mut Encoder, arms: &BTreeSet<Arm>) {
+    enc.count(arms.len());
+    for arm in arms {
+        enc.str(&arm.file);
+        enc.digest(&arm.content);
+        for value in [arm.chain, arm.arm, arm.lo, arm.hi] {
+            enc.uv(u64::from(value));
+        }
+        enc.u8(match arm.kind {
+            ArmKind::Explicit => 0,
+            ArmKind::ImplicitElse => 1,
+            ArmKind::SkippedInclude => 2,
+        });
+        enc.str(&arm.text);
+    }
+}
+
+fn decode_arms(dec: &mut Decoder<'_>) -> Result<BTreeSet<Arm>, String> {
+    let mut arms = BTreeSet::new();
+    for _ in 0..decode(dec.count())? {
+        let file = decode(dec.str())?.to_owned();
+        let content = decode(dec.digest())?;
+        let mut next = || decode(u32::try_from(decode(dec.uv())?));
+        let (chain, arm, lo, hi) = (next()?, next()?, next()?, next()?);
+        let kind = match decode(dec.u8())? {
+            0 => ArmKind::Explicit,
+            1 => ArmKind::ImplicitElse,
+            2 => ArmKind::SkippedInclude,
+            _ => return Err("invalid placement arm kind".to_owned()),
+        };
+        let text = decode(dec.str())?.to_owned();
+        if file.is_empty()
+            || lo > hi
+            || !arms.insert(Arm { file, content, chain, arm, lo, hi, kind, text })
+        {
+            return Err("invalid placement arms".to_owned());
+        }
+    }
+    Ok(arms)
+}
+
+fn create(dir: &Path, pass: &Pass) -> Result<(), Failure> {
+    fs::create_dir(dir).map_err(|err| Failure::Input(format!("{}: {err}", dir.display())))?;
+    pass.write(dir)
+}
+
+fn read_evidence(
+    dir: &Path,
+    observers: &[Observer],
+) -> Result<BTreeMap<Digest, Evidence>, Failure> {
+    let mut found = BTreeMap::new();
+    for observer in observers {
+        if let Some(evidence) = Evidence::read(dir, &observer.id)? {
+            found.insert(observer.id, evidence);
+        }
+    }
+    Ok(found)
+}
+
+fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
+    use super::{json_obj, json_u64};
+    let kind = match arm.kind {
+        ArmKind::Explicit => "conditional_arm",
+        ArmKind::ImplicitElse => "implicit_else",
+        ArmKind::SkippedInclude => "skipped_include",
+    };
+    json_obj(vec![
+        ("file", Value::Str(arm.file.clone())),
+        ("content", Value::Str(arm.content.to_string())),
+        ("chain", json_u64(u64::from(arm.chain))),
+        ("arm", json_u64(u64::from(arm.arm))),
+        ("lo", json_u64(u64::from(arm.lo))),
+        ("hi", json_u64(u64::from(arm.hi))),
+        ("kind", Value::Str(kind.into())),
+        ("condition_text", Value::Str(arm.text.clone())),
+        ("observer", observer.map_or(Value::Null, |id| Value::Str(id.to_string()))),
+    ])
+}
+
+#[derive(Default)]
+pub(super) struct Prepared {
+    names: BTreeSet<String>,
+    cuts: Allowlist,
+    inputs: BTreeMap<Digest, [u8; 32]>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Report {
     requested: bool,
@@ -177,6 +335,11 @@ pub(super) struct Report {
     allowed: BTreeSet<String>,
     refused: BTreeMap<String, (Digest, String)>,
     unknown_dependencies: u64,
+    closed_arms: BTreeSet<Arm>,
+    refused_arms: BTreeMap<Arm, Digest>,
+    closed_cuts: BTreeSet<Digest>,
+    refused_cuts: BTreeSet<Digest>,
+    incomplete_cuts: u64,
 }
 
 impl Report {
@@ -184,18 +347,16 @@ impl Report {
         Self { requested, enabled: requested && complete_population, ..Self::default() }
     }
 
-    /// Discovers and closes the assumption set for this exact projected basis.
-    /// High rounds keep provisional shards out of normal reduction and judge passes.
+    /// Discovers proposals and closes them over the same physical inputs.
     pub(super) fn prepare(
         &mut self,
         round: u64,
         sites: &Path,
         observers: &[Observer],
         mut run: impl FnMut(u64, &Path) -> Result<(), Failure>,
-    ) -> Result<BTreeSet<String>, Failure> {
-        let mut allowed = BTreeSet::new();
+    ) -> Result<Prepared, Failure> {
         if !self.enabled {
-            return Ok(allowed);
+            return Ok(Prepared::default());
         }
         let probe_round =
             round.checked_mul(2).filter(|n| *n < 1 << 62).map(|n| n | (1 << 62)).ok_or_else(
@@ -203,68 +364,114 @@ impl Report {
             )?;
         let discover = sites.join("placement-discover");
         let check = sites.join("placement-check");
-        fs::create_dir(&discover)
-            .map_err(|err| Failure::Input(format!("{}: {err}", discover.display())))?;
-        Pass::Discover.write(&discover)?;
+        create(&discover, &Pass::Discover)?;
         run(probe_round, &discover)?;
-        let names = self.discovery(&discover, observers)?;
-        if !names.is_empty() {
-            fs::create_dir(&check)
-                .map_err(|err| Failure::Input(format!("{}: {err}", check.display())))?;
-            Pass::Check(names.clone()).write(&check)?;
-            run(probe_round + 1, &check)?;
-            allowed = self.close(&check, observers, &names)?;
-            if !allowed.is_empty() {
-                Pass::Plan(allowed.clone()).write(sites)?;
+        let discovered = read_evidence(&discover, observers)?;
+        let mut names = BTreeSet::new();
+        let mut arms = BTreeSet::new();
+        for proof in discovered.values() {
+            names.extend(proof.names.iter().cloned());
+            self.unknown_dependencies += proof.unknown;
+            for decision in proof.checks.values() {
+                arms.extend(decision.arms.iter().cloned());
+                self.incomplete_cuts += u64::from(decision.incomplete);
             }
         }
-        Ok(allowed)
+        if names.is_empty() && arms.is_empty() {
+            return Ok(Prepared::default());
+        }
+        create(&check, &Pass::Check(names.clone(), arms))?;
+        run(probe_round + 1, &check)?;
+        let mut checked = read_evidence(&check, observers)?;
+        checked
+            .retain(|id, proof| discovered.get(id).is_some_and(|seen| proof.input == seen.input));
+        let names = self.close_names(&checked, observers, &names);
+        let cuts = self.close_arms(&discovered, &checked, observers, &names);
+        if names.is_empty() && cuts.is_empty() {
+            return Ok(Prepared::default());
+        }
+        Pass::Plan(names.clone(), cuts.clone()).write(sites)?;
+        let inputs = checked.into_iter().map(|(id, proof)| (id, proof.input)).collect();
+        Ok(Prepared { names, cuts, inputs })
     }
 
     pub(super) fn validate_plan(
         &mut self,
         sites: &Path,
         observers: &[Observer],
-        allowed: &BTreeSet<String>,
+        prepared: &Prepared,
     ) -> Result<(), Failure> {
-        if !allowed.is_empty() && self.close(sites, observers, allowed)? != *allowed {
+        if prepared.names.is_empty() && prepared.cuts.is_empty() {
+            return Ok(());
+        }
+        let checked = read_evidence(sites, observers)?;
+        let unchanged = observers.iter().all(|observer| {
+            checked
+                .get(&observer.id)
+                .is_some_and(|proof| prepared.inputs.get(&observer.id) == Some(&proof.input))
+        });
+        if !unchanged || self.close_names(&checked, observers, &prepared.names) != prepared.names {
             return Err(Failure::Input(
                 "migrate run: placement evidence changed during planning; rerun on stable inputs"
                     .to_owned(),
             ));
         }
-        self.allowed.extend(allowed.iter().cloned());
+        self.allowed.extend(prepared.names.iter().cloned());
+        self.closed_arms.extend(prepared.cuts.values().flatten().cloned());
+        self.closed_cuts.extend(prepared.cuts.keys().copied());
         Ok(())
     }
 
-    fn discovery(
+    fn close_arms(
         &mut self,
-        dir: &Path,
+        discovered: &BTreeMap<Digest, Evidence>,
+        checked: &BTreeMap<Digest, Evidence>,
         observers: &[Observer],
-    ) -> Result<BTreeSet<String>, Failure> {
-        let mut names = BTreeSet::new();
-        for observer in observers {
-            if let Some(evidence) = Evidence::read(dir, &observer.id)? {
-                names.extend(evidence.names);
-                self.unknown_dependencies += evidence.unknown;
+        allowed_names: &BTreeSet<String>,
+    ) -> Allowlist {
+        let mut groups = Allowlist::new();
+        for proof in discovered.values() {
+            for (key, check) in &proof.checks {
+                if !check.arms.is_empty() {
+                    groups.entry(*key).or_default().extend(check.arms.iter().cloned());
+                }
             }
         }
-        Ok(names)
+        groups.retain(|key, arms| {
+            let mut closed = true;
+            for arm in arms.iter() {
+                let blocker = observers.iter().find(|observer| {
+                    let id = observer.id;
+                    !checked.get(&id).is_some_and(|evidence| {
+                        evidence.inactive.contains(arm)
+                            || discovered.get(&id).and_then(|p| p.checks.get(key)).is_some_and(
+                                |check| !check.incomplete && check.names.is_subset(allowed_names),
+                            )
+                    })
+                });
+                if let Some(observer) = blocker {
+                    self.refused_arms.entry(arm.clone()).or_insert(observer.id);
+                    self.refused_cuts.insert(*key);
+                    closed = false;
+                }
+            }
+            closed
+        });
+        groups
     }
 
-    /// An absent answer is no evidence of neutrality. Every requested name
-    /// needs an explicit result from every observer, including unrelated TUs.
-    fn close(
+    /// Every requested name needs evidence from each command, including unrelated TUs.
+    fn close_names(
         &mut self,
-        dir: &Path,
+        checked: &BTreeMap<Digest, Evidence>,
         observers: &[Observer],
         names: &BTreeSet<String>,
-    ) -> Result<BTreeSet<String>, Failure> {
+    ) -> BTreeSet<String> {
         let mut allowed = names.clone();
         for observer in observers {
-            let evidence = Evidence::read(dir, &observer.id)?.filter(|ev| ev.names == *names);
+            let evidence = checked.get(&observer.id).filter(|ev| ev.names == *names);
             for name in names {
-                let refusal = match &evidence {
+                let refusal = match evidence {
                     Some(ev) => ev.refused.get(name).map(String::as_str),
                     None => Some("no complete observer answer"),
                 };
@@ -276,34 +483,72 @@ impl Report {
                 }
             }
         }
-        Ok(allowed)
+        allowed
     }
 
     pub(super) fn json(&self) -> Value {
         use super::{json_obj, json_u64};
-        json_obj(vec![(
-            "a5",
-            json_obj(vec![
-                ("requested", Value::Bool(self.requested)),
-                ("enabled", Value::Bool(self.enabled)),
-                ("allowed", Value::Array(self.allowed.iter().cloned().map(Value::Str).collect())),
-                (
-                    "refused",
-                    Value::Array(
-                        self.refused
-                            .iter()
-                            .map(|(name, (observer, reason))| {
-                                json_obj(vec![
-                                    ("name", Value::Str(name.clone())),
-                                    ("observer", Value::Str(observer.to_string())),
-                                    ("reason", Value::Str(reason.clone())),
-                                ])
-                            })
-                            .collect(),
+        json_obj(vec![
+            (
+                "a5",
+                json_obj(vec![
+                    ("requested", Value::Bool(self.requested)),
+                    ("enabled", Value::Bool(self.enabled)),
+                    (
+                        "allowed",
+                        Value::Array(self.allowed.iter().cloned().map(Value::Str).collect()),
                     ),
-                ),
-                ("unknown_dependencies", json_u64(self.unknown_dependencies)),
-            ]),
-        )])
+                    (
+                        "refused",
+                        Value::Array(
+                            self.refused
+                                .iter()
+                                .map(|(name, (observer, reason))| {
+                                    json_obj(vec![
+                                        ("name", Value::Str(name.clone())),
+                                        ("observer", Value::Str(observer.to_string())),
+                                        ("reason", Value::Str(reason.clone())),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    ("unknown_dependencies", json_u64(self.unknown_dependencies)),
+                ]),
+            ),
+            (
+                "a6",
+                json_obj(vec![
+                    ("requested", Value::Bool(self.requested)),
+                    ("enabled", Value::Bool(self.enabled)),
+                    (
+                        "closed",
+                        Value::Array(
+                            self.closed_arms.iter().map(|arm| arm_json(arm, None)).collect(),
+                        ),
+                    ),
+                    (
+                        "refused",
+                        Value::Array(
+                            self.refused_arms
+                                .iter()
+                                .map(|(arm, &id)| arm_json(arm, Some(id)))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "waived_arms",
+                        json_u64(
+                            self.closed_arms
+                                .union(&self.refused_arms.keys().cloned().collect())
+                                .count() as u64,
+                        ),
+                    ),
+                    ("closed_cuts", json_u64(self.closed_cuts.len() as u64)),
+                    ("refused_cuts", json_u64(self.refused_cuts.len() as u64)),
+                    ("incomplete_cuts", json_u64(self.incomplete_cuts)),
+                ]),
+            ),
+        ])
     }
 }
