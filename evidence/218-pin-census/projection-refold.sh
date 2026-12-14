@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 2 ]]; then
+    printf 'usage: %s KEPT_RUN OUTPUT\n' "$0" >&2
+    exit 2
+fi
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$out/target}"
+cargo build --locked -p slip_reduce -p slip_exec
+
+deps="$CARGO_TARGET_DIR/debug/deps"
+model=$(find "$deps" -maxdepth 1 -name 'libslip_model-*.rlib' -print -quit)
+exec=$(find "$deps" -maxdepth 1 -name 'libslip_exec-*.rlib' -print -quit)
+reduce=$(find "$deps" -maxdepth 1 -name 'libslip_reduce-*.rlib' -print -quit)
+rustc --edition=2024 -L "dependency=$deps" \
+    --extern "slip_model=$model" --extern "slip_exec=$exec" --extern "slip_reduce=$reduce" \
+    evidence/218-pin-census/projection-refold.rs -o "$out/projection-refold"
+
+"$out/projection-refold" "$1" evidence/218-pin-census/typed/206c/projection-lookup-only.keys \
+    | tee "$out/projection-refold.tsv"
