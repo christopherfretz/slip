@@ -94,9 +94,9 @@ encoded `(parent, kind, name, disc)`, keys by their bytes, `existing_local`
 and `existing_openings` by `(key, file)`, `tokens` by `(file, lo)` with
 no shared byte); a key may be in more than one of the exemption lists and
 in `kept`, except that a kept key is in neither `removed` nor the keys a
-rule produces (row 3a). Every `KeyId` is in the key space of the pre-image: for an
-entity a rule renames, the key it had before. The container form is kind
-`DECL`, versions 1 to 6 (one required section `declared`, id 1, holding
+rule produces (row 3a). The exemption keys are in the key space of the
+pre-image. For an entity a rule renames, use the key it had before. The container form is kind
+`DECL`, versions 1 to 7 (one required section `declared`, id 1, holding
 this record); its JSON rendering follows `spec/model.md` §10, with
 members `rules`, `changed`, `created`, `removed`, in version 2 `kept` and
 `files` (`null`, or `{"owned": [...], "readonly": [...]}`, each path in
@@ -106,12 +106,12 @@ inside `files`, in version 4 `"existing"` and `"existing_local"`
 "hi", "was", "now"}, ...]`), and in version 6 `"existing_openings"`
 (`[{"key": …, "file": …}]`). `files` is encoded as `opt` of the record
 `owned: list<bytes>, readonly: list<bytes>` (plus `rebuilt: list<bytes>`
-in versions 3 to 6, which may be empty in versions 4 to 6). A writer
+in versions 3 to 7, which may be empty in versions 4 to 7). A writer
 writes version 6 iff `existing_openings` is not empty (WP-223), else
 version 5 iff `tokens` is not empty (WP-154), else version 4 iff
 `existing` or `existing_local` is not empty (WP-144), else version 3 iff
 `files.rebuilt` is not empty (WP-118), else version 2; `dump` and
-`undump` keep a file's version, so a version 1, 2, 3, 4 or 5 file's
+`undump` keep a file's version, so a version 1 to 6 file's
 rendering keeps its version and members. Version 7 appends `forwarders`.
 Its JSON entries have fields `scope`, `qualifier`, and `name`, in that
 order, using the same notation for `Name` as a rule. The two namespace
@@ -145,8 +145,8 @@ post-image**: each token names a byte range of a post-image file, so the
 container cannot be reused across a different post-image (on another image
 a range that does not match a dependent entry's name token is inert, never
 wrong). `tokens` does not require `rules`, `files` or `existing` to be
-present. A `DECL` with no `existing_openings` has the exact bytes and
-`rules_id` of version 2, 3, 4 or 5; a reader reads versions 1 to 5 as
+present. A `DECL` with neither `existing_openings` nor `forwarders` has
+the exact bytes and `rules_id` of version 2, 3, 4 or 5. A reader reads versions 1 to 5 as
 `existing_openings` empty, versions 1 to 4 as `tokens` empty and
 versions 1 to 3 as both `existing` lists empty.
 
@@ -2045,12 +2045,17 @@ their shadows.
   classification or a pre-image unit of a destination target's
   unmapped key proves a destination resident and refuses the entry.
 - The using-declaration and each shadow must be additions. A pre-image
-  unit of one of their keys prevents the exemption. A failed entry
-  leaves comparison strict and emits a finding naming the forwarder.
+  unit of one of their comparison or unmapped keys prevents the
+  exemption. A failed entry leaves comparison strict and emits a finding
+  naming the forwarder.
 - Kiln's written and specialization route answers must recover the
   introducing chain for every recorded use through an added shadow.
   Unknown routes and incomplete definition-time candidate answers
-  refuse the forwarder.
+  refuse the forwarder. Query the exact post-image without a rename
+  override so the route keys retain both physical namespace roots. A
+  complete answer gives the typed target and introducing declarations.
+  Apply the digest walk's ordinary key mapping to that target and keep
+  the physical using-declaration chain as recorded by Kiln.
 
 In the comparison view, step 2 omits the certified added
 using-declaration and shadow units. Each allowed post-image found set

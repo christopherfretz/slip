@@ -162,16 +162,20 @@ fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<Name>> {
 }
 
 fn namespace_key(path: &[Name]) -> Option<Digest> {
+    match namespace_parent_key(path) {
+        Parent::Unit(key) => Some(key),
+        _ => None,
+    }
+}
+
+fn namespace_parent_key(path: &[Name]) -> Parent {
     let mut parent = Parent::Root;
     for name in path {
         parent = Parent::Unit(
             Key { parent, kind: KeyKind::Namespace, name: name.clone(), disc: None }.id(),
         );
     }
-    match parent {
-        Parent::Unit(key) => Some(key),
-        _ => None,
-    }
+    parent
 }
 
 fn rooted_qualifier(ast: &Ast, mut nns: NnsId, path: &[Name]) -> bool {
@@ -190,22 +194,24 @@ fn rooted_qualifier(ast: &Ast, mut nns: NnsId, path: &[Name]) -> bool {
 /// The answer says whether the qualifier is physically in the migration
 /// destination. Verify rules point from that root back to the source.
 fn counterpart(w: &Walk<'_>, scope: &[Name], qualifier: &[Name]) -> Option<bool> {
-    let ((scope_root, scope_path), (qualifier_root, qualifier_path)) =
-        (scope.split_first()?, qualifier.split_first()?);
-    if scope_path != qualifier_path {
-        return None;
-    }
+    let suffix = |path: &[Name], parent, name: &Name| {
+        path.iter()
+            .enumerate()
+            .find(|(i, part)| *part == name && namespace_parent_key(&path[..*i]) == parent)
+            .map(|(i, _)| i + 1)
+    };
+    let matches_prefix = |rule: &slip_model::keys::Rule, from: &[Name], to: &[Name]| {
+        let Some(i) = suffix(from, rule.parent, &rule.name) else { return false };
+        let Some(j) = suffix(to, rule.to_parent, &rule.to_name) else { return false };
+        from[i..] == to[j..]
+    };
     let mut matches = w.rules.rules().iter().filter_map(|rule| {
-        if rule.kind != KeyKind::Namespace
-            || rule.parent != Parent::Root
-            || rule.to_parent != Parent::Root
-            || rule.disc.is_some()
-        {
+        if rule.kind != KeyKind::Namespace || rule.disc.is_some() {
             return None;
         }
-        if &rule.name == qualifier_root && &rule.to_name == scope_root {
+        if matches_prefix(rule, qualifier, scope) {
             Some(true)
-        } else if &rule.name == scope_root && &rule.to_name == qualifier_root {
+        } else if matches_prefix(rule, scope, qualifier) {
             Some(false)
         } else {
             None
@@ -245,6 +251,7 @@ fn certify(
     };
     let mut units = ForwarderUnits {
         added: vec![key_of(w.entity(u), KeyKind::UsingDeclaration)?],
+        unmapped: vec![unmapped_key(w, u)?],
         targets: Vec::new(),
         destination: Vec::new(),
         routes: Vec::new(),
@@ -285,8 +292,16 @@ fn certify(
             units.destination.push(raw);
         }
         units.added.push(key_of(w.entity(shadow), KeyKind::UsingShadow)?);
+        units.unmapped.push(unmapped_key(w, shadow)?);
         units.targets.push(id);
         shadows.push((shadow, target));
     }
     Ok((units, shadows))
+}
+
+fn unmapped_key(w: &mut Walk<'_>, d: DeclId) -> Result<Digest, &'static str> {
+    match w.probe_u(d) {
+        ProbeKey::Key(key) => Ok(key),
+        ProbeKey::Aborted(_) => Err("using-declaration or shadow has no determinate unmapped key"),
+    }
 }
