@@ -1,0 +1,79 @@
+opening	1	block $CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h@73333..73385: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h@73386..73438: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h@73439..73491: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/include/llvm/Support/YAMLTraits.h@73492..73543: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/lib/Support/AMDGPUMetadata.cpp@701..752: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/lib/Support/AMDGPUMetadata.cpp@753..799: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@1385..1421: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@30868..30922: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@33376..33419: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@33472..33515: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@34995..35045: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@38516..38558: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@40860..40902: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@43950..43994: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@45555..45598: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@47512..47559: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@48602..48642: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@60357..60399: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@63218..63260: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@66710..66738: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+opening	1	block $CORPUS/llvm/src/llvm/unittests/Support/YAMLIOTest.cpp@67358..67389: refuse(macro_body): macro-written braces (cause kiln/token-uses:rename_projection)
+adopted	1	05e677e53979b129643262b0f4c4d9e48479cad001d1c819b3dca3710644a3f5
+adopted	1	07e814086d5fbc415790549b41c6a347e1719c076281af83349dbf875849f5cf
+adopted	1	0f7e40fa0c47267b3ec534226f78b020c8bb12eac30100ca28c99f5a4ebdc210
+adopted	1	193e17d1e321eaddd1d816fa160d158447c3de6bc1bb00c2ffe1c23d1861df23
+adopted	1	1b5a40dffd5e93ab25ad9849de7ff479d4760f0f9b8f852f62e1619e359df04b
+adopted	1	6012c7ce32d88ce06ae56e8d49bfcca88fe6db52fdbfa551063c8eaa6a98a5fc
+adopted	1	658011072d68e410707d221e584a861b319863c25ca959d20a05da7b8b02c1e6
+adopted	1	8a52e1468cf075d0f77b833e46fd3b14c761ddf11bcf35721b3241c62b6773d4
+adopted	1	8c2dba7d51c1760696104a4407b59eb1fcc446b6a999453bed9ff70350ca5c8f
+adopted	1	8db03b3b4c163d72a72d9e9d8db5d664174c0fc4ba42db555a736538fa305413
+adopted	1	9e74528a12cd9bdf1be93dd4e0a896671b8e0119630af36b090b5facae19717c
+adopted	1	a08cbac20f0ef8be0a05dd0371f8a1fd4349b188bdd4f9ae4f0fe43306688426
+adopted	1	a551817d551deccba4643234cfc365d92bd58a08efb55c9e4fd4b572bb3198a5
+adopted	1	b11df725ee5460da0c7b8a86296194de32d3e8834061ed2aaa64fd0dbcd23375
+adopted	1	b20019f1ab016b924afc11426201ec8f1f2dea21960e6a6f8c08d58d6d57adfd
+adopted	1	b890a2d6ce0cc06470c674a6465e63da7742bceb8fe906d8f0eb63cf7f97a463
+adopted	1	bd17d49c2ccab449f8b0532d6693ac192b6ec56547d225f1a3948f0e25dd4ee2
+adopted	1	c20661429b731e276a9c7571943cf6ff048a1e425327df1449a8c0ade155eed6
+adopted	1	c2a8803393e916692892c81831e0120b186b395b1a7ad732a25c4c11c2905fa9
+adopted	1	c6c88a920f5b3e93ae567761a3b2c53cd0c4948487df1886e28c271b53b08593
+adopted	1	dcdcdcb37312a4304e16e51f79fe084d90cf71f11c6b0ac702c02cf4c65d423a
+adopted	1	dfcea63445cf81ce34dbdbf28e15721595e0d16804cc6eb5caa3be11d1d43aa2
+adopted	1	e47432ebe390ea107020a62b40c65c905142df14dc2ee5d7262129d135a49448
+adopted	1	e5af0b3f2c6ef6468b73ad5274745d40fbb765b8281105a2366e5d487abe5d05
+adopted	1	e93f5f9082a6a72b60e56b5c4252cbf52bbf5ab67319facddbf9b2d7469622ec
+round	1	418	{"mixed_member_invocation": 9, "rename_projection": 25}
+round	2	175	{"mixed_member_invocation": 1}
+round	3	40	{}
+round	4	5	{}
+round	5	2	{}
+control	5b7924e80953d96b4915a3ef4109608498c0d31a03487c8f6deb6860e0965d89	1592	2297	640
+root	05e677e53979b129643262b0f4c4d9e48479cad001d1c819b3dca3710644a3f5	llvm::yaml::SequenceElementTraits<OptionalTest, void>	pin	false
+root	07e814086d5fbc415790549b41c6a347e1719c076281af83349dbf875849f5cf	llvm::yaml::SequenceElementTraits<llvm::AMDGPU::HSAMD::Kernel::Arg::Metadata, void>	pin	false
+root	0f7e40fa0c47267b3ec534226f78b020c8bb12eac30100ca28c99f5a4ebdc210	llvm::yaml::SequenceElementTraits<FlowFooBar, void>	pin	false
+root	193e17d1e321eaddd1d816fa160d158447c3de6bc1bb00c2ffe1c23d1861df23	llvm::yaml::DocumentListTraits<std::vector<MyDouble>>	pin	false
+root	1b5a40dffd5e93ab25ad9849de7ff479d4760f0f9b8f852f62e1619e359df04b	llvm::yaml::SequenceElementTraits<llvm::yaml::Hex8, void>	pin	false
+root	6012c7ce32d88ce06ae56e8d49bfcca88fe6db52fdbfa551063c8eaa6a98a5fc	llvm::yaml::DocumentListTraits<std::vector<FooBarMap>>	pin	false
+root	658011072d68e410707d221e584a861b319863c25ca959d20a05da7b8b02c1e6	llvm::yaml::SequenceElementTraits<FlowSeq, void>	pin	false
+root	8a52e1468cf075d0f77b833e46fd3b14c761ddf11bcf35721b3241c62b6773d4	llvm::yaml::SequenceElementTraits<KindAndFlags, void>	pin	false
+root	8c2dba7d51c1760696104a4407b59eb1fcc446b6a999453bed9ff70350ca5c8f	llvm::yaml::DocumentListTraits<llvm::SmallVector<FooBarMap, Size>>	pin	false
+root	8db03b3b4c163d72a72d9e9d8db5d664174c0fc4ba42db555a736538fa305413	llvm::yaml::SequenceElementTraits<llvm::yaml::Hex64, void>	pin	false
+root	9e74528a12cd9bdf1be93dd4e0a896671b8e0119630af36b090b5facae19717c	llvm::yaml::CustomMappingTraits<std::map<std::basic_string<char>, FooBar>>	pin	false
+root	a08cbac20f0ef8be0a05dd0371f8a1fd4349b188bdd4f9ae4f0fe43306688426	llvm::yaml::DocumentListTraits<llvm::SmallVector<MyDouble, Size>>	pin	false
+root	a551817d551deccba4643234cfc365d92bd58a08efb55c9e4fd4b572bb3198a5	llvm::yaml::SequenceElementTraits<TotalSeconds, void>	pin	false
+root	b11df725ee5460da0c7b8a86296194de32d3e8834061ed2aaa64fd0dbcd23375	llvm::yaml::DocumentListTraits<llvm::SmallVector<MyValidation, Size>>	pin	false
+root	b20019f1ab016b924afc11426201ec8f1f2dea21960e6a6f8c08d58d6d57adfd	llvm::yaml::CustomMappingTraits<std::map<std::basic_string<char>, int>>	pin	false
+root	b890a2d6ce0cc06470c674a6465e63da7742bceb8fe906d8f0eb63cf7f97a463	llvm::yaml::SequenceElementTraits<MyString, void>	pin	false
+root	bd17d49c2ccab449f8b0532d6693ac192b6ec56547d225f1a3948f0e25dd4ee2	llvm::yaml::SequenceElementTraits<std::vector<MyNumber>, void>	pin	false
+root	c20661429b731e276a9c7571943cf6ff048a1e425327df1449a8c0ade155eed6	llvm::yaml::DocumentListTraits<std::vector<MultilineStringType>>	pin	false
+root	c2a8803393e916692892c81831e0120b186b395b1a7ad732a25c4c11c2905fa9	llvm::yaml::DocumentListTraits<std::vector<MyValidation>>	pin	false
+root	c6c88a920f5b3e93ae567761a3b2c53cd0c4948487df1886e28c271b53b08593	llvm::yaml::SequenceElementTraits<llvm::yaml::Hex32, void>	pin	false
+root	dcdcdcb37312a4304e16e51f79fe084d90cf71f11c6b0ac702c02cf4c65d423a	llvm::yaml::SequenceElementTraits<FooBar, void>	pin	false
+root	dfcea63445cf81ce34dbdbf28e15721595e0d16804cc6eb5caa3be11d1d43aa2	llvm::yaml::SequenceElementTraits<llvm::yaml::Hex16, void>	pin	false
+root	e47432ebe390ea107020a62b40c65c905142df14dc2ee5d7262129d135a49448	llvm::yaml::DocumentListTraits<llvm::SmallVector<MultilineStringType, Size>>	pin	false
+root	e5af0b3f2c6ef6468b73ad5274745d40fbb765b8281105a2366e5d487abe5d05	llvm::yaml::SequenceElementTraits<MyNumber, void>	pin	false
+root	e93f5f9082a6a72b60e56b5c4252cbf52bbf5ab67319facddbf9b2d7469622ec	llvm::yaml::SequenceElementTraits<llvm::AMDGPU::HSAMD::Kernel::Metadata, void>	pin	false
+result	all	25	1592	0	0	0	0
+result	without_known_other_claim	25	1592	0	0	0	0
