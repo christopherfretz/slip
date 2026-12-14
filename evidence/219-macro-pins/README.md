@@ -37,3 +37,32 @@ predict a fresh plan's new pins, source edits, or Verify results.
 The local synthetic fixture with an owned object-like macro writing an
 entire namespace and declaration reproduced the baseline and released
 its only function when its `rename_projection` pin was removed.
+
+## Typed macro shapes
+
+After the release replay, run this from the same checkout against the same
+kept store. Use the original resource directory and compile inputs, including
+the original paths in the stored plan. The shape probe checks each reparsed
+observer's outcome and full input digests against the original survey shard.
+
+```sh
+KILN_RESOURCE_DIR=/original/resource \
+CARGO_TARGET_DIR=/scratch/wp219-target \
+  bash evidence/219-macro-pins/shapes.sh /original/kept-run /scratch/wp219-out
+```
+
+Publish `release.tsv`, `shapes.tsv`, `partition.tsv`,
+`shape-groups.tsv`, and `shape-release.tsv`. The probe reports observer
+coverage at each reduced claim. At block-only spans it inspects one original
+observer for each distinct survey members fact with that span, and reports
+any missing matches. It joins Kiln's invocation and definition records,
+parameter uses, conditional-arm records, and declaration extents. No text
+matching supplies a macro form, ownership, or token origin.
+
+The shape grouping preserves the full combined refusal causes for each key
+and distinguishes available versus partial evidence. Shaped groups remove
+all their keys in the final refold. A definition's paste/stringize flag
+records an operation, while `made` on a declarator records its actual
+Kiln token origin. Include guards are reported separately from other
+conditionals. Supplying the original store and the exact release output
+makes this probe reproducible without writing into the kept store.

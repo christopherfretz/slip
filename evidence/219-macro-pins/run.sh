@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# != 2 )); then
-    echo "usage: $0 KEPT_RUN OUTPUT_DIR" >&2
+if (( $# < 2 || $# > 3 )); then
+    echo "usage: $0 KEPT_RUN OUTPUT_DIR [GROUPS.tsv]" >&2
     exit 2
 fi
 out=$2
@@ -16,4 +16,4 @@ for name in slip_model slip_exec slip_reduce; do
 done
 rustc --edition 2024 -D warnings -L "dependency=$deps" "${libraries[@]}" \
     evidence/219-macro-pins/replay.rs -o "$out/replay"
-"$out/replay" "$1" > "$out/release.tsv" 2> "$out/replay.log"
+"$out/replay" "$1" "${@:3}" > "$out/release.tsv" 2> "$out/replay.log"

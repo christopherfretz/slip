@@ -120,8 +120,10 @@ fn site_path(path: &[u8]) -> String {
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let [kept_path] = args.as_slice() else {
-        panic!("usage: replay KEPT_RUN");
+    let (kept_path, partition) = match args.as_slice() {
+        [kept] => (kept, None),
+        [kept, partition] => (kept, Some(partition)),
+        _ => panic!("usage: replay KEPT_RUN [GROUPS.tsv]"),
     };
     let kept = Path::new(kept_path);
     let summary = json::parse(&fs::read(kept.join("summary.json")).expect("summary"))
@@ -295,6 +297,18 @@ fn main() {
             .unwrap_or_default();
         println!("root\t{key}\t{round}\t{cause}\t{extra}\t{arm}\t{name}");
         groups.entry(cause).or_default().insert(*key);
+    }
+    if let Some(path) = partition {
+        let mut assigned = BTreeSet::new();
+        for row in fs::read_to_string(path).expect("read shape partition").lines() {
+            let (key, group) = row.split_once('\t').expect("partition key and group");
+            let key = Digest::from_hex(key).expect("partition key");
+            assert!(cohort.contains_key(&key), "partition includes a non-cohort key");
+            assert!(assigned.insert(key), "a key has two groups");
+            assert!(group.starts_with("shape-"), "shape group identifier");
+            groups.entry(group.into()).or_default().insert(key);
+        }
+        assert_eq!(assigned.len(), cohort.len(), "partition must cover every key");
     }
     groups.insert("all_macro".into(), cohort.keys().copied().collect());
     groups.insert(
