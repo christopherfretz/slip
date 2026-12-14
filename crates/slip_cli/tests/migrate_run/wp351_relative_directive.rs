@@ -503,24 +503,16 @@ pub(super) fn contested_header_target_run() -> &'static SoftRun {
     })
 }
 
-/// The convergence review's repro, reduced from `SlowDynamicAPInt.cpp`: once the
-/// first directive is paired, `detail` would find both `legacy::detail` and
-/// `acme::detail`, so a stayer's declarator written through it would be
-/// respelled from the root, which Kiln does not certify for a class member's
-/// operator with a class return type (`declarator_placement_unknown`). Pinning
-/// the pair's subjects cannot cure it (a pair stands while its nominee keeps a
-/// movers' part), so every round pinned more movers and the run never converged.
-/// The pair is not written instead: the declarator is kept, the rooted follower
-/// is still paired, and the first round's plan is accepted.
-///
-/// The repro's own declarator, a namespace-scope `Big detail::operator+`, is
-/// certified in its parenthesized rooted form since Kiln WP-4963
-/// (`wp351_namespace_operator_declarator_through_a_pair_names_the_retained_namespace`); a class
-/// member's operator keeps the unrooted form only.
+/// The convergence review's repro, reduced from `SlowDynamicAPInt.cpp`: pairing
+/// the first directive makes `detail` find both `legacy::detail` and
+/// `acme::detail`. Kiln WP-5160 certifies a member operator with the rooted
+/// retained nomination. This control uses a conversion to a class type, whose
+/// declarator still lacks a certificate (`ConversionTypeLookup`). Slip keeps
+/// the first directive whole and writes the rooted follower in the first round.
 #[test]
 fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
-        struct Big { int v; Big operator+(long b) const; };\n}\n}\n";
+        struct Delta { int v; }; struct Big { int v; operator Delta() const; };\n}\n}\n";
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
         namespace detail { int moving_detail(); }\n}\n";
     let (patch, report, summary) = wp343_run_summary(
@@ -533,8 +525,8 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
                 "#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n\
                  namespace legacy { int owned_fn() { return 1; } \
                  namespace detail { int moving_detail() { return 2; } } }\n\
-                 Big detail::Big::operator+(long b) const { return Big{v + int(b)}; }\n\
-                 int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2).v; }\n",
+                 detail::Big::operator Delta() const { return Delta{v}; }\n\
+                 int user() { return owned_fn() + dep_anchor() + moving_detail() + static_cast<Delta>(Big{1}).v; }\n",
             ),
         ],
         &["a.cpp"],
@@ -549,8 +541,8 @@ fn wp351_uncertified_declarator_through_a_pair_unpairs_it() {
         "{patch}"
     );
     assert!(
-        !patch.contains("-Big detail::Big::operator+")
-            || patch.contains("\n+Big detail::Big::operator+(long b) const"),
+        !patch.contains("-detail::Big::operator Delta")
+            || patch.contains("\n+detail::Big::operator Delta() const"),
         "{patch}"
     );
     // Converged in the first round, every surveyed proposal emitted.
@@ -650,24 +642,24 @@ fn wp351_header_namespace_operator_declarators_name_the_retained_namespace_in_ev
 }
 
 /// The header shape of the convergence rule: both directives in `uses.h`, the
-/// stayer's member operator declarator `Big detail::Big::operator+` that Kiln does
-/// not certify through `legacy`'s pair in `a.cpp` only.
+/// stayer's class-type conversion declarator requires an unavailable
+/// certificate through `legacy`'s pair in `a.cpp` only.
 const HDR_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
-    struct Big { int v; Big operator+(long b) const; };\n}\n}\n";
+    struct Delta { int v; }; struct Big { int v; operator Delta() const; };\n}\n}\n";
 const HDR_OWN: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
     namespace detail { int moving_detail(); }\n}\n";
 const HDR_USES: &str =
     "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n";
 const HDR_DEFS: &str = "namespace legacy { int owned_fn() { return 1; } \
     namespace detail { int moving_detail() { return 2; } } }\n";
-const HDR_OPERATOR: &str = "Big detail::Big::operator+(long b) const { return Big{v + int(b)}; }\n";
+const HDR_CONVERSION: &str = "detail::Big::operator Delta() const { return Delta{v}; }\n";
 const HDR_B: &str =
     "#include \"uses.h\"\nint user2() { return owned_fn() + moving_detail() + dep_anchor(); }\n";
 
 fn hdr_a(include: &str) -> String {
     format!(
-        "{include}{HDR_DEFS}{HDR_OPERATOR}\
-         int user() {{ return owned_fn() + dep_anchor() + moving_detail() + (Big{{1}} + 2).v; }}\n"
+        "{include}{HDR_DEFS}{HDR_CONVERSION}\
+         int user() {{ return owned_fn() + dep_anchor() + moving_detail() + static_cast<Delta>(Big{{1}}).v; }}\n"
     )
 }
 
@@ -806,7 +798,7 @@ fn wp351_header_pair_contest_pins_only_the_pair_subjects() {
 fn wp351_header_pair_every_includer_writes_is_verified() {
     let a = format!(
         "#include \"uses.h\"\n{HDR_DEFS}\
-         int user() {{ return owned_fn() + dep_anchor() + moving_detail() + (Big{{1}} + 2).v; }}\n"
+         int user() {{ return owned_fn() + dep_anchor() + moving_detail() + static_cast<Delta>(Big{{1}}).v; }}\n"
     );
     let files = [
         ("dep/keep.h", HDR_DEP),
@@ -838,10 +830,10 @@ fn wp351_header_pair_every_includer_writes_is_verified() {
 fn wp351_header_pair_unpaired_by_every_includer_is_kept() {
     let a = hdr_a("#include \"uses.h\"\n");
     let dep = HDR_DEP.replace(
-        "Big operator+(long b) const;",
-        "Big operator+(long b) const; Big operator+(int b) const;",
+        "struct Big { int v; operator Delta() const; };",
+        "struct Other { int v; }; struct Big { int v; operator Delta() const; operator Other() const; };",
     );
-    let b = "#include \"uses.h\"\nBig detail::Big::operator+(int b) const { return Big{v + b}; }\n\
+    let b = "#include \"uses.h\"\ndetail::Big::operator Other() const { return Other{v}; }\n\
              int user2() { return owned_fn() + moving_detail(); }\n";
     let files = [
         ("dep/keep.h", dep.as_str()),

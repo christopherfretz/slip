@@ -712,7 +712,7 @@ fn wp361_inner_contest_with_many_movers_converges() {
 }
 
 /// Review 1 (F1): WP-351's header pair that one includer withholds for its
-/// member operator declarator, with more movers in `legacy` than the pair's subjects
+/// class-type conversion declarator, with more movers in `legacy` than the pair's subjects
 /// (`wp351_header_pair_contest_pins_only_the_pair_subjects`'s fixture). The
 /// first round pins the pair's two subjects, as on main. In the second, `b.cpp`
 /// writes the header's now-kept follower `using namespace detail;` from the root
@@ -722,7 +722,7 @@ fn wp361_inner_contest_with_many_movers_converges() {
 #[test]
 fn wp361_header_pair_contest_with_many_movers_converges() {
     let dep = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
-        struct Big { int v; Big operator+(long b) const; };\n}\n}\n";
+        struct Delta { int v; }; struct Big { int v; operator Delta() const; };\n}\n}\n";
     let mut own = String::from(
         "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
          namespace detail { int moving_detail(); }\n",
@@ -736,8 +736,8 @@ fn wp361_header_pair_contest_with_many_movers_converges() {
     defs.push_str("}\n");
     let a = "#include \"uses.h\"\nnamespace legacy { int owned_fn() { return 1; } \
         namespace detail { int moving_detail() { return 2; } } }\n\
-        Big detail::Big::operator+(long b) const { return Big{v + int(b)}; }\n\
-        int user() { return owned_fn() + dep_anchor() + moving_detail() + (Big{1} + 2).v; }\n";
+        detail::Big::operator Delta() const { return Delta{v}; }\n\
+        int user() { return owned_fn() + dep_anchor() + moving_detail() + static_cast<Delta>(Big{1}).v; }\n";
     let files = [
         ("dep/keep.h", dep),
         ("own.h", own.as_str()),
