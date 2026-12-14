@@ -1,3 +1,4 @@
+//! Concrete split lookup and retry (`spec/landed/migrate/WP-450.md`).
 use super::wp438_judge::run_with_options;
 use super::*;
 
