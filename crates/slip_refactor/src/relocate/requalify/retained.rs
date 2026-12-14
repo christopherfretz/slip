@@ -159,7 +159,18 @@ pub(in crate::relocate) fn check_root_cut(
         ast.symbols().intern(name),
         &[],
     )
-    .map(|_| ())
+    .and_then(|session| {
+        if let Some(member) = session.unplaced_members().first() {
+            return Err(SplitSegmentRefusal {
+                segment: None,
+                opening: Some(member.opening),
+                boundary: None,
+                decl: Some(member.decl),
+                reason: RequalReason::NoEvidence,
+            });
+        }
+        Ok(())
+    })
     .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))
 }
 
