@@ -13,6 +13,17 @@ int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
 "#;
 
 fn run(root: &Path, limit: &str, source: &str, policy: &str, additional: &[(&str, &str)]) -> Value {
+    run_with_options(root, limit, source, policy, additional, &[])
+}
+
+fn run_with_options(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+) -> Value {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -43,6 +54,7 @@ fn run(root: &Path, limit: &str, source: &str, policy: &str, additional: &[(&str
         "--judge-rounds",
         limit,
     ]);
+    args.extend(os(options));
     let summary = root.join("summary.json");
     let policy_file = root.join("policy");
     fs::write(&policy_file, policy).unwrap();
@@ -267,7 +279,7 @@ const PAIR_FILES: &[(&str, &str)] = &[
 #[test]
 fn wp438_refolds_the_guarded_pair_named_by_an_ambiguity_note() {
     let root = test_root("wp438-guarded-pair");
-    let summary = run(&root, "4", PAIR_SOURCE, "", PAIR_FILES);
+    let summary = run(&root, "2", PAIR_SOURCE, "", PAIR_FILES);
     assert_eq!(count(&summary, "fallback_added"), 1, "{summary:?}");
     assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(1), "{summary:?}");
     assert_eq!(get_u64(&summary, "m4.rq.judge.pair_pins"), Some(0), "{summary:?}");
@@ -285,6 +297,40 @@ fn wp438_refolds_the_guarded_pair_named_by_an_ambiguity_note() {
         &["m.cpp", "late.cpp"],
         &patch,
     );
+}
+
+#[test]
+fn wp438_pins_the_guarded_pair_when_its_recheck_does_not_fit() {
+    let root = test_root("wp438-pair-budget");
+    let summary = run(&root, "1", PAIR_SOURCE, "", PAIR_FILES);
+    assert_eq!(count(&summary, "fallback_added"), 0, "{summary:?}");
+    assert!(count(&summary, "m4.rq.judge.pair_pins") > 0, "{summary:?}");
+    assert!(count(&summary, "pins_added") > 0, "{summary:?}");
+    assert_eq!(count(&summary, "m4.rq.judge.passes"), 1, "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("using namespace ::acme;"), "{patch}");
+    assert!(!patch.contains("using namespace ::acme::yaml;"), "{patch}");
+    wp343_compile_image(
+        "wp438-pair-budget",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "late.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp438_leaves_the_pair_image_unapplied_if_its_pins_exceed_the_limit() {
+    let root = test_root("wp438-pair-pin-limit");
+    let summary = run_with_options(&root, "1", PAIR_SOURCE, "", PAIR_FILES, &["--max-pins", "0"]);
+    assert!(count(&summary, "m4.rq.judge.pair_pins") > 0, "{summary:?}");
+    assert_eq!(count(&summary, "pins_added"), 0, "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"), "{summary:?}");
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert!(get_str(&summary, "overlay").is_none(), "{summary:?}");
 }
 
 #[test]

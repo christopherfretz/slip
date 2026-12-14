@@ -1668,9 +1668,10 @@ pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
     format!("{FALLBACK_NOTE}{offset}").into_bytes()
 }
 
-/// The prefix of [`fallback_note`]'s message.
+/// The prefix of a guarded insertion’s original directive offset.
 pub(in crate::relocate) const GUARDED_PAIR_NOTE: &str = "guarded_directive_pair: ";
 
+/// The prefix of [`fallback_note`]'s message.
 pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
 
 /// The prefix of the note a `pin none` refusal carries at its site, followed by

@@ -194,8 +194,21 @@ pub struct MigrationReport {
     pub unattributed: BTreeSet<Digest>,
     /// An edited ambiguity candidate with all competing declarations unchanged.
     pub ambiguity_candidates: BTreeSet<(usize, u64)>,
-    /// Every selected reader has a scoped, parsed post-image.
-    pub all_parsed: bool,
+    /// Selected readers with a successfully parsed, scoped post-image.
+    pub parsed_readers: BTreeSet<Digest>,
+    /// Overlay files observed in a reader that did not parse.
+    pub unparsed_files: BTreeSet<Vec<u8>>,
+}
+
+impl MigrationReport {
+    /// A re-folded file needs a fresh parse from its known pre-image readers
+    /// and from any additional reader found in the exact post-image.
+    pub fn reparsed_file(&self, path: &[u8], readers: impl Iterator<Item = Digest>) -> bool {
+        let mut readers = readers.peekable();
+        readers.peek().is_some()
+            && readers.all(|reader| self.parsed_readers.contains(&reader))
+            && !self.unparsed_files.contains(path)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -551,7 +564,13 @@ impl Report {
                 MigrationVerdict { observer, tier, reasons, sites: rejected_sites }
             })
             .collect();
-        let (all_parsed, ambiguity_candidates) = diagnostic_summary(site_overlay, &readers);
+        let (parsed_readers, unparsed_files) = parse_coverage(overlay, &readers);
+        let ambiguity_candidates = site_overlay
+            .into_iter()
+            .flat_map(|_| readers.values())
+            .filter_map(|row| row.diagnostics.as_ref())
+            .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
+            .collect();
         Some(MigrationReport {
             verdict,
             run_wide_failure,
@@ -559,7 +578,8 @@ impl Report {
             sites: sites.answers,
             unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
             ambiguity_candidates,
-            all_parsed,
+            parsed_readers,
+            unparsed_files,
         })
     }
 
@@ -598,22 +618,22 @@ impl Report {
     }
 }
 
-fn diagnostic_summary(
+fn parse_coverage(
     overlay: Option<&OverlayRun>,
     readers: &BTreeMap<Digest, &ObserverRow>,
-) -> (bool, BTreeSet<(usize, u64)>) {
-    if overlay.is_none() {
-        return (false, BTreeSet::new());
+) -> (BTreeSet<Digest>, BTreeSet<Vec<u8>>) {
+    let Some(overlay) = overlay else { return (BTreeSet::new(), BTreeSet::new()) };
+    let (mut parsed, mut unparsed_files) = (BTreeSet::new(), BTreeSet::new());
+    for row in readers.values() {
+        if row.post_scope_known && matches!(row.state, State::Verified | State::Mismatch) {
+            parsed.insert(row.id);
+        } else {
+            unparsed_files.extend(
+                row.post_files.iter().map(|&index| overlay.overlay.files[index].path.clone()),
+            );
+        }
     }
-    let all_parsed = readers
-        .values()
-        .all(|row| matches!(row.state, State::Verified | State::Mismatch | State::Unchanged));
-    let candidates = readers
-        .values()
-        .filter_map(|row| row.diagnostics.as_ref())
-        .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
-        .collect();
-    (all_parsed, candidates)
+    (parsed, unparsed_files)
 }
 
 // One diagnostic point must not choose between overlapping candidates. Pairs

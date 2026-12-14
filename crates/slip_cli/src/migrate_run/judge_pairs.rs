@@ -1,16 +1,44 @@
 //! Map Kiln's ambiguity candidates back to guarded pair insertions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 use slip_model::editset::EditSet;
 use slip_model::overlay::Overlay;
 use slip_refactor::relocate::harness::guarded_directive_pair_origins;
 
+pub(super) type Origin = (Vec<u8>, u64);
+pub(super) type Pairs = BTreeMap<Origin, BTreeSet<Digest>>;
+
 #[derive(Default)]
 pub(super) struct Repairs {
-    pub fallback: BTreeSet<(Vec<u8>, u64)>,
+    pub fallback: Pairs,
     pub pins: BTreeSet<Digest>,
+    pub pin_none: bool,
+}
+
+impl Repairs {
+    pub fn pin(&mut self, subjects: BTreeSet<Digest>) {
+        self.pin_none |= subjects.is_empty();
+        self.pins.extend(subjects);
+    }
+
+    /// A repeated fallback or one that cannot fit a fresh pass goes directly
+    /// to the ordinary subject-pin path.
+    pub fn limit_fallback(
+        &mut self,
+        can_recheck: bool,
+        committed: &BTreeSet<Origin>,
+        pending: &Pairs,
+    ) {
+        for (origin, subjects) in std::mem::take(&mut self.fallback) {
+            if can_recheck && !committed.contains(&origin) && !pending.contains_key(&origin) {
+                self.fallback.insert(origin, subjects);
+            } else {
+                self.pin(subjects);
+            }
+        }
+    }
 }
 
 pub(super) fn repairs(
@@ -34,7 +62,10 @@ pub(super) fn repairs(
             && span.pre_lo == span.pre_hi
             && let [directive] = guarded_directive_pair_origins(edit).collect::<Vec<_>>().as_slice()
         {
-            out.fallback.insert((file.path.clone(), *directive));
+            out.fallback
+                .entry((file.path.clone(), *directive))
+                .or_default()
+                .extend(edit.subjects.iter().copied());
         } else {
             // Apply joined several edits into this span, or several writers
             // gave the insertion different origins. Take their ordinary
@@ -43,9 +74,139 @@ pub(super) fn repairs(
                 .iter()
                 .filter(|edit| guarded_directive_pair_origins(edit).next().is_some())
             {
-                out.pins.extend(edit.subjects.iter().copied());
+                out.pin(edit.subjects.iter().copied().collect());
             }
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_model::FileRef;
+    use slip_model::edits::{Piece, Side, TokenRange, tiers};
+    use slip_model::editset::{InsertEdit, SCHEME, SetInsertions, SetState};
+    use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+
+    use super::*;
+
+    const KEY: Digest = Digest([1; 32]);
+    const OTHER: Digest = Digest([2; 32]);
+    const FILE: &[u8] = b"/case.cpp";
+
+    fn insertion(rank: u32, notes: &[u64], key: Digest) -> InsertEdit {
+        InsertEdit {
+            file: 0,
+            at: 10,
+            side: Side::After,
+            rank,
+            token: TokenRange { lo: 9, hi: 10 },
+            pieces: vec![Piece::Literal(b"pair".to_vec())],
+            subjects: vec![key],
+            tiers: tiers::T0,
+            macro_site: None,
+            notes: notes
+                .iter()
+                .map(|offset| format!("guarded_directive_pair: {offset}").into_bytes())
+                .collect(),
+            observers: 1,
+            votes: 1,
+            first: vec![OTHER],
+        }
+    }
+
+    fn map_candidates(edits: Vec<InsertEdit>, pre_lo: u64) -> Repairs {
+        let set = EditSet {
+            scheme: SCHEME,
+            plan: OTHER,
+            round: 1,
+            transform: OTHER,
+            basis: OTHER,
+            state: SetState::Accepted,
+            files: vec![FileRef { path: FILE.to_vec(), size: 20, content: KEY }],
+            subjects: vec![],
+            rules: vec![],
+            edits: vec![],
+            groups: vec![],
+            changed: vec![],
+            kept: vec![],
+            unresolved: vec![],
+            refusals: vec![],
+            reports: vec![],
+            failures: vec![],
+            unparsed: vec![],
+            counters: vec![],
+            instances: vec![],
+            unresolved_reasons: vec![],
+            insertions: SetInsertions { edits, ..SetInsertions::default() },
+            pins: vec![],
+            residue: vec![],
+        };
+        let overlay = Overlay {
+            edits: OTHER,
+            files: vec![OverlayFile {
+                path: FILE.to_vec(),
+                pre: Content { size: 20, content: KEY },
+                post: Content { size: 20 - (10 - pre_lo) + 8, content: OTHER },
+                spans: vec![OverlaySpan {
+                    pre_lo,
+                    pre_hi: 10,
+                    post_lo: pre_lo,
+                    post_hi: pre_lo + 8,
+                }],
+            }],
+            spellings: vec![],
+            spelling_roles: vec![],
+            heads: vec![],
+            residue: vec![],
+        };
+        repairs(&set, &overlay, &BTreeSet::from([(0, 11)]))
+    }
+
+    #[test]
+    fn wp438_pair_attribution_requires_a_standalone_insertion_and_one_origin() {
+        let origin = (FILE.to_vec(), 3);
+        let unique = map_candidates(vec![insertion(0, &[3], KEY)], 10);
+        assert_eq!(unique.fallback, BTreeMap::from([(origin, BTreeSet::from([KEY]))]));
+        assert!(unique.pins.is_empty());
+
+        let coalesced = map_candidates(vec![insertion(0, &[3], KEY)], 8);
+        assert!(coalesced.fallback.is_empty());
+        assert_eq!(coalesced.pins, BTreeSet::from([KEY]));
+
+        let joined = map_candidates(vec![insertion(0, &[3], KEY), insertion(1, &[4], OTHER)], 10);
+        assert!(joined.fallback.is_empty());
+        assert_eq!(joined.pins, BTreeSet::from([KEY, OTHER]));
+
+        let competing = map_candidates(vec![insertion(0, &[3, 4], KEY)], 10);
+        assert!(competing.fallback.is_empty());
+        assert_eq!(competing.pins, BTreeSet::from([KEY]));
+    }
+
+    #[test]
+    fn wp438_a_repeated_pair_uses_subject_pins() {
+        let origin = (FILE.to_vec(), 3);
+        let committed = BTreeSet::from([origin.clone()]);
+        let pending = BTreeMap::from([(origin, BTreeSet::from([KEY]))]);
+
+        for (committed, pending) in [(committed, BTreeMap::new()), (BTreeSet::new(), pending)] {
+            let mut duplicate = map_candidates(vec![insertion(0, &[3], KEY)], 10);
+            duplicate.limit_fallback(true, &committed, &pending);
+            assert!(duplicate.fallback.is_empty());
+            assert_eq!(duplicate.pins, BTreeSet::from([KEY]));
+        }
+    }
+
+    #[test]
+    fn wp438_pair_origin_must_precede_the_bound_token() {
+        let bad_offset = map_candidates(vec![insertion(0, &[9], KEY)], 10);
+        assert!(bad_offset.fallback.is_empty());
+        assert!(bad_offset.pins.is_empty());
+
+        let mut edit = insertion(0, &[3], KEY);
+        edit.token.hi = 11;
+        let bad_token = map_candidates(vec![edit], 10);
+        assert!(bad_token.fallback.is_empty());
+        assert!(bad_token.pins.is_empty());
+    }
 }

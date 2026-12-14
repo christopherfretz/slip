@@ -724,7 +724,8 @@ mod tests {
             })
             .unwrap();
         assert_eq!(checked.sites, [SiteAnswer::Unobserved]);
-        assert!(checked.all_parsed);
+        assert!(checked.parsed_readers.contains(&a));
+        assert!(checked.parsed_readers.contains(&b));
         assert_eq!(checked.observers[1].observer, b);
         assert_eq!(checked.observers[1].reasons, BTreeSet::from([MigrationReason::SiteUnobserved]));
 
@@ -742,7 +743,7 @@ mod tests {
         };
         assert!(!pass.record_site(&site, checked.sites[0], &choice, &checked.observers));
         assert_eq!((pass.plan, pass.post, pass.unobserved), (0, 0, 1));
-        assert!(!pass.accepted(false, checked.all_parsed));
+        assert!(!pass.accepted(true));
         let mut choice = choice;
         assert!(!choice.review(SiteAnswer::Unobserved));
     }

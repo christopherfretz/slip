@@ -402,6 +402,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // finitely many directives, so the run takes at most `max_rounds` plus the
     // number of directives in the plan's files.
     let mut growth_rounds = 0u64;
+    let mut pair_pins = BTreeSet::new();
+    let mut pair_pin_none = false;
     let mut round = 0u64;
     while round < a.max_rounds + growth_rounds {
         round += 1;
@@ -415,8 +417,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.iter().copied().collect();
         fold_opts.frozen.clone_from(&frozen);
-        fold_opts.directive_fallback =
-            DirectiveFallback { sites: fallback.iter().cloned().collect() };
+        fold_opts.directive_fallback = DirectiveFallback {
+            sites: fallback
+                .iter()
+                .chain(judge_driver.pair_origins())
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        };
 
         let fold_out = match fold(&survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
@@ -726,6 +735,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 args: a,
                 ordinary: &edit_set,
                 directive_fallback: &fallback,
+                tracks: &tracks,
                 retained: &retained,
                 heads: &heads,
             };
@@ -755,6 +765,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
 
+        if final_judged.is_some() {
+            fallback.extend(judge_driver.accept_pairs());
+        } else if judge_counts.pair_fallback.is_empty() {
+            judge_driver.pin_unchecked_pairs(&mut judge_counts);
+        }
+        pair_pins.extend(&judge_counts.pair_pins);
+        pair_pin_none |= judge_counts.pair_pin_none
+            || (!judge_counts.pair_pins.is_empty() && judge_counts.pair_pins.is_subset(&pins));
+
         let mut counts = count_edit_set_refusals(&edit_set);
         for (k, v) in requalify_refusals {
             *counts.requalify_refusals.entry(k).or_insert(0) += v;
@@ -776,14 +795,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // WP-361: a contest over a directive's image adds the directive to the
         // fallback set and pins nothing.
-        let mut contests = directive_contests(&edit_set);
-        contests.sites.extend(judge_counts.pair_fallback.iter().cloned());
-        let contests = contests.new_only(&fallback);
+        let mut contests = directive_contests(&edit_set)
+            .new_only(&fallback.iter().chain(judge_driver.pair_origins()).cloned().collect());
+        contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
         let deferred = judge::places(&edit_set, &judge_counts.deferred);
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
-        if !judge_counts.pair_pins.is_empty() {
+        refusal_pins.fallback_grows |= !judge_counts.pair_fallback.is_empty();
+        let pair_blocked = pair_pin_none || !pair_pins.is_empty();
+        if pair_blocked {
             refusal_pins.has_blocking_refusal = true;
-            refusal_pins.pin_keys.extend(&judge_counts.pair_pins);
+            refusal_pins.has_pin_none |= pair_pin_none;
+            refusal_pins.pin_keys.extend(&pair_pins);
         }
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
@@ -844,16 +866,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 for k in &new_pins {
                     pinned_by.entry(*k).or_insert_with(|| {
                         let mut classes = by_class.key_classes(k);
-                        if judge_counts.pair_pins.contains(k) {
+                        if pair_pins.contains(k) {
                             classes.insert("directive_visibility_unknown".to_owned());
                         }
                         classes
                     });
                 }
                 pins.extend(new_pins);
+                if !refusal_pins.fallback_grows {
+                    pair_pins.clear();
+                }
                 let before = fallback.len();
                 fallback.extend(contests.sites);
-                fallback_added = (fallback.len() - before) as u64;
+                fallback_added =
+                    (fallback.len() - before + judge_counts.pair_fallback.len()) as u64;
                 if fallback_added > 0 {
                     growth_rounds += 1;
                 }
@@ -881,7 +907,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             frozen_added,
             frozen_total: frozen.len() as u64,
             fallback_added,
-            fallback_total: fallback.len() as u64,
+            fallback_total: (fallback.len() + judge_driver.pair_origins().count()) as u64,
             s8_units: fold_out.frozen_explain.s8_units,
             movers: fold_count("m4.fold.movers"),
             stayers: fold_count("m4.fold.stayers"),
@@ -927,7 +953,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_round_record(a.rounds_dir.as_deref(), &rs)?;
         rounds.push(rs);
 
-        final_edit_set = Some((edit_set_id, edit_set));
+        // Pair pins must be adopted and re-folded before this image may be
+        // applied. On a pin or round limit report the stop with an empty image.
+        final_edit_set = if pair_blocked && stop_reason != "continue" {
+            for track in &mut tracks {
+                track.mark_withheld_edits("directive_visibility_unknown");
+            }
+            None
+        } else {
+            Some((edit_set_id, edit_set))
+        };
         final_fold = Some(fold_out);
         final_retained = retained;
         final_heads = heads;
@@ -941,14 +976,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
-    if judge_driver.pair_recheck_pending()
-        && final_edit_set.as_ref().is_some_and(|(_, set)| set.state == SetState::Accepted)
-        && final_judged.is_none()
-    {
-        return Err(Failure::Input(
-            "migrate run: the directive fallback image did not pass a fresh parse".to_owned(),
-        ));
-    }
     let apply_start = Instant::now();
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();

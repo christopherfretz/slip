@@ -1403,6 +1403,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn wp438_uses_only_typed_candidate_notes_for_ambiguity() {
+        use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, MemorySink, diag_records};
+        use kiln_source::{SourceManager, Span};
+        use slip_model::DiagnosticPoint;
+
+        let dir = test_dir("ambiguity-note");
+        let path = dir.join("note.cpp");
+        let source = "a b c";
+        std::fs::write(&path, source).unwrap();
+        let sm = SourceManager::new();
+        let name = path.to_str().unwrap();
+        let file = sm.load_file(&path).unwrap();
+        let span = |offset| Span::empty(sm.loc(file, offset));
+        let sink = MemorySink::new();
+        let options = DiagOptions::default();
+        let engine = DiagEngine::new(&sm, &options, sink.clone());
+        engine.emit(
+            Diag::new(DiagId::sema_ambiguous_reference, span(0))
+                .arg("a")
+                .with_note(Diag::new(DiagId::note_ambiguous_candidate, span(2)).arg("b"))
+                .with_note(Diag::text_note("related context only", span(4))),
+        );
+        let diagnostics = diag_records(&sm, &options, &sink.take());
+        assert_eq!(diagnostics[0].notes.len(), 2);
+        let capture =
+            super::DiagnosticInputs { errors: 1, by_buffer: [(file, (0, name.to_owned()))].into() };
+        let input = FileRef {
+            path: path_bytes(&path),
+            size: source.len() as u64,
+            content: content_digest(source.as_bytes()),
+        };
+        let mut out = Vec::new();
+        capture.append_diagnostics(1, &diagnostics, &[input], &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].primary, DiagnosticPoint { input: 0, offset: 0 });
+        assert_eq!(out[0].candidates, [DiagnosticPoint { input: 0, offset: 2 }]);
+    }
+
     // spec/model.md §8.4 "Inputs" (WP-066): two buffers of one real path
     // that differ are `Err`; the same bytes twice are one entry. A file
     // cannot be made to change between two reads of one parse from

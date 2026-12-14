@@ -18,11 +18,15 @@ use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 use slip_refactor::relocate::harness::{
     DirectiveContests, pins_by_class_deferring, spell_class, spell_rejected_codes,
 };
-use slip_verify::run::migration::{CandidateSite, JudgeInput, MigrationVerdict, SiteAnswer};
+use slip_verify::run::migration::{
+    CandidateSite, JudgeInput, MigrationReport, MigrationVerdict, SiteAnswer,
+};
 
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
-use super::{HeadObligations, RetainedSpellings, commands, head_obligations, kept_spellings};
+use super::{
+    HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
+};
 use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, MigrateRunArgs, VerifyArgs};
 use crate::commands::{Failure, Result};
 use crate::image::Image;
@@ -35,18 +39,40 @@ const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 pub(super) struct Driver {
     next_round: u64,
     pre_ready: Option<bool>,
-    pair_recheck: bool,
+    pending_pairs: judge_pairs::Pairs,
 }
 
 impl Default for Driver {
     fn default() -> Self {
-        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None, pair_recheck: false }
+        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None, pending_pairs: BTreeMap::new() }
     }
 }
 
 impl Driver {
-    pub fn pair_recheck_pending(&self) -> bool {
-        self.pair_recheck
+    pub fn pair_origins(&self) -> impl Iterator<Item = &judge_pairs::Origin> {
+        self.pending_pairs.keys()
+    }
+
+    fn rechecked(&self, report: &MigrationReport, tracks: &[UnitTrack]) -> bool {
+        self.pending_pairs.keys().all(|(path, _)| {
+            let readers = tracks.iter().filter(|track| track.inputs.contains(path));
+            report.reparsed_file(path, readers.map(|track| track.observer))
+        })
+    }
+
+    pub fn accept_pairs(&mut self) -> impl Iterator<Item = judge_pairs::Origin> {
+        std::mem::take(&mut self.pending_pairs).into_keys()
+    }
+
+    /// No image was authorized this round. Carry the trial's subjects into
+    /// the ordinary pin loop, and withdraw its unproved directive fallbacks.
+    pub fn pin_unchecked_pairs(&mut self, counts: &mut Counts) {
+        let mut repairs = judge_pairs::Repairs::default();
+        for subjects in std::mem::take(&mut self.pending_pairs).into_values() {
+            repairs.pin(subjects);
+        }
+        counts.pair_pins.extend(repairs.pins);
+        counts.pair_pin_none |= repairs.pin_none;
     }
 }
 
@@ -64,6 +90,7 @@ pub(super) struct Counts {
     pub deferred: BTreeSet<Site>,
     pub pair_fallback: BTreeSet<(Vec<u8>, u64)>,
     pub pair_pins: BTreeSet<Digest>,
+    pub pair_pin_none: bool,
     pub unattributed: BTreeSet<Digest>,
 }
 
@@ -118,8 +145,8 @@ impl Pass {
         self.refuted != 0 || self.unobserved != 0
     }
 
-    pub(super) fn accepted(&self, pair_recheck: bool, all_parsed: bool) -> bool {
-        !self.changed() && self.blinded == 0 && (!pair_recheck || all_parsed)
+    pub(super) fn accepted(&self, rechecked: bool) -> bool {
+        !self.changed() && self.blinded == 0 && rechecked
     }
 }
 
@@ -141,6 +168,7 @@ pub(super) struct Basis<'a> {
     pub args: &'a MigrateRunArgs,
     pub ordinary: &'a EditSet,
     pub directive_fallback: &'a BTreeSet<(Vec<u8>, u64)>,
+    pub tracks: &'a [UnitTrack],
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
 }
@@ -159,7 +187,8 @@ impl Basis<'_> {
         let (mut choices, offered_refusals) = offers.choices(observed, self.ordinary);
         let mut counts =
             Counts { offered_refusals, joined: choices.len() as u64, ..Counts::default() };
-        if choices.is_empty() && !(driver.pair_recheck && self.ordinary.state == SetState::Accepted)
+        if choices.is_empty()
+            && (driver.pending_pairs.is_empty() || self.ordinary.state != SetState::Accepted)
         {
             return Ok((None, counts));
         }
@@ -289,7 +318,12 @@ impl Basis<'_> {
                     Failure::Input("migration judge is missing its exact-image report".into())
                 })?;
             let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
-            repairs.fallback.retain(|site| !self.directive_fallback.contains(site));
+            let rechecked = driver.rechecked(&checked, self.tracks);
+            repairs.limit_fallback(
+                pass_number < budget && rechecked,
+                self.directive_fallback,
+                &driver.pending_pairs,
+            );
             let mut pass = Pass {
                 verify_round: round,
                 overlay: overlay_id,
@@ -320,20 +354,20 @@ impl Basis<'_> {
                 has_candidate
             });
             let changed = pass.changed();
-            let accepted = pass.accepted(driver.pair_recheck, checked.all_parsed);
+            let accepted = pass.accepted(rechecked);
             counts.refuted += pass.refuted;
             counts.unobserved += pass.unobserved;
             counts.blinded += pass.blinded;
             counts.unattributed.clone_from(&pass.unattributed);
             counts.passes.push(pass);
-            if !repairs.fallback.is_empty() || !repairs.pins.is_empty() {
-                driver.pair_recheck = true;
-                counts.pair_fallback = repairs.fallback;
+            if !repairs.fallback.is_empty() || !repairs.pins.is_empty() || repairs.pin_none {
+                counts.pair_fallback.extend(repairs.fallback.keys().cloned());
+                driver.pending_pairs.extend(repairs.fallback);
                 counts.pair_pins = repairs.pins;
+                counts.pair_pin_none = repairs.pin_none;
                 return Ok((None, counts));
             }
             if accepted && !preview {
-                driver.pair_recheck = false;
                 self.publish(&set, set_id)?;
                 let pass = counts.passes.last().expect("just recorded");
                 counts.plan = pass.plan;
@@ -351,11 +385,13 @@ impl Basis<'_> {
             if exhausted {
                 // Re-fold with the ordinary pins of exhausted and blinded
                 // sites. Only a site with another eligible pass can wait.
-                if pass_number < budget {
-                    counts
-                        .deferred
-                        .extend(choices.keys().filter(|site| !blinded.contains(*site)).cloned());
-                }
+                defer_surviving_sites(
+                    &mut counts.deferred,
+                    choices.keys(),
+                    &blinded,
+                    pass_number,
+                    budget,
+                );
                 break;
             }
             if !changed || choices.is_empty() {
@@ -509,4 +545,98 @@ fn classes_of<'a>(
         }
     }
     totals
+}
+
+fn defer_surviving_sites<'a>(
+    deferred: &mut BTreeSet<Site>,
+    choices: impl Iterator<Item = &'a Site>,
+    blinded: &BTreeSet<Site>,
+    pass_number: u64,
+    budget: u64,
+) {
+    if pass_number < budget {
+        deferred.extend(choices.filter(|site| !blinded.contains(*site)).cloned());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wp438_failed_refold_reader_prevents_publication_and_releases_pair_pins() {
+        use slip_verify::run::RunVerdict;
+
+        let edited = b"/refolded.h".to_vec();
+        let unrelated = b"/unrelated.cpp".to_vec();
+        let reader = Digest([1; 32]);
+        let other = Digest([2; 32]);
+        let subject = Digest([3; 32]);
+        let track = |observer, path: Vec<u8>| UnitTrack {
+            observer,
+            main_path: path.clone(),
+            round0_status: Status::Ok,
+            inputs: BTreeSet::from([path]),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            rounds: vec![],
+        };
+        let tracks = [track(reader, edited.clone()), track(other, unrelated)];
+        let mut driver = Driver::default();
+        driver.pending_pairs.insert((edited.clone(), 5), BTreeSet::from([subject]));
+        let mut report = MigrationReport {
+            verdict: RunVerdict::NotVerified,
+            run_wide_failure: true,
+            observers: vec![],
+            sites: vec![],
+            unattributed: BTreeSet::from([other]),
+            ambiguity_candidates: BTreeSet::new(),
+            parsed_readers: BTreeSet::from([reader]),
+            unparsed_files: BTreeSet::new(),
+        };
+        let pass = Pass {
+            verify_round: FIRST_JUDGE_ROUND + 1,
+            overlay: subject,
+            preview: false,
+            classes: BTreeMap::new(),
+            plan: 0,
+            post: 0,
+            refuted: 0,
+            unobserved: 0,
+            blinded: 0,
+            unattributed: BTreeSet::new(),
+        };
+        assert!(pass.accepted(driver.rechecked(&report, &tracks)));
+
+        report.parsed_readers = BTreeSet::from([other]);
+        report.unparsed_files.insert(edited);
+        report.unattributed = BTreeSet::from([reader]);
+        assert!(!pass.accepted(driver.rechecked(&report, &tracks)));
+        let mut counts = Counts::default();
+        driver.pin_unchecked_pairs(&mut counts);
+        assert_eq!(counts.pair_pins, BTreeSet::from([subject]));
+        assert!(driver.pending_pairs.is_empty());
+    }
+
+    #[test]
+    fn wp438_only_defers_a_sibling_while_another_pass_remains() {
+        let site = |lo| Site {
+            file: slip_model::FileRef {
+                path: b"/case.cpp".to_vec(),
+                size: 20,
+                content: Digest([1; 32]),
+            },
+            lo,
+            hi: lo + 1,
+        };
+        let choices = [site(1), site(2)];
+        let blinded = BTreeSet::from([choices[1].clone()]);
+        let mut deferred = BTreeSet::new();
+        defer_surviving_sites(&mut deferred, choices.iter(), &blinded, 2, 2);
+        assert!(deferred.is_empty());
+        defer_surviving_sites(&mut deferred, choices.iter(), &blinded, 1, 2);
+        assert_eq!(deferred, BTreeSet::from([choices[0].clone()]));
+    }
 }

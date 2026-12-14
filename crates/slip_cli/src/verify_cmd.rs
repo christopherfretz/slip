@@ -701,6 +701,35 @@ mod tests {
         assert_eq!(last_shards(&r)[&o], None, "a last attempt without a shard");
     }
 
+    #[test]
+    fn wp438_ambiguity_note_requires_the_original_pre_shard() {
+        use slip_model::{DiagnosticPoint, MigrationDiagnostic};
+
+        let dir = case_scratch::Scratch::in_temp("slip-wp438-diagnostic-map").unwrap();
+        let store = Store::open(&dir, Access::Exclusive).unwrap();
+        let plan = Digest([9; 32]);
+        let observer = Digest([1; 32]);
+        let map = |warnings| {
+            let mut shard = Shard::from_bytes(&shard(observer, "")).unwrap();
+            shard.phase = Phase::Map;
+            shard.outcome.status = Status::Ok;
+            shard.outcome.warnings = warnings;
+            shard.to_bytes()
+        };
+        let original = map(0);
+        let id = content_id(&original).unwrap();
+        let path = store.shard_path(&plan, Phase::Map, 0, &observer);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, original).unwrap();
+        let bound = Some(MapShard::Read { status: Status::Ok, id });
+        let point = DiagnosticPoint { input: 0, offset: 1 };
+        let notes = [MigrationDiagnostic { primary: point, candidates: vec![point] }];
+        assert!(diagnostic_pre(&store, plan, 0, &observer, bound, &notes).unwrap().is_some());
+
+        std::fs::write(path, map(1)).unwrap();
+        assert!(diagnostic_pre(&store, plan, 0, &observer, bound, &notes).unwrap().is_none());
+    }
+
     // §7's map shard: one of the observer, phase `map` and round 0, else
     // unusable (WP-114 review F3: not "absent"). Through the executable the task refuses such a pre shard first
     // (the verify shard is then `failed` and no map shard is read), so the

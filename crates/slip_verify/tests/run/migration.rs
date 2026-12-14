@@ -439,6 +439,100 @@ fn physical_diagnostics_cover_only_exact_candidates_and_their_readers() {
 }
 
 #[test]
+fn ambiguity_notes_require_an_unchanged_primary_and_competing_declaration() {
+    use slip_model::{DiagnosticPoint, MigrationDiagnostic};
+
+    let edits = || {
+        vec![
+            OverlaySpan { pre_lo: 4, pre_hi: 5, post_lo: 4, post_hi: 5 },
+            OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 10, post_hi: 11 },
+        ]
+    };
+    let point = |offset| DiagnosticPoint { input: 2, offset };
+    let legacy = DiagnosticPoint { input: 1, offset: 5 };
+    let outside = DiagnosticPoint { input: 0, offset: 3 };
+    let diagnose = |spans, primary, candidates| {
+        let mut report = Report::new(header(vec![], 2), &Declared::none());
+        report.enable_migration_verdicts();
+        let legacy_path = b"/s/legacy.h".to_vec();
+        report.overlay(
+            IMAGE,
+            &Overlay {
+                edits: d(0xaa),
+                files: vec![
+                    OverlayFile {
+                        path: legacy_path.clone(),
+                        pre: Content { size: 10, content: d(30) },
+                        post: Content { size: 10, content: d(31) },
+                        spans: vec![],
+                    },
+                    OverlayFile {
+                        path: FILE.to_vec(),
+                        pre: Content { size: 10, content: CONTENT },
+                        post: Content { size: 11, content: d(0xcd) },
+                        spans,
+                    },
+                ],
+                spellings: vec![],
+                spelling_roles: vec![],
+                heads: vec![],
+                residue: vec![],
+            },
+        );
+        let mut failed = unparsed_shard(1, Status::Diagnosed, "ambiguous qualifier");
+        let external = FileRef { path: b"/s/dep.h".to_vec(), size: 10, content: d(22) };
+        let mut pre = failed.clone();
+        pre.inputs = Some(vec![external.clone()]);
+        failed.inputs = Some(vec![
+            external,
+            FileRef { path: legacy_path, size: 10, content: d(31) },
+            FileRef { path: FILE.to_vec(), size: 11, content: d(0xcd) },
+        ]);
+        failed.binding.as_mut().unwrap().overlay = Some(IMAGE);
+        failed.outcome.errors = 1;
+        report.add_at(0, &failed.observer, MAIN, Some(&failed), MAP_OK);
+        add_parse(&mut report, 1, verified(2));
+        report.migration_diagnostics(
+            0,
+            &failed,
+            Some(&pre),
+            &[MigrationDiagnostic { primary, candidates }],
+        );
+        report.migration_verdicts(input(&[])).unwrap().ambiguity_candidates
+    };
+    let edited = point(10);
+    let kept = point(6);
+    assert_eq!(diagnose(edits(), kept, vec![edited, point(7)]), [(1, 10)].into());
+    assert_eq!(diagnose(edits(), kept, vec![edited, outside]), [(1, 10)].into());
+    assert!(diagnose(edits(), kept, vec![edited]).is_empty());
+    assert!(diagnose(edits(), kept, vec![edited, point(4)]).is_empty());
+    assert!(diagnose(edits(), point(4), vec![edited, outside]).is_empty());
+    // Legacy changed overlays without spans do not prove that offset six
+    // was unchanged, even with a real unedited candidate in another file.
+    assert!(diagnose(edits(), legacy, vec![edited, outside]).is_empty());
+}
+
+#[test]
+fn a_fresh_parse_is_required_for_every_reader_of_the_refolded_file() {
+    let mut first = report(false, false);
+    add_parse(&mut first, 0, verified(1));
+    let mut failure = unparsed_shard(2, Status::Diagnosed, "second ambiguity");
+    failure.inputs = Some(vec![FileRef { path: MAIN.to_vec(), size: 11, content: d(0xcd) }]);
+    add_bound(&mut first, 1, failure.clone());
+    let judged = first.migration_verdicts(input(&[])).unwrap();
+    assert!(judged.reparsed_file(FILE, [d(1)].into_iter()));
+    assert!(!judged.reparsed_file(FILE, [d(1), d(2)].into_iter()));
+    assert!(!judged.reparsed_file(FILE, std::iter::empty()));
+
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, verified(1));
+    add_parse(&mut report, 1, failure);
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    // This reader was discovered in the post-image only.
+    assert!(!judged.reparsed_file(FILE, [d(1)].into_iter()));
+}
+
+#[test]
 fn one_physical_point_cannot_refute_two_overlapping_candidates() {
     use slip_model::DiagnosticPoint;
 

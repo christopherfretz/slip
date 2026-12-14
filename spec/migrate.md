@@ -4048,7 +4048,11 @@ reduction must identify one insertion and one original directive at
 that site. If the insertion shares a span or has competing origins,
 use the recorded pair subjects as pins. Match notes and carets only
 against the attempt, observer, image and file contents that produced
-them. Require a fresh parse of the re-folded image before applying it.
+them. Require a fresh parse of the re-folded image from every known
+reader of the affected file before applying it. If the fresh parse fails
+or cannot be obtained within the pass budget, withdraw the trial fallback
+and re-fold with the recorded pair subjects pinned. A diagnosis in a
+reader of another file does not veto the pair recheck.
 
 Avoid parsing again solely for byte-identical candidates when the proof inputs
 are also identical. A previously confirmed site stays at its rung while it
