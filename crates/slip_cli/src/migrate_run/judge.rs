@@ -767,6 +767,7 @@ mod tests {
             tracks: &[],
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
+            forwarders: &Forwarders::default(),
         };
         let path = b"/s/a.cc".to_vec();
         let mut driver = Driver::default();
