@@ -241,6 +241,17 @@ pub(super) struct ObserverRow {
     forwarder_uses: BTreeSet<ForwarderUse>,
 }
 
+fn forwarder_receipts<'a, T: Clone + 'a>(
+    readers: impl Iterator<Item = &'a ObserverRow>,
+    receipts: impl Fn(&'a ObserverRow) -> &'a BTreeSet<T>,
+) -> BTreeMap<Digest, BTreeSet<T>> {
+    readers
+        .map(|row| (row.id, receipts(row)))
+        .filter(|(_, set)| !set.is_empty())
+        .map(|(id, set)| (id, set.clone()))
+        .collect()
+}
+
 impl ObserverRow {
     pub(super) fn new(
         id: Digest,
@@ -608,9 +619,35 @@ impl Report {
             .filter_map(|row| row.diagnostics.as_ref())
             .flat_map(|errors| errors.ambiguity_candidates.iter().copied())
             .collect();
-        let forwarder_diagnostic_points = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
+        let bound = || site_overlay.into_iter().flat_map(|_| readers.values().copied());
+        let forwarder_refusals = forwarder_receipts(bound(), |row| &row.forwarder_refusals);
+        let forwarder_observations = forwarder_receipts(bound(), |row| &row.forwarder_observations);
+        let forwarder_uses = forwarder_receipts(bound(), |row| &row.forwarder_uses);
+        let (forwarder_diagnostic_points, forwarder_comparison_keys, forwarder_incomplete_comparisons) =
+            self.forwarder_findings(bound());
+        Some(MigrationReport {
+            verdict,
+            run_wide_failure,
+            observers,
+            sites: sites.answers,
+            unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
+            ambiguity_candidates,
+            parsed_readers,
+            unparsed_files,
+            forwarder_diagnostic_points,
+            forwarder_comparison_keys,
+            forwarder_incomplete_comparisons,
+            forwarder_refusals,
+            forwarder_observations,
+            forwarder_uses,
+        })
+    }
+
+    fn forwarder_findings<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a ObserverRow>,
+    ) -> (BTreeSet<(usize, u64)>, BTreeSet<Digest>, BTreeSet<Digest>) {
+        let forwarder_diagnostic_points = rows
             .filter_map(|row| row.diagnostics.as_ref())
             .flat_map(|errors| errors.points.iter().copied())
             .collect();
@@ -631,40 +668,7 @@ impl Report {
             .filter(|row| row.findings.saturating_sub(row.indeterminate) > row.listed)
             .map(|row| row.observer)
             .collect();
-        let forwarder_refusals = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
-            .filter(|row| !row.forwarder_refusals.is_empty())
-            .map(|row| (row.id, row.forwarder_refusals.clone()))
-            .collect();
-        let forwarder_observations = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
-            .filter(|row| !row.forwarder_observations.is_empty())
-            .map(|row| (row.id, row.forwarder_observations.clone()))
-            .collect();
-        let forwarder_uses = site_overlay
-            .into_iter()
-            .flat_map(|_| readers.values())
-            .filter(|row| !row.forwarder_uses.is_empty())
-            .map(|row| (row.id, row.forwarder_uses.clone()))
-            .collect();
-        Some(MigrationReport {
-            verdict,
-            run_wide_failure,
-            observers,
-            sites: sites.answers,
-            unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
-            ambiguity_candidates,
-            parsed_readers,
-            unparsed_files,
-            forwarder_diagnostic_points,
-            forwarder_comparison_keys,
-            forwarder_incomplete_comparisons,
-            forwarder_refusals,
-            forwarder_observations,
-            forwarder_uses,
-        })
+        (forwarder_diagnostic_points, forwarder_comparison_keys, forwarder_incomplete_comparisons)
     }
 
     fn migration_global_reasons(

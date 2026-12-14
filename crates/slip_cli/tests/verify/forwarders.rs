@@ -125,6 +125,49 @@ namespace outer::legacy { using ::outer::acme::pick; }
     assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
 }
 
+#[test]
+fn declared_forwarder_accepts_a_typed_function_template_shadow() {
+    let pre = "
+namespace legacy::detail {
+template<class T> int pick(T) { return 1; }
+template<class T> int holder(T t) { return pick(t); }
+}
+";
+    let post = "
+namespace acme::detail { template<class T> int pick(T) { return 1; } }
+namespace legacy::detail {
+using ::acme::detail::pick;
+template<class T> int holder(T t) { return pick(t); }
+}
+";
+    let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let checked = compare(pre, post, vec![declaration.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+    assert_observed_and_used(&checked, &declaration);
+}
+
+#[test]
+fn declaring_one_forwarder_does_not_exempt_another_using_declaration() {
+    let pre = "
+namespace legacy::detail { int pick(int); int other(long); }
+";
+    let post = "
+namespace acme::detail { int pick(int); int other(long); }
+namespace legacy::detail { using ::acme::detail::pick; using ::acme::detail::other; }
+";
+    let declaration = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let checked = compare(pre, post, vec![declaration]);
+    let verdict = checked.verdict.unwrap();
+    assert_eq!(verdict.kind, VerdictKind::Mismatch, "{verdict:?}");
+    assert!(
+        verdict
+            .findings
+            .iter()
+            .any(|f| { f.kind == super::FindingKind::Added && f.name.contains("using") }),
+        "undeclared using-declaration absent from findings: {verdict:?}"
+    );
+}
+
 fn refuses(pre: &str, post: &str, forwarder: Forwarder, reason: &str) {
     let id = forwarder.id();
     let shard = compare(pre, post, vec![forwarder]);

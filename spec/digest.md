@@ -2763,12 +2763,13 @@ the exact using-declarations of `verify.md` §4.0. The view is local to
 that comparison. It has no effect on the strict unit stream, digest
 scheme or published shard digest. An in-memory evidence record for
 each using-declaration names the declaration unit, its shadow units,
-and each target's comparison key. That reference comes from Kiln's
-typed target record for the shadow. The walk does not read the key's
-discriminator as a target reference.
+and each target's comparison key. The shadow's typed target record in
+Kiln supplies that reference, as it does for the existing shadow key
+encoder. Reading the record directly lets Verify check the known target
+with the ordinary mapping without changing the digest scheme.
 
-When writing an ordinary unresolved lookup found set, including its
-own-spelling fact, the view replaces a certified shadow's declaration
+When writing an `UnresolvedLookupExpr` ordinary found set or its
+`Fact::Found` own-spelling fact, the view replaces a certified shadow's declaration
 ID with its recorded target ID before the ordinary reference encoder
 maps, sorts and deduplicates the set. Keys and ownership probes do
 not use this substitution. All other stream positions use their
