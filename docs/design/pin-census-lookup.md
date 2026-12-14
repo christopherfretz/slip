@@ -141,3 +141,47 @@ The local scout used `Casting.cpp`, `CommandLineTest.cpp`, `EndianStreamTest.cpp
 The round-4 basis contained 168 explicit S6 pin keys first adopted with the lookup reason in rounds 1–3. All 15 selected observer-round replays matched their original Map input, edit, and pin records. The 168 keys partition into 135 `PositionBuiltin`, 29 `NotPlainText`, and 4 with both kinds across witnesses.
 
 For 24 keys, every recorded refusing reader at every adopting lookup site returned a rooted spelling from the existing exact split session. Those are candidate releases subject to ordinary reader agreement, lexical and macro-fate guards, and Verify. For 64 keys every involved refusal had no available exact split session in that round. Other keys had a mixture of answers, a typed refusal, or an unrecorded projection answer. The lookup-class census alone does not estimate movers.
+
+## Exact SupportTests projection
+
+The projection replay `2b14480e9` matched all 689 original observer-round
+records. It returned a common checked spelling for 404 of 1,676
+adopting ranges and for every adopting lookup range of 79 keys.
+Sixty-eight of those keys had lookup-only pin provenance. The other 11
+also had an independent refusal.
+
+| Original refusal signature | Covered | Missing session only | Typed refusal only | Both | Missing trace |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `PositionBuiltin` only | 56 | 107 | 21 | 16 | 0 |
+| `NotPlainText` only | 5 | 65 | 28 | 7 | 1 |
+| `MacroStateDiffers` only | 18 | 3 | 0 | 0 | 0 |
+| Mixed | 0 | 28 | 0 | 3 | 0 |
+| Total | 79 | 203 | 49 | 26 | 1 |
+
+Of the 229 keys with an unavailable session, 77 had no session at any
+adopting range. The other 152 also had a certified or refused query.
+The original trace groups all session construction exits together. The
+targeted replay selects 18 original observer-rounds, retaining a witness
+for every affected key. It records the first session construction gate
+and the locations of refused openings.
+
+Among the 75 keys with an exact-query refusal, 36 reach
+`Landing(Stringized)`, 19 `NoEvidence`, seven `DependentName`, six
+`HiddenEntity`, six `QualifierGlues`, two `QualifierUnstable`, and one
+`UnsupportedForm`. A key can reach more than one answer.
+`EXPECT_EQ(dyn_cast<MyDerivedType>(&B), nullptr)` in
+`unittests/Support/ExtensibleRTTITest.cpp:79` shows the stringized class.
+Kiln already exposes `respell_stringized_argument_admissible` and the
+delivered literal location. Slip's Verify rule admits the literal change
+when the edited argument accounts for it. Of the 36, 27 have lookup-only
+provenance and no other observed query blocker. The other nine still
+have independent provenance, a missing session, or another refusal.
+The remaining exact-query answers supply no certificate for the tested
+rooted spelling. `NoEvidence` alone does not identify a missing record.
+
+The exact fold of the 68 lookup-only candidates reproduces the original
+basis and mover roster, then projects 1,654 of 3,889 movers against
+1,592. It gains 62 directly released keys and 15 downstream keys and
+loses 15 prior movers. The net is 62 movers, or 1.6 percentage points.
+This is a planning projection. The replay does not construct or verify
+an edited image.
