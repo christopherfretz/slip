@@ -288,15 +288,21 @@ fn leading_cut(
     let placement = unit.placement_admissible(root.file, offset).map_err(placement_note)?;
     let ast = unit.ast();
     let sm = unit.sm();
-    let at = sm.loc(root.file, offset);
-    let next = placement.next.and_then(|decl| ast.decl_extents.get(decl));
-    let end = next
-        .filter(|extent| extent.full.lo == at)
-        .and_then(|_| unit.token_end(at))
+    // The extent belongs to the live entry Kiln certified. Its file position
+    // can match the buffer offset while its location carries a different include stack.
+    let bound = || "placement:bound_token".to_owned();
+    let at = placement
+        .next
+        .and_then(|decl| ast.decl_extents.get(decl))
+        .map(|extent| extent.full.lo)
+        .filter(|&at| sm.offset_of(at) == Some((root.file, offset)))
+        .ok_or_else(bound)?;
+    let end = unit
+        .token_end(at)
         .and_then(|end| sm.offset_of(end))
         .filter(|&(file, hi)| file == root.file && hi > offset)
         .map(|(_, end)| end)
-        .ok_or_else(|| "placement:bound_token".to_owned())?;
+        .ok_or_else(bound)?;
     let chain =
         openings::reopen_chain(unit, root.decl, placement.opening).map_err(|at| at.why.note())?;
     let groups = brace_groups(unit, &chain, root.decl);
