@@ -57,7 +57,7 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use crate::args::{MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
 use crate::migrate_survey::{
-    DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards,
+    DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards, run_survey_map,
     selected_indices, write_store_file_atomic,
 };
 use crate::status;
@@ -328,9 +328,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // ----- Phase 1: round-0 survey -------------------------------------------
     let survey_start = Instant::now();
-    let (expected, survey_peaks) = round0_shards(&store, &key, &selected, &a.run, err)?;
-    let survey_shards = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
-    let survey_metrics = PhaseMetrics { wall_ns: elapsed_ns(survey_start), peaks: survey_peaks };
+    let (expected, mut survey_peaks) = round0_shards(&store, &key, &selected, &a.run, err)?;
+    let strict_surveys = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
 
     // Initialise per-observer tracking from round-0 shards.
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -347,7 +346,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             rounds: Vec::new(),
         };
         track.inputs.insert(obs.main.path.clone());
-        if let Ok(Some(bytes)) = slip_reduce::Shards::open(&survey_shards, pos)
+        if let Ok(Some(bytes)) = slip_reduce::Shards::open(&strict_surveys, pos)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
@@ -374,6 +373,45 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         && tracks.iter().all(|track| track.round0_status == Status::Ok);
     let mut placement_report =
         placement::Report::new(a.placement_assumptions, complete_placement_population);
+    let mut fact_placement = placement::Prepared::default();
+    let mut qualified_surveys = None;
+    let mut survey_round = 0;
+    if placement_report.enabled() {
+        let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
+        let sites = scratch.join("migrate-fact-placements");
+        fs::create_dir(&sites).map_err(|e| Failure::Input(format!("{}: {e}", sites.display())))?;
+        let result = (|| {
+            let mut survey = |round, sites: &Path| {
+                let (shards, peaks) =
+                    run_survey_map(&store, &key, &selected, round, Some(sites), &a.run, err)?;
+                survey_peaks.max = survey_peaks.max.max(peaks.max);
+                survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
+                Ok::<_, Failure>(shards)
+            };
+            fact_placement = placement_report
+                .prepare(0, &sites, &selected, |round, dir| survey(round, dir).map(drop))?;
+            if fact_placement.uses_assumptions() {
+                // The two preliminary passes use the reserved discovery lane.
+                survey_round = 1 << 61;
+                let expected = survey(survey_round, &sites)?;
+                placement_report.validate_plan(&sites, &selected, &fact_placement)?;
+                if expected.iter().any(Option::is_none) {
+                    return Err(Failure::Input(
+                        "migrate run: a qualified survey shard is missing".to_owned(),
+                    ));
+                }
+                qualified_surveys = Some(
+                    KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected)
+                        .with_round(survey_round),
+                );
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&sites);
+        result?;
+    }
+    let survey_shards = qualified_surveys.as_ref().unwrap_or(&strict_surveys);
+    let survey_metrics = PhaseMetrics { wall_ns: elapsed_ns(survey_start), peaks: survey_peaks };
 
     // Synthetic transform request shared across rounds (all rounds share rule & ownership).
     let transform = Transform {
@@ -417,7 +455,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         sel_indices: &sel_indices,
         rule: &rule,
         ownership: &ownership,
-        survey_shards: &survey_shards,
+        survey_shards,
+        strict_surveys: &strict_surveys,
+        survey_round,
+        fact_placement: &fact_placement,
         policy: &policy,
         files_id,
         transform_id,
@@ -581,7 +622,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .zip(final_fold.as_ref())
                 .map(|(path, fold)| {
                     let forwarders = forwarders::Forwarders::from_fold(fold, &rule)?;
-                    build_declared(&rule, &ownership, fold, &store, &survey_shards, &forwarders)
+                    build_declared(&rule, &ownership, fold, &store, &strict_surveys, &forwarders)
                         .map(|decl| (path, decl))
                 })
                 .transpose()?;
@@ -874,6 +915,9 @@ struct Planner<'a> {
     rule: &'a MigrateRule,
     ownership: &'a Ownership,
     survey_shards: &'a KeyedShards<'a>,
+    strict_surveys: &'a KeyedShards<'a>,
+    survey_round: u64,
+    fact_placement: &'a placement::Prepared,
     policy: &'a Policy,
     files_id: Digest,
     transform_id: Digest,
@@ -901,6 +945,9 @@ fn run_stage(
         rule,
         ownership,
         survey_shards,
+        strict_surveys,
+        survey_round,
+        fact_placement,
         policy,
         files_id,
         transform_id,
@@ -1097,6 +1144,9 @@ fn run_stage(
             let allowed = placement_report.prepare(round, &sites_dir, selected, |probe, dir| {
                 map(probe, dir, false).map(drop)
             })?;
+            if placement_report.enabled() {
+                fact_placement.write_for_map(&sites_dir)?;
+            }
             let summary = map(round, &sites_dir, a.judge_rounds > 0)?;
             placement_report.validate_plan(&sites_dir, selected, &allowed)?;
             Ok(summary)
@@ -1144,6 +1194,12 @@ fn run_stage(
                 continue;
             };
             if shard.outcome.status == Status::Ok {
+                if !fact_placement.survey_inputs_match(&obs.id, shard.inputs.as_deref()) {
+                    return Err(Failure::Input(format!(
+                        "migrate run: qualified survey inputs changed for observer {}",
+                        obs.id,
+                    )));
+                }
                 planned += 1;
                 let sites_file = sites_dir.join(format!("{}.sites", obs.id));
                 let raw = fs::read(&sites_file)
@@ -1257,7 +1313,7 @@ fn run_stage(
             &fold_out.basis,
             &part_loader,
             &round_shards,
-            FailedMapSurveys { shards: survey_shards, failed: &failed },
+            FailedMapSurveys { shards: survey_shards, round: survey_round, failed: &failed },
             &blob_store,
             &mut fold_opts,
         ) {
@@ -1322,7 +1378,7 @@ fn run_stage(
                 &offers,
                 &observed,
                 residue_proposals.as_ref().map_or(&empty, |p| &p.dropped),
-                || build_declared(rule, ownership, &fold_out, store, survey_shards, &forwarders),
+                || build_declared(rule, ownership, &fold_out, store, strict_surveys, &forwarders),
                 &mut judge_driver,
                 err,
             )?;

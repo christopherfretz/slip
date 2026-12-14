@@ -5107,8 +5107,9 @@ pub fn verify_basis_with_prior(
 /// Raw survey evidence for observers whose current plans supplied no claims.
 #[derive(Clone, Copy)]
 pub struct FailedMapSurveys<'a> {
-    /// Round-zero shards in the same selected observer order as the plans.
+    /// Survey shards in the same selected observer order as the plans.
     pub shards: &'a dyn Shards,
+    pub round: u64,
     pub failed: &'a BTreeSet<Digest>,
 }
 
@@ -5116,13 +5117,14 @@ impl fmt::Debug for FailedMapSurveys<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FailedMapSurveys")
             .field("survey_count", &self.shards.len())
+            .field("round", &self.round)
             .field("failed", self.failed)
             .finish()
     }
 }
 
 /// Verify every observer's contribution to the basis. A failed map supplies
-/// round-zero facts and inputs. Only successful maps have consulted-entry evidence.
+/// the adopted survey facts and inputs. Only successful maps have consulted-entry evidence.
 pub fn verify_basis_with_surveys(
     expected: &BasisRoot,
     expected_loader: &dyn BasisPartLoader,
@@ -5214,10 +5216,10 @@ fn verify_basis_evidence(
                 detail: "shard phase is not map".to_owned(),
             });
         }
-        if survey.is_some() && shard.round != 0 {
+        if survey.is_some_and(|survey| shard.round != survey.round) {
             return Err(FoldError::BadShard {
                 observer: obs,
-                detail: "survey fallback is not a round-zero shard".to_owned(),
+                detail: "survey fallback is not from the adopted survey round".to_owned(),
             });
         }
         if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {

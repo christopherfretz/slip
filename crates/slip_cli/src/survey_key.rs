@@ -130,8 +130,8 @@ pub(crate) struct Memo {
 }
 
 /// Rule R's conditions 1 and 3 to 5, on a decoded shard: what both routes check.
-fn keyed(shard: &Shard, key: &Key, observer: &Digest) -> Result<(), Stale> {
-    if shard.observer != *observer || shard.phase != Phase::Map || shard.round != 0 {
+fn keyed(shard: &Shard, key: &Key, observer: &Digest, round: u64) -> Result<(), Stale> {
+    if shard.observer != *observer || shard.phase != Phase::Map || shard.round != round {
         return Err(Stale::Header);
     }
     let Some(made_by) = &shard.made_by else { return Err(Stale::NoMadeBy) };
@@ -182,7 +182,7 @@ pub(crate) fn valid(
     if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
         return Err(Stale::NotOk);
     }
-    keyed(&shard, key, &observer.id)?;
+    keyed(&shard, key, &observer.id, 0)?;
     if key.forwarders && !shard.counters.iter().any(|counter| counter.name == FORWARDER_SURVEY) {
         return Err(Stale::NoForwarderSurvey);
     }
@@ -250,6 +250,7 @@ pub(crate) fn expected_after_map(
     key: &Key,
     selected: &[Observer],
     record: &RunRecord,
+    round: u64,
 ) -> Result<Vec<Option<Digest>>, MapGateError> {
     let last = crate::verify_cmd::last_shards(record);
     let mut expected = Vec::with_capacity(selected.len());
@@ -258,7 +259,7 @@ pub(crate) fn expected_after_map(
             expected.push(None);
             continue;
         };
-        let Ok(Some(bytes)) = store.read_shard(&key.plan, Phase::Map, 0, &o.id) else {
+        let Ok(Some(bytes)) = store.read_shard(&key.plan, Phase::Map, round, &o.id) else {
             expected.push(None);
             continue;
         };
@@ -270,13 +271,13 @@ pub(crate) fn expected_after_map(
             }
         };
         let accepted = if shard.outcome.status == Status::Ok {
-            match keyed(&shard, key, &o.id) {
+            match keyed(&shard, key, &o.id, round) {
                 Ok(()) => true,
                 Err(Stale::Tool) => return Err(MapGateError::OtherTool { observer: o.id }),
                 Err(_) => false,
             }
         } else {
-            shard.observer == o.id && shard.phase == Phase::Map && shard.round == 0
+            shard.observer == o.id && shard.phase == Phase::Map && shard.round == round
         };
         expected.push(accepted.then_some(*id));
     }
@@ -292,6 +293,7 @@ pub(crate) struct KeyedShards<'a> {
     observers: Vec<Digest>,
     files: Vec<String>,
     expected: Vec<Option<Digest>>,
+    round: u64,
 }
 
 impl<'a> KeyedShards<'a> {
@@ -315,7 +317,12 @@ impl<'a> KeyedShards<'a> {
             .iter()
             .map(|&i| String::from_utf8_lossy(&plan.observers[i].main.path).into_owned())
             .collect();
-        KeyedShards { store, plan: plan_id, observers, files, expected }
+        KeyedShards { store, plan: plan_id, observers, files, expected, round: 0 }
+    }
+
+    pub(crate) fn with_round(mut self, round: u64) -> Self {
+        self.round = round;
+        self
     }
 
     /// Whether the survey adopted bytes at this address.
@@ -329,7 +336,7 @@ impl slip_reduce::Shards for KeyedShards<'_> {
         let Some(expected) = self.expected[index] else { return Ok(None) };
         let bytes = self
             .store
-            .read_shard(&self.plan, Phase::Map, 0, &self.observers[index])
+            .read_shard(&self.plan, Phase::Map, self.round, &self.observers[index])
             .map_err(|e| e.to_string())?;
         Ok(bytes.filter(|b| slip_model::formats::content_id(b).is_ok_and(|id| id == expected)))
     }
@@ -588,13 +595,13 @@ mod tests {
         let all = [o1.clone(), o2.clone(), o3.clone()];
         let rec = record(vec![(o1.id, Some(good)), (o2.id, Some(bare)), (o3.id, Some(failed_id))]);
         assert_eq!(
-            expected_after_map(&t.store, &k, &all, &rec).unwrap(),
+            expected_after_map(&t.store, &k, &all, &rec, 0).unwrap(),
             vec![Some(good), None, Some(failed_id)]
         );
         // The last attempt decides; one without a shard is no shard.
         let rec = record(vec![(o1.id, Some(good)), (o1.id, None)]);
         assert_eq!(
-            expected_after_map(&t.store, &k, std::slice::from_ref(&o1), &rec).unwrap(),
+            expected_after_map(&t.store, &k, std::slice::from_ref(&o1), &rec, 0).unwrap(),
             vec![None]
         );
 
@@ -602,7 +609,7 @@ mod tests {
         let other = put(&o2, &map_shard(o2.id, stamp(Digest([0xb2; 32])), 0x42));
         let rec = record(vec![(o1.id, Some(good)), (o2.id, Some(other))]);
         assert_eq!(
-            expected_after_map(&t.store, &k, &all[..2], &rec),
+            expected_after_map(&t.store, &k, &all[..2], &rec, 0),
             Err(MapGateError::OtherTool { observer: o2.id })
         );
     }
@@ -723,6 +730,6 @@ mod tests {
         let stamp = Some(MadeBy { tool: k.tool, files: k.files, cover_records: None });
         let mut s = map_shard(o.id, stamp, 0x40);
         s.facts = None;
-        assert_eq!(keyed(&s, &k, &o.id), Err(Stale::NoFacts));
+        assert_eq!(keyed(&s, &k, &o.id, 0), Err(Stale::NoFacts));
     }
 }

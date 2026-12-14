@@ -3152,9 +3152,13 @@ runs, in order, stopping at the first failure:
   by the runs); a failure is a map **error**, never a refusal.
 
 **Placement assumptions.** A closed-world corpus target may opt into
-`--placement-assumptions` for its complete compilation database. A
-provisional map discovers the placement assumptions for the projected
-basis. It cannot emit edits. A5 is available only for names Kiln proves
+`--placement-assumptions` for its complete compilation database. Before
+the first fold, a provisional survey discovers the placement assumptions
+needed by member and envelope facts. The fold uses a survey that re-extracts
+those facts under the closed policy. Every planning map uses that same fixed
+policy and input digests when it re-extracts facts for the basis check.
+Each round separately discovers placement assumptions for edits under the
+projected basis. A5 is available only for names Kiln proves
 head-neutral in every compile command, and the same allowlist controls
 direct placement and requalification. A6 is available at a physical cut
 only if each command proves the waived arm inactive or independently
