@@ -341,7 +341,11 @@ pub fn probe_placement_options() -> kiln_driver::PlacementOptions {
     static A5: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let a5_external_defs_neutral =
         *A5.get_or_init(|| std::env::var_os("SLIP_PROBE_PLACEMENT_A5").is_some_and(|v| v == "1"));
-    kiln_driver::PlacementOptions { a5_external_defs_neutral }
+    if a5_external_defs_neutral {
+        kiln_driver::PlacementOptions::with_a5_discover_all()
+    } else {
+        kiln_driver::PlacementOptions::off()
+    }
 }
 
 /// Whether a macro of the unit is named like an identifier
