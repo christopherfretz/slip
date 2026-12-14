@@ -1629,8 +1629,8 @@ enum CellAnswer {
     S1,
     /// `Owned(Editable)`: planned; `u` moves.
     Moves,
-    /// `Owned(Uneditable)`: the `macro_body` block refusal on `h.h`, whose pin keeps `u`.
-    MacroBody,
+    /// `Owned(Uneditable)`: a checked Rule M cut moves `u` in file text.
+    RuleM,
 }
 
 /// `own_g_opening_class_table`'s fixtures: `(cell, its answer, files)`, the opening's
@@ -1661,7 +1661,7 @@ fn cells() -> Vec<Cell> {
         ("editable_owned", CellAnswer::Moves, vec![plain_at("h.h")]),
         ("editable_rebuilt", CellAnswer::S1g, vec![nm.clone(), by_inc("gen/h.h")]),
         ("editable_readonly", CellAnswer::S1, vec![nm, by_inc("dep/h.h")]),
-        ("uneditable_owned", CellAnswer::MacroBody, vec![ow_mac.clone(), by_mac("n.h", "h.h")]),
+        ("uneditable_owned", CellAnswer::RuleM, vec![ow_mac.clone(), by_mac("n.h", "h.h")]),
         ("uneditable_rebuilt", CellAnswer::S1g, vec![ow_mac.clone(), by_mac("n.h", "gen/h.h")]),
         ("uneditable_readonly", CellAnswer::S1, vec![ow_mac, by_mac("n.h", "dep/h.h")]),
     ]
@@ -1671,7 +1671,7 @@ fn cells() -> Vec<Cell> {
 /// `W`, the `Owned`, `Rebuilt` and `ReadOnly` columns; the `NoFile` column is the unit
 /// test `ownership::tests::opening_table_is_the_design_table`), each asserting the
 /// unit's reasons: `RebuiltRoot` → `S1g` (no refusal, the rebuilt file byte-identical, the
-/// plan's H-M agrees); `Owned(Editable)` → moves; `Owned(Uneditable)` → `macro_body`;
+/// plan's H-M agrees); `Owned(Editable)` → moves; `Owned(Uneditable)` → Rule M;
 /// Foreign or a read-only file → `S1` (a unit declared in a read-only file is P1's).
 #[test]
 fn own_g_opening_class_table() {
@@ -1685,7 +1685,10 @@ fn own_g_opening_class_table() {
         files.push(("a.cpp", a));
         let f: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
         let tag = format!("own_g_fr3_cell_{cell}");
-        let r = run(&tag, &f, &one("a.cpp"), "");
+        let r = match answer {
+            CellAnswer::RuleM => converge(&tag, &f, &one("a.cpp"), ""),
+            _ => run(&tag, &f, &one("a.cpp"), ""),
+        };
         assert!(!r.stays("legacy::mv()"), "{cell}: {}", r.summary());
         match answer {
             CellAnswer::S1g => {
@@ -1717,10 +1720,16 @@ fn own_g_opening_class_table() {
                 assert_no_refusal(&r);
                 assert!(!r.stays("legacy::u()"), "{cell}: {}", r.summary());
             }
-            CellAnswer::MacroBody => {
-                assert!(r.refused(0, hdr, BlockRefusalKind::MacroBody), "{cell}: {}", r.summary());
-                assert!(r.stays("legacy::u()"), "{cell}: {}", r.summary());
-                assert!(!r.reasons("legacy::u()").contains(&StayReason::S1gGenerated), "{cell}");
+            CellAnswer::RuleM => {
+                assert_no_refusal(&r);
+                assert!(!r.stays("legacy::u()"), "{cell}: {}", r.summary());
+                assert_t1_verified(&tag, &r, &["a.cpp"]);
+                assert_eq!(engine_text(&r, "n.h"), files[0].1);
+                let header = engine_text(&r, hdr);
+                assert!(
+                    header.contains("namespace LNAME { } namespace acme { int u(); }"),
+                    "{header}"
+                );
             }
         }
         if !matches!(answer, CellAnswer::S1g) {

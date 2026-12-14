@@ -428,110 +428,45 @@ fn move_nested_opening_inside_renamed_untouched() {
 }
 
 #[test]
-fn move_owned_macro_block_name_refuses_until_token_uses() {
-    // 09 §9.3 row 1: `#define NSNAME legacy` in an owned file voted at the body with
-    // `tiers::T2` until WP-193 package K3. I-b (design revisit §4): a macro body token
-    // is renamed only once Kiln records its uses (ledger row 49, `kiln/token-uses`), so
-    // every such opening refuses `macro_body` at its root, pinning its movers.
-    // 1. Unanimous movers across two expansions: each opening refuses, nothing edited.
-    let res_unanimous = run_inline_case(
-        "owned-macro-unanimous",
-        rule(),
-        "",
-        &[
-            ("ns.h", "#pragma once\n#define NSNAME legacy\n"),
-            ("a.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint m1() { return 1; }\n}\n"),
-            ("b.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint m2() { return 2; }\n}\n"),
-        ],
-        &[],
-        "refused",
-        &[
-            "refuse(macro_body) a.cpp:2:1 pin legacy::m1()",
-            "refuse(macro_body) b.cpp:2:1 pin legacy::m2()",
-        ],
-        None,
-    )
-    .unwrap();
-    assert!(res_unanimous.passed, "{}", res_unanimous.summary());
-    let set = res_unanimous.edit_set.as_ref().unwrap();
-    assert!(set.edits.is_empty(), "no edit in the macro body: {:?}", set.edits);
-
-    // 2. One expansion is AllMovers and another AllStayers: until K3 the body site was
-    //    `contested` (`ns.h:2:16`); from K3 the movers' opening refuses `macro_body` at
-    //    its root, pinning the mover, and the stayers' opening keeps.
-    let res_contested = run_inline_case(
-        "owned-macro-contested",
-        rule(),
-        "stay legacy::s()",
-        &[
-            ("ns.h", "#pragma once\n#define NSNAME legacy\n"),
-            ("a.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint m1() { return 1; }\n}\n"),
-            ("b.cpp", "#include \"ns.h\"\nnamespace NSNAME {\nint s() { return 2; }\n}\n"),
-        ],
-        &[],
-        "refused",
-        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1()"],
-        None,
-    )
-    .unwrap();
-    assert!(res_contested.passed, "{}", res_contested.summary());
-    let set_c = res_contested.edit_set.as_ref().unwrap();
-    assert_eq!(set_c.state, SetState::Refused);
-    assert!(
-        set_c
-            .refusals
-            .iter()
-            .filter(|r| r.cause == Cause::SiteRefused)
-            .all(|r| r.reason == Reason::MacroBody),
-        "{:?}",
-        set_c.refusals
-    );
-
-    // 3. p05 & p05b (owned BEGIN_NS macro that also supplies `{`): from WP-175 FR9
-    //    (`052bd2dff`) to WP-193 K3, `p05` renamed `BEGIN_NS` to `acme` (`tiers::T2`)
-    //    and `p05b` refused `contested` at `ns.h:2:28`. From K3 (I-b, the fold's
-    //    `owned_movers` exemption deleted) each movers' opening refuses `macro_body`.
-    let res_p05 = run_inline_case(
-        "p05-owned-begin-macro",
-        rule(),
-        "",
-        &[
-            ("ns.h", "#pragma once\n#define BEGIN_NS namespace legacy {\n#define END_NS }\n"),
-            (
-                "a.cpp",
-                "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\nBEGIN_NS\ninline int m2() { return 2; }\nEND_NS\n",
-            ),
-        ],
-        &[],
-        "refused",
-        &[
-            "refuse(macro_body) a.cpp:2:1 pin legacy::m1()",
-            "refuse(macro_body) a.cpp:5:1 pin legacy::m2()",
-        ],
-        None,
-    )
-    .unwrap();
-    assert!(res_p05.passed, "p05 refuses until token uses (K3 I-b): {}", res_p05.summary());
-    assert!(res_p05.edit_set.as_ref().unwrap().edits.is_empty());
-
-    let res_p05b = run_inline_case(
-        "p05b-owned-begin-stayer-block",
-        rule(),
-        "stay legacy::s()",
-        &[
-            ("ns.h", "#pragma once\n#define BEGIN_NS namespace legacy {\n#define END_NS }\n"),
-            (
-                "a.cpp",
-                "#include \"ns.h\"\nBEGIN_NS\ninline int m1() { return 1; }\nEND_NS\nBEGIN_NS\ninline int s() { return 2; }\nEND_NS\n",
-            ),
-        ],
-        &[],
-        "refused",
-        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1()"],
-        None,
-    )
-    .unwrap();
-    assert!(res_p05b.passed, "p05b refuses until token uses (K3 I-b): {}", res_p05b.summary());
+fn wp426_owned_macro_block_keeps_definition_and_moves_at_file_cut() {
+    for (tag, header, opening, closing) in [
+        ("name", "#pragma once\n#define NSNAME legacy\n", "namespace NSNAME {", "}"),
+        (
+            "braces",
+            "#pragma once\n#define BEGIN_NS namespace legacy {\n#define END_NS }\n",
+            "BEGIN_NS",
+            "END_NS",
+        ),
+    ] {
+        for (shape, policy, second) in [
+            ("unanimous", "", "int m2() { return 2; }"),
+            ("contested", "stay legacy::s()", "int s() { return 2; }"),
+        ] {
+            let first = "int m1() { return 1; }";
+            let source = |body: &str| format!("#include \"ns.h\"\n{opening}\n{body}\n{closing}\n");
+            let a = source(first);
+            let b = source(second);
+            let a_post = source(&format!("}} namespace acme {{ {first}"));
+            let b_post = if policy.is_empty() {
+                source(&format!("}} namespace acme {{ {second}"))
+            } else {
+                b.clone()
+            };
+            let result = run_inline_case(
+                &format!("wp426-owned-macro-{tag}-{shape}"),
+                rule(),
+                policy,
+                &[("ns.h", header), ("a.cpp", &a), ("b.cpp", &b)],
+                &[("a.cpp", &a_post), ("b.cpp", &b_post)],
+                "verified",
+                &[],
+                None,
+            )
+            .unwrap();
+            assert!(result.passed, "{}: {:?}", result.summary(), result.file_diffs);
+            assert_eq!(result.actual_post["ns.h"], header.as_bytes());
+        }
+    }
 }
 
 #[test]
