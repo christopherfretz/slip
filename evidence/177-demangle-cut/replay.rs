@@ -19,6 +19,7 @@ fn main() {
     let plan =
         Plan::from_bytes(&fs::read(store.join("plans").join(format!("{plan_id}.plan"))).unwrap())
             .expect("kept plan");
+    assert!(plan.closed_world, "expected the closed-world SupportTests plan");
     let out = PathBuf::from(out);
     fs::create_dir_all(&out).expect("scratch sites directory");
     let mut readers = 0;
@@ -93,7 +94,7 @@ fn replay_reader(
             &basis.to_string(),
             "--migrate-transform",
             transform,
-            "--migrate-judge-sites",
+            "--closed-world",
             "--migrate-sites-dir",
         ])
         .arg(out)
