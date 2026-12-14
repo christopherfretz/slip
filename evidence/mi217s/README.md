@@ -1,0 +1,2 @@
+Hub slice run on Slip integration 1a2308cba + Kiln integration/next 07a4ca6ac: slip migrate run failed round 2 basis_stale: file llvm/include/llvm/ADT/bit.h basis part differs (source unchanged). SupportTests failed the same way in round 1.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
