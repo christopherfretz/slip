@@ -28,6 +28,7 @@ mod survey_key;
 pub mod transform;
 pub mod units;
 pub mod verify_cmd;
+mod verify_diagnostics;
 pub mod verify_job;
 pub mod worker;
 

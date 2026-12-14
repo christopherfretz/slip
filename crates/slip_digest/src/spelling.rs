@@ -43,17 +43,117 @@ use std::collections::{HashMap, HashSet};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::written_refs::WrittenRefId;
+use slip_kiln::kiln::definition_lookup::{
+    DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidate_row,
+    definition_candidates, definition_candidates_after_move,
+};
 use slip_kiln::kiln::pp::{DefIx, DefSource, Definition, ExpIx, Origin, Written};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{self, FileRange};
-use slip_kiln::written::{self, Role, WrittenRef};
+use slip_kiln::written::{self, WrittenRef};
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
+use slip_model::hash::tagged_digest;
 use slip_model::keys::{KeyKind, RuleTable};
+use slip_model::overlay::SpellingRole;
+use slip_model::wire::Encoder;
 
 use crate::query::Keys;
 use crate::relax_str::MarkableEdit;
 use crate::{Cause, Detail, Input, Options, ReadOnly};
+
+/// The written-reference role used by a scoped spelling obligation.
+pub use slip_kiln::written::Role;
+
+/// Proof required by a scoped D-1 spelling obligation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Requirement {
+    Role(Role),
+    DefinitionCandidates,
+}
+
+impl Requirement {
+    pub fn wire(self) -> u8 {
+        match self {
+            Self::Role(role) => role as u8,
+            Self::DefinitionCandidates => SpellingRole::DEFINITION_CANDIDATES,
+        }
+    }
+
+    pub fn from_wire(value: u8) -> Option<Self> {
+        if value == SpellingRole::DEFINITION_CANDIDATES {
+            Some(Self::DefinitionCandidates)
+        } else {
+            Role::ALL.get(usize::from(value)).copied().map(Self::Role)
+        }
+    }
+}
+
+enum DefinitionKey {
+    Closed(Digest),
+    Resolved,
+}
+
+/// Expected closed-set key for an original parse. The caller establishes
+/// that the edit renames the whole namespace for this reader.
+pub fn definition_set_key(
+    unit: &Unit<'_>,
+    id: WrittenRefId,
+    rename: NamespaceRename<'_>,
+) -> Option<Digest> {
+    match definition_key(unit, id, Some(rename))? {
+        DefinitionKey::Closed(key) => Some(key),
+        DefinitionKey::Resolved => None,
+    }
+}
+
+/// Expected closed-set key when only selected declarations move.
+pub fn definition_set_key_after_move(
+    movement: &DeclIdentityMove<'_>,
+    id: WrittenRefId,
+) -> Option<Digest> {
+    let ast = movement.ast();
+    let range = ast.written_refs.get(id).range;
+    if definition_candidate_row(ast, range).ok()?? != id {
+        return None;
+    }
+    match encode_definition_candidates(definition_candidates_after_move(movement, id).ok()?)? {
+        DefinitionKey::Closed(key) => Some(key),
+        DefinitionKey::Resolved => None,
+    }
+}
+
+fn definition_key(
+    unit: &Unit<'_>,
+    id: WrittenRefId,
+    rename: Option<NamespaceRename<'_>>,
+) -> Option<DefinitionKey> {
+    let ast = unit.ast();
+    let range = ast.written_refs.get(id).range;
+    if definition_candidate_row(ast, range).ok()?? != id {
+        return None;
+    }
+    encode_definition_candidates(definition_candidates(ast, unit.sm(), id, rename).ok()?)
+}
+
+fn encode_definition_candidates(evidence: DefinitionCandidates) -> Option<DefinitionKey> {
+    let candidates = match evidence {
+        DefinitionCandidates::Closed(candidates) if !candidates.is_empty() => candidates,
+        DefinitionCandidates::Resolved(_) => return Some(DefinitionKey::Resolved),
+        _ => return None,
+    };
+    let mut tuples: Vec<_> =
+        candidates.into_iter().map(|c| (c.how as u8, c.decl_key, c.found_key)).collect();
+    tuples.sort_unstable();
+    tuples.dedup();
+    let mut encoded = Encoder::new();
+    encoded.count(tuples.len());
+    for (how, decl, found) in tuples {
+        encoded.u8(how).bytes(&decl).bytes(&found);
+    }
+    Some(DefinitionKey::Closed(tagged_digest("definition-candidates-v1", &encoded.into_bytes())))
+}
 
 /// One obligation of `spec/verify.md` §10.1 as the check takes it: the
 /// file by its subject path (digest §11), the bytes `[lo, hi)` of its
@@ -175,6 +275,19 @@ pub fn check_spellings_and_heads(
     obligations: &[Obligation],
     heads: &[HeadObligation],
 ) -> (Vec<Spelling>, Vec<Vec<Spelling>>) {
+    check_spellings_and_heads_with_requirements(unit, input, walk, obligations, heads, &[])
+}
+
+/// Check the required D-1 evidence, parallel to `obligations`. An empty
+/// requirements slice uses the ordinary spelling check for every obligation.
+pub fn check_spellings_and_heads_with_requirements(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    walk: &WalkInputs<'_>,
+    obligations: &[Obligation],
+    heads: &[HeadObligation],
+    requirements: &[Option<Requirement>],
+) -> (Vec<Spelling>, Vec<Vec<Spelling>>) {
     // Nothing can be checked: the spellings are not seen, and the head
     // members, which this observer read, are incomplete (WP-385 §4).
     let not_seen = || {
@@ -190,12 +303,22 @@ pub fn check_spellings_and_heads(
         debug_assert!(false, "check_spellings: the unit and the input are of two parses");
         return not_seen();
     }
-    if !written::recorded(unit) {
+    if !written::recorded(unit)
+        || (!requirements.is_empty() && requirements.len() != obligations.len())
+    {
         return not_seen();
     }
     let placed = if obligations.is_empty() { Vec::new() } else { placed_refs(unit, input) };
     let mut check = Check::new(unit, input, walk);
-    let spellings = obligations.iter().map(|ob| check.one(&placed, ob)).collect();
+    let spellings = obligations
+        .iter()
+        .enumerate()
+        .map(|(i, ob)| match requirements.get(i).copied().flatten() {
+            Some(Requirement::DefinitionCandidates) => check_definition(unit, input, ob),
+            Some(Requirement::Role(role)) => check.one(&placed, ob, Some(role)),
+            None => check.one(&placed, ob, None),
+        })
+        .collect();
     let heads = if heads.is_empty() {
         Vec::new()
     } else {
@@ -204,6 +327,37 @@ pub fn check_spellings_and_heads(
         heads.iter().zip(&expected).map(|(h, e)| check.head(&carried, h, e.as_deref())).collect()
     };
     (spellings, heads)
+}
+
+fn check_definition(unit: &Unit<'_>, input: &Input<'_>, ob: &Obligation) -> Spelling {
+    let mut rows = unit.ast().written_refs.iter().filter_map(|(id, row)| {
+        let (file, hi) = unit.sm().offset_of(row.range.hi)?;
+        if row.role != Role::Expr || hi != ob.hi || !text_is_bytes(unit.sm(), file) {
+            return None;
+        }
+        let span = written::expression_name_span(unit, id)?;
+        let range = ranges::file_range_of_span_in(&unit.tokens(), span)?;
+        (range.tier == ranges::Tier::File
+            && range.file == file
+            && (range.lo, range.hi) == (ob.lo, ob.hi)
+            && (input.subject_path)(file) == ob.file)
+            .then_some(id)
+    });
+    let Some(id) = rows.next() else { return Spelling::NotSeen };
+    if rows.next().is_some() {
+        return Spelling::NotSeen;
+    }
+    match definition_key(unit, id, None) {
+        Some(DefinitionKey::Closed(key)) if key == ob.key => Spelling::Holds,
+        Some(DefinitionKey::Closed(key)) => Spelling::Fails {
+            found: Some(key),
+            found_name: "<different definition-time candidate set>".into(),
+        },
+        Some(DefinitionKey::Resolved) => {
+            Spelling::Fails { found: None, found_name: "<resolved definition-time binding>".into() }
+        }
+        None => Spelling::NotSeen,
+    }
 }
 
 /// A head obligation (`spec/landed/verify/WP-385.md`; macro-viability
@@ -916,7 +1070,7 @@ impl<'a, 'u> Check<'a, 'u> {
 }
 
 impl Check<'_, '_> {
-    fn one(&mut self, placed: &[Placed], ob: &Obligation) -> Spelling {
+    fn one(&mut self, placed: &[Placed], ob: &Obligation, role: Option<Role>) -> Spelling {
         if ob.lo >= ob.hi || ob.file.is_empty() {
             return Spelling::NotSeen;
         }
@@ -924,7 +1078,9 @@ impl Check<'_, '_> {
         // `lo`; in unit order.
         let answering: Vec<&Placed> =
             placed.iter().filter(|p| p.path == ob.file && p.hi == ob.hi && p.lo >= ob.lo).collect();
-        if answering.is_empty() {
+        if answering.is_empty()
+            || role.is_some_and(|role| !answering.iter().any(|p| p.role == role))
+        {
             return Spelling::NotSeen;
         }
         // §10.2 rules 4 and 5: every answering name has a referent whose
@@ -1376,6 +1532,150 @@ fn collisions(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn d1_spelling_requires_the_recorded_written_role() {
+        let source = "namespace n { int f(); } int v = ::n::f();";
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &[("main.cpp", source)],
+            main: "main.cpp",
+            include: &[],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra::default();
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &|id| p.path(id).unwrap_or("").as_bytes().to_vec(),
+                inclusions: Some(p.inclusions()),
+            };
+            let target =
+                p.ast.decls.ids().find(|&d| crate::display_name(p.ast, d) == "n::f()").unwrap();
+            let key = Keys::new(&input).key_id(target).unwrap();
+            let lo = u32::try_from(source.find("::n::f").unwrap()).unwrap();
+            let obligation = Obligation { file: b"main.cpp".to_vec(), lo, hi: lo + 6, key };
+            let walk = WalkInputs {
+                rules: &RuleTable::empty(),
+                read_only: ReadOnly::EVERY_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+            };
+            let (answers, _) = check_spellings_and_heads_with_requirements(
+                p.unit(),
+                &input,
+                &walk,
+                &[obligation.clone(), obligation],
+                &[],
+                &[Some(Requirement::Role(Role::Expr)), Some(Requirement::Role(Role::Type))],
+            );
+            assert_eq!(answers, [Spelling::Holds, Spelling::NotSeen]);
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn d1_definition_candidates_require_the_exact_closed_answer() {
+        fn parse<T: Send>(
+            source: &str,
+            check: impl FnOnce(&Unit<'_>, &Input<'_>) -> T + Send,
+        ) -> T {
+            let snippet = slip_kiln::snippet::Snippet {
+                files: &[("main.cpp", source)],
+                main: "main.cpp",
+                include: &[],
+                std: "c++20",
+            };
+            slip_kiln::snippet::parse_with_tables(
+                &snippet,
+                &slip_kiln::snippet::Extra::default(),
+                |p| {
+                    assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &|id| p.path(id).unwrap_or("").as_bytes().to_vec(),
+                        inclusions: Some(p.inclusions()),
+                    };
+                    check(p.unit(), &input)
+                },
+            )
+            .unwrap()
+        }
+
+        let original = "namespace legacy { template<class T> int pick(T); int pick(int); }
+template<class T> int call(T t) { return legacy::pick(t); }";
+        let key = parse(original, |unit, _| {
+            let (id, _) = unit
+                .ast()
+                .written_refs
+                .iter()
+                .find(|(_, row)| {
+                    row.role == Role::Expr
+                        && row.flags & slip_kiln::kiln::ast::written_refs::REF_DEPENDENT != 0
+                })
+                .unwrap();
+            definition_set_key(unit, id, NamespaceRename { from: &["legacy"], to: &["acme"] })
+                .unwrap()
+        });
+        let check = |source: &str, name: &str| {
+            parse(source, |unit, input| {
+                let lo = u32::try_from(source.rfind(name).unwrap()).unwrap();
+                let hi = lo + u32::try_from(name.len()).unwrap();
+                let full = Obligation { file: b"main.cpp".to_vec(), lo, hi, key };
+                let suffix = Obligation { lo: hi - 4, ..full.clone() };
+                let walk = WalkInputs {
+                    rules: &RuleTable::empty(),
+                    read_only: ReadOnly::EVERY_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    existing_openings: &[],
+                };
+                let (answers, _) = check_spellings_and_heads_with_requirements(
+                    unit,
+                    input,
+                    &walk,
+                    &[full, suffix],
+                    &[],
+                    &[Some(Requirement::DefinitionCandidates); 2],
+                );
+                answers
+            })
+        };
+        let moved = original.replace("legacy", "acme").replace("return acme", "return ::acme");
+        assert_eq!(check(&moved, "::acme::pick"), [Spelling::Holds, Spelling::NotSeen]);
+        let changed_set = moved.replace("int pick(int);", "int pick(int); int pick(long);");
+        assert!(matches!(
+            check(&changed_set, "::acme::pick").as_slice(),
+            [Spelling::Fails { found: Some(_), .. }, Spelling::NotSeen]
+        ));
+        let using = moved
+            .replace(
+                "template<class T> int call",
+                "namespace via { using ::acme::pick; }
+template<class T> int call",
+            )
+            .replace("return ::acme", "return ::via");
+        assert!(matches!(
+            check(&using, "::via::pick").as_slice(),
+            [Spelling::Fails { found: Some(_), .. }, Spelling::NotSeen]
+        ));
+        let resolved = moved.replace("template<class T> int pick(T); ", "");
+        assert!(matches!(
+            check(&resolved, "::acme::pick").as_slice(),
+            [Spelling::Fails { found: None, .. }, Spelling::NotSeen]
+        ));
+        let adl = moved
+            .replace(
+                "template<class T> int call",
+                "using namespace acme;
+template<class T> int call",
+            )
+            .replace("return ::acme::", "return ");
+        assert_eq!(check(&adl, "pick")[0], Spelling::NotSeen);
+    }
 
     /// The whole written range of every resolved reference to the
     /// declaration displayed as `target`, as text (`-` for none).

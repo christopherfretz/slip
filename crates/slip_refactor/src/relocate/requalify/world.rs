@@ -30,6 +30,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
 use slip_kiln::kiln::source::{FileId, SourceManager};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Stance, tiers};
@@ -328,6 +329,72 @@ impl<'u> World<'u> {
                 .and_then(|root| self.wrapped.get(&root))
                 .is_some_and(|segments| segments.first_cut.is_some())
         })
+    }
+
+    /// Kiln WP-5210's prefix rule is valid only when every source opening
+    /// this reader sees moves whole. WP-5220 is needed for a partial move.
+    pub(super) fn whole_namespace_renamed(&self) -> bool {
+        !self.roots.is_empty()
+            && self.roots.values().all(|p| *p == Planned::Renamed)
+            && !self.has_wrapped_openings()
+            && !self.has_refused_openings()
+    }
+
+    /// Encode the planned sides of written entities. Selecting a namespace
+    /// would select its entire subtree, including members in retained segments.
+    pub(super) fn identity_move<'a>(
+        &self,
+        rename: NamespaceRename<'a>,
+    ) -> Option<DeclIdentityMove<'a>>
+    where
+        'u: 'a,
+    {
+        let ast = self.ast;
+        let mut placements = HashMap::new();
+        for decl in ast.decls.ids() {
+            if is_synthetic_or_invalid(ast, decl)
+                || ast.decl_extents.get(decl).is_none()
+                || !ast
+                    .semantic_parent(decl)
+                    .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
+                || ast.in_anonymous_namespace(decl)
+                || matches!(
+                    ast.decls.get(decl).kind(),
+                    DeclKind::Namespace
+                        | DeclKind::UsingDirective
+                        | DeclKind::StaticAssert
+                        | DeclKind::Empty
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                )
+                || ast
+                    .spec_info(decl)
+                    .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization)
+                || self.root_of(decl).is_none()
+            {
+                continue;
+            }
+            let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
+            let side = self.compute_side(decl);
+            if side == Side::Out || placements.insert(entity, side).is_some_and(|old| old != side) {
+                return None;
+            }
+        }
+        let mut moved = Vec::new();
+        let mut retained = Vec::new();
+        for (entity, side) in placements {
+            if side == Side::M {
+                moved.push(entity);
+            } else if ast.partial_spec_info(entity).is_some() || ast.spec_info(entity).is_some() {
+                retained.push(entity);
+            }
+        }
+        if moved.is_empty() {
+            return None;
+        }
+        moved.sort_unstable();
+        retained.sort_unstable();
+        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).ok()
     }
 
     pub(super) fn has_wrapped_openings(&self) -> bool {

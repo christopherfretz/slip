@@ -43,6 +43,7 @@ fn overlay(files: &[(&[u8], &[u8], &[u8])]) -> (Overlay, Mem, BTreeMap<Digest, V
             .collect(),
         spellings: vec![],
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let mem = Mem(files.iter().map(|(p, a, _)| (p.to_vec(), a.to_vec())).collect());

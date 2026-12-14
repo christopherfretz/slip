@@ -272,6 +272,7 @@ fn overlay_with(c: &Case, set: &EditSet, files: &[(&str, &str, &str)]) -> Overla
             .collect(),
         spellings,
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     assert_eq!(o.validate(), Ok(()));
@@ -5752,6 +5753,7 @@ fn wp178_fr2_variant_both_orders() {
         }],
         spellings: vec![Obligation { file: 0, lo: 10, hi: 14, key: d(KEY) }],
         heads: Vec::new(),
+        spelling_roles: Vec::new(),
         residue: Vec::new(),
     };
     let v_decl_bytes = Declared::none().to_bytes();

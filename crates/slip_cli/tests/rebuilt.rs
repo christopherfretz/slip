@@ -198,6 +198,7 @@ impl Tree {
                     files: entries,
                     spellings: Vec::new(),
                     heads: Vec::new(),
+                    spelling_roles: Vec::new(),
                     residue: Vec::new(),
                 };
                 overlay.validate().unwrap();
