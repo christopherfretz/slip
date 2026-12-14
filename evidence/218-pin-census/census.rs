@@ -403,7 +403,24 @@ fn main() {
         .and_then(|value| value.to_str())
         .map_or(1, |value| value.parse::<usize>().unwrap());
     assert!(workers > 0 && workers <= 32);
-    let tasks: Vec<_> = originals.into_iter().collect();
+    let only = env::var_os("SLIP_PROBE_WP218_REPLAY_OBSERVERS").map(|path| {
+        fs::read_to_string(path)
+            .expect("selected observation list")
+            .lines()
+            .map(|line| {
+                let (round, id) = line.split_once('\t').expect("round and observer");
+                (round.parse().expect("round"), parse_digest(id))
+            })
+            .collect::<BTreeSet<_>>()
+    });
+    if let Some(only) = &only {
+        assert!(only.iter().all(|key| originals.contains_key(key)));
+        println!("{} selected observer/round replays", only.len());
+    }
+    let tasks: Vec<_> = originals
+        .into_iter()
+        .filter(|(key, _)| only.as_ref().is_none_or(|only| only.contains(key)))
+        .collect();
     let next = AtomicUsize::new(0);
     let slip = fs::canonicalize(slip).unwrap();
     std::thread::scope(|scope| {

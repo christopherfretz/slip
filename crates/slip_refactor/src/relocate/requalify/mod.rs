@@ -183,6 +183,12 @@ pub fn survey<L: BasisPartLoader>(
         claim_sites(unit, &rows, &classifier, &mut world, keys, &h_violations, &mut file_cache)?;
     let refused = builder.refuse_sites().next().is_some();
     let (refused_roots, refused_nested) = world.refused_openings(unit, &mut file_cache);
+    if std::env::var_os("SLIP_PROBE_WP218_PROJECTION").is_some() {
+        for site in refused_roots.iter().chain(&refused_nested) {
+            let path = String::from_utf8_lossy(&site.path);
+            eprintln!("wp218_refused_opening\t{path}\t{}", site.offset);
+        }
+    }
     let body_sites = body_sites(
         unit,
         ownership,
