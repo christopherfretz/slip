@@ -1,5 +1,5 @@
 diff --git a/crates/kiln_driver/src/placement/config_scope.rs b/crates/kiln_driver/src/placement/config_scope.rs
-index 5b955fbce..3b2c9171c 100644
+index 5b955fbce..399a0e959 100644
 --- a/crates/kiln_driver/src/placement/config_scope.rs
 +++ b/crates/kiln_driver/src/placement/config_scope.rs
 @@ -1809,9 +1809,11 @@ pub(crate) fn check_config_scope_with_exemptions(
@@ -192,3 +192,52 @@ index 5b955fbce..3b2c9171c 100644
              return Err((PlacementReason::UnknownText, HazardCause::Other));
          }
      }
+@@ -4396,6 +4447,8 @@ fn analyze_instance(
+     done_children: &FxHashMap<Loc, InstanceScan>,
+     raw: &RawInstance,
+ ) -> InstanceScan {
++    let trace_boundary = std::env::var_os("KILN_PROBE_PLACEMENT_UNKNOWN").is_some()
++        && sm.offset_of(raw.base).is_some_and(|(f, _)| sm.file_name(f).ends_with("/Compiler.h"));
+     let sound_guard = raw.top_guard_candidate.filter(|&(opener, gsym)| {
+         raw.direct_guard_define_hash.is_some()
+             && confirmed_guards.contains(&opener)
+@@ -4413,6 +4466,9 @@ fn analyze_instance(
+         (a, b) => a.or(b),
+     };
+     if raw.row_mismatch {
++        if trace_boundary {
++            trace_placement_unknown(sm, "child-row-mismatch", raw.base);
++        }
+         return InstanceScan {
+             row_mismatch: true,
+             hazards: Vec::new(),
+@@ -4466,6 +4522,7 @@ fn analyze_instance(
+     let events = &raw.events;
+     let mut i = 0usize;
+     while i < events.len() {
++        let previous_boundary = at_boundary;
+         let all_live = cond_stack.iter().all(|f| f.arm_is_live);
+         match &events[i] {
+             &ScanEvent::Cond { hash, cond_ix } => {
+@@ -4916,6 +4973,21 @@ fn analyze_instance(
+                 i = next_i;
+             }
+         }
++        if trace_boundary {
++            let event = match &events[i.saturating_sub(1)] {
++                ScanEvent::Cond { hash, .. } | ScanEvent::Include { hash, .. } => Some(*hash),
++                ScanEvent::Punct { hi, .. } if previous_boundary != at_boundary => Some(*hi),
++                _ => None,
++            };
++            if let Some(at) = event {
++                trace_placement_unknown(
++                    sm, &format!("compiler-boundary:{previous_boundary}->{at_boundary};live={all_live}"), at,
++                );
++            }
++        }
++    }
++    if trace_boundary {
++        trace_placement_unknown(sm, &format!("compiler-boundary-final:{at_boundary}"), raw.base);
+     }
+
+     // Unterminated conditional chains are non-inert at their opener.

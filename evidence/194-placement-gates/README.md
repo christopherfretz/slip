@@ -89,5 +89,21 @@ only text is `int optional();`. Query `root.h` byte 66.
 
 This reduced case shows that an inactive include can clear the boundary
 state of an earlier child entry and cause H4 to refuse a later guard-skipped
-include of that child. The exact transitive boundary loss within the
-corpus Compiler.h is a separate producer diagnostic.
+include of that child.
+
+In the corpus the first entered Compiler.h comes through CommandLine.h,
+ArrayRef.h, Hashing.h and ErrorHandling.h. The first boundary loss is
+the inactive `#include <sal.h>` at byte 806 under `_MSC_VER`; the
+closing directive at 823 retains the cleared state. Two further
+inactive include operands are `<sanitizer/msan_interface.h>` at byte
+14922 and `<sanitizer/asan_interface.h>` at byte 15482. The preserved
+boundary remains false at EOF.
+
+`corpus-placement-overlay.rs` repeats the queries with only these
+directives blanked, preserving byte offsets. Removing each sanitizer
+include alone or both together leaves the H4 refusal. Removing all
+three changes the entered Compiler.h boundary from false to true,
+and all three listed cuts become scoped OK and TU-wide
+`ConditionalEntry`. This is a diagnostic overlay restricted to one
+known observer and configuration. It does not establish that those
+include targets are neutral when entered in another configuration.
