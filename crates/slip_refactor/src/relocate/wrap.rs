@@ -28,17 +28,20 @@ use std::collections::BTreeMap;
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::decl_extents::DeclEnd;
+use slip_kiln::kiln::ast::decl_extents::{DeclEnd, NamespaceDef};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::CondKind;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
-use slip_kiln::openings::{self, MacroClear, PlacementReason, PlainOpening};
+use slip_kiln::openings::{self, MacroClear, PlacementReason};
 use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
-use slip_model::migrate::{BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, RootMovers};
+use slip_model::migrate::{
+    BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, MacroRootCut as BasisMacroRootCut,
+    RootMoverSet, RootMovers,
+};
 
-use super::blocks::opening_start;
+use super::blocks::{MacroRootCut, opening_start};
 use super::is_synthetic_or_invalid;
 use super::requalify::retained::certify_anonymous_wraps;
 use super::wrap_directives::{checked_cuts, directives};
@@ -79,14 +82,54 @@ impl OpeningsAt {
     /// depth there (one text read twice).
     fn innermost(&self, unit: &Unit<'_>, file: FileId, offset: u64) -> Result<Option<DeclId>, ()> {
         let Some(cands) = self.at.get(&(file, offset)) else { return Ok(None) };
-        let depth = |d: DeclId| unit.ast().namespace_def(d).map_or(0, |def| def.component_index);
-        let deepest = cands.iter().map(|&d| depth(d)).max().unwrap_or(0);
-        let mut it = cands.iter().copied().filter(|&d| depth(d) == deepest);
-        let first = it.next();
-        if it.next().is_some() {
-            return Err(());
+        let ast = unit.ast();
+        let mut inner = cands[0];
+        let ancestor = |outer, mut child| {
+            for _ in 0..256 {
+                if child == outer {
+                    return true;
+                }
+                let Some(def) = ast.namespace_def(child) else { break };
+                child = def.parent;
+            }
+            false
+        };
+        for &candidate in &cands[1..] {
+            if ancestor(inner, candidate) {
+                inner = candidate;
+            } else if !ancestor(candidate, inner) {
+                return Err(());
+            }
         }
-        Ok(first)
+        Ok(Some(inner))
+    }
+
+    fn wrap_chain(
+        &self,
+        unit: &Unit<'_>,
+        root: &WrapRoot<'_>,
+        block: u64,
+        first_run: u32,
+        macro_opened: bool,
+    ) -> Result<(DeclId, Vec<NamespaceDef>), String> {
+        let inner = match self.innermost(unit, root.file, block) {
+            Ok(Some(inner)) => inner,
+            Ok(None) => {
+                let note = match unit.placement_admissible(root.file, first_run) {
+                    Err(why) => placement_note(why),
+                    Ok(_) => "placement:opening_mismatch".to_owned(),
+                };
+                return Err(note);
+            }
+            Err(()) => return Err(placement_note(PlacementReason::MultipleInstances)),
+        };
+        let chain = if macro_opened {
+            openings::reopen_chain(unit, root.decl, inner)
+        } else {
+            openings::plain_chain(unit, root.decl, inner)
+                .map(|openings| openings.into_iter().map(|opening| opening.def).collect())
+        };
+        chain.map(|chain| (inner, chain)).map_err(|at| at.why.note())
     }
 }
 
@@ -95,7 +138,12 @@ impl OpeningsAt {
 pub(super) enum WrapPlan {
     /// Every run certified: the halves to insert (in `FileId` space, `file` 0) and
     /// the runs `[lo, hi)` they wrap, in the root's file.
-    Wrap { halves: Vec<(FileId, InsertClaim)>, runs: Vec<WrapRun>, pins: Vec<Digest> },
+    Wrap {
+        halves: Vec<(FileId, InsertClaim)>,
+        runs: Vec<WrapRun>,
+        pins: Vec<Digest>,
+        first_cut: Option<MacroRootCut>,
+    },
     /// The one refusal (§2.6): its cause note and the basis' root movers.
     Refuse { note: String, pins: Vec<Digest> },
 }
@@ -132,21 +180,19 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     openings_at: &OpeningsAt,
     root: &WrapRoot<'_>,
     names: (&[u8], &[u8]),
+    macro_cut: Option<&BasisMacroRootCut>,
     basis: &mut BasisLookup<'_, L>,
 ) -> Result<WrapPlan, String> {
     let (from_ident, to_ident) = names;
     let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
-    let bytes = basis.file_extension(root.path, BASIS_FILE_EXT_ROOT_MOVERS)?.ok_or_else(|| {
-        format!(
-            "plan_wraps: the mixed root at {} has no root movers row (kind 41) in the basis",
-            site()
-        )
-    })?;
-    let rows = RootMovers::from_bytes(&bytes)
-        .map_err(|e| format!("plan_wraps: root movers row (kind 41) of {}: {e}", site()))?;
-    let set = rows.root(root.open_offset).ok_or_else(|| {
-        format!("plan_wraps: the mixed root at {} has no entry in its root movers row", site())
-    })?;
+    let first_mover = macro_cut.map(|cut| cut.first_mover);
+    let wrapped_root;
+    let set = if let Some(cut) = macro_cut {
+        &cut.root
+    } else {
+        wrapped_root = read_root_movers(root, basis)?;
+        &wrapped_root
+    };
     if set.movers.is_empty() {
         return Err(format!(
             "wrap_pins_empty: the root movers of {} are empty; the one wrap refusal must pin \
@@ -159,6 +205,17 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
 
     let mut halves = Vec::new();
     let mut runs: Vec<WrapRun> = Vec::new();
+    let first_cut = if let Some(cut) = first_mover {
+        match leading_cut(unit, root, offset32(cut)?, to_ident, &pins) {
+            Ok((cut, half)) => {
+                halves.push((root.file, half));
+                Some(cut)
+            }
+            Err(note) => return refuse(note),
+        }
+    } else {
+        None
+    };
     for &b in &set.blocks {
         let decision = basis.block_decision(root.path, b)?.ok_or_else(|| {
             format!("plan_wraps: root movers of {} list block {b}, which has no decision", site())
@@ -170,37 +227,31 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             ));
         }
         let first_lo = offset32(decision.runs[0].lo)?;
-        let inner = match openings_at.innermost(unit, root.file, b) {
-            Ok(Some(d)) => d,
-            // This observer reads the file and has no opening there: P-place says why.
-            Ok(None) => {
-                return refuse(match unit.placement_admissible(root.file, first_lo) {
-                    Err(why) => placement_note(why),
-                    Ok(_) => "placement:opening_mismatch".to_owned(),
-                });
-            }
-            Err(()) => return refuse(placement_note(PlacementReason::MultipleInstances)),
-        };
-        // P-open.
-        let chain = match openings::plain_chain(unit, root.decl, inner) {
-            Ok(c) => c,
-            Err(at) => return refuse(at.why.note()),
-        };
+        let (inner, chain) =
+            match openings_at.wrap_chain(unit, root, b, first_lo, first_cut.is_some()) {
+                Ok(opening) => opening,
+                Err(note) => return refuse(note),
+            };
         let groups = brace_groups(unit, &chain, root.decl);
-        if let Some(name) = reopen_macro(unit, &groups, names) {
-            return refuse(format!("macro_name:{}", String::from_utf8_lossy(name)));
+        if let Err(note) = check_macro_names(unit, &groups, &[from_ident, to_ident]) {
+            return refuse(note);
         }
         let lead_pieces = half_pieces(&groups, from_ident);
         let trail_pieces = half_pieces(&groups, to_ident);
-        let openings: Vec<_> = chain.iter().map(|p| p.def.decl).collect();
+        let openings: Vec<_> = chain.iter().map(|def| def.decl).collect();
         let mut previous_directive_trail = false;
         for run in &decision.runs {
+            if let Some(cut) = first_mover {
+                if run.hi <= cut {
+                    continue;
+                }
+                if run.lo <= cut {
+                    return refuse("placement:stayer_crosses_first_cut".to_owned());
+                }
+            }
             let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
                 Ok(c) => c,
-                Err(note) => match certify_directive_run(unit, root.file, inner, run.lo, run.hi) {
-                    Some(c) => c,
-                    None => return refuse(note),
-                },
+                Err(note) => return refuse(note),
             };
             let extent = cert.extent;
             let trail =
@@ -231,14 +282,83 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
             previous_directive_trail = cert.directive;
         }
     }
-    let anonymous = runs
-        .iter()
-        .flat_map(|run| &run.openings)
-        .any(|&opening| unit.ast().namespace_def(opening).is_some_and(|def| def.name.is_none()));
-    if anonymous && let Err(refusal) = certify_anonymous_wraps(unit, root.decl, to_ident, &runs) {
+    if let Err(refusal) = certify_anonymous_wraps(unit, root.decl, to_ident, &runs) {
         return refuse(format!("anonymous_projection:{:?}", refusal.reason));
     }
-    Ok(WrapPlan::Wrap { halves, runs, pins })
+    Ok(WrapPlan::Wrap { halves, runs, pins, first_cut })
+}
+
+/// Loads the shared pins and stayer runs for an ordinary file-written root.
+fn read_root_movers<L: BasisPartLoader>(
+    root: &WrapRoot<'_>,
+    basis: &mut BasisLookup<'_, L>,
+) -> Result<RootMoverSet, String> {
+    let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
+    let bytes = basis.file_extension(root.path, BASIS_FILE_EXT_ROOT_MOVERS)?.ok_or_else(|| {
+        format!(
+            "plan_wraps: the mixed root at {} has no root movers row (kind 41) in the basis",
+            site()
+        )
+    })?;
+    let rows = RootMovers::from_bytes(&bytes)
+        .map_err(|e| format!("plan_wraps: root movers row (kind 41) of {}: {e}", site()))?;
+    rows.roots.into_iter().find(|row| row.open_offset == root.open_offset).ok_or_else(|| {
+        format!("plan_wraps: the mixed root at {} has no entry in its root movers row", site())
+    })
+}
+
+/// The first Rule M transition, before the first mover's written token.
+fn leading_cut(
+    unit: &Unit<'_>,
+    root: &WrapRoot<'_>,
+    offset: u32,
+    to: &[u8],
+    pins: &[Digest],
+) -> Result<(MacroRootCut, InsertClaim), String> {
+    let placement = unit.placement_admissible(root.file, offset).map_err(placement_note)?;
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let at = sm.loc(root.file, offset);
+    let next = placement.next.and_then(|decl| ast.decl_extents.get(decl));
+    let end = next
+        .filter(|extent| extent.full.lo == at)
+        .and_then(|_| unit.token_end(at))
+        .and_then(|end| sm.offset_of(end))
+        .filter(|&(file, hi)| file == root.file && hi > offset)
+        .map(|(_, end)| end)
+        .ok_or_else(|| "placement:bound_token".to_owned())?;
+    let chain =
+        openings::reopen_chain(unit, root.decl, placement.opening).map_err(|at| at.why.note())?;
+    let groups = brace_groups(unit, &chain, root.decl);
+    check_macro_names(unit, &groups, &[to])?;
+    let pieces = half_pieces(&groups, to);
+    let lo = u64::from(offset);
+    let half =
+        insert_claim(lo, LEAD_ORDER, TokenRange { lo, hi: u64::from(end) }, &pieces, pins, false);
+    let cut = MacroRootCut { at, openings: chain.iter().map(|def| def.decl).collect() };
+    Ok((cut, half))
+}
+
+/// Every identifier the inserted C++ spells must survive preprocessing (P-name).
+fn check_macro_names(
+    unit: &Unit<'_>,
+    groups: &[Vec<Name>],
+    root_names: &[&[u8]],
+) -> Result<(), String> {
+    let other = groups.iter().flatten().filter_map(|component| match component {
+        Name::Root => None,
+        Name::Other(name) => Some(name.as_slice()),
+    });
+    let written = std::iter::once(b"namespace".as_slice()).chain(root_names.iter().copied());
+    for name in written.chain(other) {
+        if !matches!(
+            openings::macro_clear(unit.pp_record(), unit.ast().symbols(), name),
+            MacroClear::Clear
+        ) {
+            return Err(format!("macro_name:{}", String::from_utf8_lossy(name)));
+        }
+    }
+    Ok(())
 }
 
 /// The bound tokens of a certified run.
@@ -252,6 +372,19 @@ struct Certified {
 /// P-place and P-cond for one run `[lo, hi)` of `inner` in `file`; `Ok(Err(note))`
 /// on the first failure.
 fn certify_run(
+    unit: &Unit<'_>,
+    file: FileId,
+    inner: DeclId,
+    lo: u64,
+    hi: u64,
+) -> Result<Result<Certified, String>, String> {
+    Ok(match certify_member_run(unit, file, inner, lo, hi)? {
+        Ok(cert) => Ok(cert),
+        Err(note) => certify_directive_run(unit, file, inner, lo, hi).ok_or(note),
+    })
+}
+
+fn certify_member_run(
     unit: &Unit<'_>,
     file: FileId,
     inner: DeclId,
@@ -420,46 +553,27 @@ enum Name {
     Other(Vec<u8>),
 }
 
-/// P-name: the first spelling of a reopened namespace or keyword whose macro
-/// state does not certify that it can be written.
-fn reopen_macro<'a>(
-    unit: &Unit<'_>,
-    groups: &'a [Vec<Name>],
-    (from, to): (&'a [u8], &'a [u8]),
-) -> Option<&'a [u8]> {
-    let nested = groups.iter().flatten().filter_map(|name| match name {
-        Name::Root => None,
-        Name::Other(name) => Some(name.as_slice()),
-    });
-    [b"namespace".as_slice(), from, to].into_iter().chain(nested).find(|name| {
-        !matches!(
-            openings::macro_clear(unit.pp_record(), unit.ast().symbols(), name),
-            MacroClear::Clear
-        )
-    })
-}
-
 /// The brace openings of `chain` (root first), outermost first: the components
 /// each brace opens, in order. A nested-name definition (`namespace a::b {`) is
 /// one brace for all its components, those before the root included
 /// (`namespace outer::legacy {` with `--from outer::legacy`).
-fn brace_groups(unit: &Unit<'_>, chain: &[PlainOpening], root: DeclId) -> Vec<Vec<Name>> {
+fn brace_groups(unit: &Unit<'_>, chain: &[NamespaceDef], root: DeclId) -> Vec<Vec<Name>> {
     let ast = unit.ast();
     let mut groups: Vec<Vec<Name>> = Vec::new();
-    let mut last_brace: Option<(FileId, u32)> = None;
-    for p in chain {
-        let brace = (p.file, p.lbrace);
+    let mut last_brace = None;
+    for def in chain {
+        let brace = def.lbrace;
         if last_brace == Some(brace) {
             continue;
         }
         last_brace = Some(brace);
-        if p.def.name.is_none() {
+        if def.name.is_none() {
             groups.push(Vec::new());
             continue;
         }
         let group = ast
             .decl_extents
-            .namespace_openings(p.def.decl)
+            .namespace_openings(def.decl)
             .map(|c| {
                 if c == root {
                     Name::Root

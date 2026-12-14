@@ -225,7 +225,7 @@ impl<'u> World<'u> {
         let mut wrapped = HashMap::new();
         for root in builder.segment_roots() {
             let segs = builder.root_segments(root).expect("a listed root has segments");
-            if roots.get(&root) != Some(&Planned::Renamed) {
+            if segs.first_cut.is_none() && roots.get(&root) != Some(&Planned::Renamed) {
                 return Err(
                     "requalify world: the plan records wrap segments for a root opening it \
                      does not rename"
@@ -321,6 +321,15 @@ impl<'u> World<'u> {
         }))
     }
 
+    /// Whether an opening of this view is partitioned by a macro root cut.
+    pub(super) fn has_macro_cut_for(&self, view: DeclId) -> bool {
+        self.ast.redecls_of(self.ast.primary_context(view)).any(|opening| {
+            self.root_of(opening)
+                .and_then(|root| self.wrapped.get(&root))
+                .is_some_and(|segments| segments.first_cut.is_some())
+        })
+    }
+
     pub(super) fn has_wrapped_openings(&self) -> bool {
         !self.wrapped.is_empty()
     }
@@ -338,7 +347,9 @@ impl<'u> World<'u> {
         let openings: Vec<_> = self
             .roots
             .iter()
-            .filter(|&(_, &placement)| placement == Planned::Renamed)
+            .filter(|&(&root, &placement)| {
+                placement == Planned::Renamed || self.wrapped.contains_key(&root)
+            })
             .map(|(&root, _)| (root, self.wrapped.get(&root)))
             .collect();
         (!openings.is_empty()).then_some(openings)
@@ -351,11 +362,11 @@ impl<'u> World<'u> {
         let mut openings = Vec::new();
         for opening in self.ast.redecls_of(self.ast.primary_context(owner)) {
             let Some(root) = self.root_of(opening) else { continue };
-            if self.root_side(root) != Some(Side::M) {
-                continue;
-            }
             if self.wrapped.contains_key(&root) || self.in_refused(opening) {
                 return None;
+            }
+            if self.root_side(root) != Some(Side::M) {
+                continue;
             }
             openings.push(root);
         }
@@ -394,6 +405,9 @@ impl<'u> World<'u> {
         else {
             return own;
         };
+        if segs.first_cut.as_ref().is_some_and(|cut| cut.openings.contains(&d)) {
+            return (true, true);
+        }
         if side == Side::Out {
             return own;
         }
@@ -456,7 +470,7 @@ impl<'u> World<'u> {
         let Some(r) = self.root_of(d) else { return Side::Out };
         let Some(side) = self.root_side(r) else { return Side::Out };
         match self.wrapped.get(&r) {
-            Some(segs) if side == Side::M && d != r => self.segment_side(segs, d),
+            Some(segs) if d != r => self.segment_side(segs, d),
             _ => side,
         }
     }
@@ -500,6 +514,9 @@ impl<'u> World<'u> {
                 break;
             }
             carrier = lex;
+        }
+        if segs.first_cut.as_ref().is_some_and(|cut| cut.openings.contains(&carrier)) {
+            return Side::S;
         }
         let Some(ext) = ast.decl_extents.get(carrier) else { return Side::M };
         let span = if ast.decls.get(carrier).kind() == DeclKind::Namespace {

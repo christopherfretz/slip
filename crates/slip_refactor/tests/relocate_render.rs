@@ -18242,6 +18242,83 @@ int h() { return call(L{}) + call(lam); }
 }
 
 #[test]
+fn wp426_rule_m_retains_macro_header_and_stayer() {
+    const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
+        #define CLOSE } }\n\
+        OPEN\n\
+        int keep() { return 1; }\n\
+        int move_me() { return keep(); }\n\
+        CLOSE\n\
+        int main() { return $(legacy::detail::move_me)() - $(legacy::detail::keep)(); }\n";
+    let tag = "wp426-rule-m-retained-prefix";
+    let done = converge(tag, &[("a.cpp", SOURCE)], &one("a.cpp"), "stay legacy::detail::keep()\n");
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    let image = t1_images(&done);
+    assert!(image.contains("#define OPEN namespace legacy { namespace detail {"), "{image}");
+    assert!(image.contains("namespace acme"), "{image}");
+}
+
+#[test]
+fn wp426_rule_m_reopens_after_a_middle_stayer() {
+    const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
+        #define CLOSE } }\n\
+        OPEN\n\
+        int before() { return 1; }\n\
+        int keep() { return before(); }\n\
+        int after() { return keep(); }\n\
+        CLOSE\n\
+        int main() { return $(legacy::detail::after)() - 1; }\n";
+    let tag = "wp426-rule-m-middle-stayer";
+    let done = converge(tag, &[("a.cpp", SOURCE)], &one("a.cpp"), "stay legacy::detail::keep()\n");
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    let image = t1_images(&done);
+    assert!(image.contains("#define OPEN namespace legacy { namespace detail {"), "{image}");
+    assert_eq!(image.matches("namespace acme").count(), 2, "{image}");
+}
+
+#[test]
+fn wp426_rule_m_moves_class_in_demangle_shaped_macro() {
+    // A forward declaration makes the class definition a written Redecl.
+    // Keep another member in the macro-opened scope to exercise Rule M.
+    const SOURCE: &str = "#define OPEN namespace legacy { namespace detail {\n\
+        #define CLOSE } }\n\
+        OPEN\n\
+        int keep() { return 0; }\n\
+        class OutputBuffer;\n\
+        class OutputBuffer { public: int get() const { return 1; } };\n\
+        CLOSE\n\
+        int main() { return $(legacy::detail::OutputBuffer){}.get() - 1; }\n";
+    let tag = "wp426-rule-m-class-redecl";
+    let done = converge(tag, &[("a.cpp", SOURCE)], &one("a.cpp"), "stay legacy::detail::keep()\n");
+    assert_t1_verified(tag, &done, &["a.cpp"]);
+    assert!(!done.stays("legacy::detail::OutputBuffer"), "{}", done.summary());
+    let image = engine_text(&done, "a.cpp");
+    assert!(image.contains("acme::detail::OutputBuffer{}.get()"), "{image}");
+}
+
+#[test]
+#[ignore = "Kiln WP-5176: checked macro header sites shared across observers"]
+fn wp426_rule_h_renames_shared_header_once() {
+    const HEADER: &str = "#define OPEN namespace legacy { namespace detail {\n";
+    const A: &str =
+        "#include \"open.h\"\nOPEN int a() { return 1; } } }\nOPEN int b() { return 2; } } }\n";
+    const B: &str = "#include \"open.h\"\nOPEN int c() { return 3; } } }\n";
+    const UNUSED: &str = "#include \"open.h\"\nint untouched;\n";
+    let tag = "wp426-rule-h-shared-header";
+    let done = converge(
+        tag,
+        &[("open.h", HEADER), ("a.cpp", A), ("b.cpp", B), ("unused.cpp", UNUSED)],
+        &[("a.cpp", &[]), ("b.cpp", &[]), ("unused.cpp", &[])],
+        "",
+    );
+    assert_t1_verified(tag, &done, &[]);
+    assert_eq!(engine_text(&done, "open.h"), "#define OPEN namespace acme { namespace detail {\n");
+    assert_eq!(engine_text(&done, "a.cpp"), A);
+    assert_eq!(engine_text(&done, "b.cpp"), B);
+    assert_eq!(engine_text(&done, "unused.cpp"), UNUSED);
+}
+
+#[test]
 fn wp430_wrap_uses_pastes_at_macro_member_edges() {
     for (tag, body) in
         [("attribute", "ATTR int hold() { return 7; }"), ("trailing-macro", "int hold() BODY(7)")]

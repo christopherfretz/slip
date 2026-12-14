@@ -2997,17 +2997,16 @@ fn fold_w2_n3_macro_openings_and_braces() {
     assert_eq!(fp_ro.blocks[0].refusals[0].pins, vec![k_m]);
 }
 
-/// N3 (WP-175 FR9, from WP-193's review p05; `09` §9.3 row 1), re-blessed by WP-193
-/// package K3 (I-b, design revisit §4): a root block whose braces an owned macro writes
-/// (`#define BEGIN_NS namespace legacy {` in an owned header) and whose members all move
-/// refuses `macro_body` at the root, pinning its movers, in each of two blocks of one
-/// translation unit: the macro body's name token is renamed only once Kiln records its
-/// uses (ledger row 49, `kiln/token-uses`). Until K3 the body's vote renamed it and the
-/// fold refused nothing (the `owned_movers` exemption, deleted). A block of stayers beside
-/// it still refuses nothing, a Mixed block written by the same macro refuses as before,
-/// and a read-only macro's block still does (`fold_w2_n3_macro_refusals`, part 4).
+/// An owned namespace macro uses file cuts for the mover portions of
+/// every expansion. The fold leaves stayer-only expansions intact.
 #[test]
-fn fold_n3_owned_macro_braces_refuse_macro_body() {
+fn wp426_owned_macro_braces_use_file_cuts() {
+    use slip_model::migrate::{BASIS_FILE_EXT_MACRO_ROOT_CUTS, FileBasisPart, MacroRootCuts};
+
+    let cuts = |part: &FileBasisPart| {
+        let row = part.extensions.iter().find(|row| row.kind == BASIS_FILE_EXT_MACRO_ROOT_CUTS);
+        MacroRootCuts::from_bytes(&row.expect("macro cut basis row").payload).unwrap().0
+    };
     let ns = "#pragma once\n#define BEGIN_NS namespace legacy {\n#define END_NS }\n";
     let fx = Fixture::build(
         "fold_n3_owned_macro_p05",
@@ -3024,11 +3023,15 @@ fn fold_n3_owned_macro_braces_refuse_macro_body() {
     let out = fx.fold_default();
     let fp = out.file_parts.get(&fx.path("a.cpp")).unwrap();
     assert_eq!(fp.blocks.len(), 2, "{fp:?}");
-    for (b, m) in fp.blocks.iter().zip(["legacy::m1()", "legacy::m2()"]) {
+    let lead = cuts(fp);
+    assert_eq!(lead.len(), 2);
+    for ((b, cut), m) in fp.blocks.iter().zip(&lead).zip(["legacy::m1()", "legacy::m2()"]) {
         assert_eq!(b.body_lo, b.open_offset, "macro-written braces: {fp:?}");
         assert_eq!(b.disposition, BlockDisposition::AllMovers, "{fp:?}");
-        let r: Vec<_> = b.refusals.iter().map(|r| (r.kind, r.pins.clone())).collect();
-        assert_eq!(r, vec![(BlockRefusalKind::MacroBody, vec![fx.key_named(m)])], "p05: {fp:?}");
+        assert!(b.refusals.is_empty(), "p05: {fp:?}");
+        assert_eq!(cut.root.open_offset, b.open_offset);
+        assert_eq!(cut.root.movers, [fx.key_named(m)]);
+        assert!(cut.first_mover > b.body_lo && cut.first_mover < b.body_hi);
         assert!(b.runs.is_empty(), "{fp:?}");
     }
 
@@ -3051,11 +3054,12 @@ fn fold_n3_owned_macro_braces_refuse_macro_body() {
     let fp_b = out_b.file_parts.get(&fx_b.path("a.cpp")).unwrap();
     let disp: Vec<_> = fp_b.blocks.iter().map(|b| b.disposition).collect();
     assert_eq!(disp, vec![BlockDisposition::AllMovers, BlockDisposition::AllStayers], "{fp_b:?}");
-    let kinds: Vec<Vec<_>> =
-        fp_b.blocks.iter().map(|b| b.refusals.iter().map(|r| r.kind).collect()).collect();
-    assert_eq!(kinds, vec![vec![BlockRefusalKind::MacroBody], vec![]], "p05b: {fp_b:?}");
+    assert!(fp_b.blocks.iter().all(|block| block.refusals.is_empty()), "p05b: {fp_b:?}");
+    let lead = cuts(fp_b);
+    assert_eq!(lead.len(), 1);
+    assert_eq!(lead[0].root.open_offset, fp_b.blocks[0].open_offset);
 
-    // One block of both: still `macro_body` at the root, pinning its movers.
+    // A mixed block can reopen after its stayer run.
     let fx_m = Fixture::build(
         "fold_n3_owned_macro_mixed",
         &[
@@ -3072,18 +3076,14 @@ fn fold_n3_owned_macro_braces_refuse_macro_body() {
     opts.policy = Policy::parse("stay legacy::s()\n").unwrap();
     let out_m = fx_m.fold_with(&mut opts).unwrap();
     let fp_m = out_m.file_parts.get(&fx_m.path("a.cpp")).unwrap();
-    let r: Vec<_> = fp_m.blocks[0].refusals.iter().map(|r| (r.kind, r.pins.clone())).collect();
-    // WP-252: `s()` stays inside the refused macro-written root, so rule H-F refuses it
-    // `stay_not_honoured` too, with the same pins.
-    let m1 = fx_m.key_named("legacy::m1()");
-    assert_eq!(
-        r,
-        vec![
-            (BlockRefusalKind::MacroBody, vec![m1]),
-            (BlockRefusalKind::StayNotHonoured, vec![m1]),
-        ],
-        "{fp_m:?}"
-    );
+    let mixed = &fp_m.blocks[0];
+    assert_eq!(mixed.disposition, BlockDisposition::Mixed);
+    assert!(mixed.refusals.is_empty(), "{fp_m:?}");
+    assert_eq!(mixed.runs.len(), 1);
+    let lead = cuts(fp_m);
+    assert_eq!(lead.len(), 1);
+    assert_eq!(lead[0].root.blocks, [mixed.open_offset]);
+    assert_eq!(lead[0].root.movers, [fx_m.key_named("legacy::m1()")]);
 }
 
 /// W3: nested unnamed namespaces participate in block dispositions, and an internal-linkage
@@ -8284,6 +8284,130 @@ fn w1_refusal_pins_from_basis_and_withholds_rename() {
 }
 
 use common::case_scratch;
+
+#[test]
+fn wp426_macro_opening_fates_follow_the_delivered_token_in_each_observer() {
+    use slip_model::migrate::{FACT_KIND_MACRO_OPENINGS, MacroOpeningFate, MacroOpeningUse};
+
+    let header = "#define ROOT legacy\n#define BEGIN namespace ROOT { namespace d {\n";
+    let a = "#include \"m.h\"\nBEGIN int one; } }\nBEGIN int two; } }\n";
+    let b = "#include \"m.h\"\nstruct S { int ROOT; };\n";
+    let c = "#include \"m.h\"\n#define STR_RAW(x) #x\n#define STR(x) STR_RAW(x)\nconst char *s = STR(ROOT);\n";
+    let d = "#include \"m.h\"\n";
+    let fixture = Fixture::build(
+        "wp426-opening-fates",
+        &[("m.h", header), ("a.cpp", a), ("b.cpp", b), ("c.cpp", c), ("d.cpp", d)],
+        &[("a.cpp", &[]), ("b.cpp", &[]), ("c.cpp", &[]), ("d.cpp", &[])],
+    );
+    let definition = fixture.path("m.h");
+    let a_path = fixture.path("a.cpp");
+    let lo = header.find("legacy").unwrap() as u64;
+    let hi = lo + b"legacy".len() as u64;
+    let uses = |observer: usize| {
+        fixture.extracted[observer]
+            .blobs
+            .values()
+            .find(|(blob, _)| blob.file == definition)
+            .and_then(|(blob, _)| blob.row(FACT_KIND_MACRO_OPENINGS))
+            .map(|bytes| MacroOpeningUse::read_row(bytes).unwrap())
+            .unwrap_or_default()
+    };
+    assert_eq!(
+        uses(0),
+        a.match_indices("BEGIN")
+            .map(|(offset, _)| MacroOpeningUse {
+                lo,
+                hi,
+                fate: MacroOpeningFate::Root { file: a_path.clone(), offset: offset as u64 },
+            })
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(uses(1), [MacroOpeningUse { lo, hi, fate: MacroOpeningFate::OtherRole }]);
+    assert_eq!(uses(2), [MacroOpeningUse { lo, hi, fate: MacroOpeningFate::Stringized }]);
+    assert_eq!(uses(3), [MacroOpeningUse { lo, hi, fate: MacroOpeningFate::Unused }]);
+}
+
+#[test]
+fn wp426_macro_body_refusals_report_pin_causes() {
+    let header = "#define ROOT legacy\n#define OPEN namespace ROOT {\n";
+    let a = "#include \"m.h\"\nOPEN\nint mover = 1;\n}\n";
+    let strings =
+        "#include \"m.h\"\n#define S1(x) #x\n#define S(x) S1(x)\nconst char* s = S(ROOT);\n";
+    let paste = "#include \"m.h\"\n#define P1(x) x ## Suffix\n#define P(x) P1(x)\nint P(ROOT);\n";
+    for (subreason, other) in [("stringized", strings), ("pasted", paste)] {
+        let fixture = Fixture::build(
+            subreason,
+            &[("m.h", header), ("a.cpp", a), ("b.cpp", other)],
+            &[("a.cpp", &[]), ("b.cpp", &[])],
+        );
+        let folded = fixture.fold_default();
+        assert_eq!(
+            folded.macro_block_pins,
+            BTreeMap::from([(
+                subreason,
+                [fixture.key_named("legacy::mover")].into_iter().collect()
+            )]),
+            "{:?}",
+            folded.notes,
+        );
+    }
+}
+
+#[test]
+fn wp426_read_only_macro_definition_pins_the_opening() {
+    let fixture = Fixture::build(
+        "wp426-read-only",
+        &[
+            ("dep/m.h", "#define OPEN namespace legacy {\n"),
+            ("a.cpp", "#include \"dep/m.h\"\nOPEN\nint mover = 1;\n}\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let folded = fixture.fold_default();
+    assert_eq!(
+        folded.macro_block_pins,
+        BTreeMap::from([(
+            "read_only_definition",
+            [fixture.key_named("legacy::mover")].into_iter().collect(),
+        )]),
+        "{:?}",
+        folded.notes,
+    );
+}
+
+#[test]
+fn wp426_a_stayer_in_one_expansion_rules_out_a_shared_definition_edit() {
+    use slip_model::migrate::{BASIS_FILE_EXT_MACRO_ROOT_CUTS, MacroRootCuts};
+
+    let header = "#define OPEN namespace legacy {\n";
+    let a = "#include \"m.h\"\nOPEN\nint first;\n}\n";
+    let b = "#include \"m.h\"\nOPEN\nint retain;\nint second;\n}\n";
+    let fixture = Fixture::build(
+        "wp426-shared-mixed-opening",
+        &[("m.h", header), ("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let mut opts = fixture.opts();
+    opts.policy = Policy::parse("stay legacy::retain\n").unwrap();
+    let folded = fixture.fold_with(&mut opts).unwrap();
+    assert!(folded.macro_block_pins.is_empty(), "{:?}", folded.notes);
+    for (file, source, first_name) in [("a.cpp", a, "first"), ("b.cpp", b, "second")] {
+        let part = &folded.file_parts[&fixture.path(file)];
+        let payload = &part
+            .extensions
+            .iter()
+            .find(|row| row.kind == BASIS_FILE_EXT_MACRO_ROOT_CUTS)
+            .expect("both deliveries get checked file cuts")
+            .payload;
+        let cuts = MacroRootCuts::from_bytes(payload).unwrap();
+        assert_eq!(cuts.0.len(), 1);
+        assert_eq!(
+            cuts.0[0].first_mover,
+            source.find(&format!("int {first_name}")).unwrap() as u64
+        );
+        assert_eq!(cuts.0[0].root.movers, [fixture.key_named(&format!("legacy::{first_name}"))]);
+    }
+}
 
 #[test]
 fn wp429_implicit_literal_and_range_for_uses_stay() {
