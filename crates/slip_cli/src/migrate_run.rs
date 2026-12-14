@@ -381,7 +381,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // ----- Phase 2: multi-round fold -> plan -> reduce -> pin loop -----------
     let plan_start = Instant::now();
     let mut plan_peaks = WorkerPeaks::default();
-    let mut pins: BTreeSet<Digest> = BTreeSet::new();
+    let mut pins = RunPins::default();
     // WP-404: per pin, the classes of the sites that pinned it in the round it joined
     // (`PinsByClass::key_classes`), for the stayer census.
     let mut pinned_by: BTreeMap<Digest, BTreeSet<String>> = BTreeMap::new();
@@ -406,8 +406,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // finitely many directives, so the run takes at most `max_rounds` plus the
     // number of directives in the plan's files.
     let mut growth_rounds = 0u64;
-    let mut pair_pins = BTreeSet::new();
-    let mut pair_pin_none = false;
     let mut round = 0u64;
     while round < a.max_rounds + growth_rounds {
         round += 1;
@@ -419,7 +417,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
         fold_opts.unlisted_readonly = a.unlisted_readonly;
         fold_opts.policy = policy.clone();
-        fold_opts.pins = pins.iter().copied().collect();
+        fold_opts.pins = pins.adopted.iter().copied().collect();
         fold_opts.frozen.clone_from(&frozen);
         fold_opts.directive_fallback = DirectiveFallback {
             sites: fallback
@@ -453,7 +451,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     basis_verified: false,
                     stay_set_size: 0,
                     pins_added: 0,
-                    pins_total: pins.len() as u64,
+                    pins_total: pins.adopted.len() as u64,
                     frozen_added: 0,
                     frozen_total: frozen.len() as u64,
                     fallback_added: 0,
@@ -805,17 +803,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
         let deferred = judge::places(&edit_set, &judge_counts.deferred);
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
-        let pair_blocked = collect_judge_pair_pins(
-            &mut refusal_pins,
-            &judge_counts,
-            &pins,
-            &mut pair_pins,
-            &mut pair_pin_none,
-        );
+        let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
-        let split =
-            if refusal_pins.fallback_grows { PinSplit::default() } else { by_class.split(&pins) };
+        let split = if refusal_pins.fallback_grows {
+            PinSplit::default()
+        } else {
+            by_class.split(&pins.adopted)
+        };
         write_store_file_atomic(
             &store,
             &format!("pins-explain.{round}"),
@@ -828,7 +823,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut fallback_added = 0u64;
         let step = next_step(
             &refusal_pins,
-            &pins,
+            &pins.adopted,
             newly_failed,
             counts.requalify_refusals.contains_key("rq_unemitted"),
             round == a.max_rounds + growth_rounds,
@@ -878,15 +873,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 for k in &new_pins {
                     pinned_by.entry(*k).or_insert_with(|| {
                         let mut classes = by_class.key_classes(k);
-                        if pair_pins.contains(k) {
+                        if pins.pairs.contains(k) {
                             classes.insert("directive_visibility_unknown".to_owned());
                         }
                         classes
                     });
                 }
-                pins.extend(new_pins);
+                pins.adopted.extend(new_pins);
                 if !refusal_pins.fallback_grows {
-                    pair_pins.clear();
+                    pins.pairs.clear();
                 }
                 let before = fallback.len();
                 fallback.extend(contests.sites);
@@ -915,7 +910,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             basis_verified: true,
             stay_set_size: fold_out.stay_set.entries.len() as u64,
             pins_added,
-            pins_total: pins.len() as u64,
+            pins_total: pins.adopted.len() as u64,
             frozen_added,
             frozen_total: frozen.len() as u64,
             fallback_added,
@@ -1246,24 +1241,32 @@ fn next_step(
     Step::Continue(new_pins)
 }
 
-fn collect_judge_pair_pins(
-    refusal_pins: &mut RefusalPins,
-    judge_counts: &judge::Counts,
-    pins: &BTreeSet<Digest>,
-    pair_pins: &mut BTreeSet<Digest>,
-    pair_pin_none: &mut bool,
-) -> bool {
-    pair_pins.extend(&judge_counts.pair_pins);
-    *pair_pin_none |= judge_counts.pair_pin_none
-        || (!judge_counts.pair_pins.is_empty() && judge_counts.pair_pins.is_subset(pins));
-    refusal_pins.fallback_grows |= !judge_counts.pair_fallback.is_empty();
-    let pair_blocked = *pair_pin_none || !pair_pins.is_empty();
-    if pair_blocked {
-        refusal_pins.has_blocking_refusal = true;
-        refusal_pins.has_pin_none |= *pair_pin_none;
-        refusal_pins.pin_keys.extend(pair_pins.iter().copied());
+#[derive(Default)]
+struct RunPins {
+    adopted: BTreeSet<Digest>,
+    pairs: BTreeSet<Digest>,
+    pair_pin_none: bool,
+}
+
+impl RunPins {
+    fn collect_judge_pair_pins(
+        &mut self,
+        refusal_pins: &mut RefusalPins,
+        judge_counts: &judge::Counts,
+    ) -> bool {
+        self.pairs.extend(&judge_counts.pair_pins);
+        self.pair_pin_none |= judge_counts.pair_pin_none
+            || (!judge_counts.pair_pins.is_empty()
+                && judge_counts.pair_pins.is_subset(&self.adopted));
+        refusal_pins.fallback_grows |= !judge_counts.pair_fallback.is_empty();
+        let pair_blocked = self.pair_pin_none || !self.pairs.is_empty();
+        if pair_blocked {
+            refusal_pins.has_blocking_refusal = true;
+            refusal_pins.has_pin_none |= self.pair_pin_none;
+            refusal_pins.pin_keys.extend(self.pairs.iter().copied());
+        }
+        pair_blocked
     }
-    pair_blocked
 }
 
 fn join_failed_maps(
@@ -2515,21 +2518,14 @@ mod tests {
         let no_subjects = judge::Counts { pair_pin_none: true, ..judge::Counts::default() };
         let repeated =
             judge::Counts { pair_pins: BTreeSet::from([subject]), ..judge::Counts::default() };
-        for (counts, pins) in
+        for (counts, adopted) in
             [(no_subjects, BTreeSet::new()), (repeated, BTreeSet::from([subject]))]
         {
+            let mut pins = RunPins { adopted, ..RunPins::default() };
             let mut refusals = RefusalPins::default();
-            assert!(collect_judge_pair_pins(
-                &mut refusals,
-                &counts,
-                &pins,
-                &mut BTreeSet::new(),
-                &mut false,
-            ));
-            assert!(matches!(
-                next_step(&refusals, &pins, false, false, false, None),
-                Step::Stop("pin_none")
-            ));
+            assert!(pins.collect_judge_pair_pins(&mut refusals, &counts));
+            let step = next_step(&refusals, &pins.adopted, false, false, false, None);
+            assert_eq!(step, Step::Stop("pin_none"));
         }
     }
 

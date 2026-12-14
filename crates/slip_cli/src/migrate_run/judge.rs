@@ -66,9 +66,12 @@ impl Driver {
         committed: &BTreeSet<judge_pairs::Origin>,
         pass_number: u64,
         budget: u64,
-        rechecked: bool,
-    ) {
+        report: &MigrationReport,
+        tracks: &[UnitTrack],
+    ) -> bool {
+        let rechecked = self.rechecked(report, tracks);
         repairs.limit_fallback(pass_number < budget && rechecked, committed, &self.pending_pairs);
+        rechecked
     }
 
     pub fn accept_pairs(&mut self) -> impl Iterator<Item = judge_pairs::Origin> {
@@ -329,13 +332,13 @@ impl Basis<'_> {
                     Failure::Input("migration judge is missing its exact-image report".into())
                 })?;
             let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
-            let rechecked = driver.rechecked(&checked, self.tracks);
-            driver.limit_pair_fallback(
+            let rechecked = driver.limit_pair_fallback(
                 &mut repairs,
                 self.directive_fallback,
                 pass_number,
                 budget,
-                rechecked,
+                &checked,
+                self.tracks,
             );
             let mut pass = Pass {
                 verify_round: round,
@@ -635,19 +638,45 @@ mod tests {
 
     #[test]
     fn wp438_failed_recheck_pins_new_pair_despite_remaining_budget() {
+        use slip_verify::run::RunVerdict;
+
         let prior = (b"/previous.cpp".to_vec(), 5);
         let next = (b"/next.cpp".to_vec(), 7);
         let prior_subject = Digest([1; 32]);
         let next_subject = Digest([2; 32]);
+        let reader = Digest([3; 32]);
+        let tracks = [UnitTrack {
+            observer: reader,
+            main_path: prior.0.clone(),
+            round0_status: Status::Ok,
+            inputs: BTreeSet::from([prior.0.clone()]),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            rounds: vec![],
+        }];
+        let report = MigrationReport {
+            verdict: RunVerdict::NotVerified,
+            run_wide_failure: true,
+            observers: vec![],
+            sites: vec![],
+            unattributed: BTreeSet::from([reader]),
+            ambiguity_candidates: BTreeSet::new(),
+            parsed_readers: BTreeSet::new(),
+            unparsed_files: BTreeSet::from([prior.0.clone()]),
+        };
         let mut driver = Driver::default();
         driver.pending_pairs.insert(prior, BTreeSet::from([prior_subject]));
         let mut repairs = judge_pairs::Repairs {
             fallback: BTreeMap::from([(next, BTreeSet::from([next_subject]))]),
             ..judge_pairs::Repairs::default()
         };
-        driver.limit_pair_fallback(&mut repairs, &BTreeSet::new(), 1, 2, false);
+        let rechecked =
+            driver.limit_pair_fallback(&mut repairs, &BTreeSet::new(), 1, 2, &report, &tracks);
         assert!(repairs.fallback.is_empty());
         assert_eq!(repairs.pins, BTreeSet::from([next_subject]));
+        assert!(!rechecked);
     }
 
     #[test]
