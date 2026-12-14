@@ -491,6 +491,23 @@ fn provisional_site(ask: &Ask<'_>) -> bool {
         && ask.unit.ast().written_refs.get(ask.anchor).flags & (REF_INEXACT | REF_UNRESOLVED) == 0
 }
 
+fn macro_split_spelling(
+    ask: &Ask<'_>,
+    anchor: AnchorPiece,
+    qualifiers: usize,
+) -> Result<BuiltSpelling, Why> {
+    let Some(Ok(session)) = ask.retained else { return Err(R::MacroSplitNoSession.into()) };
+    let replaced = u8::try_from(qualifiers).map_err(|_| R::MacroSplitTooDeep)?;
+    let prefix = respell_admissible_projected(session, ask.anchor, replaced, true)
+        .map_err(|_| R::MacroSplitKilnRefused)?;
+    let symbols = ask.unit.ast().symbols();
+    let path = prefix.iter().map(|part| part.as_str(symbols).as_bytes().to_vec()).collect();
+    Ok(BuiltSpelling::certified(
+        Spelled::Replace(spelled(true, path, anchor, 3)),
+        JudgeRung::Rooted,
+    ))
+}
+
 /// [`spell`] before its pieces are checked where they stand.
 fn pieces_of(
     ask: &Ask<'_>,
@@ -515,16 +532,7 @@ fn pieces_of(
     let anchor = anchor_piece(ask, keys, definition.is_some())?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     if ask.split_reference {
-        let Some(Ok(session)) = ask.retained else { return Err(R::MacroSplitNoSession.into()) };
-        let replaced = u8::try_from(components.len() - 1).map_err(|_| R::MacroSplitTooDeep)?;
-        let prefix = respell_admissible_projected(session, ask.anchor, replaced, true)
-            .map_err(|_| R::MacroSplitKilnRefused)?;
-        let path =
-            prefix.iter().map(|part| part.as_str(ast.symbols()).as_bytes().to_vec()).collect();
-        return Ok(BuiltSpelling::certified(
-            Spelled::Replace(spelled(true, path, anchor, 3)),
-            JudgeRung::Rooted,
-        ));
+        return macro_split_spelling(ask, anchor, components.len() - 1);
     }
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof =
