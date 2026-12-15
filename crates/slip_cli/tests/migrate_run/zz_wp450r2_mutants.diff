@@ -1,0 +1,287 @@
+diff --git a/crates/slip_cli/src/migrate_run.rs b/crates/slip_cli/src/migrate_run.rs
+index fecc1b38d..9ea70dfab 100644
+--- a/crates/slip_cli/src/migrate_run.rs
++++ b/crates/slip_cli/src/migrate_run.rs
+@@ -809,13 +809,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+         deferred.extend(retries.keys().copied());
+         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
+         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
+-        let stringized_blocked = final_judged.is_none()
++        let stringized_blocked = !mutp("s5") && final_judged.is_none()
+             && (!judge_counts.stringized_pins.is_empty()
+-                || (edit_set.state == SetState::Accepted
++                || (!mutp("s10") && edit_set.state == SetState::Accepted
+                     && !judge::stringized_splits(&edit_set).is_empty()));
+         if stringized_blocked {
+             refusal_pins.has_blocking_refusal = true;
+-            refusal_pins.has_pin_none |= judge_counts.stringized_pins.is_empty();
++            refusal_pins.has_pin_none |= judge_counts.stringized_pins.is_empty() && !mutp("s8");
+             refusal_pins.pin_keys.extend(&judge_counts.stringized_pins);
+         }
+         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
+@@ -901,7 +901,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+                 if !refusal_pins.fallback_grows {
+                     pins.pairs.clear();
+                     lookup_retries = retries.len() as u64;
+-                    pins.retried_openings.extend(retries.into_values());
++                    if !mutp("m11") { pins.retried_openings.extend(retries.into_values()); }
+                 }
+                 let before = fallback.len();
+                 fallback.extend(contests.sites);
+@@ -987,7 +987,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+ 
+         // Re-fold guard pins before applying the image. On a pin or round
+         // limit, report the stop with an empty image.
+-        final_edit_set = if (pair_blocked || stringized_blocked) && stop_reason != "continue" {
++        final_edit_set = if (pair_blocked || (stringized_blocked && !mutp("s6"))) && stop_reason != "continue" {
+             let cause = if stringized_blocked {
+                 "stringized_argument_unverified"
+             } else {
+@@ -2523,6 +2523,11 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+     Ok(())
+ }
+ 
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/slip_cli/src/migrate_run/judge.rs b/crates/slip_cli/src/migrate_run/judge.rs
+index 9ad3c8c36..8156a0c29 100644
+--- a/crates/slip_cli/src/migrate_run/judge.rs
++++ b/crates/slip_cli/src/migrate_run/judge.rs
+@@ -207,7 +207,7 @@ impl Basis<'_> {
+             Counts { offered_refusals, joined: choices.len() as u64, ..Counts::default() };
+         if choices.is_empty()
+             && (self.ordinary.state != SetState::Accepted
+-                || (driver.pending_pairs.is_empty() && stringized_splits(self.ordinary).is_empty()))
++                || (driver.pending_pairs.is_empty() && (mutp("s9") || stringized_splits(self.ordinary).is_empty())))
+         {
+             return Ok((None, counts));
+         }
+@@ -389,7 +389,7 @@ impl Basis<'_> {
+                 counts.pair_pin_none = repairs.pin_none;
+                 return Ok((None, counts));
+             }
+-            if !preview && !check_stringized(&set, self.tracks, &report, &checked, &mut counts) {
++            if !preview && !mutp("s2") && !check_stringized(&set, self.tracks, &report, &checked, &mut counts) {
+                 return Ok((None, counts));
+             }
+             if accepted && !preview {
+@@ -575,13 +575,13 @@ fn check_stringized(
+             && readers
+                 .clone()
+                 .map(|track| track.observer)
+-                .chain(report.migration_file_readers(path))
++                .chain(report.migration_file_readers(path).filter(|_| !mutp("s11")))
+                 .any(|reader| mismatches.contains(&reader))
+         {
+             counts.stringized_pins.extend(edit.subjects.iter().copied());
+             checked = false;
+         } else {
+-            checked &= migration.reparsed_file(path, readers.map(|track| track.observer));
++            checked &= mutp("s4") || migration.reparsed_file(path, readers.map(|track| track.observer));
+         }
+     }
+     checked
+@@ -638,6 +638,11 @@ fn defer_surviving_sites<'a>(
+     }
+ }
+ 
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/slip_refactor/src/relocate/harness.rs b/crates/slip_refactor/src/relocate/harness.rs
+index 40121c989..7826460a8 100644
+--- a/crates/slip_refactor/src/relocate/harness.rs
++++ b/crates/slip_refactor/src/relocate/harness.rs
+@@ -575,7 +575,7 @@ pub fn lookup_retries(
+         .refusals
+         .iter()
+         .filter_map(|r| {
+-            if r.cause != Cause::SiteRefused || r.reason != Reason::StayNotHonoured {
++            if r.cause != Cause::SiteRefused || (!mutp("m16") && r.reason != Reason::StayNotHonoured) {
+                 return None;
+             }
+             let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
+@@ -611,13 +611,13 @@ pub fn lookup_retries(
+         .filter_map(|r| {
+             if r.cause != Cause::SiteRefused
+                 || r.reason != Reason::SpellRejected
+-                || r.macro_site.is_some()
++                || (!mutp("m10") && r.macro_site.is_some())
+             {
+                 return None;
+             }
+             let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
+             let &(Some(opening), readers) = receipts.get(&place)? else { return None };
+-            (readers == r.observers && opening_ids.contains(&opening)).then_some((place, opening))
++            (readers == r.observers && (mutp("m9") || opening_ids.contains(&opening))).then_some((place, opening))
+         })
+         .collect()
+ }
+@@ -769,6 +769,11 @@ pub fn count_edit_set_refusals(edit_set: &EditSet) -> RoundRefusalCounts {
+     out
+ }
+ 
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 7cf9cfb2c..0768c3fdf 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -507,7 +507,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+         let judge_enabled = builder.judge_sites.is_some();
+         let spell_reference = |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view| {
+             let planned = spell::spell(ask, keys, rung, side, view);
+-            if spell::may_retry_split_lookup(&planned)
++            if (spell::may_retry_split_lookup(&planned) || (mutp("m6b") && planned.is_err()))
+                 && spell::split_lookup_site(ask)
+                 && let Some(Ok(session)) = retained_session()?
+                 && let Ok((spelling, stringized)) =
+@@ -735,7 +735,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                             };
+                             let (planned, stringized) =
+                                 spell_reference(&ask, keys, rung, view_side, view)?;
+-                            if stringized {
++                            if stringized && !mutp("s7a") {
+                                 notes.push((file, at.lo, at.hi, STRINGIZED_SPLIT_NOTE.to_vec()));
+                             }
+                             if matches!(
+@@ -930,7 +930,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                                 let rung = head_rung(row, spell::Rung::Full);
+                                 let (planned, stringized) =
+                                     spell_reference(&ask, keys, rung, target_side, view)?;
+-                                if stringized {
++                                if stringized && !mutp("s7b") {
+                                     notes.push((
+                                         file,
+                                         at.lo,
+@@ -1479,7 +1479,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                         format!("{SPELL_NOTE}{}", code.name()).into_bytes(),
+                     );
+                 }
+-                if let Some(note) = lookup_blocker_note(why, c.lookup_blocker, taken) {
++                if let Some(note) = lookup_blocker_note(why, c.lookup_blocker, taken && !mutp("m14b")) {
+                     builder.push_note(file, lo, hi, note);
+                 }
+                 finish(builder, &mut counters);
+@@ -1792,7 +1792,7 @@ fn kept_rooted_site(
+ }
+ 
+ fn lookup_blocker_note(why: Why, blocker: Option<Digest>, taken: bool) -> Option<Vec<u8>> {
+-    if why.spell() != Some(SpellRejected::AdmitImageLookupFailed) || taken {
++    if why.spell() != Some(SpellRejected::AdmitImageLookupFailed) || (taken && !mutp("m14")) {
+         return None;
+     }
+     let blocker = blocker?;
+@@ -1847,7 +1847,7 @@ fn settle(
+     let mut claims = group.into_iter();
+     let Some(mut prev) = claims.next() else { return Ok(None) };
+     for c in claims {
+-        prev.lookup_blocker = None;
++        if !mutp("m13") { prev.lookup_blocker = None; }
+         merge(&mut prev, c)?;
+     }
+     Ok(Some(prev))
+@@ -3187,6 +3187,11 @@ fn a_applied(
+     }
+ }
+ 
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index bb23f3d75..88f1841a5 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -338,11 +338,12 @@ pub(super) fn spell(
+ 
+ /// The concrete split session retries only an image lookup refusal.
+ pub(super) fn may_retry_split_lookup(planned: &Result<Spelled, Why>) -> bool {
+-    matches!(planned, Err(Why::Spell(R::AdmitImageLookupFailed)))
++    matches!(planned, Err(Why::Spell(R::AdmitImageLookupFailed))) || (mutp("m6") && planned.is_err())
+ }
+ 
+ /// Whether the exact split query can replace the nominal lookup check.
+ pub(super) fn split_lookup_site(ask: &Ask<'_>) -> bool {
++    if mutp("m1") { return true; }
+     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
+     !ask.head
+         && !ask.refuse_wrapped_retained
+@@ -363,16 +364,16 @@ pub(super) fn split_lookup_spelling(
+     judge_enabled: bool,
+ ) -> Result<(Spelled, bool), Why> {
+     let (components, global) = chain(ask.unit.ast(), ask.anchor)?;
+-    if components.len() != ask.qualifiers.len() + 1 {
++    if !mutp("m3") && components.len() != ask.qualifiers.len() + 1 {
+         return Err(R::QualifierCountMismatch.into());
+     }
+     let anchor = anchor_piece(ask, keys, false)?;
+-    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
++    if !mutp("m2") { only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?; }
+     let replaced = u8::try_from(ask.qualifiers.len()).map_err(|_| R::MacroSplitTooDeep)?;
+     let (prefix, stringized) =
+         match respell_admissible_projected(session, ask.anchor, replaced, true) {
+             Err(RequalReason::Landing(LandingReason::Stringized))
+-                if judge_enabled && ask.tier == Tier::MacroArgument =>
++                if (judge_enabled || mutp("s1")) && ask.tier == Tier::MacroArgument =>
+             {
+                 let target = projected_respell_target(session, ask.anchor, replaced)
+                     .map_err(|_| R::MacroSplitKilnRefused)?;
+@@ -1396,6 +1397,11 @@ fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Why> {
+     Ok((lead, out))
+ }
+ 
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod judge_tests {
+     fn judge_spellings(
+diff --git a/crates/slip_refactor/src/relocate/requalify/world.rs b/crates/slip_refactor/src/relocate/requalify/world.rs
+index 9fdf4fff6..b7d200371 100644
+--- a/crates/slip_refactor/src/relocate/requalify/world.rs
++++ b/crates/slip_refactor/src/relocate/requalify/world.rs
+@@ -409,7 +409,7 @@ impl<'u> World<'u> {
+     /// one refused root and its physical anchor is known.
+     pub(super) fn split_blocker(&self, unit: &Unit<'_>) -> Option<(FileId, u64, u64)> {
+         let root = *self.refused.iter().next()?;
+-        if self.refused.len() != 1 || !self.roots.contains_key(&root) {
++        if (!mutp("m12") && self.refused.len() != 1) || !self.roots.contains_key(&root) {
+             return None;
+         }
+         let extent = self.ast.decl_extents.get(root)?;
+@@ -826,6 +826,11 @@ pub(super) fn in_own_opening(
+     false
+ }
+ 
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
