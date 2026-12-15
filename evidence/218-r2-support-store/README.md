@@ -1,0 +1,2 @@
+-218 r2 1a7d394df on Kiln bc441d23d, target support: full migrate-store (edits/*.edts, declared, plans, overlays, explain inventories, census off), compile_commands.json, declared.decl, verify store, rounds.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
