@@ -1,0 +1,517 @@
+source	cause	entity_kind	variant	entity	rows_per_query
+APFloat.cpp	Identity	Class	C1	llvm::APInt	1
+APFloat.cpp	Identity	Class	C2	llvm::APInt	1
+APFloat.cpp	Identity	Class	D1	__atomic_wide_counter	1
+APFloat.cpp	Identity	Class	D1	llvm::APInt	1
+APFloat.cpp	Identity	Class	D1	std::basic_string	5
+APFloat.cpp	Identity	Class	D2	__atomic_wide_counter	1
+APFloat.cpp	Identity	Class	D2	llvm::APInt	1
+APFloat.cpp	Identity	Class	D2	std::basic_string	5
+APFloat.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+APFloat.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+APFloat.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+APFloat.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+APFloat.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+APFloat.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+APFloat.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+APFloat.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+APFloat.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+APFloat.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+APFloat.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+APFloat.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+APFloat.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+APFloat.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+APFloat.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+APFloat.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+APFloat.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+APFloat.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+APFloat.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+APFloat.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+APFloat.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+APFloat.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+APFloat.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+APFloat.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+APFloat.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+APFloat.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+APFloat.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+APFloat.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+APFloat.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+APFloat.cpp	Unresolved	Function	C1	llvm::StringLiteral::StringLiteral	4
+APFloat.cpp	Unresolved	Function	C1	llvm::function_ref<bool (char)>::function_ref	1
+APFloat.cpp	Unresolved	Function	C1	std::_Vector_base<unsigned long, allocator<unsigned long>>::_Vector_impl::_Vector_impl	1
+APFloat.cpp	Unresolved	Function	C1	std::pair<StringRef, StringRef>::pair	1
+APFloat.cpp	Unresolved	Function	C1	std::pair<bool, unsigned long>::pair	1
+APFloat.cpp	Unresolved	Function	C1	std::tuple<APFloat *, default_delete<APFloat[]>>::tuple	1
+APFloat.cpp	Unresolved	Function	C1	std::tuple<StringRef &, StringRef &>::tuple	1
+APFloat.cpp	Unresolved	Function	C1	std::tuple<raw_ostream *, default_delete<raw_ostream>>::tuple	1
+APFloat.cpp	Unresolved	Function	C2	llvm::StringLiteral::StringLiteral	4
+APFloat.cpp	Unresolved	Function	C2	llvm::function_ref<bool (char)>::function_ref	1
+APFloat.cpp	Unresolved	Function	C2	std::_Vector_base<unsigned long, allocator<unsigned long>>::_Vector_impl::_Vector_impl	1
+APFloat.cpp	Unresolved	Function	C2	std::pair<StringRef, StringRef>::pair	1
+APFloat.cpp	Unresolved	Function	C2	std::pair<bool, unsigned long>::pair	1
+APFloat.cpp	Unresolved	Function	C2	std::tuple<APFloat *, default_delete<APFloat[]>>::tuple	1
+APFloat.cpp	Unresolved	Function	C2	std::tuple<StringRef &, StringRef &>::tuple	1
+APFloat.cpp	Unresolved	Function	C2	std::tuple<raw_ostream *, default_delete<raw_ostream>>::tuple	1
+APFloat.cpp	Unresolved	Function	Ordinary	std::pair<StringRef, StringRef>::operator=	2
+APFloat.cpp	Unresolved	Function	Ordinary	std::pair<bool, unsigned long>::operator=	2
+APFloat.cpp	Unresolved	Function	Ordinary	std::tuple<APFloat *, default_delete<APFloat[]>>::operator=	2
+APFloat.cpp	Unresolved	Function	Ordinary	std::tuple<StringRef &, StringRef &>::operator=	2
+APFloat.cpp	Unresolved	Function	Ordinary	std::tuple<raw_ostream *, default_delete<raw_ostream>>::operator=	2
+ARMTargetParser.cpp	Identity	Class	D1	__atomic_wide_counter	1
+ARMTargetParser.cpp	Identity	Class	D1	std::basic_string	5
+ARMTargetParser.cpp	Identity	Class	D2	__atomic_wide_counter	1
+ARMTargetParser.cpp	Identity	Class	D2	std::basic_string	5
+ARMTargetParser.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+ARMTargetParser.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+ARMTargetParser.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+ARMTargetParser.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+ARMTargetParser.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+ARMTargetParser.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+ARMTargetParser.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+ARMTargetParser.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+ARMTargetParser.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+ARMTargetParser.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+ARMTargetParser.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+ARMTargetParser.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+ARMTargetParser.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+ARMTargetParser.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+ARMTargetParser.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+ARMTargetParser.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+ARMTargetParser.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+ARMTargetParser.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+ARMTargetParser.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+ARMTargetParser.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+ARMTargetParser.cpp	Unresolved	Function	C1	llvm::function_ref<bool (char)>::function_ref	1
+ARMTargetParser.cpp	Unresolved	Function	C1	std::pair<StringRef, StringRef>::pair	1
+ARMTargetParser.cpp	Unresolved	Function	C1	std::pair<bool, unsigned long>::pair	1
+ARMTargetParser.cpp	Unresolved	Function	C2	llvm::function_ref<bool (char)>::function_ref	1
+ARMTargetParser.cpp	Unresolved	Function	C2	std::pair<StringRef, StringRef>::pair	1
+ARMTargetParser.cpp	Unresolved	Function	C2	std::pair<bool, unsigned long>::pair	1
+ARMTargetParser.cpp	Unresolved	Function	Ordinary	std::pair<StringRef, StringRef>::operator=	2
+ARMTargetParser.cpp	Unresolved	Function	Ordinary	std::pair<bool, unsigned long>::operator=	2
+CommandLine.cpp	Identity	Class	C1	llvm::Twine::Child	3
+CommandLine.cpp	Identity	Class	C2	llvm::Twine::Child	3
+CommandLine.cpp	Identity	Class	D1	__atomic_wide_counter	1
+CommandLine.cpp	Identity	Class	D1	llvm::Twine::Child	1
+CommandLine.cpp	Identity	Class	D1	std::basic_string	5
+CommandLine.cpp	Identity	Class	D2	__atomic_wide_counter	1
+CommandLine.cpp	Identity	Class	D2	llvm::Twine::Child	1
+CommandLine.cpp	Identity	Class	D2	std::basic_string	5
+CommandLine.cpp	Identity	Class	Ordinary	llvm::Twine::Child	2
+CommandLine.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+CommandLine.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+CommandLine.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+CommandLine.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+CommandLine.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+CommandLine.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+CommandLine.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+CommandLine.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+CommandLine.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+CommandLine.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+CommandLine.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+CommandLine.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+CommandLine.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+CommandLine.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+CommandLine.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+CommandLine.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+CommandLine.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+CommandLine.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+CommandLine.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+CommandLine.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+CommandLine.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+CommandLine.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+CommandLine.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+CommandLine.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+CommandLine.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+CommandLine.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+CommandLine.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+CommandLine.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+CommandLine.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+CommandLine.cpp	Unresolved	Function	C1	llvm::function_ref<bool (char)>::function_ref	1
+CommandLine.cpp	Unresolved	Function	C1	std::_Vector_base<unsigned int, allocator<unsigned int>>::_Vector_impl::_Vector_impl	1
+CommandLine.cpp	Unresolved	Function	C1	std::pair<SmallPtrSetIterator<SubCommand *>, bool>::pair	1
+CommandLine.cpp	Unresolved	Function	C1	std::pair<StringRef, StringRef>::pair	1
+CommandLine.cpp	Unresolved	Function	C1	std::pair<bool, unsigned long>::pair	1
+CommandLine.cpp	Unresolved	Function	C1	std::pair<const void **, bool>::pair	1
+CommandLine.cpp	Unresolved	Function	C1	std::pair<const void *const *, bool>::pair	1
+CommandLine.cpp	Unresolved	Function	C1	std::pair<void *, unsigned long>::pair	1
+CommandLine.cpp	Unresolved	Function	C1	std::tuple<raw_ostream *, default_delete<raw_ostream>>::tuple	1
+CommandLine.cpp	Unresolved	Function	C2	llvm::function_ref<bool (char)>::function_ref	1
+CommandLine.cpp	Unresolved	Function	C2	std::_Vector_base<unsigned int, allocator<unsigned int>>::_Vector_impl::_Vector_impl	1
+CommandLine.cpp	Unresolved	Function	C2	std::pair<SmallPtrSetIterator<SubCommand *>, bool>::pair	1
+CommandLine.cpp	Unresolved	Function	C2	std::pair<StringRef, StringRef>::pair	1
+CommandLine.cpp	Unresolved	Function	C2	std::pair<bool, unsigned long>::pair	1
+CommandLine.cpp	Unresolved	Function	C2	std::pair<const void **, bool>::pair	1
+CommandLine.cpp	Unresolved	Function	C2	std::pair<const void *const *, bool>::pair	1
+CommandLine.cpp	Unresolved	Function	C2	std::pair<void *, unsigned long>::pair	1
+CommandLine.cpp	Unresolved	Function	C2	std::tuple<raw_ostream *, default_delete<raw_ostream>>::tuple	1
+CommandLine.cpp	Unresolved	Function	Ordinary	std::pair<SmallPtrSetIterator<SubCommand *>, bool>::operator=	2
+CommandLine.cpp	Unresolved	Function	Ordinary	std::pair<StringRef, StringRef>::operator=	2
+CommandLine.cpp	Unresolved	Function	Ordinary	std::pair<bool, unsigned long>::operator=	2
+CommandLine.cpp	Unresolved	Function	Ordinary	std::pair<const void **, bool>::operator=	2
+CommandLine.cpp	Unresolved	Function	Ordinary	std::pair<const void *const *, bool>::operator=	2
+CommandLine.cpp	Unresolved	Function	Ordinary	std::pair<void *, unsigned long>::operator=	2
+CommandLine.cpp	Unresolved	Function	Ordinary	std::tuple<raw_ostream *, default_delete<raw_ostream>>::operator=	2
+ConvertUTF.cpp	Identity	Class	D1	std::basic_string	5
+ConvertUTF.cpp	Identity	Class	D2	std::basic_string	5
+ConvertUTF.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+ConvertUTF.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+ConvertUTF.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+ConvertUTF.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+ConvertUTF.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+ConvertUTF.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+ConvertUTF.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+ConvertUTF.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+ConvertUTF.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+ConvertUTF.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+ConvertUTF.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+ConvertUTF.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+ConvertUTF.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+ConvertUTF.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+ConvertUTF.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+ConvertUTF.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+ConvertUTF.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+ConvertUTF.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+ConvertUTF.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+ConvertUTF.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+JSON.cpp	Identity	Class	C1	llvm::Expected	2
+JSON.cpp	Identity	Class	C1	llvm::Twine::Child	3
+JSON.cpp	Identity	Class	C2	llvm::Expected	2
+JSON.cpp	Identity	Class	C2	llvm::Twine::Child	3
+JSON.cpp	Identity	Class	D1	__atomic_wide_counter	1
+JSON.cpp	Identity	Class	D1	llvm::Twine::Child	1
+JSON.cpp	Identity	Class	D1	std::basic_string	5
+JSON.cpp	Identity	Class	D2	__atomic_wide_counter	1
+JSON.cpp	Identity	Class	D2	llvm::Twine::Child	1
+JSON.cpp	Identity	Class	D2	std::basic_string	5
+JSON.cpp	Identity	Class	Ordinary	llvm::Twine::Child	2
+JSON.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+JSON.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+JSON.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+JSON.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+JSON.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+JSON.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+JSON.cpp	Identity	Function	C1	std::vector<Value>::_M_realloc_append	8
+JSON.cpp	Identity	Function	C1	std::vector<Value>::_M_realloc_insert	8
+JSON.cpp	Identity	Function	C1	std::vector<unique_ptr<ErrorInfoBase>>::_M_realloc_append	2
+JSON.cpp	Identity	Function	C1	std::vector<unique_ptr<ErrorInfoBase>>::_M_realloc_insert	2
+JSON.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+JSON.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+JSON.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+JSON.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+JSON.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+JSON.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+JSON.cpp	Identity	Function	C2	std::vector<Value>::_M_realloc_append	8
+JSON.cpp	Identity	Function	C2	std::vector<Value>::_M_realloc_insert	8
+JSON.cpp	Identity	Function	C2	std::vector<unique_ptr<ErrorInfoBase>>::_M_realloc_append	2
+JSON.cpp	Identity	Function	C2	std::vector<unique_ptr<ErrorInfoBase>>::_M_realloc_insert	2
+JSON.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+JSON.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+JSON.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+JSON.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+JSON.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+JSON.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+JSON.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+JSON.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+JSON.cpp	Identity	Function	D1	std::vector<Value>::_M_realloc_append	4
+JSON.cpp	Identity	Function	D1	std::vector<Value>::_M_realloc_insert	4
+JSON.cpp	Identity	Function	D1	std::vector<unique_ptr<ErrorInfoBase>>::_M_realloc_append	1
+JSON.cpp	Identity	Function	D1	std::vector<unique_ptr<ErrorInfoBase>>::_M_realloc_insert	1
+JSON.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+JSON.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+JSON.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+JSON.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+JSON.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+JSON.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+JSON.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+JSON.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+JSON.cpp	Identity	Function	D2	std::vector<Value>::_M_realloc_append	4
+JSON.cpp	Identity	Function	D2	std::vector<Value>::_M_realloc_insert	4
+JSON.cpp	Identity	Function	D2	std::vector<unique_ptr<ErrorInfoBase>>::_M_realloc_append	1
+JSON.cpp	Identity	Function	D2	std::vector<unique_ptr<ErrorInfoBase>>::_M_realloc_insert	1
+JSON.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+JSON.cpp	Unresolved	Function	C1	llvm::StringLiteral::StringLiteral	6
+JSON.cpp	Unresolved	Function	C1	llvm::function_ref<bool (char)>::function_ref	1
+JSON.cpp	Unresolved	Function	C1	llvm::function_ref<void (raw_ostream &)>::function_ref	1
+JSON.cpp	Unresolved	Function	C1	std::_Vector_base<Segment, allocator<Segment>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C1	std::_Vector_base<Value, allocator<Value>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C1	std::_Vector_base<format_adapter *, allocator<format_adapter *>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C1	std::_Vector_base<unique_ptr<ErrorInfoBase>, allocator<unique_ptr<ErrorInfoBase>>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C1	std::_Vector_base<unsigned char, allocator<unsigned char>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C1	std::pair<DenseMapIterator<ObjectKey, Value, DenseMapInfo<StringRef, void>>, bool>::pair	1
+JSON.cpp	Unresolved	Function	C1	std::pair<ObjectKey, Value>::pair	1
+JSON.cpp	Unresolved	Function	C1	std::pair<StringRef, StringRef>::pair	1
+JSON.cpp	Unresolved	Function	C1	std::pair<_Rb_tree_node_base *, _Rb_tree_node_base *>::pair	1
+JSON.cpp	Unresolved	Function	C1	std::pair<bool, unsigned long>::pair	1
+JSON.cpp	Unresolved	Function	C1	std::tuple<ErrorInfoBase *, default_delete<ErrorInfoBase>>::tuple	1
+JSON.cpp	Unresolved	Function	C1	std::tuple<ErrorList *, default_delete<ErrorList>>::tuple	1
+JSON.cpp	Unresolved	Function	C1	std::tuple<FileError *, default_delete<FileError>>::tuple	1
+JSON.cpp	Unresolved	Function	C1	std::tuple<StringRef &, StringRef &>::tuple	1
+JSON.cpp	Unresolved	Function	C1	std::tuple<basic_string<char> *, default_delete<basic_string<char>>>::tuple	1
+JSON.cpp	Unresolved	Function	C1	std::tuple<provider_format_adapter<const unsigned int &>, provider_format_adapter<const unsigned int &>, provider_format_adapter<const unsigned int &>, provider_format_adapter<const char *const &>>::tuple	1
+JSON.cpp	Unresolved	Function	C1	std::tuple<raw_ostream *, default_delete<raw_ostream>>::tuple	1
+JSON.cpp	Unresolved	Function	C2	llvm::StringLiteral::StringLiteral	6
+JSON.cpp	Unresolved	Function	C2	llvm::function_ref<bool (char)>::function_ref	1
+JSON.cpp	Unresolved	Function	C2	llvm::function_ref<void (raw_ostream &)>::function_ref	1
+JSON.cpp	Unresolved	Function	C2	std::_Vector_base<Segment, allocator<Segment>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C2	std::_Vector_base<Value, allocator<Value>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C2	std::_Vector_base<format_adapter *, allocator<format_adapter *>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C2	std::_Vector_base<unique_ptr<ErrorInfoBase>, allocator<unique_ptr<ErrorInfoBase>>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C2	std::_Vector_base<unsigned char, allocator<unsigned char>>::_Vector_impl::_Vector_impl	1
+JSON.cpp	Unresolved	Function	C2	std::pair<DenseMapIterator<ObjectKey, Value, DenseMapInfo<StringRef, void>>, bool>::pair	1
+JSON.cpp	Unresolved	Function	C2	std::pair<ObjectKey, Value>::pair	1
+JSON.cpp	Unresolved	Function	C2	std::pair<StringRef, StringRef>::pair	1
+JSON.cpp	Unresolved	Function	C2	std::pair<_Rb_tree_node_base *, _Rb_tree_node_base *>::pair	1
+JSON.cpp	Unresolved	Function	C2	std::pair<bool, unsigned long>::pair	1
+JSON.cpp	Unresolved	Function	C2	std::tuple<ErrorInfoBase *, default_delete<ErrorInfoBase>>::tuple	1
+JSON.cpp	Unresolved	Function	C2	std::tuple<ErrorList *, default_delete<ErrorList>>::tuple	1
+JSON.cpp	Unresolved	Function	C2	std::tuple<FileError *, default_delete<FileError>>::tuple	1
+JSON.cpp	Unresolved	Function	C2	std::tuple<StringRef &, StringRef &>::tuple	1
+JSON.cpp	Unresolved	Function	C2	std::tuple<basic_string<char> *, default_delete<basic_string<char>>>::tuple	1
+JSON.cpp	Unresolved	Function	C2	std::tuple<provider_format_adapter<const unsigned int &>, provider_format_adapter<const unsigned int &>, provider_format_adapter<const unsigned int &>, provider_format_adapter<const char *const &>>::tuple	1
+JSON.cpp	Unresolved	Function	C2	std::tuple<raw_ostream *, default_delete<raw_ostream>>::tuple	1
+JSON.cpp	Unresolved	Function	Ordinary	llvm::formatv	1
+JSON.cpp	Unresolved	Function	Ordinary	std::pair<DenseMapIterator<ObjectKey, Value, DenseMapInfo<StringRef, void>>, bool>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::pair<ObjectKey, Value>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::pair<StringRef, StringRef>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::pair<_Rb_tree_node_base *, _Rb_tree_node_base *>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::pair<bool, unsigned long>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::tuple<ErrorInfoBase *, default_delete<ErrorInfoBase>>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::tuple<ErrorList *, default_delete<ErrorList>>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::tuple<FileError *, default_delete<FileError>>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::tuple<StringRef &, StringRef &>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::tuple<basic_string<char> *, default_delete<basic_string<char>>>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::tuple<provider_format_adapter<const unsigned int &>, provider_format_adapter<const unsigned int &>, provider_format_adapter<const unsigned int &>, provider_format_adapter<const char *const &>>::operator=	2
+JSON.cpp	Unresolved	Function	Ordinary	std::tuple<raw_ostream *, default_delete<raw_ostream>>::operator=	2
+MemoryBuffer.cpp	Identity	Class	C1	llvm::Twine::Child	3
+MemoryBuffer.cpp	Identity	Class	C2	llvm::Twine::Child	3
+MemoryBuffer.cpp	Identity	Class	D1	__atomic_wide_counter	1
+MemoryBuffer.cpp	Identity	Class	D1	llvm::Twine::Child	1
+MemoryBuffer.cpp	Identity	Class	D1	std::basic_string	5
+MemoryBuffer.cpp	Identity	Class	D2	__atomic_wide_counter	1
+MemoryBuffer.cpp	Identity	Class	D2	llvm::Twine::Child	1
+MemoryBuffer.cpp	Identity	Class	D2	std::basic_string	5
+MemoryBuffer.cpp	Identity	Class	Ordinary	llvm::Twine::Child	2
+MemoryBuffer.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+MemoryBuffer.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+MemoryBuffer.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+MemoryBuffer.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+MemoryBuffer.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+MemoryBuffer.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+MemoryBuffer.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+MemoryBuffer.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+MemoryBuffer.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+MemoryBuffer.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+MemoryBuffer.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+MemoryBuffer.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+MemoryBuffer.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+MemoryBuffer.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+MemoryBuffer.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+MemoryBuffer.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+MemoryBuffer.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+MemoryBuffer.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+MemoryBuffer.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+MemoryBuffer.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+MemoryBuffer.cpp	Unresolved	Function	C1	llvm::function_ref<bool (char)>::function_ref	1
+MemoryBuffer.cpp	Unresolved	Function	C1	std::pair<StringRef, StringRef>::pair	1
+MemoryBuffer.cpp	Unresolved	Function	C1	std::pair<bool, unsigned long>::pair	1
+MemoryBuffer.cpp	Unresolved	Function	C2	llvm::function_ref<bool (char)>::function_ref	1
+MemoryBuffer.cpp	Unresolved	Function	C2	std::pair<StringRef, StringRef>::pair	1
+MemoryBuffer.cpp	Unresolved	Function	C2	std::pair<bool, unsigned long>::pair	1
+MemoryBuffer.cpp	Unresolved	Function	Ordinary	std::pair<StringRef, StringRef>::operator=	2
+MemoryBuffer.cpp	Unresolved	Function	Ordinary	std::pair<bool, unsigned long>::operator=	2
+Path.cpp	Identity	Class	C1	llvm::Twine::Child	3
+Path.cpp	Identity	Class	C2	llvm::Twine::Child	3
+Path.cpp	Identity	Class	D1	__atomic_wide_counter	1
+Path.cpp	Identity	Class	D1	llvm::Twine::Child	1
+Path.cpp	Identity	Class	D1	std::basic_string	5
+Path.cpp	Identity	Class	D2	__atomic_wide_counter	1
+Path.cpp	Identity	Class	D2	llvm::Twine::Child	1
+Path.cpp	Identity	Class	D2	std::basic_string	5
+Path.cpp	Identity	Class	Ordinary	llvm::Twine::Child	2
+Path.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+Path.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+Path.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+Path.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+Path.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+Path.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+Path.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+Path.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+Path.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+Path.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+Path.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+Path.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+Path.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+Path.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+Path.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+Path.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+Path.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+Path.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+Path.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+Path.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+Path.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+Path.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+Path.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+Path.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+Path.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+Path.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+Path.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+Path.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+Path.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+Path.cpp	Unresolved	Function	C1	llvm::function_ref<bool (char)>::function_ref	1
+Path.cpp	Unresolved	Function	C1	std::pair<StringRef, StringRef>::pair	1
+Path.cpp	Unresolved	Function	C1	std::pair<bool, unsigned long>::pair	1
+Path.cpp	Unresolved	Function	C2	llvm::function_ref<bool (char)>::function_ref	1
+Path.cpp	Unresolved	Function	C2	std::pair<StringRef, StringRef>::pair	1
+Path.cpp	Unresolved	Function	C2	std::pair<bool, unsigned long>::pair	1
+Path.cpp	Unresolved	Function	Ordinary	std::pair<StringRef, StringRef>::operator=	2
+Path.cpp	Unresolved	Function	Ordinary	std::pair<bool, unsigned long>::operator=	2
+Signals.cpp	Identity	Class	D1	std::basic_string	5
+Signals.cpp	Identity	Class	D2	std::basic_string	5
+Signals.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+Signals.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+Signals.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+Signals.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+Signals.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+Signals.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+Signals.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+Signals.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+Signals.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+Signals.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+Signals.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+Signals.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+Signals.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+Signals.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+Signals.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+Signals.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+Signals.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+Signals.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+Signals.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+Signals.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+Signals.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+Signals.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+Signals.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+Signals.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+Signals.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+Signals.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+Signals.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+Signals.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+Signals.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+Value.cpp	Identity	Class	D1	__atomic_wide_counter	1
+Value.cpp	Identity	Class	D1	std::basic_string	5
+Value.cpp	Identity	Class	D2	__atomic_wide_counter	1
+Value.cpp	Identity	Class	D2	std::basic_string	5
+Value.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+Value.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+Value.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+Value.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+Value.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+Value.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+Value.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+Value.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+Value.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+Value.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+Value.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+Value.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+Value.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+Value.cpp	Identity	Function	D1	llvm::Value::dropDroppableUses	1
+Value.cpp	Identity	Function	D1	llvm::Value::stripInBoundsOffsets	2
+Value.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+Value.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+Value.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+Value.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+Value.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+Value.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+Value.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+Value.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+Value.cpp	Identity	Function	D2	llvm::Value::dropDroppableUses	1
+Value.cpp	Identity	Function	D2	llvm::Value::stripInBoundsOffsets	2
+Value.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+Value.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+Value.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+Value.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+Value.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+Value.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+Value.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+Value.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+Value.cpp	Identity	Function	Ordinary	llvm::Value::dropDroppableUses	3
+Value.cpp	Identity	Function	Ordinary	llvm::Value::stripInBoundsOffsets	6
+Value.cpp	Unresolved	Function	C1	llvm::function_ref<bool (char)>::function_ref	1
+Value.cpp	Unresolved	Function	C1	std::pair<StringRef, StringRef>::pair	1
+Value.cpp	Unresolved	Function	C1	std::pair<bool, unsigned long>::pair	1
+Value.cpp	Unresolved	Function	C2	llvm::function_ref<bool (char)>::function_ref	1
+Value.cpp	Unresolved	Function	C2	std::pair<StringRef, StringRef>::pair	1
+Value.cpp	Unresolved	Function	C2	std::pair<bool, unsigned long>::pair	1
+Value.cpp	Unresolved	Function	Ordinary	std::pair<StringRef, StringRef>::operator=	2
+Value.cpp	Unresolved	Function	Ordinary	std::pair<bool, unsigned long>::operator=	2
+raw_ostream.cpp	Identity	Class	D1	__atomic_wide_counter	1
+raw_ostream.cpp	Identity	Class	D1	std::basic_string	5
+raw_ostream.cpp	Identity	Class	D2	__atomic_wide_counter	1
+raw_ostream.cpp	Identity	Class	D2	std::basic_string	5
+raw_ostream.cpp	Identity	Function	C1	__gnu_cxx::__stoa	16
+raw_ostream.cpp	Identity	Function	C1	std::basic_string<char16_t>::_M_construct	2
+raw_ostream.cpp	Identity	Function	C1	std::basic_string<char32_t>::_M_construct	2
+raw_ostream.cpp	Identity	Function	C1	std::basic_string<char8_t>::_M_construct	2
+raw_ostream.cpp	Identity	Function	C1	std::basic_string<char>::_M_construct	4
+raw_ostream.cpp	Identity	Function	C1	std::basic_string<wchar_t>::_M_construct	4
+raw_ostream.cpp	Identity	Function	C2	__gnu_cxx::__stoa	16
+raw_ostream.cpp	Identity	Function	C2	std::basic_string<char16_t>::_M_construct	2
+raw_ostream.cpp	Identity	Function	C2	std::basic_string<char32_t>::_M_construct	2
+raw_ostream.cpp	Identity	Function	C2	std::basic_string<char8_t>::_M_construct	2
+raw_ostream.cpp	Identity	Function	C2	std::basic_string<char>::_M_construct	4
+raw_ostream.cpp	Identity	Function	C2	std::basic_string<wchar_t>::_M_construct	4
+raw_ostream.cpp	Identity	Function	D1	__gnu_cxx::__stoa	16
+raw_ostream.cpp	Identity	Function	D1	std::basic_string<char16_t>::_M_construct	1
+raw_ostream.cpp	Identity	Function	D1	std::basic_string<char32_t>::_M_construct	1
+raw_ostream.cpp	Identity	Function	D1	std::basic_string<char8_t>::_M_construct	1
+raw_ostream.cpp	Identity	Function	D1	std::basic_string<char>::_M_construct	2
+raw_ostream.cpp	Identity	Function	D1	std::basic_string<char>::__resize_and_overwrite	6
+raw_ostream.cpp	Identity	Function	D1	std::basic_string<wchar_t>::_M_construct	2
+raw_ostream.cpp	Identity	Function	D1	std::basic_string<wchar_t>::__resize_and_overwrite	1
+raw_ostream.cpp	Identity	Function	D2	__gnu_cxx::__stoa	16
+raw_ostream.cpp	Identity	Function	D2	std::basic_string<char16_t>::_M_construct	1
+raw_ostream.cpp	Identity	Function	D2	std::basic_string<char32_t>::_M_construct	1
+raw_ostream.cpp	Identity	Function	D2	std::basic_string<char8_t>::_M_construct	1
+raw_ostream.cpp	Identity	Function	D2	std::basic_string<char>::_M_construct	2
+raw_ostream.cpp	Identity	Function	D2	std::basic_string<char>::__resize_and_overwrite	6
+raw_ostream.cpp	Identity	Function	D2	std::basic_string<wchar_t>::_M_construct	2
+raw_ostream.cpp	Identity	Function	D2	std::basic_string<wchar_t>::__resize_and_overwrite	1
+raw_ostream.cpp	Identity	Function	Ordinary	__gnu_cxx::__stoa	32
+raw_ostream.cpp	Unresolved	Function	C1	llvm::function_ref<bool (char)>::function_ref	1
+raw_ostream.cpp	Unresolved	Function	C1	std::pair<StringRef, StringRef>::pair	1
+raw_ostream.cpp	Unresolved	Function	C1	std::pair<bool, unsigned long>::pair	1
+raw_ostream.cpp	Unresolved	Function	C1	std::tuple<raw_ostream *, default_delete<raw_ostream>>::tuple	1
+raw_ostream.cpp	Unresolved	Function	C2	llvm::function_ref<bool (char)>::function_ref	1
+raw_ostream.cpp	Unresolved	Function	C2	std::pair<StringRef, StringRef>::pair	1
+raw_ostream.cpp	Unresolved	Function	C2	std::pair<bool, unsigned long>::pair	1
+raw_ostream.cpp	Unresolved	Function	C2	std::tuple<raw_ostream *, default_delete<raw_ostream>>::tuple	1
+raw_ostream.cpp	Unresolved	Function	Ordinary	std::pair<StringRef, StringRef>::operator=	2
+raw_ostream.cpp	Unresolved	Function	Ordinary	std::pair<bool, unsigned long>::operator=	2
+raw_ostream.cpp	Unresolved	Function	Ordinary	std::tuple<raw_ostream *, default_delete<raw_ostream>>::operator=	2
