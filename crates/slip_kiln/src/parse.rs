@@ -104,7 +104,28 @@ pub struct PlacementCensusCut {
     pub report: Option<PlacementHazardReport>,
 }
 
-type PlacementCensus = BTreeMap<(&'static str, FileId, u32), PlacementCensusCut>;
+#[derive(Debug)]
+struct PlacementCensus {
+    command_tag: String,
+    cuts: std::sync::Mutex<BTreeMap<(&'static str, FileId, u32), PlacementCensusCut>>,
+}
+
+impl PlacementCensus {
+    fn new(observer: &Observer) -> Self {
+        Self { command_tag: command_tag(observer), cuts: std::sync::Mutex::default() }
+    }
+}
+
+/// Original database coordinates, including duplicate entries folded into
+/// the same observer. Never use a job number or cost-sorted plan index.
+fn command_tag(observer: &Observer) -> String {
+    observer
+        .origins
+        .iter()
+        .map(|o| format!("{}:{}", o.configuration, o.entry))
+        .collect::<Vec<_>>()
+        .join(",")
+}
 
 /// The placement options and the receipts for the answers that use them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -478,7 +499,7 @@ pub struct Unit<'r> {
     placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
     fact_placement: Option<PlacementPolicy<'r>>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
-    placement_census: Option<std::sync::Mutex<PlacementCensus>>,
+    placement_census: Option<PlacementCensus>,
 }
 
 impl<'r> Unit<'r> {
@@ -771,6 +792,7 @@ impl<'r> Unit<'r> {
             && let Some(census) = &self.placement_census
         {
             census
+                .cuts
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .entry((query, file, offset))
@@ -781,7 +803,16 @@ impl<'r> Unit<'r> {
                     refusal,
                     kiln_refusal,
                     report: self.pp_record.map(|pp| {
-                        kiln_driver::placement_hazards(self.ast, self.sm, pp, file, offset, options)
+                        let mut diagnostic = options.clone();
+                        diagnostic.command_tag = Some(census.command_tag.clone());
+                        kiln_driver::placement_hazards(
+                            self.ast,
+                            self.sm,
+                            pp,
+                            file,
+                            offset,
+                            &diagnostic,
+                        )
                     }),
                 });
         }
@@ -791,9 +822,11 @@ impl<'r> Unit<'r> {
     /// Takes the diagnostic-only reports after mapping the observer.
     pub fn take_placement_census(&self) -> Vec<PlacementCensusCut> {
         self.placement_census.as_ref().map_or_else(Vec::new, |census| {
-            std::mem::take(&mut *census.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
-                .into_values()
-                .collect()
+            std::mem::take(
+                &mut *census.cuts.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+            .into_values()
+            .collect()
         })
     }
 
@@ -874,12 +907,10 @@ impl<'r> Unit<'r> {
                 unknown_provenance: vec![],
             };
         };
+        let mut options = PlacementOptions::off().with_a6_observed_configurations(true);
+        options.command_tag = self.placement_census.as_ref().map(|c| c.command_tag.clone());
         kiln_driver::external_macro_neutrality_with_options(
-            self.ast,
-            self.sm,
-            record,
-            name,
-            &PlacementOptions::off().with_a6_observed_configurations(true),
+            self.ast, self.sm, record, name, &options,
         )
     }
 }
@@ -1134,7 +1165,7 @@ fn parse_observer_hooked<R: Send>(
             placement_checks: options.placement_checks,
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
-            placement_census: options.placement_census.then(std::sync::Mutex::default),
+            placement_census: options.placement_census.then(|| PlacementCensus::new(observer)),
         };
         let value = f(&unit);
         let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
@@ -1646,6 +1677,17 @@ mod tests {
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         }
+    }
+
+    #[test]
+    fn wp230_tag_keeps_all_database_coordinates_for_a_coalesced_observer() {
+        let mut observer = test_observer(std::path::Path::new("/src"), &["clang++", "same.cpp"]);
+        observer.origins = vec![
+            Origin { configuration: 0, entry: 4 },
+            Origin { configuration: 0, entry: 12 },
+            Origin { configuration: 1, entry: 4 },
+        ];
+        assert_eq!(super::command_tag(&observer), "0:4,0:12,1:4");
     }
 
     #[test]

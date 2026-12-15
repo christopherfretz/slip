@@ -459,8 +459,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // number of directives in the plan's files.
     let mut growth_rounds = 0u64;
     let mut round = 0u64;
-    let census_requested = std::env::var_os("SLIP_PLACEMENT_HAZARD_CENSUS").as_deref()
-        == Some(std::ffi::OsStr::new("1"));
+    let census_requested = placement_census::requested();
     while round < a.max_rounds + growth_rounds {
         round += 1;
         let round_start = Instant::now();
@@ -627,9 +626,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
             let summary = map(round, &sites_dir, a.judge_rounds > 0)?;
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
-            Ok(summary)
+            Ok((summary, allowed.origins))
         })();
-        let map_summary = match planned {
+        let (map_summary, edit_origins) = match planned {
             Ok(s) => s,
             Err(e) => {
                 let _ = fs::remove_dir_all(&sites_dir);
@@ -777,7 +776,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
         let placement_hazards = if census_enabled {
-            match placement_census::collect(&store, &sites_dir, round, &selected) {
+            match placement_census::collect(
+                &store,
+                &sites_dir,
+                round,
+                &selected,
+                &fact_placement.origins,
+                &edit_origins,
+            ) {
                 Ok(summary) => Some(summary),
                 Err(e) => {
                     let _ = writeln!(err, "slip: placement census: {e}");
