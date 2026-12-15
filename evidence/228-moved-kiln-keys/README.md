@@ -28,3 +28,14 @@ and matched units for which Kiln returned no key. It also records pre-image
 parse status and the comparison with the retained Verify Map inputs where
 available. Treat rows from different inputs as provisional. Hex keys are
 opaque, and comparisons must use the corresponding Kiln identity encoder.
+
+For output `moved-keys-slice.jsonl` the probe also writes
+`unkeyable-slice.jsonl` beside it, one row per observed unkeyable mover.
+Each row records the observer, Slip unit ID, relative declaration file,
+zero-based byte range of the name (or the declarator for an unnamed
+declaration), written and identity declaration kinds, and linkage.
+Locations in macros use the expansion position. `hi` is null if both
+endpoints do not give a nonempty range in one file. `file` is null if
+there is no usable path under the source root. `internal_linkage` records
+the identity encoder's explicit condition. Other failures retain
+`kiln_decl_identity_unavailable` because the encoder returns an Option.

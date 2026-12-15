@@ -6,7 +6,8 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use slip_digest::moved_key_probe::{Coverage, selected_keys};
+use slip_digest::moved_key_probe::{Coverage, Unkeyable, selected_keys};
+use slip_kiln::kiln::ast::linkage::{LanguageLinkage, Linkage};
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::declared::Declared;
 use slip_model::json::{self, Value};
@@ -14,6 +15,31 @@ use slip_model::{Digest, Phase, Plan, Shard, Status};
 
 fn array(values: impl IntoIterator<Item = impl ToString>) -> Value {
     Value::Array(values.into_iter().map(|s| Value::Str(s.to_string())).collect())
+}
+
+fn unkeyable_row(row: &Unkeyable, source_root: &Path) -> Value {
+    let source = Path::new(std::ffi::OsStr::from_bytes(&row.file));
+    let relative = source.strip_prefix(source_root).ok().and_then(Path::to_str);
+    let reason =
+        if row.formal_linkage == Linkage::Internal && row.language_linkage != LanguageLinkage::C {
+            "internal_linkage"
+        } else {
+            "kiln_decl_identity_unavailable"
+        };
+    let offset = |value: Option<u32>| value.map_or(Value::Null, |v| Value::Int(v.into()));
+    Value::Object(vec![
+        ("unit".to_owned(), Value::Str(row.unit.to_string())),
+        ("file".to_owned(), relative.map_or(Value::Null, |p| Value::Str(p.to_owned()))),
+        ("lo".to_owned(), offset(row.lo)),
+        ("hi".to_owned(), offset(row.hi)),
+        ("decl_kind".to_owned(), Value::Str(format!("{:?}", row.kind))),
+        ("identity_kind".to_owned(), Value::Str(format!("{:?}", row.identity_kind))),
+        ("formal_linkage".to_owned(), Value::Str(format!("{:?}", row.formal_linkage))),
+        ("language_linkage".to_owned(), Value::Str(format!("{:?}", row.language_linkage))),
+        ("anonymous_namespace".to_owned(), Value::Bool(row.in_anonymous_namespace)),
+        ("macro_origin".to_owned(), Value::Bool(row.macro_origin)),
+        ("reason".to_owned(), Value::Str(reason.to_owned())),
+    ])
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -96,7 +122,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ("command_id".to_owned(), Value::Str(observer.id.to_string())),
             ("moved_keys".to_owned(), array(coverage.keys)),
             ("matched_units".to_owned(), array(coverage.matched)),
-            ("unkeyable_units".to_owned(), array(coverage.unkeyable)),
+            ("unkeyable_units".to_owned(), array(coverage.unkeyable.iter().map(|row| row.unit))),
+            (
+                "unkeyable_details".to_owned(),
+                Value::Array(
+                    coverage.unkeyable.iter().map(|row| unkeyable_row(row, &source_root)).collect(),
+                ),
+            ),
             ("inputs".to_owned(), Value::Str(inputs.to_owned())),
             ("status".to_owned(), Value::Str(status.name().to_owned())),
         ]);

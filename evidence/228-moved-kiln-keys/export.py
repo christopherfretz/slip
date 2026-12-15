@@ -34,6 +34,19 @@ def export(args):
         raise ValueError("PLAN observers differ from the final migration summary")
     matched = {unit for row in rows for unit in row["matched_units"]}
     unkeyable = {unit for row in rows for unit in row["unkeyable_units"]}
+    failures = [
+        {"main": row["main"], "command_id": row["command_id"], **failure}
+        for row in rows
+        for failure in sorted(row["unkeyable_details"], key=lambda item: item["unit"])
+    ]
+    if {failure["unit"] for failure in failures} != unkeyable:
+        raise ValueError("unkeyable source records differ from the coverage set")
+    if any(
+        (path := failure["file"]) is not None and
+        (Path(path).is_absolute() or ".." in Path(path).parts)
+        for failure in failures
+    ):
+        raise ValueError("mover paths must be relative to the requested source root")
     counts = {
         "observers": len(rows),
         "statuses": collections.Counter(row["status"] for row in rows),
@@ -57,6 +70,10 @@ def export(args):
     with args.output.with_suffix(args.output.suffix + ".coverage.json").open("x") as stream:
         json.dump(counts, stream, indent=2, sort_keys=True)
         stream.write("\n")
+    target = args.output.stem.removeprefix("moved-keys-")
+    with args.output.with_name(f"unkeyable-{target}.jsonl").open("x") as stream:
+        for failure in failures:
+            print(json.dumps(failure, separators=(",", ":")), file=stream)
 
 
 def main():
