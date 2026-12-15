@@ -2995,3 +2995,6 @@ mod wp190_old_directive;
 
 #[path = "migrate_run/wp217_placement.rs"]
 mod wp217_placement;
+
+#[path = "migrate_run/wp425_witnessed_holds.rs"]
+mod wp425_witnessed_holds;

@@ -17,15 +17,17 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, ParamData, Tem
 use slip_kiln::kiln::ast::ids::{DeclId, ListId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, QualLink, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
-    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
+    AdlSet, PatternNode, QualLink, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole,
+    Route as KilnRoute, RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, SUBST_DEPENDENT,
+    SelectionCoverage, SelectionCoverageIndex, SpecRef, SubstRef, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
 use slip_model::Digest;
 use slip_model::keys::Parent;
 use slip_model::migrate::{
-    FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
-    RouteKind as ModelRouteKind, UnitRef,
+    FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule, OrdinaryLookupClass,
+    OrdinaryLookupEvidence, OrdinaryLookupObservation, RouteKind as ModelRouteKind, UnitRef,
 };
 use slip_model::transform::FileClass;
 
@@ -77,6 +79,7 @@ enum ResolvedUnit {
 pub(super) struct LookupFacts {
     holds: BTreeMap<Vec<u8>, LookupHoldsFact>,
     ordinary: BTreeMap<Vec<u8>, LookupHoldsFact>,
+    ordinary_evidence: OrdinaryEvidence,
     /// The paired-route rule (`spec/landed/migrate/WP-406.md`): each directive of a route that is
     /// alive on both sides, with the unit the route reaches (`None`: a unit with no
     /// key, which U1 reads as a reached stayer). The directives survey credits them
@@ -86,9 +89,19 @@ pub(super) struct LookupFacts {
 
 impl LookupFacts {
     pub(super) fn into_rows(self) -> impl Iterator<Item = (Vec<u8>, FactRow)> {
-        self.holds.into_iter().map(|(file, fact)| (file, fact.into_row())).chain(
-            self.ordinary.into_iter().map(|(file, fact)| (file, fact.into_ordinary_lookup_row())),
-        )
+        self.holds
+            .into_iter()
+            .map(|(file, fact)| (file, fact.into_row()))
+            .chain(
+                self.ordinary
+                    .into_iter()
+                    .map(|(file, fact)| (file, fact.into_ordinary_lookup_row())),
+            )
+            .chain(
+                self.ordinary_evidence
+                    .into_iter()
+                    .map(|(file, rows)| (file, OrdinaryLookupEvidence { rows }.into_row())),
+            )
     }
 }
 
@@ -110,6 +123,7 @@ pub(super) fn collect(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
+    admitted: Option<&BTreeSet<WrittenRefId>>,
 ) -> Result<LookupFacts, String> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -124,6 +138,7 @@ pub(super) fn collect(
         ns_cache,
         file_cache,
         ties,
+        admitted,
     )
 }
 
@@ -142,10 +157,13 @@ fn collect_from_refs(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
+    admitted: Option<&BTreeSet<WrittenRefId>>,
 ) -> Result<LookupFacts, String> {
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
+    let mut ordinary_evidence = BTreeMap::new();
+    let selections = admitted.map(|admitted| Selections::new(ast, sm, refs, admitted));
     let mut paired_reach = PairedReach {
         writable_nominees: writable_nominees(ast, sm, refs, file_cache),
         ..PairedReach::default()
@@ -169,6 +187,7 @@ fn collect_from_refs(
             &mut ordinary,
             &mut per_file,
             &mut paired_reach,
+            selections.as_ref().map(|selection| (selection, &mut ordinary_evidence)),
         )?;
         let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
@@ -344,9 +363,11 @@ fn collect_from_refs(
         &mut per_file,
     )?;
 
+    let ordinary = finish(ordinary, "ordinary_lookup_unknown")?;
     Ok(LookupFacts {
         holds: finish(per_file, "lookup_unknown")?,
-        ordinary: finish(ordinary, "ordinary_lookup_unknown")?,
+        ordinary,
+        ordinary_evidence,
         paired_reach,
     })
 }
@@ -585,6 +606,175 @@ fn finish(
     Ok(out)
 }
 
+/// One observer's completed selection rows indexed by written entry.
+struct Selections<'a> {
+    coverage: SelectionCoverageIndex,
+    specs: HashMap<WrittenRefId, Vec<&'a SpecRef>>,
+    substs: HashMap<WrittenRefId, Vec<&'a SubstRef>>,
+    admitted: &'a BTreeSet<WrittenRefId>,
+    explicit_template_ids: BTreeSet<WrittenRefId>,
+    shared_tokens: BTreeSet<WrittenRefId>,
+}
+
+struct SiteSelections {
+    ordinary_found: BTreeSet<DeclId>,
+    witnessed: bool,
+}
+
+impl<'a> Selections<'a> {
+    fn new(
+        ast: &Ast,
+        sm: &SourceManager,
+        refs: &'a WrittenRefs,
+        admitted: &'a BTreeSet<WrittenRefId>,
+    ) -> Self {
+        let mut specs: HashMap<_, Vec<_>> = HashMap::new();
+        for (_, row) in refs.specs() {
+            specs.entry(row.entry).or_default().push(row);
+        }
+        let mut substs: HashMap<_, Vec<_>> = HashMap::new();
+        for (key, _) in refs.subst_keys() {
+            for row in refs.subst_rows(key) {
+                substs.entry(row.entry).or_default().push(row);
+            }
+        }
+        let mut explicit_template_ids = BTreeSet::new();
+        let mut shared_tokens = BTreeSet::new();
+        for (node, id) in refs.pattern_nodes() {
+            let (PatternNode::Expr(expr) | PatternNode::Oper(expr, _)) = node else {
+                continue;
+            };
+            if ast.templates.expr_targs.get(expr).is_some() {
+                explicit_template_ids.insert(id);
+            }
+            if let PatternNode::Oper(_, slot) = node
+                && let Some(other) = refs.pattern_entry(PatternNode::Oper(expr, slot ^ 1))
+                && refs.get(id).range == refs.get(other).range
+            {
+                shared_tokens.insert(id);
+            }
+        }
+        Self {
+            coverage: refs.selection_coverage_index(ast, sm),
+            specs,
+            substs,
+            admitted,
+            explicit_template_ids,
+            shared_tokens,
+        }
+    }
+
+    fn at_site(&self, ast: &Ast, refs: &WrittenRefs, id: WrittenRefId) -> Option<SiteSelections> {
+        if refs.selection_coverage(ast, &self.coverage, id) != SelectionCoverage::Complete {
+            return None;
+        }
+        let group = refs.selection_group(ast, &self.coverage, id).ok()?;
+        let mut selected = BTreeSet::new();
+        let mut witnessed = false;
+        for entry in std::iter::once(id).chain(group.twins) {
+            let pattern = refs.get(entry);
+            for row in self.specs.get(&entry).into_iter().flatten().copied() {
+                witnessed = true;
+                if row.flags & SPEC_BUILTIN != 0 {
+                    continue;
+                }
+                let how =
+                    if row.how == RefLookup::None { row.default_how(pattern) } else { row.how };
+                Self::observe(
+                    ast,
+                    how,
+                    row.entity,
+                    refs.spec_routes(row),
+                    |route| refs.spec_route_selected(row, route),
+                    &mut selected,
+                )?;
+            }
+            for row in self.substs.get(&entry).into_iter().flatten().copied() {
+                if row.flags & SUBST_DEPENDENT != 0 {
+                    continue;
+                }
+                witnessed = true;
+                if row.flags & SPEC_BUILTIN != 0 {
+                    continue;
+                }
+                let how =
+                    if row.how == RefLookup::None { row.default_how(pattern) } else { row.how };
+                Self::observe(
+                    ast,
+                    how,
+                    row.entity,
+                    refs.subst_routes(row),
+                    |route| refs.subst_route_selected(row, route),
+                    &mut selected,
+                )?;
+            }
+        }
+        Some(SiteSelections { ordinary_found: selected, witnessed })
+    }
+
+    fn observe(
+        ast: &Ast,
+        how: RefLookup,
+        entity: Option<DeclId>,
+        routes: &[KilnRoute],
+        selects: impl Fn(&KilnRoute) -> bool,
+        selected: &mut BTreeSet<DeclId>,
+    ) -> Option<()> {
+        if !matches!(how, RefLookup::Unqualified | RefLookup::Both) {
+            return (entity.is_some() || how == RefLookup::Builtin).then_some(());
+        }
+        let mut ordinary = routes
+            .iter()
+            .filter(|route| matches!(route.kind, KilnRouteKind::Ordinary { .. }) && selects(route))
+            .peekable();
+        ordinary.peek()?;
+        selected.extend(ordinary.map(|route| ast.first(route.found)));
+        Some(())
+    }
+}
+
+type OrdinaryEvidence = BTreeMap<Vec<u8>, Vec<OrdinaryLookupObservation>>;
+
+fn ordinary_class(
+    selection: Option<&SiteSelections>,
+    admitted: bool,
+    candidate: DeclId,
+    external_shadow: bool,
+    template_id: bool,
+    role: RefRole,
+) -> OrdinaryLookupClass {
+    use OrdinaryLookupClass as Class;
+    let Some(selection) = selection else { return Class::Incomplete };
+    if !admitted {
+        Class::NotAdmitted
+    } else if selection.ordinary_found.contains(&candidate) {
+        Class::SelectedOrdinary
+    } else if external_shadow {
+        Class::ExternalShadow
+    } else if template_id {
+        Class::TemplateId
+    } else if selection.witnessed {
+        Class::Witnessed
+    } else if role == RefRole::Operator {
+        Class::UnwitnessedOperator
+    } else {
+        Class::UnwitnessedNamed
+    }
+}
+
+fn is_static_assert_owner(ast: &Ast, owner: DeclId) -> bool {
+    let mut current = Some(owner);
+    // Reject an incomplete or cyclic lexical chain conservatively.
+    for _ in 0..128 {
+        let Some(decl) = current else { return false };
+        if ast.decls.get(decl).kind() == DeclKind::StaticAssert {
+            return true;
+        }
+        current = ast.decls.lexical_ctx(decl);
+    }
+    true
+}
+
 /// Preserves each ordinary candidate supplied by the template definition.
 /// The ADL bit allows additional candidates at instantiation and leaves this
 /// early set intact. A candidate found in the enclosing namespaces is a pair
@@ -612,6 +802,7 @@ fn collect_ordinary_definition(
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     holds: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     paired_reach: &mut PairedReach,
+    mut selection: Option<(&Selections<'_>, &mut OrdinaryEvidence)>,
 ) -> Result<(), String> {
     if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
     {
@@ -659,6 +850,16 @@ fn collect_ordinary_definition(
     if candidates.is_empty() {
         return Ok(());
     }
+    let selected = selection.as_ref().and_then(|(selections, _)| {
+        selections.at_site(ast, refs, id).filter(|selected| {
+            // Raw found origins distinguish using-shadows from direct candidates.
+            // An ordinary selection that cannot be joined conservatively keeps the baseline.
+            selected
+                .ordinary_found
+                .iter()
+                .all(|picked| found.decls.iter().any(|c| ast.first(c.found) == *picked))
+        })
+    });
     // A named call that argument-dependent lookup cannot extend, written in
     // editable text, is the requalifier's (§11.3 class N), as kind 7 leaves such a
     // row unheld, unless its route to a candidate the move can carry passes
@@ -678,7 +879,7 @@ fn collect_ordinary_definition(
             let owner = if row.role == RefRole::Operator { refs.text_owner(decl) } else { decl };
             let holder = holder_of(ast, keys, params, Some(owner));
             match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder) {
-                ResolvedUnit::Ref(unit) => Ok(unit),
+                ResolvedUnit::Ref(unit) => Ok((unit, owner)),
                 _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
             }
         })
@@ -729,7 +930,7 @@ fn collect_ordinary_definition(
             credit_paired_route(&udirs, found, paired_reach);
             continue;
         }
-        for &holder in &holder_units {
+        for &(holder, owner) in &holder_units {
             // A directive in the holder's or the candidate's own text adds no endpoint.
             let others: Vec<UnitRef> =
                 directives.iter().copied().filter(|&d| d != holder && d != found).collect();
@@ -739,6 +940,34 @@ fn collect_ordinary_definition(
                 continue;
             }
             if others.is_empty() {
+                if let Some((selections, evidence)) = &mut selection {
+                    let admitted = selections.admitted.contains(&id)
+                        && row.range.lo.is_file()
+                        && row.range.hi.is_file()
+                        && !selections.shared_tokens.contains(&id)
+                        && keys.owned(owner)
+                        && keys.key_id(owner).is_ok()
+                        && !is_static_assert_owner(ast, owner);
+                    let external_shadow = is_using_shadow(ast, candidate)
+                        && !ns_cache.under_from(ast, ast.strip_shadow(candidate));
+                    let template_id = refs.template_args(id).is_some()
+                        || selections.explicit_template_ids.contains(&id);
+                    let class = ordinary_class(
+                        selected.as_ref(),
+                        admitted,
+                        ast.first(candidate),
+                        external_shadow,
+                        template_id,
+                        row.role,
+                    );
+                    evidence.entry(file.clone()).or_default().push(OrdinaryLookupObservation {
+                        site,
+                        holder,
+                        candidate: found,
+                        class,
+                        witnessed: admitted && selected.as_ref().is_some_and(|site| site.witnessed),
+                    });
+                }
                 out.entry(file.clone()).or_default().push(HoldRow {
                     class: HoldClass::HDep,
                     site,
@@ -1813,6 +2042,7 @@ mod tests {
             &mut ns_cache,
             &mut file_cache,
             &mut ties,
+            None,
         )
     }
 
@@ -1971,6 +2201,7 @@ mod tests {
                 &mut ns_cache,
                 &mut file_cache,
                 &mut ties,
+                None,
             )
         };
 
@@ -1984,6 +2215,120 @@ mod tests {
             err.starts_with("lookup_unknown:") && err.contains("not a declaration of entity"),
             "F8 must report lookup_unknown for mismatched found/entity: {err}"
         );
+    }
+
+    #[test]
+    fn wp425_classifies_v1_keep_reasons() {
+        use OrdinaryLookupClass as Class;
+        let chosen = DeclId::new(2);
+        let unchosen = DeclId::new(3);
+        let witnessed =
+            SiteSelections { ordinary_found: [chosen].into_iter().collect(), witnessed: true };
+        let nobody = SiteSelections { ordinary_found: BTreeSet::new(), witnessed: false };
+        for (selection, admission, candidate, shadow, template_id, role, expected) in [
+            (None, true, unchosen, false, false, RefRole::Operator, Class::Incomplete),
+            (Some(&witnessed), false, chosen, false, false, RefRole::Operator, Class::NotAdmitted),
+            (
+                Some(&witnessed),
+                true,
+                chosen,
+                false,
+                false,
+                RefRole::Operator,
+                Class::SelectedOrdinary,
+            ),
+            (Some(&witnessed), true, unchosen, true, false, RefRole::Expr, Class::ExternalShadow),
+            (Some(&witnessed), true, unchosen, false, true, RefRole::Expr, Class::TemplateId),
+            (Some(&nobody), true, unchosen, false, false, RefRole::Expr, Class::UnwitnessedNamed),
+            (
+                Some(&nobody),
+                true,
+                unchosen,
+                false,
+                false,
+                RefRole::Operator,
+                Class::UnwitnessedOperator,
+            ),
+            (Some(&witnessed), true, unchosen, false, false, RefRole::Operator, Class::Witnessed),
+        ] {
+            assert_eq!(
+                ordinary_class(selection, admission, candidate, shadow, template_id, role),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn wp425_complete_selection_keeps_only_the_selected_ordinary_candidate() {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+        let definitions = "
+namespace legacy {
+struct First {};
+struct Second {};
+bool operator==(First, First);
+bool operator==(Second, Second);
+template<class T> bool compare(T x) { return x == x; }
+}
+";
+        for (label, call, keys, selected, expected) in [
+            ("builtin", "legacy::compare(1)", true, true, 2),
+            ("user", "legacy::compare(legacy::First{})", true, true, 1),
+            ("open-world", "legacy::compare(1)", true, false, 0),
+            ("incomplete", "legacy::compare(1)", false, true, 0),
+            ("unwitnessed", "", true, true, 0),
+        ] {
+            let source = if call.is_empty() {
+                definitions.to_owned()
+            } else {
+                format!("{definitions}\nbool check() {{ return {call}; }}")
+            };
+            let snippet =
+                Snippet { files: &[("m.cpp", &source)], main: "m.cpp", include: &[], std: "c++20" };
+            let extra = Extra { subst_keys_off: !keys, ..Extra::default() };
+            parse_with_tables(&snippet, &extra, |parsed| {
+                assert_eq!(parsed.errors, 0, "{label}: {}", parsed.diagnostics);
+                let ast = parsed.ast;
+                let sm = parsed.sm;
+                let path = b"/src/m.cpp";
+                let subject_path = |file| {
+                    if file == parsed.main_file { path.to_vec() } else { Vec::new() }
+                };
+                let input =
+                    slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+                let rule = MigrateRule::parse("legacy", "acme").unwrap();
+                let ownership =
+                    Ownership { owned: vec![path.to_vec()], readonly: vec![], rebuilt: vec![] };
+                let ro = slip_digest::ReadOnlyFiles::new(Some(&ownership), sm, &subject_path);
+                let mut keys = Keys::with_read_only(&input, slip_digest::ReadOnly::files(&ro));
+                // Inject only the digest admission: the selection and route still come from Kiln.
+                let admitted = ast
+                    .written_refs
+                    .iter()
+                    .filter(|(_, row)| row.role == RefRole::Operator)
+                    .map(|(id, _)| id)
+                    .collect();
+                let facts = collect_from_refs(
+                    ast,
+                    sm,
+                    &ast.written_refs,
+                    Some(path),
+                    &rule,
+                    &mut keys,
+                    &mut NsCache::new(&rule),
+                    &mut FileCache::new(&ownership, &subject_path),
+                    &mut FriendTies::default(),
+                    selected.then_some(&admitted),
+                )
+                .unwrap();
+                assert_eq!(facts.ordinary[path.as_slice()].rows.len(), 2, "{label}");
+                let removed = facts.ordinary_evidence.get(path.as_slice()).map_or(0, |rows| {
+                    rows.iter().filter(|row| row.class == OrdinaryLookupClass::Witnessed).count()
+                });
+                assert_eq!(removed, expected, "{label}");
+            })
+            .unwrap();
+        }
     }
 
     #[test]
@@ -2081,6 +2426,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     &mut out,
                     &mut BTreeMap::new(),
                     &mut PairedReach::default(),
+                    None,
                 );
                 let err = got.expect_err("an unowned prototype must refuse");
                 let cause = "definition lookup endpoint has no canonical namespace unit";
@@ -2252,6 +2598,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
             &mut ns_cache,
             &mut file_cache,
             &mut ties,
+            None,
         )
         .expect("MR2 unit test must succeed");
         let fact =

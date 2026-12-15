@@ -186,16 +186,30 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// `digest_out` has no pre-image key (WP-222 FR1, `ownership.rs`). Also
 /// `lookup_unknown` when a reference found through a using-directive path has a path
 /// Kiln could not verify (`FailClosed`, WP-245, `survey_directives.rs`).
-#[allow(
-    clippy::too_many_lines,
-    reason = "runs all extract passes over one unit and assembles per-file FactBlobs"
-)]
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
     rule: &MigrateRule,
     ownership: &Ownership,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<ObserverFacts, String> {
+    extract_facts_from_digest_with_selection(unit, digest_out, rule, ownership, subject_path, false)
+}
+
+/// Also record removable S6 holds when the plan declares the closed-world premise.
+/// # Errors
+/// Returns the same fact extraction errors as the baseline entry point.
+#[allow(
+    clippy::too_many_lines,
+    reason = "runs all extract passes over one unit and assembles per-file FactBlobs"
+)]
+pub fn extract_facts_from_digest_with_selection(
+    unit: &Unit<'_>,
+    digest_out: &slip_digest::Output,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    selection_coverage: bool,
 ) -> Result<ObserverFacts, String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
     if !unit.ast().decl_extents.is_on() {
@@ -227,8 +241,15 @@ pub fn extract_facts_from_digest(
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    let mut hold_rows =
-        holds::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    let mut hold_rows = holds::collect(
+        unit,
+        rule,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut ties,
+        selection_coverage.then_some(&digest_out.admitted_sets),
+    )?;
     let rd = slip_kiln::readings::Readings::of(unit);
     let mut pp_barrier_checks = 0u64;
     let (mem_rows, role_rows) = members::collect(
