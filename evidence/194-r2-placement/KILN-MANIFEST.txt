@@ -1,0 +1,10 @@
+integration/next (best effort; never a landing input)
+main 5ffb2cd63d3002bf1a1fe3c83e83deed07f141cc
+pr -1790 #1785 b34dbacf96cc5ba4dfda3f2faa4b4cf6bd13e676 (on -1785 r2 486aaa044 = pin chain r2)
+pr -1778 r2 #1769 3dc6c15fe487e6e0e60aeb057b8c36f9518f82ee (A5Deps::Unknown(cause) adapt)
+pr -1788 ext/wp-5304 0d166641a3abdcf51fd772499bc6e4cfd9f9e7f0 (unsubmitted; CondDirectiveScan field union)
+pr -1793 ext/wp-5309 83f0916e240ef4282a36c908039a2830972a3a2d (unsubmitted; A5Deps Known(set, arms) + Unknown(cause) union; record_a5/a5_policy_admits take options)
+pr -1789 ext/wp-5305 8255e71b712d2a3bc166e010123259c3f92345fa (unsubmitted; clean merge)
+pr -1794 ext/wp-5311-pin e784b643ae580ebd327224d4d1b0e1d54e79623d (unsubmitted; fail-open fix; union with -1793 close_aliases + -1788 CondDirectiveScan)
+skipped #1773 -1786 (stacked on -1778 r1)
+known: placement equality pins fail (-1778 r2 forked collector: waiver order vs pin-chain try_waive_hazard; collect_gap_r4_hazards ignores numeric_fallback_waiver)
