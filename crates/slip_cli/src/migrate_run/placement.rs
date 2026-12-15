@@ -653,3 +653,128 @@ impl Report {
         ])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::ParseOptions;
+    use slip_kiln::tree::Tree;
+
+    use super::*;
+    use crate::case_scratch::Scratch;
+
+    /// Spec/migrate.md §11.3: a live reader's own placement must be complete
+    /// and use only A5 names that closed over the database.
+    #[test]
+    fn wp217_active_reader_cannot_close_a_cut_using_a_refused_name() {
+        const HEADER: &[u8] = b"#ifdef READ_ARM\nint visible;\n#endif\n";
+        let scratch = Scratch::in_test_root_or_temp("wp217-active-reader").unwrap();
+        let tree = Tree::new(
+            &scratch,
+            "database",
+            &[
+                ("arm.h", HEADER),
+                ("view.cpp", b"#include \"arm.h\"\n"),
+                ("foreign.cpp", b"int foreign;\n"),
+            ],
+        )
+        .unwrap();
+        let macro_name = "WP217_BOUND".to_owned();
+        let names = BTreeSet::from([macro_name.clone()]);
+        let arm = Arm {
+            file: tree.root().join("arm.h").to_str().unwrap().to_owned(),
+            content: content_digest(HEADER),
+            chain: 0,
+            arm: 0,
+            lo: 0,
+            hi: u32::try_from(b"#ifdef READ_ARM".len()).unwrap(),
+            kind: ArmKind::Explicit,
+            text: "#ifdef READ_ARM".to_owned(),
+        };
+        let arms = BTreeSet::from([arm.clone()]);
+        let cut = content_digest(b"one cut");
+        for (flag, incomplete, expected_a5, expected_closed) in [
+            ("-DWP217_BOUND=namespace", false, false, false),
+            ("-DWP217_BOUND=1", false, true, true),
+            ("-DWP217_BOUND=1", true, true, false),
+        ] {
+            let observers = [
+                tree.observer("view.cpp", "c++17", &[]),
+                tree.observer("view.cpp", "c++17", &["-DREAD_ARM"]),
+                tree.observer("foreign.cpp", "c++17", &[flag]),
+            ];
+            let check = Pass::Check(names.clone(), arms.clone());
+            let checked: BTreeMap<_, _> = observers
+                .iter()
+                .map(|observer| {
+                    let mut opts = ParseOptions::default();
+                    opts.pp_record = true;
+                    let (_, evidence) =
+                        tree.parse(observer, &opts, |unit| check.evidence(unit)).unwrap();
+                    (observer.id, evidence.unwrap())
+                })
+                .collect();
+            let [skipped, reader, foreign] = observers.each_ref().map(|observer| observer.id);
+            assert!(checked[&skipped].inactive.contains(&arm));
+            assert!(!checked[&reader].inactive.contains(&arm));
+            assert!(checked[&foreign].inactive.contains(&arm));
+            let discovered = BTreeMap::from([
+                (
+                    skipped,
+                    Evidence {
+                        checks: BTreeMap::from([(
+                            cut,
+                            Check { arms: arms.clone(), ..Check::default() },
+                        )]),
+                        ..Evidence::default()
+                    },
+                ),
+                (
+                    reader,
+                    Evidence {
+                        checks: BTreeMap::from([(
+                            cut,
+                            Check { names: names.clone(), incomplete, ..Check::default() },
+                        )]),
+                        ..Evidence::default()
+                    },
+                ),
+            ]);
+            let mut report = Report::new(true, true);
+            let allowed = report.close_names(&checked, &observers, &names);
+            assert_eq!(allowed.contains(&macro_name), expected_a5);
+            assert_eq!(
+                report.close_arms(&discovered, &checked, &observers, &allowed).contains_key(&cut),
+                expected_closed
+            );
+            if !expected_closed {
+                assert_eq!(report.refused_arms[&arm], reader);
+                assert!(report.refused_cuts.contains(&cut));
+            }
+        }
+    }
+
+    /// Spec/migrate.md §11.3: a missing Check sidecar cannot authorize a name.
+    #[test]
+    fn wp217_absent_observer_answer_vetoes_a5_name() {
+        let scratch = Scratch::in_test_root_or_temp("wp217-missing-check").unwrap();
+        let tree = Tree::new(&scratch, "database", &[("main.cpp", b"int value;\n")]).unwrap();
+        let observers = [
+            tree.observer("main.cpp", "c++17", &[]),
+            tree.observer("main.cpp", "c++17", &["-DWP217_BOUND=1"]),
+        ];
+        let name = "WP217_BOUND".to_owned();
+        let names = BTreeSet::from([name.clone()]);
+        let dir = tree.root().join("check");
+        create(&dir, &Pass::Check(names.clone(), BTreeSet::new())).unwrap();
+        Evidence { names: names.clone(), ..Evidence::default() }
+            .publish(&dir, &observers[0].id)
+            .unwrap();
+        let checked = read_evidence(&dir, &observers).unwrap();
+        let mut report = Report::new(true, true);
+        assert!(report.close_names(&checked, &observers, &names).is_empty());
+        assert_eq!(
+            report.refused[&name],
+            (observers[1].id, "no complete observer answer".to_owned())
+        );
+    }
+}

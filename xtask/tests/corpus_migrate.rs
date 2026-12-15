@@ -4247,6 +4247,40 @@ fn wp334_corpus_reports_the_first_freeze_and_final_s8_count() {
 }
 
 #[test]
+fn wp217_corpus_preserves_placement_assumptions_with_relative_paths() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("summary.json");
+    let mut summary = read_json(&path);
+    let assumptions = |include: String| {
+        object(&[
+            ("a5", object(&[("allowed", Value::Array(vec![Value::Str("OPEN".into())]))])),
+            (
+                "a6",
+                object(&[(
+                    "macro_neutrality",
+                    Value::Array(vec![object(&[
+                        ("file", Value::Str(include)),
+                        ("lo", Value::Int(17)),
+                    ])]),
+                )]),
+            ),
+        ])
+    };
+    let Value::Object(fields) = &mut summary else { panic!("expected summary object") };
+    fields.push((
+        "assumptions".into(),
+        assumptions(fx.layout.src.join("dep/shared.h").display().to_string()),
+    ));
+    write_json(&path, &summary);
+
+    assert!(run_fixture(&fx, &fx.env()).unwrap());
+    assert_eq!(
+        get_field(&fixture_result(&fx), "assumptions"),
+        Some(&assumptions("dep/shared.h".into())),
+    );
+}
+
+#[test]
 fn design_11_judges_unknown_round_zero_inputs_without_an_overlay() {
     let fx = MigrateFixture::with_options(FixtureEdits::None, "corpora", false, None);
     let path = fx.stage.join("summary.json");

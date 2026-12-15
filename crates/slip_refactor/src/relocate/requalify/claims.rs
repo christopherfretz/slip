@@ -369,13 +369,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             &unpaired,
         )?;
         let requal = unit.pp_record().map(|pp| {
+            // Placement options are used when certifying split cuts or added
+            // directives. This plain session has neither.
             slip_kiln::kiln::requal::RequalSession::new(
                 ast,
                 unit.sm(),
                 pp,
                 &slip_kiln::kiln::ast::NsCounterfactual::NONE,
             )
-            .with_placement_options(unit.placement_options().clone())
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();

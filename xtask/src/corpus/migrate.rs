@@ -1639,6 +1639,7 @@ fn execute_run(
         ("line_shifting_edits", summary.line_shifting_edits.map_or(Value::Null, u64_val)),
         ("paired_routes", summary.paired_routes.map_or(Value::Null, u64_val)),
         ("frozen_observers", relative_json(&summary.frozen_observers, &prefixes)),
+        ("assumptions", relative_json(&summary.assumptions, &prefixes)),
         (
             "ft1_unbound_pattern_fallback",
             summary.ft1_unbound_pattern_fallback.map_or(Value::Null, u64_val),
@@ -2603,6 +2604,7 @@ struct MigrateSummary {
     plan_state: String,
     s8_units: u64,
     frozen_observers: Value,
+    assumptions: Value,
     ft1_unbound_pattern_fallback: Option<u64>,
     /// WP-295 (D-C): the pins every round added, the run's pin budget (design 09
     /// §11.3) and whether the pins passed it; the last round's movers, stayers and
@@ -2990,6 +2992,11 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     } else {
         Value::Array(Vec::new())
     };
+    let assumptions = match get_field(v, "assumptions") {
+        None | Some(Value::Null) => Value::Null,
+        Some(value @ Value::Object(_)) => value.clone(),
+        _ => return required(None, "assumptions", "an object or null"),
+    };
     let phases = required(
         get_field(v, "phases").filter(|value| matches!(value, Value::Object(_))),
         "phases",
@@ -3016,6 +3023,7 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         plan_state: plan_state.to_owned(),
         s8_units,
         frozen_observers,
+        assumptions,
         ft1_unbound_pattern_fallback,
         pins,
         overlay_id,

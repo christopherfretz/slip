@@ -642,6 +642,184 @@ mod tests {
         assert_eq!(require_placed_members(&[]), Ok(()));
     }
 
+    fn with_a5_unit(name: &str, body: &str, check: impl Fn(&Unit<'_>, &str, bool) + Sync) {
+        use slip_kiln::openings::PlacementOptions;
+
+        let source = format!(
+            "#ifndef UINT64_MAX\n#define UINT64_MAX 0xffffffffffffffffULL\n#endif\n\
+             constexpr unsigned long long capacity = UINT64_MAX;\n{body}"
+        );
+        let scratch = Scratch::in_test_root_or_temp(name).unwrap();
+        let tree = Tree::new(&scratch, "a5", &[("a.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("a.cpp", "c++17", &[]);
+        for (options, allowed) in [
+            (PlacementOptions::with_a5_allowlist(["UINT64_MAX"]), true),
+            (PlacementOptions::off(), false),
+        ] {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            opts.placement = Some(&options);
+            let (_, ran) = tree
+                .parse(&observer, &opts, |unit| {
+                    assert_eq!(unit.errors(), 0);
+                    check(unit, &source, allowed);
+                })
+                .unwrap();
+            ran.expect("Kiln parsed the A5 fixture");
+        }
+    }
+
+    /// Spec/migrate.md §11.3: the Rule M first cut uses the closed A5 policy.
+    #[test]
+    fn wp217_a5_reaches_macro_root_cut() {
+        use crate::relocate::blocks::RootSegment;
+        use crate::relocate::requalify::Side;
+
+        with_a5_unit(
+            "wp217-root-cut",
+            "#define OPEN namespace legacy {\n#define CLOSE }\n\
+             OPEN\nint move_me;\nCLOSE\n",
+            |unit, source, allowed| {
+                let root = unit.ast().namespace_defs().next().unwrap();
+                assert!(root.namespace_kw.is_macro());
+                let file = unit.main_file().unwrap();
+                let at = source.find("int move_me").unwrap() as u32;
+                let end = source.rfind("CLOSE").unwrap() as u64;
+                let mut segments = build_root_segments(file, u64::from(at), end, vec![]).unwrap();
+                segments
+                    .segments
+                    .insert(0, RootSegment { lo: u64::from(at), hi: u64::from(at), side: Side::S });
+                segments.first_cut =
+                    Some(MacroRootCut { at: unit.sm().loc(file, at), openings: vec![root.decl] });
+                let proof = check_root_cut(unit, root.decl, &segments, b"mason");
+                assert_eq!(proof.is_ok(), allowed, "{proof:?}");
+            },
+        );
+    }
+
+    /// Spec/migrate.md §11.4: a named wrap's retained query needs A5 at its cuts.
+    #[test]
+    fn wp217_a5_reaches_split_retained_session() {
+        check_a5_retained_session(true);
+    }
+
+    /// Spec/migrate.md §11.4: a whole-opening retained query needs A5 at the added directive.
+    #[test]
+    fn wp217_a5_reaches_whole_opening_retained_session() {
+        check_a5_retained_session(false);
+    }
+
+    fn check_a5_retained_session(split: bool) {
+        with_a5_unit(
+            if split { "wp217-split" } else { "wp217-whole-opening" },
+            "namespace legacy { int old(); }\n\
+             namespace legacy {\nusing namespace legacy;\nint move_me();\nint stay();\n}\n",
+            |unit, source, allowed| {
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let file = unit.main_file().unwrap();
+                let offset = |at| u64::from(sm.offset_of(at).unwrap().1);
+                let root = ast.namespace_defs().nth(1).unwrap();
+                let name = root.name.unwrap();
+                let mut builder = MigrateClaimBuilder::new();
+                let input = unit
+                    .inputs()
+                    .iter()
+                    .find(|input| Some(input.path.as_slice()) == unit.real_path(file))
+                    .unwrap();
+                let own = Ownership {
+                    owned: vec![input.path.clone()],
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                builder
+                    .push_replace(
+                        file,
+                        offset(name.lo),
+                        offset(name.hi),
+                        vec![Piece::Literal(b"mason".to_vec())],
+                        vec![],
+                        tiers::T0,
+                        None,
+                        &|id| (id == file).then(|| input.clone()),
+                    )
+                    .unwrap();
+                let members = || ast.decls.members(root.decl);
+                if split {
+                    let stayer = members()
+                        .find(|&decl| {
+                            ast.decls.get(decl).name().as_ident()
+                                == Some(ast.symbols().intern("stay"))
+                        })
+                        .unwrap();
+                    let extent = ast.decl_extents.get(stayer).unwrap().full;
+                    let run = WrapRun {
+                        lo: offset(extent.lo),
+                        hi: offset(extent.hi),
+                        extent,
+                        openings: vec![root.decl],
+                    };
+                    builder.set_root_segments(
+                        root.decl,
+                        build_root_segments(
+                            file,
+                            offset(unit.token_end(root.lbrace).unwrap()),
+                            offset(root.rbrace.unwrap()),
+                            vec![run],
+                        )
+                        .unwrap(),
+                    );
+                }
+                let rule = MigrateRule::parse("legacy", "mason").unwrap();
+                let world = World::build(unit, &rule, &own, &builder).unwrap();
+                let mut image = AfterImage::new();
+                if !split {
+                    let directive = members()
+                        .find(|&decl| ast.decls.get(decl).kind() == DeclKind::UsingDirective)
+                        .unwrap();
+                    let semi = ast.decl_extents.get(directive).unwrap().semi().unwrap();
+                    assert_eq!(&source[offset(semi.lo) as usize..offset(semi.hi) as usize], ";");
+                    image.insert(
+                        directive,
+                        Applied {
+                            after: DirectiveAfter::Pair,
+                            edit: UdirEdit::Pair {
+                                file,
+                                at: offset(semi.hi),
+                                semi_lo: offset(semi.lo),
+                                path: vec![ast.symbols().intern("mason")],
+                                pieces: vec![],
+                                subjects: vec![],
+                                rooted: false,
+                                old_site: None,
+                            },
+                        },
+                    );
+                }
+                let proof = session(unit, &rule, &world, &[], (&image, &[]), true)
+                    .unwrap()
+                    .expect("fixture reaches the retained session");
+                if allowed {
+                    let proof = proof.unwrap();
+                    let receipt = if split {
+                        proof.split_cut_assumed_external_macros()
+                    } else {
+                        proof.directive_assumed_external_macros()
+                    };
+                    assert_eq!(
+                        receipt,
+                        &slip_kiln::openings::AssumedExternalMacros::Known(BTreeSet::from([
+                            "UINT64_MAX".to_owned()
+                        ]),)
+                    );
+                } else {
+                    assert!(proof.is_err(), "the strict session accepted an open macro");
+                }
+            },
+        );
+    }
+
     fn with_renamed_second_root(
         name: &str,
         source: &[u8],

@@ -3089,22 +3089,24 @@ needed by member and envelope facts. The fold uses a survey that re-extracts
 those facts under the closed policy. Every planning map uses that same fixed
 policy and input digests when it re-extracts facts for the basis check.
 Each round separately discovers placement assumptions for edits under the
-projected basis. A5 is available only for names Kiln proves
-head-neutral in every compile command, and the same allowlist controls
-direct placement and requalification. A command's neutrality proof may
-waive an inactive include under A6 with a known site. For this closure,
-Slip enables Kiln's `pp_record_resolve_skipped` so Kiln can identify a
-skipped literal include whose target the same command already entered.
-An active reader still needs its own neutrality proof for that name. The publishing map
-rechecks the same observer and site receipts for the allowed names. A6
-is available at a physical cut only if each command proves the waived
-arm inactive or independently
-certifies that same cut. A command that reads a waived arm and cannot
-certify the cut prevents use of the waiver. An unknown set cannot be
-closed. The publishing map checks the actual assumptions against both
-allowlists on the same inputs. The summary records allowed and refused
-A5 names, the A6 sites waived by each command's macro-neutrality proof, and
-closed and refused A6 arms and cuts for placement.
+projected basis. Slip closes the A5 allowlist over the database using
+Kiln's per-command neutrality verdicts. Kiln enforces that allowlist in
+both direct placement and requalification. A command's proof may waive
+an inactive include under A6 with a known site. Slip derives arm
+inactivity from Kiln's preprocessing records and enables Kiln's
+`pp_record_resolve_skipped` to identify skipped literal includes whose
+targets were entered by the same command. The publishing map rechecks
+neutrality for the allowlisted names against every command on identical
+inputs and records the waived include receipts.
+A6 is available at a physical cut only when each command proves the
+waived arm inactive or independently certifies the same cut. A live
+reader's independent certification must be complete and use only closed
+A5 names. Unknown dependencies prevent closure. The publishing map
+checks that the actual A6 receipts belong to the independently closed
+arm set for that exact cut. The migration summary and target result
+record allowed and refused A5 names, the A6 includes waived by each
+command's macro-neutrality proof, and closed and refused A6 arms and cuts
+for placement.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it

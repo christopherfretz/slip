@@ -89,3 +89,57 @@ pub(crate) fn admit(
         }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use kiln_driver::WaivedArmTarget;
+
+    use super::*;
+    use crate::ParseOptions;
+    use crate::case_scratch::Scratch;
+    use crate::tree::Tree;
+
+    /// Spec/migrate.md §11.3: an arm closed for one cut does not authorize another.
+    #[test]
+    fn wp217_checked_policy_matches_the_waiver_to_the_exact_cut() {
+        const SOURCE: &[u8] = b"#ifdef MODE\nint member;\n#endif\nint pivot;\n";
+        let scratch = Scratch::in_test_root_or_temp("wp217-checked-cut").unwrap();
+        let tree = Tree::new(&scratch, "a6", &[("a.cpp", SOURCE)]).unwrap();
+        let observer = tree.observer("a.cpp", "c++17", &[]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        let (_, ran) = tree
+            .parse(&observer, &opts, |unit| {
+                let file = unit.main_file().unwrap();
+                let arms =
+                    AssumedObservedArms::Known(BTreeSet::from([WaivedArmTarget::ConditionalArm {
+                        file: unit.sm().file_name(file).to_owned(),
+                        chain_id: 0,
+                        arm_index: 0,
+                        byte_range: (0, 11),
+                        condition_text: "#ifdef MODE".to_owned(),
+                    }]));
+                let canonical = observed_arms::canonical(unit, &arms).unwrap();
+                assert_eq!(canonical.len(), 1);
+                let cut = direct(unit, file, 31).unwrap();
+                let other = direct(unit, file, 32).unwrap();
+                let allowlist = Allowlist::from([(cut, canonical), (other, BTreeSet::new())]);
+                let policy = Policy::Checked(&allowlist);
+                let test = |keys: &[Digest]| {
+                    admit(
+                        unit,
+                        Some(&policy),
+                        &mut Checks::new(),
+                        keys,
+                        &AssumedExternalMacros::None,
+                        &arms,
+                    )
+                };
+                assert!(test(&[cut]));
+                assert!(!test(&[other]));
+                assert!(!test(&[cut, other]));
+            })
+            .unwrap();
+        ran.expect("Kiln parsed the A6 fixture");
+    }
+}
