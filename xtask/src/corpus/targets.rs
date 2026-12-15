@@ -44,7 +44,8 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
        cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
-               [--test-timeout <seconds>] [--fresh-baseline]
+               [--test-timeout <seconds>] [--fresh-baseline] [--forwarders <off|on>]
+               [--forwarder-rounds <n>] [--lift-from floor]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
        cargo xtask corpus target plot [--history-dir <dir>]";
@@ -842,6 +843,10 @@ pub struct RunOptions {
     pub work: Option<PathBuf>,
     /// Overrides the row's `max_rounds` (`support-tests --max-rounds`).
     pub max_rounds: Option<u64>,
+    /// Run the same binary with kind-35 forwarders disabled or enabled.
+    pub forwarders: Option<bool>,
+    pub forwarder_rounds: Option<u64>,
+    pub lift_from_floor: bool,
 }
 
 /// Parses the arguments after `corpus target run`.
@@ -868,6 +873,16 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--verify-timeout" if o.verify_timeout.is_none() => {
                 o.verify_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
+            "--forwarders" if o.forwarders.is_none() => {
+                o.forwarders = Some(migrate::parse_forwarders(&value()?)?);
+            }
+            "--forwarder-rounds" if o.forwarder_rounds.is_none() => {
+                o.forwarder_rounds = Some(migrate::parse_limit(arg, &value()?, 0)?);
+            }
+            "--lift-from" if !o.lift_from_floor => {
+                migrate::parse_lift_from(&value()?)?;
+                o.lift_from_floor = true;
+            }
             "--history-dir" if o.history_dir.is_none() => {
                 o.history_dir = Some(PathBuf::from(value()?));
             }
@@ -876,7 +891,8 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "--plan-only" | "--no-tests" | "--keep" | "-j" | "--slip" | "--verify-timeout"
-            | "--history-dir" | "--test-timeout" | "--fresh-baseline" => {
+            | "--history-dir" | "--test-timeout" | "--fresh-baseline" | "--forwarders"
+            | "--forwarder-rounds" | "--lift-from" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -887,6 +903,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
     if o.target.is_empty() {
         return Err("missing target".to_owned());
     }
+    migrate::validate_lift_mode(o.forwarders, o.lift_from_floor)?;
     Ok(o)
 }
 
@@ -1021,6 +1038,9 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         residue_budget: t.residue_budget,
+        forwarders: o.forwarders,
+        forwarder_rounds: o.forwarder_rounds,
+        lift_from_floor: o.lift_from_floor,
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
         slip: o.slip.clone(),
         verify_timeout: o.verify_timeout.unwrap_or(migrate::DEFAULT_VERIFY_TIMEOUT),
@@ -2179,6 +2199,27 @@ mod tests {
         assert!(args(&["a", "-j", "0"]).is_err());
         assert!(args(&["a", "--plan-only", "--plan-only"]).is_err());
         assert!(args(&["a", "--bogus"]).is_err());
+    }
+
+    #[test]
+    fn run_arguments_for_forwarder_stages() {
+        let args =
+            |a: &[&str]| parse_run_args(&a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        let run = args(&[
+            "support",
+            "--forwarders",
+            "on",
+            "--lift-from",
+            "floor",
+            "--forwarder-rounds",
+            "0",
+        ])
+        .unwrap();
+        assert_eq!(run.forwarders, Some(true));
+        assert_eq!(run.forwarder_rounds, Some(0));
+        assert!(run.lift_from_floor);
+        assert!(args(&["support", "--lift-from", "floor"]).is_err());
+        assert!(args(&["support", "--forwarders", "on", "--lift-from", "unknown"]).is_err());
     }
 
     #[test]

@@ -1687,7 +1687,7 @@ pub(crate) fn stack_probe() {
 
 /// The walk: units, then collisions, groups, counters, causes and names.
 pub(crate) fn run(input: &Input<'_>, options: &Options<'_>) -> Output {
-    run_decided(input, options, &[], None, false, false, false, |_, _, o| o)
+    run_decided(input, options, &[], None, false, false, false, |_, _, o, _| o)
 }
 
 /// The walk, with its context and its written units still at hand.
@@ -1696,7 +1696,7 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, false, false, true, f)
+    run_decided(input, options, &[], None, false, false, true, |w, units, out, _| f(w, units, out))
 }
 
 /// The walk with the reach record enabled (`reach.rs`, WP-122), its
@@ -1706,7 +1706,7 @@ pub(crate) fn run_with_reach<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, &[], None, true, false, true, f)
+    run_decided(input, options, &[], None, true, false, true, |w, units, out, _| f(w, units, out))
 }
 
 /// The cause of `<order>` when Kiln instantiated something no unit holds
@@ -1972,7 +1972,9 @@ pub(crate) fn run_kept<R>(
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_decided(input, options, kept, None, false, false, false, f)
+    run_decided(input, options, kept, None, false, false, false, |w, units, out, _| {
+        f(w, units, out)
+    })
 }
 
 /// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
@@ -1982,7 +1984,7 @@ pub(crate) fn run_relaxed<R>(
     options: &Options<'_>,
     kept: &[Digest],
     relax: Option<crate::relax::Relax<'_>>,
-    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output, Option<&crate::rule_use::Counting>) -> R,
 ) -> R {
     run_decided(input, options, kept, relax, false, false, false, f)
 }
@@ -2012,7 +2014,7 @@ fn run_decided<R>(
     record_reach: bool,
     force: bool,
     keep_ledger: bool,
-    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output, Option<&crate::rule_use::Counting>) -> R,
 ) -> R {
     let mut w = Walk::new(input, options.rules);
     if record_reach || options.reach_net {
@@ -2135,7 +2137,11 @@ fn run_decided<R>(
         w.subject_path,
     );
     let existing_use = existing_use(&w, options);
-    let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
+    let finished = crate::rule_use::finish(
+        counting.as_ref(),
+        &|e| crate::names::display_name(w.ast, e),
+        |_| false,
+    );
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
     if w.rule_matched.get() && !w.owned_state.pending_applied && !w.owned_state.pending.is_empty() {
@@ -2211,7 +2217,7 @@ fn run_decided<R>(
     output.attempts = crate::attempts::feeds(&w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
-    f(&mut w, &written, output)
+    f(&mut w, &written, output, counting.as_ref())
 }
 
 fn existing_use(w: &Walk<'_>, options: &Options<'_>) -> slip_model::ExistingUse {

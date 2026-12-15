@@ -2,12 +2,13 @@
 //! the three exemption lists, `kept`, the run's read-only files,
 //! `existing` / `existing_local` (WP-144), respelled dependent tokens
 //! (WP-154) and pre-existing owned namespace openings `existing_openings`
-//! (WP-223). Work packages WP-022, WP-110, WP-118, WP-144, WP-154 and WP-223.
+//! (WP-223), and namespace function forwarders.
 //!
 //! Plain data. Its container, kind `DECL`, version 2, 3 when the run's
 //! files have a `rebuilt` entry (WP-118), 4 when either `existing` list is
 //! not empty (WP-144), 5 when `tokens` is not empty (WP-154), or 6 when
-//! `existing_openings` is not empty (WP-223; versions 1 to 6 are read), one
+//! `existing_openings` is not empty (WP-223), or 7 when `forwarders` is
+//! not empty (versions 1 to 7 are read), one
 //! required section `declared` (id 1), and its JSON rendering are
 //! implemented in `formats`.
 
@@ -15,7 +16,7 @@ use std::fmt;
 
 use crate::Digest;
 use crate::hash::tagged_digest;
-use crate::keys::{Rule, RuleError, RuleTable, SortError};
+use crate::keys::{Name, Rule, RuleError, RuleTable, SortError};
 use crate::transform::Ownership;
 use crate::wire::Encoder;
 
@@ -38,6 +39,129 @@ pub const RULES_V4_TAG: &str = "slip.rules.v4";
 /// (`spec/verify.md` §2, WP-223): `H("slip.rules.v5", rules, owned,
 /// readonly, rebuilt, existing, existing_local, existing_openings)`.
 pub const RULES_V5_TAG: &str = "slip.rules.v5";
+
+/// One added namespace-scope using-declaration. Both namespaces are named
+/// by their unmapped post-image keys.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Forwarder {
+    pub scope: Digest,
+    pub qualifier: Digest,
+    pub name: Name,
+}
+
+impl Forwarder {
+    /// Stable identity shared by the declared changes and Verify reports.
+    pub fn id(&self) -> Digest {
+        let mut e = Encoder::new();
+        self.encode(&mut e);
+        tagged_digest("slip.forwarder.v1", e.as_bytes())
+    }
+
+    pub(crate) fn encode(&self, e: &mut Encoder) {
+        e.digest(&self.scope).digest(&self.qualifier);
+        self.name.encode(e);
+    }
+}
+
+/// Verify-only typed evidence read from a post-image using-declaration
+/// unit and its shadows. This is local to the checked parse.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwarderEvidence {
+    pub forwarder: Forwarder,
+    pub file: Vec<u8>,
+    pub offset: Option<u64>,
+    pub unit: Option<Digest>,
+    pub check: Result<ForwarderUnits, (ForwarderReason, &'static str)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ForwarderReason {
+    NamesNothing,
+    Conflict,
+    OutsideMirror,
+    NotFunction,
+    Hidden,
+}
+
+impl ForwarderReason {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::NamesNothing => "names_nothing",
+            Self::Conflict => "conflict",
+            Self::OutsideMirror => "outside_mirror",
+            Self::NotFunction => "not_function",
+            Self::Hidden => "hidden",
+        }
+    }
+
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        Some(match tag {
+            "names_nothing" => Self::NamesNothing,
+            "conflict" => Self::Conflict,
+            "outside_mirror" => Self::OutsideMirror,
+            "not_function" => Self::NotFunction,
+            "hidden" => Self::Hidden,
+            _ => return None,
+        })
+    }
+}
+
+/// One physical declaration in the bound post parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ForwarderPoint {
+    pub forwarder: Digest,
+    pub file: Digest,
+    pub offset: u64,
+}
+
+/// A shadow's terminal and the exact using declarations it traverses.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ForwarderChain {
+    pub entity: Digest,
+    pub steps: Vec<ForwarderPoint>,
+}
+
+/// A written or specialized site within this reader's exact parse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ForwarderSite {
+    pub written: u64,
+    pub specialization: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwarderUnits {
+    /// Comparison keys of the declaration and its shadow units.
+    pub added: Vec<Digest>,
+    /// Unmapped keys detect a pre-existing declaration whose comparison
+    /// key changes with its namespace.
+    pub unmapped: Vec<Digest>,
+    /// Comparison keys of each namespace function the shadows target.
+    pub targets: Vec<Digest>,
+    /// Raw keys of targets physically in the migration destination. A
+    /// pre-image unit at any of these keys proves a resident.
+    pub destination: Vec<Digest>,
+    /// Comparison and raw declaration keys for all the other chain steps.
+    pub required_new: Vec<Digest>,
+    pub chains: Vec<ForwarderChain>,
+    /// Kiln answers for uses of this using-declaration in the post parse.
+    pub routes: Vec<ForwarderRoute>,
+    pub listed: Vec<ForwarderSite>,
+    pub unlisted: Vec<ForwarderSite>,
+}
+
+/// One forwarder use certified by Kiln's written-reference route table.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ForwarderRoute {
+    pub file: Digest,
+    pub lo: u64,
+    pub hi: u64,
+    /// The specialization row number within the bound parse, when present.
+    pub specialization: Option<u64>,
+    /// The enclosing comparison unit, when the digest walk names one.
+    pub holder: Option<Digest>,
+    pub entity: Digest,
+    pub chain: Vec<Digest>,
+}
 
 /// One entry of [`Declared::existing_local`] (`spec/verify.md` §2, WP-144):
 /// a local entity that was already in the target namespace before the edit,
@@ -104,6 +228,7 @@ pub struct Declared {
     existing_local: Vec<ExistingLocal>,
     tokens: Vec<Token>,
     existing_openings: Vec<ExistingOpening>,
+    forwarders: Vec<Forwarder>,
 }
 
 /// Lists that cannot be declared changes.
@@ -193,6 +318,7 @@ impl Declared {
             existing_local: Vec::new(),
             tokens: Vec::new(),
             existing_openings: Vec::new(),
+            forwarders: Vec::new(),
         })
     }
 
@@ -253,7 +379,16 @@ impl Declared {
         Ok(Declared { existing_openings, ..self })
     }
 
+    /// The same, with forwarders strictly ascending by their three fields.
+    pub fn with_forwarders(self, forwarders: Vec<Forwarder>) -> Result<Self, DeclaredError> {
+        if let Some(index) = forwarders.windows(2).position(|pair| pair[0] >= pair[1]) {
+            return Err(DeclaredError::NotAscending { list: "forwarders", index: index + 1 });
+        }
+        Ok(Declared { forwarders, ..self })
+    }
+
     /// A value whose lists the caller has checked.
+    #[allow(clippy::too_many_arguments, reason = "the fields of the DECL container")]
     pub(crate) fn from_checked(
         rules: RuleTable,
         [changed, created, removed, kept]: [Vec<Digest>; 4],
@@ -262,6 +397,7 @@ impl Declared {
         existing_local: Vec<ExistingLocal>,
         tokens: Vec<Token>,
         existing_openings: Vec<ExistingOpening>,
+        forwarders: Vec<Forwarder>,
     ) -> Declared {
         Declared {
             rules,
@@ -274,6 +410,7 @@ impl Declared {
             existing_local,
             tokens,
             existing_openings,
+            forwarders,
         }
     }
 
@@ -407,5 +544,11 @@ impl Declared {
     /// `(ns_key, file)` entries enumerated from map shards. Presence-only.
     pub fn existing_openings(&self) -> &[ExistingOpening] {
         &self.existing_openings
+    }
+
+    /// Added namespace function forwarders. The enclosing Declared content
+    /// ID binds the list to the exact Verify attempt.
+    pub fn forwarders(&self) -> &[Forwarder] {
+        &self.forwarders
     }
 }

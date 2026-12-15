@@ -18,6 +18,7 @@ pub mod digests;
 pub mod edits;
 pub mod editset;
 pub mod formats;
+pub mod forwarders;
 pub mod hash;
 pub mod json;
 pub mod keys;

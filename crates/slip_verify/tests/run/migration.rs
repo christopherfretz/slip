@@ -439,6 +439,97 @@ fn physical_diagnostics_cover_only_exact_candidates_and_their_readers() {
 }
 
 #[test]
+fn forwarder_blame_binds_primary_and_note_to_edited_bytes_in_the_exact_reader() {
+    use std::collections::BTreeSet;
+
+    use slip_model::declared::ForwarderReason;
+    use slip_model::hash::content_digest;
+    use slip_model::{Counter, DiagnosticPoint, MigrationDiagnostic};
+    use slip_verify::forwarders::ForwarderObservation;
+    use slip_verify::run::migration::ForwarderDiagnostic;
+
+    let observe = |offset| Counter {
+        name: ForwarderObservation {
+            forwarder: d(20),
+            file: content_digest(FILE),
+            offset,
+            targets: vec![d(21)],
+        }
+        .counter_name(),
+        value: 1,
+    };
+    let diagnose = |reader_binding| {
+        let mut report = report(false, false);
+        let mut clean = verified(1);
+        clean.counters.extend([observe(10), observe(11)]); // EOF is not a statement location.
+        clean.counters.sort_unstable();
+        add_parse(&mut report, 0, clean);
+        let mut failed = unparsed_shard(2, Status::Diagnosed, "diagnosed runner");
+        failed.inputs = Some(vec![FileRef { path: FILE.to_vec(), size: 11, content: d(0xcd) }]);
+        failed.binding.as_mut().unwrap().overlay = Some(IMAGE);
+        failed.outcome.errors = 3;
+        report.add_at(1, &failed.observer, MAIN, Some(&failed), MAP_OK);
+        failed.binding.as_mut().unwrap().overlay = Some(reader_binding);
+        let point = |offset| DiagnosticPoint { input: 0, offset };
+        report.migration_diagnostics(
+            1,
+            &failed,
+            None,
+            &[
+                MigrationDiagnostic {
+                    primary: point(1),
+                    candidates: vec![],
+                    notes: vec![],
+                    names_nothing: false,
+                },
+                MigrationDiagnostic {
+                    primary: point(4),
+                    candidates: vec![],
+                    notes: vec![point(3), point(10)],
+                    names_nothing: false,
+                },
+                MigrationDiagnostic {
+                    primary: point(10),
+                    candidates: vec![],
+                    notes: vec![],
+                    names_nothing: true,
+                },
+            ],
+        );
+        report.migration_verdicts(input(&[])).unwrap()
+    };
+    let judged = diagnose(IMAGE);
+    assert_eq!(judged.forwarder_observations.keys().copied().collect::<Vec<_>>(), [d(1)]);
+    assert_eq!(judged.forwarder_observations[&d(1)].len(), 1);
+    assert_eq!(
+        judged.verdict,
+        RunVerdict::NotVerified,
+        "the diagnosed reader still blocks final acceptance"
+    );
+    assert_eq!(
+        judged.forwarder_diagnostics[&d(2)],
+        [
+            ForwarderDiagnostic {
+                primary: None,
+                primary_reason: ForwarderReason::Conflict,
+                notes: BTreeSet::new()
+            },
+            ForwarderDiagnostic {
+                primary: None,
+                primary_reason: ForwarderReason::Conflict,
+                notes: [(0, 10)].into()
+            },
+            ForwarderDiagnostic {
+                primary: Some((0, 10)),
+                primary_reason: ForwarderReason::NamesNothing,
+                notes: BTreeSet::new()
+            },
+        ],
+    );
+    assert!(diagnose(d(32)).forwarder_diagnostics.is_empty());
+}
+
+#[test]
 fn ambiguity_notes_require_an_unchanged_primary_and_competing_declaration() {
     use slip_model::{DiagnosticPoint, MigrationDiagnostic};
 
@@ -496,7 +587,7 @@ fn ambiguity_notes_require_an_unchanged_primary_and_competing_declaration() {
             0,
             &failed,
             Some(&pre),
-            &[MigrationDiagnostic { primary, candidates }],
+            &[MigrationDiagnostic { primary, candidates, notes: Vec::new(), names_nothing: false }],
         );
         report.migration_verdicts(input(&[])).unwrap().ambiguity_candidates
     };

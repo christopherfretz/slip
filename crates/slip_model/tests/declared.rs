@@ -10,7 +10,7 @@ use std::path::Path;
 use slip_model::Digest;
 use slip_model::container::{HEADER_LEN, TRAILER_LEN, Writer};
 use slip_model::declared::{
-    Declared, DeclaredError, ExistingLocal, ExistingOpening, RULES_V2_TAG, RULES_V3_TAG,
+    Declared, DeclaredError, ExistingLocal, ExistingOpening, Forwarder, RULES_V2_TAG, RULES_V3_TAG,
     RULES_V4_TAG, RULES_V5_TAG,
 };
 use slip_model::formats::{JsonFormError, content_id, dump, undump};
@@ -888,12 +888,12 @@ fn rejects_wrong_kind() {
 
 // model §5.3: a wrong version is UnsupportedVersion at byte 12. Version 4
 // is read since WP-144 (`declared_v4_*`), version 5 since WP-154
-// (`declared_v5_*`), and version 6 since WP-223 (`declared_v6_*`); 7 is the
+// (`declared_v5_*`), version 6 since WP-223, and version 7 adds forwarders. 8 is the
 // first unknown one.
 #[test]
 fn rejects_wrong_version() {
     let payload = raw_payload(&[], [&[], &[], &[]]);
-    for version in [0u32, 7] {
+    for version in [0u32, 8] {
         let mut bytes = file(*b"DECL", 1, &[(1, &payload)]);
         bytes[12..16].copy_from_slice(&version.to_le_bytes());
         let e = Declared::from_bytes(&bytes).unwrap_err();
@@ -902,6 +902,42 @@ fn rejects_wrong_version() {
         set(&mut v, &["version"], Value::Int(i128::from(version)));
         assert_eq!(Declared::from_json(&v).unwrap_err().path, "version");
     }
+}
+
+#[test]
+fn declared_v7_forwarders_round_trip_including_operator_names() {
+    let base = Declared::new(
+        vec![rule(
+            Parent::Root,
+            KeyKind::Namespace,
+            id("acme"),
+            None,
+            (Parent::Root, id("legacy")),
+        )],
+        vec![],
+        vec![],
+        vec![],
+    )
+    .unwrap()
+    .with_files(Some(files()));
+    let named = Forwarder { scope: d(1), qualifier: d(2), name: id("f") };
+    let operator = Forwarder { scope: d(2), qualifier: d(1), name: Name::Operator(14) };
+    let declared = base.clone().with_forwarders(vec![named.clone(), operator.clone()]).unwrap();
+    let bytes = declared.to_bytes();
+    assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 7);
+    assert_eq!(Declared::from_bytes(&bytes).unwrap(), declared);
+    assert_eq!(Declared::from_json(&declared.to_json()).unwrap(), declared);
+    assert_eq!(undump(&parse(&dump(&bytes).unwrap())).unwrap(), bytes);
+    assert_ne!(named.id(), operator.id());
+    assert_eq!(base.clone().with_forwarders(vec![]).unwrap().to_bytes(), base.to_bytes());
+    assert!(base.clone().with_forwarders(vec![operator, named.clone()]).is_err(), "reverse order");
+    assert!(base.clone().with_forwarders(vec![named.clone(), named.clone()]).is_err(), "duplicate");
+    let same_scope = Forwarder { qualifier: named.scope, ..named.clone() };
+    let error = base.clone().with_forwarders(vec![same_scope]).unwrap().validate().unwrap_err();
+    assert!(error.contains("scope is its qualifier"), "{error}");
+    let nonfunction = Forwarder { name: Name::Anonymous, ..named };
+    let error = base.with_forwarders(vec![nonfunction]).unwrap().validate().unwrap_err();
+    assert!(error.contains("must name a namespace-scope function"), "{error}");
 }
 
 // model §10.2: only the writer's rendering of a Name or Parent is accepted.

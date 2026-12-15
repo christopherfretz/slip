@@ -272,6 +272,7 @@ mod wp383_tests;
 mod tests;
 
 pub use gpat::RelaxScope;
+pub mod forwarders;
 pub use kiln::ast::DeclId;
 pub use names::display_name;
 pub use ns_refs::{NamespaceOpening, NamespacePart};
@@ -733,5 +734,5 @@ pub fn digest_relaxed(
     kept: &[Digest],
     relax: Relax<'_>,
 ) -> Output {
-    walk::run_relaxed(input, options, kept, Some(relax), |_, _, o| o)
+    walk::run_relaxed(input, options, kept, Some(relax), |_, _, o, _| o)
 }

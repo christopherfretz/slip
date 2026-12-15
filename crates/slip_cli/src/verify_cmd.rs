@@ -723,7 +723,12 @@ mod tests {
         std::fs::write(&path, original).unwrap();
         let bound = Some(MapShard::Read { status: Status::Ok, id });
         let point = DiagnosticPoint { input: 0, offset: 1 };
-        let notes = [MigrationDiagnostic { primary: point, candidates: vec![point] }];
+        let notes = [MigrationDiagnostic {
+            primary: point,
+            candidates: vec![point],
+            notes: Vec::new(),
+            names_nothing: false,
+        }];
         assert!(diagnostic_pre(&store, plan, 0, &observer, bound, &notes).unwrap().is_some());
 
         std::fs::write(path, map(1)).unwrap();

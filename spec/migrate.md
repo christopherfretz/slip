@@ -1044,8 +1044,16 @@ leaves these definition-time candidates in the set. ADL and directive
 routes keep their existing rules.
 
 The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
-one `ord_ns` route per row. Rows are separate requirements, so every
-recorded pair must stay on one side. An unavailable route record or
+one `ord_ns` route per row. Legacy rows require their pairs to stay on
+one side. A forwarder-aware payload starts with a zero byte, followed by
+the length-prefixed legacy payload and a non-empty sorted list of
+`(holder key, candidate key, site offset, status)` incidences. A zero
+status carries the candidate's Kiln designator. Other statuses mark an
+unnamed namespace, a route through an existing using-declaration or
+using-directive, or a name outside the namespace-function class. Every
+keyed pair has an incidence. The
+incidences retain every site even when the legacy rows coalesce a pair.
+An unavailable route record or
 canonical endpoint for an applicable candidate fails closed as
 `ordinary_lookup_unknown`. For an operator held by a function-prototype
 parameter, the extract uses the canonical text owner from Kiln's
@@ -1053,6 +1061,27 @@ parameter, the extract uses the canonical text owner from Kiln's
 same `ordinary_lookup_unknown` refusal for every prototype parameter.
 The extract reads Kiln's facts without performing lookup or comparing
 names. The fold checks the units and enforces the pairs in S6 (§4.3).
+
+#### Kind 38 — `forwarder_introductions`
+
+A forwarder-enabled survey and each lift map record Kiln WP-5266's first
+qualified `Member` introduction of a function in the translation unit.
+The opening and declaration are directly written in the same owned file
+and entry. Friends, block declarations, specializations and shadows do
+not supply these introductions. Rows from different observers contribute
+the union of first introductions. A missing introduction keeps the tie.
+
+```
+IntroductionsFact := members: list<(key: digest, opening: uv, lo: uv, hi: uv)>
+                     limits: list<(name: Designator, cause: u8)>
+```
+
+Both lists are strictly ascending. Each member satisfies `opening < lo < hi`.
+Cause 0 records a non-function found in the candidate's namespace table,
+and cause 1 records a resident of that name in the corresponding
+destination namespace. The destination name is recorded in the original
+namespace coordinates. Inline and unnamed namespaces and candidates
+reached by a pre-existing using-declaration or directive keep their ties.
 
 #### Kind 32 — `destination` (`FACT_KIND_DESTINATION`, WP-193 fix round 2)
 
@@ -1820,7 +1849,15 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    reason>; arm <arm>)`, the reason and arm being the stay explanation's
    (`StayWhy`). The counter `m4.fold.outside_only` (present only when the policy
    has an `only` entry) counts the units the arm seeds, whatever else holds them.
-5. **S6 (`S6Pin`)**: every entity in `pins` stays.
+5. **S6 (`S6Pin`)**: every entity in `pins` stays. Definition-time
+   ordinary lookup pairs (kind 35) normally hold both endpoints on one
+   side. With D-2a enabled, a pair with a namespace-function designator
+   may instead use a forwarder on the side of its holder. Both endpoints
+   need migration keys and all recorded sites need a certified W1 cut.
+   S4 and pairs with fixed or pinned endpoints follow their ordinary
+   holds. A static limit or an unavailable cut reinstates the ordinary
+   tie. The fold repeats the fixed point until every split ordinary
+   pair has a forwarder request.
 6. **S8 (`S8Frozen`, Design 11 §1)**: the fold takes a frozen set of selected
    observer IDs and their first failed maps through `FoldOptions::frozen`. It
    uses the canonical owned input paths of the round-zero survey shards to
@@ -2303,6 +2340,38 @@ MacroRootCuts := cuts: list<MacroRootCut>  non-empty; strictly ascending by root
 MacroRootCut  := first_mover: uv           strictly after the root's open_offset
                  root: RootMoverSet       the block list may be empty
 ```
+
+**Definition-time forwarders (root extension 34, file extension 43).**
+Root extension 34 selects D-2a and records the sorted reinstated pairs
+with their first replan reason. It is present even with an empty set.
+File extension 43 records the planned using-declarations, ordered by
+opening, insertion offset, W1 half, and target designator. Each entry
+lists the file, offset, holder and candidate of every served lookup.
+A-next groups by seam, namespace, name and direction. For each first
+introduction, the forwarder is placed on the first W1 seam after its
+maximal same-side run, in the candidate's file. A closing cut is also
+available when there is no later W1 seam inside the opening. The map
+binds that cut to Kiln's written closing token and asks the placement
+query for that exact opening. The using-declaration occupies a counterpart
+segment containing no source declarations. If the physical chain has to
+reopen to close the original braces, it reopens on its original planned
+side. The half and cut wire discriminants are 4 and 5 for lead and trail,
+2 and 3 for closing cuts into the old and new counterpart, and 0 and 1
+for decoding legacy W1 placements. The map attaches the served endpoints
+to the insertion's subjects. A cut without a certificate restores the tie.
+
+The run option `--forwarders=off|on` defaults to `off`, which leaves
+kind 35 as same-side ties. A lift round emits `forwarders-explain.<round>`
+with the planned blocks, served lookup sites and the exact post-image
+routes observed by Kiln. Its summary reports blocks, names, forwarded
+entities, bridged sites and reinstatement reasons. The lift limit is
+10% of owned units, counted by distinct forwarded entities in the final
+receipts. `forwarders.tsv` and the lift summary advertise the statements,
+terminal entities with chains, readers, and listed and unlisted sites.
+The summary reports moved
+percentages over all owned units and over the movable subset, excluding
+the structural holds S1g, S2, S3 and S8 and the S7 dependents of read-only
+primaries.
 
 ### 4.5 Pluggable fold rules
 
@@ -4440,6 +4509,49 @@ The final `pin none` sites are eligible for the budget in §8.3. A site
 with one or more recorded pins does not become residue because those pins
 failed to make progress.
 
+D-2 uses kind-35 pairs only. With `--forwarders on`, the ordinary migration
+runs first with forwarders disabled. The accepted overlay is committed to
+the store as the floor before any lift work. If the floor is unavailable,
+the run returns the ordinary result. The lift uses the same survey and
+separate pins, directive fallbacks, rungs and budgets. It starts with an
+empty pin set unless `--lift-from floor` requests the floor's pins. The
+accepted lift replaces the floor only when it moves strictly more owned
+entities, forwards at most ten percent of them and preserves every
+accepted observer of the floor. Verify compares both exact images using
+their own DECL and obligations. A regression retains the entire floor.
+The summary reports both stages and `result.stage`. The patch, VFS overlay and DECL come from
+the selected stage.
+
+A failed forwarder reinstates its kind-35 pairs. A diagnostic in the
+exact inserted range or a conflict note naming it identifies a failed
+statement. Typed forwarder checks name the physical statement and reason.
+The final image requires fresh receipts for every statement from every
+reader. A chain can follow another declared forwarder to an existing
+pre-image namespace function, including one on the starting side. The
+actual shadows can include additional matching functions. Site outcome
+checks still compare every binding, specialization and value. Unlisted
+Kiln routes contribute to the advertisement count. If the pass refutes a statement, keep the
+ordinary verdicts and repairs for unblamed sites and adopt their pins in
+the same round. A site listed for that forwarder is blamed on the
+refuted statement, as is a blinded site when every error of every
+blinding reader is inside a refuted statement. Those sites keep their
+rungs and supply no pins in that pass.
+
+Give ordinary repairs a chance to resolve an unlocated parse error.
+If the lift stalls with that error, restore the ties for forwarders or
+bridged sites in its file, then for forwarders seen by its reader if the
+file supplies no such ties. If neither supplies ties, stop the lift.
+A pass that reinstates a refuted forwarder spends `--forwarder-rounds`
+(default six) in place of a D-1 ladder pass. If the pass restores a
+new tie within that budget, the refold does not also consume an ordinary
+`--max-rounds` slot. Any independent ordinary pins from that pass still
+join before the refold and count against the pin limit. Once the
+forwarder budget is exhausted, restore the ties for statements that no
+pass has proved when a pass refutes a forwarder. That restoration cannot
+extend the round cap. Check the exact last lift image even after the
+ladder budget is spent. A lift that hits its round cap or ends with an
+unchecked image leaves the committed floor as the result.
+
 After D-1 exhausts the rungs or the judge budget, apply this same pin order
 using the site's recorded facts and refusal. Only an ordinary new pin or
 directive fallback triggers another fold. A judge failure without an exact
@@ -4448,8 +4560,8 @@ migration preserves the failure under the ordinary verification rules.
 After the pin loop settles, an eligible located `pin none` can fall through
 to D-3 (§8.3). Only the configured residue budget may admit that site. If it
 does, use the lowest admissible unrefuted rung of the site's ladder if
-available, or keep the original bytes as §8.3 permits. D-2 forwarders are
-outside this decision.
+available, or keep the original bytes as §8.3 permits. A D-3 residue
+decision cannot authorize an image carrying an uncertified forwarder.
 
 ### 11.10 Floor and placement
 

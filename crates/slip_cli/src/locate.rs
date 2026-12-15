@@ -275,7 +275,9 @@ pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &
     for f in findings.iter_mut().take(locate) {
         let Some(key) = f.key else { continue };
         let name = pre.and_then(|p| p.name(&key)).or_else(|| post.name(&key));
-        if let Some(name) = name {
+        if f.name.is_empty()
+            && let Some(name) = name
+        {
             cut(name).clone_into(&mut f.name);
         }
         f.location = place(f, &key, pre, post);

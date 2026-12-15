@@ -5996,3 +5996,6 @@ fn wp189_fr2_mf3_main_file_pattern_e2e() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[path = "verify/forwarders.rs"]
+mod forwarders;

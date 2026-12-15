@@ -16,12 +16,13 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::hash::BuildHasher;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+use slip_digest::forwarders::Projection;
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
     Requirement, Spelling, WalkInputs, check_pre_string_claims,
@@ -29,7 +30,7 @@ use slip_digest::spelling::{
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
-    RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
+    RelaxSide, RelaxTables, digest, digest_relaxed, markable_edits_from_overlay,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
@@ -55,6 +56,9 @@ use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
     comparable, compare_groups_full, compare_groups_with_alternates, names_changed, unverifiable,
     verdict, verified,
+};
+use slip_verify::forwarders::{
+    ForwarderObservation, ForwarderSiteReceipt, ForwarderUse, REFUSED_COUNTER_PREFIX, chain_counter,
 };
 use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
@@ -98,11 +102,6 @@ struct Pre {
 /// What the closure of step 4's parse gives back: the pre-image's
 /// digests, the comparison, and the pre side of localisation when the
 /// comparison has a finding to name.
-type PreParse =
-    (Digests, Result<Comparison, CompareError>, Option<locate::Side>, Vec<outcome::KeyFacts>);
-
-/// What step 4 gives when its guards hold: the comparison, and the pre
-/// side of step 6.
 type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImage);
 
 /// What step 5's tier (`spec/verify.md` §4 step 5, WP-342) reads of step
@@ -111,6 +110,8 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImag
 struct PreImage {
     digests: Digests,
     keys: Vec<outcome::KeyFacts>,
+    forwarder_counters: Vec<Counter>,
+    forwarders_checked: bool,
 }
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
@@ -202,7 +203,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
     }
-    let Some((mut output, lookups)) = output else {
+    let Some(((mut output, forwarder_projection), lookups)) = output else {
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
     // WP-118: what the walk says of the rebuilt files: section 33 from it
@@ -273,15 +274,12 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
 
     // Step 3: the sums.
     let g = match at_sums(pre_digests, &post.digests) {
-        AtSums::Equal => return Ok(post.finish(&mut shard, verified(pre.id, rules_id))),
+        AtSums::Equal if forwarder_projection.is_none() => {
+            return Ok(post.finish(&mut shard, verified(pre.id, rules_id)));
+        }
+        AtSums::Equal => Vec::new(),
         AtSums::Differing(g) => g,
     };
-    if g.is_empty() {
-        // `at_sums` names a group whenever the `tu` digests differ or a
-        // group is flagged, and `comparable` tied each `tu` to its groups:
-        // an empty `G` here is a defect, not a comparison of nothing.
-        return Err("at_sums gave no differing group for sums that differ".to_owned());
-    }
     post.differing = g.len() as u64;
 
     // Step 4: the pre-image, and R1, G2, R2.
@@ -309,9 +307,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         ns_used,
         &edits,
         &post_held,
+        forwarder_projection.as_deref(),
     )?;
     post.reparsed += 1;
-    let (comparison, pre_side, pre_image) = match parsed {
+    let (comparison, pre_side, mut pre_image) = match parsed {
         Ok(parsed) => parsed,
         Err(reason) => return unverifiable_now(post, shard, &reason),
     };
@@ -327,8 +326,27 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     post.operands_one_sided = comparison.operands_one_sided;
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`.
-    post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
-    drop(pre_image);
+    let projected = forwarder_projection
+        .as_ref()
+        .filter(|_| pre_image.forwarders_checked)
+        .and_then(|projection| projection.proposed.as_ref());
+    if let Some(projected) = projected {
+        let groups = match at_sums(&pre_image.digests, &projected.digests) {
+            AtSums::Equal => Vec::new(),
+            AtSums::Differing(groups) => groups,
+        };
+        post.outcome = tier(
+            &comparison.findings,
+            &groups,
+            &pre_image,
+            &pre.shard.counters,
+            &post,
+            &projected.digests,
+        );
+    } else if forwarder_projection.is_none() {
+        post.outcome =
+            tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post, &post.digests);
+    }
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
     // Step 6: names, from a second parse of the post-image; G3.
@@ -357,6 +375,14 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
                 post.operands_one_sided = 0;
                 v = unverifiable("post-image: changed during the job", pre.id, rules_id);
             }
+        }
+    }
+    if v.kind != VerdictKind::Unverifiable {
+        post.counters.append(&mut pre_image.forwarder_counters);
+        if let Some(projected) = projected
+            && let Some(rule_use) = &mut post.rule_use
+        {
+            projected.apply_rule_use(rule_use);
         }
     }
     Ok(post.finish(&mut shard, v))
@@ -529,7 +555,7 @@ fn post_walk(
     round: u64,
     detail: Detail<'_>,
     existing_openings: &[ExistingOpening],
-) -> Result<(Shard, Option<(Output, Lookups)>), String> {
+) -> Result<(Shard, Option<(PostDigests, Lookups)>), String> {
     let (rules, files) = (params.declared.rules(), params.declared.files());
     let kept = params.declared.kept();
     let existing = params.declared.existing();
@@ -571,15 +597,15 @@ fn post_walk(
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
-                    match tables {
-                        Some(t) => digest_relaxed(
-                            input,
-                            &options,
-                            kept,
-                            Relax::production(t).with_main(unit.private_main_file()),
-                        ),
-                        None => digest_kept(input, &options, kept),
-                    }
+                    let relax =
+                        tables.map(|t| Relax::production(t).with_main(unit.private_main_file()));
+                    slip_digest::forwarders::digest(
+                        input,
+                        &options,
+                        kept,
+                        relax,
+                        params.declared.forwarders(),
+                    )
                 });
                 (out, unit.lookups().cloned())
             })
@@ -609,9 +635,12 @@ fn binding(params: &Params) -> Binding {
     Binding { overlay: params.image.overlay_id(), declared: params.declared_id, pre: params.pre }
 }
 
+/// The strict walk and any comparison-only proposal from the same parse.
+type PostDigests = (Output, Option<Box<Projection>>);
+
 /// Step 1's shard, the walk's output with the lookups when it ran, and
 /// with an overlay image what [`Through`] adds.
-type Step1<'o> = (Shard, Option<(Output, Lookups)>, Option<Through<'o>>);
+type Step1<'o> = (Shard, Option<(PostDigests, Lookups)>, Option<Through<'o>>);
 
 /// Step 1 (§5.2): [`post_walk`] for a tree; for an overlay image,
 /// [`overlay_walk`] with the blobs this observer reads ([`Loaded`], made
@@ -659,7 +688,7 @@ struct Through<'o> {
 
 /// The walk's result in the loading loop's last parse: the walk's output
 /// and, with obligations, the checks of §10.2 with each obligation's index.
-type Checked = (Output, Option<Result<(Vec<Spelling>, Vec<u64>), String>>);
+type Checked = (PostDigests, Option<Result<(Vec<Spelling>, Vec<u64>), String>>);
 
 /// What the closure of one parse of the loading loop gives back: how each
 /// input was read, the overlay files to give next, and (in the last parse,
@@ -760,16 +789,17 @@ fn overlay_walk<'o>(
                         reach_net: false,
                         owned_lists: false,
                     };
-                    let output = match tables {
-                        Some(t) => digest_relaxed(
-                            input,
-                            &options,
-                            kept,
-                            Relax::for_strings(t, RelaxSide::Post, &edits)
-                                .with_main(unit.private_main_file()),
-                        ),
-                        None => digest_kept(input, &options, kept),
-                    };
+                    let relax = tables.map(|t| {
+                        Relax::for_strings(t, RelaxSide::Post, &edits)
+                            .with_main(unit.private_main_file())
+                    });
+                    let output = slip_digest::forwarders::digest(
+                        input,
+                        &options,
+                        kept,
+                        relax,
+                        params.declared.forwarders(),
+                    );
                     let checked = obligated.then(|| {
                         let (obligations, mut indices) = l.obligations(unit.inputs())?;
                         let (heads, head_indices) = l.heads(unit.inputs())?;
@@ -1013,6 +1043,7 @@ fn pre_image(
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
+    forwarder_projection: Option<&Projection>,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -1027,7 +1058,7 @@ fn pre_image(
         existing: &[],
         existing_local: &[],
         existing_openings: &[],
-        detail: Detail::Groups(g),
+        detail: if forwarder_projection.is_some() { Detail::All } else { Detail::Groups(g) },
         names: false,
         rule_use: false,
         reach_net: false,
@@ -1039,7 +1070,7 @@ fn pre_image(
     // L0: the digest's ledger of written names reads the table (`image::parse_with`).
     base.written = true;
     let parse_opts = job_parse_options_for(&params.declared, base, sites_on);
-    let (pre_shard, parsed): (Shard, Option<PreParse>) = {
+    let (pre_shard, parsed): (Shard, Option<Compared>) = {
         let (shard, ran) = params.image.parse_unit(
             observer,
             Side::Pre,
@@ -1087,7 +1118,15 @@ fn pre_image(
                         let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
                             post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-                        let comparison = if relax_on {
+                        let refusals = forwarder_projection.map_or_else(Vec::new, |projection| {
+                            slip_verify::forwarders::check(&out.digests, &projection.evidence)
+                        });
+                        let projected = forwarder_projection
+                            .filter(|_| refusals.is_empty())
+                            .and_then(|projection| projection.proposed.as_ref());
+                        let mut comparison = if let Some(proposed) = projected {
+                            compare_projected(&out.digests, &proposed.digests, &exemptions)
+                        } else if relax_on {
                             let pre_held = check_pre_string_claims(unit, input, edits);
                             let claim_holds =
                                 |id: u64| post_held.contains(&id) && pre_held.contains(&id);
@@ -1114,6 +1153,35 @@ fn pre_image(
                         } else {
                             compare_groups_with_alternates(&pre_g, &post_g, post_alts, &exemptions)
                         };
+                        let mut forwarder_counters =
+                            forwarder_projection.map_or_else(Vec::new, |p| {
+                                let rejected = refusals.iter().map(|(r, _)| r.index).collect();
+                                forwarder_counters(&p.evidence, &rejected)
+                            });
+                        if let Ok(comparison) = &mut comparison {
+                            for (refusal, finding) in refusals {
+                                forwarder_counters.push(format!(
+                                    "{REFUSED_COUNTER_PREFIX}{}",
+                                    refusal.forwarder.id()
+                                ));
+                                if let Some(physical) = refusal.physical {
+                                    forwarder_counters.push(physical.counter_name());
+                                }
+                                comparison
+                                    .findings
+                                    .retain(|f| (f.kind, f.key) != (finding.kind, finding.key));
+                                comparison.findings.push(finding);
+                            }
+                            comparison.findings.sort_by(|a, b| {
+                                (a.kind.rank(), &a.file, a.key).cmp(&(
+                                    b.kind.rank(),
+                                    &b.file,
+                                    b.key,
+                                ))
+                            });
+                        }
+                        forwarder_counters.sort_unstable();
+                        forwarder_counters.dedup();
                         let side = match &comparison {
                             Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
                                 let keys = locate::wanted(
@@ -1125,7 +1193,19 @@ fn pre_image(
                             _ => None,
                         };
                         let keys = key_facts(&out);
-                        (out.digests, comparison, side, keys)
+                        (
+                            comparison,
+                            side,
+                            PreImage {
+                                digests: out.digests,
+                                keys,
+                                forwarder_counters: forwarder_counters
+                                    .into_iter()
+                                    .map(|name| Counter { name, value: 1 })
+                                    .collect(),
+                                forwarders_checked: projected.is_some(),
+                            },
+                        )
                     })
                 })
             },
@@ -1145,7 +1225,7 @@ fn pre_image(
             pre_shard.outcome.message
         )));
     }
-    let Some((pre_parsed, comparison, pre_side, pre_keys)) = parsed else {
+    let Some((comparison, pre_side, pre_image)) = parsed else {
         return Err("the pre-image parsed without error and the walk did not run".to_owned());
     };
     // G2.
@@ -1157,10 +1237,57 @@ fn pre_image(
     }
     // R2.
     let stored = pre.shard.digests.as_ref().map(without_units);
-    if stored.as_ref() != Some(&without_units(&pre_parsed)) {
+    if stored.as_ref() != Some(&without_units(&pre_image.digests)) {
         return Ok(Err("pre-image: its digests are not those of the map shard".to_owned()));
     }
-    Ok(Ok((comparison, pre_side, PreImage { digests: pre_parsed, keys: pre_keys })))
+    Ok(Ok((comparison, pre_side, pre_image)))
+}
+
+fn forwarder_counters(
+    evidence: &[slip_model::declared::ForwarderEvidence],
+    rejected: &BTreeSet<usize>,
+) -> Vec<String> {
+    let mut counters = Vec::new();
+    for (_, row) in evidence.iter().enumerate().filter(|(i, _)| !rejected.contains(i)) {
+        let (Some(offset), Ok(units)) = (row.offset, &row.check) else { continue };
+        let forwarder = row.forwarder.id();
+        let file = content_digest(&row.file);
+        let mut targets = units.targets.clone();
+        targets.sort_unstable();
+        targets.dedup();
+        let observation = ForwarderObservation { forwarder, file, offset, targets };
+        counters.push(observation.counter_name());
+        counters.extend(units.chains.iter().map(chain_counter));
+        counters.extend(
+            units
+                .listed
+                .iter()
+                .map(|&site| (site, true))
+                .chain(units.unlisted.iter().map(|&site| (site, false)))
+                .map(|(site, listed)| {
+                    ForwarderSiteReceipt { point: observation.point(), site, listed }.counter_name()
+                }),
+        );
+        counters.extend(
+            units
+                .routes
+                .iter()
+                .cloned()
+                .map(|route| ForwarderUse { forwarder, route }.counter_name()),
+        );
+    }
+    counters
+}
+
+fn compare_projected(
+    pre: &Digests,
+    projected: &Digests,
+    exemptions: &Exemptions,
+) -> Result<Comparison, CompareError> {
+    let pre_groups = pre.groups.iter().collect::<Vec<_>>();
+    let post_groups = projected.groups.iter().collect::<Vec<_>>();
+    let alternates = projected.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+    compare_groups_with_alternates(&pre_groups, &post_groups, alternates, exemptions)
 }
 
 /// What the post shard is made of, gathered along the steps.
@@ -1510,12 +1637,13 @@ fn tier(
     pre: &PreImage,
     pre_counters: &[Counter],
     post: &Post,
+    post_digests: &Digests,
 ) -> Option<Result<ByOutcome, outcome::Refused>> {
     tier_of(
         findings,
         g,
         TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
-        TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
+        TierSide { digests: post_digests, keys: &post.outcome_keys, counters: &post.counters },
         post.relaxed.len(),
     )
 }
@@ -1572,7 +1700,7 @@ fn pending_section(p: &slip_digest::OwnershipPending) -> slip_model::ownership::
 fn cmdline_skipped_section(
     groups: &[slip_digest::CmdlineSkippedGroup],
 ) -> Option<Vec<slip_model::ownership::CmdlineSkipped>> {
-    type SiteMap = BTreeMap<(Vec<u8>, u64, u64), (u64, std::collections::BTreeSet<String>)>;
+    type SiteMap = BTreeMap<(Vec<u8>, u64, u64), (u64, BTreeSet<String>)>;
     let mut by_site: SiteMap = BTreeMap::new();
     for g in groups {
         if g.count == 0 {

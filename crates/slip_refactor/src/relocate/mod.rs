@@ -11,9 +11,11 @@ mod destination;
 pub mod directives;
 mod existing;
 pub(crate) mod fates;
+mod forwarders;
 #[doc(hidden)]
 pub mod harness;
 mod holds;
+mod introductions;
 mod keyless;
 mod macro_openings;
 mod members;
@@ -197,6 +199,29 @@ pub fn extract_facts_from_digest(
     ownership: &Ownership,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<ObserverFacts, String> {
+    extract_facts_with_forwarder_introductions(
+        unit,
+        digest_out,
+        rule,
+        ownership,
+        subject_path,
+        false,
+    )
+}
+
+/// As [`extract_facts_from_digest`], with optional Kiln introduction rows for the lift survey.
+///
+/// # Errors
+/// As [`extract_facts_from_digest`].
+#[allow(clippy::too_many_lines, reason = "assembles file facts from the unit's extract passes")]
+pub fn extract_facts_with_forwarder_introductions(
+    unit: &Unit<'_>,
+    digest_out: &slip_digest::Output,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    forwarders: bool,
+) -> Result<ObserverFacts, String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
     if !unit.ast().decl_extents.is_on() {
         return Err("extract_facts requires a unit parsed with ParseOptions::written".to_owned());
@@ -315,6 +340,13 @@ pub fn extract_facts_from_digest(
         let row = fact.into_row();
         owned_refs_bytes = owned_refs_bytes.saturating_add(row.payload.len() as u64);
         by_file.entry(file).or_default().push(row);
+    }
+    if forwarders {
+        for (file, fact) in
+            introductions::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache)
+        {
+            by_file.entry(file).or_default().push(fact);
+        }
     }
     let (blobs, blob_rows) = build_fact_blobs(by_file)?;
 

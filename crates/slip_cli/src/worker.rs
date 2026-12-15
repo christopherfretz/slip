@@ -31,7 +31,7 @@ use slip_model::transform::{Ownership, TransformKind};
 use slip_model::{Counter, Digest, Observer, Phase, Shard, Status, Transform};
 use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
-use crate::args::WorkerArgs;
+use crate::args::{SurveyRecords, WorkerArgs};
 use crate::image::Image;
 use crate::migrate_run::{placement, placement_census};
 use crate::verify_job::{Params, verify_caching_diagnostics};
@@ -89,7 +89,7 @@ pub struct MapTask {
     /// published as content-addressed `FactBlob`s and referenced by shard
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
-    survey_cover_records: bool,
+    survey_records: SurveyRecords,
     survey_placement: Option<(std::path::PathBuf, placement::Pass)>,
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
     /// under the stored basis (`docs/wp/WP-272.md`, N-D2).
@@ -294,13 +294,16 @@ impl Task for MapTask {
                     &mut self.published,
                 );
             }
-            if self.survey_cover_records && job.round != 0 {
-                return Err("cover records require a round-0 survey job".to_owned());
+            if job.round != 0
+                && (self.survey_records.cover_records
+                    || (self.survey_records.forwarders && self.survey_placement.is_none()))
+            {
+                return Err("survey records require a round-0 survey job".to_owned());
             }
             return map_shard_survey(
                 &job.observer,
                 job.round,
-                self.survey_cover_records,
+                self.survey_records,
                 rule,
                 (*files_id, ownership),
                 self.survey_placement.as_ref().map(|(dir, pass)| (dir.as_path(), pass)),
@@ -578,7 +581,7 @@ fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
 fn map_shard_survey(
     observer: &Observer,
     round: u64,
-    cover_records: bool,
+    SurveyRecords { cover_records, forwarders }: SurveyRecords,
     rule: &MigrateRule,
     (files_id, ownership): (Digest, &Ownership),
     placement: Option<(&std::path::Path, &placement::Pass)>,
@@ -621,13 +624,15 @@ fn map_shard_survey(
                 let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
                 let options = slip_refactor::relocate::digest_options(&rules, &ro);
                 let digest_out = slip_digest::digest(input, &options);
-                let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
-                    unit,
-                    &digest_out,
-                    rule,
-                    ownership,
-                    &classify_path,
-                )?;
+                let obs_facts =
+                    slip_refactor::relocate::extract_facts_with_forwarder_introductions(
+                        unit,
+                        &digest_out,
+                        rule,
+                        ownership,
+                        &classify_path,
+                        forwarders,
+                    )?;
                 let records = if cover_records {
                     let records = slip_digest::records::cover_records(input)?;
                     Some(crate::declare::cover_records::encode(&records))
@@ -662,6 +667,11 @@ fn map_shard_survey(
     };
     if shard.outcome.status == Status::Ok {
         shard.counters.extend(counters(&output));
+        if forwarders {
+            shard
+                .counters
+                .push(Counter { name: crate::survey_key::FORWARDER_SURVEY.to_owned(), value: 1 });
+        }
         let mut sink = StoreBlobSink { store, published };
         let facts_section = slip_refactor::relocate::publish_facts(&obs_facts, &mut sink)?;
         shard.facts = Some(facts_section);
@@ -875,6 +885,10 @@ fn map_shard_migrate_plan(
         .ok_or_else(|| format!("missing basis blob {}", mp.basis_id))?;
     let basis_root = slip_model::migrate::BasisRoot::from_bytes(&basis_bytes)
         .map_err(|e| format!("invalid basis {}: {e}", mp.basis_id))?;
+    let forwarders = basis_root
+        .extensions
+        .iter()
+        .any(|row| row.kind == slip_model::forwarders::BASIS_EXT_FORWARDER_STATE);
     let part_loader = StoreBasisLoader(store);
 
     let identity = |path: &[u8]| path.to_vec();
@@ -924,13 +938,15 @@ fn map_shard_migrate_plan(
                         let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
                         let options = slip_refactor::relocate::digest_options(&rules, &ro);
                         let digest_out = slip_digest::digest(input, &options);
-                        let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
-                            unit,
-                            &digest_out,
-                            rule,
-                            ownership,
-                            &classify_path,
-                        )?;
+                        let obs_facts =
+                            slip_refactor::relocate::extract_facts_with_forwarder_introductions(
+                                unit,
+                                &digest_out,
+                                rule,
+                                ownership,
+                                &classify_path,
+                                forwarders,
+                            )?;
                         Ok::<_, String>((digest_out, obs_facts))
                     })
                     .transpose()?;
@@ -1262,7 +1278,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
         let _ = crate::survey_key::running_image();
     }
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
-    task.map.survey_cover_records = args.survey_cover_records;
+    task.map.survey_records = args.survey_records;
     task.map.survey_placement = survey_placement;
     task.verify.closed_world = args.closed_world;
     task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);

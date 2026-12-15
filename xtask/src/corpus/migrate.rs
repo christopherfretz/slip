@@ -45,6 +45,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
+               [--forwarders <off|on>] [--forwarder-rounds <n>] [--lift-from floor]
                [--slip <path>] [--verify-timeout <seconds>] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
@@ -81,6 +82,10 @@ pub struct Options {
     pub closed_world: bool,
     pub max_rounds: u64,
     pub residue_budget: u64,
+    /// An explicit benchmark override. Without it, use the Slip binary's default.
+    pub forwarders: Option<bool>,
+    pub forwarder_rounds: Option<u64>,
+    pub lift_from_floor: bool,
     pub jobs: Option<usize>,
     pub slip: Option<PathBuf>,
     pub verify_timeout: Duration,
@@ -454,6 +459,7 @@ pub fn tally_outcomes(units: &[UnitResult]) -> Result<OutcomeTotals, String> {
 }
 
 /// Parses arguments after `corpus migrate`.
+#[allow(clippy::too_many_lines, reason = "keeps one command's argument grammar together")]
 pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let (corpus, rest) = match args {
         [c, rest @ ..] if !c.starts_with('-') => (c.clone(), rest),
@@ -467,6 +473,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut only: Vec<String> = Vec::new();
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
+    let mut forwarders = None;
+    let mut forwarder_rounds = None;
+    let mut lift_from_floor = false;
     let mut jobs: Option<usize> = None;
     let mut slip: Option<PathBuf> = None;
     let mut verify_timeout: Option<Duration> = None;
@@ -489,15 +498,17 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--residue-budget" if residue_budget.is_none() => {
                 residue_budget = Some(parse_limit(arg, &value()?, 0)?);
             }
-            "-j" if jobs.is_none() => {
-                let v = value()?;
-                let n = v
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| *n > 0 && v.bytes().all(|b| b.is_ascii_digit()))
-                    .ok_or_else(|| format!("-j: `{v}` is not a positive integer"))?;
-                jobs = Some(n);
+            "--forwarders" if forwarders.is_none() => {
+                forwarders = Some(parse_forwarders(&value()?)?);
             }
+            "--forwarder-rounds" if forwarder_rounds.is_none() => {
+                forwarder_rounds = Some(parse_limit(arg, &value()?, 0)?);
+            }
+            "--lift-from" if !lift_from_floor => {
+                parse_lift_from(&value()?)?;
+                lift_from_floor = true;
+            }
+            "-j" if jobs.is_none() => jobs = Some(parse_jobs(&value()?)?),
             "--slip" if slip.is_none() => slip = Some(PathBuf::from(value()?)),
             "--verify-timeout" if verify_timeout.is_none() => {
                 let v = value()?;
@@ -510,13 +521,15 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             }
             "--keep" if !keep => keep = true,
             "--from" | "--to" | "--max-rounds" | "--residue-budget" | "-j" | "--slip"
-            | "--verify-timeout" | "--keep" => {
+            | "--verify-timeout" | "--forwarders" | "--forwarder-rounds" | "--lift-from"
+            | "--keep" => {
                 return Err(twice());
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
 
+    validate_lift_mode(forwarders, lift_from_floor)?;
     let from = from.ok_or_else(|| "missing `--from <ns>`".to_owned())?;
     let to = to.ok_or_else(|| "missing `--to <ns>`".to_owned())?;
     if from.is_empty() {
@@ -542,6 +555,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             only,
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget: residue_budget.unwrap_or(0),
+            forwarders,
+            forwarder_rounds,
+            lift_from_floor,
             jobs,
             slip,
             verify_timeout: verify_timeout.unwrap_or(DEFAULT_VERIFY_TIMEOUT),
@@ -555,7 +571,35 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     ))
 }
 
-fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, String> {
+fn parse_jobs(value: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0 && value.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| format!("-j: `{value}` is not a positive integer"))
+}
+
+pub(super) fn validate_lift_mode(forwarders: Option<bool>, from_floor: bool) -> Result<(), String> {
+    if from_floor && forwarders != Some(true) {
+        Err("`--lift-from floor` requires `--forwarders on`".to_owned())
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn parse_lift_from(value: &str) -> Result<(), String> {
+    if value == "floor" { Ok(()) } else { Err("`--lift-from` needs `floor`".to_owned()) }
+}
+
+pub(super) fn parse_forwarders(value: &str) -> Result<bool, String> {
+    match value {
+        "off" => Ok(false),
+        "on" => Ok(true),
+        _ => Err("`--forwarders` needs `off` or `on`".to_owned()),
+    }
+}
+
+pub(super) fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, String> {
     value
         .parse::<u64>()
         .ok()
@@ -1016,6 +1060,15 @@ fn execute_run(
     ];
     if opts.closed_world {
         m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
+    }
+    if let Some(enabled) = opts.forwarders {
+        m_args.extend(["--forwarders".into(), if enabled { "on" } else { "off" }.into()]);
+    }
+    if let Some(rounds) = opts.forwarder_rounds {
+        m_args.extend(["--forwarder-rounds".into(), rounds.to_string().into()]);
+    }
+    if opts.lift_from_floor {
+        m_args.extend(["--lift-from".into(), "floor".into()]);
     }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);
@@ -1553,6 +1606,24 @@ fn execute_run(
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
+    if let Some(forwarders) = summary.forwarder_line() {
+        say(out, &forwarders);
+    }
+    if let (Ok(floor), Ok(lift), Some(result)) = (
+        summary_number(&summary.stages.floor, "moved"),
+        summary_number(&summary.stages.lift, "moved"),
+        get_field(&summary.stages.result, "stage").and_then(Value::as_str),
+    ) {
+        let stop = get_field(&summary.stages.lift, "stop_reason")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        say(
+            out,
+            &format!(
+                "forwarder stages: floor={floor} lift={lift} lift_stop={stop} result={result}"
+            ),
+        );
+    }
     let residue_fields = if opts.residue_budget > 0 {
         say(
             out,
@@ -1650,6 +1721,13 @@ fn execute_run(
         ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
         ("moved_pct", summary.pins.moved_pct().map_or(Value::Null, Value::Float)),
+        ("moved_pct_movable", summary.moved_pct_movable.clone()),
+        ("owned_units", summary.owned_units.map_or(Value::Null, u64_val)),
+        ("movable_units", summary.movable_units.map_or(Value::Null, u64_val)),
+        ("forwarders", summary.forwarders.clone()),
+        ("floor", relative_json(&summary.stages.floor, &prefixes)),
+        ("lift", relative_json(&summary.stages.lift, &prefixes)),
+        ("result", summary.stages.result.clone()),
         ("stayer_census", summary.pins.stayer_census.clone()),
         (
             "excluded_entries",
@@ -2619,6 +2697,11 @@ struct MigrateSummary {
     /// The ordinary routes the paired-route rule judged alive (WP-406); `None` from a
     /// slip that does not report them.
     paired_routes: Option<u64>,
+    moved_pct_movable: Value,
+    owned_units: Option<u64>,
+    movable_units: Option<u64>,
+    forwarders: Value,
+    stages: StageSummary,
     rounds_raw: Value,
     survey: PhaseMetrics,
     plan: PhaseMetrics,
@@ -2626,6 +2709,31 @@ struct MigrateSummary {
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
     residue: Residue,
+}
+
+struct StageSummary {
+    floor: Value,
+    lift: Value,
+    result: Value,
+}
+
+impl MigrateSummary {
+    fn forwarder_line(&self) -> Option<String> {
+        let report = &self.forwarders;
+        let declarations = summary_number(report, "declarations").ok()?;
+        let entities = summary_number(report, "entities").ok()?;
+        let names = summary_number(report, "names").ok()?;
+        let sites = summary_number(report, "bridged_sites").ok()?;
+        let kill = summary_bool(report, "kill").ok()?;
+        let owned = self.owned_units?;
+        let movable = self.movable_units?;
+        let Value::Float(share) = &self.moved_pct_movable else { return None };
+        Some(format!(
+            "forwarders: declarations={declarations} names={names} entities={entities} \
+             bridged_sites={sites} kill={kill} moved_pct_movable={share:.1}% \
+             (owned={owned}, movable={movable})"
+        ))
+    }
 }
 
 #[derive(Default)]
@@ -2975,6 +3083,15 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         .transpose()?;
     let paired_routes =
         get_field(v, "paired_routes").map(|_| summary_number(v, "paired_routes")).transpose()?;
+    let moved_pct_movable = get_field(v, "moved_pct_movable").cloned().unwrap_or(Value::Null);
+    let owned_units =
+        get_field(v, "owned_units").map(|_| summary_number(v, "owned_units")).transpose()?;
+    let movable_units =
+        get_field(v, "movable_units").map(|_| summary_number(v, "movable_units")).transpose()?;
+    let forwarders = get_field(v, "forwarders").cloned().unwrap_or(Value::Null);
+    let field = |key| get_field(v, key).cloned().unwrap_or(Value::Null);
+    let stages =
+        StageSummary { floor: field("floor"), lift: field("lift"), result: field("result") };
     let rounds_raw = summary_records(v, "rounds")?;
     if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
@@ -2995,18 +3112,6 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         "phases",
         "an object",
     )?;
-    let phase = |name: &str| -> Result<PhaseMetrics, String> {
-        let p = required(get_field(phases, name), name, "a phase record")?;
-        let max = summary_number(p, "peak_rss_max")?;
-        let sum = summary_number(p, "peak_rss_sum")?;
-        if sum < max {
-            return Err(format!(
-                "migration summary `{name}` has peak_rss_sum {sum} below peak_rss_max {max}"
-            ));
-        }
-        Ok(PhaseMetrics { wall_ns: summary_number(p, "wall_ns")?, rss: RssPeaks { max, sum } })
-    };
-
     let units =
         summary_array(v, "units")?.iter().map(parse_summary_unit).collect::<Result<_, _>>()?;
     Ok(MigrateSummary {
@@ -3024,14 +3129,31 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         line_shifting_edits,
         certified_sites,
         paired_routes,
+        moved_pct_movable,
+        owned_units,
+        movable_units,
+        forwarders,
+        stages,
         rounds_raw,
-        survey: phase("survey")?,
-        plan: phase("plan")?,
-        apply: phase("apply")?,
-        coordinator: phase("coordinator")?,
+        survey: summary_phase(phases, "survey")?,
+        plan: summary_phase(phases, "plan")?,
+        apply: summary_phase(phases, "apply")?,
+        coordinator: summary_phase(phases, "coordinator")?,
         units,
         residue,
     })
+}
+
+fn summary_phase(phases: &Value, name: &str) -> Result<PhaseMetrics, String> {
+    let phase = required(get_field(phases, name), name, "a phase record")?;
+    let max = summary_number(phase, "peak_rss_max")?;
+    let sum = summary_number(phase, "peak_rss_sum")?;
+    if sum < max {
+        return Err(format!(
+            "migration summary `{name}` has peak_rss_sum {sum} below peak_rss_max {max}"
+        ));
+    }
+    Ok(PhaseMetrics { wall_ns: summary_number(phase, "wall_ns")?, rss: RssPeaks { max, sum } })
 }
 
 fn final_certificate_count(rounds: &Value) -> Result<u64, String> {

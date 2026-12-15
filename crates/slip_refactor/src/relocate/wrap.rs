@@ -36,9 +36,11 @@ use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::openings::{self, MacroClear, PlacementAssumptions, PlacementReason};
 use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
+use slip_model::forwarders::{BASIS_FILE_EXT_FORWARDERS, FileForwarders, ForwarderHalf};
+use slip_model::migrate::MigrateRule;
 use slip_model::migrate::{
     BASIS_FILE_EXT_ROOT_MOVERS, BasisLookup, BasisPartLoader, MacroRootCut as BasisMacroRootCut,
-    RootMoverSet, RootMovers,
+    RootMoverSet, RootMovers, StayerRun,
 };
 
 use super::blocks::{MacroRootCut, opening_start};
@@ -175,16 +177,18 @@ pub(super) struct WrapRoot<'p> {
 /// A broken basis: no kind 41 entry for the root, an empty pin set
 /// (`wrap_pins_empty`), a listed block with no decision or no run, an offset past
 /// `u32`; or a basis part that fails to load.
+#[allow(clippy::too_many_lines, reason = "certifies all cuts before publishing any half")]
 pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     unit: &Unit<'_>,
     openings_at: &OpeningsAt,
     root: &WrapRoot<'_>,
-    names: (&[u8], &[u8]),
+    rule: &MigrateRule,
     macro_cut: Option<&BasisMacroRootCut>,
     basis: &mut BasisLookup<'_, L>,
     assumptions: &mut PlacementAssumptions,
 ) -> Result<WrapPlan, String> {
-    let (from_ident, to_ident) = names;
+    let from_ident = rule.from.last().ok_or("wrap source is empty")?.as_slice();
+    let to_ident = rule.to.last().ok_or("wrap destination is empty")?.as_slice();
     let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
     let first_mover = macro_cut.map(|cut| cut.first_mover);
     let wrapped_root;
@@ -204,6 +208,11 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     let pins = set.movers.clone();
     let refuse = |note: String| Ok(WrapPlan::Refuse { note, pins: pins.clone() });
 
+    let forwarders = basis
+        .file_extension(root.path, BASIS_FILE_EXT_FORWARDERS)?
+        .map(|bytes| FileForwarders::from_bytes(&bytes).map_err(|error| error.to_string()))
+        .transpose()?
+        .unwrap_or_default();
     let mut halves = Vec::new();
     let mut runs: Vec<WrapRun> = Vec::new();
     let first_cut = if let Some(cut) = first_mover {
@@ -237,9 +246,8 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
         if let Err(note) = check_macro_names(unit, &groups, &[from_ident, to_ident]) {
             return refuse(note);
         }
-        let lead_pieces = half_pieces(&groups, from_ident);
-        let trail_pieces = half_pieces(&groups, to_ident);
-        let openings: Vec<_> = chain.iter().map(|def| def.decl).collect();
+        let claims = WrapClaims::new(&groups, (from_ident, to_ident), &pins, &forwarders, rule);
+        let openings: Vec<_> = chain.iter().map(|p| p.decl).collect();
         let mut previous_directive_trail = false;
         for run in &decision.runs {
             if let Some(cut) = first_mover {
@@ -254,8 +262,9 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 Ok(c) => c,
                 Err(note) => return refuse(note),
             };
-            let Certified { lead, trail, extent, directive } = cert;
-            let trail = insert_claim(run.hi, TRAIL_ORDER, trail, &trail_pieces, &pins, directive);
+            let extent = cert.extent;
+            let directive = cert.directive;
+            let (lead, trail, lead_has_forwarder) = claims.at_run(b, run, &cert)?;
             if previous_directive_trail
                 && let Some(previous) = runs.last_mut().filter(|r| r.extent.hi == extent.lo)
                 && let Some(last_half) = halves.last_mut()
@@ -264,11 +273,17 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 // directive line, so no using-directive pair can attach to it.
                 // Keep the scope open across the seam in both the text and the
                 // split projection, which requires one transition per location.
+                if lead_has_forwarder
+                    || super::forwarders::at_half(&forwarders, b, previous.hi, ForwarderHalf::Trail)
+                        .next()
+                        .is_some()
+                {
+                    return refuse(format!("forwarder_cut_seam:{b}:{}", run.lo));
+                }
                 previous.hi = run.hi;
                 previous.extent.hi = extent.hi;
                 *last_half = (root.file, trail);
             } else {
-                let lead = insert_claim(run.lo, LEAD_ORDER, lead, &lead_pieces, &pins, directive);
                 halves.extend([(root.file, lead), (root.file, trail)]);
                 runs.push(WrapRun { lo: run.lo, hi: run.hi, extent, openings: openings.clone() });
             }
@@ -334,7 +349,7 @@ fn leading_cut(
         openings::reopen_chain(unit, root.decl, placement.opening).map_err(|at| at.why.note())?;
     let groups = brace_groups(unit, &chain, root.decl);
     check_macro_names(unit, &groups, &[to])?;
-    let pieces = half_pieces(&groups, to);
+    let pieces = half_pieces(&groups, to, Vec::new());
     let lo = u64::from(offset);
     let half =
         insert_claim(lo, LEAD_ORDER, TokenRange { lo, hi: u64::from(end) }, &pieces, pins, false);
@@ -362,6 +377,91 @@ fn check_macro_names(
         }
     }
     Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct ForwarderTails {
+    pub claims: Vec<InsertClaim>,
+    pub refused: Vec<(u64, u64, String)>,
+    pub assumptions: PlacementAssumptions,
+}
+
+/// A closing cut after all members of a written namespace opening. Close the
+/// current physical chain, emit the counterpart opening, then reopen the
+/// current chain so the written closing braces and later siblings keep their
+/// original scope.
+pub(super) fn plan_forwarder_tails(
+    unit: &Unit<'_>,
+    openings: &OpeningsAt,
+    root: &WrapRoot<'_>,
+    root_end: u64,
+    renamed: bool,
+    planned: &FileForwarders,
+    rule: &MigrateRule,
+) -> Result<ForwarderTails, String> {
+    let names = (
+        rule.from.last().ok_or("forwarder source is empty")?.as_slice(),
+        rule.to.last().ok_or("forwarder destination is empty")?.as_slice(),
+    );
+    let mut tails = ForwarderTails::default();
+    let entries = planned.entries.iter().filter(|entry| {
+        entry.half.at_end() && root.open_offset <= entry.opening && entry.at < root_end
+    });
+    for ((opening, at), group) in &group_tails(entries) {
+        let cut = offset32(*at)?;
+        let certificate = (|| {
+            let inner = openings
+                .innermost(unit, root.file, *opening)
+                .map_err(|()| placement_note(PlacementReason::MultipleInstances))?
+                .ok_or_else(|| "placement:opening_mismatch".to_owned())?;
+            let chain: Vec<_> = openings::plain_chain(unit, root.decl, inner)
+                .map(|openings| openings.into_iter().map(|opening| opening.def).collect())
+                .map_err(|failure| failure.why.note())?;
+            let groups = brace_groups(unit, &chain, root.decl);
+            check_macro_names(unit, &groups, &[names.0, names.1])?;
+            let evidence =
+                unit.placement_admissible_with_evidence(root.file, cut).map_err(placement_note)?;
+            if evidence.placement.opening != inner {
+                return Err("placement:opening_mismatch".to_owned());
+            }
+            let sm = unit.sm();
+            let hi = unit
+                .ast()
+                .namespace_def(inner)
+                .and_then(|def| def.rbrace)
+                .filter(|brace| !brace.is_macro() && sm.offset_of(*brace) == Some((root.file, cut)))
+                .and_then(|brace| unit.token_end(brace))
+                .and_then(|end| sm.offset_of(end))
+                .filter(|&(file, hi)| file == root.file && cut < hi)
+                .map(|(_, hi)| u64::from(hi))
+                .ok_or_else(|| "placement:bound_token".to_owned())?;
+            Ok((groups, hi, evidence.assumptions))
+        })();
+        let (groups, hi, assumptions) = match certificate {
+            Ok(parts) => parts,
+            Err(reason) => {
+                tails.refused.push((*opening, *at, reason));
+                continue;
+            }
+        };
+        let (middle, units) = super::forwarders::render(group.iter().copied(), rule)?;
+        let pieces = half_pieces(&groups, if renamed { names.1 } else { names.0 }, middle);
+        let guard = TokenRange { lo: *at, hi };
+        let subjects: Vec<_> = units.into_iter().collect();
+        tails.claims.push(insert_claim(*at, LEAD_ORDER, guard, &pieces, &subjects, false));
+        tails.assumptions.insert(assumptions);
+    }
+    Ok(tails)
+}
+
+fn group_tails<'a>(
+    entries: impl Iterator<Item = &'a slip_model::forwarders::Forwarder>,
+) -> BTreeMap<(u64, u64), Vec<&'a slip_model::forwarders::Forwarder>> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for entry in entries {
+        groups.entry((entry.opening, entry.at)).or_default().push(entry);
+    }
+    groups
 }
 
 /// The bound tokens of a certified run.
@@ -605,9 +705,13 @@ fn brace_groups(unit: &Unit<'_>, chain: &[NamespaceDef], root: DeclId) -> Vec<Ve
 
 /// One half's pieces (§2.4): `}` per brace opening, then ` namespace <names> {` per
 /// brace opening, outermost first, the root component spelled `root_ident`.
-fn half_pieces(groups: &[Vec<Name>], root_ident: &[u8]) -> Vec<Piece> {
+fn half_pieces(groups: &[Vec<Name>], root_ident: &[u8], middle: Vec<Piece>) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut lit: Vec<u8> = vec![b'}'; groups.len()];
+    if !middle.is_empty() {
+        pieces.push(Piece::Literal(std::mem::take(&mut lit)));
+        pieces.extend(middle);
+    }
     for g in groups {
         if g.is_empty() {
             lit.extend_from_slice(b" namespace {");
@@ -628,7 +732,67 @@ fn half_pieces(groups: &[Vec<Name>], root_ident: &[u8]) -> Vec<Piece> {
         lit.extend_from_slice(b" {");
     }
     pieces.push(Piece::Literal(lit));
-    pieces
+    // A forwarder's opening and closing text can touch the wrap's text and
+    // neighboring declarations. The claim format requires a single literal
+    // for each contiguous run of generated bytes.
+    let mut joined = Vec::with_capacity(pieces.len());
+    for piece in pieces {
+        match (joined.last_mut(), piece) {
+            (Some(Piece::Literal(left)), Piece::Literal(right)) => left.extend(right),
+            (_, piece) => joined.push(piece),
+        }
+    }
+    joined
+}
+
+struct WrapClaims<'a> {
+    groups: &'a [Vec<Name>],
+    names: [&'a [u8]; 2],
+    base: [Vec<Piece>; 2],
+    pins: &'a [Digest],
+    planned: &'a FileForwarders,
+    rule: &'a MigrateRule,
+}
+
+impl<'a> WrapClaims<'a> {
+    fn new(
+        groups: &'a [Vec<Name>],
+        names: (&'a [u8], &'a [u8]),
+        pins: &'a [Digest],
+        planned: &'a FileForwarders,
+        rule: &'a MigrateRule,
+    ) -> Self {
+        let names = [names.0, names.1];
+        let base = names.map(|name| half_pieces(groups, name, Vec::new()));
+        Self { groups, names, base, pins, planned, rule }
+    }
+
+    fn at_run(
+        &self,
+        opening: u64,
+        run: &StayerRun,
+        cert: &Certified,
+    ) -> Result<(InsertClaim, InsertClaim, bool), String> {
+        let claim = |index: usize, half, at, order, token| -> Result<_, String> {
+            let (middle, mut units) = super::forwarders::render(
+                super::forwarders::at_half(self.planned, opening, at, half),
+                self.rule,
+            )?;
+            if middle.is_empty() {
+                return Ok((
+                    insert_claim(at, order, token, &self.base[index], self.pins, cert.directive),
+                    false,
+                ));
+            }
+            units.extend(self.pins);
+            let pieces = half_pieces(self.groups, self.names[index], middle);
+            let subjects: Vec<_> = units.into_iter().collect();
+            Ok((insert_claim(at, order, token, &pieces, &subjects, cert.directive), true))
+        };
+        let (lead, forwarded) = claim(0, ForwarderHalf::Lead, run.lo, LEAD_ORDER, cert.lead)?;
+        let (trail, _) = claim(1, ForwarderHalf::Trail, run.hi, TRAIL_ORDER, cert.trail)?;
+        Ok((lead, trail, forwarded))
+    }
 }
 
 /// An `insert` claim of one half (`file` 0: the builder remaps it).
