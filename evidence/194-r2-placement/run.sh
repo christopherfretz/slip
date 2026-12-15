@@ -4,7 +4,7 @@ set -euo pipefail
 repo=$(git rev-parse --show-toplevel)
 evidence="$repo/evidence/194-r2-placement"
 : "${CARGO_TARGET_DIR:?Set this to a local build directory}"
-: "${KILN_RESOURCE_DIR:?Set this to the pinned Kiln's resource directory}"
+: "${KILN_RESOURCE_DIR:?Set this to the pinned Kiln resource directory}"
 llvm_config=${LLVM_CONFIG:-llvm-config-19}
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT

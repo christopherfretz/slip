@@ -1,7 +1,7 @@
 # Placement changes in WP-449 round 2
 
 These source witnesses use Kiln integration commit
-`6a230d525de7a0e02cbf0f9aee89620eb9d6a60`; see the manifest next to
+`6a230d5255de7a0e02cbf0f9aee89620eb9d6a60`; see the manifest next to
 this file. Use the Slip toolchain setup, check out that Kiln commit, and
 run `bash evidence/194-r2-placement/run.sh` from this checkout. Each
 record gives a C++17 compile view, a byte cut, the normal placement
