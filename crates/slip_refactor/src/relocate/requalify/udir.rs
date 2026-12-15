@@ -567,19 +567,22 @@ fn written_nomination(unit: &Unit<'_>, terminal: WrittenRefId) -> Option<Written
 
 /// The split already represents WP-5136 whole-renamed nominations. Use that
 /// representation only when Kiln certifies the exact spelling this plan writes.
-pub(super) fn certifies_retargets(
+pub(super) fn certified_retargets(
     unit: &Unit<'_>,
     session: &RequalSession<'_, '_>,
     retargets: &[(DeclId, &UdirEdit)],
-) -> bool {
+) -> Option<HashSet<WrittenRefId>> {
     if retargets.is_empty() {
-        return true;
+        return Some(HashSet::new());
     }
     let targets = directive_targets(unit);
-    retargets.iter().all(|&(decl, edit)| {
-        let Some(terminal) = targets.get(&decl).copied() else { return false };
-        retarget_matches_projection(unit, session, terminal, edit)
-    })
+    retargets
+        .iter()
+        .map(|&(decl, edit)| {
+            let terminal = *targets.get(&decl)?;
+            retarget_matches_projection(unit, session, terminal, edit).then_some(terminal)
+        })
+        .collect()
 }
 
 fn retarget_matches_projection(

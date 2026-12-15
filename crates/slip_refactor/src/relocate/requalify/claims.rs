@@ -1147,7 +1147,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
         if let Some(Ok(Some(projection))) = retained_requal.get()
             && let Some(Ok(session)) = projection.for_spelling(true)
-            && !session.respelled_directives().into_iter().all(|id| {
+            && !projection.retained_nominations.iter().copied().all(|id| {
                 // A-applied can later withdraw a claim that relied on a using-shadow.
                 independent_nomination(&rows, id)
                     && retained::required_nomination(unit, session, after_image, &kept_rooted, id)

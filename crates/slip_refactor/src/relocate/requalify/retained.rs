@@ -11,6 +11,7 @@ use slip_kiln::kiln::ast::ns_lookup::{
     NamespaceLookupAt, NsRef, SplitNomineeEmptiness, SplitSegment,
 };
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRef, WrittenRefId};
+use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
     SplitSegmentRefusal, SplitSide, UnplacedMember, respell_admissible,
@@ -313,9 +314,44 @@ fn added_directives<'a>(
     Ok(additions.into_iter().map(|(_, directive)| directive).collect())
 }
 
+fn project<'u>(
+    unit: &'u Unit<'u>,
+    openings: &[(DeclId, Option<&RootSegments>)],
+    pp: &'u PpRecord,
+    new_root: Symbol,
+    projection: Option<&Projection>,
+    additions: &[AddedUsingDirective<'_>],
+) -> Result<RequalSession<'u, 'static>, SplitSegmentRefusal> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    if let Some(projection) = projection {
+        return RequalSession::with_split_segments(
+            ast,
+            sm,
+            pp,
+            &projection.edited,
+            &projection.segments,
+            new_root,
+            additions,
+        );
+    }
+    let mut roots: Vec<_> = openings.iter().map(|&(root, _)| root).collect();
+    roots.sort_unstable();
+    RequalSession::with_retained_openings(ast, sm, pp, &roots, new_root, additions).map_err(
+        |reason| SplitSegmentRefusal {
+            segment: None,
+            opening: None,
+            boundary: None,
+            decl: None,
+            reason,
+        },
+    )
+}
+
 pub(super) struct PlanSession<'u> {
     proof: Result<RequalSession<'u, 'static>, SplitSegmentRefusal>,
     using_only: bool,
+    pub(super) retained_nominations: Vec<WrittenRefId>,
 }
 
 impl<'u> PlanSession<'u> {
@@ -360,7 +396,6 @@ pub(super) fn session<'u>(
         return Ok(None);
     };
     let ast = unit.ast();
-    let sm = unit.sm();
     if rows.iter().any(|row| {
         matches!(row.proposal, Proposal::Reroot | Proposal::Spell { .. })
             && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
@@ -384,7 +419,13 @@ pub(super) fn session<'u>(
     {
         return Ok(None);
     }
-    let refuse = |reason| (!using_only).then_some(PlanSession { proof: Err(reason), using_only });
+    let refuse = |reason| {
+        (!using_only).then_some(PlanSession {
+            proof: Err(reason),
+            using_only,
+            retained_nominations: Vec::new(),
+        })
+    };
     let new_root = ast.symbols().intern(new_root);
     let projection = if world.has_wrapped_openings() {
         match Projection::from_openings(unit, &openings) {
@@ -402,39 +443,25 @@ pub(super) fn session<'u>(
         Ok(additions) => additions,
         Err(refusal) => return Ok(refuse(refusal)),
     };
-    let result = if let Some(projection) = projection {
-        RequalSession::with_split_segments(
-            ast,
-            sm,
-            pp,
-            &projection.edited,
-            &projection.segments,
-            new_root,
-            &additions,
-        )
-    } else {
-        let mut roots: Vec<_> = openings.into_iter().map(|(root, _)| root).collect();
-        roots.sort_unstable();
-        RequalSession::with_retained_openings(ast, sm, pp, &roots, new_root, &additions).map_err(
-            |reason| SplitSegmentRefusal {
-                segment: None,
-                opening: None,
-                boundary: None,
-                decl: None,
-                reason,
-            },
-        )
+    let session = match project(unit, &openings, pp, new_root, projection.as_ref(), &additions) {
+        Ok(session) => session,
+        Err(refusal) => return Ok(refuse(refusal)),
     };
+    let Some(retargeted) = udir::certified_retargets(unit, &session, &retargets) else {
+        return Ok(None);
+    };
+    // The directive writer emits certified retargets directly from this image.
+    // The remaining rows depend on exact replacement claims from the caller.
+    let retained_nominations: Vec<_> =
+        session.respelled_directives().into_iter().filter(|id| !retargeted.contains(id)).collect();
     // A split projection may assume that an existing nomination is rooted.
     // An active rooted pair or a rooted follower can supply that edit. The
     // caller checks its exact replacement claim before using this pass's
     // declarator spellings.
-    if let Ok(session) = &result
-        && let Some(directive) = session.respelled_directives().into_iter().find(|&id| {
-            !allow_covered_nominations
-                || required_nomination(unit, session, after_image, kept_rooted, id).is_none()
-        })
-    {
+    if let Some(directive) = retained_nominations.iter().copied().find(|&id| {
+        !allow_covered_nominations
+            || required_nomination(unit, &session, after_image, kept_rooted, id).is_none()
+    }) {
         return Ok(refuse(SplitSegmentRefusal {
             segment: None,
             opening: None,
@@ -443,13 +470,7 @@ pub(super) fn session<'u>(
             reason: RequalReason::DirectiveNomination,
         }));
     }
-    Ok(match result {
-        Ok(session) if udir::certifies_retargets(unit, &session, &retargets) => {
-            Some(PlanSession { proof: Ok(session), using_only })
-        }
-        Ok(_) => None,
-        Err(refusal) => refuse(refusal),
-    })
+    Ok(Some(PlanSession { proof: Ok(session), using_only, retained_nominations }))
 }
 
 /// The exact tier-zero edit the plan must emit to cover a Kiln assumption.
