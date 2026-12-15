@@ -55,6 +55,8 @@ pub struct ParseOptions<'a> {
     pub written: bool,
     /// Record ODR uses for migration definition facts.
     pub odr_uses: bool,
+    /// Keep static-initialization evidence and expose the completed front end's ABI query.
+    pub linkage: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) alone,
     /// without its declaration-extent table (§19). Plain `slip parse` and
     /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
@@ -398,6 +400,9 @@ impl<'u> Tokens<'u> {
     }
 }
 
+type LinkageQuery<'a> = dyn Fn(Option<&kiln_driver::DeclIdentityMove<'_>>) -> kiln_driver::linkage_names::TuLinkage
+    + 'a;
+
 /// The finished front end of one observer, as the closure of
 /// [`parse_observer_with`] sees it: valid inside the call only.
 ///
@@ -405,6 +410,7 @@ impl<'u> Tokens<'u> {
 /// that may name `slip_kiln::kiln` call them (`slip_digest`,
 /// `slip_script`); any crate may pass a `&Unit` on.
 pub struct Unit<'r> {
+    linkage: Option<&'r LinkageQuery<'r>>,
     ast: &'r Ast,
     sm: &'r SourceManager,
     oven: &'r Oven,
@@ -453,6 +459,7 @@ impl<'r> Unit<'r> {
         let main_exposure =
             crate::main_file::exposed_by(&[main_path.as_bytes()], crate::main_file::main_kind(ast));
         Unit {
+            linkage: None,
             ast,
             sm,
             oven,
@@ -468,6 +475,15 @@ impl<'r> Unit<'r> {
             inputs: &[],
             errors,
         }
+    }
+
+    /// Request Kiln's complete symbol sets. On the original parse, project
+    /// only the comparison keys through the selected declaration move.
+    pub fn linkage_names(
+        &self,
+        movement: Option<&kiln_driver::DeclIdentityMove<'_>>,
+    ) -> Option<kiln_driver::linkage_names::TuLinkage> {
+        self.linkage.map(|query| query(movement))
     }
 
     /// Attaches extracted inclusion rows to a snippet unit.
@@ -887,7 +903,12 @@ fn parse_observer_hooked<R: Send>(
             crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
         });
         let main_exposure = main_exposure_of(&main_given, fe, &buffers, &inputs);
+        let linkage = |movement: Option<&kiln_driver::DeclIdentityMove<'_>>| match movement {
+            Some(m) => kiln_driver::attributed_linkage_names_after_move(fe, m),
+            None => kiln_driver::linkage_names(fe, None),
+        };
         let unit = Unit {
+            linkage: options.linkage.then_some(&linkage),
             ast: fe.ast,
             sm: fe.sm,
             oven: fe.oven,
@@ -1092,6 +1113,7 @@ fn fe_options(
     fe.written_ref_keys = fe.written_refs;
     fe.decl_extents = options.written;
     fe.odr_uses = options.odr_uses;
+    fe.static_init_facts = options.linkage;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;

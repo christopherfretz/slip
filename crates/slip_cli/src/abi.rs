@@ -1,0 +1,314 @@
+//! WP-453. Run the same eager linkage check before exposing a migration
+//! overlay and before accepting an independently supplied migration.
+use crate::verify_cmd::{last_shards, this_runs_shard};
+use crate::verify_job::Params;
+use slip_digest::{abi, map::with_input};
+use slip_exec::jobserver::Pool;
+use slip_exec::pool::{self, JobExtra, Options, PoolError, WorkerCommand};
+use slip_exec::process::ProcSampler;
+use slip_exec::store::{Access, Store};
+use slip_exec::worker::{Job, Post};
+use slip_model::Counter;
+use slip_model::hash::content_digest;
+use slip_model::wire::{Decoder, Encoder};
+
+mod wire;
+use slip_kiln::ParseOptions;
+
+use slip_model::declared::Declared;
+use slip_model::{Digest, FileRef, Observer, Phase, Shard, Status};
+use slip_verify::abi::{Findings, Ledger};
+use std::collections::BTreeSet;
+
+use crate::commands::{self, Failure};
+use crate::image::{Image, Side};
+use crate::verify_cmd::{MapRead, read_map_shard};
+use crate::worker::post::{Loaded, reads};
+
+pub(crate) enum Mode<'a> {
+    Plan(&'a BTreeSet<Digest>),
+    Verify(u64, &'a [Observer]),
+}
+
+impl Mode<'_> {
+    fn request(&self) -> Vec<u8> {
+        let mut e = Encoder::new();
+        match self {
+            Self::Plan(movers) => {
+                e.bool(true).count(movers.len());
+                for id in *movers {
+                    e.digest(id);
+                }
+            }
+            Self::Verify(_, selected) => {
+                e.bool(false).count(selected.len());
+                for obs in *selected {
+                    e.digest(&obs.id);
+                }
+            }
+        }
+        e.into_bytes()
+    }
+}
+
+/// A complete replay uses precisely the original map inputs. Verify
+/// additionally binds the post parse to the verified shard.
+pub(crate) struct Check<'a> {
+    pub store: &'a Store,
+    pub plan: Digest,
+    pub round: u64,
+    pub mode: Mode<'a>,
+    pub complete: bool,
+    pub declared: &'a Declared,
+    pub image: &'a Image,
+}
+
+impl Check<'_> {
+    /// The private pool keeps ABI replay out of the coordinator and avoids
+    /// replacing real Verify shards. Only this run's successful workers can
+    /// contribute evidence. The parent store owns and cleans the scratch tree.
+    pub fn run(
+        &self,
+        observers: &[Observer],
+        mut worker: WorkerCommand,
+        options: &Options,
+        tokens: &Pool,
+    ) -> commands::Result<Findings> {
+        if !abi::migration(self.declared) {
+            return Ok(Findings::default());
+        }
+        let original = self.store;
+        let error = |e| commands::store_failure(original.root(), &e);
+        let scratch = original.scratch_dir().map_err(error)?.join("abi");
+        let store = Store::open(&scratch, Access::Exclusive).map_err(error)?;
+        worker.args.extend(["--abi-source".into(), original.root().into()]);
+        let request = store.publish_blob(&self.mode.request()).map_err(error)?;
+        worker.args.extend(["--abi-request".into(), request.to_string().into()]);
+        let empty = BTreeSet::new();
+        let (round, fallback) = match self.mode {
+            Mode::Plan(ids) => (self.round, ids),
+            Mode::Verify(round, _) => (round, &empty),
+        };
+        let declared = original.publish_declared(&self.declared.to_bytes()).map_err(error)?;
+        let post = Post { pre: self.round, declared, image: self.image.to_post() };
+        let extra = JobExtra { post: Some(post), ..JobExtra::default() };
+        let summary = pool::run_with(
+            &store,
+            &self.plan,
+            observers,
+            Phase::Verify,
+            round,
+            &extra,
+            &worker,
+            options,
+            tokens,
+            &ProcSampler,
+        )
+        .map_err(|e| match e {
+            PoolError::Cancelled => Failure::Interrupted,
+            PoolError::Store(e) => commands::store_failure(store.root(), &e),
+            PoolError::Io(e) => Failure::Input(format!("ABI replay {e}")),
+            PoolError::Refused(e) => Failure::Input(format!("ABI replay {e}")),
+        })?;
+        let last = last_shards(&summary.run);
+        let mut ledger = Ledger::default();
+        for o in observers {
+            let shard = this_runs_shard(&store, &self.plan, round, o, &last)?;
+            let bound = shard.as_ref().filter(|s| {
+                s.observer == o.id
+                    && s.phase == Phase::Verify
+                    && s.round == round
+                    && s.binding.as_ref().is_some_and(|b| {
+                        b.declared == declared
+                            && b.pre == self.round
+                            && b.overlay == self.image.overlay_id()
+                    })
+            });
+            let bytes = |prefix: &str| {
+                let receipt = bound?.counters.iter().find_map(|c| c.name.strip_prefix(prefix))?;
+                checked_blob(&store, Digest::from_hex(receipt)?).ok()
+            };
+            if let Some((reason, pins)) = bytes("abi.refusal.").and_then(|b| wire::read_refusal(&b))
+            {
+                ledger.refuse(format!("{} {reason}", o.id), &pins);
+            } else if bound.is_some_and(|s| s.outcome.status == Status::Ok)
+                && let Some((pre, post)) = bytes("abi.evidence.").and_then(|b| wire::read(&b))
+            {
+                ledger.observe(pre, post);
+            } else {
+                let message =
+                    shard.as_ref().map_or("missing ABI shard", |s| s.outcome.message.as_str());
+                ledger.refuse(format!("{} ABI replay failed {message}", o.id), fallback);
+            }
+        }
+        Ok(ledger.finish_with_coverage(self.complete))
+    }
+}
+
+fn inputs(store: &Store, job: &Job, pre_round: u64, verify: bool) -> Result<Binding, String> {
+    let observer = job.observer.id;
+    let Some(MapRead::Shard(shard, _)) = read_map_shard(store, &job.plan, pre_round, &observer)
+        .map_err(|e| format!("ABI inputs {e:?}"))?
+    else {
+        return Err("missing map for ABI replay".into());
+    };
+    let pre = shard.inputs.ok_or("missing map inputs for ABI replay")?;
+    let post = if verify {
+        let bytes = store
+            .read_shard(&job.plan, Phase::Verify, job.round, &observer)
+            .map_err(|e| e.to_string())?;
+        let inputs = bytes
+            .and_then(|b| Shard::from_bytes(&b).ok())
+            .filter(|s| s.observer == observer && s.phase == Phase::Verify && s.round == job.round)
+            .and_then(|s| s.inputs)
+            .ok_or("missing verified inputs for ABI replay")?;
+        Some(inputs)
+    } else {
+        None
+    };
+    Ok(Binding { pre, post })
+}
+
+struct Binding {
+    pre: Vec<FileRef>,
+    post: Option<Vec<FileRef>>,
+}
+
+fn checked_blob(store: &Store, id: Digest) -> Result<Vec<u8>, String> {
+    store
+        .read_blob(&id)
+        .map_err(|e| e.to_string())?
+        .filter(|b| content_digest(b) == id)
+        .ok_or_else(|| format!("missing or corrupt linkage blob {id}"))
+}
+
+pub(crate) fn worker(
+    original: &Store,
+    scratch: &Store,
+    job: &Job,
+    params: &Params,
+    request: Digest,
+) -> Result<Shard, String> {
+    let (planning, ids) = read_request(scratch, request)?;
+    let observer = &job.observer;
+    let declared = &params.declared;
+    let image = &params.image;
+    let subjects = planning.then_some(&ids);
+    let verified = !planning && ids.contains(&observer.id);
+    let binding = inputs(original, job, params.pre, verified)?;
+    let loaded = load_overlay(original, image)?;
+    let loaded = loaded.as_ref();
+    let mut options = ParseOptions::default();
+    options.pp_record = true;
+    options.written = true;
+    options.linkage = true;
+    let mut post_options = options;
+    if let Some(loaded) = loaded {
+        post_options.overlay = loaded.entries();
+    }
+    let (shard, post) = image.parse_unit(
+        observer,
+        Side::Post,
+        Phase::Verify,
+        job.round,
+        post_options,
+        None,
+        |unit, subject| {
+            if unit.errors() != 0 {
+                return Err("post-image ABI parse failed".to_owned());
+            }
+            if loaded.is_some_and(|l| l.not_overlaid(unit.inputs(), &reads(unit)).is_some()) {
+                return Err("post-image ABI parse missed an overlay file".to_owned());
+            }
+            with_input(unit, subject, |input| abi::post(unit, input, declared))?
+        },
+    )?;
+    let post = if shard.outcome.status != Status::Ok {
+        Err("post-image ABI parse failed".to_owned())
+    } else if !planning && !verified && shard.inputs.as_ref() != Some(&binding.pre) {
+        // Semantic comparison was not requested for this observer. Its
+        // actual overlay parse must establish that it remained untouched.
+        Err("unverified observer reads a changed input".to_owned())
+    } else if binding.post.is_some() && shard.inputs != binding.post {
+        Err("post-image ABI inputs changed".to_owned())
+    } else {
+        post.ok_or("missing post-image linkage evidence")?
+    };
+    let mut receipt = shard;
+    let (shard, evidence) = image.parse_unit(
+        observer,
+        Side::Pre,
+        Phase::Map,
+        params.pre,
+        options,
+        None,
+        |unit, subject| {
+            if unit.errors() != 0 {
+                return Err("pre-image ABI parse failed".to_owned());
+            }
+            with_input(unit, subject, |input| {
+                // A broken overlay cannot identify a symbol. Pin just the movers
+                // visible to this command in the matching original parse.
+                let refusal = |reason: &str| {
+                    let local =
+                        subjects.map(|ids| abi::local_movers(input, ids)).unwrap_or_default();
+                    ("refusal", wire::refusal(reason, &local))
+                };
+                let (after, target) = match &post {
+                    Ok(after) => after,
+                    Err(reason) => return refusal(reason),
+                };
+                match abi::pre(
+                    unit,
+                    input,
+                    declared,
+                    subjects.unwrap_or(&after.movers),
+                    target.as_deref(),
+                ) {
+                    Ok(pre) => ("evidence", wire::write(&pre, after)),
+                    Err(reason) => refusal(&reason),
+                }
+            })
+        },
+    )?;
+    if shard.outcome.status != Status::Ok {
+        return Err("pre-image ABI parse failed".into());
+    }
+    if shard.inputs.as_deref() != Some(&binding.pre) {
+        return Err("pre-image ABI inputs changed".into());
+    }
+    let (kind, bytes) = evidence.ok_or("missing pre-image linkage evidence")??;
+    let id = scratch.publish_blob(&bytes).map_err(|e| e.to_string())?;
+    receipt.binding = Some(slip_model::agreement::Binding {
+        overlay: image.overlay_id(),
+        declared: params.declared_id,
+        pre: params.pre,
+    });
+    receipt.counters.push(Counter { name: format!("abi.{kind}.{id}"), value: bytes.len() as u64 });
+    receipt.counters.sort();
+    Ok(receipt)
+}
+
+fn read_request(scratch: &Store, id: Digest) -> Result<(bool, BTreeSet<Digest>), String> {
+    let bytes = checked_blob(scratch, id)?;
+    let mut d = Decoder::new(&bytes);
+    let planning = d.bool().map_err(|e| e.to_string())?;
+    let ids = (0..d.count().map_err(|e| e.to_string())?)
+        .map(|_| d.digest())
+        .collect::<Result<BTreeSet<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    d.finish().map_err(|e| e.to_string())?;
+    Ok((planning, ids))
+}
+
+fn load_overlay<'a>(store: &Store, image: &'a Image) -> Result<Option<Loaded<'a>>, String> {
+    image
+        .overlay_of()
+        .map(|(id, overlay)| {
+            let mut loaded = Loaded::new(overlay, id);
+            loaded.index()?;
+            loaded.load_all(store)?;
+            Ok(loaded)
+        })
+        .transpose()
+}

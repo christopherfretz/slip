@@ -804,7 +804,101 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let deferred = judge::places(&edit_set, &judge_counts.deferred);
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
-        let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
+        let mut by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
+        // A residue candidate is also an image. Select it before checking
+        // the ABI so the final relaxation cannot bypass the proof.
+        let mut residue_candidate = false;
+        if a.residue_budget != 0
+            && judge_counts.deferred.is_empty()
+            && let Some(proposals) = &residue_proposals
+            && matches!(
+                next_step(
+                    &refusal_pins,
+                    &pins.adopted,
+                    newly_failed,
+                    counts.requalify_refusals.contains_key("rq_unemitted"),
+                    round == a.max_rounds + growth_rounds,
+                    a.max_pins
+                ),
+                Step::Stop("pin_none")
+            )
+        {
+            let readers = residue_readers(&edit_set, &tracks);
+            let (id, candidate, _) = reduce_round_with_residue(
+                &store,
+                plan_id,
+                &plan,
+                round,
+                &sel_indices,
+                (transform_id, &transform),
+                threads,
+                Some(&ResidueOptions {
+                    budget: a.residue_budget,
+                    readers: &readers,
+                    expected: &proposals.expected,
+                    dropped: &proposals.dropped,
+                }),
+            )
+            .map_err(crate::transform::failure)?;
+            if !candidate.residue.is_empty() {
+                edit_set_id = id;
+                edit_set = candidate;
+                residue_candidate = true;
+            }
+        }
+        // Only a complete candidate can prove a symbol-name transition.
+        // A failed proof joins the normal pin loop before any image escapes.
+        let mut abi_blocked = false;
+        if edit_set.state == SetState::Accepted && edit_set.has_edits() && !pair_blocked {
+            let candidate = match final_judged.take() {
+                Some(image) => image,
+                None => preview(&store, edit_set_id, &edit_set, retained.clone(), &heads)?,
+            };
+            let image = crate::image::Image::overlay(candidate.0, candidate.1.clone());
+            let reverse =
+                MigrateRule { from: rule.to.clone(), to: rule.from.clone() }.to_key_rule();
+            let declared = Declared::new(vec![reverse], vec![], vec![], vec![])
+                .map_err(|e| Failure::Input(format!("ABI rule {e}")))?
+                .with_files(Some(ownership.clone()));
+            let subjects = fold_out.mover_units.iter().copied().collect();
+            let tokens = commands::token_pool(a.run.jobs);
+            let options = commands::pool_options(&a.run, tokens.jobs(), err);
+            let findings = crate::abi::Check {
+                store: &store,
+                plan: plan_id,
+                round,
+                mode: crate::abi::Mode::Plan(&subjects),
+                complete: selected.len() == plan.observers.len()
+                    && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile),
+                declared: &declared,
+                image: &image,
+            }
+            .run(&selected, commands::worker_command(&a.run)?, &options, &tokens)?;
+            if findings.reasons.is_empty() {
+                final_judged = Some(candidate);
+            } else {
+                abi_blocked = true;
+                refusal_pins.has_blocking_refusal = true;
+                refusal_pins.has_pin_none |= findings.unassigned;
+                refusal_pins.pin_keys.extend(&findings.pins);
+                by_class.other_keys.extend(&findings.pins);
+                for &pin in &findings.pins {
+                    let (classes, sites) = by_class.keys.entry(pin).or_default();
+                    classes.insert("abi_linkage".into());
+                    *sites += 1;
+                }
+                by_class.classes.insert(
+                    "abi_linkage".into(),
+                    (1, u64::from(findings.unassigned), findings.pins),
+                );
+                let details = findings.reasons.into_iter().collect::<Vec<_>>().join("\n");
+                write_store_file_atomic(
+                    &store,
+                    &format!("abi-explain.{round}"),
+                    details.as_bytes(),
+                )?;
+            }
+        }
         // A round that grows the fallback set takes no pins, so it splits none.
         let split = if refusal_pins.fallback_grows {
             PinSplit::default()
@@ -830,36 +924,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             a.max_pins,
         );
         let stop_reason = match step {
-            Step::Stop("pin_none")
-                if a.residue_budget != 0
-                    && judge_counts.deferred.is_empty()
-                    && let Some(proposals) = &residue_proposals =>
-            {
-                let readers = residue_readers(&edit_set, &tracks);
-                let (id, candidate, _) = reduce_round_with_residue(
-                    &store,
-                    plan_id,
-                    &plan,
-                    round,
-                    &sel_indices,
-                    (transform_id, &transform),
-                    threads,
-                    Some(&ResidueOptions {
-                        budget: a.residue_budget,
-                        readers: &readers,
-                        expected: &proposals.expected,
-                        dropped: &proposals.dropped,
-                    }),
-                )
-                .map_err(crate::transform::failure)?;
-                if candidate.residue.is_empty() {
-                    "pin_none".to_owned()
-                } else {
-                    edit_set_id = id;
-                    edit_set = candidate;
-                    "residue".to_owned()
-                }
-            }
+            Step::Stop("pin_none") if residue_candidate && !abi_blocked => "residue".to_owned(),
             Step::Stop(reason) => reason.to_owned(),
             Step::Continue(new_pins) => {
                 pins_added = new_pins.len() as u64;
@@ -966,9 +1031,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // Pair pins must be adopted and re-folded before this image may be
         // applied. On a pin or round limit report the stop with an empty image.
-        final_edit_set = if pair_blocked && stop_reason != "continue" {
+        final_edit_set = if (pair_blocked || abi_blocked) && stop_reason != "continue" {
             for track in &mut tracks {
-                track.mark_withheld_edits("directive_visibility_unknown");
+                track.mark_withheld_edits(if abi_blocked {
+                    "abi_linkage"
+                } else {
+                    "directive_visibility_unknown"
+                });
             }
             None
         } else {
@@ -1017,22 +1086,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let (ov_id, built, counts) = if let Some(judged) = final_judged {
                 judged
             } else {
-                let blobs = StoreBlobs(&store);
-                let kept = kept_spellings(edit_set, final_retained)?;
-                let heads = head_obligations(edit_set, &final_heads)?;
-                let (built, counts) = slip_apply::build_counted(
-                    edit_set,
-                    *set_id,
-                    &DiskFiles,
-                    &kept,
-                    &heads,
-                    &mut |_, bytes| blobs.put(bytes).map(|_| ()),
-                )
-                .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
-                let id = store
-                    .publish_object(Object::Overlay, &built.to_bytes())
-                    .map_err(|e| commands::store_failure(store.root(), &e))?;
-                (id, std::sync::Arc::new(built), counts)
+                preview(&store, *set_id, edit_set, final_retained, &final_heads)?
             };
             line_counts = counts;
             overlay_id = Some(ov_id);
@@ -1664,6 +1718,28 @@ fn run_plan_map(
     };
     commands::report_not_ok(&summary, selected, err);
     Ok(summary)
+}
+
+/// Build once, using the very image that may be published after the ABI gate.
+fn preview(
+    store: &Store,
+    set_id: Digest,
+    edit_set: &EditSet,
+    retained: RetainedSpellings,
+    heads: &HeadObligations,
+) -> Result<(Digest, std::sync::Arc<slip_model::Overlay>, slip_apply::LineCounts)> {
+    let blobs = StoreBlobs(store);
+    let kept = kept_spellings(edit_set, retained)?;
+    let heads = head_obligations(edit_set, heads)?;
+    let (built, counts) =
+        slip_apply::build_counted(edit_set, set_id, &DiskFiles, &kept, &heads, &mut |_, bytes| {
+            blobs.put(bytes).map(|_| ())
+        })
+        .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+    let id = store
+        .publish_object(Object::Overlay, &built.to_bytes())
+        .map_err(|e| commands::store_failure(store.root(), &e))?;
+    Ok((id, std::sync::Arc::new(built), counts))
 }
 
 /// Builds a `DECL` container directly from the final round's [`FoldOutput`].

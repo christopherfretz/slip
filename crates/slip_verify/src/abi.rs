@@ -1,0 +1,229 @@
+//! WP-453. Compare actual ABI entry points, then require a consistent
+//! in-world provider across commands. Semantic equality alone cannot
+//! prove that an object built from the original header will link.
+
+use slip_model::Digest;
+use slip_model::abi::Image;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Findings {
+    pub reasons: BTreeSet<String>,
+    pub pins: BTreeSet<Digest>,
+    pub unassigned: bool,
+}
+
+#[derive(Debug, Default)]
+struct Transition {
+    before: BTreeSet<String>,
+    after: BTreeSet<String>,
+    provider: bool,
+    invalid: Option<&'static str>,
+    subjects: BTreeSet<Digest>,
+}
+
+#[derive(Default, Debug)]
+pub struct Ledger {
+    rows: BTreeMap<(Digest, String), Transition>,
+    findings: Findings,
+}
+
+impl Ledger {
+    pub fn refuse(&mut self, reason: String, pins: &BTreeSet<Digest>) {
+        self.findings.reasons.insert(reason);
+        self.findings.pins.extend(pins);
+        self.findings.unassigned |= pins.is_empty();
+    }
+
+    /// Join on Kiln's projected key and variant within one observer. Join
+    /// across observers on the original key, so a stale provider cannot
+    /// hide behind two different projections of the same declaration.
+    pub fn observe(&mut self, pre: Image, mut post: Image) {
+        for (key, before) in pre.groups {
+            let subjects = if before.subjects.is_empty() { &pre.movers } else { &before.subjects };
+            let Some(original) = before.original else {
+                self.refuse("missing original linkage identity".into(), subjects);
+                continue;
+            };
+            let Some(after) = post.groups.remove(&key) else {
+                self.refuse(
+                    format!("missing post-image ABI variant {} {}", key.0, key.1),
+                    subjects,
+                );
+                continue;
+            };
+            let row = self.rows.entry((original, key.1)).or_default();
+            let changed = before.names != after.names;
+            if row.before.is_empty() {
+                row.before.clone_from(&before.names);
+                row.after.clone_from(&after.names);
+            } else if row.before != before.names || row.after != after.names {
+                row.invalid = Some("inconsistent linkage-name transition");
+            }
+            if changed {
+                row.subjects.extend(subjects);
+                if before.c_linkage || after.c_linkage {
+                    row.invalid = Some("changed C linkage");
+                } else if before.uncertain || after.uncertain {
+                    row.invalid = Some("unresolved provider emission");
+                } else if before.outside || after.outside {
+                    row.invalid = Some("definition outside the rebuilt world");
+                } else if before.provided != before.names && !before.provided.is_empty()
+                    || after.provided != after.names && !after.provided.is_empty()
+                    || before.provided.is_empty() != after.provided.is_empty()
+                {
+                    row.invalid = Some("inconsistent provider");
+                }
+                row.provider |= before.provided == before.names && after.provided == after.names;
+            }
+        }
+        if let Some((key, variant)) = post.groups.keys().next() {
+            self.refuse(format!("missing pre-image ABI variant {key} {variant}"), &pre.movers);
+        }
+    }
+
+    #[must_use]
+    pub fn finish(self) -> Findings {
+        self.finish_with_coverage(true)
+    }
+
+    #[must_use]
+    pub fn finish_with_coverage(mut self, complete: bool) -> Findings {
+        for ((key, variant), row) in std::mem::take(&mut self.rows) {
+            let missing = row.before != row.after && !row.provider;
+            if let Some(reason) = row
+                .invalid
+                .or(missing.then_some("no definition in closed world"))
+                .or((row.before != row.after && !complete)
+                    .then_some("incomplete observer selection"))
+            {
+                self.refuse(format!("{key} {variant}: {reason}"), &row.subjects);
+            }
+        }
+        self.findings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_model::abi::Group;
+    const TYPE: Digest = Digest([11; 32]);
+    const OTHER: Digest = Digest([12; 32]);
+
+    fn image(variant: &str, name: &str, provider: bool, c: bool) -> Image {
+        let mut out = Image::default();
+        out.movers.extend([TYPE, OTHER]);
+        let mut row = Group { original: Some(Digest([1; 32])), c_linkage: c, ..Group::default() };
+        row.subjects.insert(TYPE);
+        row.names.insert(name.into());
+        if provider {
+            row.provided.insert(name.into());
+        }
+        out.groups.insert((Digest([2; 32]), variant.into()), row);
+        out
+    }
+
+    #[test]
+    fn wp453_missing_or_stale_definitions_pin_only_the_signature_dependency() {
+        for variant in
+            ["Ordinary", "VTable", "TypeInfo", "TlsWrapper", "Guard", "Thunk", "D0", "C1"]
+        {
+            for stale in [false, true] {
+                let mut ledger = Ledger::default();
+                if stale {
+                    ledger.observe(
+                        image(variant, "old", true, false),
+                        image(variant, "old", true, false),
+                    );
+                    ledger.observe(
+                        image(variant, "old", true, false),
+                        image(variant, "new", true, false),
+                    );
+                }
+                ledger.observe(
+                    image(variant, "old", false, false),
+                    image(variant, "new", false, false),
+                );
+                let findings = ledger.finish();
+                assert_eq!(findings.pins, BTreeSet::from([TYPE]));
+                assert!(!findings.unassigned);
+            }
+        }
+    }
+
+    #[test]
+    fn wp453_providers_must_agree_and_their_definitions_must_be_rebuilt() {
+        for outside in [false, true] {
+            let mut ledger = Ledger::default();
+            let mut pre = image("Ordinary", "old", true, false);
+            pre.groups.values_mut().next().unwrap().outside = outside;
+            ledger.observe(pre, image("Ordinary", "new", true, false));
+            ledger.observe(
+                image("Ordinary", "old", false, false),
+                image("Ordinary", "new", false, false),
+            );
+            assert_eq!(ledger.finish().reasons.is_empty(), !outside);
+        }
+    }
+
+    #[test]
+    fn wp453_partial_world_cannot_certify_a_changed_provider() {
+        for (name, accepted) in [("old", true), ("new", false)] {
+            let mut ledger = Ledger::default();
+            ledger.observe(
+                image("Ordinary", "old", true, false),
+                image("Ordinary", name, true, false),
+            );
+            assert_eq!(ledger.finish_with_coverage(false).reasons.is_empty(), accepted);
+        }
+    }
+
+    #[test]
+    fn wp453_unrelated_unknown_emission_does_not_poison_a_proven_change() {
+        for (name, accepted) in [("stable", true), ("changed", false)] {
+            let mut ledger = Ledger::default();
+            let mut uncertain = image("Variable", "stable", false, false);
+            uncertain.groups.values_mut().next().unwrap().uncertain = true;
+            ledger.observe(uncertain, image("Variable", name, false, false));
+            ledger.observe(
+                image("Ordinary", "old", true, false),
+                image("Ordinary", "new", true, false),
+            );
+            let result = ledger.finish();
+            assert_eq!(result.reasons.is_empty(), accepted);
+            if !accepted {
+                assert!(result.reasons.iter().any(|s| s.contains("unresolved provider emission")));
+            }
+        }
+    }
+
+    #[test]
+    fn wp453_c_linkage_cannot_change_even_with_a_provider() {
+        for name in ["old", "new"] {
+            let mut ledger = Ledger::default();
+            ledger
+                .observe(image("Ordinary", "old", true, true), image("Ordinary", name, true, true));
+            assert_eq!(ledger.finish().reasons.is_empty(), name == "old");
+        }
+    }
+
+    #[test]
+    fn wp453_no_dependency_receipt_still_needs_exact_names() {
+        let mut before = image("Variable", "old", false, false);
+        before.groups.values_mut().next().unwrap().subjects.clear();
+        for (after, accepted) in [
+            (image("Variable", "old", false, false), true),
+            (image("Variable", "new", false, false), false),
+            (Image::default(), false),
+        ] {
+            let mut ledger = Ledger::default();
+            ledger.observe(before.clone(), after);
+            let findings = ledger.finish();
+            assert_eq!(findings.reasons.is_empty(), accepted);
+            if !accepted {
+                assert_eq!(findings.pins, before.movers);
+            }
+        }
+    }
+}

@@ -976,6 +976,7 @@ pub struct VerifyTask {
     locate: usize,
     closed_world: bool,
     diagnostics_dir: Option<std::path::PathBuf>,
+    abi: Option<(std::path::PathBuf, Digest)>,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -993,6 +994,7 @@ impl VerifyTask {
             locate: size(locate),
             closed_world: false,
             diagnostics_dir: None,
+            abi: None,
             kept: None,
             published: HashSet::new(),
         }
@@ -1074,6 +1076,11 @@ impl Task for VerifyTask {
             self.published.clear();
         }
         let store = open_store(&mut self.store, job)?;
+        if let Some((source, request)) = &self.abi {
+            let original = Store::open(source, Access::Shared).map_err(|e| e.to_string())?;
+            let (_, _, params) = make_params(&original, post, 0, 0, false, None)?;
+            return crate::abi::worker(&original, store, job, &params, *request);
+        }
         let (declared, image, params) =
             make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
         let mut points = Vec::new();
@@ -1176,6 +1183,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     }
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
+    task.verify.abi = args.abi_source.clone().zip(args.abi_request);
     task.verify.closed_world = args.closed_world;
     task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {

@@ -1,0 +1,90 @@
+//! Private worker receipts. Encode both images in the same checked blob.
+use slip_model::abi::{Group, Image};
+use slip_model::wire::{Decoder, Encoder};
+
+use slip_model::Digest;
+use std::collections::BTreeSet;
+
+pub(super) fn refusal(reason: &str, subjects: &BTreeSet<Digest>) -> Vec<u8> {
+    let mut e = Encoder::new();
+    e.str(reason).count(subjects.len());
+    for subject in subjects {
+        e.digest(subject);
+    }
+    e.into_bytes()
+}
+
+pub(super) fn read_refusal(bytes: &[u8]) -> Option<(String, BTreeSet<Digest>)> {
+    let mut d = Decoder::new(bytes);
+    let reason = d.str().ok()?.to_owned();
+    let mut subjects = BTreeSet::new();
+    for _ in 0..d.count().ok()? {
+        subjects.insert(d.digest().ok()?);
+    }
+    d.finish().ok()?;
+    Some((reason, subjects))
+}
+
+pub(super) fn write(pre: &Image, post: &Image) -> Vec<u8> {
+    let mut e = Encoder::new();
+    for image in [pre, post] {
+        e.count(image.movers.len());
+        for id in &image.movers {
+            e.digest(id);
+        }
+        e.count(image.groups.len());
+        for ((key, variant), row) in &image.groups {
+            e.digest(key).str(variant).bool(row.original.is_some());
+            if let Some(original) = row.original {
+                e.digest(&original);
+            }
+            e.bool(row.outside).bool(row.c_linkage).bool(row.uncertain);
+            for set in [&row.names, &row.provided] {
+                e.count(set.len());
+                for name in set {
+                    e.str(name);
+                }
+            }
+            e.count(row.subjects.len());
+            for id in &row.subjects {
+                e.digest(id);
+            }
+        }
+    }
+    e.into_bytes()
+}
+
+pub(super) fn read(bytes: &[u8]) -> Option<(Image, Image)> {
+    let mut d = Decoder::new(bytes);
+    let mut image = || {
+        let mut out = Image::default();
+        for _ in 0..d.count().ok()? {
+            out.movers.insert(d.digest().ok()?);
+        }
+        for _ in 0..d.count().ok()? {
+            let key = (d.digest().ok()?, d.str().ok()?.to_owned());
+            let mut row = Group::default();
+            if d.bool().ok()? {
+                row.original = Some(d.digest().ok()?);
+            }
+            row.outside = d.bool().ok()?;
+            row.c_linkage = d.bool().ok()?;
+            row.uncertain = d.bool().ok()?;
+            for set in [&mut row.names, &mut row.provided] {
+                for _ in 0..d.count().ok()? {
+                    set.insert(d.str().ok()?.to_owned());
+                }
+            }
+            for _ in 0..d.count().ok()? {
+                row.subjects.insert(d.digest().ok()?);
+            }
+            if row.names.is_empty() || out.groups.insert(key, row).is_some() {
+                return None;
+            }
+        }
+        Some(out)
+    };
+    let pair = (image()?, image()?);
+    d.finish().ok()?;
+    Some(pair)
+}

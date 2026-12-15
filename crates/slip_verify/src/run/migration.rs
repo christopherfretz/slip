@@ -140,6 +140,7 @@ impl MigrationTier {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MigrationReason {
+    AbiLinkage,
     Residue,
     NotParsed,
     Mismatch,
@@ -160,6 +161,7 @@ impl MigrationReason {
             Self::Residue => "residue",
             Self::NotParsed => "not_parsed",
             Self::Mismatch => "mismatch",
+            Self::AbiLinkage => "abi_linkage",
             Self::Coverage => "coverage",
             Self::OpenWorldEvidenceMissing => "open_world_evidence_missing",
             Self::PatternResidue => "pattern_residue",
@@ -571,6 +573,9 @@ impl Report {
         readers: &BTreeMap<Digest, &ObserverRow>,
     ) -> BTreeSet<MigrationReason> {
         let mut global = BTreeSet::new();
+        if !self.abi_findings.is_empty() {
+            global.insert(MigrationReason::AbiLinkage);
+        }
         if overlay.is_none()
             || self.selected != self.header.plan_observers
             || readers.values().any(|row| !can_scope(row.state))

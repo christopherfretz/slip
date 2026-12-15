@@ -522,6 +522,8 @@ pub struct WorkerArgs {
     pub migrate_judge_sites: bool,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
+    pub abi_source: Option<PathBuf>,
+    pub abi_request: Option<slip_model::Digest>,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -1622,6 +1624,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-sites-dir",
             "--migrate-judge-sites",
             "--verify-diagnostics-dir",
+            "--abi-source",
+            "--abi-request",
             "--closed-world",
         ],
         &["--survey-cover-records", "--closed-world", "--migrate-judge-sites"],
@@ -1678,6 +1682,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_transform,
         migrate_sites_dir,
         migrate_judge_sites,
+        abi_source: values.one("--abi-source").map(PathBuf::from),
+        abi_request: values.digest_opt("--abi-request")?,
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }

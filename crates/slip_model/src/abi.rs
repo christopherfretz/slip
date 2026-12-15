@@ -1,0 +1,30 @@
+//! Linkage evidence for one side of a namespace migration (WP-453).
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::Digest;
+
+/// The digest of a projected Kiln key, and Kiln's ABI entry-point variant.
+/// Each variant is a set because one entity can have several thunks.
+pub type Groups = BTreeMap<(Digest, String), Group>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Group {
+    /// Original-image Kiln key. The post-image is joined by the projected key.
+    pub original: Option<Digest>,
+    pub names: BTreeSet<String>,
+    /// A symbol may require a definition in a different object.
+    pub provided: BTreeSet<String>,
+    /// A local definition exists, but its source is outside the rebuilt world.
+    pub outside: bool,
+    /// A spelling is known but Kiln could not prove its provider.
+    pub uncertain: bool,
+    pub c_linkage: bool,
+    /// Fold subjects from the pre-image dependency index.
+    pub subjects: BTreeSet<Digest>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Image {
+    pub groups: Groups,
+    pub movers: BTreeSet<Digest>,
+}

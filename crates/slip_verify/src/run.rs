@@ -866,6 +866,7 @@ type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
+    abi_findings: BTreeSet<String>,
     header: Header,
     /// The number of rules of `Declared.rules`.
     rules: usize,
@@ -1027,6 +1028,7 @@ impl Report {
         let rebuilt =
             RebuiltFold { relied: vec![0; entries.len()], entries, ..RebuiltFold::default() };
         Report {
+            abi_findings: BTreeSet::new(),
             header,
             rules,
             relaxed_fold: RelaxedFold {
@@ -2547,10 +2549,17 @@ impl Report {
         )
     }
 
+    /// An unproved linkage transition invalidates the whole image, including
+    /// observers accepted by semantic comparison or by outcome (WP-453).
+    pub fn record_abi(&mut self, findings: crate::abi::Findings) {
+        self.abi_findings.extend(findings.reasons);
+    }
+
     /// Whether a report-wide condition prevents certifying any observer
     /// independently of its state, stale pairs and pending ownership.
     pub fn run_wide_failure(&self) -> bool {
-        (self.pattern_premise.requested && !self.closed_world_complete())
+        !self.abi_findings.is_empty()
+            || (self.pattern_premise.requested && !self.closed_world_complete())
             || self.spellings().iter().any(|o| !o.passed())
             || self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0)
             || self.kept_rejected().next().is_some()
@@ -2846,6 +2855,12 @@ impl Report {
             ("rules", digest(&h.rules)),
             ("image", Value::Array(image)),
         ];
+        if !self.abi_findings.is_empty() {
+            members.push((
+                "abi_findings",
+                Value::Array(self.abi_findings.iter().cloned().map(Value::Str).collect()),
+            ));
+        }
         if let Some(o) = &self.overlay {
             members.push(("overlay", digest(&o.id)));
         }
@@ -3534,6 +3549,9 @@ impl Report {
             self.pattern_premise.strict
         );
         let _ = writeln!(out, "round {}", h.round);
+        for reason in &self.abi_findings {
+            let _ = writeln!(out, "abi {reason}");
+        }
         let _ = writeln!(out, "declared {} rules {}", h.declared, h.rules);
         if let Some(o) = &self.overlay {
             let _ = writeln!(out, "image overlay {}", o.id);
@@ -4287,6 +4305,9 @@ impl Report {
     /// the report)`. Each ends in a newline.
     pub fn error_lines(&self) -> String {
         let mut out = String::new();
+        for reason in self.abi_findings.iter().take(TEXT_MAX) {
+            let _ = writeln!(out, "slip: ABI: {reason}");
+        }
         for n in self.not_verified.values().take(TEXT_MAX) {
             let message = if n.state == State::Mismatch {
                 format!("{} finding(s), {} indeterminate", n.findings, n.indeterminate)

@@ -1,0 +1,505 @@
+//! WP-453. Kiln supplies the linkage evidence. The migration's own unit
+//! keys are used only to select the move and to return refusal subjects.
+
+use crate::{Input, ReadOnly, ReadOnlyFiles, query::Keys};
+use slip_kiln::Unit;
+use slip_kiln::kiln::ast::{DeclId, decl::DeclKind, templates::SpecKind};
+use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename, decl_identity_key};
+use slip_kiln::kiln::linkage::{
+    DependencyMatches, Emission, LanguageLinkage, LinkageKind, TuLinkage,
+};
+use slip_model::Digest;
+use slip_model::abi::Image;
+use slip_model::declared::Declared;
+use slip_model::hash::tagged_digest;
+use slip_model::keys::{KeyKind, Name, Parent};
+use slip_model::transform::FileClass;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A namespace rule can relocate a type inside a retained signature.
+pub fn migration(declared: &Declared) -> bool {
+    declared.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace)
+}
+
+/// Recover a namespace path from the exact parent keys in its own image.
+/// A nested destination can be absent before the relocation.
+fn path(input: &Input<'_>, declared: &Declared, post: bool) -> Option<Vec<String>> {
+    let [rule] = declared.rules().rules() else { return None };
+    let (mut parent, leaf) =
+        if post { (rule.parent, &rule.name) } else { (rule.to_parent, &rule.to_name) };
+    let Name::Identifier(leaf) = leaf else { return None };
+    let mut path = vec![String::from_utf8(leaf.clone()).ok()?];
+    if parent != Parent::Root {
+        let mut keys = Keys::new(input);
+        let mut namespaces = BTreeMap::new();
+        for d in
+            input.ast.decls.ids().filter(|&d| input.ast.decls.get(d).kind() == DeclKind::Namespace)
+        {
+            if let Ok(key) = keys.key(keys.entity(d)) {
+                namespaces.insert(key.id(), key);
+            }
+        }
+        while let Parent::Unit(id) = parent {
+            let key = namespaces.remove(&id)?;
+            let Name::Identifier(name) = key.name else { return None };
+            path.push(String::from_utf8(name).ok()?);
+            parent = key.parent;
+        }
+        path.reverse();
+    }
+    (parent == Parent::Root).then_some(path)
+}
+
+fn candidates<'a>(input: &'a Input<'a>) -> impl Iterator<Item = DeclId> + 'a {
+    let ast = input.ast;
+    ast.decls.ids().filter(|&decl| {
+        ast.decl_extents.get(decl).is_some()
+            && ast
+                .semantic_parent(decl)
+                .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)
+            && !ast.in_anonymous_namespace(decl)
+            && !matches!(
+                ast.decls.get(decl).kind(),
+                DeclKind::Namespace
+                    | DeclKind::UsingDirective
+                    | DeclKind::StaticAssert
+                    | DeclKind::Empty
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            )
+            && ast.spec_info(decl).is_none_or(|(_, s)| s.kind == SpecKind::ExplicitSpecialization)
+    })
+}
+
+/// Intersect the folded movers with this command's original declarations.
+/// Used when a failed post parse cannot identify the changed symbol.
+pub fn local_movers(input: &Input<'_>, movers: &BTreeSet<Digest>) -> BTreeSet<Digest> {
+    let mut keys = Keys::new(input);
+    candidates(input)
+        .filter_map(|d| keys.unit_id(keys.entity(d)).ok())
+        .filter(|id| movers.contains(id))
+        .collect()
+}
+
+/// Recover the relocation from the declared mapping for a standalone
+/// verify. A signature-only change does not move its enclosing namespace.
+fn mapped_units(input: &Input<'_>, declared: &Declared, files: &ReadOnlyFiles) -> BTreeSet<Digest> {
+    let mut actual = Keys::new(input);
+    let mut mapped = Keys::with_rules(
+        input,
+        declared.rules(),
+        ReadOnly::files(files),
+        declared.existing(),
+        declared.existing_local(),
+        declared.existing_openings(),
+    );
+    candidates(input)
+        .filter_map(|decl| {
+            let entity = actual.entity(decl);
+            let parent = actual.key(entity).ok()?.parent;
+            (mapped.key(entity).ok()?.parent != parent).then(|| mapped.unit_id(entity).ok())?
+        })
+        .collect()
+}
+
+/// Read an unmodified post-image record. The actual spellings are never
+/// projected. Only the pre-image's comparison keys receive the move.
+///
+/// # Errors
+/// Missing or ambiguous ABI evidence cannot prove a linkage transition.
+pub fn post(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    declared: &Declared,
+) -> Result<(Image, Option<Vec<String>>), String> {
+    let files = ReadOnlyFiles::new(declared.files(), input.sm, input.subject_path);
+    let movers = mapped_units(input, declared, &files);
+    let tu = unit.linkage_names(None).ok_or("missing post-image linkage query")?;
+    Ok((record(input, declared, &tu, movers, None)?, path(input, declared, true)))
+}
+
+type Subjects = BTreeMap<Box<[u8]>, BTreeSet<Digest>>;
+
+/// Project the original declarations while preserving original-image
+/// dependencies. Each observer can see a different subset of the movers.
+///
+/// # Errors
+/// An unprovable projection or unavailable symbol set is a refusal.
+pub fn pre(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    declared: &Declared,
+    movers: &BTreeSet<Digest>,
+    target: Option<&[String]>,
+) -> Result<Image, String> {
+    let mut keys = Keys::new(input);
+    let mut selected = BTreeSet::new();
+    let mut retained = BTreeSet::new();
+    let mut subjects = Subjects::new();
+    let mut local = BTreeSet::new();
+    let ast = input.ast;
+    for decl in candidates(input) {
+        let entity = keys.entity(decl);
+        let Ok(id) = keys.unit_id(entity) else { continue };
+        let canonical = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
+        if movers.contains(&id) {
+            selected.insert(canonical);
+            local.insert(id);
+            if let Some(key) = decl_identity_key(ast, input.sm, canonical, None) {
+                subjects.entry(key).or_default().insert(id);
+            }
+        } else if ast.partial_spec_info(canonical).is_some() || ast.spec_info(canonical).is_some() {
+            retained.insert(canonical);
+        }
+    }
+    let moved = selected.into_iter().collect::<Vec<_>>();
+    // A retained specialization is only relevant to a selected template.
+    let retained = retained
+        .into_iter()
+        .filter(|&d| {
+            ast.spec_info(d)
+                .map(|(_, s)| s.template)
+                .or_else(|| ast.partial_spec_info(d).map(|(_, s)| s.template))
+                .is_some_and(|template| moved.contains(&ast.entity_key(template)))
+        })
+        .collect::<Vec<_>>();
+    // Without a unique projection, compare original keys directly. A
+    // changed identity then fails the pairing check instead of being skipped.
+    let (Some(from), Some(to)) = (path(input, declared, false), target) else {
+        let tu = unit.linkage_names(None).ok_or("missing original ABI record")?;
+        return record(input, declared, &tu, local, Some(&subjects));
+    };
+    let from = from.iter().map(String::as_str).collect::<Vec<_>>();
+    let to = to.iter().map(String::as_str).collect::<Vec<_>>();
+    let rename = NamespaceRename { from: &from, to: &to };
+    let movement = DeclIdentityMove::new(ast, input.sm, rename, &moved, &retained)
+        .map_err(|why| format!("linkage projection failed {why:?}"))?;
+    let tu = unit.linkage_names(Some(&movement)).ok_or("missing pre-image linkage query")?;
+    record(input, declared, &tu, local, Some(&subjects))
+}
+
+fn identity(key: &[u8]) -> Digest {
+    tagged_digest("slip.linkage.v1", key)
+}
+
+/// Convert the reverse query into per-row pin sets. Undetermined entries
+/// still participate in the eager comparison below, including entries
+/// without a usable declaration key for one of the moved subjects.
+fn reverse(tu: &TuLinkage, subjects: &Subjects) -> BTreeMap<(usize, usize), BTreeSet<Digest>> {
+    let keys = subjects.keys().map(AsRef::as_ref).collect::<Vec<_>>();
+    let matches = match tu.symbols_depending_on(&keys) {
+        DependencyMatches::Complete(rows) => rows,
+        DependencyMatches::Partial { dependents, .. } => dependents,
+    };
+    let mut pins = BTreeMap::new();
+    for (e, s) in matches {
+        if let Ok(symbols) = &tu.entities[e].symbols
+            && let Ok(deps) = &symbols[s].attribution
+        {
+            let ids = deps
+                .iter()
+                .filter_map(|dep| subjects.get(dep.key.as_ref()))
+                .flatten()
+                .copied()
+                .collect();
+            pins.insert((e, s), ids);
+        }
+    }
+    pins
+}
+
+fn record(
+    input: &Input<'_>,
+    declared: &Declared,
+    tu: &TuLinkage,
+    movers: BTreeSet<Digest>,
+    subjects: Option<&Subjects>,
+) -> Result<Image, String> {
+    let mut image = Image { movers, ..Image::default() };
+    let mut pins = subjects.map(|keys| reverse(tu, keys)).unwrap_or_default();
+    let mut writable = BTreeMap::new();
+    for f in input.sm.file_ids() {
+        let owned = declared
+            .files()
+            .is_some_and(|files| files.class(&(input.subject_path)(f)) != FileClass::ReadOnly);
+        writable.entry(input.sm.file_name(f)).and_modify(|ok| *ok &= owned).or_insert(owned);
+    }
+    for (e, row) in tu.entities.iter().enumerate() {
+        let symbols = row
+            .symbols
+            .as_deref()
+            .map_err(|why| format!("unavailable ABI set {why:?} for {}", row.qualified_name))?;
+        if symbols.is_empty() {
+            continue;
+        }
+        let key = identity(row.key.as_deref().ok_or("missing projected ABI key")?);
+        let original = if subjects.is_some() && row.kind == LinkageKind::ModuleUnit {
+            // Module initializers have no DeclId. Their keys are invariant
+            // under namespace moves and include the partition.
+            Some(key)
+        } else if subjects.is_some() {
+            Some(identity(
+                &decl_identity_key(input.ast, input.sm, row.decl, None)
+                    .ok_or("missing original ABI key")?,
+            ))
+        } else {
+            None
+        };
+        let inside =
+            row.provider.as_ref().is_some_and(|p| writable.get(p.file.as_ref()) == Some(&true))
+                && row.provider_unit.is_some()
+                && row.provider_unit == tu.main_file
+                && row.holds_key_function != Some(false);
+        for (s, symbol) in symbols.iter().enumerate() {
+            let group = image.groups.entry((key, format!("{:?}", symbol.variant))).or_default();
+            if group.original.is_some() && group.original != original {
+                return Err("ambiguous ABI projection".into());
+            }
+            group.original = original;
+            group.c_linkage |= row.language == LanguageLinkage::C;
+            group.names.insert(symbol.name.to_string());
+            match symbol.emission {
+                Emission::Always(_) | Emission::OnUse(_) => {
+                    if inside {
+                        group.provided.insert(symbol.name.to_string());
+                    } else {
+                        group.outside = true;
+                    }
+                }
+                Emission::Elsewhere(_) => {}
+                Emission::Unknown(_) | Emission::NoSymbol(_) => {
+                    group.uncertain = true;
+                }
+            }
+            if let Some(subjects) = pins.remove(&(e, s)) {
+                group.subjects.extend(subjects);
+            }
+        }
+    }
+    Ok(image)
+}
+
+#[cfg(test)]
+use crate::owned::case_scratch;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_kiln::kiln::linkage::{DependencySites, SiteCause};
+    use slip_kiln::{ParseOptions, parse_observer_with};
+    use slip_model::{Command, FileRef, Language, Observer, Origin, Phase, Status};
+    use slip_verify::abi::Ledger;
+
+    fn observer(root: &std::path::Path) -> Observer {
+        let file = root.join("test.cpp");
+        Observer {
+            id: Digest([0; 32]),
+            command: Command {
+                directory: root.to_str().unwrap().as_bytes().to_vec(),
+                argv: ["clang++", "-std=c++20", "-c", "test.cpp"]
+                    .iter()
+                    .map(|s| s.as_bytes().to_vec())
+                    .collect(),
+                env: vec![],
+            },
+            language: Language::Cxx,
+            main: FileRef {
+                path: file.to_str().unwrap().as_bytes().to_vec(),
+                size: 0,
+                content: Digest([0; 32]),
+            },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        }
+    }
+
+    fn transition(before: &str, after: &str) -> slip_verify::abi::Findings {
+        transition_rule(before, after, "legacy", "acme")
+    }
+
+    fn transition_rule(
+        before: &str,
+        after: &str,
+        from: &str,
+        to: &str,
+    ) -> slip_verify::abi::Findings {
+        let root = case_scratch::Scratch::in_test_root_or_temp("wp453-pair")
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let file = root.join("test.cpp");
+        let observer = observer(&root);
+        let rule = slip_model::migrate::MigrateRule::parse(to, from).unwrap();
+        let declared = Declared::new(vec![rule.to_key_rule()], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(slip_model::transform::Ownership {
+                owned: vec![observer.command.directory.clone()],
+                readonly: vec![],
+                rebuilt: vec![],
+            }));
+        let parse = |text: &str, movers: Option<&BTreeSet<Digest>>, target: Option<&[String]>| {
+            std::fs::write(&file, text).unwrap();
+            let mut options = ParseOptions::default();
+            options.linkage = true;
+            options.pp_record = true;
+            options.written = true;
+            let (shard, ran) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                crate::map::with_input(unit, &|p| p.to_vec(), |input| match movers {
+                    Some(m) => pre(unit, input, &declared, m, target).map(|img| (img, None)),
+                    None => post(unit, input, &declared),
+                })
+            })
+            .unwrap();
+            assert_eq!(shard.outcome.status, Status::Ok, "{text}");
+            ran.unwrap().unwrap().unwrap()
+        };
+        let (post, target) = parse(after, None, None);
+        let (pre, _) = parse(before, Some(&post.movers), target.as_deref());
+        let mut ledger = Ledger::default();
+        ledger.observe(pre, post);
+        ledger.finish()
+    }
+
+    #[test]
+    fn wp453_nested_namespace_uses_both_parent_paths() {
+        for (decl, accepted) in [("void f();", false), ("void f() {}", true)] {
+            let result = transition_rule(
+                &format!("namespace old::api {{ {decl} }}"),
+                &format!("namespace new_api::v2 {{ {decl} }}"),
+                "old::api",
+                "new_api::v2",
+            );
+            assert_eq!(result.reasons.is_empty(), accepted, "{result:?}");
+        }
+    }
+
+    #[test]
+    fn wp453_variable_class_and_c_providers() {
+        for (source, ok) in [
+            ("extern int variable;", false),
+            ("inline int variable = 42;", true),
+            ("struct Dynamic { virtual void f(); };", false),
+            ("struct Dynamic { virtual void f(); }; void Dynamic::f() {}", true),
+            ("extern \"C\" void api();", true),
+            ("struct T {}; template<class U> void f(U); template<> void f<T>(T);", false),
+            ("struct T {}; template<class U> void f(U); template<> void f<T>(T) {}", true),
+        ] {
+            let result = transition(
+                &format!("namespace legacy {{ {source} }}"),
+                &format!("namespace acme {{ {source} }}"),
+            );
+            assert_eq!(result.reasons.is_empty(), ok, "{source}: {result:?}");
+            if !ok {
+                assert!(!result.pins.is_empty(), "{source}");
+            }
+        }
+    }
+
+    #[test]
+    fn wp453_typedef_and_function_pointer_signature_links_to_moved_type() {
+        let findings = transition(
+            "namespace legacy { struct S {}; using P = int (*)(S); void call(P); }",
+            "namespace acme { struct S {}; using P = int (*)(S); } namespace legacy { void call(acme::P); }",
+        );
+        assert!(!findings.pins.is_empty());
+        assert!(
+            findings.reasons.iter().any(|r| r.contains("no definition in closed world")),
+            "{findings:?}"
+        );
+    }
+
+    /// Kiln WP-5336 guarantees the keys even when these three occurrence
+    /// tables are partial. Exercise the actual index and erase every site.
+    #[test]
+    fn wp453_occurrence_diagnostics_never_select_abi_pins_or_verdicts() {
+        for (cause, source) in [
+            (
+                SiteCause::ConversionTemplate,
+                "struct X { template<class T> operator T(); };
+                template<class T> X::operator T() { return T{}; }
+                template<> X::operator a::S() { return {}; }",
+            ),
+            (
+                SiteCause::SpecializationResult,
+                "template<class T> T mk() { return T{}; }
+                template<> a::S mk<a::S>() { return {}; }",
+            ),
+            (
+                SiteCause::MacroExpansion,
+                "#define DECLARE void first(a::S); void second(a::S);\nDECLARE",
+            ),
+        ] {
+            let root = case_scratch::Scratch::in_test_root_or_temp("wp453-sites")
+                .unwrap()
+                .canonicalized()
+                .unwrap();
+            let file = root.join("test.cpp");
+            std::fs::write(&file, format!("namespace a {{ struct S {{}}; }}\n{source}\n")).unwrap();
+            let observer = observer(&root);
+            let mut options = ParseOptions::default();
+            options.written = true;
+            options.linkage = true;
+            options.pp_record = true;
+            let (shard, ran) =
+                parse_observer_with(&observer, Phase::Map, 0, options, move |unit| {
+                    crate::map::with_input(unit, &|p| p.to_vec(), |input| {
+                        let movement = DeclIdentityMove::new(
+                            input.ast,
+                            input.sm,
+                            NamespaceRename { from: &["a"], to: &["b"] },
+                            &[],
+                            &[],
+                        )
+                        .unwrap();
+                        let mut tu = unit.linkage_names(Some(&movement)).unwrap();
+                        let key = tu
+                            .entities
+                            .iter()
+                            .find(|e| e.qualified_name.as_ref() == "a::S")
+                            .unwrap()
+                            .key
+                            .clone()
+                            .unwrap();
+                        let pin = Digest([3; 32]);
+                        let subjects = Subjects::from([(key, BTreeSet::from([pin]))]);
+                        let capture = |tu: &TuLinkage| {
+                            let pre = record(
+                                input,
+                                &Declared::none(),
+                                tu,
+                                BTreeSet::new(),
+                                Some(&subjects),
+                            )
+                            .unwrap();
+                            let mut post = pre.clone();
+                            let mut hit = false;
+                            for row in
+                                post.groups.values_mut().filter(|r| r.subjects.contains(&pin))
+                            {
+                                row.names = BTreeSet::from(["different".into()]);
+                                hit = true;
+                            }
+                            assert!(hit, "no dependency for {cause:?}");
+                            let mut ledger = Ledger::default();
+                            ledger.observe(pre, post);
+                            ledger.finish()
+                        };
+                        let original = capture(&tu);
+                        for e in &mut tu.entities {
+                            for sym in e.symbols.as_mut().unwrap() {
+                                for dep in sym.attribution.iter_mut().flatten() {
+                                    dep.occurrences = std::sync::Arc::from([]);
+                                    dep.sites = DependencySites::Incomplete(cause);
+                                }
+                            }
+                        }
+                        assert_eq!(original.pins, BTreeSet::from([pin]));
+                        assert_eq!(original, capture(&tu));
+                    })
+                })
+                .unwrap();
+            assert_eq!(shard.outcome.status, Status::Ok);
+            ran.unwrap().unwrap();
+        }
+    }
+}

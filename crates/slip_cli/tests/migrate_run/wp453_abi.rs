@@ -1,0 +1,156 @@
+//! WP-453. A retained declaration is a contract with an unchanged object.
+//! Exercise the actual linker as well as the planner and verifier.
+use super::*;
+
+const DECL: &str = "namespace legacy { enum FPClassTest { A }; FPClassTest fneg(FPClassTest); }\n";
+const BODY: &str = "namespace legacy { FPClassTest fneg(FPClassTest x) { return x; } }\n";
+const CLIENT: &str = "int main() { return legacy::fneg(legacy::A); }\n";
+
+fn migrate(dir: &Path, files: &[&str]) -> String {
+    let cdb = write_cdb(dir, oracle::oracle().as_command_word(), files);
+    let mut args =
+        os(&["migrate", "run", "--closed-world", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb.as_path()),
+        ("--owned", dir),
+        ("--store", &dir.join("store")),
+        ("--patch", &dir.join("patch")),
+        ("--vfs", &dir.join("vfs.json")),
+        ("--declared", &dir.join("out.decl")),
+        ("--summary", &dir.join("summary.json")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    fs::read_to_string(dir.join("patch")).unwrap()
+}
+
+fn compile(dir: &Path, args: &[&str]) {
+    let mut clang =
+        if args.contains(&"-c") { oracle::oracle().compile() } else { oracle::oracle().link() };
+    let result = clang.current_dir(dir).arg("-std=c++20").args(args).output().unwrap();
+    assert!(result.status.success(), "{args:?} {}", String::from_utf8_lossy(&result.stderr));
+}
+
+#[test]
+fn wp453_hidden_provider_pins_type_and_still_links() {
+    let root = test_root("wp453-outside");
+    let dir = root.as_ref();
+    fs::write(dir.join("api.h"), DECL).unwrap();
+    fs::write(dir.join("client.cpp"), format!("#include \"api.h\"\n{CLIENT}")).unwrap();
+    fs::write(dir.join("provider.cpp"), format!("#include \"api.h\"\n{BODY}")).unwrap();
+    compile(dir, &["-c", "provider.cpp", "-o", "provider.o"]);
+    let patch = migrate(dir, &["client.cpp"]);
+    let pins = fs::read_to_string(dir.join("store/pins-explain.1")).unwrap();
+    assert!(pins.contains("abi_linkage"), "{pins}\n{patch}");
+    let evidence = fs::read_to_string(dir.join("store/abi-explain.1")).unwrap();
+    assert!(evidence.contains("no definition in closed world"), "{evidence}");
+    assert!(!patch.contains("acme"), "{patch}");
+    compile(dir, &["-ivfsoverlay", "vfs.json", "client.cpp", "provider.o", "-o", "client"]);
+}
+
+#[test]
+fn wp453_visible_provider_renames_with_the_client_and_links() {
+    let root = test_root("wp453-inside");
+    let dir = root.as_ref();
+    fs::write(dir.join("api.h"), DECL).unwrap();
+    fs::write(dir.join("client.cpp"), format!("#include \"api.h\"\n{CLIENT}")).unwrap();
+    fs::write(dir.join("provider.cpp"), format!("#include \"api.h\"\n{BODY}")).unwrap();
+    let patch = migrate(dir, &["client.cpp", "provider.cpp"]);
+    assert!(patch.contains("namespace acme") && patch.contains("acme::fneg"), "{patch}");
+    compile(dir, &["-ivfsoverlay", "vfs.json", "client.cpp", "provider.cpp", "-o", "client"]);
+}
+
+#[test]
+fn wp453_verifier_rejects_an_injected_external_signature_change() {
+    let root = test_root("wp453-verify");
+    let pre = root.join("pre");
+    let post = root.join("post");
+    fs::create_dir(&pre).unwrap();
+    fs::create_dir(&post).unwrap();
+    // The provider is real and readable but deliberately absent from the DB.
+    fs::write(pre.join("provider.cpp"), format!("{DECL}{BODY}")).unwrap();
+    compile(&pre, &["-c", "provider.cpp", "-o", "provider.o"]);
+    fs::write(pre.join("client.cpp"), format!("{DECL}{CLIENT}")).unwrap();
+    compile(&pre, &["client.cpp", "provider.o", "-o", "original"]);
+    fs::write(post.join("client.cpp"),"namespace acme { enum FPClassTest { A }; } namespace legacy { acme::FPClassTest fneg(acme::FPClassTest); }\nint main(){return legacy::fneg(acme::A);}\n").unwrap();
+    let broken = oracle::oracle()
+        .link()
+        .current_dir(&post)
+        .args(["-std=c++20", "client.cpp", "../pre/provider.o", "-o", "broken"])
+        .output()
+        .unwrap();
+    let diagnostic = String::from_utf8_lossy(&broken.stderr);
+    assert!(!broken.status.success() && diagnostic.contains("fneg"), "{diagnostic}");
+    let cdb = write_cdb(&pre, oracle::oracle().as_command_word(), &["client.cpp"]);
+    let store = root.join("store");
+    let run = |args: &[&str], code| {
+        let mut words = os(args);
+        words.extend(["--store".into(), store.as_os_str().into()]);
+        let (actual, out, err) = run_slip_env(&words, None);
+        assert_eq!(actual, code, "{args:?} {out}\n{err}");
+        out
+    };
+    let from = pre.to_str().unwrap();
+    let to = post.to_str().unwrap();
+    let out = run(&["parse", "--db", cdb.to_str().unwrap(), "--owned", from, "-j", "1"], 0);
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap();
+    let units = run(&["units", "--plan", plan, "--name", "legacy::fneg", "--fields"], 0);
+    let key = units.split('\t').next().unwrap();
+    assert_eq!(key.len(), 64, "{units}");
+    let text = root.join("rules");
+    fs::write(&text, format!("relocate legacy => :: acme\nstayer @{key}\nenumerate\n")).unwrap();
+    let decl = root.join("decl");
+    let declared = decl.to_str().unwrap();
+    run(
+        &[
+            "declare",
+            "--plan",
+            plan,
+            "--from",
+            text.to_str().unwrap(),
+            "--out",
+            declared,
+            "--owned",
+            from,
+            "--root",
+            from,
+            "--post",
+            to,
+        ],
+        0,
+    );
+    let report = root.join("report.json");
+    run(
+        &[
+            "verify",
+            "--plan",
+            plan,
+            "--round",
+            "453",
+            "--declared",
+            declared,
+            "--root",
+            from,
+            "--post",
+            to,
+            "--report",
+            report.to_str().unwrap(),
+            "-j",
+            "1",
+        ],
+        1,
+    );
+    let doc = json::parse(&fs::read(report).unwrap()).unwrap();
+    assert!(
+        doc.get("abi_findings")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .any(|r| r.as_str().unwrap().contains("no definition in closed world")),
+        "{doc:?}"
+    );
+}
