@@ -269,15 +269,16 @@ fn reverse(tu: &TuLinkage, subjects: &Subjects) -> BTreeMap<(usize, usize), BTre
     pins
 }
 
-// Kiln -1842 R1 F1 can report deleted anonymous-union constructors
-// as usable patterns on the containing class. The symbol has no child
-// DeclId. Veto that family conservatively until R2 reports NoSymbol(Deleted).
-fn suspect_union_pattern(
+// Kiln -1842 R1 F1 reports deleted constructors of anonymous unions
+// as patterns on the enclosing class. R2 still does this for anonymous
+// structs. The symbol has no child DeclId. Until both are fixed, veto
+// these constructor groups only when the linkage names change.
+fn suspect_anonymous_pattern(
     ast: &slip_kiln::kiln::ast::Ast,
     row: &slip_kiln::kiln::linkage::LinkageEntity,
     symbol: &slip_kiln::kiln::linkage::LinkageSymbol,
 ) -> bool {
-    use slip_kiln::kiln::ast::decl::{DeclKind, Defaulted, TagKind};
+    use slip_kiln::kiln::ast::decl::{DeclKind, Defaulted};
     use slip_kiln::kiln::linkage::{Emission, LinkageKind, LinkageVariant, OnUse, ProviderKind};
 
     if row.kind != LinkageKind::Class
@@ -292,12 +293,10 @@ fn suspect_union_pattern(
     let mut pending = vec![ast.definition(row.decl).unwrap_or(row.decl)];
     while let Some(owner) = pending.pop() {
         for member in ast.members(owner) {
-            let Some(record) = ast.decls.record(member) else { continue };
-            if !ast.decls.get(member).name().is_empty() {
+            if !ast.decls.get(member).name().is_empty() || ast.decls.record(member).is_none() {
                 continue;
             }
-            if record.tag == TagKind::Union
-                && ast.is_anonymous_record(member)
+            if ast.is_anonymous_record(member)
                 && ast.members(member).any(|d| {
                     ast.decls.get(d).kind() == DeclKind::CXXConstructor
                         && ast
@@ -383,7 +382,7 @@ fn record(
             // source and unit can discharge its obligation.
             let pattern = symbol.provider_kind == Some(ProviderKind::Pattern);
             let conditional = match symbol.emission {
-                Emission::OnUse(_) if suspect_union_pattern(input.ast, row, symbol) => {
+                Emission::OnUse(_) if suspect_anonymous_pattern(input.ast, row, symbol) => {
                     group.emission.uncertain = true;
                     None
                 }
@@ -543,6 +542,22 @@ mod tests {
     }
 
     #[test]
+    fn wp453_deleted_anonymous_struct_constructors_are_not_providers() {
+        let source = "struct NT { NT(){} NT(const NT&)=delete; NT(NT&&)=delete; ~NT(){} int v; };
+            namespace legacy {
+                struct W { struct { NT a; int x; }; };
+                int use(W *w) { return w->x; }
+            }";
+        let result = transition(source, &source.replace("legacy", "acme"));
+        assert!(!result.pins.is_empty(), "{result:?}");
+        assert_eq!(result.reasons.len(), 2, "{result:?}");
+        assert!(
+            result.reasons.iter().all(|s| s.contains("unresolved provider emission")),
+            "{result:?}"
+        );
+    }
+
+    #[test]
     fn wp453_named_field_of_unnamed_union_type_keeps_its_provider() {
         // llvm::APInt's storage shape. The anonymous-union veto must
         // distinguish an unnamed type from an anonymous union.
@@ -578,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn wp453_anonymous_structs_and_template_parameter_objects_keep_providers() {
+    fn wp453_anonymous_struct_veto_is_limited_to_constructor_groups() {
         for body in [
             "struct { NT a; int x; }; union { int b; };",
             "struct { NT a; int x; }; union { int b; }; ~W();",
@@ -594,13 +609,29 @@ mod tests {
             }}"
             );
             let result = transition(&source, &source.replace("legacy", "acme"));
-            if body.contains("~W") {
-                assert_eq!(result.reasons.len(), 2, "{body} {result:?}");
-                assert!(result.reasons.iter().all(|r| r.contains("no definition")), "{result:?}");
-            } else {
-                assert!(result.reasons.is_empty(), "{body} {result:?}");
+            // These non-deleted constructors are collateral until Kiln
+            // can distinguish each sibling's emission. D1/D2 stay exact.
+            for variant in ["C1", "C2"] {
+                assert!(
+                    result
+                        .reasons
+                        .iter()
+                        .any(|r| r.contains(&format!("{variant}: unresolved provider emission"))),
+                    "{body} {result:?}"
+                );
             }
+            let missing = if body.contains("~W") { 2 } else { 0 };
+            assert_eq!(result.reasons.len(), 2 + missing, "{body} {result:?}");
+            assert_eq!(
+                result.reasons.iter().filter(|r| r.contains("no definition")).count(),
+                missing,
+                "{result:?}"
+            );
         }
+    }
+
+    #[test]
+    fn wp453_template_parameter_object_keeps_its_provider() {
         let source = "namespace legacy { struct A { int v; };
             template<A a> int f() { return *&a.v; } int use() { return f<A{3}>(); } }";
         let result = transition(source, &source.replace("legacy", "acme"));
