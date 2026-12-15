@@ -30,6 +30,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::types::Nns;
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_kiln::sites::{Located, Sites};
@@ -340,17 +341,19 @@ impl<'u> World<'u> {
             && !self.has_refused_openings()
     }
 
-    /// Encode the planned sides of written entities. Selecting a namespace
-    /// would select its entire subtree, including members in retained segments.
+    /// Encode the planned sides of written entities. A nonempty error
+    /// identifies all entities placed on both sides. No other failure
+    /// justifies delaying a pin.
     pub(super) fn identity_move<'a>(
-        &self,
+        &mut self,
         rename: NamespaceRename<'a>,
-    ) -> Option<DeclIdentityMove<'a>>
+    ) -> Result<DeclIdentityMove<'a>, HashSet<DeclId>>
     where
         'u: 'a,
     {
         let ast = self.ast;
         let mut placements = HashMap::new();
+        let mut conflicts = HashSet::new();
         for decl in ast.decls.ids() {
             if is_synthetic_or_invalid(ast, decl)
                 || ast.decl_extents.get(decl).is_none()
@@ -376,25 +379,48 @@ impl<'u> World<'u> {
             }
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
             let side = self.compute_side(decl);
-            if side == Side::Out || placements.insert(entity, side).is_some_and(|old| old != side) {
-                return None;
+            if side == Side::Out {
+                return Err(HashSet::new());
             }
+            if placements.insert(entity, side).is_some_and(|old| old != side) {
+                conflicts.insert(entity);
+            }
+        }
+        if !conflicts.is_empty() {
+            return Err(conflicts);
         }
         let mut moved = Vec::new();
         let mut retained = Vec::new();
+        let mut using_scopes = HashSet::new();
         for (entity, side) in placements {
             if side == Side::M {
                 moved.push(entity);
+                if ast.decls.get(entity).kind() == DeclKind::Using
+                    && let Some(q) = ast.using_qualifier(entity)
+                    && let Nns::Namespace { ns, .. } = ast.types.nns_view(q)
+                {
+                    using_scopes.insert(ast.primary_context(ns));
+                }
             } else if ast.partial_spec_info(entity).is_some() || ast.spec_info(entity).is_some() {
                 retained.push(entity);
             }
         }
         if moved.is_empty() {
-            return None;
+            return Err(HashSet::new());
+        }
+        // A shadow's identity includes the namespace of its written
+        // qualifier. Selecting it selects the entire subtree, so require
+        // a nested namespace with every opening and segment moving.
+        for ns in using_scopes {
+            if self.root_of(ns).is_some_and(|root| root != ns)
+                && ast.redecls_of(ns).all(|d| self.opening_sides(d) == (false, true))
+            {
+                moved.push(ns);
+            }
         }
         moved.sort_unstable();
         retained.sort_unstable();
-        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).ok()
+        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).map_err(|_| HashSet::new())
     }
 
     pub(super) fn has_wrapped_openings(&self) -> bool {

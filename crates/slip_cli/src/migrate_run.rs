@@ -47,8 +47,9 @@ use slip_reduce::fold::{
 };
 use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
-    PinSplit, RefusalPins, collect_refusal_pins_deferring, count_edit_set_refusals,
-    directive_contests, macro_edits_by_tier, pins_by_class_deferring, require_harness_gate,
+    DependentSite, PinSplit, RefusalPins, collect_refusal_pins_deferring, count_edit_set_refusals,
+    dependent_retries, directive_contests, macro_edits_by_tier, pins_by_class_deferring,
+    require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
@@ -142,6 +143,7 @@ struct RoundSummary {
     /// macro sites with `pin none`, by class (as `pin_none_by_reason`); and its
     /// accepted edits at a macro site by tier (1 = argument, 2 = replacement list).
     macro_held: u64,
+    dependent_retries: u64,
     macro_block_new_pins: BTreeMap<String, u64>,
     macro_pin_none: BTreeMap<String, u64>,
     macro_edited_t1: u64,
@@ -526,6 +528,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     hf_uncovered_macro_stayers: 0,
                     hf_span_roots: 0,
                     macro_held: 0,
+                    dependent_retries: 0,
                     macro_block_new_pins: BTreeMap::new(),
                     macro_pin_none: BTreeMap::new(),
                     macro_edited_t1: 0,
@@ -910,7 +913,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut contests = directive_contests(&edit_set)
             .new_only(&fallback.iter().chain(judge_driver.pair_origins()).cloned().collect());
         contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
-        let deferred = judge::places(&edit_set, &judge_counts.deferred);
+        let mut deferred = judge::places(&edit_set, &judge_counts.deferred);
+        let retries = if round < a.max_rounds + growth_rounds {
+            dependent_retries(&edit_set, &pins.adopted, &pins.retried_calls)
+        } else {
+            BTreeMap::new()
+        };
+        deferred.extend(retries.keys().copied());
+        let mut charged_calls = 0;
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
@@ -988,6 +998,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         classes
                     });
                 }
+                if !new_pins.is_empty() {
+                    charged_calls = retries.len() as u64;
+                    pins.retried_calls.extend(retries.into_values());
+                }
                 pins.adopted.extend(new_pins);
                 if !refusal_pins.fallback_grows {
                     pins.pairs.clear();
@@ -1051,6 +1065,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             hf_uncovered_macro_stayers: fold_count("m4.fold.hf_uncovered_macro_stayers"),
             hf_span_roots: fold_count("m4.fold.hf_span_roots"),
             macro_held,
+            dependent_retries: charged_calls,
             macro_block_new_pins,
             macro_pin_none: by_class.macro_pin_none.clone(),
             macro_edited_t1: macro_edits.tier1,
@@ -1356,6 +1371,7 @@ fn next_step(
 #[derive(Default)]
 struct RunPins {
     adopted: BTreeSet<Digest>,
+    retried_calls: BTreeSet<DependentSite>,
     pairs: BTreeSet<Digest>,
     pair_pin_none: bool,
 }
@@ -2131,6 +2147,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("hf_uncovered_macro_stayers", json_u64(rs.hf_uncovered_macro_stayers)),
         ("hf_span_roots", json_u64(rs.hf_span_roots)),
         ("macro_held", json_u64(rs.macro_held)),
+        ("dependent_retries", json_u64(rs.dependent_retries)),
         ("macro_block_new_pins_by_cause", map_to_json(&rs.macro_block_new_pins)),
         ("macro_pin_none", json_u64(rs.macro_pin_none.values().sum())),
         ("macro_pin_none_by_reason", map_to_json(&rs.macro_pin_none)),
@@ -2919,6 +2936,7 @@ mod tests {
     fn wp382_macro_line_sums_held_and_reads_the_last_round() {
         let r = |held, pin_none: u64, t1, t2| RoundSummary {
             macro_held: held,
+            dependent_retries: 0,
             macro_pin_none: BTreeMap::from([("macro_body".to_owned(), pin_none)]),
             macro_edited_t1: t1,
             macro_edited_t2: t2,
