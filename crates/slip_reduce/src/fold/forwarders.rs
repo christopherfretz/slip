@@ -3,9 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::designator::Designator;
 use slip_model::forwarders::{
     BridgeLimit, BridgePair, BridgeUse, FileForwarders, Forwarder, ForwarderHalf, ForwarderState,
-    Introduction, IntroductionsFact, NameLimit, OrdinaryBridge,
+    Introduction, IntroductionsFact, LookupForwardersFact, NameLimit, OrdinaryBridge,
 };
-use slip_model::migrate::{BlockDisposition, FileBasisPart, MigrateRule};
+use slip_model::migrate::{BlockDisposition, FileBasisPart, HoldRow, MigrateRule};
 use slip_model::{Counter, Digest};
 
 #[derive(Default)]
@@ -13,6 +13,9 @@ pub(super) struct Bridges {
     by_pair: BTreeMap<BridgePair, Witnesses>,
     introductions: BTreeMap<Digest, BTreeSet<(Vec<u8>, Introduction)>>,
     name_limits: BTreeMap<Designator, BridgeLimit>,
+    hold_sites: BTreeMap<(Vec<u8>, BridgePair), BTreeSet<BridgeUse>>,
+    poi: BTreeMap<BridgeUse, BTreeSet<(Vec<u8>, u64)>>,
+    unproved_holds: BTreeSet<(Vec<u8>, BridgePair)>,
     pub(super) ties: BTreeMap<BridgePair, BridgeLimit>,
 }
 
@@ -58,6 +61,51 @@ impl Bridges {
                 self.ties.entry(pair).and_modify(|old| *old = (*old).min(limit)).or_insert(limit);
             }
         }
+    }
+
+    pub(super) fn record_hold_bridges(
+        &mut self,
+        file: &[u8],
+        holds: &[HoldRow],
+        fact: LookupForwardersFact,
+    ) -> Result<(), &'static str> {
+        let routes: BTreeSet<_> =
+            holds.iter().flat_map(slip_model::forwarders::hold_bridge_pairs).collect();
+        let typed: BTreeSet<_> = fact.0.iter().map(|mark| mark.pair).collect();
+        if !typed.is_subset(&routes) {
+            return Err("forwarder does not match an observer's lookup hold");
+        }
+        self.unproved_holds.extend(routes.difference(&typed).map(|&pair| (file.to_vec(), pair)));
+        for mark in fact.0 {
+            let witness = self.by_pair.entry(mark.pair).or_default();
+            if witness.target.as_ref().is_some_and(|target| *target != mark.target) {
+                self.ties.insert(mark.pair, BridgeLimit::NotNamespaceFunction);
+            } else {
+                witness.target = Some(mark.target);
+            }
+            let site = BridgeUse { file: file.to_vec(), site: mark.site, pair: mark.pair };
+            self.hold_sites.entry((file.to_vec(), mark.pair)).or_default().insert(site.clone());
+            self.poi.entry(site).or_default().extend(mark.poi);
+        }
+        Ok(())
+    }
+
+    pub(super) fn hold_bridge(
+        &self,
+        file: &[u8],
+        row: &HoldRow,
+        stays: &dyn Fn(&Digest) -> bool,
+        state: &ForwarderState,
+    ) -> Option<&BTreeSet<BridgeUse>> {
+        slip_model::forwarders::hold_bridge_pairs(row)
+            .filter(|pair| {
+                stays(&pair.holder) != stays(&pair.candidate) && self.keep(*pair, state).is_none()
+            })
+            .filter_map(|pair| {
+                let key = (file.to_vec(), pair);
+                (!self.unproved_holds.contains(&key)).then(|| self.hold_sites.get(&key)).flatten()
+            })
+            .min()
     }
 
     pub(super) fn keep(&self, pair: BridgePair, state: &ForwarderState) -> Option<BridgeLimit> {
@@ -110,12 +158,22 @@ impl Bridges {
         state: &ForwarderState,
         parts: &BTreeMap<Vec<u8>, FileBasisPart>,
         rule: &MigrateRule,
-    ) -> (BTreeMap<Vec<u8>, FileForwarders>, BTreeMap<BridgePair, BridgeLimit>) {
+        hold_demands: &BTreeSet<BridgeUse>,
+    ) -> (BTreeMap<Vec<u8>, FileForwarders>, BTreeMap<BridgePair, BridgeLimit>, u64) {
         let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
         let mut refused = BTreeMap::new();
+        let mut early_points = BTreeSet::new();
+        let mut holds_by_pair = BTreeMap::<_, Vec<_>>::new();
+        for site in hold_demands {
+            holds_by_pair.entry(site.pair).or_default().push(site);
+        }
         for (&pair, witness) in &self.by_pair {
             let candidate_stays = stays(&pair.candidate);
             if self.keep(pair, state).is_some() || stays(&pair.holder) == candidate_stays {
+                continue;
+            }
+            let hold_sites = holds_by_pair.get(&pair).map_or(&[][..], Vec::as_slice);
+            if witness.sites.is_empty() && hold_sites.is_empty() {
                 continue;
             }
             let target = witness.target.as_ref().expect("recorded target");
@@ -129,18 +187,31 @@ impl Bridges {
                 .iter()
                 .map(|(file, introduction)| {
                     anchor(parts.get(file)?, *introduction, candidate_stays)
-                        .map(|(opening, at, half)| (file, opening, at, half))
+                        .map(|(opening, at, half)| (file, opening, at, half, introduction.hi))
                 })
                 .collect::<Option<BTreeSet<_>>>()
             else {
                 refused.insert(pair, BridgeLimit::NoSeam);
                 continue;
             };
-            for (file, opening, at, half) in anchors {
+            for &(file, opening, at, half, introduction_end) in &anchors {
+                for site in hold_sites {
+                    for (poi_file, poi) in &self.poi[*site] {
+                        if poi_file == file
+                            && introduction_end <= *poi
+                            && *poi < at
+                            && !anchors
+                                .iter()
+                                .any(|(other, _, earlier, _, _)| *other == file && earlier <= poi)
+                        {
+                            early_points.insert(((*site).clone(), poi_file.clone(), *poi));
+                        }
+                    }
+                }
                 groups
                     .entry((file, opening, at, half, target.clone()))
                     .or_default()
-                    .extend(witness.sites.iter().cloned());
+                    .extend(witness.sites.iter().chain(hold_sites.iter().copied()).cloned());
             }
         }
         let mut files = BTreeMap::<_, FileForwarders>::new();
@@ -153,7 +224,7 @@ impl Bridges {
                 uses: uses.into_iter().collect(),
             });
         }
-        (files, refused)
+        (files, refused, early_points.len() as u64)
     }
 }
 

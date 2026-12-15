@@ -1065,7 +1065,8 @@ names. The fold checks the units and enforces the pairs in S6 (§4.3).
 #### Kind 38 — `forwarder_introductions`
 
 A forwarder-enabled survey and each lift map record Kiln WP-5266's first
-qualified `Member` introduction of a function in the translation unit.
+qualified `Member` introduction of a function or using-declaration in the
+translation unit.
 The opening and declaration are directly written in the same owned file
 and entry. Friends, block declarations, specializations and shadows do
 not supply these introductions. Rows from different observers contribute
@@ -1081,7 +1082,28 @@ Cause 0 records a non-function found in the candidate's namespace table,
 and cause 1 records a resident of that name in the corresponding
 destination namespace. The destination name is recorded in the original
 namespace coordinates. Inline and unnamed namespaces and candidates
-reached by a pre-existing using-declaration or directive keep their ties.
+reached by a using-directive keep their ties. A using-declaration may serve
+as an introduction when it imports namespace functions. Verify requires
+the existing declaration and shadow to have identical pre-image units.
+
+#### Kind 39 — `lookup_forwarders`
+
+A forwarder-enabled survey and lift map record physical incidences of
+kind-7 namespace ADL routes or ordinary routes through an existing using
+declaration. Each entry is `(bringer-or-holder key, candidate key, site
+offset, Designator, point-of-instantiation?)`, ordered strictly ascending.
+The optional point is tagged 0 for absent or 1 followed by the canonical
+file path and byte offset from the Kiln specialization record.
+
+A bridge is eligible only when each observing blob that holds the pair
+also records its incidences. S4 requests a bridge when no natural route
+survives and at least one recorded pair can be bridged. The fold chooses
+the least eligible demand by physical witness order and places it at the
+candidate's seam using kind 38. Through-directive and unproved routes
+keep their existing rules. Reinstatement and the floor stage continue
+to cover rejected bridges. `forwarders.poi_before_seam` counts observed
+instantiation points in a candidate run preceding its first planned
+forwarder in the same file. Verify still compares the outcome there.
 
 #### Kind 32 — `destination` (`FACT_KIND_DESTINATION`, WP-193 fix round 2)
 

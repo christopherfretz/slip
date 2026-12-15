@@ -276,13 +276,17 @@ impl Check<'_> {
     }
 
     fn key_of(&self, d: DeclId, kind: KeyKind) -> Result<Digest, Refusal> {
+        self.written_unit(d, kind).map(|row| row.key)
+    }
+
+    fn written_unit(&self, d: DeclId, kind: KeyKind) -> Result<&Written, Refusal> {
         match self.written.get(&d) {
             Some(row)
                 if row.class == GroupClass::Declared
                     && row.kind == kind
                     && row.causes().is_empty() =>
             {
-                Ok(row.key)
+                Ok(row)
             }
             _ => Err((
                 OutsideMirror,
@@ -299,11 +303,12 @@ impl Check<'_> {
     ) -> Result<ForwarderUnits, Refusal> {
         let statement = self.statement(w, u, id)?;
         let mut units = ForwarderUnits {
-            added: vec![statement.added],
-            unmapped: vec![statement.unmapped],
+            statement_keys: [statement.added, statement.unmapped],
+            shadow_keys: Vec::new(),
             targets: Vec::new(),
             destination: Vec::new(),
             required_new: Vec::new(),
+            required_existing: Vec::new(),
             chains: Vec::new(),
             routes: Vec::new(),
             listed: Vec::new(),
@@ -314,8 +319,10 @@ impl Check<'_> {
         }
         for shadow in self.ast.using_shadows(u) {
             let chain = self.chain(w, u, shadow, id, &statement, &mut units)?;
-            units.added.push(self.key_of(w.entity(shadow), KeyKind::UsingShadow)?);
-            units.unmapped.push(unmapped_key(w, shadow)?);
+            units.shadow_keys.push([
+                self.key_of(w.entity(shadow), KeyKind::UsingShadow)?,
+                unmapped_key(w, shadow)?,
+            ]);
             units.targets.push(chain.entity);
             units.chains.push(chain);
         }
@@ -326,55 +333,88 @@ impl Check<'_> {
         &'a self,
         w: &mut Walk<'_>,
         u: DeclId,
-        mut shadow: DeclId,
+        shadow: DeclId,
         mut id: &'a Identity,
         first: &Statement,
         units: &mut ForwarderUnits,
     ) -> Result<ForwarderChain, Refusal> {
         let ast = self.ast;
-        let target =
-            ast.using_target(shadow).ok_or((OutsideMirror, "shadow has no recorded target"))?;
+        let (target, links) = ast.using_terminal(shadow);
+        if ast.shadow_named(links.last().copied().unwrap_or(shadow)).is_some() {
+            return Err((OutsideMirror, "using-declaration has a cyclic shadow chain"));
+        }
         let mut owner = u;
-        let mut seen = BTreeSet::new();
         let mut steps = vec![first.point];
         let mut qualifier_is_destination = first.qualifier_is_destination;
-        loop {
-            if !seen.insert(shadow)
-                || ast.decls.get(shadow).kind() != DeclKind::UsingShadow
-                || ast.shadow_using(shadow) != Some(owner)
-                || ast.using_target(shadow).map(|d| w.entity(d)) != Some(w.entity(target))
-            {
-                return Err((OutsideMirror, "using-declaration has an invalid shadow chain"));
-            }
-            if ast.shadow_hider(shadow).is_some() {
-                return Err((Hidden, "using-declaration introduces a hidden shadow"));
-            }
-            let Some(named) = ast.shadow_named(shadow) else { break };
+        let mut existing = false;
+        self.check_shadow(w, shadow, owner, target)?;
+        for named in links {
             owner = ast
                 .shadow_using(named)
                 .ok_or((OutsideMirror, "named shadow has no using-declaration"))?;
-            let next = self
-                .identities
-                .get(&owner)
-                .filter(|next| next.scope == id.qualifier && next.qualifier == id.scope)
-                .ok_or((
-                    OutsideMirror,
-                    "shadow chain crosses a using-declaration outside the declared mirror",
-                ))?;
-            let statement = self.statement(w, owner, next)?;
-            steps.push(statement.point);
-            units.required_new.extend([
-                statement.added,
-                statement.unmapped,
-                self.key_of(w.entity(named), KeyKind::UsingShadow)?,
-                unmapped_key(w, named)?,
-            ]);
-            qualifier_is_destination = statement.qualifier_is_destination;
-            id = next;
-            shadow = named;
+            self.check_shadow(w, named, owner, target)?;
+            if let Some(next) = self.identities.get(&owner) {
+                if existing || next.scope != id.qualifier || next.qualifier != id.scope {
+                    return Err((OutsideMirror, "declared step crosses the mirrored namespaces"));
+                }
+                let statement = self.statement(w, owner, next)?;
+                steps.push(statement.point);
+                units.required_new.extend([
+                    statement.added,
+                    statement.unmapped,
+                    self.key_of(w.entity(named), KeyKind::UsingShadow)?,
+                    unmapped_key(w, named)?,
+                ]);
+                qualifier_is_destination = statement.qualifier_is_destination;
+                id = next;
+            } else {
+                if !existing
+                    && ast.semantic_parent(owner).and_then(|ns| namespace_path(ast, ns)).as_deref()
+                        != Some(&id.qualifier)
+                {
+                    return Err((
+                        OutsideMirror,
+                        "existing using-declaration is outside the imported namespace",
+                    ));
+                }
+                for (decl, kind) in
+                    [(owner, KeyKind::UsingDeclaration), (named, KeyKind::UsingShadow)]
+                {
+                    let row = self.written_unit(w.entity(decl), kind)?;
+                    units.required_existing.push((row.key, row.digest));
+                }
+                existing = true;
+            }
         }
-        let entity = self.terminal(w, u, target, &id.qualifier, qualifier_is_destination, units)?;
+        let entity = self.terminal(
+            w,
+            u,
+            target,
+            (!existing).then_some(id.qualifier.as_slice()),
+            !existing && qualifier_is_destination,
+            units,
+        )?;
         Ok(ForwarderChain { entity, steps })
+    }
+
+    fn check_shadow(
+        &self,
+        w: &Walk<'_>,
+        shadow: DeclId,
+        owner: DeclId,
+        target: DeclId,
+    ) -> Result<(), Refusal> {
+        let ast = self.ast;
+        if ast.decls.get(shadow).kind() != DeclKind::UsingShadow
+            || ast.shadow_using(shadow) != Some(owner)
+            || ast.using_target(shadow).map(|decl| w.entity(decl)) != Some(w.entity(target))
+        {
+            return Err((OutsideMirror, "using-declaration has an invalid shadow chain"));
+        }
+        if ast.shadow_hider(shadow).is_some() {
+            return Err((Hidden, "using-declaration introduces a hidden shadow"));
+        }
+        Ok(())
     }
 
     fn terminal(
@@ -382,7 +422,7 @@ impl Check<'_> {
         w: &mut Walk<'_>,
         u: DeclId,
         target: DeclId,
-        qualifier: &[Name],
+        qualifier: Option<&[Name]>,
         qualifier_is_destination: bool,
         units: &mut ForwarderUnits,
     ) -> Result<Digest, Refusal> {
@@ -393,8 +433,10 @@ impl Check<'_> {
             return Err((NotFunction, "shadow target is not a direct namespace-scope function"));
         }
         if ast.decls.get(target).name() != ast.decls.get(u).name()
-            || ast.semantic_parent(target).and_then(|p| namespace_path(ast, p)).as_deref()
-                != Some(qualifier)
+            || qualifier.is_some_and(|qualifier| {
+                ast.semantic_parent(target).and_then(|p| namespace_path(ast, p)).as_deref()
+                    != Some(qualifier)
+            })
         {
             return Err((OutsideMirror, "shadow terminal is outside the mirrored namespace"));
         }

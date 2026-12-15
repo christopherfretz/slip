@@ -136,6 +136,7 @@ struct RoundSummary {
     forwarder_sites: u64,
     forwarder_routes: u64,
     forwarder_reinstated: u64,
+    forwarder_poi_before_seam: u64,
     /// Distinct pairs tied by the physical text of a friend declaration (WP-304).
     physical_friend_links: u64,
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
@@ -1051,6 +1052,7 @@ fn run_stage(
                     forwarder_sites: 0,
                     forwarder_routes: 0,
                     forwarder_reinstated: 0,
+                    forwarder_poi_before_seam: 0,
                     physical_friend_links: 0,
                     stay_seeds_by_rule: BTreeMap::new(),
                     t2_entities: Vec::new(),
@@ -1653,6 +1655,7 @@ fn run_stage(
             forwarder_sites,
             forwarder_routes,
             forwarder_reinstated: reinstated,
+            forwarder_poi_before_seam: fold_count("forwarders.poi_before_seam"),
             physical_friend_links: fold_out.physical_friend_links,
             stay_seeds_by_rule: stay_seeds_by_rule(&fold_out.stay_set),
             t2_entities: fold_out.t2_entities.clone(),
@@ -2614,6 +2617,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("forwarder_bridged_sites", json_u64(rs.forwarder_sites)),
         ("forwarder_observed_sites", json_u64(rs.forwarder_routes)),
         ("forwarder_reinstated", json_u64(rs.forwarder_reinstated)),
+        ("forwarders.poi_before_seam", json_u64(rs.forwarder_poi_before_seam)),
         ("stay_seeds_by_rule", map_to_json(&rs.stay_seeds_by_rule)),
         (
             "t2_entities",
@@ -2879,9 +2883,12 @@ fn forwarder_summary(
     }
     let mut limits = BTreeMap::new();
     let mut requested_pairs = 0;
+    let mut poi_before_seam = 0;
     for counter in &fold.counters {
         if counter.name == "forwarders.requested_pairs" {
             requested_pairs = counter.value;
+        } else if counter.name == "forwarders.poi_before_seam" {
+            poi_before_seam = counter.value;
         } else if let Some(reason) = counter.name.strip_prefix("forwarders.fold_limit.") {
             limits.insert(reason.to_owned(), counter.value);
         }
@@ -2897,6 +2904,7 @@ fn forwarder_summary(
         ("bridged_sites", json_u64(count(|r| r.forwarder_sites))),
         ("observed_sites", json_u64(count(|r| r.forwarder_routes))),
         ("requested_pairs", json_u64(requested_pairs)),
+        ("poi_before_seam", json_u64(poi_before_seam)),
         ("fold_limits", map_to_json(&limits)),
         ("reinstated", map_to_json(&reinstated)),
         ("kill", Value::Bool(entities.saturating_mul(10) > owned)),

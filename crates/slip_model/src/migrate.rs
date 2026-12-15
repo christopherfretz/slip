@@ -81,6 +81,8 @@ pub const FACT_KIND_MACRO_OPENINGS: u64 = 36;
 pub const FACT_KIND_ODR_USES: u64 = 37;
 /// Namespace member introductions and name limits for candidate-side forwarders.
 pub const FACT_KIND_FORWARDER_INTRODUCTIONS: u64 = 38;
+/// Namespace ADL routes eligible to use a mirrored forwarder.
+pub const FACT_KIND_LOOKUP_FORWARDERS: u64 = 39;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -1019,6 +1021,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         }
         FACT_KIND_FORWARDER_INTRODUCTIONS => {
             crate::forwarders::IntroductionsFact::from_bytes(payload)?;
+        }
+        FACT_KIND_LOOKUP_FORWARDERS => {
+            crate::forwarders::LookupForwardersFact::from_bytes(payload)?;
         }
         FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;

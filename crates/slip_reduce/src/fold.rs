@@ -14,7 +14,7 @@ use slip_model::Digest;
 use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::forwarders::{
     BASIS_EXT_FORWARDER_STATE, BridgeLimit, BridgePair, ForwarderState, IntroductionsFact,
-    OrdinaryLookupFact,
+    LookupForwardersFact, OrdinaryLookupFact,
 };
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
@@ -24,9 +24,9 @@ use slip_model::migrate::{
     BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, DestinationExtension, DestinationFact,
     DestinationKind, DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact,
     FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING,
-    FACT_KIND_FORWARDER_INTRODUCTIONS, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS,
-    FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
+    FACT_KIND_FORWARDER_INTRODUCTIONS, FACT_KIND_LOOKUP_FORWARDERS, FACT_KIND_LOOKUP_HOLDS,
+    FACT_KIND_MEMBERS, FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
     LocalResident, LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
     NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy,
@@ -165,6 +165,16 @@ pub trait FoldRule {
     /// Returns `(entity_key, reason)` pairs to insert into the stay set. The
     /// engine repeats until a full round adds nothing.
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
+
+    /// Like `step_stay`, with the fold's current answer for ADL route bridges.
+    /// Rules unrelated to ADL use their normal stay-set step.
+    fn step_with_forwarders(
+        &mut self,
+        ctx: &FoldContext<'_>,
+        _bridged: &dyn Fn(&[u8], &HoldRow) -> bool,
+    ) -> Result<Vec<(Digest, StayReason)>, String> {
+        self.step_stay(ctx)
+    }
 
     /// Why the rule added `key` to the stay set, for the stay explanation
     /// ([`FoldOutput::stay_why`]; WP-295): the arm, the staying keys it came through,
@@ -1798,6 +1808,23 @@ fn fold_once(
                             detail: format!("lookup_holds row: {e}"),
                         }
                     })?;
+                    if options.forwarders.is_some() {
+                        let marks = blob
+                            .row(FACT_KIND_LOOKUP_FORWARDERS)
+                            .map_or(Ok(LookupForwardersFact(Vec::new())), |payload| {
+                                LookupForwardersFact::from_bytes(payload)
+                            })
+                            .map_err(|e| FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!("ADL forwarders: {e}"),
+                            })?;
+                        bridges.record_hold_bridges(&blob.file, &fact.rows, marks).map_err(
+                            |detail| FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: detail.to_owned(),
+                            },
+                        )?;
+                    }
                     for hold_row in fact.rows {
                         all_lookup_holds.push((blob.file.clone(), hold_row));
                     }
@@ -2332,7 +2359,13 @@ fn fold_once(
             };
             for (i, rule) in options.rules.iter_mut().enumerate() {
                 let extra = rule
-                    .step_stay(&ctx)
+                    .step_with_forwarders(&ctx, &|file, row| {
+                        options.forwarders.as_ref().is_some_and(|state| {
+                            bridges
+                                .hold_bridge(file, row, &|k| stay_set.contains_key(k), state)
+                                .is_some()
+                        })
+                    })
                     .map_err(|detail| FoldError::RuleError { rule: rule.name(), detail })?;
                 additions.extend(extra.into_iter().map(|(k, r)| (k, r, Came::Rule(i))));
             }
@@ -2411,12 +2444,27 @@ fn fold_once(
     // WP-407: an `h_reach` row whose function stays and whose bringers all move is
     // let go, not violated; it is reported below.
     let mut reach_lost: Vec<(Vec<u8>, u64, UnitRef, Digest)> = Vec::new();
+    let mut hold_demands = BTreeSet::new();
     if !all_lookup_holds.is_empty() {
         let stays = |k: &Digest| stay_set.contains_key(k);
-        check_holds(&all_lookup_holds, &stays)?;
         for (file, row) in &all_lookup_holds {
-            if !reach_is_lost(row, &stays) {
+            if row_is_alive(row, &stays) {
                 continue;
+            }
+            if let Some(demand) = options
+                .forwarders
+                .as_ref()
+                .and_then(|state| bridges.hold_bridge(file, row, &stays, state))
+            {
+                hold_demands.extend(demand.iter().cloned());
+                continue;
+            }
+            if !reach_is_lost(row, &stays) {
+                return Err(FoldError::AdlHold {
+                    file: file.clone(),
+                    site: row.site,
+                    class: row.class,
+                });
             }
             for route in &row.routes {
                 if let RouteKind::AdlNs { bringers } = &route.kind {
@@ -3467,23 +3515,33 @@ fn fold_once(
         file_parts.insert(pf.file.clone(), part);
     }
 
+    let mut poi_before_seam = 0;
     if let Some(state) = &options.forwarders {
-        let (forwarders, refused) =
-            bridges.place(|key| stay_set.contains_key(key), state, &file_parts, &options.rule);
+        let (forwarders, refused, early_points) = bridges.place(
+            |key| stay_set.contains_key(key),
+            state,
+            &file_parts,
+            &options.rule,
+            &hold_demands,
+        );
+        poi_before_seam = early_points;
         if !refused.is_empty() {
             return Err(FoldError::RetryForwarders(refused));
         }
         let served: BTreeSet<_> = forwarders
             .values()
             .flat_map(|file| &file.entries)
-            .flat_map(|entry| entry.uses.iter().map(|site| site.pair))
+            .flat_map(|entry| &entry.uses)
             .collect();
-        if bridged_holds.iter().filter_map(|(_, row)| ordinary_pair(row)).any(|pair| {
-            stay_set.contains_key(&pair.holder) != stay_set.contains_key(&pair.candidate)
-                && !served.contains(&pair)
-        }) {
+        let served_pairs: BTreeSet<_> = served.iter().map(|site| site.pair).collect();
+        if !hold_demands.iter().all(|site| served.contains(site))
+            || bridged_holds.iter().filter_map(|(_, row)| ordinary_pair(row)).any(|pair| {
+                stay_set.contains_key(&pair.holder) != stay_set.contains_key(&pair.candidate)
+                    && !served_pairs.contains(&pair)
+            })
+        {
             return Err(FoldError::InvalidOptions(
-                "a split ordinary pair has no forwarder".to_owned(),
+                "a split lookup route has no forwarder".to_owned(),
             ));
         }
         for (file, entries) in forwarders {
@@ -3715,6 +3773,10 @@ fn fold_once(
         .chain(
             options.forwarders.as_ref().map(|state| bridges.counters(state)).into_iter().flatten(),
         )
+        .chain(options.forwarders.is_some().then(|| Counter {
+            name: "forwarders.poi_before_seam".to_owned(),
+            value: poi_before_seam,
+        }))
         .collect(),
     })
 }
@@ -4543,6 +4605,14 @@ impl FoldRule for S4Adl {
     }
 
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String> {
+        self.step_with_forwarders(ctx, &|_, _| false)
+    }
+
+    fn step_with_forwarders(
+        &mut self,
+        ctx: &FoldContext<'_>,
+        bridged: &dyn Fn(&[u8], &HoldRow) -> bool,
+    ) -> Result<Vec<(Digest, StayReason)>, String> {
         if self.rows.is_empty() {
             return Ok(Vec::new());
         }
@@ -4553,7 +4623,7 @@ impl FoldRule for S4Adl {
         let stays = |k: &Digest| ctx.stay_set.contains_key(k);
         let mut to_add: BTreeSet<Digest> = BTreeSet::new();
         for (file, row) in &self.rows {
-            if row_is_alive(row, &stays) {
+            if row_is_alive(row, &stays) || bridged(file, row) {
                 continue;
             }
             if let Some(repair) = choose_row_repair(row, &stays) {

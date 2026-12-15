@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::Digest;
 use crate::designator::{Designator, DesignatorHow};
 use crate::migrate::{
-    FACT_KIND_FORWARDER_INTRODUCTIONS, FACT_KIND_ORDINARY_LOOKUP, FactRow, LookupHoldsFact, UnitRef,
+    FACT_KIND_FORWARDER_INTRODUCTIONS, FACT_KIND_LOOKUP_FORWARDERS, FACT_KIND_ORDINARY_LOOKUP,
+    FactRow, HoldRow, LookupHoldsFact, RouteKind, UnitRef,
 };
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
@@ -19,7 +20,7 @@ fn malformed(d: &Decoder<'_>, detail: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, d.offset(), detail)
 }
 
-/// One directed ordinary lookup pair.
+/// A function or import and the unit whose side needs to see it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BridgePair {
     pub holder: Digest,
@@ -125,6 +126,89 @@ pub struct OrdinaryBridge {
     pub pair: BridgePair,
     pub site: u64,
     pub target: Result<Designator, BridgeLimit>,
+}
+
+/// Returns candidate pairs for namespace routes. A pair only admits a bridge
+/// when the writer also certifies the corresponding lookup incidence.
+pub fn hold_bridge_pairs(row: &HoldRow) -> impl Iterator<Item = BridgePair> + '_ {
+    row.routes.iter().flat_map(|route| {
+        let holders = match &route.kind {
+            RouteKind::AdlNs { bringers } => bringers.as_slice(),
+            RouteKind::OrdNs => row.holder.as_slice(),
+            RouteKind::OrdUdir { .. } => &[],
+        };
+        holders.iter().filter_map(|holder| match (*holder, route.found) {
+            (UnitRef::Keyed(holder), UnitRef::Keyed(candidate)) if holder != candidate => {
+                Some(BridgePair { holder, candidate })
+            }
+            _ => None,
+        })
+    })
+}
+
+/// One promotable namespace route in the same observer as its kind-7 hold.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LookupBridge {
+    pub pair: BridgePair,
+    pub site: u64,
+    pub target: Designator,
+    /// Physical file and offset of a recorded point of instantiation.
+    pub poi: Option<(Vec<u8>, u64)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LookupForwardersFact(pub Vec<LookupBridge>);
+
+impl LookupForwardersFact {
+    pub fn into_row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(self.0.len());
+        for bridge in &self.0 {
+            bridge.pair.encode(&mut e);
+            e.uv(bridge.site);
+            bridge.target.encode(&mut e);
+            e.u8(u8::from(bridge.poi.is_some()));
+            if let Some((file, offset)) = &bridge.poi {
+                e.bytes(file).uv(*offset);
+            }
+        }
+        FactRow { kind: FACT_KIND_LOOKUP_FORWARDERS, payload: e.into_bytes() }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let count = d.count()?;
+        if count == 0 {
+            return Err(malformed(&d, "empty lookup bridge ledger"));
+        }
+        let mut bridges = Vec::with_capacity(count.min(256));
+        for _ in 0..count {
+            let pair = BridgePair::decode(&mut d)?;
+            let site = d.uv()?;
+            let target = Designator::decode(&mut d)?;
+            if !named(&target) {
+                return Err(malformed(&d, "lookup bridge target is not named"));
+            }
+            let poi = match d.u8()? {
+                0 => None,
+                1 => {
+                    let file = d.bytes()?;
+                    if !is_file_path(file) {
+                        return Err(malformed(&d, "invalid instantiation point file"));
+                    }
+                    Some((file.to_vec(), d.uv()?))
+                }
+                _ => return Err(malformed(&d, "invalid instantiation point")),
+            };
+            let bridge = LookupBridge { pair, site, target, poi };
+            if bridges.last().is_some_and(|last| last >= &bridge) {
+                return Err(malformed(&d, "lookup bridge ledger is not canonical"));
+            }
+            bridges.push(bridge);
+        }
+        d.finish()?;
+        Ok(Self(bridges))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -177,32 +177,139 @@ fn d2r1_an_over_limit_lift_keeps_the_exact_floor() {
 }
 
 #[test]
-fn d2a_existing_using_routes_keep_their_ties() {
-    let source = r"
+fn d2r3_existing_using_routes_can_be_forwarded() {
+    let source = padded(
+        r"
+namespace source { int f(int n) { return n; } }
 namespace legacy {
-namespace target { int f(int n) { return n; } }
-using ::legacy::target::f;
+using ::source::f;
 template<class T> int user(T n) { return f(n); }
-int other() { return 0; }
 }
-int main() { return legacy::other(); }
-";
-    let candidate = test_root("d2a-using");
+int main() { return legacy::user(0); }
+",
+    );
+    let candidate = test_root("d2r3-using");
+    let summary = run(
+        &candidate,
+        "--forwarders=on",
+        "stay legacy::user\n",
+        &[("m.cpp", &source)],
+        &["m.cpp"],
+    );
+    assert_eq!(get_str(stage(&summary, "result"), "stage"), Some("lift"), "{summary:?}");
+    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(1));
+    assert!(get_u64(stage(&summary, "lift"), "moved") > get_u64(stage(&summary, "floor"), "moved"));
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    assert!(patch.contains("using ::acme::f;"), "{patch}");
+    wp343_compile_image(
+        "d2r3-using",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn d2r3_adl_bridges_a_function_to_its_staying_associated_type() {
+    let source = padded(
+        r"
+namespace legacy {
+struct T {};
+int operator+(T, int value) { return value; }
+}
+int main() { return legacy::T{} + 0; }
+",
+    );
+    let candidate = test_root("d2r3-adl");
     let summary =
-        run(&candidate, "--forwarders=on", "stay legacy::user\n", &[("m.cpp", source)], &["m.cpp"]);
-    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(0), "{summary:?}");
-    let lift = stage(&summary, "lift");
-    assert_eq!(get_u64(lift, "moved"), get_u64(stage(&summary, "floor"), "moved"));
-    assert_eq!(get_field(lift, "accepted"), Some(&Value::Bool(true)));
+        run(&candidate, "--forwarders=on", "stay legacy::T\n", &[("m.cpp", &source)], &["m.cpp"]);
+    assert_eq!(get_str(stage(&summary, "result"), "stage"), Some("lift"), "{summary:?}");
+    assert_eq!(get_u64(forwarders(&summary), "declarations"), Some(1));
+    assert!(get_u64(stage(&summary, "lift"), "moved") > get_u64(stage(&summary, "floor"), "moved"));
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    assert!(patch.contains("using ::acme::operator+;"), "{patch}");
+    let tsv = fs::read_to_string(candidate.join("store/forwarders.tsv")).unwrap();
+    assert!(tsv.contains("\tinto_old\tlegacy\toperator+\t"), "{tsv}");
+    wp343_compile_image(
+        "d2r3-adl",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn d2r3_adl_needs_no_bridge_when_a_natural_route_survives() {
+    let source = padded(
+        r"
+namespace legacy {
+struct Held {
+    friend int hidden(Held) { return 0; }
+};
+struct Moving {};
+int combine(Held, Moving) { return 0; }
+}
+int main() { return hidden(legacy::Held{}) + combine(legacy::Held{}, legacy::Moving{}); }
+",
+    );
+    let candidate = test_root("d2r3-adl-natural");
+    let summary = run(
+        &candidate,
+        "--forwarders=on",
+        "stay legacy::Held\n",
+        &[("m.cpp", &source)],
+        &["m.cpp"],
+    );
     assert_eq!(get_str(stage(&summary, "result"), "stage"), Some("floor"));
-    let rounds = stage_rounds(lift);
-    let pass = rounds.last().unwrap();
-    assert_eq!(get_u64(pass, "m4.rq.judge.passes"), Some(1));
-    assert_eq!(get_u64(pass, "judge_ladder_passes"), Some(0));
-    let round = last_round(rounds);
-    let why =
-        fs::read_to_string(candidate.join("store").join(format!("stay-explain.{round}"))).unwrap();
-    assert!(why.contains("ordinary_lookup:using_declaration"), "{why}");
+    assert_eq!(get_u64(forwarders(stage(&summary, "lift")), "declarations"), Some(0));
+    assert_eq!(
+        get_u64(stage(&summary, "lift"), "moved"),
+        get_u64(stage(&summary, "floor"), "moved")
+    );
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace acme"), "{patch}");
+    wp343_compile_image(
+        "d2r3-adl-natural",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn d2r3_records_adl_instantiation_before_the_forwarder_seam() {
+    let source = padded(
+        r"
+template<class T> int apply(T value) { return value + 0; }
+namespace legacy {
+struct T {};
+int operator+(T, int value) { return value; }
+int early() { return apply(T{}); }
+}
+int main() { return legacy::early(); }
+",
+    );
+    let candidate = test_root("d2r3-early-poi");
+    let summary =
+        run(&candidate, "--forwarders=on", "stay legacy::T\n", &[("m.cpp", &source)], &["m.cpp"]);
+    let lift = stage(&summary, "lift");
+    assert!(
+        stage_rounds(lift)
+            .iter()
+            .any(|round| get_u64(round, "forwarders.poi_before_seam") == Some(1)),
+        "{lift:?}"
+    );
+    let patch = fs::read_to_string(candidate.join("final.patch")).unwrap();
+    wp343_compile_image(
+        "d2r3-early-poi",
+        &candidate.join("src"),
+        &candidate.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
 }
 
 /// Spec migrate §4.4, A-next can use the candidate's closing cut when the

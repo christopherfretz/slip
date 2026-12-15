@@ -205,10 +205,10 @@ pub fn check(pre: &Digests, evidence: &[ForwarderEvidence]) -> Vec<(ForwarderRef
     let mut pre_keys = BTreeMap::new();
     for group in &pre.groups {
         for unit in group.units.iter().flatten() {
-            pre_keys
-                .entry(unit.key)
-                .and_modify(|unique| *unique = false)
-                .or_insert(group.class == GroupClass::Declared && !unit.is_indeterminate());
+            pre_keys.entry(unit.key).and_modify(|unique| *unique = None).or_insert(
+                (group.class == GroupClass::Declared && !unit.is_indeterminate())
+                    .then_some(unit.digest),
+            );
         }
     }
     evidence
@@ -222,17 +222,32 @@ pub fn check(pre: &Digests, evidence: &[ForwarderEvidence]) -> Vec<(ForwarderRef
                 } else if row.offset.is_none() || row.file.is_empty() {
                     "using-declaration has no exact post-image location"
                 } else if units
-                    .added
+                    .statement_keys
                     .iter()
-                    .chain(&units.unmapped)
                     .chain(&units.required_new)
                     .any(|key| pre_keys.contains_key(key))
+                    || units.shadow_keys.iter().flatten().any(|key| {
+                        // A generated shadow may share its key with a
+                        // retained V2 shadow. Check that unit below.
+                        pre_keys.contains_key(key)
+                            && !units.required_existing.iter().any(|(known, _)| known == key)
+                    })
                 {
                     "using-declaration or shadow is present in the pre-image"
                 } else if units.destination.iter().any(|key| pre_keys.contains_key(key)) {
                     "shadow targets a destination resident"
-                } else if units.targets.iter().any(|key| pre_keys.get(key) != Some(&true)) {
+                } else if units
+                    .targets
+                    .iter()
+                    .any(|key| !matches!(pre_keys.get(key), Some(Some(_))))
+                {
                     "shadow target has no unique determinate pre-image unit"
+                } else if units
+                    .required_existing
+                    .iter()
+                    .any(|(key, digest)| pre_keys.get(key) != Some(&Some(*digest)))
+                {
+                    "existing using-declaration or shadow has no identical pre-image unit"
                 } else {
                     return None;
                 };

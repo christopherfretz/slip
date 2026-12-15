@@ -130,11 +130,10 @@ pub struct ForwarderSite {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForwarderUnits {
-    /// Comparison keys of the declaration and its shadow units.
-    pub added: Vec<Digest>,
-    /// Unmapped keys detect a pre-existing declaration whose comparison
-    /// key changes with its namespace.
-    pub unmapped: Vec<Digest>,
+    /// Comparison and unmapped keys of the generated using declaration.
+    pub statement_keys: [Digest; 2],
+    /// Comparison and unmapped keys of each generated shadow.
+    pub shadow_keys: Vec<[Digest; 2]>,
     /// Comparison keys of each namespace function the shadows target.
     pub targets: Vec<Digest>,
     /// Raw keys of targets physically in the migration destination. A
@@ -142,6 +141,9 @@ pub struct ForwarderUnits {
     pub destination: Vec<Digest>,
     /// Comparison and raw declaration keys for all the other chain steps.
     pub required_new: Vec<Digest>,
+    /// Mapped key and digest of each existing using-declaration and shadow
+    /// on which the forwarder relies.
+    pub required_existing: Vec<(Digest, Digest)>,
     pub chains: Vec<ForwarderChain>,
     /// Kiln answers for uses of this using-declaration in the post parse.
     pub routes: Vec<ForwarderRoute>,

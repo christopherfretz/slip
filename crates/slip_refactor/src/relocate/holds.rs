@@ -23,7 +23,9 @@ use slip_kiln::kiln::ast::written_refs::{
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
 use slip_model::Digest;
 use slip_model::designator::{Designator, DesignatorHow};
-use slip_model::forwarders::{BridgeLimit, BridgePair, OrdinaryBridge, OrdinaryLookupFact};
+use slip_model::forwarders::{
+    BridgeLimit, BridgePair, LookupBridge, LookupForwardersFact, OrdinaryBridge, OrdinaryLookupFact,
+};
 use slip_model::keys::Parent;
 use slip_model::migrate::{
     FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
@@ -64,6 +66,14 @@ struct RawRow<'a> {
     holders: Option<&'a [DeclId]>,
     site_loc: Loc,
     token_span: Option<Span>,
+    poi: Option<Loc>,
+}
+
+struct OrdinaryRoute {
+    found: UnitRef,
+    passes_bold: bool,
+    directives: Vec<DeclId>,
+    import: Option<Designator>,
 }
 
 /// How a declaration maps to a [`UnitRef`] (Design 227r §2.2).
@@ -79,6 +89,7 @@ enum ResolvedUnit {
 pub(super) struct LookupFacts {
     holds: BTreeMap<Vec<u8>, LookupHoldsFact>,
     ordinary: BTreeMap<Vec<u8>, OrdinaryLookupFact>,
+    adl: HoldBridges,
     /// The paired-route rule (`spec/landed/migrate/WP-406.md`): each directive of a route that is
     /// alive on both sides, with the unit the route reaches (`None`: a unit with no
     /// key, which U1 reads as a reached stayer). The directives survey credits them
@@ -92,6 +103,9 @@ impl LookupFacts {
             .into_iter()
             .map(|(file, fact)| (file, fact.into_row()))
             .chain(self.ordinary.into_iter().map(|(file, fact)| (file, fact.into_row())))
+            .chain(self.adl.into_iter().map(|(file, marks)| {
+                (file, LookupForwardersFact(marks.into_iter().collect()).into_row())
+            }))
     }
 }
 
@@ -109,6 +123,7 @@ impl LookupFacts {
 pub(super) fn collect(
     unit: &Unit<'_>,
     rule: &MigrateRule,
+    forwarders: bool,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
@@ -123,6 +138,7 @@ pub(super) fn collect(
         &ast.written_refs,
         main_file.as_deref(),
         rule,
+        forwarders,
         keys,
         ns_cache,
         file_cache,
@@ -141,6 +157,7 @@ fn collect_from_refs(
     refs: &WrittenRefs,
     main_file: Option<&[u8]>,
     rule: &MigrateRule,
+    forwarders: bool,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
@@ -149,6 +166,7 @@ fn collect_from_refs(
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
+    let mut adl = HoldBridges::new();
     let mut paired_reach = PairedReach {
         writable_nominees: writable_nominees(ast, sm, refs, file_cache),
         ..PairedReach::default()
@@ -162,6 +180,7 @@ fn collect_from_refs(
             refs,
             main_file,
             rule,
+            forwarders,
             keys,
             ns_cache,
             file_cache,
@@ -191,6 +210,7 @@ fn collect_from_refs(
             holders: Some(holders),
             site_loc: e.range.lo,
             token_span: Some(e.range),
+            poi: None,
         };
         process_row(
             ast,
@@ -198,6 +218,7 @@ fn collect_from_refs(
             refs,
             main_file,
             rule,
+            forwarders,
             keys,
             ns_cache,
             file_cache,
@@ -206,6 +227,7 @@ fn collect_from_refs(
             &row,
             &mut per_file,
             &mut paired_reach,
+            &mut adl,
         )?;
     }
 
@@ -234,6 +256,16 @@ fn collect_from_refs(
             holders: Some(holders),
             site_loc: e.range.lo,
             token_span: Some(e.range),
+            poi: if forwarders {
+                ast.member_spec_info(spec_row.spec)
+                    .map(|(_, info)| info.point_of_instantiation)
+                    .filter(|loc| loc.is_valid())
+                    .or_else(|| {
+                        ast.spec_info(spec_row.spec).map(|(_, info)| info.point_of_instantiation)
+                    })
+            } else {
+                None
+            },
         };
         process_row(
             ast,
@@ -241,6 +273,7 @@ fn collect_from_refs(
             refs,
             main_file,
             rule,
+            forwarders,
             keys,
             ns_cache,
             file_cache,
@@ -249,6 +282,7 @@ fn collect_from_refs(
             &row,
             &mut per_file,
             &mut paired_reach,
+            &mut adl,
         )?;
     }
 
@@ -281,6 +315,7 @@ fn collect_from_refs(
                 holders: Some(holders),
                 site_loc: e.range.lo,
                 token_span: Some(e.range),
+                poi: None,
             };
             process_row(
                 ast,
@@ -288,6 +323,7 @@ fn collect_from_refs(
                 refs,
                 main_file,
                 rule,
+                forwarders,
                 keys,
                 ns_cache,
                 file_cache,
@@ -296,6 +332,7 @@ fn collect_from_refs(
                 &row,
                 &mut per_file,
                 &mut paired_reach,
+                &mut adl,
             )?;
         }
     }
@@ -316,6 +353,7 @@ fn collect_from_refs(
             holders: tl.holder.as_ref().map(std::slice::from_ref),
             site_loc: tl.loc,
             token_span: None,
+            poi: None,
         };
         process_row(
             ast,
@@ -323,6 +361,7 @@ fn collect_from_refs(
             refs,
             main_file,
             rule,
+            forwarders,
             keys,
             ns_cache,
             file_cache,
@@ -331,6 +370,7 @@ fn collect_from_refs(
             &row,
             &mut per_file,
             &mut paired_reach,
+            &mut adl,
         )?;
     }
 
@@ -339,17 +379,36 @@ fn collect_from_refs(
         ast,
         sm,
         main_file,
+        rule,
+        forwarders,
         keys,
         ns_cache,
         file_cache,
         &mut params,
         ties,
         &mut per_file,
+        &mut adl,
     )?;
+
+    // Kind 7 coalesces equal routes at different sites. Keep each physical
+    // incidence, but only if every raw use of the pair has its own proof.
+    adl.retain(|file, marks| {
+        let typed: BTreeSet<_> = marks.iter().map(|mark| (mark.site, mark.pair)).collect();
+        let unproved: BTreeSet<_> = per_file[file]
+            .iter()
+            .flat_map(|row| {
+                slip_model::forwarders::hold_bridge_pairs(row)
+                    .filter(|pair| !typed.contains(&(row.site, *pair)))
+            })
+            .collect();
+        marks.retain(|mark| !unproved.contains(&mark.pair));
+        !marks.is_empty()
+    });
 
     Ok(LookupFacts {
         holds: finish(per_file, "lookup_unknown")?,
         ordinary: finish_ordinary(ordinary)?,
+        adl,
         paired_reach,
     })
 }
@@ -399,12 +458,15 @@ fn collect_adl_bringers(
     ast: &Ast,
     sm: &SourceManager,
     main_file: Option<&[u8]>,
+    rule: &MigrateRule,
+    forwarders: bool,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     params: &mut Option<HashMap<DeclId, DeclId>>,
     ties: &mut FriendTies,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
+    adl: &mut HoldBridges,
 ) -> Result<(), String> {
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
@@ -482,6 +544,11 @@ fn collect_adl_bringers(
                 Some(fs) => fs,
                 None => at.insert(resolve_site(sm, main_file, file_cache, node.loc())?),
             };
+            if forwarders && let Ok(target) = direct_bridge(ast, keys, d, rule) {
+                let marks =
+                    adl_pairs(found, &bringers).map(|pair| (pair, target.clone())).collect();
+                record_hold_bridges(adl, file, *site, None, &marks);
+            }
             out.entry(file.clone()).or_default().push(HoldRow {
                 class: HoldClass::HReach,
                 site: *site,
@@ -605,19 +672,78 @@ fn finish_ordinary(facts: OrdinaryRows) -> Result<BTreeMap<Vec<u8>, OrdinaryLook
         .collect()
 }
 
+type HoldBridges = BTreeMap<Vec<u8>, BTreeSet<LookupBridge>>;
+type BridgeTargets = BTreeSet<(BridgePair, Designator)>;
+
+fn adl_pairs(found: UnitRef, bringers: &[UnitRef]) -> impl Iterator<Item = BridgePair> + '_ {
+    bringers.iter().filter_map(move |bringer| match (*bringer, found) {
+        (UnitRef::Keyed(holder), UnitRef::Keyed(candidate)) if holder != candidate => {
+            Some(BridgePair { holder, candidate })
+        }
+        _ => None,
+    })
+}
+
+fn physical_poi(
+    sm: &SourceManager,
+    cache: &mut FileCache<'_>,
+    poi: Option<Loc>,
+) -> Option<(Vec<u8>, u64)> {
+    let (source, offset) = sm.offset_of(sm.expansion_loc(poi?))?;
+    Some((cache.path(source)?.to_vec(), u64::from(offset)))
+}
+
+fn record_hold_bridges(
+    rows: &mut HoldBridges,
+    file: &[u8],
+    site: u64,
+    poi: Option<&(Vec<u8>, u64)>,
+    marks: &BridgeTargets,
+) {
+    if !marks.is_empty() {
+        rows.entry(file.to_vec()).or_default().extend(marks.iter().map(|(pair, target)| {
+            LookupBridge { pair: *pair, site, poi: poi.cloned(), target: target.clone() }
+        }));
+    }
+}
+
 fn direct_bridge(
     ast: &Ast,
     keys: &mut Keys<'_>,
     found: DeclId,
     rule: &MigrateRule,
 ) -> Result<Designator, BridgeLimit> {
-    if is_using_shadow(ast, found) {
-        return Err(BridgeLimit::UsingDeclaration);
-    }
-    if !is_non_member_function(ast, found) || ast.spec_info(keys.entity(found)).is_some() {
+    let (candidate, through_using) = if is_using_shadow(ast, found) {
+        let owner = ast.shadow_using(found).ok_or(BridgeLimit::UsingDeclaration)?;
+        if ast.decls.get(owner).kind() != DeclKind::Using
+            || ast
+                .semantic_parent(owner)
+                .is_none_or(|parent| ast.decls.get(parent).kind() != DeclKind::Namespace)
+            || ast.using_shadows(owner).any(|shadow| {
+                let (target, links) = ast.using_terminal(shadow);
+                ast.shadow_named(links.last().copied().unwrap_or(shadow)).is_some()
+                    || std::iter::once(shadow)
+                        .chain(links)
+                        .any(|link| ast.shadow_hider(link).is_some())
+                    || !is_non_member_function(ast, target)
+            })
+        {
+            return Err(BridgeLimit::UsingDeclaration);
+        }
+        (owner, true)
+    } else {
+        (found, false)
+    };
+    if !through_using
+        && (!is_non_member_function(ast, candidate)
+            || ast.spec_info(keys.entity(candidate)).is_some())
+    {
         return Err(BridgeLimit::NotNamespaceFunction);
     }
-    let designator = keys.designator(found).ok_or(BridgeLimit::NotNamespaceFunction)?;
+    let mut designator = keys.designator(candidate).ok_or(BridgeLimit::NotNamespaceFunction)?;
+    if through_using && designator.how == DesignatorHow::UsingDecl {
+        designator.how = DesignatorHow::Declared;
+    }
     if designator.scope.iter().any(|seg| seg.unnamed) {
         return Err(BridgeLimit::UnnamedNamespace);
     }
@@ -650,6 +776,7 @@ fn collect_ordinary_definition(
     refs: &WrittenRefs,
     main_file: Option<&[u8]>,
     rule: &MigrateRule,
+    forwarders: bool,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
@@ -792,7 +919,11 @@ fn collect_ordinary_definition(
                         pair: BridgePair { holder, candidate: found },
                         site,
                         target: if udirs.is_empty() {
-                            direct_bridge(ast, keys, candidate, rule)
+                            if !forwarders && is_using_shadow(ast, candidate) {
+                                Err(BridgeLimit::UsingDeclaration)
+                            } else {
+                                direct_bridge(ast, keys, candidate, rule)
+                            }
                         } else {
                             Err(BridgeLimit::UsingDirective)
                         },
@@ -843,6 +974,7 @@ fn process_row(
     refs: &WrittenRefs,
     main_file: Option<&[u8]>,
     rule: &MigrateRule,
+    forwarders: bool,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
@@ -851,6 +983,7 @@ fn process_row(
     row: &RawRow<'_>,
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     paired_reach: &mut PairedReach,
+    adl: &mut HoldBridges,
 ) -> Result<(), String> {
     // Design 227r kind 7 holds cover unqualified / ADL function, operator,
     // literal-operator, and token-less selections only. Skip the two new
@@ -956,8 +1089,8 @@ fn process_row(
     // Design 227r §2.4: translate holder-independent routes first, checking for any
     // always-alive route that drops the entire row.
     let mut adl_routes: Vec<HoldRoute> = Vec::new();
-    // `(found, passes_bold, the route's explicit directives, entry first)`.
-    let mut ord_pending: Vec<(UnitRef, bool, Vec<DeclId>)> = Vec::new();
+    let mut adl_targets = BridgeTargets::new();
+    let mut ord_pending = Vec::new();
 
     for route in routes {
         match route.kind {
@@ -1003,6 +1136,20 @@ fn process_row(
                     || (is_constant(f) && bringers.iter().any(|&b| is_constant(b)))
                 {
                     return Ok(());
+                }
+                let declaring = if is_using_shadow(ast, route.found) {
+                    ast.shadow_using(route.found)
+                } else {
+                    Some(route.found)
+                };
+                if forwarders
+                    && declaring
+                        .and_then(|decl| ast.semantic_parent(decl))
+                        .map(|parent| ast.first(parent))
+                        == Some(ast.first(ns))
+                    && let Ok(target) = direct_bridge(ast, keys, route.found, rule)
+                {
+                    adl_targets.extend(adl_pairs(f, &bringers).map(|pair| (pair, target.clone())));
                 }
                 adl_routes.push(HoldRoute { found: f, kind: ModelRouteKind::AdlNs { bringers } });
             }
@@ -1063,7 +1210,23 @@ fn process_row(
                     // Bold test: scope encloses the holder post-image on both sides -> always alive.
                     return Ok(());
                 }
-                ord_pending.push((f, passes_bold, explicit_udirs));
+                let import = if forwarders
+                    && explicit_udirs.is_empty()
+                    && ast
+                        .shadow_using(route.found)
+                        .and_then(|decl| ast.semantic_parent(decl))
+                        .is_some_and(|parent| ast.first(parent) == ast.first(scope))
+                {
+                    direct_bridge(ast, keys, route.found, rule).ok()
+                } else {
+                    None
+                };
+                ord_pending.push(OrdinaryRoute {
+                    found: f,
+                    passes_bold,
+                    directives: explicit_udirs,
+                    import,
+                });
             }
         }
     }
@@ -1071,6 +1234,13 @@ fn process_row(
     if ord_pending.is_empty() {
         // ADL-only row (needs no holder).
         let (file, site) = resolve_site(sm, main_file, file_cache, row.site_loc)?;
+        record_hold_bridges(
+            adl,
+            &file,
+            site,
+            physical_poi(sm, file_cache, row.poi).as_ref(),
+            &adl_targets,
+        );
         out.entry(file).or_default().push(HoldRow {
             class,
             site,
@@ -1104,6 +1274,13 @@ fn process_row(
                 // Design 227r §2.5: content-keyed holder.
                 if !adl_routes.is_empty() {
                     let (file, site) = resolve_site(sm, main_file, file_cache, row.site_loc)?;
+                    record_hold_bridges(
+                        adl,
+                        &file,
+                        site,
+                        physical_poi(sm, file_cache, row.poi).as_ref(),
+                        &adl_targets,
+                    );
                     out.entry(file).or_default().push(HoldRow {
                         class,
                         site,
@@ -1126,6 +1303,13 @@ fn process_row(
                 // Design 227r §2.5: `Holder::Text` holder.
                 if !adl_routes.is_empty() {
                     let (file, site) = resolve_site(sm, main_file, file_cache, row.site_loc)?;
+                    record_hold_bridges(
+                        adl,
+                        &file,
+                        site,
+                        physical_poi(sm, file_cache, row.poi).as_ref(),
+                        &adl_targets,
+                    );
                     out.entry(file).or_default().push(HoldRow {
                         class,
                         site,
@@ -1151,8 +1335,9 @@ fn process_row(
         let mut always_alive = false;
         let mut always_alive_without_udir_pin = false;
 
-        for (f, passes_bold, udirs) in &ord_pending {
-            let (f, passes_bold) = (*f, *passes_bold);
+        let mut bridge_targets = adl_targets.clone();
+        for OrdinaryRoute { found, passes_bold, directives: udirs, import } in &ord_pending {
+            let (f, passes_bold) = (*found, *passes_bold);
             if udirs.is_empty() {
                 if f == UnitRef::Fixed {
                     if is_constant(h) {
@@ -1167,6 +1352,10 @@ fn process_row(
                         always_alive = true;
                         always_alive_without_udir_pin = true;
                         break;
+                    }
+                    if let Some(target) = import {
+                        bridge_targets
+                            .extend(adl_pairs(f, &[h]).map(|pair| (pair, target.clone())));
                     }
                     ord_routes.push(HoldRoute { found: f, kind: ModelRouteKind::OrdNs });
                 }
@@ -1274,6 +1463,13 @@ fn process_row(
             .iter()
             .any(|r| matches!(r.kind, ModelRouteKind::OrdNs | ModelRouteKind::OrdUdir { .. }));
         let (file, site) = resolve_site(sm, main_file, file_cache, row.site_loc)?;
+        record_hold_bridges(
+            adl,
+            &file,
+            site,
+            physical_poi(sm, file_cache, row.poi).as_ref(),
+            &bridge_targets,
+        );
         out.entry(file).or_default().push(HoldRow {
             class,
             site,
@@ -1872,6 +2068,7 @@ mod tests {
             &refs,
             Some(b"/src/main.cpp"),
             &migrate_rule,
+            false,
             &mut keys,
             &mut ns_cache,
             &mut file_cache,
@@ -2030,6 +2227,7 @@ mod tests {
                 &refs,
                 Some(&path_bytes),
                 &migrate_rule,
+                false,
                 &mut keys,
                 &mut ns_cache,
                 &mut file_cache,
@@ -2134,6 +2332,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     &refs,
                     Some(path),
                     &rule,
+                    false,
                     &mut keys,
                     &mut ns,
                     &mut files,
@@ -2311,6 +2510,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
             &refs,
             Some(&path_bytes),
             &migrate_rule,
+            false,
             &mut keys,
             &mut ns_cache,
             &mut file_cache,

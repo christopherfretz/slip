@@ -241,12 +241,53 @@ fn declared_forwarder_chain_can_return_its_own_namespace_overload() {
 }
 
 #[test]
-fn declared_forwarder_chain_requires_every_step_to_be_declared() {
+fn declared_forwarder_chain_rejects_an_undeclared_new_step() {
     refuses(
         CHAIN_PRE,
         CHAIN_POST,
         forwarder(&["legacy", "detail"], &["acme", "detail"]),
-        "shadow chain crosses a using-declaration outside the declared mirror",
+        "existing using-declaration or shadow has no identical pre-image unit",
+    );
+}
+
+const EXISTING_USING_PRE: &str = "
+namespace source { int pick(int n) { return n + 1; } }
+namespace other { int pick(int n) { return n + 2; } }
+namespace legacy::detail {
+using ::source::pick;
+template<class T> int holder(T t) { return pick(t); }
+}
+int main() { return legacy::detail::holder(1); }
+";
+
+const EXISTING_USING_POST: &str = "
+namespace source { int pick(int n) { return n + 1; } }
+namespace other { int pick(int n) { return n + 2; } }
+namespace acme::detail { using ::source::pick; }
+namespace legacy::detail {
+using ::acme::detail::pick;
+template<class T> int holder(T t) { return pick(t); }
+}
+int main() { return legacy::detail::holder(1); }
+";
+
+#[test]
+fn declared_forwarder_chain_accepts_an_unchanged_existing_using() {
+    let old = forwarder(&["legacy", "detail"], &["acme", "detail"]);
+    let checked = compare(EXISTING_USING_PRE, EXISTING_USING_POST, vec![old.clone()]);
+    assert_eq!(kind(&checked), VerdictKind::Verified, "{:?}", checked.verdict);
+    let observed = format!("verify.forwarders.observed.{}.", old.id());
+    assert!(checked.counters.iter().any(|c| c.name.starts_with(&observed)));
+}
+
+#[test]
+fn declared_forwarder_chain_rejects_a_changed_existing_using_target() {
+    let post = EXISTING_USING_POST.replace("using ::source::pick;", "using ::other::pick;");
+    refuses(
+        EXISTING_USING_PRE,
+        &post,
+        forwarder(&["legacy", "detail"], &["acme", "detail"]),
+        "existing using-declaration or shadow has no identical pre-image unit",
     );
 }
 

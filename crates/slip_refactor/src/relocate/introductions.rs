@@ -6,8 +6,7 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::requal::{
-    NamespaceIntroduction, NamespaceIntroductionKind, NamespaceIntroductionVisibility,
-    namespace_introductions,
+    NamespaceIntroduction, NamespaceIntroductionVisibility, namespace_introductions,
 };
 use slip_kiln::kiln::source::Loc;
 use slip_model::designator::{Designator, DesignatorHow, ScopeSeg};
@@ -83,8 +82,7 @@ pub(super) fn collect(
                     .insert((name, NameLimit::NotFunction));
             }
 
-            if row.kind == NamespaceIntroductionKind::Using
-                || !row.first_in_unit
+            if !row.first_in_unit
                 || row.visible != NamespaceIntroductionVisibility::Member
                 || !files.is_owned(row.file)
             {
