@@ -1,0 +1,30 @@
+# Selected mover keys for Kiln -1819
+
+Build this probe at its recorded Kiln pin.
+
+```sh
+cargo build --locked -p slip_cli --bin export_moved_keys
+python3 evidence/228-moved-kiln-keys/export.py \
+  target/debug/export_moved_keys "$keep" "$plan_id" \
+  "$llvm_project_source_root" "$original_kiln_resource" "$out.jsonl" -j 6
+```
+
+The keep must have its final `summary.json`, `declared.decl` and
+`verify-store/plans/<plan-id>.plan`. The exporter reads the original compile
+inputs in place and leaves the keep untouched. The source root sets the
+relative main-file label in every row. Use the LLVM project checkout root
+for SupportTests because it includes third-party test sources.
+
+Each row has `main`, the plan's ObserverId as `command_id`, and a sorted
+`moved_keys` set. Each key is the original bytes from
+`decl_identity_key(ast, sm, d, None)`, in lowercase hex. Match the final
+fold's `summary.sides.movers` against the same Slip unit IDs in each
+ordinary pre-image parse. A DECL rule or a changed linker name alone does
+not put an entity into the set. The export includes empty sets to preserve
+the observer roster.
+
+Keep the companion coverage JSON. It lists units the probe could not match
+and matched units for which Kiln returned no key. It also records pre-image
+parse status and the comparison with the retained Verify Map inputs where
+available. Treat rows from different inputs as provisional. Hex keys are
+opaque, and comparisons must use the corresponding Kiln identity encoder.

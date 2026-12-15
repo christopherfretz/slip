@@ -88,8 +88,8 @@ pub mod kiln {
 
     pub mod definition_lookup {
         pub use kiln_driver::{
-            DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidate_row,
-            definition_candidates, definition_candidates_after_move,
+            DeclIdentityMove, DefinitionCandidates, NamespaceRename, decl_identity_key,
+            definition_candidate_row, definition_candidates, definition_candidates_after_move,
         };
     }
 

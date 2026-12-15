@@ -235,6 +235,7 @@ mod keys;
 mod local;
 mod macro_walk;
 pub mod map;
+pub mod moved_key_probe;
 mod names;
 mod ns_refs;
 mod operands;
