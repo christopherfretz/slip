@@ -287,18 +287,31 @@ fn suspect_union_pattern(
     {
         return false;
     }
-    let owner = ast.definition(row.decl).unwrap_or(row.decl);
-    ast.members(owner).any(|member| {
-        ast.is_anonymous_record(member)
-            && ast.decls.record(member).is_some_and(|r| r.tag == TagKind::Union)
-            && ast.members(member).any(|d| {
-                ast.decls.get(d).kind() == DeclKind::CXXConstructor
-                    && ast
-                        .decls
-                        .function(d)
-                        .is_some_and(|f| f.spec.defaulted() == Defaulted::Implicit)
-            })
-    })
+    // The enclosing row also collects symbols from unnamed record types
+    // at any depth, including unnamed types used for named fields.
+    let mut pending = vec![ast.definition(row.decl).unwrap_or(row.decl)];
+    while let Some(owner) = pending.pop() {
+        for member in ast.members(owner) {
+            let Some(record) = ast.decls.record(member) else { continue };
+            if !ast.decls.get(member).name().is_empty() {
+                continue;
+            }
+            if record.tag == TagKind::Union
+                && ast.is_anonymous_record(member)
+                && ast.members(member).any(|d| {
+                    ast.decls.get(d).kind() == DeclKind::CXXConstructor
+                        && ast
+                            .decls
+                            .function(d)
+                            .is_some_and(|f| f.spec.defaulted() == Defaulted::Implicit)
+                })
+            {
+                return true;
+            }
+            pending.push(member);
+        }
+    }
+    false
 }
 
 fn record(
@@ -507,13 +520,22 @@ mod tests {
                 static_assert(!__is_constructible(W, const W&));
                 int use(W *w) { return w->x; }
             }";
-        let result = transition(source, &source.replace("legacy", "acme"));
-        assert!(!result.pins.is_empty(), "{result:?}");
-        assert_eq!(result.reasons.len(), 2, "{result:?}");
-        assert!(
-            result.reasons.iter().all(|s| s.contains("unresolved provider emission")),
-            "{result:?}"
-        );
+        let union = "union { NT a; int x; };";
+        for text in [
+            source.to_owned(),
+            source.replace(union, &format!("struct {{ {union} }};")),
+            source
+                .replace(union, &format!("struct {{ {union} }} nested;"))
+                .replace("w->x", "w->nested.x"),
+        ] {
+            let result = transition(&text, &text.replace("legacy", "acme"));
+            assert!(!result.pins.is_empty(), "{text} {result:?}");
+            assert_eq!(result.reasons.len(), 2, "{text} {result:?}");
+            assert!(
+                result.reasons.iter().all(|s| s.contains("unresolved provider emission")),
+                "{text} {result:?}"
+            );
+        }
         // Unchanged names for this class do not block a different move.
         let other = source.replace("legacy", "fixed") + " namespace legacy { int i; }";
         let result = transition(&other, &other.replace("legacy", "acme"));
