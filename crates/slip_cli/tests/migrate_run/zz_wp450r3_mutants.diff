@@ -1,0 +1,168 @@
+diff --git a/crates/slip_cli/src/migrate_run.rs b/crates/slip_cli/src/migrate_run.rs
+index c618c7a8..2d5f6c90 100644
+--- a/crates/slip_cli/src/migrate_run.rs
++++ b/crates/slip_cli/src/migrate_run.rs
+@@ -812,8 +812,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+         let stringized_blocked =
+             final_judged.is_none() && judge_counts.pin_unchecked_stringized(&edit_set)?;
+         if stringized_blocked {
+-            refusal_pins.has_blocking_refusal = true;
+-            refusal_pins.pin_keys.extend(&judge_counts.stringized_pins);
++            if !mutp("n8") { refusal_pins.has_blocking_refusal = true; }
++            if !mutp("n7") { refusal_pins.pin_keys.extend(&judge_counts.stringized_pins); }
+         }
+         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
+         // A round that grows the fallback set takes no pins, so it splits none.
+@@ -984,7 +984,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+ 
+         // Re-fold guard pins before applying the image. On a pin or round
+         // limit, report the stop with an empty image.
+-        final_edit_set = if (pair_blocked || stringized_blocked) && stop_reason != "continue" {
++        final_edit_set = if (pair_blocked || (stringized_blocked && !mutp("s6"))) && stop_reason != "continue" {
+             let cause = if stringized_blocked {
+                 "stringized_argument_unverified"
+             } else {
+@@ -2520,6 +2520,12 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+     Ok(())
+ }
+ 
++
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/slip_cli/src/migrate_run/judge.rs b/crates/slip_cli/src/migrate_run/judge.rs
+index 322659fe..06331b6a 100644
+--- a/crates/slip_cli/src/migrate_run/judge.rs
++++ b/crates/slip_cli/src/migrate_run/judge.rs
+@@ -560,7 +560,7 @@ fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
+ 
+ impl Counts {
+     fn pin_stringized(&mut self, edit: &Edit) -> Result<()> {
+-        if edit.subjects.is_empty() {
++        if edit.subjects.is_empty() && !mutp("n4") {
+             return Err(Failure::Input("migration judge: stringized split has no subjects".into()));
+         }
+         self.stringized_pins.extend(edit.subjects.iter().copied());
+@@ -571,7 +571,7 @@ impl Counts {
+     /// far, every guarded edit in a publishable image needs its ordinary
+     /// pins. Refused reductions already require another fold.
+     pub fn pin_unchecked_stringized(&mut self, set: &EditSet) -> Result<bool> {
+-        if self.stringized_pins.is_empty() && set.state == SetState::Accepted {
++        if !mutp("s10") && (mutp("n3") || self.stringized_pins.is_empty()) && (mutp("n2") || set.state == SetState::Accepted) {
+             for edit in stringized_splits(set) {
+                 self.pin_stringized(edit)?;
+             }
+@@ -600,9 +600,9 @@ fn check_stringized<'a, I: Iterator<Item = Digest>>(
+     for edit in stringized_splits(set) {
+         let path = &set.files[edit.file as usize].path;
+         let readers = tracks.iter().filter(|t| t.inputs.contains(path)).map(|t| t.observer);
+-        if !migration.reparsed_file(path, readers.clone())
+-            || (!mismatches.is_empty()
+-                && readers.chain(post_readers(path)).any(|reader| mismatches.contains(&reader)))
++        if (!mutp("s4") && !migration.reparsed_file(path, readers.clone()))
++            || (!mutp("n5") && !mismatches.is_empty()
++                && readers.filter(|_| !mutp("n6")).chain(post_readers(path).filter(|_| !mutp("s11"))).any(|reader| mismatches.contains(&reader)))
+         {
+             counts.pin_stringized(edit)?;
+             checked = false;
+@@ -662,6 +662,12 @@ fn defer_surviving_sites<'a>(
+     }
+ }
+ 
++
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 7bd71a0b..f0771ec6 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -735,8 +735,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                                 qualifiers,
+                                 head: row.head.is_some(),
+                             };
++                            let mut sink_a = Vec::new();
+                             let planned =
+-                                spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
++                                spell_reference(&ask, keys, rung, view_side, view, if mutp("s7a") { &mut sink_a } else { &mut notes })?;
+                             if matches!(
+                                 planned,
+                                 Err(Why::Spell(SpellRejected::AdmitImageLookupFailed))
+@@ -927,13 +928,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                                     head: row.head.is_some(),
+                                 };
+                                 let rung = head_rung(row, spell::Rung::Full);
++                                let mut sink_b = Vec::new();
+                                 let planned = spell_reference(
+                                     &ask,
+                                     keys,
+                                     rung,
+                                     target_side,
+                                     view,
+-                                    &mut notes,
++                                    if mutp("s7b") { &mut sink_b } else { &mut notes },
+                                 )?;
+                                 match planned {
+                                     // H5, before the pieces join into one.
+@@ -1796,10 +1798,10 @@ fn retry_split_lookup(
+     notes: &mut Vec<(FileId, u64, u64, Vec<u8>)>,
+     retry: impl FnOnce() -> Result<Option<(spell::Spelled, bool)>, String>,
+ ) -> Result<Result<spell::Spelled, Why>, String> {
+-    if spell::may_retry_split_lookup(&planned)
++    if (spell::may_retry_split_lookup(&planned) || (mutp("m6b") && planned.is_err()))
+         && let Some((spelling, stringized)) = retry()?
+     {
+-        if stringized {
++        if stringized && !mutp("n9") {
+             notes.push((file, u64::from(lo), u64::from(hi), STRINGIZED_SPLIT_NOTE.to_vec()));
+         }
+         return Ok(Ok(spelling));
+@@ -3203,6 +3205,12 @@ fn a_applied(
+     }
+ }
+ 
++
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index bb23f3d7..6924c384 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -372,7 +372,7 @@ pub(super) fn split_lookup_spelling(
+     let (prefix, stringized) =
+         match respell_admissible_projected(session, ask.anchor, replaced, true) {
+             Err(RequalReason::Landing(LandingReason::Stringized))
+-                if judge_enabled && ask.tier == Tier::MacroArgument =>
++                if (judge_enabled || mutp("s1")) && ask.tier == Tier::MacroArgument =>
+             {
+                 let target = projected_respell_target(session, ask.anchor, replaced)
+                     .map_err(|_| R::MacroSplitKilnRefused)?;
+@@ -1396,6 +1396,12 @@ fn reroot(ask: &Ask<'_>, global: bool) -> Result<(bool, Vec<Vec<u8>>), Why> {
+     Ok((lead, out))
+ }
+ 
++
++#[allow(dead_code)]
++fn mutp(n: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == n))
++}
++
+ #[cfg(test)]
+ mod judge_tests {
+     fn judge_spellings(
