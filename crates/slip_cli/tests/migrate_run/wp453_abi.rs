@@ -244,3 +244,81 @@ fn wp453_unselected_provider_cannot_hide_a_mixed_transition() {
         assert!(doc.contains(reason), "{doc}");
     }
 }
+
+/// WP-453, G-1 (formerly ignored in `relocate_fold`). The raw fold can move
+/// X. The ABI ledger must hold it before the image reaches the client.
+#[test]
+fn wp453_g1_signature_mentions_stay() {
+    let shapes: [(&str, &str, &str); 6] = [
+        (
+            "in_from_declared_only",
+            "namespace legacy { struct X { int v; }; int g(X); }\n",
+            "#include \"h.h\"\nint f() { return legacy::g(legacy::X{1}); }\n",
+        ),
+        (
+            "in_from_static_member",
+            "namespace legacy { struct X { int v; }; struct K { static int take(X); }; }\n",
+            "#include \"h.h\"\nint f() { return legacy::K::take(legacy::X{1}); }\n",
+        ),
+        (
+            "global_fn",
+            "namespace legacy { struct X { int v; }; }\nvoid g(legacy::X);\n",
+            "#include \"h.h\"\nint f() { g(legacy::X{1}); return 0; }\n",
+        ),
+        (
+            "other_extern_template",
+            "namespace legacy { struct X { int v; }; }\nnamespace other { template <class T> \
+             struct V { int h() { return 1; } }; extern template struct V<legacy::X>; }\n",
+            "#include \"h.h\"\nint f() { other::V<legacy::X> v; return v.h(); }\n",
+        ),
+        (
+            "member_of_other_class",
+            "namespace legacy { struct X { int v; }; }\n\
+             struct O { static int take(const legacy::X &); };\n",
+            "#include \"h.h\"\nint f() { return O::take(legacy::X{1}); }\n",
+        ),
+        (
+            "extern_template_static_data",
+            "namespace legacy { struct X { int v; }; }\n\
+             template <class T> struct W { static int n; };\nextern template struct W<legacy::X>;\n",
+            "#include \"h.h\"\nint f() { return W<legacy::X>::n; }\n",
+        ),
+    ];
+    for (tag, h, u) in shapes {
+        let root = test_root(&format!("g1-{tag}"));
+        let dir = root.as_ref();
+        fs::write(dir.join("h.h"), h).unwrap();
+        fs::write(dir.join("u.cpp"), u).unwrap();
+        let patch = migrate(dir, &["u.cpp"]);
+        let evidence = fs::read_to_string(dir.join("store/abi-explain.1")).unwrap();
+        assert!(evidence.contains("no definition in closed world"), "{tag}: {evidence}");
+        assert!(patch.is_empty(), "{tag}: {patch}");
+    }
+}
+
+/// WP-453. A C signature and an ordinary return type do not change
+/// either external name. The same planner must let X move.
+#[test]
+fn wp453_g1_unmangled_mentions_move() {
+    for (tag, h, u) in [
+        (
+            "return_type",
+            "namespace legacy { struct X { int v; }; }\nlegacy::X *mk();\n",
+            "#include \"h.h\"\nint f() { return mk()->v; }\n",
+        ),
+        (
+            "extern_c",
+            "namespace legacy { struct X { int v; }; }\nextern \"C\" void cg(legacy::X *);\n",
+            "#include \"h.h\"\nint f() { cg(nullptr); return 0; }\n",
+        ),
+    ] {
+        let root = test_root(&format!("g1-{tag}"));
+        let dir = root.as_ref();
+        fs::write(dir.join("h.h"), h).unwrap();
+        fs::write(dir.join("u.cpp"), u).unwrap();
+        let patch = migrate(dir, &["u.cpp"]);
+        let evidence = fs::read_to_string(dir.join("store/abi-explain.1")).unwrap();
+        assert!(evidence.is_empty(), "{tag}: {evidence}");
+        assert!(patch.contains("namespace acme"), "{tag}: {patch}");
+    }
+}

@@ -2439,81 +2439,9 @@ fn fold_wp217_fr3_implicit_instantiation_class_level_overpinned() {
     assert_eq!(stays, None);
 }
 
-/// G-1 (re-check d of WP-217-I; pre-existing on `main`; class: a moving unit named in
-/// the mangled name of a symbol defined outside the plan). S2's kind 2 never ties a
-/// moving unit to the symbols whose mangled names mention it, so `legacy::X` moves
-/// while a symbol defined in a library the plan does not rebuild still names
-/// `legacy::X`. Clang (clang++-19 `-O0`, only `X` renamed; `.build/review-217/d/clang/`)
-/// gives a post-image `U` naming `acme::X` and a failed link for each shape:
-/// - inside `--from`: `legacy::g(X)` declared only, which stays (S2) while `X` moves
-///   (`out/g1split`: `U legacy::g(acme::X)`), and a static member of a staying class
-///   (`U acme::K::take(acme::X)`);
-/// - outside `--from`: `void g(legacy::X)` (`U g(acme::X)`), `extern template struct
-///   other::V<legacy::X>`, `struct O { static int take(const legacy::X &); }`
-///   (`U O::take(acme::X const&)`), and `extern template struct W<legacy::X>` with a
-///   static data member (`U W<acme::X>::n`).
+/// WP-453 exercises the six G-1 signatures in the migration loop, where
+/// the ABI ledger can compare both images and feed pins into the next fold.
 ///
-/// Each asserts `legacy::X` stays. Fails open until Kiln's `Ast::symbol_mentions(d)`
-/// and WP-3867 (ledger row 44); `fold_g1_unmangled_mentions_move` pins the shapes that
-/// move correctly today.
-#[test]
-#[ignore = "G-1: needs Kiln symbol_mentions, ledger row 44"]
-fn fold_g1_signature_mentions_stay() {
-    let shapes: [(&str, &str, &str); 6] = [
-        (
-            "in_from_declared_only",
-            "namespace legacy { struct X { int v; }; int g(X); }\n",
-            "#include \"h.h\"\nint f() { return legacy::g(legacy::X{1}); }\n",
-        ),
-        (
-            "in_from_static_member",
-            "namespace legacy { struct X { int v; }; struct K { static int take(X); }; }\n",
-            "#include \"h.h\"\nint f() { return legacy::K::take(legacy::X{1}); }\n",
-        ),
-        (
-            "global_fn",
-            "namespace legacy { struct X { int v; }; }\nvoid g(legacy::X);\n",
-            "#include \"h.h\"\nint f() { g(legacy::X{1}); return 0; }\n",
-        ),
-        (
-            "other_extern_template",
-            "namespace legacy { struct X { int v; }; }\nnamespace other { template <class T> \
-             struct V { int h() { return 1; } }; extern template struct V<legacy::X>; }\n",
-            "#include \"h.h\"\nint f() { other::V<legacy::X> v; return v.h(); }\n",
-        ),
-        (
-            "member_of_other_class",
-            "namespace legacy { struct X { int v; }; }\n\
-             struct O { static int take(const legacy::X &); };\n",
-            "#include \"h.h\"\nint f() { return O::take(legacy::X{1}); }\n",
-        ),
-        (
-            "extern_template_static_data",
-            "namespace legacy { struct X { int v; }; }\n\
-             template <class T> struct W { static int n; };\nextern template struct W<legacy::X>;\n",
-            "#include \"h.h\"\nint f() { return W<legacy::X>::n; }\n",
-        ),
-    ];
-    let mut moved = Vec::new();
-    let mut failed_fixtures = Vec::new();
-    for (tag, h, u) in shapes {
-        let (fixture, s) = stay_of(
-            &format!("g1_mentions_{tag}"),
-            &[("h.h", h), ("u.cpp", u)],
-            &[("u.cpp", &[])],
-            "legacy::X",
-        );
-        if s.is_none() {
-            failed_fixtures.push(fixture);
-            moved.push(tag);
-        }
-    }
-    assert!(
-        moved.is_empty(),
-        "legacy::X moves though a symbol outside the plan names it: {moved:?}"
-    );
-}
-
 /// G-1's boundary (re-check d of WP-217-I): a mention that is not in any mangled name
 /// does not hold the unit. A non-template function's return type is not mangled
 /// (`legacy::X *mk();`, clang `U mk()`, links after the move), nor is an `extern "C"`
