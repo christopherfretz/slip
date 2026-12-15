@@ -649,6 +649,8 @@ int main() { return !decltype(legacy::get((int *)nullptr))::value; }
 
 #[test]
 fn wp306_dependent_type_qualifier_keeps_the_member_spelling() {
+    // Exercise the ellipsis overload as well. Passing an int cannot deduce
+    // U* and instantiates the fallback body and its Flag<false>::value.
     let source = r"
 namespace legacy {
 template<bool B> struct Flag { static constexpr bool value = B; };
@@ -661,9 +663,12 @@ template<class T> struct CopyAssignable {
     static constexpr bool value = decltype(test((T*)nullptr))::value;
 };
 }
-int main() { return !legacy::CopyAssignable<int>::value; }
+int main() {
+    return !legacy::CopyAssignable<int>::value || legacy::CopyAssignable<int>::test(0).value;
+}
 ";
     let image = verified_image("wp306_dependent_type_qualifier", source);
     assert!(image.contains("= decltype(test((T*)nullptr))::value;"), "{image}");
     assert!(image.contains("!acme::CopyAssignable<int>::value"), "{image}");
+    assert!(image.contains("acme::CopyAssignable<int>::test(0).value"), "{image}");
 }
