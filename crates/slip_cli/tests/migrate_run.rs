@@ -2232,9 +2232,10 @@ fn wp329_refused_opening_does_not_pin_other_paired_movers() {
     }
 }
 
-/// The split overload's own cure must not take unrelated directive movers.
+/// WP-454 (§11.5). The projected spelling keeps the selected overload
+/// in each view and leaves the unrelated directive movers free.
 #[test]
-fn wp329_overload_split_pins_only_the_curing_overloads() {
+fn wp329_overload_split_certifies_the_moving_overloads() {
     const G: &str = "int sys::g(double) { return 2; }\n";
     const H: &str = "int sys::h(int) { return 3; }\nint sys::h(double) { return 4; }\n";
     for (tag, separate, two) in
@@ -2244,24 +2245,11 @@ fn wp329_overload_split_pins_only_the_curing_overloads() {
         let src = root.join("src");
         fs::create_dir(&src).unwrap();
         let h_decls = if two { "int h(int);\nint h(double);\n" } else { "" };
-        fs::write(
-            src.join("lookup.h"),
-            format!(
-                "#pragma once\nnamespace legacy {{\nnamespace sys {{\nint moving() {{ return 0; }}\nint g(int);\nint g(double);\n{h_decls}int moving2() {{ return 0; }}\n}}\n}}\n"
-            ),
-        )
-        .unwrap();
-        fs::write(
-            src.join("other.h"),
-            "#pragma once\nnamespace legacy {\nint formatv() { return 0; }\n}\n",
-        )
-        .unwrap();
-        let g_def = if separate {
-            fs::write(src.join("cure.h"), G).unwrap();
-            "#include \"cure.h\"\n"
-        } else {
-            G
-        };
+        let lookup = format!(
+            "#pragma once\nnamespace legacy {{\nnamespace sys {{\nint moving() {{ return 0; }}\nint g(int);\nint g(double);\n{h_decls}int moving2() {{ return 0; }}\n}}\n}}\n"
+        );
+        let other = "#pragma once\nnamespace legacy {\nint formatv() { return 0; }\n}\n";
+        let g_def = if separate { "#include \"cure.h\"\n" } else { G };
         let (h_def, h_calls, policy) = if two {
             (
                 H,
@@ -2272,53 +2260,39 @@ fn wp329_overload_split_pins_only_the_curing_overloads() {
             ("", "", "stay legacy::sys::g(int)\n")
         };
         let main = src.join("main.cpp");
-        fs::write(
-            &main,
-            format!(
-                "#include \"lookup.h\"\n#include \"other.h\"\nusing namespace legacy;\nint sys::g(int) {{ return 1; }}\n{g_def}{h_def}int main() {{ return sys::g(1) + sys::g(1.0) - 3 + sys::moving() + sys::moving2() + formatv(){h_calls}; }}\n"
-            ),
-        )
-        .unwrap();
-        let summary = run_migrate(&root, &src, &["main.cpp"], Some(policy), None);
+        let main_text = format!(
+            "#include \"lookup.h\"\n#include \"other.h\"\nusing namespace legacy;\nint sys::g(int) {{ return 1; }}\n{g_def}{h_def}int main() {{ return sys::g(1) + sys::g(1.0) - 3 + sys::moving() + sys::moving2() + formatv(){h_calls}; }}\n"
+        );
+        let mut files =
+            vec![("main.cpp", main_text.as_str()), ("lookup.h", &lookup), ("other.h", other)];
+        if separate {
+            files.push(("cure.h", G));
+        }
+        for &(file, text) in &files {
+            fs::write(src.join(file), text).unwrap();
+        }
+        let (summary, posts, _, report) = wp387_head_sites::run_and_verify(tag, &files, policy);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
         let rounds = rounds_of(&summary);
-        assert_eq!(rounds.len(), 2, "{tag}: {summary:?}");
-        assert_eq!(
-            get_u64(&rounds[0], "pins_added"),
-            Some(if two { 2 } else { 1 }),
-            "{tag}: {summary:?}"
-        );
+        assert_eq!(rounds.len(), 1, "{tag}: {summary:?}");
+        assert_eq!(get_u64(&rounds[0], "pins_added"), Some(0), "{tag}: {summary:?}");
         assert_eq!(get_u64(&rounds[0], "pin_none_files"), Some(0), "{tag}: {summary:?}");
-        let pins = fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
-        assert!(pins.contains("legacy::sys::g(double)\tpins=1"), "{tag}: {pins}");
-        if separate {
-            assert!(
-                pins.lines().any(|line| line.contains("cure.h") && line.contains("g(double)")),
-                "{pins}"
-            );
-        }
-        if two {
-            assert!(pins.contains("legacy::sys::h(double)\tpins=1"), "{pins}");
-        }
-        let stays = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
-        let actual: Vec<_> = stays
-            .lines()
-            .filter_map(|row| row.strip_prefix("S6\tpin\t"))
-            .map(|row| row.split('\t').next().unwrap())
-            .collect();
-        let want = if two {
-            &["legacy::sys::g(double)", "legacy::sys::h(double)"][..]
-        } else {
-            &["legacy::sys::g(double)"][..]
-        };
-        assert_eq!(actual, want, "{tag}: {stays}");
-        assert!(get_u64(&rounds[1], "movers").is_some_and(|movers| movers >= 3), "{tag}");
-        assert_eq!(clang_runs_fixture(&main, &root.join("pre"), None), 0, "{tag}");
-        assert_eq!(
-            clang_runs_fixture(&main, &root.join("post"), Some(&root.join("vfs.json"))),
-            0,
-            "{tag}"
+        assert_eq!(get_u64(&rounds[0], "movers"), Some(if two { 5 } else { 4 }), "{tag}");
+        assert_eq!(get_str(&report, "verdict"), Some("verified"), "{tag}: {report:?}");
+        assert!(posts[0].contains("::legacy::sys::g(int)"), "{tag}: {posts:?}");
+        assert!(
+            posts[if separate { 3 } else { 0 }].contains("acme::sys::g(double)"),
+            "{tag}: {posts:?}"
         );
+        if two {
+            assert!(posts[0].contains("::legacy::sys::h(int)"), "{posts:?}");
+            assert!(posts[0].contains("acme::sys::h(double)"), "{posts:?}");
+        }
+        assert_eq!(clang_runs_fixture(&main, &root.join("pre"), None), 0, "{tag}");
+        for ((file, _), post) in files.iter().zip(posts) {
+            fs::write(src.join(file), post).unwrap();
+        }
+        assert_eq!(clang_runs_fixture(&main, &root.join("post"), None), 0, "{tag}");
     }
 }
 
