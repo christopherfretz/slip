@@ -770,6 +770,8 @@ mod tests {
     //! writes), so the case is made as `tests::a_unit_without_a_key_is_kept`
     //! makes it: the key of `m` is put in the memo as none.
 
+    use std::collections::BTreeSet;
+
     use slip_kiln::kiln::ast::DeclId;
     use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::ast::names::DeclNameView;

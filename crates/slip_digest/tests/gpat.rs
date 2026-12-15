@@ -396,6 +396,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             causes: Vec::new(),
             all_causes: Vec::new(),
             outcome_keys: Vec::new(),
+            admitted_sets: BTreeSet::new(),
             names: Vec::new(),
             rule_use: Vec::new(),
             kept: Vec::new(),
