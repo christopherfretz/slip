@@ -16,7 +16,7 @@ fn run(root: &Path, limit: &str, source: &str, policy: &str, additional: &[(&str
     run_with_options(root, limit, source, policy, additional, &[])
 }
 
-fn run_with_options(
+pub(super) fn run_with_options(
     root: &Path,
     limit: &str,
     source: &str,

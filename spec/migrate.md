@@ -4365,11 +4365,14 @@ plan already claims adds nothing; a `replace` there fails the map. A
 proposes an edit (§11.4). A refusal names its pins as its subjects. A
 `replace` names as its subjects the pins a refusal of the same name would
 have by §11.9: the movers among the units of its holder and found
-declarations, else the movers declaring a name it looked up (WP-295, D-A).
-A `contested` site therefore pins them (§8.3): staying them takes the
-`replace` away in the next round, and the site is kept. A `replace` can have
-no such mover (its spelling can change because a namespace on its route
-moves, a using-directive hop for one); it then names no subject.
+declarations, then the paired-directive movers on the recorded route,
+then the movers declaring a name it looked up (WP-295, D-A).
+A `contested` site pins those subjects (§8.3). In particular, a replacement
+can preserve a binding to a stayer after a paired directive changes lookup.
+If the readers of a shared site contest that replacement, staying the
+directive's movers lets the next round reconsider the site in the original
+lookup context. Each observer still certifies its own answer. A replacement
+with no mover in any of these sets names no subject.
 Names written in a macro argument (tier 1) and in an owned macro's
 replacement list (tier 2) are claimed once per site per observer over all
 their landings: `spec/landed/migrate/WP-366.md` §3 and

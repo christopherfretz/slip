@@ -377,6 +377,51 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             )
         });
         let after_image = &image.set;
+        // A companion can force an edit to a name whose entity already stays.
+        // Preserve that route's movers as a secondary pin when a shared reader
+        // contests a replacement, just as when the observer refuses a spelling.
+        let mut add_paired_fallback =
+            |row: &Row,
+             pins: &mut Pins,
+             keys: &Keys<'_>,
+             world: &World<'_>,
+             ns_cache: &mut NsCache| {
+                let pairs = route_pairs(row, after_image);
+                if pairs.is_empty() {
+                    return;
+                }
+                let leader = match rows::leader_namespace(ast, row.id) {
+                    rows::Leader::Namespace(n) => Some(n),
+                    rows::Leader::Global | rows::Leader::Other => None,
+                };
+                for d in pairs {
+                    let scope = ast.using_target(d).and_then(|nominee| {
+                        paired_scope(ast, ns_cache, &rule.from, nominee, leader)
+                    });
+                    let Some((ns, root)) = scope else {
+                        pins.paired_fallback.extend(pair_subjects(after_image, d));
+                        continue;
+                    };
+                    // The root's U1 keys sample the whole root; use the openings
+                    // that hold the namespace the written leader names instead.
+                    if !root {
+                        pins.paired_fallback.extend(pair_subjects(after_image, d));
+                    }
+                    pins.paired_units.extend(
+                        nominee_units
+                            .entry((ns, root))
+                            .or_insert_with(|| {
+                                if root {
+                                    root_scope_units(ast, keys, world, ns_cache, ns)
+                                } else {
+                                    nominee_units_of(ast, keys, ns_cache, ns)
+                                }
+                            })
+                            .iter()
+                            .copied(),
+                    );
+                }
+            };
         let retained_requal = OnceCell::new();
         let mut claims: Vec<Claim> = Vec::new();
         let mut notes: Vec<(FileId, u64, u64, Vec<u8>)> = Vec::new();
@@ -729,12 +774,23 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 };
                             }
                             match planned {
-                                Ok(spell::Spelled::Replace(s)) => Stance::Replace {
-                                    pieces: s.pieces,
-                                    rung: s.rung,
-                                    unkeyed: s.unkeyed,
-                                    pins: holder_and_found(&classifier, ast, keys, row.id, false),
-                                },
+                                Ok(spell::Spelled::Replace(s)) => {
+                                    let mut pins =
+                                        holder_and_found(&classifier, ast, keys, row.id, false);
+                                    add_paired_fallback(
+                                        row,
+                                        &mut pins,
+                                        keys,
+                                        &world,
+                                        &mut ns_cache,
+                                    );
+                                    Stance::Replace {
+                                        pieces: s.pieces,
+                                        rung: s.rung,
+                                        unkeyed: s.unkeyed,
+                                        pins,
+                                    }
+                                }
                                 Ok(spell::Spelled::KeepCertified(key)) => Stance::KeepSpelling(key),
                                 // R4 (WP-249 FR1, MF-1): the route the name binds
                                 // through (an alias, a directive, a using-declaration)
@@ -782,58 +838,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 Err(reason) => {
                                     let mut pins =
                                         holder_and_found(&classifier, ast, keys, row.id, false);
-                                    let leader = match rows::leader_namespace(ast, row.id) {
-                                        rows::Leader::Namespace(n) => Some(n),
-                                        rows::Leader::Global | rows::Leader::Other => None,
-                                    };
-                                    for d in route_pairs(row, after_image) {
-                                        let scope = ast.using_target(d).and_then(|nominee| {
-                                            paired_scope(
-                                                ast,
-                                                &mut ns_cache,
-                                                &rule.from,
-                                                nominee,
-                                                leader,
-                                            )
-                                        });
-                                        let Some((ns, root)) = scope else {
-                                            pins.paired_fallback
-                                                .extend(pair_subjects(after_image, d));
-                                            continue;
-                                        };
-                                        // The root's U1 keys are a sample of the
-                                        // root's movers: a root pair pins the
-                                        // root openings that hold the namespace
-                                        // its leader names instead.
-                                        if !root {
-                                            pins.paired_fallback
-                                                .extend(pair_subjects(after_image, d));
-                                        }
-                                        pins.paired_units.extend(
-                                            nominee_units
-                                                .entry((ns, root))
-                                                .or_insert_with(|| {
-                                                    if root {
-                                                        root_scope_units(
-                                                            ast,
-                                                            keys,
-                                                            &world,
-                                                            &mut ns_cache,
-                                                            ns,
-                                                        )
-                                                    } else {
-                                                        nominee_units_of(
-                                                            ast,
-                                                            keys,
-                                                            &mut ns_cache,
-                                                            ns,
-                                                        )
-                                                    }
-                                                })
-                                                .iter()
-                                                .copied(),
-                                        );
-                                    }
+                                    add_paired_fallback(
+                                        row,
+                                        &mut pins,
+                                        keys,
+                                        &world,
+                                        &mut ns_cache,
+                                    );
                                     Stance::Refuse { reason, pins }
                                 }
                             }
@@ -968,7 +979,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         }
                         other => other,
                     };
-                    let pins = holder_and_found(&classifier, ast, keys, row.id, written_rooted);
+                    let mut pins = holder_and_found(&classifier, ast, keys, row.id, written_rooted);
+                    if matches!(stance, Stance::Replace { .. }) || rooted.is_some() {
+                        add_paired_fallback(row, &mut pins, keys, &world, &mut ns_cache);
+                    }
                     let family = row.head.map(|_| {
                         let mut family = holder_and_found(&classifier, ast, keys, row.id, true);
                         family.holders = ast
@@ -1825,8 +1839,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
                     prev.at.file, prev.at.lo, prev.at.hi
                 ));
             }
-            pa.units.extend(pb.units);
-            pa.names.extend(pb.names);
+            pa.union(pb);
         }
         (_, s) => {
             if rank(&s) > rank(&prev.stance) {
@@ -2852,6 +2865,8 @@ fn combine_landings(
     for l in landings {
         all.units.extend(l.pins.units.iter().copied());
         all.names.extend(l.pins.names.iter().copied());
+        all.paired_fallback.extend(l.pins.paired_fallback.iter().cloned());
+        all.paired_units.extend(l.pins.paired_units.iter().copied());
         if let Some(g) = fired(l) {
             note_cause(stage, g.cause, counters, &mut notes);
         }
