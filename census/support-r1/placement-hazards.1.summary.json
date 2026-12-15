@@ -1,0 +1,333 @@
+{
+  "file": "placement-hazards.1.jsonl",
+  "requested_observers": 297,
+  "reported_observers": 297,
+  "refused_cuts": 9612,
+  "receipt_refusals": 0,
+  "diagnostic_mismatches": 0,
+  "split_sessions": 10,
+  "split_sites": 0,
+  "split_refusals": {},
+  "classes": [
+    {
+      "query": "direct",
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 25983,
+      "example": {
+        "observer": "d4b633c5b0622ca5510da6ac88f7bd088355f884cadf0818450ecc558a5852e7",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/APFloat.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/APFloat.cpp",
+        "offset": 15782
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "exempted": false,
+      "count": 67988,
+      "example": {
+        "observer": "d4b633c5b0622ca5510da6ac88f7bd088355f884cadf0818450ecc558a5852e7",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/APFloat.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/APFloat.cpp",
+        "offset": 15782
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": "macro-alias",
+      "waived": false,
+      "exempted": false,
+      "count": 54293,
+      "example": {
+        "observer": "7d0c9d0c90f7792b03e3c85d09eeff529e9e8c11180facb17095e74acca3819e",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/VirtualFileSystemTest.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Testing/Support/SupportHelpers.h",
+        "offset": 910
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": "macro-alias",
+      "waived": true,
+      "exempted": false,
+      "count": 15266,
+      "example": {
+        "observer": "7d0c9d0c90f7792b03e3c85d09eeff529e9e8c11180facb17095e74acca3819e",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/VirtualFileSystemTest.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/VirtualFileSystem.h",
+        "offset": 1248
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": "undef-redef-chain",
+      "waived": false,
+      "exempted": false,
+      "count": 448,
+      "example": {
+        "observer": "2777f40ebc96ececb143cae4a56f35733e1ee7d7cb131d1b8e5d32ec5766d62d",
+        "main": "$CORPUS/llvm/src/llvm/lib/TargetParser/Triple.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/TargetParser/Host.h",
+        "offset": 639
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": "undef-redef-chain",
+      "waived": true,
+      "exempted": false,
+      "count": 382,
+      "example": {
+        "observer": "5a88b29c374d304213547cb33ae37df5f6b5f1290be3912a89c4a0c9dadb275e",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Timer.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/Process.h",
+        "offset": 1395
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "GapOrBoundary",
+      "reason": "InsideComment",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 272,
+      "example": {
+        "observer": "0fd3eb9db321eda5b07330f07e5313ae41a049b735c5c82b7dcd336174edb9f3",
+        "main": "$CORPUS/llvm/src/llvm/lib/TableGen/TGParser.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/MemoryBuffer.h",
+        "offset": 1011
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "GapOrBoundary",
+      "reason": "NotMemberBoundary",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 2,
+      "example": {
+        "observer": "16fead21fcf59bbcf2209075978e8b6b6783c5824dbe476c1cd9662f6915a0e9",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+        "offset": 6137
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "GapOrBoundary",
+      "reason": "SkippedGroup",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 14,
+      "example": {
+        "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+        "offset": 46066
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "R1InactiveBranch",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 5039,
+      "example": {
+        "observer": "6152c39d8be25348efc46c042b1e197b76d50dc8fde7139cb2cc24b43e9a04c2",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/Casting.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/unittests/Support/Casting.cpp",
+        "offset": 1239
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "R1InactiveBranch",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "exempted": false,
+      "count": 298,
+      "example": {
+        "observer": "62875d4ec10bd9b71de62e88dba9959391c4ea83c5da26b5dc8ccab2d987cb06",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/Path.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Testing/Support/Error.h",
+        "offset": 5718
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "R2UnstableMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 17712,
+      "example": {
+        "observer": "7d0c9d0c90f7792b03e3c85d09eeff529e9e8c11180facb17095e74acca3819e",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/VirtualFileSystemTest.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Testing/Support/SupportHelpers.h",
+        "offset": 910
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "R2UnstableMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "exempted": false,
+      "count": 2844,
+      "example": {
+        "observer": "7d0c9d0c90f7792b03e3c85d09eeff529e9e8c11180facb17095e74acca3819e",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/VirtualFileSystemTest.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Testing/Support/SupportHelpers.h",
+        "offset": 910
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "R2UnstableMacro",
+      "reason": "UnknownText",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 478,
+      "example": {
+        "observer": "7d0c9d0c90f7792b03e3c85d09eeff529e9e8c11180facb17095e74acca3819e",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/VirtualFileSystemTest.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Testing/Support/SupportHelpers.h",
+        "offset": 910
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "R4H3GapMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 302,
+      "example": {
+        "observer": "0fd3eb9db321eda5b07330f07e5313ae41a049b735c5c82b7dcd336174edb9f3",
+        "main": "$CORPUS/llvm/src/llvm/lib/TableGen/TGParser.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/EpochTracker.h",
+        "offset": 2960
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "R4H3GapMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "exempted": false,
+      "count": 1,
+      "example": {
+        "observer": "14b5b5710da0572e4cdb0174e1fd59a9ceb4af2583d273472bdd8f4d9e8d82bb",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Threading.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/MemoryBuffer.h",
+        "offset": 11773
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "R4H3GapMacro",
+      "reason": "UnknownText",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 54,
+      "example": {
+        "observer": "5fd696f7d270c2e37f29bbe3f0b3d0a992b18f648968627ef50440e4903394fc",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/ScaledNumberTest.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+        "offset": 26738
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "R4H4GapInclude",
+      "reason": "UnknownText",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "exempted": false,
+      "count": 1757,
+      "example": {
+        "observer": "7d0c9d0c90f7792b03e3c85d09eeff529e9e8c11180facb17095e74acca3819e",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/VirtualFileSystemTest.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/third-party/unittest/googletest/include/gtest/internal/custom/gtest-printers.h",
+        "offset": 2437
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "RuleEConditionalEntry",
+      "reason": "ConditionalEntry",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "exempted": false,
+      "count": 664,
+      "example": {
+        "observer": "0ffdfda07129cd3e1cef2756dbd1501e1e82bfe2cfa1ee56c0d51c5e72c9f091",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/ConvertUTFTest.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/raw_ostream.h",
+        "offset": 947
+      }
+    },
+    {
+      "query": "direct",
+      "rule": "RuleEConditionalEntry",
+      "reason": "ConditionalEntry",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "exempted": false,
+      "count": 368,
+      "example": {
+        "observer": "62875d4ec10bd9b71de62e88dba9959391c4ea83c5da26b5dc8ccab2d987cb06",
+        "main": "$CORPUS/llvm/src/llvm/unittests/Support/Path.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/MemAlloc.h",
+        "offset": 3194
+      }
+    }
+  ]
+}
