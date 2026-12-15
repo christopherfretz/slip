@@ -44,8 +44,15 @@ fn unkeyable_row(row: &Unkeyable, source_root: &Path) -> Value {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let [keep, plan_id, source_root, index, jobs] = args.as_slice() else {
-        return Err("usage: export_moved_keys KEEP PLAN_ID LLVM_PROJECT_SRC_ROOT INDEX JOBS".into());
+    let (compare_kiln, args) = match args.split_last() {
+        Some((flag, rest)) if flag == "--compare-kiln" => (true, rest),
+        _ => (false, args.as_slice()),
+    };
+    let [keep, plan_id, source_root, index, jobs] = args else {
+        return Err(
+            "usage: export_moved_keys KEEP PLAN_ID LLVM_PROJECT_SRC_ROOT INDEX JOBS [--compare-kiln]"
+                .into(),
+        );
     };
     let (index, jobs): (usize, usize) = (index.parse()?, jobs.parse()?);
     if index >= jobs {
@@ -59,13 +66,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("PLAN does not have the requested content ID".into());
     }
     let plan = Plan::from_bytes(&plan_bytes)?;
-    if plan.tool_kiln != slip_kiln::kiln_version() {
-        return Err(format!(
-            "PLAN needs Kiln {}, exporter has {}",
-            plan.tool_kiln,
-            slip_kiln::kiln_version()
-        )
-        .into());
+    let export_kiln = slip_kiln::kiln_version();
+    if plan.tool_kiln != export_kiln && !compare_kiln {
+        return Err(
+            format!("PLAN needs Kiln {}, exporter has {}", plan.tool_kiln, export_kiln).into()
+        );
     }
     let declared = Declared::from_bytes(&fs::read(keep.join("declared.decl"))?)?;
     if declared.rules().is_empty() {
@@ -120,6 +125,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let row = Value::Object(vec![
             ("main".to_owned(), Value::Str(main.to_owned())),
             ("command_id".to_owned(), Value::Str(observer.id.to_string())),
+            ("plan_kiln".to_owned(), Value::Str(plan.tool_kiln.clone())),
+            ("export_kiln".to_owned(), Value::Str(export_kiln.to_owned())),
             ("moved_keys".to_owned(), array(coverage.keys)),
             ("matched_units".to_owned(), array(coverage.matched)),
             ("unkeyable_units".to_owned(), array(coverage.unkeyable.iter().map(|row| row.unit))),

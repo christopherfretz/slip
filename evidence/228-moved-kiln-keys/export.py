@@ -17,6 +17,8 @@ def export(args):
 
     def worker(index):
         command = [*prefix, str(index), str(args.jobs)]
+        if args.compare_kiln:
+            command.append("--compare-kiln")
         output = subprocess.run(command, check=True, text=True, stdout=subprocess.PIPE, env=env)
         return [json.loads(line) for line in output.stdout.splitlines()]
 
@@ -25,6 +27,10 @@ def export(args):
     rows.sort(key=lambda row: (row["main"], row["command_id"]))
     if not rows or len({row["command_id"] for row in rows}) != len(rows):
         raise ValueError("export must have one row per PLAN observer")
+    versions = {(row["plan_kiln"], row["export_kiln"]) for row in rows}
+    if len(versions) != 1:
+        raise ValueError("export observers disagree on the Kiln versions")
+    (plan_kiln, export_kiln), = versions
     if any(Path(row["main"]).is_absolute() or ".." in Path(row["main"]).parts for row in rows):
         raise ValueError("main paths must be relative to the requested source root")
 
@@ -48,6 +54,8 @@ def export(args):
     ):
         raise ValueError("mover paths must be relative to the requested source root")
     counts = {
+        "plan_kiln": plan_kiln,
+        "export_kiln": export_kiln,
         "observers": len(rows),
         "statuses": collections.Counter(row["status"] for row in rows),
         "pre_inputs": collections.Counter(row["inputs"] for row in rows),
@@ -85,6 +93,7 @@ def main():
     parser.add_argument("resource", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("-j", "--jobs", type=int, default=4)
+    parser.add_argument("--compare-kiln", action="store_true")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("jobs must be at least one")

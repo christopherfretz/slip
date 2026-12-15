@@ -39,3 +39,10 @@ endpoints do not give a nonempty range in one file. `file` is null if
 there is no usable path under the source root. `internal_linkage` records
 the identity encoder's explicit condition. Other failures retain
 `kiln_decl_identity_unavailable` because the encoder returns an Option.
+
+For a producer comparison, pass `--compare-kiln` with the original
+retained PLAN, source root and resource directory. This allows a different
+exporter Kiln build and records both versions in coverage. Compare the same
+observer roster and require matching pre-image inputs and no unmatched
+mover units. Check that each observer retains every previous key and
+inspect the new unkeyable rows for any remaining producer gaps.
