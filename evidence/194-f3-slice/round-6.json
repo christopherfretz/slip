@@ -1,0 +1,366 @@
+{
+  "round": 6,
+  "stop_reason": "refusal_free",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 4707,
+  "edit_set_state": "accepted",
+  "edit_set_id": "ea4bca10540032a3b5d8b84cb627908fd0658baf45b0ca94fd61c5ff2cfc0588",
+  "basis_id": "da8a5c9fb596b08faafc73a1d6d4a4e8e52e93bafcf4d34451697bc73135cf44",
+  "basis_verified": true,
+  "stay_set_size": 2050,
+  "pins_added": 0,
+  "pins_total": 797,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 1,
+  "s8_units": 0,
+  "movers": 885,
+  "stayers": 1952,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 117,
+    "S1g": 2,
+    "S2": 1,
+    "S4": 367,
+    "S6": 1330,
+    "S7": 233
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {},
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 0,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "hf_uncovered_stayers": 0,
+  "hf_uncovered_macro_stayers": 0,
+  "hf_span_roots": 0,
+  "macro_held": 0,
+  "macro_block_new_pins_by_cause": {},
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 4,
+  "macro_edited_t2": 0,
+  "block_refusals": {},
+  "requalify_refusals": {},
+  "contested": {},
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 553,
+  "wrap_causes": {},
+  "placement_assumptions": {
+    "A1/A3'-unresolvable": 508,
+    "A2'-platform": 505,
+    "A4-guard-reentry": 1,
+    "A6-observed-configurations": 165,
+    "R1-transitive-lex": 160,
+    "a3_feature_test_operand": 498,
+    "a5_external_defs_neutral": 494,
+    "r1_paired_chains": 498,
+    "r2_head_neutral_macro": 498
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 2515760033982,
+  "peak_rss_max": 374640640,
+  "peak_rss_sum": 374640640,
+  "physical_friend_links": 153,
+  "placement_hazards": {
+    "file": "placement-hazards.6.jsonl",
+    "requested_observers": 151,
+    "reported_observers": 151,
+    "refused_cuts": 300,
+    "receipt_refusals": 0,
+    "diagnostic_mismatches": 0,
+    "classes": [
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 41,
+        "example": {
+          "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+          "offset": 29394
+        }
+      },
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": true,
+        "count": 1341,
+        "example": {
+          "observer": "b6a9c16f97fea6aa90ae6365f25f661e4d9ba7dd725a377ef48b1555119f2e4e",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/EpochTracker.h",
+          "offset": 2960
+        }
+      },
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": "macro-alias",
+        "waived": false,
+        "count": 21,
+        "example": {
+          "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+          "offset": 5053
+        }
+      },
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": "macro-alias",
+        "waived": true,
+        "count": 46,
+        "example": {
+          "observer": "b6a9c16f97fea6aa90ae6365f25f661e4d9ba7dd725a377ef48b1555119f2e4e",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/EpochTracker.h",
+          "offset": 2960
+        }
+      },
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": "undef-redef-chain",
+        "waived": false,
+        "count": 66,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 26713
+        }
+      },
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": "undef-redef-chain",
+        "waived": true,
+        "count": 2,
+        "example": {
+          "observer": "8393e0c60640ded3d767bf27b1b0f5b2e0911ed46fd54a4f54eb2af212de3de5",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/CodeGenCoverage.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/EpochTracker.h",
+          "offset": 2960
+        }
+      },
+      {
+        "rule": "GapOrBoundary",
+        "reason": "InsideComment",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 3,
+        "example": {
+          "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+          "offset": 29393
+        }
+      },
+      {
+        "rule": "GapOrBoundary",
+        "reason": "NotMemberBoundary",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 2,
+        "example": {
+          "observer": "16fead21fcf59bbcf2209075978e8b6b6783c5824dbe476c1cd9662f6915a0e9",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+          "offset": 6137
+        }
+      },
+      {
+        "rule": "GapOrBoundary",
+        "reason": "SkippedGroup",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 8,
+        "example": {
+          "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+          "offset": 46066
+        }
+      },
+      {
+        "rule": "R1InactiveBranch",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 114,
+        "example": {
+          "observer": "f10fb3940b9dbd27c869d333f622910199a350c8714b6fb6bc299fc41d5759ec",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/DynamicAPInt.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/DynamicAPInt.h",
+          "offset": 9788
+        }
+      },
+      {
+        "rule": "R1InactiveBranch",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": true,
+        "count": 17,
+        "example": {
+          "observer": "72f5bfae0794e54211703e45dc34bcd7ade94948c61f5476ea5d39dbf8f8bd36",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/Threading.h",
+          "offset": 2026
+        }
+      },
+      {
+        "rule": "R2UnstableMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 93,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 26713
+        }
+      },
+      {
+        "rule": "R4H3GapMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 46,
+        "example": {
+          "observer": "b6a9c16f97fea6aa90ae6365f25f661e4d9ba7dd725a377ef48b1555119f2e4e",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/EpochTracker.h",
+          "offset": 2960
+        }
+      },
+      {
+        "rule": "R4H3GapMacro",
+        "reason": "UnknownText",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 36,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 26738
+        }
+      },
+      {
+        "rule": "R4H4GapInclude",
+        "reason": "UnknownText",
+        "a5_unknown_cause": null,
+        "waived": true,
+        "count": 2,
+        "example": {
+          "observer": "e15c2a72776709dda3522bbd8d9531b17fa1638b775c39dfa1ca7cef7b96e407",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Memory.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/Debug.h",
+          "offset": 1526
+        }
+      },
+      {
+        "rule": "RuleEConditionalEntry",
+        "reason": "ConditionalEntry",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 69,
+        "example": {
+          "observer": "72f5bfae0794e54211703e45dc34bcd7ade94948c61f5476ea5d39dbf8f8bd36",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/Threading.h",
+          "offset": 2026
+        }
+      },
+      {
+        "rule": "RuleEConditionalEntry",
+        "reason": "ConditionalEntry",
+        "a5_unknown_cause": null,
+        "waived": true,
+        "count": 56,
+        "example": {
+          "observer": "e15c2a72776709dda3522bbd8d9531b17fa1638b775c39dfa1ca7cef7b96e407",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Memory.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+          "offset": 58425
+        }
+      }
+    ]
+  },
+  "m4.rq.judge.offered_refusals": 641,
+  "m4.rq.judge.joined": 641,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 641,
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "m4.rq.judge.blinded": 0,
+  "m4.rq.judge.pre_pin": {},
+  "m4.rq.judge.pair_fallback": 0,
+  "m4.rq.judge.pair_pins": 0,
+  "m4.rq.judge.passes": 1,
+  "judge_passes": [
+    {
+      "verify_round": 9223372036854775809,
+      "overlay": "6fd78f3c4fd3ceee8f60a2907704b7d568598350141340f7453006d1dbfe9851",
+      "preview": false,
+      "sites_by_class": {
+        "spell_rejected:admit_image_lookup_failed": 633,
+        "spell_rejected:anchor_unnamed": 8
+      },
+      "m4.rq.cert.plan": 0,
+      "m4.rq.cert.post": 641,
+      "m4.rq.judge.refuted": 0,
+      "m4.rq.judge.unobserved": 0,
+      "m4.rq.judge.blinded": 0,
+      "judge_unattributed": 3,
+      "judge_unattributed_observers": [
+        "39232b5e01bb1249240a857534bdabd1a91ce2e82055befc644dae19028e34ee",
+        "72f5bfae0794e54211703e45dc34bcd7ade94948c61f5476ea5d39dbf8f8bd36",
+        "eae393235299ea9de5a58acb9d3862ce719917059d5fe6de0f7e3ac7284d44ac"
+      ]
+    }
+  ],
+  "judge_unattributed": 3,
+  "judge_unattributed_observers": [
+    "39232b5e01bb1249240a857534bdabd1a91ce2e82055befc644dae19028e34ee",
+    "72f5bfae0794e54211703e45dc34bcd7ade94948c61f5476ea5d39dbf8f8bd36",
+    "eae393235299ea9de5a58acb9d3862ce719917059d5fe6de0f7e3ac7284d44ac"
+  ]
+}
