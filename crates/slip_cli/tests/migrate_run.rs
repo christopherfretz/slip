@@ -2473,6 +2473,9 @@ mod wp329_retained_spelling;
 #[path = "migrate_run/wp438_judge.rs"]
 mod wp438_judge;
 
+#[path = "migrate_run/wp456_child_paste.rs"]
+mod wp456_child_paste;
+
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
 

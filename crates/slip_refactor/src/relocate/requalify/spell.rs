@@ -569,25 +569,17 @@ fn pieces_of(
                 Err(reason) => return Err(reason),
             };
             let post = match (image.lookup, expected) {
-                (Err(ImageLookupError::Lookup(reason)), Some(expected)) => {
-                    Some((expected, PostReason::LookupRefused(reason.into())))
+                (Err(error), binding) => {
+                    let Some(binding) = binding
+                        .filter(|b| error.can_defer(ask, side, form, needs_declarator_proof, *b))
+                    else {
+                        if side == Side::M {
+                            return in_place_or_image_error(anchor, error.reason());
+                        }
+                        return Err(error.reason().into());
+                    };
+                    Some((binding, PostReason::LookupRefused(error.reason().into())))
                 }
-                // A file replacement at its existing position performs no
-                // child paste. Its exact binding still needs the rendered
-                // image in every reader. Retain all real placement gates.
-                (Err(ImageLookupError::ChildPaste), Some(binding))
-                    if side == Side::M
-                        && form == Form::FullRooted
-                        && !needs_declarator_proof
-                        && provisional_site(ask)
-                        && matches!(binding.requirement, Requirement::Role(_)) =>
-                {
-                    Some((binding, PostReason::LookupRefused(R::AdmitImageLookupFailed.into())))
-                }
-                (Err(image), _) if side == Side::M => {
-                    return in_place_or_image_error(anchor, image.reason());
-                }
-                (Err(reason), _) => return Err(reason.reason().into()),
                 (Ok(()), expected) if form == Form::FullUnrooted => {
                     Some((expected.ok_or(R::JudgeBindingUnkeyed)?, PostReason::UnrootedFull))
                 }
@@ -1080,6 +1072,29 @@ impl ImageLookupError {
         match error {
             NsViewError::Unanswerable(_) => Self::Lookup(reason),
             _ => Self::Structure(reason),
+        }
+    }
+
+    /// A file replacement performs no child paste. Only the post-image
+    /// can certify its binding, after the actual placement gates pass.
+    fn can_defer(
+        self,
+        ask: &Ask<'_>,
+        side: Side,
+        form: Form,
+        needs_declarator_proof: bool,
+        binding: ExpectedBinding,
+    ) -> bool {
+        match self {
+            Self::Lookup(_) => true,
+            Self::ChildPaste => {
+                side == Side::M
+                    && form == Form::FullRooted
+                    && !needs_declarator_proof
+                    && provisional_site(ask)
+                    && matches!(binding.requirement, Requirement::Role(_))
+            }
+            Self::Structure(_) => false,
         }
     }
 
