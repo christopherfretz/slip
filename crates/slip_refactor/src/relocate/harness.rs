@@ -552,6 +552,9 @@ pub fn spell_rejected_codes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<Stri
     out
 }
 
+/// A replacement at this exact argument site relies on the split stringization certificate.
+pub const STRINGIZED_SPLIT_NOTE: &[u8] = b"stringized split certificate";
+
 pub(super) const LOOKUP_BLOCKER_NOTE: &str = "lookup waits for opening: ";
 
 pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
@@ -843,6 +846,38 @@ mod tests {
             lookup_retries(&set, &empty, &empty).is_empty(),
             "an uncovered reader blocks retry"
         );
+    }
+
+    #[test]
+    fn wp218_lookup_retry_rejects_foreign_openings_macro_sites_and_other_refusals() {
+        let mut set = refused();
+        let lookup = Place { file: 0, lo: 20, hi: 22 };
+        let opening = lookup_blocker_id(b"/a.h", 10, 12);
+        let other = lookup_blocker_id(b"/a.h", 40, 42);
+        let report = |blocker| Reported {
+            report: Report {
+                place: Some(lookup),
+                severity: Severity::Note,
+                message: format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes(),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        };
+        set.refusals[0].reason = Reason::StayNotHonoured;
+        set.refusals[1].reason = Reason::SpellRejected;
+        let empty = BTreeSet::new();
+        set.reports = vec![report(other)];
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        set.reports = vec![report(opening)];
+        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, opening)]));
+
+        set.refusals[1].macro_site = in_macro(true);
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        set.refusals[1].macro_site = None;
+
+        set.refusals[0].reason = Reason::MacroBody;
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
     }
 
     /// A refused set (macro viability §3.5, M-0): `a` is pinned by a macro site

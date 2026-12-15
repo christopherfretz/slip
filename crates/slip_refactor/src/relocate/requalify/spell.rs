@@ -336,6 +336,11 @@ pub(super) fn spell(
     checked(ask, out.candidate).map(|candidate| candidate.spelling)
 }
 
+/// The concrete split session retries only an image lookup refusal.
+pub(super) fn may_retry_split_lookup(planned: &Result<Spelled, Why>) -> bool {
+    matches!(planned, Err(Why::Spell(R::AdmitImageLookupFailed)))
+}
+
 /// Whether the exact split query can replace the nominal lookup check.
 pub(super) fn split_lookup_site(ask: &Ask<'_>) -> bool {
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
@@ -355,7 +360,8 @@ pub(super) fn split_lookup_spelling(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
     session: &RequalSession<'_, '_>,
-) -> Result<Spelled, Why> {
+    judge_enabled: bool,
+) -> Result<(Spelled, bool), Why> {
     let (components, global) = chain(ask.unit.ast(), ask.anchor)?;
     if components.len() != ask.qualifiers.len() + 1 {
         return Err(R::QualifierCountMismatch.into());
@@ -363,27 +369,28 @@ pub(super) fn split_lookup_spelling(
     let anchor = anchor_piece(ask, keys, false)?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     let replaced = u8::try_from(ask.qualifiers.len()).map_err(|_| R::MacroSplitTooDeep)?;
-    let prefix = match respell_admissible_projected(session, ask.anchor, replaced, true) {
-        Err(RequalReason::Landing(LandingReason::Stringized))
-            if ask.tier == Tier::MacroArgument =>
-        {
-            let target = projected_respell_target(session, ask.anchor, replaced)
-                .map_err(|_| R::MacroSplitKilnRefused)?;
-            // The ordinary argument-fate join and G-str still have to account
-            // for every copy of this edit and for its changed diagnostic literal.
-            respell_stringized_argument_admissible(session, ask.anchor, replaced, target, true)
-                .map(|(prefix, _)| prefix)
+    let (prefix, stringized) =
+        match respell_admissible_projected(session, ask.anchor, replaced, true) {
+            Err(RequalReason::Landing(LandingReason::Stringized))
+                if judge_enabled && ask.tier == Tier::MacroArgument =>
+            {
+                let target = projected_respell_target(session, ask.anchor, replaced)
+                    .map_err(|_| R::MacroSplitKilnRefused)?;
+                // The ordinary argument-fate join and G-str still have to account
+                // for every copy of this edit and for its changed diagnostic literal.
+                respell_stringized_argument_admissible(session, ask.anchor, replaced, target, true)
+                    .map(|(prefix, _)| (prefix, true))
+            }
+            answer => answer.map(|prefix| (prefix, false)),
         }
-        answer => answer,
-    }
-    .map_err(|_| R::MacroSplitKilnRefused)?;
+        .map_err(|_| R::MacroSplitKilnRefused)?;
     let symbols = ask.unit.ast().symbols();
     let path = prefix.iter().map(|part| part.as_str(symbols).as_bytes().to_vec()).collect();
     let candidate = BuiltSpelling::certified(
         Spelled::Replace(spelled(true, path, anchor, 3)),
         JudgeRung::Rooted,
     );
-    checked(ask, candidate.candidate).map(|candidate| candidate.spelling)
+    checked(ask, candidate.candidate).map(|candidate| (candidate.spelling, stringized))
 }
 
 /// Produce P0's candidate and the later rungs for one reader. A refused
@@ -1413,7 +1420,7 @@ mod judge_tests {
         name: &str,
         from: &str,
         to: &str,
-        test: impl FnOnce(&Ask<'_>, &mut Keys<'_>, DeclId) + Send,
+        test: impl FnOnce(&mut Ask<'_>, &mut Keys<'_>, DeclId) + Send,
     ) {
         let scratch = Scratch::in_test_root_or_temp("judge-spell").unwrap();
         let tree = Tree::new(&scratch, "names", &[("t.cpp", source.as_bytes())]).unwrap();
@@ -1454,7 +1461,7 @@ mod judge_tests {
                 let builder = MigrateClaimBuilder::new();
                 let world = World::build(unit, &rule, &own, &builder).unwrap();
                 let sites = Sites::new(unit, &own);
-                let ask = Ask {
+                let mut ask = Ask {
                     unit,
                     rule: &rule,
                     sites: &sites,
@@ -1478,7 +1485,7 @@ mod judge_tests {
                     subject_path: &path,
                     inclusions: unit.inclusions(),
                 };
-                test(&ask, &mut Keys::new(&input), view);
+                test(&mut ask, &mut Keys::new(&input), view);
             })
             .unwrap();
         result.unwrap();
@@ -1487,6 +1494,92 @@ mod judge_tests {
     fn replacement(spelling: &Spelled) -> &Replacement {
         let Spelled::Replace(replacement) = spelling else { panic!("expected a replacement") };
         replacement
+    }
+
+    #[test]
+    fn wp218_split_lookup_requires_the_nominal_lookup_failure() {
+        let nominal = Err(R::AdmitImageLookupFailed.into());
+        let trivia = Err(Reason::CommentInName.into());
+        let geometry = Err(R::QualifierCountMismatch.into());
+        assert!(may_retry_split_lookup(&nominal));
+        assert!(!may_retry_split_lookup(&trivia));
+        assert!(!may_retry_split_lookup(&geometry));
+    }
+
+    #[test]
+    fn wp218_split_lookup_refuses_a_redeclaration_and_guarded_sites() {
+        with_name(
+            "namespace n { int v(); } int n::v() { return 0; }",
+            "n::v",
+            "n",
+            "acme",
+            |ask, _, _| {
+                assert_eq!(ask.unit.ast().written_refs.get(ask.terminal).role, RefRole::Redecl);
+                assert!(!split_lookup_site(ask));
+            },
+        );
+        with_name(
+            "namespace n { int v; } int f() { return n::v; }",
+            "n::v",
+            "n",
+            "acme",
+            |ask, _, _| {
+                assert!(split_lookup_site(ask));
+                ask.head = true;
+                assert!(!split_lookup_site(ask));
+                ask.head = false;
+                ask.refuse_wrapped_retained = true;
+                assert!(!split_lookup_site(ask));
+            },
+        );
+    }
+
+    #[test]
+    fn wp218_split_lookup_preserves_intervening_trivia() {
+        with_name(
+            "namespace n { int v; } int f() { return n::/* keep */v; }",
+            "n::/* keep */v",
+            "n",
+            "acme",
+            |ask, keys, _| {
+                let unit = ask.unit;
+                let session = RequalSession::new(
+                    unit.ast(),
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                assert_eq!(
+                    split_lookup_spelling(ask, keys, &session, true).err(),
+                    Some(Reason::CommentInName.into()),
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn wp218_split_lookup_requires_the_recorded_number_of_qualifiers() {
+        with_name(
+            "namespace n { int v; } int f() { return n::v; }",
+            "n::v",
+            "n",
+            "acme",
+            |ask, keys, _| {
+                let unit = ask.unit;
+                let session = RequalSession::new(
+                    unit.ast(),
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                assert_eq!(ask.qualifiers.len(), 1);
+                ask.qualifiers.clear();
+                assert_eq!(
+                    split_lookup_spelling(ask, keys, &session, true).err(),
+                    Some(R::QualifierCountMismatch.into()),
+                );
+            },
+        );
     }
 
     #[test]

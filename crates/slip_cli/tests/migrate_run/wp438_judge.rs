@@ -99,6 +99,11 @@ fn wp438_judges_a_dependent_call_after_static_conditional_lookup() {
     let summary = run(&disabled, "0", SOURCE, "", &[]);
     assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(get_u64(&summary, "pins_added").is_some_and(|count| count > 0), "{summary:?}");
+    let patch = fs::read_to_string(disabled.join("final.patch")).unwrap();
+    assert!(!patch.contains("acme::pick") && !patch.contains("namespace acme {"), "{patch}");
     let enabled = test_root("wp438-judge-enabled");
     let summary = run(&enabled, "4", SOURCE, "", &[]);
     let passes = count(&summary, "m4.rq.judge.passes");

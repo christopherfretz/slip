@@ -94,6 +94,62 @@ fn wp218_certifies_a_stringized_argument_in_the_exact_split() {
     );
 }
 
+#[test]
+fn wp218_sizeof_stringized_argument_keeps_its_original_length() {
+    assert_length_sensitive_argument(
+        "wp218-str-sizeof",
+        "#define EXPECT(expr) ((expr) + int(sizeof(#expr)))\n",
+    );
+}
+
+#[test]
+fn wp218_stringized_argument_keeps_deduced_array_bound() {
+    assert_length_sensitive_argument(
+        "wp218-str-deduction",
+        "template <unsigned long N> int size_of(const char (&)[N]) { return int(N); }\n\
+         #define EXPECT(expr) ((expr) + size_of(#expr))\n",
+    );
+}
+
+#[test]
+fn wp218_stringized_argument_keeps_selected_overload() {
+    assert_length_sensitive_argument(
+        "wp218-str-overload",
+        "int sel(const char (&)[15]) { return 15; }\n\
+         template <unsigned long N> int sel(const char (&)[N]) { return 99; }\n\
+         #define EXPECT(expr) ((expr) + sel(#expr))\n",
+    );
+}
+
+#[test]
+fn wp218_nested_stringization_keeps_its_original_length() {
+    assert_length_sensitive_argument(
+        "wp218-str-nested-sizeof",
+        "#define STR(x) #x\n#define XSTR(x) STR(x)\n\
+         #define EXPECT(expr) ((expr) + int(sizeof(XSTR(expr))))\n",
+    );
+}
+
+fn assert_length_sensitive_argument(tag: &str, prelude: &str) {
+    let unrelated = "namespace legacy { int unrelated() { return 0; } }\n";
+    let source = format!(
+        "{MOVE}{prelude}int main() {{ return EXPECT(detail::f(S{{}})) - 16 + marker_8; }}\n\
+         {unrelated}",
+    );
+    let (patch, report, summary) =
+        wp343_run_edited(tag, &[("m.cpp", &source), ("dep/lookup.h", LOOKUP)], &["m.cpp"], false);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let classes =
+        get_field(get_field(&summary, "stayer_census").unwrap(), "pinned_by_class").unwrap();
+    assert!(get_u64(classes, "stringized_argument_mismatch").is_some_and(|n| n > 0), "{summary:?}");
+    assert!(
+        !patch.lines().any(|line| line.starts_with('+') && line.contains("EXPECT(")),
+        "{patch}"
+    );
+    assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
+    wp343_verified(tag, &report, &patch);
+}
+
 const MIXED: &str = "struct Opaque;
 #define CONVERSIONS(T) \\
   inline T *unwrap(Opaque *p) { return reinterpret_cast<T *>(p); } \\
@@ -119,4 +175,29 @@ fn wp218_reasks_the_lookup_after_the_openings_pin() {
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("::acme::detail::f(::acme::detail::S{})"), "{patch}");
     assert!(!patch.contains("+++ b/memory.h"), "{patch}");
+}
+
+#[test]
+fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
+    let root = test_root("wp218-opening-retry-once");
+    // Keep a mover in the refused opening after the first pin. The following
+    // fold still cannot construct the split: namespace had a macro definition.
+    let header = format!(
+        "#define namespace namespace\n#undef namespace\n{}",
+        MIXED.replace("CONVERSIONS(Buffer)\n}", "CONVERSIONS(Buffer)\nint unrelated();\n}")
+    );
+    let summary = migrate(
+        &root,
+        "#include \"memory.h\"\nint main() { return detail::f(S{}) - 1 + marker_8; }\n",
+        "stay legacy::Buffer\n",
+        &[("memory.h", &header)],
+        &[],
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(2), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
+    assert!(get_u64(&rounds[1], "pins_added").is_some_and(|n| n >= 3), "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("+namespace acme::detail"), "{patch}");
 }

@@ -11,15 +11,17 @@ use slip_exec::process::ProcSampler;
 use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::edits::{Place, Reason};
-use slip_model::editset::{Cause, EditSet, SetState};
+use slip_model::editset::{Cause, Edit, EditSet, SetState};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 use slip_refactor::relocate::harness::{
-    DirectiveContests, pins_by_class_deferring, spell_class, spell_rejected_codes,
+    DirectiveContests, STRINGIZED_SPLIT_NOTE, pins_by_class_deferring, spell_class,
+    spell_rejected_codes,
 };
+use slip_verify::run::Report;
 use slip_verify::run::migration::{
-    CandidateSite, JudgeInput, MigrationReport, MigrationVerdict, SiteAnswer,
+    CandidateSite, JudgeInput, MigrationReason, MigrationReport, MigrationVerdict, SiteAnswer,
 };
 
 use super::judge_pairs;
@@ -105,12 +107,14 @@ pub(super) struct Counts {
     pub pair_fallback: BTreeSet<(Vec<u8>, u64)>,
     pub pair_pins: BTreeSet<Digest>,
     pub pair_pin_none: bool,
+    pub stringized_pins: BTreeSet<Digest>,
     pub unattributed: BTreeSet<Digest>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct Pass {
     pub verify_round: u64,
+    pub verify_cpu_ns: u64,
     pub overlay: Digest,
     pub preview: bool,
     pub classes: BTreeMap<String, u64>,
@@ -202,7 +206,8 @@ impl Basis<'_> {
         let mut counts =
             Counts { offered_refusals, joined: choices.len() as u64, ..Counts::default() };
         if choices.is_empty()
-            && (driver.pending_pairs.is_empty() || self.ordinary.state != SetState::Accepted)
+            && (self.ordinary.state != SetState::Accepted
+                || (driver.pending_pairs.is_empty() && stringized_splits(self.ordinary).is_empty()))
         {
             return Ok((None, counts));
         }
@@ -309,7 +314,7 @@ impl Basis<'_> {
                 harness_selection: None,
                 run: self.args.run.clone(),
             };
-            let (_, report) = crate::verify_cmd::verify_pass(
+            let (verification, report) = crate::verify_cmd::verify_pass(
                 &args,
                 self.store,
                 (self.plan, self.plan_id),
@@ -342,6 +347,7 @@ impl Basis<'_> {
             );
             let mut pass = Pass {
                 verify_round: round,
+                verify_cpu_ns: verification.run.jobs.iter().map(|job| job.cpu_ns).sum(),
                 overlay: overlay_id,
                 preview,
                 classes: classes_of(self.ordinary, choices.keys(), &classes),
@@ -350,7 +356,7 @@ impl Basis<'_> {
                 refuted: 0,
                 unobserved: 0,
                 blinded: 0,
-                unattributed: checked.unattributed,
+                unattributed: checked.unattributed.clone(),
             };
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
@@ -381,6 +387,9 @@ impl Basis<'_> {
                 driver.pending_pairs.extend(repairs.fallback);
                 counts.pair_pins = repairs.pins;
                 counts.pair_pin_none = repairs.pin_none;
+                return Ok((None, counts));
+            }
+            if !preview && !check_stringized(&set, self.tracks, &report, &checked, &mut counts) {
                 return Ok((None, counts));
             }
             if accepted && !preview {
@@ -524,6 +533,60 @@ impl Basis<'_> {
     }
 }
 
+/// Join the planner's receipt to the replacement that actually survived reduce.
+pub(super) fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
+    let sites: BTreeSet<_> = set
+        .reports
+        .iter()
+        .filter_map(|row| {
+            (row.report.message == STRINGIZED_SPLIT_NOTE).then_some(row.report.place).flatten()
+        })
+        .collect();
+    if sites.is_empty() {
+        return Vec::new();
+    }
+    set.edits
+        .iter()
+        .filter(|edit| sites.contains(&Place { file: edit.file, lo: edit.lo, hi: edit.hi }))
+        .collect()
+}
+
+fn check_stringized(
+    set: &EditSet,
+    tracks: &[UnitTrack],
+    report: &Report,
+    migration: &MigrationReport,
+    counts: &mut Counts,
+) -> bool {
+    let mismatches: BTreeSet<_> = migration
+        .observers
+        .iter()
+        .filter(|row| {
+            migration.unattributed.contains(&row.observer)
+                && row.reasons.contains(&MigrationReason::Mismatch)
+        })
+        .map(|row| row.observer)
+        .collect();
+    let mut checked = true;
+    for edit in stringized_splits(set) {
+        let path = &set.files[edit.file as usize].path;
+        let readers = tracks.iter().filter(|track| track.inputs.contains(path));
+        if !mismatches.is_empty()
+            && readers
+                .clone()
+                .map(|track| track.observer)
+                .chain(report.migration_file_readers(path))
+                .any(|reader| mismatches.contains(&reader))
+        {
+            counts.stringized_pins.extend(edit.subjects.iter().copied());
+            checked = false;
+        } else {
+            checked &= migration.reparsed_file(path, readers.map(|track| track.observer));
+        }
+    }
+    checked
+}
+
 /// Project exact candidate sites into the current reduction's file table.
 pub(super) fn places<'a>(
     set: &EditSet,
@@ -614,6 +677,7 @@ mod tests {
         };
         let pass = Pass {
             verify_round: FIRST_JUDGE_ROUND + 1,
+            verify_cpu_ns: 0,
             overlay: subject,
             preview: false,
             classes: BTreeMap::new(),

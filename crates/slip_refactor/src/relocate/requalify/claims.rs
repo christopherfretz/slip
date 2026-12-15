@@ -94,7 +94,7 @@ use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::fates::{self, Account, Block};
-use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, lookup_blocker_id};
+use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
@@ -504,16 +504,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 .map_err(|defect| format!("requalify: {defect}"))
                 .map(|proof| proof.as_ref().map(Result::as_ref))
         };
+        let judge_enabled = builder.judge_sites.is_some();
         let spell_reference = |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view| {
             let planned = spell::spell(ask, keys, rung, side, view);
-            if matches!(planned, Err(Why::Spell(SpellRejected::AdmitImageLookupFailed)))
+            if spell::may_retry_split_lookup(&planned)
                 && spell::split_lookup_site(ask)
                 && let Some(Ok(session)) = retained_session()?
-                && let Ok(spelling) = spell::split_lookup_spelling(ask, keys, session)
+                && let Ok((spelling, stringized)) =
+                    spell::split_lookup_spelling(ask, keys, session, judge_enabled)
             {
-                return Ok(Ok(spelling));
+                return Ok((Ok(spelling), stringized));
             }
-            Ok::<_, String>(planned)
+            Ok::<_, String>((planned, false))
         };
         for row in &rows {
             if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
@@ -731,7 +733,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 qualifiers,
                                 head: row.head.is_some(),
                             };
-                            let planned = spell_reference(&ask, keys, rung, view_side, view)?;
+                            let (planned, stringized) =
+                                spell_reference(&ask, keys, rung, view_side, view)?;
+                            if stringized {
+                                notes.push((file, at.lo, at.hi, STRINGIZED_SPLIT_NOTE.to_vec()));
+                            }
                             if matches!(
                                 planned,
                                 Err(Why::Spell(SpellRejected::AdmitImageLookupFailed))
@@ -922,7 +928,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     head: row.head.is_some(),
                                 };
                                 let rung = head_rung(row, spell::Rung::Full);
-                                match spell_reference(&ask, keys, rung, target_side, view)? {
+                                let (planned, stringized) =
+                                    spell_reference(&ask, keys, rung, target_side, view)?;
+                                if stringized {
+                                    notes.push((
+                                        file,
+                                        at.lo,
+                                        at.hi,
+                                        STRINGIZED_SPLIT_NOTE.to_vec(),
+                                    ));
+                                }
+                                match planned {
                                     // H5, before the pieces join into one.
                                     Ok(spell::Spelled::Replace(s))
                                         if body.is_some_and(|key| {
@@ -1463,16 +1479,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         format!("{SPELL_NOTE}{}", code.name()).into_bytes(),
                     );
                 }
-                if why.spell() == Some(SpellRejected::AdmitImageLookupFailed)
-                    && let Some(blocker) = c.lookup_blocker
-                    && !taken
-                {
-                    builder.push_note(
-                        file,
-                        lo,
-                        hi,
-                        format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes(),
-                    );
+                if let Some(note) = lookup_blocker_note(why, c.lookup_blocker, taken) {
+                    builder.push_note(file, lo, hi, note);
                 }
                 finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
@@ -1781,6 +1789,14 @@ fn kept_rooted_site(
     let r = ast.written_refs.get(row.id);
     let d = r.enclosing.filter(|d| kept_rooted.iter().any(|(k, _)| k == d))?;
     (r.role == RefRole::UsingDirective).then(|| sites.get(&d).map(|(_, off)| *off))?
+}
+
+fn lookup_blocker_note(why: Why, blocker: Option<Digest>, taken: bool) -> Option<Vec<u8>> {
+    if why.spell() != Some(SpellRejected::AdmitImageLookupFailed) || taken {
+        return None;
+    }
+    let blocker = blocker?;
+    Some(format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes())
 }
 
 /// The claims of one site as one (§11.8). Tier-0 `replace`s that write
@@ -3174,6 +3190,41 @@ fn a_applied(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp218_lookup_blocker_note_requires_an_unclaimed_site() {
+        let blocker = pin_key("opening").0;
+        let why = SpellRejected::AdmitImageLookupFailed.into();
+        assert_eq!(
+            lookup_blocker_note(why, Some(blocker), false),
+            Some(format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes()),
+        );
+        assert!(lookup_blocker_note(why, Some(blocker), true).is_none());
+        assert!(lookup_blocker_note(Reason::CommentInName.into(), Some(blocker), false).is_none());
+    }
+
+    #[test]
+    fn wp218_joined_claims_do_not_inherit_an_individual_opening_blocker() {
+        with_anchor(|id, file| {
+            let at = At { file, lo: 10, hi: 16, tier: tiers::T0, macro_site: None };
+            let mut blocked = Claim::one(
+                id,
+                at.clone(),
+                Stance::Refuse {
+                    reason: SpellRejected::AdmitImageLookupFailed.into(),
+                    pins: Pins::default(),
+                },
+                false,
+            );
+            blocked.lookup_blocker = Some(pin_key("opening").0);
+            let other = Claim::one(id, at, Stance::Keep, false);
+            let mut counters = BTreeMap::new();
+            let lone = settle(vec![blocked.clone()], &mut counters).unwrap().unwrap();
+            assert_eq!(lone.lookup_blocker, blocked.lookup_blocker);
+            let joined = settle(vec![blocked, other], &mut counters).unwrap().unwrap();
+            assert_eq!(joined.lookup_blocker, None);
+        });
+    }
 
     #[test]
     fn wp448_checks_the_actual_rooted_nomination_claim() {
