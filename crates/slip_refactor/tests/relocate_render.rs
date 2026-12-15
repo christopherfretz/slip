@@ -2167,6 +2167,10 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_reached_deduction_lookup" => {
             (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
         }
+        // WP-453. The fold fixture stops before the migration's ABI pin loop.
+        // Verify must still reject its unguarded image when the old provider
+        // cannot satisfy the edited declaration.
+        "external_abi_provider" => (P1, "P1: changed linkage without a rebuilt provider"),
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the

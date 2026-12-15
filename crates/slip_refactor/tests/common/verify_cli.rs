@@ -103,6 +103,7 @@ pub enum Outcome {
 /// ownership <split|merge|…> <name>              every conflict (§9.6)
 /// ownership unkeyable <kind> <name>
 /// ownership pending <main> <causes>
+/// abi <finding>                               every linkage refusal, with its full key and variant when present
 /// names_changed <name>
 /// unmarked_invalid observers=<n> declarations=<n>
 /// verified_by_outcome <main> keys=<n>          an observer of the outcome tier (WP-342)
@@ -147,6 +148,7 @@ const WORDS: &[&str] = &[
     "stale",
     "kept",
     "ownership",
+    "abi",
     "names_changed",
     "unmarked_invalid",
     "verified_by_outcome",
@@ -157,7 +159,7 @@ const WORDS: &[&str] = &[
 pub enum Class {
     /// Verify cannot decide: every line of the signature is a `verdict`,
     /// `observers`, indeterminate `finding` or keyless `stale … left -`
-    /// line.
+    /// line, or an unavailable ABI set.
     I,
     /// Verify rejects what the planner predicted: a prediction miss or a
     /// verify gap.
@@ -173,11 +175,13 @@ pub enum Class {
 /// Whether `line` is one a class `I` signature may hold: `verdict`,
 /// `observers`, an indeterminate `finding`, a `stale … left -` line (an
 /// entity whose key carries a cause), or a `verified_by_outcome` line (an
-/// observer whose findings are all waived indeterminate ones, WP-342).
+/// observer whose findings are all waived indeterminate ones, WP-342), or
+/// a missing ABI set. Missing providers are definite refusals.
 fn indeterminate_line(line: &str) -> bool {
     let w: Vec<&str> = line.splitn(6, ' ').collect();
     match w[0] {
         "verdict" | "observers" | "verified_by_outcome" => true,
+        "abi" => line.starts_with("abi unavailable ABI set "),
         "finding" => w.get(1).is_some_and(|k| INDETERMINATE.contains(k)),
         "stale" => w.get(3) == Some(&"left") && w.get(4) == Some(&"-"),
         _ => false,
@@ -964,6 +968,7 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
                     out.push(format!("finding {kind} {} {name}", uv_of(g, "observers")?));
                 }
             }
+            "abi_findings" => abi_findings(v, &mut out)?,
             "names_changed" => {
                 for n in listed(v, "names_changed")? {
                     out.push(format!("names_changed {}", str_of(n, "name")?));
@@ -1008,6 +1013,25 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
     }
     out.sort();
     Ok(out)
+}
+
+/// Each missing-set diagnostic starts with the command ID, which depends
+/// on the absolute fixture root. Preserve the reason, subject and multiplicity.
+/// A linkage transition starts with a declaration key. Keep that key intact.
+fn abi_findings(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
+    for finding in v.as_array().ok_or("the report: abi_findings")? {
+        let text = finding.as_str().ok_or("the report: abi_findings[]")?;
+        let reason = match text.split_once(' ') {
+            Some((id, rest))
+                if Digest::from_hex(id).is_some() && rest.starts_with("unavailable ABI set ") =>
+            {
+                rest
+            }
+            _ => text,
+        };
+        out.push(format!("abi {reason}"));
+    }
+    Ok(())
 }
 
 /// The `agreement` member's lines (`spec/verify.md` §9.4).
