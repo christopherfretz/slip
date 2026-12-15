@@ -841,6 +841,7 @@ fn map_placement_check(
     let mut parse = ParseOptions::default();
     parse.pp_record = true;
     parse.resolve_skipped_includes = true;
+    parse.placement_census = matches!(pass, placement::Pass::Check(_, _, true));
     let (shard, evidence) =
         parse_observer_with(observer, Phase::Map, round, parse, |unit| pass.evidence(unit))?;
     if shard.outcome.status == Status::Ok

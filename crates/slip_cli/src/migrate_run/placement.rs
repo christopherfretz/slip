@@ -10,16 +10,17 @@ use slip_kiln::observed_arms::{self, Arm, ArmKind};
 use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions, PlacementOptions};
 use slip_kiln::placement_checks::{Allowlist, Check, Checks, Policy};
 use slip_model::hash::content_digest;
-use slip_model::json::Value;
+use slip_model::json::{self, Value};
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Observer};
 
+use super::placement_census::{self, Origins};
 use crate::commands::Failure;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Pass {
     Discover,
-    Check(BTreeSet<String>, BTreeSet<Arm>),
+    Check(BTreeSet<String>, BTreeSet<Arm>, bool),
     Plan(BTreeSet<String>, Allowlist),
 }
 
@@ -49,10 +50,11 @@ impl Pass {
             Self::Discover => {
                 enc.u8(0);
             }
-            Self::Check(names, arms) => {
+            Self::Check(names, arms, census) => {
                 enc.u8(1);
                 encode_names(&mut enc, names);
                 encode_arms(&mut enc, arms);
+                enc.bool(*census);
             }
             Self::Plan(names, cuts) => {
                 enc.u8(2);
@@ -80,7 +82,7 @@ impl Pass {
         let mut dec = Decoder::new(&bytes);
         let pass = match dec.u8().map_err(|err| err.to_string())? {
             0 => Self::Discover,
-            1 => Self::Check(decode_names(&mut dec)?, decode_arms(&mut dec)?),
+            1 => Self::Check(decode_names(&mut dec)?, decode_arms(&mut dec)?, decode(dec.bool())?),
             2 => {
                 let names = decode_names(&mut dec)?;
                 let mut cuts = BTreeMap::new();
@@ -111,9 +113,9 @@ impl Pass {
                     ..Evidence::default()
                 }
             }
-            Self::Check(names, _) | Self::Plan(names, _) => {
+            Self::Check(names, ..) | Self::Plan(names, _) => {
                 let mut evidence = Evidence { names: names.clone(), input, ..Evidence::default() };
-                if let Self::Check(_, arms) = self {
+                if let Self::Check(_, arms, _) = self {
                     evidence.inactive = observed_arms::inactive(unit, arms);
                 }
                 for name in names {
@@ -132,7 +134,19 @@ impl Pass {
                                 _ => "unknown: incomplete macro neutrality waiver".to_owned(),
                             }
                         }
-                        ExternalMacroNeutrality::Unknown(reason) => format!("unknown: {reason:?}"),
+                        ExternalMacroNeutrality::Unknown(reason) => {
+                            if matches!(self, Self::Check(_, _, true))
+                                && !answer.unknown_provenance.is_empty()
+                            {
+                                let records = answer
+                                    .unknown_provenance
+                                    .into_iter()
+                                    .map(placement_census::provenance_json)
+                                    .collect();
+                                evidence.origins.insert(name.clone(), records);
+                            }
+                            format!("unknown: {reason:?}")
+                        }
                         ExternalMacroNeutrality::NonNeutral(at) => {
                             format!("non-neutral: {}:{}: {:?}", at.file, at.line, at.reason)
                         }
@@ -160,6 +174,9 @@ pub(crate) struct Evidence {
     names: BTreeSet<String>,
     unknown: u64,
     refused: BTreeMap<String, String>,
+    /// Kiln's per-command reasons for an unknown answer, keyed by the
+    /// queried name. Never read when deciding whether the name is allowed.
+    origins: Origins,
     checks: Checks,
     inactive: BTreeSet<Arm>,
     macro_waivers: BTreeMap<String, BTreeSet<Arm>>,
@@ -175,6 +192,11 @@ impl Evidence {
         for (name, reason) in &self.refused {
             enc.str(name);
             enc.str(reason);
+            let records = self.origins.get(name).map_or(&[][..], Vec::as_slice);
+            enc.count(records.len());
+            for record in records {
+                enc.str(&json::write_compact(record).map_err(|e| e.to_string())?);
+            }
         }
         enc.digest(&Digest(self.input));
         encode_arms(&mut enc, &self.inactive);
@@ -208,6 +230,7 @@ impl Evidence {
             let names = decode_names(&mut dec)?;
             let unknown = dec.uv().map_err(|err| err.to_string())?;
             let mut refused = BTreeMap::new();
+            let mut origins = Origins::new();
             for _ in 0..dec.count().map_err(|err| err.to_string())? {
                 let name = dec.str().map_err(|err| err.to_string())?;
                 let reason = dec.str().map_err(|err| err.to_string())?;
@@ -215,6 +238,13 @@ impl Evidence {
                     || refused.insert(name.to_owned(), reason.to_owned()).is_some()
                 {
                     return Err("invalid refused placement name".to_owned());
+                }
+                for _ in 0..decode(dec.count())? {
+                    let record = decode(json::parse(decode(dec.str())?.as_bytes()))?;
+                    if record.as_object().is_none() {
+                        return Err("invalid placement provenance".to_owned());
+                    }
+                    origins.entry(name.to_owned()).or_default().push(record);
                 }
             }
             let input = decode(dec.digest())?.0;
@@ -242,7 +272,7 @@ impl Evidence {
                 }
             }
             decode(dec.finish())?;
-            Ok(Self { names, unknown, refused, checks, inactive, macro_waivers, input })
+            Ok(Self { names, unknown, refused, origins, checks, inactive, macro_waivers, input })
         };
         decode().map(Some).map_err(|err| Failure::Input(format!("{}: {err}", path.display())))
     }
@@ -351,10 +381,23 @@ fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
 
 #[derive(Default)]
 pub(super) struct Prepared {
+    pub(super) origins: Origins,
     names: BTreeSet<String>,
     macro_waivers: MacroWaivers,
     cuts: Allowlist,
     inputs: BTreeMap<Digest, [u8; 32]>,
+}
+
+/// Preserve every contributing command in observer order. The summary's
+/// first refusal is insufficient for attributing a database-wide veto.
+fn checked_origins(checked: &BTreeMap<Digest, Evidence>, names: &BTreeSet<String>) -> Origins {
+    let mut origins = Origins::new();
+    for proof in checked.values().filter(|p| p.names == *names) {
+        for (name, records) in &proof.origins {
+            origins.entry(name.clone()).or_default().extend_from_slice(records);
+        }
+    }
+    origins
 }
 
 type MacroWaivers = BTreeMap<String, BTreeSet<(Arm, Digest)>>;
@@ -453,20 +496,21 @@ impl Report {
         if names.is_empty() && arms.is_empty() {
             return Ok(Prepared::default());
         }
-        create(&check, &Pass::Check(names.clone(), arms))?;
+        create(&check, &Pass::Check(names.clone(), arms, placement_census::requested()))?;
         run(probe_round + 1, &check)?;
         let mut checked = read_evidence(&check, observers)?;
         checked
             .retain(|id, proof| discovered.get(id).is_some_and(|seen| proof.input == seen.input));
+        let origins = checked_origins(&checked, &names);
         let names = self.close_names(&checked, observers, &names);
         let cuts = self.close_arms(&discovered, &checked, observers, &names);
         if names.is_empty() && cuts.is_empty() {
-            return Ok(Prepared::default());
+            return Ok(Prepared { origins, ..Prepared::default() });
         }
         Pass::Plan(names.clone(), cuts.clone()).write(sites)?;
         let macro_waivers = closed_macro_waivers(&checked, &names);
         let inputs = checked.into_iter().map(|(id, proof)| (id, proof.input)).collect();
-        Ok(Prepared { names, macro_waivers, cuts, inputs })
+        Ok(Prepared { origins, names, macro_waivers, cuts, inputs })
     }
 
     pub(super) fn validate_plan(
@@ -651,5 +695,57 @@ impl Report {
                 ]),
             ),
         ])
+    }
+}
+
+#[cfg(test)]
+mod origin_tests {
+    use super::*;
+    use crate::case_scratch::Scratch;
+
+    // WP-452. Full command identity must survive worker transport even
+    // when two commands have the same main file and working directory.
+    #[test]
+    fn wp230_origins_survive_worker_transport_and_an_empty_allowlist() {
+        let tmp = Scratch::in_test_root_or_temp("wp230-transport").unwrap();
+        let plan = slip_model::Plan::from_json(
+            &json::parse(include_bytes!("../../../slip_model/tests/golden/plan.json")).unwrap(),
+        )
+        .unwrap();
+        let mut observers = vec![plan.observers[0].clone(); 2];
+        let names = BTreeSet::from(["FLAG".to_owned()]);
+        let mut expected = vec![];
+        for (i, observer) in observers.iter_mut().enumerate() {
+            observer.id = Digest([u8::try_from(i + 1).unwrap(); 32]);
+            let record = json::parse(format!(
+                r#"{{"origin_tu":{{"main_file":"a.cpp","working_directory":"/src","command_tag":"0:{i}"}},"names":["FLAG"],"directives":[{{"name":"FLAG","kind":"undef","skipped":false,"site":{{"file":"a.cpp","byte_range":[0,11],"line":1}}}}],"cause":"undef-redef-chain"}}"#
+            ).as_bytes()).unwrap();
+            expected.push(record.clone());
+            let proof = Evidence {
+                names: names.clone(),
+                refused: BTreeMap::from([("FLAG".to_owned(), "unknown".to_owned())]),
+                origins: Origins::from([("FLAG".to_owned(), vec![record])]),
+                ..Evidence::default()
+            };
+            proof.publish(tmp.as_ref(), &observer.id).unwrap();
+        }
+        observers.reverse();
+        let mut report = Report::new(true, true);
+        let result = report
+            .prepare(1, tmp.as_ref(), &observers, |_, dir| {
+                for observer in &observers {
+                    let proof = match Pass::read(dir).unwrap().unwrap() {
+                        Pass::Discover => Evidence { names: names.clone(), ..Evidence::default() },
+                        Pass::Check(..) => Evidence::read(tmp.as_ref(), &observer.id)?.unwrap(),
+                        Pass::Plan(..) => panic!("no allowed names"),
+                    };
+                    proof.publish(dir, &observer.id).unwrap();
+                }
+                Ok(())
+            })
+            .unwrap();
+        assert!(!result.uses_assumptions());
+        assert_eq!(result.origins["FLAG"], expected);
+        assert_eq!(report.refused.len(), 1);
     }
 }
