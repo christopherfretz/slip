@@ -24,8 +24,9 @@
 //!   translation unit (through linkage specifications and `export`), and only when
 //!   no namespace of the nominee's path under `--from` is inline (an empty first
 //!   opening would make a later `inline` opening ill-formed): else `keep`.
-//! - `refuse_visibility`: decline the image at the directive's token, with its
-//!   reached movers as pins. This is never a view in the after-image walk.
+//! - `refuse_visibility`: retain the refusal and its pins unless Kiln's exact
+//!   projection certifies a whole rename and the new spelling (WP-458).
+//!   Only the certified replacement participates in the after-image walk.
 //!
 //! Every place is Kiln's: the target name's components and their tokens (written
 //! references and `token_range_or_why`), the directive's `;` (its declaration
@@ -131,13 +132,22 @@ pub(super) struct Image {
     pub(super) sites: DirectiveSites,
 }
 
-/// What [`after_image`] read, for the counters.
-#[derive(Clone, Copy, Debug, Default)]
+/// A fold refusal still in force until Kiln certifies its replacement.
+/// Keep the original token and subjects if a later walk demotes the edit.
+#[derive(Clone, Debug)]
+struct CheckedNomination {
+    path: Vec<Symbol>,
+    refusal: Applied,
+}
+
+/// Decisions read by [`after_image`] and the fold refusals eligible for projection.
+#[derive(Clone, Debug, Default)]
 pub(super) struct Read {
     /// Directives given a retarget, pair or refusal by the fold.
     pub(super) decided: u64,
     /// Of those, the ones whose edit Slip cannot write (kept, per-use fallback).
     pub(super) unwritable: u64,
+    candidates: HashMap<DeclId, CheckedNomination>,
 }
 
 fn visibility_refusal(
@@ -313,7 +323,14 @@ pub(super) fn after_image<L: BasisPartLoader>(
         read.decided += 1;
         if after == DirectiveAfter::RefuseVisibility {
             let edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
-            out.insert(d, Applied { after, edit });
+            let refusal = Applied { after, edit };
+            if !loc.is_macro()
+                && non_inline_nominee(unit, rule, target)
+                && let Some(path) = image_nominee(unit, rule, target, ns_cache)
+            {
+                read.candidates.insert(d, CheckedNomination { path, refusal: refusal.clone() });
+            }
+            out.insert(d, refusal);
             continue;
         }
         let targets = targets.get_or_insert_with(|| directive_targets(unit));
@@ -516,9 +533,11 @@ fn guardable(unit: &Unit<'_>, rule: &MigrateRule, d: DeclId, target: DeclId) -> 
             _ => break,
         }
     }
-    if !at_tu {
-        return false;
-    }
+    at_tu && non_inline_nominee(unit, rule, target)
+}
+
+fn non_inline_nominee(unit: &Unit<'_>, rule: &MigrateRule, target: DeclId) -> bool {
+    let ast = unit.ast();
     let mut ns = Some(target);
     for _ in 0..=rule.from.len().max(MAX_CHAIN) {
         let Some(n) = ns else { return false };
@@ -535,6 +554,24 @@ fn guardable(unit: &Unit<'_>, rule: &MigrateRule, d: DeclId, target: DeclId) -> 
         ns = node.ctx();
     }
     false
+}
+
+/// Name the projected nominee using the canonical namespace path from Kiln.
+/// This is only a proposed spelling. Its binding needs a separate exact-site query.
+fn image_nominee(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    target: DeclId,
+    ns_cache: &mut NsCache<'_>,
+) -> Option<Vec<Symbol>> {
+    let ast = unit.ast();
+    let path = ns_cache.canonical_path(ast, target)?;
+    let rest = path.strip_prefix(rule.from.as_slice())?;
+    rule.to
+        .iter()
+        .chain(rest)
+        .map(|name| Some(ast.symbols().intern(std::str::from_utf8(name).ok()?)))
+        .collect()
 }
 
 /// The `pair` edit of directive `d` nominating `target`: `using namespace
@@ -774,15 +811,15 @@ fn prove_old_leg(
     Some(OldLeg::Absent { range, renamed })
 }
 
-/// Rechecks the active pairs and the possible fallback refusals against the
-/// same exact opening projection. The new-only retarget is also checked at
-/// the written site.
-fn projected_pairs(
+/// Recheck pairs and the fold's candidate refusals against the same exact
+/// opening projection. Only a certified whole rename can lift a refusal.
+/// Check the replacement spelling at the original directive's lookup point.
+fn project_nominations(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     world: &World<'_>,
-    set: &mut AfterImage,
-    withheld: &AfterImage,
+    (set, withheld): (&mut AfterImage, &AfterImage),
+    candidates: &HashMap<DeclId, CheckedNomination>,
     fallen: &HashSet<DeclId>,
     absent_fallen: &mut Vec<(DeclId, Vec<Vec<u8>>)>,
 ) -> bool {
@@ -794,18 +831,17 @@ fn projected_pairs(
     };
     // An untouched opening layout preserves the original nominee. A plan
     // with a refused opening gets a new projection in its next round.
-    if world.retained_openings().is_none()
-        || !set
-            .values()
-            .chain(withheld.values())
-            .any(|a| matches!(a.edit, UdirEdit::Pair { rooted: false, .. }))
-    {
+    let check_pairs = set
+        .values()
+        .chain(withheld.values())
+        .any(|a| matches!(a.edit, UdirEdit::Pair { rooted: false, .. }));
+    if world.retained_openings().is_none() || (candidates.is_empty() && !check_pairs) {
         return false;
     }
     let ast = unit.ast();
     let old_root = ast.symbols().intern(old_root);
     let Some(view) = namespace_projection(unit, world, ast.symbols().intern(new_root)) else {
-        // Keep the ordinary pair when Kiln cannot project the full split.
+        // Keep the ordinary pair or the refusal when Kiln cannot project the full split.
         // Kiln WP-5219 covers semantic reopenings and exact-site answers
         // before a disjoint refusing opening.
         return false;
@@ -817,7 +853,8 @@ fn projected_pairs(
     };
 
     for (&directive, applied) in withheld {
-        if !fallen.contains(&directive) {
+        // A refusal alone must not activate the pair fallback walk.
+        if !check_pairs || !fallen.contains(&directive) {
             continue;
         }
         let UdirEdit::Pair { path, .. } = &applied.edit else { continue };
@@ -832,11 +869,13 @@ fn projected_pairs(
 
     let mut changed = false;
     for (&directive, applied) in set {
-        let UdirEdit::Pair { file, at, semi_lo, path, subjects, rooted: false, .. } = &applied.edit
-        else {
-            // WP-351 owns the target of a follower found through another
-            // directive and checks that directive's after-image.
-            continue;
+        let (path, subjects) = match &applied.edit {
+            UdirEdit::Pair { path, subjects, rooted: false, .. } => (path, subjects),
+            UdirEdit::RefuseVisibility { subjects, .. } => {
+                let Some(candidate) = candidates.get(&directive) else { continue };
+                (&candidate.path, subjects)
+            }
+            _ => continue,
         };
         let known = prove_old(directive, path);
         if matches!(known, Some(OldLeg::Visible)) {
@@ -860,11 +899,14 @@ fn projected_pairs(
                 }),
             })
         };
+        // A retained-part respelling (Real) cannot lift a fold refusal.
+        // Leave the existing pair policy to its own projection checks.
         *applied = if let Some(OldLeg::Absent { range, renamed }) = known
+            && (matches!(applied.edit, UdirEdit::Pair { .. }) || matches!(renamed, NsRef::New(_)))
             && let Some(edit) = retarget(range, renamed)
         {
             Applied { after: DirectiveAfter::Retarget, edit }
-        } else {
+        } else if let UdirEdit::Pair { file, at, semi_lo, .. } = &applied.edit {
             let edit = UdirEdit::RefuseVisibility {
                 file: *file,
                 lo: *semi_lo,
@@ -872,6 +914,8 @@ fn projected_pairs(
                 subjects: subjects.clone(),
             };
             Applied { after: DirectiveAfter::RefuseVisibility, edit }
+        } else {
+            continue;
         };
         changed = true;
     }
@@ -904,7 +948,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     unpaired: &HashSet<DeclId>,
 ) -> Result<(Classifier<'u, 'c>, RowsOut, Image, UdirCounters), String> {
     let (file_cache, ns_cache) = caches;
-    let (mut set, read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
+    let (mut set, mut read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
     let fallback = fallback_set(basis)?;
     let fallen: HashSet<DeclId> = sites
         .iter()
@@ -921,6 +965,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             Some((*d, set.remove(d)?))
         })
         .collect();
+    read.candidates.retain(|d, _| !unpaired.contains(d) && !fallen.contains(d));
     let unpaired = unpaired.iter().filter(|d| withheld.contains_key(d)).count() as u64;
     let mut demoted = AfterImage::new();
     let mut projected = false;
@@ -939,23 +984,28 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
         let classifier =
             Classifier::with_after_image(unit, rule, decisions, rooted, fallen.clone());
         let mut out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
-        let before = set.len();
+        let mut changed = false;
         for d in &out.demote {
             if let Some(applied) = set.remove(d) {
-                demoted.insert(*d, applied);
+                if let Some(candidate) = read.candidates.remove(d) {
+                    set.insert(*d, candidate.refusal);
+                } else {
+                    demoted.insert(*d, applied);
+                }
+                changed = true;
             }
         }
-        if set.len() == before {
+        if !changed {
             if !projected {
                 projected = true;
                 // First settle the existing pair demotions. The gate reads
                 // the active pair set, and the rows then use its decisions.
-                if projected_pairs(
+                if project_nominations(
                     unit,
                     rule,
                     world,
-                    &mut set,
-                    &withheld,
+                    (&mut set, &withheld),
+                    &read.candidates,
                     &fallen,
                     &mut absent_fallen,
                 ) {

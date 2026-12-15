@@ -15890,10 +15890,24 @@ fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
     }
 }
 
-/// `DeltaAlgorithm`: the other observer's nested stayer cannot witness this
-/// directive's old view.
+/// WP-458. An earlier sample alone cannot prove the image. These old
+/// WP-319 and WP-320 refusals now have a complete projection certificate.
+fn wp458_assert_checked_nomination(done: &Done, spelling: &str) {
+    let e = engine(done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    assert!(e.refusals.is_empty(), "{}", done.summary());
+    let image = engine_text(done, "use.cpp");
+    assert!(image.contains(spelling), "{image}");
+    if verify_target() {
+        let outcome = e.shared.as_ref().and_then(|shared| shared.outcome.as_ref());
+        assert!(matches!(outcome, Some((verify_cli::Outcome::Verified, _))), "{outcome:?}");
+    }
+}
+
+/// `DeltaAlgorithm`: a stayer in a different observer does not open an
+/// old leg in the reader that owns the directive.
 #[test]
-fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
+fn wp319_directive_projects_despite_a_nested_stayer_in_another_observer() {
     let source = "#include \"shared.h\"\nusing namespace legacy;\nstatic_assert(task() == 7);\n";
     let files = [
         ("shared.h", "#pragma once\nnamespace legacy { constexpr int task() { return 7; } }\n"),
@@ -15908,13 +15922,13 @@ fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
     );
     assert!(done.stays("legacy::other::stays"));
     assert!(!done.stays("legacy::task()"));
-    wp319_assert_directive_visibility_refused(&done, source);
+    wp458_assert_checked_nomination(&done, "using namespace ::acme;\nstatic_assert(task() == 7);");
 }
 
 /// `AMDGPUMetadata`: finding a unit below the nominated parent does not say
 /// which openings the observer reaches before the directive.
 #[test]
-fn wp319_directive_refuses_an_unproved_parent_view() {
+fn wp319_directive_projects_the_wholly_moved_parent() {
     let source = "namespace legacy::Parent::Child {
 constexpr int mover() { return 7; }
 }
@@ -15925,7 +15939,10 @@ static_assert(mover() == 7);
 ";
     let done = converge("wp319_nested_mover", &[("use.cpp", source)], &[("use.cpp", &[])], "");
     assert!(!done.stays("legacy::Parent::Child::mover()"));
-    wp319_assert_directive_visibility_refused(&done, source);
+    wp458_assert_checked_nomination(
+        &done,
+        "using namespace ::acme::Parent;\nusing namespace acme::Parent::Child;",
+    );
 }
 
 /// WP-319 review: the observer's own earlier nested stayer opens `legacy`
@@ -16007,7 +16024,7 @@ fn wp320_directive_cannot_use_a_stayer_beyond_the_nested_sample() {
 /// Nine earlier nested movers fill the sample without witnessing an old
 /// opening. The direct mover is declared after the directive.
 #[test]
-fn wp320_truncated_nested_view_refuses_without_a_prior_stayer() {
+fn wp320_truncated_nested_view_requires_a_whole_projection() {
     let source = "namespace legacy::sys2 {
 constexpr int mover0() { return 0; }
 constexpr int mover1() { return 1; }
@@ -16024,7 +16041,8 @@ namespace legacy { constexpr int f() { return 7; } }
 int main() { return f() == 7 && legacy::sys2::mover8() == 8 ? 0 : 1; }
 ";
     let done = converge("wp320_truncated_nested_view", &[("use.cpp", source)], &one("use.cpp"), "");
-    wp319_assert_directive_visibility_refused(&done, source);
+    wp458_assert_checked_nomination(&done, "using namespace ::acme;\n");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
 }
 
 #[test]
