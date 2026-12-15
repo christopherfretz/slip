@@ -346,7 +346,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         classifier,
         rows,
         dtor_conflicts,
-        udir::Image { set: after_image, withheld, demoted, sites: dir_sites },
+        udir::Image { set: mut after_image, withheld, demoted, sites: dir_sites, resident_checks },
         udir_counters,
         mut claims,
         notes,
@@ -1450,6 +1450,16 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             });
         }
     }
+    if !resident_checks.is_empty() {
+        extend_resident_pins(
+            unit,
+            &mut world,
+            keys,
+            basis,
+            (&mut file_cache, &mut ns_cache),
+            (&mut after_image, &dir_sites, &resident_checks),
+        )?;
+    }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
     write_directive_edits(image, (&rooted_via, &fallen_unseen), builder, files, &mut counters)?;
     udir::refuse_unwritten_moved_targets(
@@ -2032,6 +2042,43 @@ fn root_scope_units(
     units.sort_unstable();
     units.dedup();
     units
+}
+
+/// A namespace-scope nomination also covers members declared after the
+/// directive. Leaving them in the destination drops part of the original
+/// import (Verify §8). Limit those pins to the vetoed route and this reader.
+/// An empty preceding opening has no pin that restores it.
+fn extend_resident_pins<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    world: &mut World<'_>,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    (file_cache, ns_cache): (&mut FileCache<'_>, &mut NsCache<'_>),
+    (set, sites, checks): (&mut udir::AfterImage, &udir::DirectiveSites, &HashSet<DeclId>),
+) -> Result<(), String> {
+    let terminals = OnceCell::new();
+    let mut cached = HashMap::new();
+    for d in checks {
+        let Some(applied) = set.get_mut(d) else { continue };
+        let udir::UdirEdit::RefuseVisibility { subjects, .. } = &mut applied.edit else { continue };
+        if subjects.is_empty() {
+            continue;
+        }
+        let targets = terminals.get_or_init(|| udir::directive_targets(unit));
+        for ns in udir::resident_nominees(unit, sites, *d, targets) {
+            let pins = match cached.entry(ns) {
+                std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let units = nominee_units_of(unit.ast(), keys, ns_cache, ns);
+                    e.insert(movers(unit, world, keys, basis, file_cache, units.into_iter())?.keys)
+                }
+            };
+            subjects.extend(pins.iter().cloned());
+        }
+        subjects.sort_unstable();
+        subjects.dedup_by_key(|(k, _)| *k);
+    }
+    Ok(())
 }
 
 /// WP-398: the units declared in this unit in namespace `ns` or below it. A

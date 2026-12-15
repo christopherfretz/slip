@@ -1233,6 +1233,9 @@ pub enum DirectiveAfter {
     /// image directive names a declared namespace where no observer shows the movers'
     /// view before it. Only for a directive at translation-unit scope (WP-343).
     PairGuarded,
+    /// WP-460. A resident destination cannot be imported. Keep the written
+    /// directive only if its preceding subjects stay or Kiln certifies it.
+    RefuseResident,
 }
 
 impl DirectiveAfter {
@@ -1244,6 +1247,7 @@ impl DirectiveAfter {
             DirectiveAfter::Pair => 2,
             DirectiveAfter::RefuseVisibility => 3,
             DirectiveAfter::PairGuarded => 4,
+            DirectiveAfter::RefuseResident => 5,
         }
     }
 
@@ -1255,13 +1259,19 @@ impl DirectiveAfter {
             2 => Some(DirectiveAfter::Pair),
             3 => Some(DirectiveAfter::RefuseVisibility),
             4 => Some(DirectiveAfter::PairGuarded),
+            5 => Some(DirectiveAfter::RefuseResident),
             _ => None,
         }
     }
 
-    /// Whether the decision carries the moving units reached by the directive.
+    /// Whether a nonempty list of moving subjects is mandatory.
     pub const fn needs_subjects(self) -> bool {
         matches!(self, Self::Pair | Self::PairGuarded | Self::RefuseVisibility)
+    }
+
+    /// An empty previous opening leaves no pin subject for a resident veto.
+    const fn accepts_subjects(self, empty: bool) -> bool {
+        matches!(self, Self::RefuseResident) || self.needs_subjects() != empty
     }
 
     /// Whether the image keeps the directive and writes its image directive after
@@ -1278,15 +1288,16 @@ impl DirectiveAfter {
             DirectiveAfter::Pair => "pair",
             DirectiveAfter::RefuseVisibility => "refuse_visibility",
             DirectiveAfter::PairGuarded => "pair_guarded",
+            DirectiveAfter::RefuseResident => "refuse_resident",
         }
     }
 }
 
 /// One directive's decision: its byte offset in the owned file (the
 /// [`DirectiveEntry::file_offset`] every observer reports), what the image does,
-/// and, for `Pair` and `RefuseVisibility`, the moving units reached through it
-/// (non-empty, strictly ascending by key; empty otherwise), so every observer
-/// writes the same insertion or refusal claim.
+/// and its moving subjects in strictly ascending key order. A pair or a
+/// visibility refusal needs subjects. A resident veto may have none when
+/// the preceding opening is empty. A retarget has none.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DirectiveDecision {
     pub file_offset: u64,
@@ -1320,7 +1331,7 @@ impl DirectiveDecisions {
             if i > 0 && self.entries[i - 1].file_offset >= e.file_offset {
                 return Err("DirectiveDecisions entries are not strictly ascending by file_offset");
             }
-            if e.after.needs_subjects() == e.subjects.is_empty() {
+            if !e.after.accepts_subjects(e.subjects.is_empty()) {
                 return Err("DirectiveDecisions: subjects do not match the decision");
             }
             if e.subjects.windows(2).any(|w| w[0].0 >= w[1].0) {
@@ -1387,7 +1398,7 @@ impl DirectiveDecisions {
                 }
                 subjects.push((key, name));
             }
-            if after.needs_subjects() == subjects.is_empty() {
+            if !after.accepts_subjects(subjects.is_empty()) {
                 return Err(malformed(
                     subjects_at,
                     "DirectiveDecisions: subjects do not match the decision",

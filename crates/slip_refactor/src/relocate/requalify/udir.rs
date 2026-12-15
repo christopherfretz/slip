@@ -27,6 +27,8 @@
 //! - `refuse_visibility`: retain the refusal and its pins unless Kiln's exact
 //!   projection certifies a whole rename and the new spelling (WP-458).
 //!   Only the certified replacement participates in the after-image walk.
+//! - `refuse_resident`: keep only when the original nomination is preserved.
+//!   Never offer a destination import to the whole-rename planner (WP-460).
 //!
 //! Every place is Kiln's: the target name's components and their tokens (written
 //! references and `token_range_or_why`), the directive's `;` (its declaration
@@ -130,6 +132,7 @@ pub(super) struct Image {
     pub(super) withheld: AfterImage,
     pub(super) demoted: AfterImage,
     pub(super) sites: DirectiveSites,
+    pub(super) resident_checks: HashSet<DeclId>,
 }
 
 /// A fold refusal still in force until Kiln certifies its replacement.
@@ -148,6 +151,7 @@ pub(super) struct Read {
     /// Of those, the ones whose edit Slip cannot write (kept, per-use fallback).
     pub(super) unwritable: u64,
     candidates: HashMap<DeclId, CheckedNomination>,
+    resident_checks: HashSet<DeclId>,
 }
 
 fn visibility_refusal(
@@ -316,15 +320,15 @@ pub(super) fn after_image<L: BasisPartLoader>(
         let Some(decision) = decisions.as_ref().and_then(|x| x.at(u64::from(off))) else {
             continue;
         };
+        // Keep is an absent entry. The decoder rejects explicit Keep rows.
         let after = decision.after;
-        if after == DirectiveAfter::Keep {
-            continue;
-        }
         read.decided += 1;
-        if after == DirectiveAfter::RefuseVisibility {
+        if matches!(after, DirectiveAfter::RefuseVisibility | DirectiveAfter::RefuseResident) {
             let edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
-            let refusal = Applied { after, edit };
-            if !loc.is_macro()
+            let refusal = Applied { after: DirectiveAfter::RefuseVisibility, edit };
+            if after == DirectiveAfter::RefuseResident {
+                read.resident_checks.insert(d);
+            } else if !loc.is_macro()
                 && non_inline_nominee(unit, rule, target)
                 && let Some(path) = image_nominee(unit, rule, target, ns_cache)
             {
@@ -358,7 +362,9 @@ pub(super) fn after_image<L: BasisPartLoader>(
                             pair_edit(unit, rule, d, target, subjects, how, ns_cache)
                         })
                 }
-                DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => None,
+                DirectiveAfter::Keep
+                | DirectiveAfter::RefuseVisibility
+                | DirectiveAfter::RefuseResident => None,
             }
         };
         if let Some(UdirEdit::Pair { rooted: false, old_site, .. }) = &mut edit {
@@ -405,7 +411,7 @@ pub(super) fn fallback_set<L: BasisPartLoader>(
 
 /// Each written using-directive's target name: the terminal row of role
 /// `using-directive` it holds (`enclosing`, Kiln §18.3).
-fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
+pub(super) fn directive_targets(unit: &Unit<'_>) -> HashMap<DeclId, WrittenRefId> {
     let ast = unit.ast();
     let mut out = HashMap::new();
     for (id, r) in ast.written_refs.iter() {
@@ -554,6 +560,45 @@ fn non_inline_nominee(unit: &Unit<'_>, rule: &MigrateRule, target: DeclId) -> bo
         ns = node.ctx();
     }
     false
+}
+
+/// WP-460. The only alternative to a resident veto is the original
+/// directive, unchanged. Its exact written nomination must still resolve
+/// to the original namespace. Never ask for a destination import here.
+fn check_resident_keeps(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    world: &World<'_>,
+    checks: &HashSet<DeclId>,
+    set: &mut AfterImage,
+) {
+    if checks.is_empty() {
+        return;
+    }
+    if !world.has_refused_openings() && world.retained_openings().is_none() {
+        // No opening edit in this reader.
+        set.retain(|d, _| !checks.contains(d));
+        return;
+    }
+    let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else { return };
+    let Ok(new_root) = std::str::from_utf8(new_root) else { return };
+    let ast = unit.ast();
+    let Some(view) = namespace_projection(unit, world, ast.symbols().intern(new_root)) else {
+        return;
+    };
+    let targets = directive_targets(unit);
+    for &d in checks {
+        let Some(target) = ast.using_target(d) else { continue };
+        let Some((path, rooted, _)) = targets.get(&d).and_then(|&t| written_nomination(unit, t))
+        else {
+            continue;
+        };
+        if view.split_directive_respelling(d, &path, rooted).ok().flatten()
+            == Some(NsRef::Real(ast.primary_context(target)))
+        {
+            set.remove(&d);
+        }
+    }
 }
 
 /// Name the projected nominee using the canonical namespace path from Kiln.
@@ -732,34 +777,81 @@ fn new_nomination(unit: &Unit<'_>, path: &[Symbol]) -> Vec<Piece> {
         .collect()
 }
 
+/// Follow Kiln's recorded directive routes for the target name, including
+/// its written qualifiers. Stop when the visitor finds the requested route.
+fn nomination_routes(
+    unit: &Unit<'_>,
+    terminal: WrittenRefId,
+    mut visit: impl FnMut(DeclId) -> bool,
+) -> bool {
+    let ast = unit.ast();
+    let refs = &ast.written_refs;
+    let mut row = terminal;
+    for _ in 0..MAX_CHAIN {
+        if refs.using_directive(row).is_some_and(&mut visit)
+            || ast.udir_path(row).iter().copied().any(&mut visit)
+            || refs.routes(row).iter().any(|r| {
+                ast.qual_steps(r).iter().any(|step| matches!(step, QualStep::Udir(d) if visit(*d)))
+            })
+        {
+            return true;
+        }
+        let QualLink::Entry(prior) = refs.get(row).qualifier.link() else { break };
+        row = prior;
+    }
+    false
+}
+
 /// Whether another written directive names its nominee through this one.
 fn has_follower(
     unit: &Unit<'_>,
     directive: DeclId,
     terminals: &HashMap<DeclId, WrittenRefId>,
 ) -> bool {
-    let ast = unit.ast();
-    let refs = &ast.written_refs;
     terminals.iter().any(|(&other, &terminal)| {
-        if other == directive {
-            return false;
-        }
-        let mut row = terminal;
-        for _ in 0..MAX_CHAIN {
-            if refs.using_directive(row) == Some(directive)
-                || ast.udir_path(row).contains(&directive)
-                || refs
-                    .routes(row)
-                    .iter()
-                    .any(|r| ast.qual_steps(r).contains(&QualStep::Udir(directive)))
-            {
-                return true;
-            }
-            let QualLink::Entry(prior) = refs.get(row).qualifier.link() else { break };
-            row = prior;
-        }
-        false
+        other != directive && nomination_routes(unit, terminal, |d| d == directive)
     })
+}
+
+/// WP-460. Verify accounts for a namespace-scope import's whole nomination.
+/// Include each owned import used to name a refused follower. A block-scope
+/// import is part of its function body and carries only the fold's subjects.
+pub(super) fn resident_nominees(
+    unit: &Unit<'_>,
+    sites: &DirectiveSites,
+    directive: DeclId,
+    terminals: &HashMap<DeclId, WrittenRefId>,
+) -> HashSet<DeclId> {
+    let ast = unit.ast();
+    let mut stack = vec![directive];
+    let mut seen = HashSet::new();
+    let mut nominees = HashSet::new();
+    while let Some(d) = stack.pop() {
+        if !sites.contains_key(&d) || !seen.insert(d) {
+            continue;
+        }
+        let mut ctx = ast.decls.get(d).ctx();
+        for _ in 0..MAX_CHAIN {
+            let Some(c) = ctx else { break };
+            match ast.decls.get(c).kind() {
+                DeclKind::LinkageSpec | DeclKind::Export => ctx = ast.decls.get(c).ctx(),
+                DeclKind::TranslationUnit | DeclKind::Namespace => {
+                    if let Some(target) = ast.using_target(d) {
+                        nominees.insert(ast.primary_context(target));
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+        if let Some(&terminal) = terminals.get(&d) {
+            nomination_routes(unit, terminal, |leader| {
+                stack.push(leader);
+                false
+            });
+        }
+    }
+    nominees
 }
 
 /// What the exact opening projection proves about the old nomination.
@@ -949,6 +1041,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
 ) -> Result<(Classifier<'u, 'c>, RowsOut, Image, UdirCounters), String> {
     let (file_cache, ns_cache) = caches;
     let (mut set, mut read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
+    check_resident_keeps(unit, rule, world, &read.resident_checks, &mut set);
     let fallback = fallback_set(basis)?;
     let fallen: HashSet<DeclId> = sites
         .iter()
@@ -1031,7 +1124,12 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                         .count() as u64,
                 ),
             ];
-            return Ok((classifier, out, Image { set, withheld, demoted, sites }, counters));
+            return Ok((
+                classifier,
+                out,
+                Image { set, withheld, demoted, sites, resident_checks: read.resident_checks },
+                counters,
+            ));
         }
     }
 }

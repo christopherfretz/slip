@@ -47,7 +47,8 @@
 //!   stayers' part and no view to retarget into), and whenever observers disagree
 //!   on the nominated namespace, or the destination already holds entities (a
 //!   resident could be found through the image directive: a reach limit, `SF-1` of
-//!   the WP-245 review).
+//!   the WP-245 review). For a resident destination this is provisional. WP-460
+//!   checks the preceding subjects of each nomination before accepting that keep.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,7 +110,8 @@ impl U1Directives {
 pub type NsStays<'a> = dyn Fn(&[Vec<u8>]) -> (bool, bool) + 'a;
 
 /// The decision for one directive from its observers' records under `stays`
-/// (module docs). `residents`: the destination already holds entities.
+/// (module docs). `residents`: the destination already holds entities. The
+/// resulting keep is subject to `resident_veto` before basis publication.
 /// `movers_below`: some unit declared in the nominated namespace, or in one nested
 /// in it, moves (corpus-wide, the converged stay set).
 pub fn decide(
@@ -352,6 +354,9 @@ impl FoldRule for U1Directives {
             let has_movers_below = below.as_ref().is_some_and(|b| !b.is_empty());
             let after = decide(&views, residents, has_movers_below, &stays, &ns_stays);
             if after == DirectiveAfter::Keep {
+                if residents && let Some(veto) = resident_veto(file_offset, seen, &stays, ctx) {
+                    entries.push(veto);
+                }
                 continue;
             }
             let subjects = if after.needs_subjects() {
@@ -374,6 +379,36 @@ impl FoldRule for U1Directives {
         decisions.validate().map_err(str::to_owned)?;
         Ok(vec![FactRow { kind: BASIS_EXT_DIRECTIVES, payload: decisions.to_bytes() }])
     }
+}
+
+/// WP-460. Do not import residents. A kept directive may lose the opening
+/// of its nominee even if no use reached it. Check each observer separately
+/// and pin only movers from its preceding direct and nested samples. A
+/// follower has its own nominee and its own samples.
+fn resident_veto(
+    file_offset: u64,
+    seen: &[Seen],
+    stays: &impl Fn(&Digest) -> bool,
+    ctx: &FoldContext<'_>,
+) -> Option<DirectiveDecision> {
+    let mut movers = BTreeSet::new();
+    let mut needs_check = false;
+    for s in seen {
+        let prior = s.before_sample.iter().chain(&s.before_nested_sample);
+        if s.before_unkeyed || s.before_nested_unkeyed || prior.clone().any(stays) {
+            continue;
+        }
+        // Even an empty opening can be renamed. No subject means the
+        // ordinary pin-none refusal if Kiln cannot certify the old text.
+        needs_check = true;
+        movers.extend(prior.copied());
+    }
+    needs_check.then(|| DirectiveDecision {
+        file_offset,
+        after: DirectiveAfter::RefuseResident,
+        shared_pair: false,
+        subjects: named_subjects(movers, ctx),
+    })
 }
 
 impl Seen {
@@ -420,6 +455,10 @@ fn subjects_of(
             .collect();
         if sampled.is_empty() { below.unwrap_or_default().into_iter().collect() } else { sampled }
     };
+    named_subjects(movers, ctx)
+}
+
+fn named_subjects(movers: BTreeSet<Digest>, ctx: &FoldContext<'_>) -> Vec<(Digest, String)> {
     movers
         .into_iter()
         .map(|k| (k, ctx.entities.get(&k).map_or_else(String::new, |e| e.name.clone())))

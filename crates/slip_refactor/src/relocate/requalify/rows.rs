@@ -1363,7 +1363,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
                             }
                             route.push(Event::Enter(View::after_image()));
                         }
-                        DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => {
+                        DirectiveAfter::Keep
+                        | DirectiveAfter::RefuseVisibility
+                        | DirectiveAfter::RefuseResident => {
                             route.push(Event::Enter(t));
                         }
                     }
