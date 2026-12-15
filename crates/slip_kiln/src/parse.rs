@@ -22,15 +22,10 @@ use crate::check::{
     front_end_line, kiln_switch_in_environment, not_modelled, program, utf8_command,
 };
 use crate::kiln::ast::Ast;
-use crate::kiln::ast::ids::DeclId;
 use crate::kiln::lex::{Interner, LexOptions};
 use crate::kiln::oven::Oven;
 use crate::kiln::pp::PpRecord;
-use crate::kiln::requal::{
-    AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalSession, SplitSegmentRefusal,
-};
 use crate::kiln::source::fx::FxHashSet;
-use crate::kiln::source::symbol::Symbol;
 use crate::kiln::source::{
     DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, Span, WorkDir,
 };
@@ -40,7 +35,7 @@ use crate::openings::{
 };
 use kiln_driver::{
     AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions,
-    PlacementHazardReport, PlacementReason, SplitPlacementHazardReport,
+    PlacementHazardReport, PlacementReason,
 };
 
 /// What the front end of [`parse_observer_with`] keeps beyond what the
@@ -109,43 +104,7 @@ pub struct PlacementCensusCut {
     pub report: Option<PlacementHazardReport>,
 }
 
-/// An actual split validator invocation and its diagnostic replay.
-#[derive(Debug)]
-pub struct SplitPlacementCensus {
-    pub refusal: Option<SplitSegmentRefusal>,
-    pub refusal_location: Option<(String, u32)>,
-    pub report: SplitPlacementHazardReport,
-}
-
-#[derive(Debug, Default)]
-pub struct PlacementCensusReports {
-    pub direct: Vec<PlacementCensusCut>,
-    pub split: Vec<SplitPlacementCensus>,
-}
-
-#[derive(Default)]
-struct PlacementCensus {
-    direct: BTreeMap<(&'static str, FileId, u32), PlacementCensusCut>,
-    split: Vec<SplitPlacementCensus>,
-    seen_splits: FxHashSet<SplitQuery>,
-}
-
-#[derive(PartialEq, Eq, Hash)]
-struct SplitQuery {
-    edited: Vec<DeclId>,
-    segments: Vec<OpeningWrapSegment>,
-    new_root: Symbol,
-    added: Vec<DirectiveQuery>,
-}
-
-#[derive(PartialEq, Eq, Hash)]
-struct DirectiveQuery {
-    at: Loc,
-    written: Vec<Symbol>,
-    rooted: bool,
-    target: Vec<Symbol>,
-    boundary: Option<BoundarySide>,
-}
+type PlacementCensus = BTreeMap<(&'static str, FileId, u32), PlacementCensusCut>;
 
 /// The placement options and the receipts for the answers that use them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -814,7 +773,6 @@ impl<'r> Unit<'r> {
             census
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .direct
                 .entry((query, file, offset))
                 .or_insert_with(|| PlacementCensusCut {
                     query,
@@ -830,60 +788,13 @@ impl<'r> Unit<'r> {
         result
     }
 
-    /// Builds the ordinary split session and optionally collects Kiln's
-    /// diagnostics for this exact projection. The constructor's result is authoritative.
-    pub fn split_requal_session(
-        &self,
-        pp: &'r PpRecord,
-        edited: &[DeclId],
-        segments: &[OpeningWrapSegment],
-        new_root: Symbol,
-        added: &[AddedUsingDirective<'_>],
-    ) -> Result<RequalSession<'r, 'static>, SplitSegmentRefusal> {
-        let options = self.placement_options();
-        let result = RequalSession::with_split_segments_options(
-            self.ast, self.sm, pp, edited, segments, new_root, added, options,
-        );
-        if let Some(census) = &self.placement_census {
-            let query = SplitQuery {
-                edited: edited.to_vec(),
-                segments: segments.to_vec(),
-                new_root,
-                added: added
-                    .iter()
-                    .map(|row| DirectiveQuery {
-                        at: row.at,
-                        written: row.written.to_vec(),
-                        rooted: row.rooted,
-                        target: row.target.to_vec(),
-                        boundary: row.at_boundary,
-                    })
-                    .collect(),
-            };
-            let mut census = census.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if census.seen_splits.insert(query) {
-                let refusal = result.as_ref().err().copied();
-                let refusal_location = refusal
-                    .and_then(|refusal| self.sm.offset_of(refusal.boundary?))
-                    .map(|(file, offset)| (self.sm.file_name(file).to_owned(), offset));
-                let report = RequalSession::split_segments_hazards(
-                    self.ast, self.sm, pp, edited, segments, new_root, added, options,
-                );
-                census.split.push(SplitPlacementCensus { refusal, refusal_location, report });
-            }
-        }
-        result
-    }
-
     /// Takes the diagnostic-only reports after mapping the observer.
-    pub fn take_placement_census(&self) -> PlacementCensusReports {
-        let Some(census) = &self.placement_census else { return PlacementCensusReports::default() };
-        let census =
-            std::mem::take(&mut *census.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        PlacementCensusReports {
-            direct: census.direct.into_values().collect(),
-            split: census.split,
-        }
+    pub fn take_placement_census(&self) -> Vec<PlacementCensusCut> {
+        self.placement_census.as_ref().map_or_else(Vec::new, |census| {
+            std::mem::take(&mut *census.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+                .into_values()
+                .collect()
+        })
     }
 
     /// Use the same policy for direct placement and requalification.

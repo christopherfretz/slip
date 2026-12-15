@@ -107,10 +107,7 @@ pub mod kiln {
 pub mod observed_arms;
 pub mod openings;
 pub mod placement_checks;
-pub use parse::{
-    PlacementCensusCut, PlacementCensusReports, PlacementDiscovery, PlacementPolicy,
-    SplitPlacementCensus,
-};
+pub use parse::{PlacementCensusCut, PlacementDiscovery, PlacementPolicy};
 pub mod readings;
 pub mod scan;
 pub mod session;
