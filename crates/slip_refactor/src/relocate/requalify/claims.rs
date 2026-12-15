@@ -661,25 +661,35 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             } else {
                                 Vec::new()
                             };
-                            let retained = if retained_declarator || split_reference {
-                                retained_requal
-                                    .get_or_init(|| {
-                                        retained::session(
-                                            unit,
-                                            rule,
-                                            &world,
-                                            &rows,
-                                            (after_image, &kept_rooted),
-                                            allow_covered_nominations,
-                                        )
-                                    })
-                                    .as_ref()
-                                    .map_err(|defect| format!("requalify: {defect}"))?
-                                    .as_ref()
-                                    .map(Result::as_ref)
-                            } else {
-                                None
-                            };
+                            let moving_declarator = view_side == Side::M
+                                && tier == Tier::File
+                                && row.head.is_none()
+                                && rung != spell::Rung::Reroot
+                                && target.role == RefRole::Redecl
+                                && !has_refused_openings
+                                && world.has_wrapped_openings()
+                                && world.in_place_openings(view).is_none()
+                                && spell::split_function(ast, row.id, row.terminal);
+                            let retained =
+                                if retained_declarator || split_reference || moving_declarator {
+                                    retained_requal
+                                        .get_or_init(|| {
+                                            retained::session(
+                                                unit,
+                                                rule,
+                                                &world,
+                                                &rows,
+                                                (after_image, &kept_rooted),
+                                                allow_covered_nominations,
+                                            )
+                                        })
+                                        .as_ref()
+                                        .map_err(|defect| format!("requalify: {defect}"))?
+                                        .as_ref()
+                                        .map(Result::as_ref)
+                                } else {
+                                    None
+                                };
                             // Refused openings must cure before the exact-site query.
                             // Pinning a pair now could stop an unrelated mover in
                             // every subsequent round.

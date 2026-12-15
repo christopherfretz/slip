@@ -2472,6 +2472,8 @@ mod wp329_retained_spelling;
 
 #[path = "migrate_run/wp438_judge.rs"]
 mod wp438_judge;
+#[path = "migrate_run/wp454_moving_declarator.rs"]
+mod wp454_moving_declarator;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
@@ -2546,6 +2548,17 @@ fn wp343_run_rebuilt(
     every_edited: bool,
     rebuilt: Option<&str>,
 ) -> (String, Value, Value) {
+    wp343_with_policy(tag, files, tus, every_edited, rebuilt, None)
+}
+
+fn wp343_with_policy(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    every_edited: bool,
+    rebuilt: Option<&str>,
+    policy: Option<&str>,
+) -> (String, Value, Value) {
     let root = test_root(&format!("wp343-{tag}"));
     let src = root.join("src");
     let dep = src.join("dep");
@@ -2582,6 +2595,11 @@ fn wp343_run_rebuilt(
     }
     if let Some(r) = rebuilt {
         args.extend([OsString::from("--rebuilt"), src.join(r).into()]);
+    }
+    if let Some(policy) = policy {
+        let policy_file = root.join("policy");
+        fs::write(&policy_file, policy).unwrap();
+        args.extend([OsString::from("--policy"), policy_file.into()]);
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");

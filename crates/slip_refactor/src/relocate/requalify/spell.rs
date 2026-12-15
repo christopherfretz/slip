@@ -37,6 +37,7 @@ use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::ns_lookup::SplitNomineeEmptiness;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
     WrittenRefId,
@@ -537,18 +538,8 @@ fn pieces_of(
     let unqualified = components.len() == 1 && !global;
     let needs_declarator_proof =
         side == Side::M && !global && function_or_variable_declarator(ast, ask.terminal);
-    let exact_spelling = |anchor: AnchorPiece| {
-        if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
-            return in_place_member_path(ask, view, &components, anchor.lo)
-                .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
-                .map_err(Why::from);
-        }
-        in_place_path(ask, view)
-            .map(|path| Spelled::Replace(spelled(true, path, anchor, 3)))
-            .map_err(|why| {
-                if needs_declarator_proof { Reason::DeclaratorPlacementUnknown.into() } else { why }
-            })
-    };
+    let exact_spelling =
+        |anchor| exact_spelling(ask, view, &components, anchor, needs_declarator_proof);
     // WP-404: when the in-place fallback does not apply, preserve the
     // refusal of the image path.
     let in_place_or_image_error = |anchor, image| match exact_spelling(anchor) {
@@ -777,6 +768,111 @@ fn in_place_path(ask: &Ask<'_>, view: DeclId) -> Result<Vec<Vec<u8>>, Why> {
             path.into_iter().map(|part| ast.symbols().as_str(part).as_bytes().to_vec()).collect()
         })
         .map_err(|_| R::InPlaceKilnRefused.into())
+}
+
+fn exact_spelling(
+    ask: &Ask<'_>,
+    view: DeclId,
+    components: &[WrittenRefId],
+    anchor: AnchorPiece,
+    needs_declarator_proof: bool,
+) -> Result<Spelled, Why> {
+    // The split session is supplied for movers only when the owner's
+    // wrapped opening rules out a whole-opening certificate.
+    if needs_declarator_proof && let Some(path) = projected_function_path(ask, view) {
+        return Ok(Spelled::Replace(spelled(false, path, anchor, 1)));
+    }
+    if needs_declarator_proof && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::Nns {
+        return in_place_member_path(ask, view, components, anchor.lo)
+            .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
+            .map_err(Why::from);
+    }
+    in_place_path(ask, view).map(|path| Spelled::Replace(spelled(true, path, anchor, 3))).map_err(
+        |why| {
+            if needs_declarator_proof { Reason::DeclaratorPlacementUnknown.into() } else { why }
+        },
+    )
+}
+
+/// Only plain namespace functions and members of non-template classes.
+pub(super) fn split_function(ast: &Ast, anchor: WrittenRefId, terminal: WrittenRefId) -> bool {
+    let refs = &ast.written_refs;
+    let Some(id) = refs.declared(terminal) else { return false };
+    let decl = ast.decls.get(id);
+    let Some(owner) = decl.ctx() else { return false };
+    if !decl.kind().is_function() || ast.described_template(id).is_some() {
+        return false;
+    }
+    match ast.decls.get(owner).kind() {
+        DeclKind::Namespace => {
+            anchor == terminal && refs.get(anchor).qualifier.link() != QualLink::None
+        }
+        DeclKind::CXXRecord => {
+            refs.get(anchor).role == RefRole::Nns && ast.described_template(owner).is_none()
+        }
+        _ => false,
+    }
+}
+
+/// WP-454. The whole-opening query cannot represent a split owner.
+/// Ask Kiln for the unrooted spelling at this declarator, using the same
+/// checked projection and directive obligations as retained declarators.
+fn projected_function_path(ask: &Ask<'_>, view: DeclId) -> Option<Vec<Vec<u8>>> {
+    let session = ask.retained?.ok()?;
+    let ast = ask.unit.ast();
+    // R4 applies even when the nominal image lookup failed before image_spelling.
+    for component in view_path(ast, view)? {
+        if component.inline
+            && !ask
+                .qualifiers
+                .iter()
+                .any(|set| one_namespace(ast, set).is_some_and(|(ns, _)| ns == component.ns))
+        {
+            return None;
+        }
+    }
+    let replaced = u8::try_from(ask.qualifiers.len()).ok()?;
+    // A replacement for a use of an alias cannot repair the alias's own
+    // nomination. Require its retained target to lose no part to the move.
+    for set in &ask.qualifiers {
+        let (namespace, alias) = one_namespace(ast, set)?;
+        if alias
+            && !matches!(
+                session.split_nominee_emptiness(namespace),
+                Ok(SplitNomineeEmptiness::Empty)
+            )
+        {
+            return None;
+        }
+    }
+    let prefix = if ask.anchor == ask.terminal {
+        respell_admissible_projected(session, ask.terminal, replaced, false).ok()?
+    } else {
+        // The class is the namespace member. Its method is the terminal
+        // that Kiln must certify, including the unchanged suffix and body.
+        let target = session.projected_ref_owner(ask.anchor).ok()?;
+        let edit = respell_member_declarator_admissible(
+            session,
+            ask.terminal,
+            replaced,
+            target,
+            MemberDeclaratorForm::Unrooted,
+        )
+        .ok()?;
+        let (file, lo, hi) = ask.site;
+        let sm = ask.unit.sm();
+        if edit.is_unchanged()
+            || edit.trailing_return.is_some()
+            || sm.offset_of(edit.declarator_id.lo) != Some((file, lo))
+            || !sm.offset_of(edit.declarator_id.hi).is_some_and(|(f, end)| f == file && end > hi)
+        {
+            return None;
+        }
+        edit.namespace_prefix
+    };
+    let names: Vec<_> =
+        prefix.iter().map(|part| part.as_str(ast.symbols()).as_bytes().to_vec()).collect();
+    names.starts_with(&ask.rule.to).then_some(names)
 }
 
 /// A class-name anchor can replace the certified namespace prefix while
