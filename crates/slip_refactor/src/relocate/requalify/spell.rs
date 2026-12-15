@@ -572,6 +572,18 @@ fn pieces_of(
                 (Err(ImageLookupError::Lookup(reason)), Some(expected)) => {
                     Some((expected, PostReason::LookupRefused(reason.into())))
                 }
+                // A file replacement at its existing position performs no
+                // child paste. Its exact binding still needs the rendered
+                // image in every reader. Retain all real placement gates.
+                (Err(ImageLookupError::ChildPaste), Some(binding))
+                    if side == Side::M
+                        && form == Form::FullRooted
+                        && !needs_declarator_proof
+                        && provisional_site(ask)
+                        && matches!(binding.requirement, Requirement::Role(_)) =>
+                {
+                    Some((binding, PostReason::LookupRefused(R::AdmitImageLookupFailed.into())))
+                }
                 (Err(image), _) if side == Side::M => {
                     return in_place_or_image_error(anchor, image.reason());
                 }
@@ -1054,6 +1066,9 @@ struct ImagePath {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ImageLookupError {
     Lookup(R),
+    /// PP2/PP3 rejected pasting a child under a hypothetical destination.
+    /// No actual cut, placement, or token rewrite has been certified.
+    ChildPaste,
     Structure(R),
 }
 
@@ -1071,6 +1086,7 @@ impl ImageLookupError {
     fn reason(self) -> R {
         match self {
             Self::Lookup(reason) | Self::Structure(reason) => reason,
+            Self::ChildPaste => R::AdmitImageLookupFailed,
         }
     }
 }
@@ -1191,6 +1207,11 @@ fn admit_moved(
         && ast.primary_context(opening) == ast.primary_context(*child)
     {
         return Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
+    }
+    if !rehome.is_empty()
+        && matches!(result, Err(NsViewError::PositionBuiltin | NsViewError::MacroStateDiffers(_)))
+    {
+        return Err(ImageLookupError::ChildPaste);
     }
     admit_verdict(result, expected)
 }
