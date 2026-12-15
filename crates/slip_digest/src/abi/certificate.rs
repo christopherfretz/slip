@@ -1,7 +1,7 @@
 //! WP-453. Only Kiln can bound the dependencies of an unavailable set.
 //! Exact symbol rows always take the eager path, even if their attribution
 //! was inconclusive. A bound cannot suppress comparison of known spellings.
-use super::{Selection, TuLinkage};
+use super::Selection;
 use slip_kiln::kiln::linkage::Undetermined;
 use std::collections::BTreeMap;
 
@@ -12,13 +12,8 @@ pub(super) struct Bounds<'a> {
 }
 
 impl<'a> Bounds<'a> {
-    pub(super) fn new(tu: &'a TuLinkage, selection: &'a Selection, pre: bool) -> Self {
-        let rows = tu
-            .undetermined()
-            .iter()
-            .filter(|u| u.symbol.is_none())
-            .map(|u| (u.entity, u))
-            .collect();
+    pub(super) fn new(rows: &'a [Undetermined], selection: &'a Selection, pre: bool) -> Self {
+        let rows = rows.iter().filter(|u| u.symbol.is_none()).map(|u| (u.entity, u)).collect();
         let keys =
             (!selection.incomplete).then(|| selection.subjects.keys().map(AsRef::as_ref).collect());
         Self { rows, keys, pre }
@@ -38,6 +33,7 @@ impl<'a> Bounds<'a> {
 mod tests {
     use super::*;
     use slip_kiln::kiln::linkage::{AttributionUnknown, DependencyBound, LinkageUnknown};
+    use std::collections::BTreeSet;
     use std::sync::Arc;
 
     fn certified(keys: &[&str]) -> DependencyBound {
@@ -59,16 +55,26 @@ mod tests {
             original_names: None,
             projected_names: None,
         };
+        let select = |keys: &[&str]| Selection {
+            subjects: keys.iter().map(|k| (k.as_bytes().into(), BTreeSet::new())).collect(),
+            ..Selection::default()
+        };
+        let attributed = Undetermined { entity: 3, symbol: Some(0), ..row.clone() };
+        let rows = [row.clone(), attributed];
         for (pre, own, other) in [(true, original, projected), (false, projected, original)] {
-            let mut bounds = Bounds { rows: BTreeMap::from([(4, &row)]), keys: None, pre };
-            assert!(bounds.independent(4).is_none());
+            let mut incomplete = select(&other);
+            incomplete.incomplete = true;
+            assert!(Bounds::new(&rows, &incomplete, pre).independent(4).is_none());
             for key in own {
-                bounds.keys = Some(vec![key.as_bytes()]);
-                assert!(bounds.independent(4).is_none());
+                assert!(Bounds::new(&rows, &select(&[key]), pre).independent(4).is_none());
             }
-            bounds.keys = Some(other.iter().map(|k| k.as_bytes()).collect());
+            let disjoint = select(&other);
+            let bounds = Bounds::new(&rows, &disjoint, pre);
             assert_eq!(bounds.independent(4), Some(&row));
+            // Uncertain attribution of one known symbol is not an entity
+            // certificate. A missing entity cannot be exempted either.
             assert!(bounds.independent(3).is_none());
+            assert!(bounds.independent(5).is_none());
         }
         let uncertified = Undetermined {
             original_keys: DependencyBound::Uncertified,
@@ -76,9 +82,8 @@ mod tests {
             ..row
         };
         for pre in [true, false] {
-            let bounds =
-                Bounds { rows: BTreeMap::from([(4, &uncertified)]), keys: Some(vec![]), pre };
-            assert!(bounds.independent(4).is_none());
+            let rows = std::slice::from_ref(&uncertified);
+            assert!(Bounds::new(rows, &Selection::default(), pre).independent(4).is_none());
         }
     }
 }

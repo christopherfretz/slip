@@ -274,7 +274,7 @@ fn record(
 ) -> Result<Image, String> {
     let mut image = Image::default();
     let mut pins = if pre { reverse(tu, &selection.subjects) } else { BTreeMap::new() };
-    let bounds = certificate::Bounds::new(tu, &selection, pre);
+    let bounds = certificate::Bounds::new(tu.undetermined(), &selection, pre);
     let mut writable = BTreeMap::new();
     for f in input.sm.file_ids() {
         let owned = declared
