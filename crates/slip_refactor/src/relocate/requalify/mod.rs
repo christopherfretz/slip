@@ -8,6 +8,7 @@
 
 mod bodies;
 pub mod claims;
+mod guarded_pairs;
 mod judge;
 mod landings;
 pub mod propose;

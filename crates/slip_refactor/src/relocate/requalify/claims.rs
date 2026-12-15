@@ -1489,6 +1489,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 /// because it writes the target so. A pair withheld for the fallback set whose
 /// nominee has no stayers' opening in this unit's image (`fallen_unseen`) is
 /// refused ([`write_kept_pairs`]).
+#[allow(clippy::too_many_lines, reason = "emit each directive edit and its associated claims")]
 fn write_directive_edits(
     (after_image, withheld, demoted, sites): (
         &udir::AfterImage,
@@ -1552,8 +1553,21 @@ fn write_directive_edits(
                 )?;
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
             }
-            udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, old_site, .. } => {
+            udir::UdirEdit::Pair {
+                file,
+                at,
+                semi_lo,
+                pieces,
+                subjects,
+                old_site,
+                omit_guard,
+                ..
+            } => {
                 keep_old_leg(builder, files, *old_site)?;
+                if *omit_guard {
+                    keep_pair_insertion(builder, files, *file, *at)?;
+                    continue;
+                }
                 for (k, name) in subjects {
                     builder.ensure_subject(*k, name.clone());
                 }
@@ -1656,23 +1670,7 @@ fn write_kept_pairs(
             *counters.entry("m4.rq.udir.fallback_refused".to_owned()).or_default() += 1;
             *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
         }
-        let (side, rank) = udir::PAIR_ORDER;
-        let claim = InsertClaim {
-            file: 0,
-            at: *at,
-            side,
-            rank,
-            stance: InsertStance::Keep,
-            token: None,
-            pieces: Vec::new(),
-            subjects: Vec::new(),
-            reason: Reason::None,
-            tiers: tiers::T0,
-            macro_site: None,
-            votes: 1,
-            notes: Vec::new(),
-        };
-        builder.push_insertion(*file, claim, None, files)?;
+        keep_pair_insertion(builder, files, *file, *at)?;
         if !demoted {
             *counters.entry("m4.rq.udir.edits.pair_kept".to_owned()).or_default() += 1;
             continue;
@@ -1683,6 +1681,31 @@ fn write_kept_pairs(
         *counters.entry("m4.rq.udir.edits.pair_demoted".to_owned()).or_default() += 1;
     }
     Ok(())
+}
+
+fn keep_pair_insertion(
+    builder: &mut MigrateClaimBuilder,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    file: FileId,
+    at: u64,
+) -> Result<(), String> {
+    let (side, rank) = udir::PAIR_ORDER;
+    let claim = InsertClaim {
+        file: 0,
+        at,
+        side,
+        rank,
+        stance: InsertStance::Keep,
+        token: None,
+        pieces: Vec::new(),
+        subjects: Vec::new(),
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: Vec::new(),
+    };
+    builder.push_insertion(file, claim, None, files)
 }
 
 fn keep_old_leg(

@@ -92,6 +92,8 @@ pub(super) enum UdirEdit {
         subjects: Vec<(Digest, String)>,
         /// WP-351: the kept directive's target is written from the global namespace.
         rooted: bool,
+        /// The split lookup certified leaving only the rooted old leg.
+        omit_guard: bool,
         /// The common nomination range where paired observers oppose a new-only retarget.
         old_site: Option<FileRange>,
     },
@@ -601,6 +603,7 @@ fn pair_edit(
         path,
         subjects: subjects.to_vec(),
         rooted,
+        omit_guard: false,
         old_site: None,
     })
 }
@@ -925,10 +928,14 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     let mut demoted = AfterImage::new();
     let mut projected = false;
     let mut absent_fallen = Vec::new();
+    let mut checked_guards = false;
     loop {
         let decisions = set
             .iter()
-            .filter(|(_, a)| a.after != DirectiveAfter::RefuseVisibility)
+            .filter(|(_, a)| {
+                a.after != DirectiveAfter::RefuseVisibility
+                    && !matches!(a.edit, UdirEdit::Pair { omit_guard: true, .. })
+            })
             .map(|(&d, a)| (d, a.after))
             .collect();
         let rooted = set
@@ -962,6 +969,12 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                     continue;
                 }
             }
+            if !checked_guards {
+                checked_guards = true;
+                if super::guarded_pairs::check(unit, rule, world, &out.rows, &mut set) {
+                    continue;
+                }
+            }
             out.fallen_unseen.append(&mut absent_fallen);
             let count = |after| set.values().filter(|a| a.after == after).count() as u64;
             let counters = vec![
@@ -974,6 +987,12 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 ("m4.rq.udir.retarget", count(DirectiveAfter::Retarget)),
                 ("m4.rq.udir.pair", count(DirectiveAfter::Pair)),
                 ("m4.rq.udir.pair_guarded", count(DirectiveAfter::PairGuarded)),
+                (
+                    "m4.rq.udir.guard_omitted",
+                    set.values()
+                        .filter(|a| matches!(a.edit, UdirEdit::Pair { omit_guard: true, .. }))
+                        .count() as u64,
+                ),
                 (
                     "m4.rq.udir.pair_rooted",
                     set.values()

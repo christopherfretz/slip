@@ -411,15 +411,28 @@ impl<'u> World<'u> {
         if self.has_refused_openings() {
             return None;
         }
+        self.placed_openings()
+    }
+
+    /// The known part of the split. A partial projection also needs an
+    /// independence proof covering every unresolved opening.
+    pub(super) fn placed_openings(&self) -> Option<Vec<(DeclId, Option<&RootSegments>)>> {
         let openings: Vec<_> = self
             .roots
             .iter()
             .filter(|&(&root, &placement)| {
-                matches!(placement, Planned::Renamed { .. }) || self.wrapped.contains_key(&root)
+                (matches!(placement, Planned::Renamed { .. }) || self.wrapped.contains_key(&root))
+                    && !self.refused.contains(&root)
             })
             .map(|(&root, _)| (root, self.wrapped.get(&root)))
             .collect();
         (!openings.is_empty()).then_some(openings)
+    }
+
+    pub(super) fn unresolved_openings(&self) -> Vec<DeclId> {
+        let mut openings: Vec<_> = self.refused.iter().copied().collect();
+        openings.sort_unstable();
+        openings
     }
 
     /// Selected lexical root openings for Kiln's in-place declarator query.

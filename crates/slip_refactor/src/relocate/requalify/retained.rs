@@ -8,7 +8,7 @@ use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::ns_lookup::{
-    NamespaceLookupAt, NsRef, SplitNomineeEmptiness, SplitSegment,
+    NamespaceLookupAt, NsRef, SplitDirectivePair, SplitNomineeEmptiness, SplitSegment,
 };
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::requal::{
@@ -26,14 +26,14 @@ use super::world::World;
 use crate::relocate::blocks::{MacroRootCut, RootSegments};
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER, WrapRun};
 
-struct Projection {
-    edited: Vec<DeclId>,
-    segments: Vec<OpeningWrapSegment>,
-    pair_boundaries: BTreeMap<Loc, BoundarySide>,
+pub(super) struct Projection {
+    pub(super) edited: Vec<DeclId>,
+    pub(super) segments: Vec<OpeningWrapSegment>,
+    pub(super) pair_boundaries: BTreeMap<Loc, BoundarySide>,
 }
 
 impl Projection {
-    fn from_openings(
+    pub(super) fn from_openings(
         unit: &Unit<'_>,
         openings: &[(DeclId, Option<&RootSegments>)],
     ) -> Result<Self, SplitSegmentRefusal> {
@@ -277,7 +277,7 @@ pub(super) fn namespace_projection<'u>(
     Some(view)
 }
 
-fn added_directive<'a>(
+pub(super) fn added_directive<'a>(
     unit: &Unit<'_>,
     decl: DeclId,
     file: FileId,
@@ -322,9 +322,10 @@ fn plain_nomination_site(unit: &Unit<'_>, row: &WrittenRef) -> Option<Site> {
     Some((file, lo, hi))
 }
 
-/// Sets up the plan's exact projection for retained declarator queries. Directive
-/// or alias replacements are outside the added-directive API. An incomplete
-/// payload is a map error; a Kiln refusal leaves the existing cure available.
+/// Sets up the plan's exact projection for retained declarator queries.
+/// The split-pair API can model one omitted guard's retained nomination.
+/// Any other nomination Kiln assumes must have its own certified edit.
+#[allow(clippy::too_many_lines, reason = "build and check the exact directive payload")]
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
@@ -333,12 +334,15 @@ pub(super) fn session<'u>(
     (after_image, kept_rooted): (&AfterImage, &[(DeclId, Vec<DeclId>)]),
     allow_covered_nominations: bool,
 ) -> Result<Option<Proof<'u>>, String> {
-    let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+    let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
         return Ok(None);
     };
-    let (Some(openings), Some(pp), Ok(new_root)) =
-        (world.retained_openings(), unit.pp_record(), std::str::from_utf8(new_root))
-    else {
+    let (Some(openings), Some(pp), Ok(old_root), Ok(new_root)) = (
+        world.retained_openings(),
+        unit.pp_record(),
+        std::str::from_utf8(old_root),
+        std::str::from_utf8(new_root),
+    ) else {
         return Ok(None);
     };
     let ast = unit.ast();
@@ -350,7 +354,19 @@ pub(super) fn session<'u>(
         return Ok(None);
     }
     let new_root = ast.symbols().intern(new_root);
-    let projection = if world.has_wrapped_openings() {
+    let mut omitted = None;
+    for (&decl, applied) in after_image {
+        if let UdirEdit::Pair { path, omit_guard: true, .. } = &applied.edit {
+            let old_root = ast.symbols().intern(old_root);
+            let path =
+                std::iter::once(old_root).chain(path.iter().skip(1).copied()).collect::<Vec<_>>();
+            if omitted.replace((decl, path)).is_some() {
+                // Kiln can certify one in-place nomination replacement.
+                return Ok(None);
+            }
+        }
+    }
+    let projection = if omitted.is_some() || world.has_wrapped_openings() {
         match Projection::from_openings(unit, &openings) {
             Ok(projection) => {
                 check_coverage(&projection.edited, &projection.segments)?;
@@ -364,7 +380,15 @@ pub(super) fn session<'u>(
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { return Ok(None) };
+        let UdirEdit::Pair { file, at, path, rooted, omit_guard, .. } = &applied.edit else {
+            return Ok(None);
+        };
+        if *omit_guard {
+            continue;
+        }
+        if *rooted && omitted.is_some() {
+            return Ok(None);
+        }
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
             Err(refusal) => return Ok(Some(Err(refusal))),
@@ -376,16 +400,29 @@ pub(super) fn session<'u>(
     let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
     let options = unit.placement_options();
     let result = if let Some(projection) = &projection {
-        RequalSession::with_split_segments_options(
-            ast,
-            sm,
-            pp,
-            &projection.edited,
-            &projection.segments,
-            new_root,
-            &additions,
-            options,
-        )
+        if let Some((retained_directive, retained)) = omitted {
+            RequalSession::with_split_directive_pair_options(
+                ast,
+                sm,
+                pp,
+                (&projection.edited, &projection.segments),
+                new_root,
+                &additions,
+                SplitDirectivePair { retained_directive, retained: &retained, guard: None },
+                options,
+            )
+        } else {
+            RequalSession::with_split_segments_options(
+                ast,
+                sm,
+                pp,
+                &projection.edited,
+                &projection.segments,
+                new_root,
+                &additions,
+                options,
+            )
+        }
     } else {
         let mut roots: Vec<_> = openings.into_iter().map(|(root, _)| root).collect();
         roots.sort_unstable();
@@ -433,7 +470,7 @@ pub(super) fn session<'u>(
     Ok(Some(result))
 }
 
-fn certify_session(
+pub(super) fn certify_session(
     unit: &Unit<'_>,
     session: &RequalSession<'_, '_>,
     segments: &[OpeningWrapSegment],
@@ -744,6 +781,7 @@ using namespace legacy::sys;
                     pieces: vec![],
                     subjects: vec![],
                     rooted: false,
+                    omit_guard: false,
                     old_site: None,
                 },
             };
