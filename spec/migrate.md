@@ -3106,6 +3106,18 @@ allowlists on the same inputs. The summary records allowed and refused
 A5 names, the A6 sites waived by each command's macro-neutrality proof, and
 closed and refused A6 arms and cuts for placement.
 
+The closed-world corpus profile also opts into A7 with
+`--placement-paste-products`. The provisional survey and maps collect
+Kiln's exact plain paste-product receipts from placement and
+requalification. A product may enter the replay allowlist only when
+Kiln's macro-name query reports it absent in every compile command.
+This includes commands that never enter the cut's file. A5 neutrality
+and A6 cut closures that rely on a pasted name require that name on
+the same allowlist. The publishing map rechecks each absence proof
+and its waived include sites. The summary records the discovering
+observers, allowed and refused products, and the A6 receipts used by
+absence proofs.
+
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
 skips) fails P-place there.

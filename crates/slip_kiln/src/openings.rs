@@ -30,7 +30,7 @@ use kiln_ast::ids::DeclId;
 use kiln_pp::{PpRecord, RecordFlags};
 use kiln_source::{FileId, Loc, SourceManager};
 
-pub use kiln_driver::{Placement, PlacementAssumptions, PlacementReason};
+pub use kiln_driver::{MacroNameStatus, Placement, PlacementAssumptions, PlacementReason};
 
 use crate::Unit;
 

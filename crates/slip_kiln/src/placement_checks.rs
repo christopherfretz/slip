@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kiln_driver::{AssumedExternalMacros, AssumedObservedArms};
+use kiln_driver::{AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts};
 use kiln_source::{FileId, Loc};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
@@ -14,6 +14,7 @@ use crate::observed_arms::{self, Arm};
 #[derive(Debug, Default)]
 pub struct Check {
     pub names: BTreeSet<String>,
+    pub paste_products: BTreeSet<String>,
     pub arms: BTreeSet<Arm>,
     pub incomplete: bool,
 }
@@ -53,13 +54,13 @@ fn bind_file(unit: &Unit<'_>, enc: &mut Encoder, file: FileId) -> Option<()> {
 
 pub(crate) fn admit(
     unit: &Unit<'_>,
-    policy: Option<&Policy<'_>>,
+    policy: Policy<'_>,
     observed: &mut Checks,
     keys: &[Digest],
     macros: &AssumedExternalMacros,
     arms: &AssumedObservedArms,
+    products: &AssumedPasteProducts,
 ) -> bool {
-    let Some(policy) = policy else { return arms.is_none() };
     let arms = observed_arms::canonical(unit, arms);
     match policy {
         Policy::Discover => {
@@ -71,6 +72,9 @@ pub(crate) fn admit(
                         check.names.extend(names.iter().cloned());
                     }
                     AssumedExternalMacros::Unknown => check.incomplete = true,
+                }
+                if let Some(products) = products.known() {
+                    check.paste_products.extend(products.iter().cloned());
                 }
                 if let Some(arms) = &arms {
                     check.arms.extend(arms.iter().cloned());
