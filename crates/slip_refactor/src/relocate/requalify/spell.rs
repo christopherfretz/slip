@@ -50,9 +50,8 @@ use slip_kiln::kiln::pp::Place;
 use slip_kiln::kiln::requal::{
     MemberDeclaratorForm, RequalSession, SplitSegmentRefusal, UnchangedDeclarator,
     placement_certificate, respell_admissible, respell_admissible_projected,
-    respell_member_declarator_admissible,
-    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
-    respell_out_of_line_in_place,
+    respell_member_declarator_admissible, respell_member_declarator_in_place,
+    respell_namespace_declarator_admissible, respell_out_of_line_in_place,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Span};

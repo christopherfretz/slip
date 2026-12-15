@@ -663,7 +663,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             } else {
                                 Vec::new()
                             };
-                            let retained = if retained_declarator || split_reference || checked_using {
+                            let retained = if retained_declarator
+                                || split_reference
+                                || checked_using
+                            {
                                 retained_requal
                                     .get_or_init(|| {
                                         retained::session(

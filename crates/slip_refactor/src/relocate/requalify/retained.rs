@@ -704,7 +704,7 @@ using namespace legacy::sys;
                 *actual = rooted;
                 *site = old_site;
                 image.insert(follower, pair);
-                let covered = required_nomination(unit, &session, &image, &[], second);
+                let covered = required_nomination(unit, session, &image, &[], second);
                 assert_eq!(covered.is_some(), expected, "rooted={rooted}, old site {old_site:?}");
             }
         });
