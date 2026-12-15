@@ -480,6 +480,8 @@ fn wp304_split_friend_changes_instantiated_access() {
     assert_eq!(
         rejection.lines,
         sig(&[
+            "abi missing post-image ABI variant 314ede13c745c4d9c4c06c508172497a845c566a47e36ac8a5a1c648c27f93a8 Ordinary",
+            "abi missing pre-image ABI variant 5d5a1cc4806aa3c0493d27b558c829406f07f9333adf3efa1dff7144528b0a8c Ordinary",
             "finding derived_changed 1 legacy::f<legacy::C>()",
             "finding derived_changed 1 legacy::f<legacy::C>()::<definition>",
             "finding indeterminate 1 template <class> bool legacy::f()",
@@ -685,6 +687,7 @@ fn kl(name: &str, g_moves: bool) -> (case_scratch::Scratch, Rejection) {
 
 /// The class I pin of the right image of [`kl`] (as `fr10_kl_alone`'s).
 const KL_PIN: &str = "verdict not_verified | observers mismatch=1 indeterminate_only=1 | \
+                      abi unavailable ABI set Mangling for legacy::rf | \
                       finding derived_indeterminate 1 bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int> | \
                       finding derived_indeterminate 1 legacy::rf<int>(int) | \
                       finding derived_indeterminate 1 legacy::rf<int>(int)::<definition> | \

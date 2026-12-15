@@ -1015,7 +1015,7 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// Each missing-set diagnostic starts with the command ID, which depends
+/// Each parse or missing-set diagnostic starts with the command ID, which depends
 /// on the absolute fixture root. Preserve the reason, subject and multiplicity.
 /// A linkage transition starts with a declaration key. Keep that key intact.
 fn abi_findings(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
@@ -1023,7 +1023,12 @@ fn abi_findings(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
         let text = finding.as_str().ok_or("the report: abi_findings[]")?;
         let reason = match text.split_once(' ') {
             Some((id, rest))
-                if Digest::from_hex(id).is_some() && rest.starts_with("unavailable ABI set ") =>
+                if Digest::from_hex(id).is_some()
+                    && (rest.starts_with("unavailable ABI set ")
+                        || matches!(
+                            rest,
+                            "pre-image ABI parse failed" | "post-image ABI parse failed"
+                        )) =>
             {
                 rest
             }
