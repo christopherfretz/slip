@@ -1,0 +1,1 @@
+Moved-entity Kiln keys per TU for Kiln -1819 pin data: exporter 1cc1f285b on -218 r1 keeps (Slip 1e4407069, Kiln bc441d23d). Keys: pre-image decl_identity_key(ast, sm, d, None), hex. Coverage files list unkeyable units.
