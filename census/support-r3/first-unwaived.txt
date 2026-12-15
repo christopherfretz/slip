@@ -1,0 +1,15 @@
+scratchpad rows 2212 refused(unwaived) 2198 no-unwaived 14 diag-disagree 229
+   1704 third-party/unittest/googletest/include/gtest/internal/gtest-port.h:830 A5ExternalMacro
+   190 llvm/include/llvm-c/DataTypes.h:76 R4H3GapMacro
+   117 llvm/include/llvm/Support/Compiler.h:256 R1InactiveBranch
+   56 llvm/include/llvm/Support/MathExtras.h:774 GapOrBoundary
+   18 include/llvm/TargetParser/AArch64TargetParserDef.inc:3 A5ExternalMacro/undef-redef-chain
+   18 llvm/include/llvm/ADT/DenseMap.h:22 RuleEConditionalEntry
+   11 llvm/include/llvm/IR/Value.def:35 R2UnstableMacro
+   9 llvm/include/llvm/Support/MathExtras.h:16 RuleEConditionalEntry
+   6 llvm/include/llvm/Support/ScaledNumber.h:761 R4H3GapMacro
+   6 llvm/include/llvm/Support/ScaledNumber.h:762 R4H3GapMacro
+   6 llvm/include/llvm/Support/ScaledNumber.h:763 R4H3GapMacro
+   6 llvm/include/llvm/Support/ScaledNumber.h:764 R4H3GapMacro
+   6 llvm/include/llvm/Support/ScaledNumber.h:765 R4H3GapMacro
+   6 llvm/include/llvm/Support/RWMutex.h:89 GapOrBoundary
