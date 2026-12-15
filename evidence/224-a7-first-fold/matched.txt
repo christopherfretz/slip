@@ -1,0 +1,52 @@
+ledger a7-off 1117 pins 3101 sites
+plan b8d1ca0e8f97d13b590adc5f4fbb234961dc2c1f99d23d77ac9fcc4b18b343ad Kiln 1.4.0+371e4fb03
+round {'stop_reason': 'max_rounds', 'pins_added': 0, 'movers': 2492, 'planned': 297, 'stay_not_honoured': 55, 'contested': {'contested': 697, 'rq_contested': 1143}, 'placement_assumptions': {"A1/A3'-unresolvable": 5433, "A2'-platform": 5404, 'A4-guard-reentry': 1, 'A6-observed-configurations': 1005, 'R1-transitive-lex': 902, 'a3_feature_test_operand': 5233, 'a5_external_defs_neutral': 5266, 'r1_paired_chains': 5184, 'r2_head_neutral_macro': 5185}}
+a5 {'requested': True, 'enabled': True, 'allowed': 29, 'refused': 0, 'unknown_dependencies': 69}
+a7 {'requested': False, 'enabled': False, 'discovered': 0, 'allowed': 0, 'refused': 0}
+census 2230 cuts 2230 distinct 120 observer IDs
+   ('src/third-party/unittest/googletest/include/gtest/internal/gtest-port.h', 830, 'A5ExternalMacro') 1704 {('edit', True): 435, ('fact', True): 1269}
+   ('src/llvm/include/llvm-c/DataTypes.h', 76, 'R4H3GapMacro') 190 {('fact', False): 190}
+   ('src/llvm/include/llvm/Support/Compiler.h', 256, 'R1InactiveBranch') 117 {('edit', True): 3, ('fact', True): 114}
+   ('src/llvm/include/llvm/Support/MathExtras.h', 774, 'GapOrBoundary') 56 {('fact', True): 56}
+   ('', None, None) 32 {('edit', True): 14, ('fact', True): 18}
+   ('build/include/llvm/TargetParser/AArch64TargetParserDef.inc', 3, 'A5ExternalMacro') 18 {('edit', True): 4, ('fact', True): 14}
+   ('src/llvm/include/llvm/ADT/DenseMap.h', 22, 'RuleEConditionalEntry') 18 {('edit', False): 2, ('fact', False): 16}
+ledger a7-on 1117 pins 3102 sites
+plan b2f2fd9da9e607b747150ca83684f92d4d428c38f414ff105caced434ccc8a10 Kiln 1.4.0+371e4fb03
+round {'stop_reason': 'continue', 'pins_added': 1117, 'movers': 2492, 'planned': 297, 'stay_not_honoured': 55, 'contested': {'contested': 697, 'rq_contested': 1144}, 'placement_assumptions': {"A1/A3'-unresolvable": 5435, "A2'-platform": 5406, 'A4-guard-reentry': 1, 'A6-observed-configurations': 1007, 'R1-transitive-lex': 903, 'a3_feature_test_operand': 5235, 'a5_external_defs_neutral': 5268, 'r1_paired_chains': 5186, 'r2_head_neutral_macro': 5187}}
+a5 {'requested': True, 'enabled': True, 'allowed': 30, 'refused': 3, 'unknown_dependencies': 145}
+a7 {'requested': True, 'enabled': True, 'discovered': 131, 'allowed': 131, 'refused': 0}
+A5 refusal GTEST_API_ unknown: MacroAlias
+A5 refusal GTEST_CHECK_ unknown: TokenPaste
+A5 refusal GTEST_LOG_ unknown: TokenPaste
+census 2212 cuts 2212 distinct 120 observer IDs
+   ('src/third-party/unittest/googletest/include/gtest/internal/gtest-port.h', 830, 'A5ExternalMacro') 1704 {('edit', True): 435, ('fact', True): 1269}
+   ('src/llvm/include/llvm-c/DataTypes.h', 76, 'R4H3GapMacro') 190 {('fact', False): 190}
+   ('src/llvm/include/llvm/Support/Compiler.h', 256, 'R1InactiveBranch') 117 {('edit', True): 3, ('fact', True): 114}
+   ('src/llvm/include/llvm/Support/MathExtras.h', 774, 'GapOrBoundary') 56 {('fact', True): 56}
+   ('build/include/llvm/TargetParser/AArch64TargetParserDef.inc', 3, 'A5ExternalMacro') 18 {('edit', True): 4, ('fact', True): 14}
+   ('src/llvm/include/llvm/ADT/DenseMap.h', 22, 'RuleEConditionalEntry') 18 {('edit', False): 2, ('fact', False): 16}
+   ('', None, None) 14 {('edit', True): 12, ('fact', True): 2}
+same plan False same Kiln True
+equal complete ledger tables False
+common 1117 removed 0 added 0
+common class changes 0 witness count changes 2
+class old new removed added shared
+contested 252 252 0 0 252
+declarator_placement_unknown 66 66 0 0 66
+directive_visibility_unknown 49 49 0 0 49
+found_split 3 3 0 0 3
+macro_body 230 230 0 0 230
+rebuilt 18 18 0 0 18
+spell_rejected 396 396 0 0 396
+stay_not_honoured 697 697 0 0 697
+tag_declares 5 5 0 0 5
+unnamed_view 2 2 0 0 2
+removed key classes []
+removed site rows 6 [(('src/llvm/include/llvm/Support/MemAlloc.h', 'spell_rejected', 'spell=admit_image_lookup_failed'), 3), (('src/llvm/include/llvm/ADT/DenseMap.h', 'spell_rejected', 'spell=admit_image_lookup_failed'), 2), (('src/llvm/include/llvm/Support/MemAlloc.h', 'stay_not_honoured', 'spell='), 1)]
+added key classes []
+added site rows 7 [(('src/llvm/include/llvm/Support/MemAlloc.h', 'spell_rejected', 'spell=admit_image_lookup_failed'), 3), (('src/llvm/include/llvm/ADT/DenseMap.h', 'spell_rejected', 'spell=admit_image_lookup_failed'), 2), (('src/llvm/include/llvm/Support/AllocatorBase.h', 'spell_rejected', 'spell=admit_image_lookup_failed'), 1), (('src/llvm/include/llvm/Support/MemAlloc.h', 'stay_not_honoured', 'spell='), 1)]
+observers with cuts 120 common, 0 removed, 0 added
+removed first hazards [(('fact', ('', None, None)), 16), (('edit', ('', None, None)), 2), (('edit', ('build/include/llvm/Config/Targets.def', 26, 'R2UnstableMacro')), 2), (('fact', ('build/include/llvm/TargetParser/RISCVTargetParserDef.inc', 313, 'R2UnstableMacro')), 2)]
+added first hazards [(('edit', ('src/llvm/unittests/Support/ThreadPool.cpp', 21, 'A5ExternalMacro')), 2), (('fact', ('build/include/llvm/TargetParser/RISCVTargetParserDef.inc', 313, 'A5ExternalMacro')), 2)]
+census first-hazard joined by reader, query, range, verdicts and opener 2208 removed 22 added 4
