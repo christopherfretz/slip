@@ -1,0 +1,55 @@
+fixture	image	tu	symbol	provider_kind	provider_file	line	provider
+sfh1_class_member_header_none	pre	a.cpp	_ZN6legacy1WUt_D1Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_none	pre	a.cpp	_ZN6legacy1WUt_D2Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_none	pre	a.cpp	_ZN6legacy1WUt0_D1Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_none	pre	a.cpp	_ZN6legacy1WUt0_D2Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_none	post	a.cpp	_ZN4acme1WUt_D1Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_none	post	a.cpp	_ZN4acme1WUt_D2Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_none	post	a.cpp	_ZN4acme1WUt0_D1Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_none	post	a.cpp	_ZN4acme1WUt0_D2Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_stay_y	pre	a.cpp	_ZN6legacy1WUt_D1Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_stay_y	pre	a.cpp	_ZN6legacy1WUt_D2Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_stay_y	pre	a.cpp	_ZN6legacy1WUt0_D1Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_stay_y	pre	a.cpp	_ZN6legacy1WUt0_D2Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_stay_y	post	a.cpp	_ZN4acme1WUt_D1Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_stay_y	post	a.cpp	_ZN4acme1WUt_D2Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_stay_y	post	a.cpp	_ZN4acme1WUt0_D1Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_stay_y	post	a.cpp	_ZN4acme1WUt0_D2Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_stay_z	pre	a.cpp	_ZN6legacy1WUt_D1Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_stay_z	pre	a.cpp	_ZN6legacy1WUt_D2Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_stay_z	pre	a.cpp	_ZN6legacy1WUt0_D1Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_stay_z	pre	a.cpp	_ZN6legacy1WUt0_D2Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_stay_z	post	a.cpp	_ZN4acme1WUt_D1Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_stay_z	post	a.cpp	_ZN4acme1WUt_D2Ev	Definition	x.h	5	W / anonymous struct
+sfh1_class_member_header_stay_z	post	a.cpp	_ZN4acme1WUt0_D1Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_header_stay_z	post	a.cpp	_ZN4acme1WUt0_D2Ev	Definition	x.h	5	W / anonymous union
+sfh1_class_member_main_none	pre	a.cpp	_ZN6legacy1WUt_D1Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_none	pre	a.cpp	_ZN6legacy1WUt_D2Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_none	pre	a.cpp	_ZN6legacy1WUt0_D1Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_none	pre	a.cpp	_ZN6legacy1WUt0_D2Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_none	post	a.cpp	_ZN4acme1WUt_D1Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_none	post	a.cpp	_ZN4acme1WUt_D2Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_none	post	a.cpp	_ZN4acme1WUt0_D1Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_none	post	a.cpp	_ZN4acme1WUt0_D2Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_stay_y	pre	a.cpp	_ZN6legacy1WUt_D1Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_stay_y	pre	a.cpp	_ZN6legacy1WUt_D2Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_stay_y	pre	a.cpp	_ZN6legacy1WUt0_D1Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_stay_y	pre	a.cpp	_ZN6legacy1WUt0_D2Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_stay_y	post	a.cpp	_ZN4acme1WUt_D1Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_stay_y	post	a.cpp	_ZN4acme1WUt_D2Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_stay_y	post	a.cpp	_ZN4acme1WUt0_D1Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_stay_y	post	a.cpp	_ZN4acme1WUt0_D2Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_stay_z	pre	a.cpp	_ZN6legacy1WUt_D1Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_stay_z	pre	a.cpp	_ZN6legacy1WUt_D2Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_stay_z	pre	a.cpp	_ZN6legacy1WUt0_D1Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_stay_z	pre	a.cpp	_ZN6legacy1WUt0_D2Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_stay_z	post	a.cpp	_ZN4acme1WUt_D1Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_stay_z	post	a.cpp	_ZN4acme1WUt_D2Ev	Definition	a.cpp	4	W / anonymous struct
+sfh1_class_member_main_stay_z	post	a.cpp	_ZN4acme1WUt0_D1Ev	Definition	a.cpp	4	W / anonymous union
+sfh1_class_member_main_stay_z	post	a.cpp	_ZN4acme1WUt0_D2Ev	Definition	a.cpp	4	W / anonymous union
+wp221_out_of_line_members_none	pre	m.cpp	_ZN6legacy1RIcE3getEv	Pattern	x.h	4	R<T>::get() out-of-line definition
+wp221_out_of_line_members_none	post	m.cpp	_ZN4acme1RIcE3getEv	Pattern	x.h	4	R<T>::get() out-of-line definition
+wp221_out_of_line_members_stay_legacy_K	pre	m.cpp	_ZN6legacy1RIcE3getEv	Pattern	x.h	4	R<T>::get() out-of-line definition
+wp221_out_of_line_members_stay_legacy_K	post	m.cpp	_ZN4acme1RIcE3getEv	Pattern	x.h	4	R<T>::get() out-of-line definition
+wp221_out_of_line_members_stay_legacy_S	pre	m.cpp	_ZN6legacy1RIcE3getEv	Pattern	x.h	4	R<T>::get() out-of-line definition
+wp221_out_of_line_members_stay_legacy_S	post	m.cpp	_ZN4acme1RIcE3getEv	Pattern	x.h	4	R<T>::get() out-of-line definition
