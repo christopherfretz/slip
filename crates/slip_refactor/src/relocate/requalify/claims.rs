@@ -390,7 +390,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
         let mut claims: Vec<Claim> = Vec::new();
-        let mut notes: Vec<(FileId, u64, u64, Vec<u8>)> = Vec::new();
+        let mut notes = Vec::new();
         let mut unpair: Vec<DeclId> = Vec::new();
         // §11.8 (design macro-sites §1.3): the landings of each tier-1 site in
         // this observer, combined after every row is read.
@@ -505,18 +505,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 .map(|proof| proof.as_ref().map(Result::as_ref))
         };
         let judge_enabled = builder.judge_sites.is_some();
-        let spell_reference = |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view| {
-            let planned = spell::spell(ask, keys, rung, side, view);
-            if spell::may_retry_split_lookup(&planned)
-                && spell::split_lookup_site(ask)
-                && let Some(Ok(session)) = retained_session()?
-                && let Ok((spelling, stringized)) =
-                    spell::split_lookup_spelling(ask, keys, session, judge_enabled)
-            {
-                return Ok((Ok(spelling), stringized));
-            }
-            Ok::<_, String>((planned, false))
-        };
+        let spell_reference =
+            |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view, notes: &mut Vec<_>| {
+                let planned = spell::spell(ask, keys, rung, side, view);
+                retry_split_lookup(planned, ask.site, notes, || {
+                    if spell::split_lookup_site(ask)
+                        && let Some(Ok(session)) = retained_session()?
+                    {
+                        return Ok(
+                            spell::split_lookup_spelling(ask, keys, session, judge_enabled).ok()
+                        );
+                    }
+                    Ok(None)
+                })
+            };
         for row in &rows {
             if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
                 continue;
@@ -733,11 +735,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 qualifiers,
                                 head: row.head.is_some(),
                             };
-                            let (planned, stringized) =
-                                spell_reference(&ask, keys, rung, view_side, view)?;
-                            if stringized {
-                                notes.push((file, at.lo, at.hi, STRINGIZED_SPLIT_NOTE.to_vec()));
-                            }
+                            let planned =
+                                spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
                             if matches!(
                                 planned,
                                 Err(Why::Spell(SpellRejected::AdmitImageLookupFailed))
@@ -928,16 +927,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     head: row.head.is_some(),
                                 };
                                 let rung = head_rung(row, spell::Rung::Full);
-                                let (planned, stringized) =
-                                    spell_reference(&ask, keys, rung, target_side, view)?;
-                                if stringized {
-                                    notes.push((
-                                        file,
-                                        at.lo,
-                                        at.hi,
-                                        STRINGIZED_SPLIT_NOTE.to_vec(),
-                                    ));
-                                }
+                                let planned = spell_reference(
+                                    &ask,
+                                    keys,
+                                    rung,
+                                    target_side,
+                                    view,
+                                    &mut notes,
+                                )?;
                                 match planned {
                                     // H5, before the pieces join into one.
                                     Ok(spell::Spelled::Replace(s))
@@ -1789,6 +1786,25 @@ fn kept_rooted_site(
     let r = ast.written_refs.get(row.id);
     let d = r.enclosing.filter(|d| kept_rooted.iter().any(|(k, _)| k == d))?;
     (r.role == RefRole::UsingDirective).then(|| sites.get(&d).map(|(_, off)| *off))?
+}
+
+/// Both the initial and the rooted landing query must record a stringized
+/// certificate at the written site before returning its spelling.
+fn retry_split_lookup(
+    planned: Result<spell::Spelled, Why>,
+    (file, lo, hi): Site,
+    notes: &mut Vec<(FileId, u64, u64, Vec<u8>)>,
+    retry: impl FnOnce() -> Result<Option<(spell::Spelled, bool)>, String>,
+) -> Result<Result<spell::Spelled, Why>, String> {
+    if spell::may_retry_split_lookup(&planned)
+        && let Some((spelling, stringized)) = retry()?
+    {
+        if stringized {
+            notes.push((file, u64::from(lo), u64::from(hi), STRINGIZED_SPLIT_NOTE.to_vec()));
+        }
+        return Ok(Ok(spelling));
+    }
+    Ok(planned)
 }
 
 fn lookup_blocker_note(why: Why, blocker: Option<Digest>, taken: bool) -> Option<Vec<u8>> {
@@ -3190,6 +3206,56 @@ fn a_applied(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp218_split_retry_preserves_non_lookup_refusals_without_querying_kiln() {
+        with_anchor(|_, file| {
+            let mut notes = vec![];
+            for why in [Reason::CommentInName.into(), SpellRejected::QualifierCountMismatch.into()]
+            {
+                let result = retry_split_lookup(Err(why), (file, 10, 16), &mut notes, || {
+                    panic!("a non-lookup refusal must never reach the split query")
+                })
+                .unwrap();
+                assert!(matches!(result, Err(reason) if reason == why));
+            }
+            assert!(notes.is_empty());
+        });
+    }
+
+    #[test]
+    fn wp218_rooted_landing_alone_records_the_stringized_split() {
+        with_anchor(|_, file| {
+            let mut notes = vec![];
+            let site = (file, 10, 16);
+            let key = pin_key("target").0;
+            let initial = retry_split_lookup(
+                Ok(spell::Spelled::KeepCertified(key)),
+                site,
+                &mut notes,
+                || panic!("the initial lookup succeeded"),
+            )
+            .unwrap();
+            assert!(initial.is_ok());
+            assert!(notes.is_empty());
+            let rooted = retry_split_lookup(
+                Err(SpellRejected::AdmitImageLookupFailed.into()),
+                site,
+                &mut notes,
+                || {
+                    let rooted = spell::Replacement {
+                        pieces: vec![Piece::Literal(b"::acme::target".to_vec())],
+                        rung: 3,
+                        unkeyed: false,
+                    };
+                    Ok(Some((spell::Spelled::Replace(rooted), true)))
+                },
+            )
+            .unwrap();
+            assert!(matches!(rooted, Ok(spell::Spelled::Replace(_))));
+            assert_eq!(notes, [(file, 10, 16, STRINGIZED_SPLIT_NOTE.to_vec())]);
+        });
+    }
 
     #[test]
     fn wp218_lookup_blocker_note_requires_an_unclaimed_site() {

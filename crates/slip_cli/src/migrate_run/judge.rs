@@ -19,7 +19,6 @@ use slip_refactor::relocate::harness::{
     DirectiveContests, STRINGIZED_SPLIT_NOTE, pins_by_class_deferring, spell_class,
     spell_rejected_codes,
 };
-use slip_verify::run::Report;
 use slip_verify::run::migration::{
     CandidateSite, JudgeInput, MigrationReason, MigrationReport, MigrationVerdict, SiteAnswer,
 };
@@ -389,7 +388,15 @@ impl Basis<'_> {
                 counts.pair_pin_none = repairs.pin_none;
                 return Ok((None, counts));
             }
-            if !preview && !check_stringized(&set, self.tracks, &report, &checked, &mut counts) {
+            if !preview
+                && !check_stringized(
+                    &set,
+                    self.tracks,
+                    |path| report.migration_file_readers(path),
+                    &checked,
+                    &mut counts,
+                )?
+            {
                 return Ok((None, counts));
             }
             if accepted && !preview {
@@ -534,7 +541,7 @@ impl Basis<'_> {
 }
 
 /// Join the planner's receipt to the replacement that actually survived reduce.
-pub(super) fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
+fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
     let sites: BTreeSet<_> = set
         .reports
         .iter()
@@ -551,13 +558,35 @@ pub(super) fn stringized_splits(set: &EditSet) -> Vec<&Edit> {
         .collect()
 }
 
-fn check_stringized(
-    set: &EditSet,
+impl Counts {
+    fn pin_stringized(&mut self, edit: &Edit) -> Result<()> {
+        if edit.subjects.is_empty() {
+            return Err(Failure::Input("migration judge: stringized split has no subjects".into()));
+        }
+        self.stringized_pins.extend(edit.subjects.iter().copied());
+        Ok(())
+    }
+
+    /// An exact pass can isolate the failed readers. If we never got that
+    /// far, every guarded edit in a publishable image needs its ordinary
+    /// pins. Refused reductions already require another fold.
+    pub fn pin_unchecked_stringized(&mut self, set: &EditSet) -> Result<bool> {
+        if self.stringized_pins.is_empty() && set.state == SetState::Accepted {
+            for edit in stringized_splits(set) {
+                self.pin_stringized(edit)?;
+            }
+        }
+        Ok(!self.stringized_pins.is_empty())
+    }
+}
+
+fn check_stringized<'a, I: Iterator<Item = Digest>>(
+    set: &'a EditSet,
     tracks: &[UnitTrack],
-    report: &Report,
+    post_readers: impl Fn(&'a [u8]) -> I,
     migration: &MigrationReport,
     counts: &mut Counts,
-) -> bool {
+) -> Result<bool> {
     let mismatches: BTreeSet<_> = migration
         .observers
         .iter()
@@ -570,21 +599,16 @@ fn check_stringized(
     let mut checked = true;
     for edit in stringized_splits(set) {
         let path = &set.files[edit.file as usize].path;
-        let readers = tracks.iter().filter(|track| track.inputs.contains(path));
-        if !mismatches.is_empty()
-            && readers
-                .clone()
-                .map(|track| track.observer)
-                .chain(report.migration_file_readers(path))
-                .any(|reader| mismatches.contains(&reader))
+        let readers = tracks.iter().filter(|t| t.inputs.contains(path)).map(|t| t.observer);
+        if !migration.reparsed_file(path, readers.clone())
+            || (!mismatches.is_empty()
+                && readers.chain(post_readers(path)).any(|reader| mismatches.contains(&reader)))
         {
-            counts.stringized_pins.extend(edit.subjects.iter().copied());
+            counts.pin_stringized(edit)?;
             checked = false;
-        } else {
-            checked &= migration.reparsed_file(path, readers.map(|track| track.observer));
         }
     }
-    checked
+    Ok(checked)
 }
 
 /// Project exact candidate sites into the current reduction's file table.
@@ -641,6 +665,80 @@ fn defer_surviving_sites<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn guarded_set() -> EditSet {
+        let mut set = EditSet::from_json(
+            &slip_model::json::parse(include_bytes!(
+                "../../../slip_model/tests/golden/editset.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let edit = &set.edits[0];
+        assert!(!edit.subjects.is_empty());
+        let note = &mut set.reports[0].report;
+        note.place = Some(Place { file: edit.file, lo: edit.lo, hi: edit.hi });
+        note.message = STRINGIZED_SPLIT_NOTE.to_vec();
+        set
+    }
+
+    #[test]
+    fn wp218_skipped_guard_pins_only_surviving_edits_and_requires_subjects() {
+        let mut set = guarded_set();
+        let mut counts = Counts::default();
+        set.state = SetState::Refused;
+        assert!(!counts.pin_unchecked_stringized(&set).unwrap());
+        set.state = SetState::Accepted;
+        assert!(counts.pin_unchecked_stringized(&set).unwrap());
+        assert_eq!(counts.stringized_pins, set.edits[0].subjects.iter().copied().collect());
+        set.edits[0].subjects.clear();
+        assert!(Counts::default().pin_unchecked_stringized(&set).is_err());
+        set.edits.remove(0);
+        assert!(!Counts::default().pin_unchecked_stringized(&set).unwrap());
+    }
+
+    #[test]
+    fn wp218_stringized_checks_mismatches_in_new_post_image_readers() {
+        use slip_verify::run::{RunVerdict, migration::MigrationTier};
+
+        let set = guarded_set();
+        let path = &set.files[set.edits[0].file as usize].path;
+        let pre = Digest([1; 32]);
+        let post = Digest([2; 32]);
+        let tracks = [UnitTrack {
+            observer: pre,
+            main_path: path.clone(),
+            round0_status: Status::Ok,
+            inputs: BTreeSet::from([path.clone()]),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            rounds: vec![],
+        }];
+        let report = MigrationReport {
+            verdict: RunVerdict::NotVerified,
+            run_wide_failure: false,
+            observers: vec![MigrationVerdict {
+                observer: post,
+                tier: MigrationTier::Unverified,
+                reasons: BTreeSet::from([MigrationReason::Mismatch]),
+                sites: BTreeSet::new(),
+            }],
+            sites: vec![],
+            unattributed: BTreeSet::from([post]),
+            ambiguity_candidates: BTreeSet::new(),
+            parsed_readers: BTreeSet::from([pre, post]),
+            unparsed_files: BTreeSet::new(),
+        };
+        let mut counts = Counts::default();
+        let unrelated = |_: &[u8]| std::iter::once(pre);
+        assert!(check_stringized(&set, &tracks, unrelated, &report, &mut counts).unwrap());
+        assert!(counts.stringized_pins.is_empty());
+        let reads_edit = |file: &[u8]| (file == path).then_some(post).into_iter();
+        assert!(!check_stringized(&set, &tracks, reads_edit, &report, &mut counts).unwrap());
+        assert_eq!(counts.stringized_pins, set.edits[0].subjects.iter().copied().collect());
+    }
 
     #[test]
     fn wp438_failed_refold_reader_prevents_publication_and_releases_pair_pins() {

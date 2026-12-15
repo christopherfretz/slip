@@ -809,13 +809,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         deferred.extend(retries.keys().copied());
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
-        let stringized_blocked = final_judged.is_none()
-            && (!judge_counts.stringized_pins.is_empty()
-                || (edit_set.state == SetState::Accepted
-                    && !judge::stringized_splits(&edit_set).is_empty()));
+        let stringized_blocked =
+            final_judged.is_none() && judge_counts.pin_unchecked_stringized(&edit_set)?;
         if stringized_blocked {
             refusal_pins.has_blocking_refusal = true;
-            refusal_pins.has_pin_none |= judge_counts.stringized_pins.is_empty();
             refusal_pins.pin_keys.extend(&judge_counts.stringized_pins);
         }
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
