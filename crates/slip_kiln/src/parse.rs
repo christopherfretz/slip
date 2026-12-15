@@ -870,6 +870,7 @@ impl<'r> Unit<'r> {
                 ),
                 assumptions: PlacementAssumptions::NONE,
                 assumed_observed_arms: AssumedObservedArms::None,
+                unknown_provenance: vec![],
             };
         };
         kiln_driver::external_macro_neutrality_with_options(
@@ -1759,10 +1760,12 @@ mod tests {
     // recognition), WP-5217 (333, conditional placement checks), and
     // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
     // (335, selection coverage), WP-5232 (336, deduction input provenance),
-    // and WP-5268 (337, the transient using-declaration ID in diagnostics).
+    // WP-5268 (337, transient using-declaration ID), WP-5094 (338, atom
+    // memo state), WP-5084 (344, indirect-call and lambda body evidence),
+    // and WP-5301 (345, transient condition reach cache).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-337");
+        let base = test_dir("pch-345");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1781,14 +1784,15 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &337u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x7b37_0a08_1dbc_392eu64.to_le_bytes());
+        assert_eq!(&header[..4], &345u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xe3a7_898f_14d4_490du64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
 
     // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the
     // preceding incompatible format is refused, and the current format imports.
+    // Kiln replays the source capsule when it rejects the image (§11.11).
     #[test]
     fn wp173_old_module_image_version_is_refused() {
         use std::io;
@@ -1831,30 +1835,31 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &215u32.to_le_bytes(), "expected current image format 215");
+        assert_eq!(&img.bytes[..4], &222u32.to_le_bytes(), "expected current image format 222");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
             let obs =
                 test_observer(&base, &["c++", "-std=c++20", "-fkiln-bmi-image", &fmod, "u.cpp"]);
-            super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
+            let options = ParseOptions { pp_record: true, ..ParseOptions::default() };
+            super::parse_observer_with(&obs, Phase::Map, 3, options, |unit| {
+                unit.pp_record().unwrap().images().len()
+            })
+            .expect("parse_observer")
         };
 
-        let good = parse_with_pcm(&pcm);
+        let (good, images) = parse_with_pcm(&pcm);
+        assert_eq!(images, Some(1), "the current image should be used");
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln WP-5232 adds function-template deduction-input provenance.
-        img.bytes[..4].copy_from_slice(&214u32.to_le_bytes());
+        // Kiln WP-5084 carries lambda and required constexpr body evidence.
+        img.bytes[..4].copy_from_slice(&221u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
-        let bad = parse_with_pcm(&old_pcm);
-        assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
-        assert!(bad.outcome.errors >= 1, "{:?}", bad.outcome);
-        assert!(
-            bad.outcome.message.contains("unsupported version"),
-            "expected unsupported version refusal, got {:?}",
-            bad.outcome
-        );
+        let (replay, images) = parse_with_pcm(&old_pcm);
+        assert_eq!(images, Some(0), "the stale image must never reach the parser");
+        assert_eq!(replay.outcome.status, Status::Ok, "{:?}", replay.outcome);
+        assert_eq!(replay.outcome.errors, 0, "{:?}", replay.outcome);
     }
 
     // WP-148 item 2 (F9): modifying an included header on disk between the
