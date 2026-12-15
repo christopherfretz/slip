@@ -2992,11 +2992,7 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     } else {
         Value::Array(Vec::new())
     };
-    let assumptions = match get_field(v, "assumptions") {
-        None | Some(Value::Null) => Value::Null,
-        Some(value @ Value::Object(_)) => value.clone(),
-        _ => return required(None, "assumptions", "an object or null"),
-    };
+    let assumptions = get_field(v, "assumptions").cloned().unwrap_or(Value::Null);
     let phases = required(
         get_field(v, "phases").filter(|value| matches!(value, Value::Object(_))),
         "phases",

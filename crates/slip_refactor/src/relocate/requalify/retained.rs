@@ -745,9 +745,10 @@ mod tests {
                         &|id| (id == file).then(|| input.clone()),
                     )
                     .unwrap();
-                let members = || ast.decls.members(root.decl);
                 if split {
-                    let stayer = members()
+                    let stayer = ast
+                        .decls
+                        .members(root.decl)
                         .find(|&decl| {
                             ast.decls.get(decl).name().as_ident()
                                 == Some(ast.symbols().intern("stay"))
@@ -773,30 +774,11 @@ mod tests {
                 }
                 let rule = MigrateRule::parse("legacy", "mason").unwrap();
                 let world = World::build(unit, &rule, &own, &builder).unwrap();
-                let mut image = AfterImage::new();
-                if !split {
-                    let directive = members()
-                        .find(|&decl| ast.decls.get(decl).kind() == DeclKind::UsingDirective)
-                        .unwrap();
-                    let semi = ast.decl_extents.get(directive).unwrap().semi().unwrap();
-                    assert_eq!(&source[offset(semi.lo) as usize..offset(semi.hi) as usize], ";");
-                    image.insert(
-                        directive,
-                        Applied {
-                            after: DirectiveAfter::Pair,
-                            edit: UdirEdit::Pair {
-                                file,
-                                at: offset(semi.hi),
-                                semi_lo: offset(semi.lo),
-                                path: vec![ast.symbols().intern("mason")],
-                                pieces: vec![],
-                                subjects: vec![],
-                                rooted: false,
-                                old_site: None,
-                            },
-                        },
-                    );
-                }
+                let image = if split {
+                    AfterImage::new()
+                } else {
+                    a5_directive_pair(unit, root.decl, source)
+                };
                 let proof = session(unit, &rule, &world, &[], (&image, &[]), true)
                     .unwrap()
                     .expect("fixture reaches the retained session");
@@ -818,6 +800,37 @@ mod tests {
                 }
             },
         );
+    }
+
+    fn a5_directive_pair(unit: &Unit<'_>, root: DeclId, source: &str) -> AfterImage {
+        let ast = unit.ast();
+        let directive = ast
+            .decls
+            .members(root)
+            .find(|&decl| ast.decls.get(decl).kind() == DeclKind::UsingDirective)
+            .unwrap();
+        let semi = ast.decl_extents.get(directive).unwrap().semi().unwrap();
+        let (file, lo) = unit.sm().offset_of(semi.lo).unwrap();
+        let (_, hi) = unit.sm().offset_of(semi.hi).unwrap();
+        assert_eq!(&source[lo as usize..hi as usize], ";");
+        let mut image = AfterImage::new();
+        image.insert(
+            directive,
+            Applied {
+                after: DirectiveAfter::Pair,
+                edit: UdirEdit::Pair {
+                    file,
+                    at: u64::from(hi),
+                    semi_lo: u64::from(lo),
+                    path: vec![ast.symbols().intern("mason")],
+                    pieces: vec![],
+                    subjects: vec![],
+                    rooted: false,
+                    old_site: None,
+                },
+            },
+        );
+        image
     }
 
     fn with_renamed_second_root(

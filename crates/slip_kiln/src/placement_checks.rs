@@ -106,8 +106,7 @@ mod tests {
         let scratch = Scratch::in_test_root_or_temp("wp217-checked-cut").unwrap();
         let tree = Tree::new(&scratch, "a6", &[("a.cpp", SOURCE)]).unwrap();
         let observer = tree.observer("a.cpp", "c++17", &[]);
-        let mut opts = ParseOptions::default();
-        opts.pp_record = true;
+        let opts = ParseOptions { pp_record: true, ..ParseOptions::default() };
         let (_, ran) = tree
             .parse(&observer, &opts, |unit| {
                 let file = unit.main_file().unwrap();
