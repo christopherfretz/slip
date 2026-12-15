@@ -1,0 +1,1 @@
+Census r3, lib-support-slice round 1: Slip -224 21b0e2774 (A7 consumer) on Kiln integration/next 371e4fb03 (main 773f3406e + pin chain + -1795..-1800, -1807, -1808). Refused cuts 146 (r2: 301). first-unwaived.txt aggregates by first unwaived hazard.

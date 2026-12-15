@@ -1,0 +1,14 @@
+scratchpad rows 146 refused(unwaived) 146 no-unwaived 0 diag-disagree 0
+   114 llvm/include/llvm/Support/Compiler.h:256 R1InactiveBranch
+   4 llvm/include/llvm/Support/ScaledNumber.h:761 R4H3GapMacro
+   4 llvm/include/llvm/Support/ScaledNumber.h:762 R4H3GapMacro
+   4 llvm/include/llvm/Support/ScaledNumber.h:763 R4H3GapMacro
+   4 llvm/include/llvm/Support/ScaledNumber.h:764 R4H3GapMacro
+   4 llvm/include/llvm/Support/ScaledNumber.h:765 R4H3GapMacro
+   3 llvm/include/llvm/Support/RWMutex.h:89 GapOrBoundary
+   3 llvm/include/llvm/Support/RWMutex.h:90 GapOrBoundary
+   2 llvm/include/llvm/Support/ScaledNumber.h:766 R4H3GapMacro
+   1 llvm/lib/Support/Unix/Path.inc:1493 GapOrBoundary
+   1 llvm/lib/Support/Unix/Path.inc:1494 GapOrBoundary
+   1 llvm/lib/Support/Parallel.cpp:195 GapOrBoundary
+   1 llvm/lib/Support/Parallel.cpp:196 GapOrBoundary
