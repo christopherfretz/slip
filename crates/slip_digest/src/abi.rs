@@ -260,16 +260,16 @@ fn record(
             group.names.insert(symbol.name.to_string());
             match symbol.emission {
                 Emission::Always(_) | Emission::OnUse(_) => {
-                    group.conditional |= matches!(symbol.emission, Emission::OnUse(_));
+                    group.emission.conditional |= matches!(symbol.emission, Emission::OnUse(_));
                     if inside {
                         group.provided.insert(symbol.name.to_string());
                     } else {
-                        group.outside = true;
+                        group.emission.outside = true;
                     }
                 }
                 Emission::Elsewhere(_) => {}
                 Emission::Unknown(_) | Emission::NoSymbol(_) => {
-                    group.uncertain = true;
+                    group.emission.uncertain = true;
                 }
             }
             if let Some(subjects) = pins.remove(&(e, s)) {

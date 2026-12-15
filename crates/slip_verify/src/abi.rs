@@ -67,9 +67,9 @@ impl Ledger {
                 row.subjects.extend(subjects);
                 if before.c_linkage || after.c_linkage {
                     row.invalid = Some("changed C linkage");
-                } else if before.uncertain || after.uncertain {
+                } else if before.emission.uncertain || after.emission.uncertain {
                     row.invalid = Some("unresolved provider emission");
-                } else if before.outside || after.outside {
+                } else if before.emission.outside || after.emission.outside {
                     row.invalid = Some("definition outside the rebuilt world");
                 } else if before.provided != before.names && !before.provided.is_empty()
                     || after.provided != after.names && !after.provided.is_empty()
@@ -82,8 +82,8 @@ impl Ledger {
                 row.needs_object |= before.provided.is_empty() || after.provided.is_empty();
                 row.guaranteed |= before.provided == before.names
                     && after.provided == after.names
-                    && !before.conditional
-                    && !after.conditional;
+                    && !before.emission.conditional
+                    && !after.emission.conditional;
             }
         }
         if let Some((key, variant)) = post.groups.keys().next() {
@@ -168,7 +168,7 @@ mod tests {
         for outside in [false, true] {
             let mut ledger = Ledger::default();
             let mut pre = image("Ordinary", "old", true, false);
-            pre.groups.values_mut().next().unwrap().outside = outside;
+            pre.groups.values_mut().next().unwrap().emission.outside = outside;
             ledger.observe(pre, image("Ordinary", "new", true, false));
             ledger.observe(
                 image("Ordinary", "old", false, false),
@@ -195,7 +195,7 @@ mod tests {
         for (name, accepted) in [("stable", true), ("changed", false)] {
             let mut ledger = Ledger::default();
             let mut uncertain = image("Variable", "stable", false, false);
-            uncertain.groups.values_mut().next().unwrap().uncertain = true;
+            uncertain.groups.values_mut().next().unwrap().emission.uncertain = true;
             ledger.observe(uncertain, image("Variable", name, false, false));
             ledger.observe(
                 image("Ordinary", "old", true, false),
@@ -215,7 +215,7 @@ mod tests {
             let mut ledger = Ledger::default();
             let local = |name| {
                 let mut result = image("Ordinary", name, true, false);
-                result.groups.values_mut().next().unwrap().conditional = true;
+                result.groups.values_mut().next().unwrap().emission.conditional = true;
                 result
             };
             ledger.observe(local("old"), local("new"));

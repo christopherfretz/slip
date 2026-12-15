@@ -38,7 +38,10 @@ pub(super) fn write(pre: &Image, post: &Image) -> Vec<u8> {
             if let Some(original) = row.original {
                 e.digest(&original);
             }
-            e.bool(row.outside).bool(row.c_linkage).bool(row.uncertain).bool(row.conditional);
+            e.bool(row.emission.outside)
+                .bool(row.c_linkage)
+                .bool(row.emission.uncertain)
+                .bool(row.emission.conditional);
             for set in [&row.names, &row.provided] {
                 e.count(set.len());
                 for name in set {
@@ -67,10 +70,10 @@ pub(super) fn read(bytes: &[u8]) -> Option<(Image, Image)> {
             if d.bool().ok()? {
                 row.original = Some(d.digest().ok()?);
             }
-            row.outside = d.bool().ok()?;
+            row.emission.outside = d.bool().ok()?;
             row.c_linkage = d.bool().ok()?;
-            row.uncertain = d.bool().ok()?;
-            row.conditional = d.bool().ok()?;
+            row.emission.uncertain = d.bool().ok()?;
+            row.emission.conditional = d.bool().ok()?;
             for set in [&mut row.names, &mut row.provided] {
                 for _ in 0..d.count().ok()? {
                     set.insert(d.str().ok()?.to_owned());

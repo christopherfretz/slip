@@ -14,15 +14,21 @@ pub struct Group {
     pub names: BTreeSet<String>,
     /// A symbol may require a definition in a different object.
     pub provided: BTreeSet<String>,
+    pub emission: Emission,
+    pub c_linkage: bool,
+    /// Fold subjects from the pre-image dependency index.
+    pub subjects: BTreeSet<Digest>,
+}
+
+/// Independent properties accumulated over all entry points of a variant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Emission {
     /// A local definition exists, but its source is outside the rebuilt world.
     pub outside: bool,
     /// A spelling is known but Kiln could not prove its provider.
     pub uncertain: bool,
     /// At least one entry point is emitted only when used in this command.
     pub conditional: bool,
-    pub c_linkage: bool,
-    /// Fold subjects from the pre-image dependency index.
-    pub subjects: BTreeSet<Digest>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
