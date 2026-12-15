@@ -1,0 +1,15 @@
+scratchpad rows 301 refused(unwaived) 301 no-unwaived 0 diag-disagree 0
+   114 llvm/include/llvm/Support/Compiler.h:256 R1InactiveBranch
+   93 llvm/include/llvm-c/DataTypes.h:32 R2UnstableMacro
+   46 llvm/include/llvm-c/DataTypes.h:76 R4H3GapMacro
+   8 llvm/include/llvm/ADT/DenseMap.h:22 RuleEConditionalEntry
+   8 llvm/include/llvm/Support/SwapByteOrder.h:18 RuleEConditionalEntry
+   7 llvm/lib/Support/Unix/Path.inc:68 A5ExternalMacro/macro-alias
+   3 llvm/include/llvm/Support/RWMutex.h:89 GapOrBoundary
+   3 llvm/include/llvm/Support/RWMutex.h:90 GapOrBoundary
+   2 llvm/include/llvm/Support/Mutex.h:16 RuleEConditionalEntry
+   2 llvm/lib/Support/Unix/Program.inc:157 A5ExternalMacro
+   2 llvm/include/llvm/Support/MathExtras.h:774 GapOrBoundary
+   2 llvm/include/llvm/Support/FormatProviders.h:17 RuleEConditionalEntry
+   2 llvm/include/llvm/ADT/Twine.h:12 RuleEConditionalEntry
+   2 llvm/include/llvm/Support/Process.h:29 RuleEConditionalEntry

@@ -1,0 +1,248 @@
+{
+  "file": "placement-hazards.1.jsonl",
+  "requested_observers": 151,
+  "reported_observers": 151,
+  "refused_cuts": 301,
+  "receipt_refusals": 0,
+  "diagnostic_mismatches": 0,
+  "classes": [
+    {
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 51,
+      "example": {
+        "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+        "offset": 29394
+      }
+    },
+    {
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "count": 1341,
+      "example": {
+        "observer": "b6a9c16f97fea6aa90ae6365f25f661e4d9ba7dd725a377ef48b1555119f2e4e",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/EpochTracker.h",
+        "offset": 2960
+      }
+    },
+    {
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": "macro-alias",
+      "waived": false,
+      "count": 22,
+      "example": {
+        "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+        "offset": 5053
+      }
+    },
+    {
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": "macro-alias",
+      "waived": true,
+      "count": 46,
+      "example": {
+        "observer": "b6a9c16f97fea6aa90ae6365f25f661e4d9ba7dd725a377ef48b1555119f2e4e",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/EpochTracker.h",
+        "offset": 2960
+      }
+    },
+    {
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": "undef-redef-chain",
+      "waived": false,
+      "count": 66,
+      "example": {
+        "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+        "offset": 26713
+      }
+    },
+    {
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": "undef-redef-chain",
+      "waived": true,
+      "count": 2,
+      "example": {
+        "observer": "8393e0c60640ded3d767bf27b1b0f5b2e0911ed46fd54a4f54eb2af212de3de5",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/CodeGenCoverage.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/EpochTracker.h",
+        "offset": 2960
+      }
+    },
+    {
+      "rule": "GapOrBoundary",
+      "reason": "InsideComment",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 3,
+      "example": {
+        "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+        "offset": 29393
+      }
+    },
+    {
+      "rule": "GapOrBoundary",
+      "reason": "NotMemberBoundary",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 2,
+      "example": {
+        "observer": "16fead21fcf59bbcf2209075978e8b6b6783c5824dbe476c1cd9662f6915a0e9",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+        "offset": 6137
+      }
+    },
+    {
+      "rule": "GapOrBoundary",
+      "reason": "SkippedGroup",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 8,
+      "example": {
+        "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+        "offset": 46066
+      }
+    },
+    {
+      "rule": "R1InactiveBranch",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 115,
+      "example": {
+        "observer": "72f5bfae0794e54211703e45dc34bcd7ade94948c61f5476ea5d39dbf8f8bd36",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h",
+        "offset": 1249
+      }
+    },
+    {
+      "rule": "R1InactiveBranch",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "count": 17,
+      "example": {
+        "observer": "72f5bfae0794e54211703e45dc34bcd7ade94948c61f5476ea5d39dbf8f8bd36",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/Threading.h",
+        "offset": 2026
+      }
+    },
+    {
+      "rule": "R2UnstableMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 93,
+      "example": {
+        "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+        "offset": 26713
+      }
+    },
+    {
+      "rule": "R4H3GapMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 46,
+      "example": {
+        "observer": "b6a9c16f97fea6aa90ae6365f25f661e4d9ba7dd725a377ef48b1555119f2e4e",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/EpochTracker.h",
+        "offset": 2960
+      }
+    },
+    {
+      "rule": "R4H3GapMacro",
+      "reason": "UnknownText",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 36,
+      "example": {
+        "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+        "offset": 26738
+      }
+    },
+    {
+      "rule": "R4H4GapInclude",
+      "reason": "UnknownText",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "count": 2,
+      "example": {
+        "observer": "e15c2a72776709dda3522bbd8d9531b17fa1638b775c39dfa1ca7cef7b96e407",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Memory.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/Debug.h",
+        "offset": 1526
+      }
+    },
+    {
+      "rule": "RuleEConditionalEntry",
+      "reason": "ConditionalEntry",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 72,
+      "example": {
+        "observer": "72f5bfae0794e54211703e45dc34bcd7ade94948c61f5476ea5d39dbf8f8bd36",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Signals.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h",
+        "offset": 1249
+      }
+    },
+    {
+      "rule": "RuleEConditionalEntry",
+      "reason": "ConditionalEntry",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "count": 56,
+      "example": {
+        "observer": "e15c2a72776709dda3522bbd8d9531b17fa1638b775c39dfa1ca7cef7b96e407",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Memory.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/STLExtras.h",
+        "offset": 58425
+      }
+    }
+  ]
+}
