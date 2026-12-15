@@ -32,6 +32,7 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 pub use kiln_driver::{
     AssumedObservedArms, Placement, PlacementAssumptions, PlacementHazard, PlacementReason,
+    PlacementSite, SplitPlacementSiteHazards, SplitPlacementSiteKind, SplitSegmentRefusal,
     WaivedArmTarget,
 };
 

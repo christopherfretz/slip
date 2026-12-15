@@ -161,17 +161,15 @@ pub(in crate::relocate) fn check_root_cut(
     let projection = Projection::from_openings(unit, &[(root, Some(segments))])
         .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
     check_coverage(&projection.edited, &projection.segments)?;
-    let session = RequalSession::with_split_segments_options(
-        ast,
-        unit.sm(),
-        pp,
-        &projection.edited,
-        &projection.segments,
-        ast.symbols().intern(name),
-        &[],
-        unit.placement_options(),
-    )
-    .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
+    let session = unit
+        .split_requal_session(
+            pp,
+            &projection.edited,
+            &projection.segments,
+            ast.symbols().intern(name),
+            &[],
+        )
+        .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
     require_placed_members(session.unplaced_members())
         .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
     if !certify_session(unit, &session, &projection.segments, &[]) {
@@ -205,15 +203,12 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
     let path = std::str::from_utf8(new_root).map_err(|_| missing())?;
     let record = unit.pp_record().ok_or_else(missing)?;
     let projection = Projection::from_plan(unit, [(root, runs, None)])?;
-    let session = RequalSession::with_split_segments_options(
-        ast,
-        unit.sm(),
+    let session = unit.split_requal_session(
         record,
         &projection.edited,
         &projection.segments,
         ast.symbols().intern(path),
         &[],
-        unit.placement_options(),
     )?;
     require_placed_members(session.unplaced_members())?;
     if !certify_session(unit, &session, &projection.segments, &[]) {
@@ -376,15 +371,12 @@ pub(super) fn session<'u>(
     let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
     let options = unit.placement_options();
     let result = if let Some(projection) = &projection {
-        RequalSession::with_split_segments_options(
-            ast,
-            sm,
+        unit.split_requal_session(
             pp,
             &projection.edited,
             &projection.segments,
             new_root,
             &additions,
-            options,
         )
     } else {
         let mut roots: Vec<_> = openings.into_iter().map(|(root, _)| root).collect();
