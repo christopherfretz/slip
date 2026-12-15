@@ -55,10 +55,14 @@ fn path(input: &Input<'_>, declared: &Declared, post: bool) -> Option<Vec<String
 fn candidates<'a>(input: &'a Input<'a>) -> impl Iterator<Item = DeclId> + 'a {
     let ast = input.ast;
     ast.decls.ids().filter(|&decl| {
-        ast.decl_extents.get(decl).is_some()
-            && ast
-                .semantic_parent(decl)
-                .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)
+        // A block-scope extern has its own namespace identity. Kiln
+        // projects each instantiated copy independently of the pattern,
+        // including copies that have no written declaration extent.
+        (ast.is_block_scope_extern(decl)
+            || (ast.decl_extents.get(decl).is_some()
+                && ast
+                    .semantic_parent(decl)
+                    .is_some_and(|p| ast.decls.get(p).kind() == DeclKind::Namespace)))
             && !ast.in_anonymous_namespace(decl)
             && !matches!(
                 ast.decls.get(decl).kind(),
@@ -472,6 +476,41 @@ mod tests {
             assert_eq!(result.reasons.is_empty(), ok, "{source}: {result:?}");
             if !ok {
                 assert!(!result.pins.is_empty(), "{source}");
+            }
+        }
+    }
+
+    // WP-453. The first declaration is local to u, but its namespace
+    // entity has a separate linkage key. Project both keys even when the
+    // matching definition can only be supplied by a different command.
+    #[test]
+    fn wp453_block_externs_project_independently_of_the_writer() {
+        for (decl, use_, def) in [
+            ("extern int aa;", "aa", "int aa = 1;"),
+            ("int aa();", "aa()", "int aa() { return 1; }"),
+        ] {
+            let writer = format!("int u() {{ {decl} return {use_}; }}");
+            let instantiated = format!(
+                "namespace legacy {{ template<class T> {writer} }} int v() {{ return legacy::u<int>(); }}"
+            );
+            let result = transition(&instantiated, &instantiated.replace("legacy", "acme"));
+            assert_eq!(result.reasons.len(), 1, "{instantiated} {result:?}");
+            assert!(
+                result.reasons.iter().all(|s| s.contains("no definition in closed world")),
+                "{instantiated} {result:?}"
+            );
+            for provider in ["", def] {
+                let pre = format!("namespace legacy {{ {writer} {provider} }}");
+                let result = transition(&pre, &pre.replace("legacy", "acme"));
+                if provider.is_empty() {
+                    assert_eq!(result.reasons.len(), 1, "{pre} {result:?}");
+                    assert!(
+                        result.reasons.iter().all(|s| s.contains("no definition in closed world")),
+                        "{pre} {result:?}"
+                    );
+                } else {
+                    assert!(result.reasons.is_empty(), "{pre} {result:?}");
+                }
             }
         }
     }
