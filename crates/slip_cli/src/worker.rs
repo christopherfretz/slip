@@ -651,7 +651,7 @@ fn map_shard_survey(
         && let Some(((dir, pass), evidence)) = placement.zip(evidence)
     {
         evidence.publish(dir, &observer.id)?;
-        if matches!(pass, placement::Pass::Discover) {
+        if matches!(pass, placement::Pass::Discover { .. }) {
             return Ok(shard);
         }
     }
@@ -895,7 +895,7 @@ fn map_shard_migrate_plan(
     parse.odr_uses = true;
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
-    let discovering = matches!(mp.placement, Some(placement::Pass::Discover));
+    let discovering = matches!(mp.placement, Some(placement::Pass::Discover { .. }));
     let census_dir = mp
         .sites_dir
         .as_deref()

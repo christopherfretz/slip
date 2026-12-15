@@ -152,6 +152,94 @@ fn placement_a6_rechecks_the_qualified_member_facts() {
     assert_a6_arm_closure(false, true, true, conditional);
 }
 
+#[test]
+fn placement_a7_requires_paste_product_absence_in_every_command() {
+    let root = test_root("placement-a7");
+    let source = root.join("edit.cpp");
+    let other = root.join("other.cpp");
+    let db = root.join("compile_commands.json");
+    let policy = root.join("policy");
+    fs::write(
+        &source,
+        "#ifndef WP224_PASTE\n#define WP224_PASTE(x) WP224_##x\n#endif\n\
+         int WP224_PASTE(FATAL);\n\
+         namespace legacy {\nint move() { return 1; }\nnamespace {\n\
+         int stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
+         int main() { return legacy::move() + legacy::stay() + legacy::other() - 6; }\n",
+    )
+    .unwrap();
+    fs::write(&other, "int unrelated();\n").unwrap();
+    fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
+
+    for (label, a7, flag, allowed) in [
+        ("absent", true, None, true),
+        ("foreign-definition", true, Some("-DWP224_FATAL=17"), false),
+        ("off", false, None, false),
+    ] {
+        write_commands(&root, &db, [(source.as_path(), None), (other.as_path(), flag)]);
+        let store = root.join(format!("{label}-store"));
+        let summary = root.join(format!("{label}-summary.json"));
+        let patch = root.join(format!("{label}.patch"));
+        let vfs = root.join(format!("{label}-vfs.json"));
+        let mut args = os(&[
+            "migrate",
+            "run",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "-j",
+            "1",
+            "--closed-world",
+            "--placement-assumptions",
+        ]);
+        for (flag, path) in [
+            ("--db", db.as_path()),
+            ("--owned", root.as_ref()),
+            ("--policy", policy.as_path()),
+            ("--store", store.as_path()),
+            ("--summary", summary.as_path()),
+            ("--patch", patch.as_path()),
+            ("--vfs", vfs.as_path()),
+        ] {
+            args.extend([flag.into(), path.as_os_str().to_owned()]);
+        }
+        if a7 {
+            args.push("--placement-paste-products".into());
+        }
+        let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+        assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
+        let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+        let a7_report = get_field(get_field(&report, "assumptions").unwrap(), "a7").unwrap();
+        let rows = |key| get_field(a7_report, key).unwrap().as_array().unwrap();
+        assert_eq!(get_field(a7_report, "enabled"), Some(&Value::Bool(a7)));
+        let name = "WP224_FATAL";
+        let receipt = rows("discovered").iter().find(|row| get_str(row, "name") == Some(name));
+        assert_eq!(receipt.is_some(), a7, "{label}: {a7_report:?}");
+        if let Some(receipt) = receipt {
+            assert_eq!(get_field(receipt, "observers").unwrap().as_array().unwrap().len(), 1);
+        }
+        assert_eq!(rows("allowed").contains(&Value::Str(name.to_owned())), allowed);
+        let veto = rows("refused").iter().find(|row| get_str(row, "name") == Some(name));
+        assert_eq!(veto.is_some(), flag.is_some(), "{label}: {a7_report:?}");
+        if let Some(veto) = veto {
+            assert!(get_str(veto, "reason").unwrap().contains("CommandLine"));
+        }
+
+        let patch = fs::read_to_string(patch).unwrap_or_default();
+        assert_eq!(patch.contains("acme::move()"), allowed, "{label}: {patch}");
+        assert_eq!(patch.contains("namespace legacy { namespace {"), allowed, "{label}: {patch}");
+        let clang = oracle::oracle()
+            .compile()
+            .args(["-std=c++17", "-fsyntax-only", "-ivfsoverlay"])
+            .arg(&vfs)
+            .arg(&source)
+            .output()
+            .unwrap();
+        assert!(clang.status.success(), "{label}: {}", String::from_utf8_lossy(&clang.stderr));
+    }
+}
+
 /// Both commands read the same header and cut. The active command executes the
 /// scope-changing macro redefinition, which Kiln refuses even with A6 enabled.
 fn assert_a6_arm_closure(
