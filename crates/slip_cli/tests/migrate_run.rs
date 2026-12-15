@@ -2989,3 +2989,6 @@ mod wp406_paired_routes;
 
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
+
+#[path = "migrate_run/wp227_shared_site.rs"]
+mod wp227_shared_site;
