@@ -1,0 +1,214 @@
+{
+  "round": 3,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "2bc97f9e094a82bceccc0bb34387ae706ce051815ba678a36370e57ee7541128",
+  "basis_id": "391d5a1e10ef50e73bf9fe26b10fc98faeb00cd94721a6553d5b23a756cedbd1",
+  "basis_verified": true,
+  "stay_set_size": 1510,
+  "pins_added": 25,
+  "pins_total": 242,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1423,
+  "stayers": 1414,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 117,
+    "S1g": 2,
+    "S2": 1,
+    "S4": 341,
+    "S6": 777,
+    "S7": 272
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {
+    "contested": 1,
+    "declarator_placement_unknown": 1,
+    "spell_rejected": 40,
+    "spell_rejected:admit_image_lookup_failed": 40,
+    "stay_not_honoured": 1,
+    "unnamed_view": 2
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 25,
+  "pins_hf_only": 0,
+  "hf_roots": 1,
+  "hf_uncovered_stayers": 0,
+  "hf_uncovered_macro_stayers": 0,
+  "hf_span_roots": 0,
+  "macro_held": 0,
+  "macro_block_new_pins_by_cause": {},
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 1,
+    "spell_rejected": 675,
+    "stay_not_honoured": 1,
+    "unnamed_view": 2
+  },
+  "requalify_refusals": {
+    "m4.rq.pin_none.no_unit_holder": 1,
+    "rq_unemitted": 3379
+  },
+  "contested": {
+    "contested": 1,
+    "rq_contested": 1
+  },
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 1,
+  "wraps": 0,
+  "wrap_causes": {
+    "placement:conditional_arm_changes_scope": 1
+  },
+  "placement_assumptions": {
+    "A1/A3'-unresolvable": 2260,
+    "A2'-platform": 2240,
+    "A4-guard-reentry": 1,
+    "A6-observed-configurations": 369,
+    "R1-transitive-lex": 602,
+    "a3_feature_test_operand": 2180,
+    "a5_external_defs_neutral": 2191,
+    "r1_paired_chains": 2180,
+    "r2_head_neutral_macro": 2180
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 1260384598408,
+  "peak_rss_max": 379437056,
+  "peak_rss_sum": 379437056,
+  "physical_friend_links": 153,
+  "placement_hazards": {
+    "file": "placement-hazards.3.jsonl",
+    "requested_observers": 151,
+    "reported_observers": 151,
+    "refused_cuts": 147,
+    "receipt_refusals": 0,
+    "diagnostic_mismatches": 0,
+    "classes": [
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": true,
+        "count": 512,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 28406
+        }
+      },
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": "undef-redef-chain",
+        "waived": true,
+        "count": 44,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 28406
+        }
+      },
+      {
+        "rule": "GapOrBoundary",
+        "reason": "NotMemberBoundary",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 2,
+        "example": {
+          "observer": "16fead21fcf59bbcf2209075978e8b6b6783c5824dbe476c1cd9662f6915a0e9",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+          "offset": 6137
+        }
+      },
+      {
+        "rule": "GapOrBoundary",
+        "reason": "SkippedGroup",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 8,
+        "example": {
+          "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+          "offset": 46066
+        }
+      },
+      {
+        "rule": "R1InactiveBranch",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 115,
+        "example": {
+          "observer": "f10fb3940b9dbd27c869d333f622910199a350c8714b6fb6bc299fc41d5759ec",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/DynamicAPInt.cpp",
+          "query": "edit",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/SwapByteOrder.h",
+          "offset": 776
+        }
+      },
+      {
+        "rule": "R4H3GapMacro",
+        "reason": "UnknownText",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 22,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 28406
+        }
+      }
+    ]
+  },
+  "m4.rq.judge.offered_refusals": 637,
+  "m4.rq.judge.joined": 635,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 0,
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "m4.rq.judge.blinded": 0,
+  "m4.rq.judge.pre_pin": {
+    "contested": 1,
+    "declarator_placement_unknown": 1,
+    "rq_unemitted": 43,
+    "spell_rejected:admit_image_lookup_failed": 40,
+    "stay_not_honoured": 1,
+    "unnamed_view": 2
+  },
+  "m4.rq.judge.pair_fallback": 0,
+  "m4.rq.judge.pair_pins": 0,
+  "m4.rq.judge.passes": 0,
+  "judge_passes": [],
+  "judge_unattributed": 0,
+  "judge_unattributed_observers": []
+}

@@ -1,0 +1,204 @@
+{
+  "round": 1,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "f6942f2bbea05f657b3a8c4bfdacf6e3a5c54a030b718a4ad6376c2f5921efb7",
+  "basis_id": "1e60890bf4ea461baac749af895e11142f8caa31a9f99da26414cc15473bf2b4",
+  "basis_verified": true,
+  "stay_set_size": 3,
+  "pins_added": 42,
+  "pins_total": 42,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 2834,
+  "stayers": 3,
+  "stay_seeds_by_rule": {
+    "S1g": 2,
+    "S2": 1
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {
+    "declarator_placement_unknown": 135,
+    "directive_visibility_unknown": 2,
+    "macro_body": 9
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 42,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "hf_uncovered_stayers": 0,
+  "hf_uncovered_macro_stayers": 0,
+  "hf_span_roots": 0,
+  "macro_held": 16,
+  "macro_block_new_pins_by_cause": {
+    "rename_projection": 6
+  },
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 135,
+    "directive_visibility_unknown": 2,
+    "include_split": 6,
+    "macro_body": 9,
+    "spell_rejected": 44
+  },
+  "requalify_refusals": {
+    "m4.rq.t2.declarative": 29,
+    "rq_unemitted": 1741
+  },
+  "contested": {
+    "divergent": 1
+  },
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 0,
+  "wrap_causes": {},
+  "placement_assumptions": {
+    "A1/A3'-unresolvable": 1,
+    "A2'-platform": 1,
+    "A6-observed-configurations": 1,
+    "R1-transitive-lex": 1,
+    "a3_feature_test_operand": 1,
+    "a5_external_defs_neutral": 1,
+    "r1_paired_chains": 1,
+    "r2_head_neutral_macro": 1
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 1098840994750,
+  "peak_rss_max": 375554048,
+  "peak_rss_sum": 375554048,
+  "physical_friend_links": 153,
+  "placement_hazards": {
+    "file": "placement-hazards.1.jsonl",
+    "requested_observers": 151,
+    "reported_observers": 151,
+    "refused_cuts": 146,
+    "receipt_refusals": 0,
+    "diagnostic_mismatches": 0,
+    "classes": [
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": true,
+        "count": 506,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 28406
+        }
+      },
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": "undef-redef-chain",
+        "waived": true,
+        "count": 44,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 28406
+        }
+      },
+      {
+        "rule": "GapOrBoundary",
+        "reason": "NotMemberBoundary",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 2,
+        "example": {
+          "observer": "16fead21fcf59bbcf2209075978e8b6b6783c5824dbe476c1cd9662f6915a0e9",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+          "offset": 6137
+        }
+      },
+      {
+        "rule": "GapOrBoundary",
+        "reason": "SkippedGroup",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 8,
+        "example": {
+          "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+          "offset": 46066
+        }
+      },
+      {
+        "rule": "R1InactiveBranch",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 114,
+        "example": {
+          "observer": "f10fb3940b9dbd27c869d333f622910199a350c8714b6fb6bc299fc41d5759ec",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/DynamicAPInt.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/DynamicAPInt.h",
+          "offset": 9788
+        }
+      },
+      {
+        "rule": "R4H3GapMacro",
+        "reason": "UnknownText",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 22,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 28406
+        }
+      }
+    ]
+  },
+  "m4.rq.judge.offered_refusals": 45,
+  "m4.rq.judge.joined": 45,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 0,
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "m4.rq.judge.blinded": 0,
+  "m4.rq.judge.pre_pin": {
+    "declarator_placement_unknown": 135,
+    "directive_visibility_unknown": 2,
+    "macro_body": 9,
+    "rq_unemitted": 137
+  },
+  "m4.rq.judge.pair_fallback": 0,
+  "m4.rq.judge.pair_pins": 0,
+  "m4.rq.judge.passes": 0,
+  "judge_passes": [],
+  "judge_unattributed": 0,
+  "judge_unattributed_observers": []
+}

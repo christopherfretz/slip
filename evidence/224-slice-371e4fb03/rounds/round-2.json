@@ -1,0 +1,227 @@
+{
+  "round": 2,
+  "stop_reason": "continue",
+  "planned": 151,
+  "unparsed": 0,
+  "edits": 0,
+  "edit_set_state": "refused",
+  "edit_set_id": "7d43c0505314091157f02745e0d5172e756a81d57da267b210bfc72ac347bebd",
+  "basis_id": "9d09f26c504b57c949c16d35f0bd8b49922fd64c3c45a6a0f4d4ac0d5dd3ebd9",
+  "basis_verified": true,
+  "stay_set_size": 1227,
+  "pins_added": 175,
+  "pins_total": 217,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1655,
+  "stayers": 1182,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 117,
+    "S1g": 2,
+    "S2": 1,
+    "S4": 337,
+    "S6": 586,
+    "S7": 184
+  },
+  "t2_entities": [
+    {
+      "key": "fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123",
+      "name": "llvm::itaniumDemangle(std::basic_string_view<char>, bool)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/Demangle/Demangle.h"
+    }
+  ],
+  "sites_by_reason": {
+    "contested": 17,
+    "declarator_placement_unknown": 35,
+    "directive_visibility_unknown": 3,
+    "found_split": 4,
+    "macro_body": 2,
+    "spell_rejected": 221,
+    "spell_rejected:admit_image_lookup_failed": 194,
+    "spell_rejected:anchor_unnamed": 27,
+    "stay_not_honoured": 7,
+    "unnamed_view": 7
+  },
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 137,
+  "pins_hf_only": 38,
+  "hf_roots": 7,
+  "hf_uncovered_stayers": 832,
+  "hf_uncovered_macro_stayers": 12,
+  "hf_span_roots": 0,
+  "macro_held": 5,
+  "macro_block_new_pins_by_cause": {
+    "mixed_member_invocation": 4
+  },
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 0,
+  "macro_edited_t2": 0,
+  "block_refusals": {
+    "declarator_placement_unknown": 35,
+    "directive_visibility_unknown": 3,
+    "found_split": 4,
+    "macro_body": 2,
+    "spell_rejected": 787,
+    "stay_not_honoured": 7,
+    "unnamed_view": 7
+  },
+  "requalify_refusals": {
+    "m4.rq.t2.declarative": 12,
+    "rq_unemitted": 8628
+  },
+  "contested": {
+    "contested": 17,
+    "rq_contested": 26
+  },
+  "indeterminate": {
+    "unaccounted": 18445
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 7,
+  "wraps": 0,
+  "wrap_causes": {
+    "placement:conditional_arm_changes_scope": 3
+  },
+  "placement_assumptions": {
+    "A1/A3'-unresolvable": 2534,
+    "A2'-platform": 2511,
+    "A4-guard-reentry": 1,
+    "A6-observed-configurations": 371,
+    "R1-transitive-lex": 658,
+    "a3_feature_test_operand": 2428,
+    "a5_external_defs_neutral": 2458,
+    "r1_paired_chains": 2429,
+    "r2_head_neutral_macro": 2429
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 1518416932317,
+  "peak_rss_max": 378347520,
+  "peak_rss_sum": 378347520,
+  "physical_friend_links": 153,
+  "placement_hazards": {
+    "file": "placement-hazards.2.jsonl",
+    "requested_observers": 151,
+    "reported_observers": 151,
+    "refused_cuts": 149,
+    "receipt_refusals": 0,
+    "diagnostic_mismatches": 0,
+    "classes": [
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": true,
+        "count": 525,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 28406
+        }
+      },
+      {
+        "rule": "A5ExternalMacro",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": "undef-redef-chain",
+        "waived": true,
+        "count": 44,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 28406
+        }
+      },
+      {
+        "rule": "GapOrBoundary",
+        "reason": "NotMemberBoundary",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 2,
+        "example": {
+          "observer": "16fead21fcf59bbcf2209075978e8b6b6783c5824dbe476c1cd9662f6915a0e9",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+          "offset": 6137
+        }
+      },
+      {
+        "rule": "GapOrBoundary",
+        "reason": "SkippedGroup",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 8,
+        "example": {
+          "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+          "offset": 46066
+        }
+      },
+      {
+        "rule": "R1InactiveBranch",
+        "reason": "ConditionalArmChangesScope",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 117,
+        "example": {
+          "observer": "f10fb3940b9dbd27c869d333f622910199a350c8714b6fb6bc299fc41d5759ec",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/DynamicAPInt.cpp",
+          "query": "edit",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+          "offset": 2845
+        }
+      },
+      {
+        "rule": "R4H3GapMacro",
+        "reason": "UnknownText",
+        "a5_unknown_cause": null,
+        "waived": false,
+        "count": 22,
+        "example": {
+          "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+          "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+          "query": "fact",
+          "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+          "offset": 28406
+        }
+      }
+    ]
+  },
+  "m4.rq.judge.offered_refusals": 599,
+  "m4.rq.judge.joined": 566,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 0,
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "m4.rq.judge.blinded": 0,
+  "m4.rq.judge.pre_pin": {
+    "contested": 17,
+    "declarator_placement_unknown": 35,
+    "directive_visibility_unknown": 3,
+    "found_split": 4,
+    "macro_body": 2,
+    "rq_unemitted": 265,
+    "spell_rejected:admit_image_lookup_failed": 194,
+    "spell_rejected:anchor_unnamed": 27,
+    "stay_not_honoured": 7,
+    "unnamed_view": 7
+  },
+  "m4.rq.judge.pair_fallback": 0,
+  "m4.rq.judge.pair_pins": 0,
+  "m4.rq.judge.passes": 0,
+  "judge_passes": [],
+  "judge_unattributed": 0,
+  "judge_unattributed_observers": []
+}
