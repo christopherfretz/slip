@@ -170,6 +170,37 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let files = params.declared.files();
     let rules_id = params.declared.rules_id();
     let observer = &job.observer;
+    if std::env::var_os("SLIP_ABI_CENSUS_DIR").is_some() {
+        let sampled = params.image.parse_unit(
+            observer,
+            Side::Pre,
+            Phase::Map,
+            params.pre,
+            ParseOptions::default(),
+            None,
+            |unit, subject| {
+                if unit.errors() == 0 {
+                    let no_rules = RuleTable::empty();
+                    let walk = WalkInputs {
+                        rules: &no_rules,
+                        read_only: ReadOnly::EVERY_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        existing_openings: &[],
+                    };
+                    let parsed = with_input(unit, subject, |input| {
+                        abi_census_side(params, observer, "pre", input, &walk);
+                    });
+                    if let Err(error) = parsed {
+                        eprintln!("ABI census: {} pre: {error}", observer.id);
+                    }
+                }
+            },
+        );
+        if let Err(error) = sampled {
+            eprintln!("ABI census: {} pre: {error}", observer.id);
+        }
+    }
 
     // Step 0: the pre shard.
     let pre = read_pre(store, job, params.pre)?;
@@ -514,6 +545,34 @@ pub(crate) fn active_existing_openings(
         .collect())
 }
 
+/// Sidecar for the WP-228 diagnostic. Its rows are never read by Verify.
+fn abi_census_side(
+    params: &Params,
+    observer: &Observer,
+    side: &str,
+    input: &slip_digest::Input<'_>,
+    walk: &WalkInputs<'_>,
+) {
+    let Some(dir) = std::env::var_os("SLIP_ABI_CENSUS_DIR") else { return };
+    let is_c = matches!(observer.language, slip_model::Language::C | slip_model::Language::ObjC);
+    let compat = std::env::var("SLIP_ABI_CENSUS_CLANG_COMPAT")
+        .ok()
+        .and_then(|version| version.parse().ok())
+        .unwrap_or(19);
+    if let Err(error) = slip_digest::abi_probe::write_side(
+        Path::new(&dir),
+        observer.id,
+        side,
+        input,
+        walk,
+        params.declared.files(),
+        params.image.overlay_of().map(|(_, o)| o),
+        (is_c, compat),
+    ) {
+        eprintln!("ABI census: {} {side}: {error}", observer.id);
+    }
+}
+
 /// Step 1 (§5.2): the post-image parsed and walked under the declared
 /// rules, with the read-only files decided from each buffer's real path
 /// (`Input::subject_path` maps the real path, never the path as the front
@@ -557,6 +616,14 @@ fn post_walk(
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let out = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+                    let walk = WalkInputs {
+                        rules,
+                        read_only: ReadOnly::files(&read_only),
+                        existing,
+                        existing_local,
+                        existing_openings,
+                    };
+                    abi_census_side(params, observer, "post", input, &walk);
                     let options = Options {
                         rules,
                         read_only: ReadOnly::files(&read_only),
@@ -748,6 +815,14 @@ fn overlay_walk<'o>(
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let walked = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+                    let walk = WalkInputs {
+                        rules,
+                        read_only: ReadOnly::files(&read_only),
+                        existing,
+                        existing_local,
+                        existing_openings,
+                    };
+                    abi_census_side(params, observer, "post", input, &walk);
                     let options = Options {
                         rules,
                         read_only: ReadOnly::files(&read_only),
