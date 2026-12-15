@@ -776,7 +776,7 @@ const FINDINGS: &str = r#"{"total":1,"listed":1,"groups":[{"kind":"changed","key
 const AGREEMENT: &str = r#"{"rules":1,"stale":[{"rule":0,"observer":"0b","main":"/r/a.cpp","direct":1,"kept_via":0,"entities":[{"how":"direct","key":"0123456789abcdef0123","keyed":true,"name":"legacy::g()"}],"entities_more":0}],"unused":[]}"#;
 
 /// WP-453. Retain exact ABI variant identities, repeated causes and all
-/// other findings. Only the temporary command ID of a missing set varies.
+/// other findings. Parse errors and missing sets start with a temporary command ID.
 #[test]
 fn signature_keeps_abi_refusals() {
     let key = "ab".repeat(32);
@@ -788,6 +788,15 @@ fn signature_keeps_abi_refusals() {
     assert_eq!(lines[1], "abi unavailable ABI set Identity for f");
     assert_eq!(lines[1], lines[2]);
     assert_eq!(lines[3..], verify_cli::signature(&report("", FINDINGS, AGREEMENT), "/r").unwrap());
+    assert!(pin(Class::I, &lines[0]).check_class().is_err());
+    assert!(pin(Class::I, &lines[1]).check_class().is_ok());
+    for side in ["pre", "post"] {
+        let reason = format!("{side}-image ABI parse failed");
+        let extra = format!(r#","abi_findings":["{key} {reason}"]"#);
+        let parsed = verify_cli::signature(&report(&extra, FINDINGS, AGREEMENT), "/r").unwrap();
+        assert_eq!(parsed[0], format!("abi {reason}"));
+        assert!(pin(Class::I, &parsed[0]).check_class().is_err());
+    }
     for bad in [r#","abi_findings":{}"#, r#","abi_findings":[0]"#] {
         let error = verify_cli::signature(&report(bad, FINDINGS, AGREEMENT), "/r").unwrap_err();
         assert!(error.contains("abi_findings"), "{error}");
