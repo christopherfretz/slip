@@ -1,0 +1,1 @@
+-228 ABI exposure replay: probe 551fd15b3 on the -218 r1 SupportTests keep (Slip 1e4407069, Kiln bc441d23d), 297 observers, -j 6. Verify outcomes are unverifiable (resource digest drift), ABI sidecars complete.
