@@ -48,7 +48,7 @@ pub(super) fn write(pre: &Image, post: &Image) -> Vec<u8> {
                     e.str(name);
                 }
             }
-            e.count(row.subjects.len());
+            e.bool(row.created).count(row.subjects.len());
             for id in &row.subjects {
                 e.digest(id);
             }
@@ -79,6 +79,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<(Image, Image)> {
                     set.insert(d.str().ok()?.to_owned());
                 }
             }
+            row.created = d.bool().ok()?;
             for _ in 0..d.count().ok()? {
                 row.subjects.insert(d.digest().ok()?);
             }

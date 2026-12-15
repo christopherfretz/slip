@@ -115,7 +115,31 @@ pub fn post(
     let files = ReadOnlyFiles::new(declared.files(), input.sm, input.subject_path);
     let movers = mapped_units(input, declared, &files);
     let tu = unit.linkage_names(None).ok_or("missing post-image linkage query")?;
-    Ok((record(input, declared, &tu, movers, None)?, path(input, declared, true)))
+    let mut image = record(input, declared, &tu, movers, None)?;
+    if !declared.created().is_empty() {
+        let mut mapped = Keys::with_rules(
+            input,
+            declared.rules(),
+            ReadOnly::files(&files),
+            declared.existing(),
+            declared.existing_local(),
+            declared.existing_openings(),
+        );
+        let mut created = BTreeSet::new();
+        for row in &tu.entities {
+            if row.kind != LinkageKind::ModuleUnit
+                && let Some(key) = row.key.as_deref()
+                && let Ok(unit) = mapped.unit_id(mapped.entity(row.decl))
+                && declared.created().binary_search(&unit).is_ok()
+            {
+                created.insert(identity(key));
+            }
+        }
+        for ((key, _), group) in &mut image.groups {
+            group.created = created.contains(key);
+        }
+    }
+    Ok((image, path(input, declared, true)))
 }
 
 type Subjects = BTreeMap<Box<[u8]>, BTreeSet<Digest>>;

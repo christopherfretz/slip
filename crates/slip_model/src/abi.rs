@@ -16,6 +16,8 @@ pub struct Group {
     pub provided: BTreeSet<String>,
     pub emission: Emission,
     pub c_linkage: bool,
+    /// Post-image unit identity explicitly listed in DECL.created.
+    pub created: bool,
     /// Fold subjects from the pre-image dependency index.
     pub subjects: BTreeSet<Digest>,
 }

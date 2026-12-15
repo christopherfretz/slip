@@ -28,6 +28,9 @@ struct Transition {
 pub struct Ledger {
     rows: BTreeMap<(Digest, String), Transition>,
     findings: Findings,
+    /// No new entry point may be excused for an existing entity in any command.
+    preexisting: BTreeSet<Digest>,
+    additions: BTreeMap<(Digest, String), Transition>,
 }
 
 impl Ledger {
@@ -42,11 +45,13 @@ impl Ledger {
     /// hide behind two different projections of the same declaration.
     pub fn observe(&mut self, pre: Image, mut post: Image) {
         for (key, before) in pre.groups {
+            self.preexisting.insert(key.0);
             let subjects = if before.subjects.is_empty() { &pre.movers } else { &before.subjects };
             let Some(original) = before.original else {
                 self.refuse("missing original linkage identity".into(), subjects);
                 continue;
             };
+            self.preexisting.insert(original);
             let Some(after) = post.groups.remove(&key) else {
                 self.refuse(
                     format!("missing post-image ABI variant {} {}", key.0, key.1),
@@ -86,8 +91,24 @@ impl Ledger {
                     && !after.emission.conditional;
             }
         }
-        if let Some((key, variant)) = post.groups.keys().next() {
-            self.refuse(format!("missing pre-image ABI variant {key} {variant}"), &pre.movers);
+        for ((key, variant), group) in post.groups {
+            if !group.created {
+                self.refuse(format!("missing pre-image ABI variant {key} {variant}"), &pre.movers);
+                continue;
+            }
+            let row = self.additions.entry((key, variant)).or_default();
+            if row.after.is_empty() {
+                row.after.clone_from(&group.names);
+            }
+            if row.after != group.names
+                || group.emission.uncertain
+                || group.emission.outside
+                || (!group.provided.is_empty() && group.provided != group.names)
+            {
+                row.invalid = Some("inconsistent created ABI provider");
+            }
+            row.needs_object |= group.provided.is_empty();
+            row.guaranteed |= group.provided == group.names && !group.emission.conditional;
         }
     }
 
@@ -109,6 +130,19 @@ impl Ledger {
                 .or((!complete).then_some("incomplete observer selection"))
             {
                 self.refuse(format!("{key} {variant}: {reason}"), &row.subjects);
+            }
+        }
+        for ((key, variant), row) in std::mem::take(&mut self.additions) {
+            if !complete
+                || self.preexisting.contains(&key)
+                || row.invalid.is_some()
+                || row.after.is_empty()
+                || (row.needs_object && !row.guaranteed)
+            {
+                self.refuse(
+                    format!("{key} {variant}: unproved created ABI provider"),
+                    &BTreeSet::new(),
+                );
             }
         }
         self.findings
@@ -239,6 +273,35 @@ mod tests {
             );
         }
         assert!(ledger.finish().reasons.is_empty());
+    }
+
+    #[test]
+    fn wp453_created_requires_an_exact_new_entity_and_a_rebuilt_definition() {
+        for (declared, provider, existing, passes) in [
+            (true, true, false, true),
+            (false, true, false, false),
+            (true, false, false, false),
+            (true, true, true, false),
+        ] {
+            let mut ledger = Ledger::default();
+            let mut post = image("Ordinary", "new", provider, false);
+            post.groups.values_mut().next().unwrap().created = declared;
+            ledger.observe(Image::default(), post);
+            if existing {
+                // A different command witnessed this entity with a different
+                // entry point. It cannot gain a variant via DECL.created.
+                ledger.observe(
+                    image("Guard", "old", true, false),
+                    image("Guard", "old", true, false),
+                );
+            }
+            assert_eq!(ledger.finish().reasons.is_empty(), passes);
+        }
+        let mut ledger = Ledger::default();
+        let mut post = image("Guard", "new", true, false);
+        post.groups.values_mut().next().unwrap().created = true;
+        ledger.observe(image("Ordinary", "old", true, false), post);
+        assert!(ledger.finish().reasons.iter().any(|s| s.contains("missing post-image")));
     }
 
     #[test]
