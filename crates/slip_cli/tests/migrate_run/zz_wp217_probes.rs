@@ -447,3 +447,87 @@ fn zz_a6_arm_read_through_a_symlinked_path() {
     );
     assert!(!out.closed && !out.moved, "an arm live through another spelling was closed: {}", out.a6);
 }
+
+fn arm_header(flag: &str, tag: &str) -> String {
+    format!(
+        "#ifdef {flag}\n#define WRAP_{tag} namespace hidden_{tag} {{\nWRAP_{tag}\n#undef WRAP_{tag}\n\
+         #define WRAP_{tag} }}\nWRAP_{tag}\n#endif\n\
+         namespace legacy {{\ninline int move_{tag}() {{ return 1; }}\nnamespace {{\n\
+         int stay_{tag}() {{ return 2; }}\nint other_{tag}() {{ return 3; }}\n}}\n}}\n"
+    )
+}
+
+#[test]
+fn zz_a6_refused_cut_beside_a_closed_cut() {
+    // a.h's arm is read by no command (closed); b.h's arm is live in second.cpp,
+    // which refuses b.h's cut. With one cut closed, the Plan pass turns A6 on,
+    // so only the per-answer allowlist check keeps b.h's waiver out.
+    let root = test_root("zz-a6-two-cuts");
+    let root: &Path = &root;
+    fs::write(root.join("a.h"), arm_header("A6_A", "a")).unwrap();
+    fs::write(root.join("b.h"), arm_header("A6_B", "b")).unwrap();
+    let body = "#include \"a.h\"\n#include \"b.h\"\n\
+        int f() { return legacy::move_a() + legacy::stay_a() + legacy::move_b() + legacy::stay_b(); }\n";
+    fs::write(root.join("first.cpp"), body).unwrap();
+    fs::write(root.join("second.cpp"), body.replace("int f()", "int g()")).unwrap();
+    let policy = root.join("policy");
+    fs::write(
+        &policy,
+        "stay legacy::(anonymous namespace)::stay_a()\nstay legacy::(anonymous namespace)::stay_b()\n",
+    )
+    .unwrap();
+    let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+    let dir = root.to_string_lossy().into_owned();
+    let entries: Vec<Value> = [("first.cpp", "-UA6_B"), ("second.cpp", "-DA6_B")]
+        .iter()
+        .map(|(file, flag)| {
+            let path = root.join(file).to_string_lossy().into_owned();
+            let words = [compiler.as_str(), "-std=c++17", "-c", "-UA6_A", flag, path.as_str()]
+                .into_iter()
+                .map(|w| Value::Str(w.to_owned()))
+                .collect();
+            Value::Object(vec![
+                ("directory".into(), Value::Str(dir.clone())),
+                ("file".into(), Value::Str(path)),
+                ("arguments".into(), Value::Array(words)),
+            ])
+        })
+        .collect();
+    let db = root.join("compile_commands.json");
+    fs::write(&db, json::write_pretty(&Value::Array(entries)).unwrap()).unwrap();
+    let (store, summary, patch) = (root.join("store"), root.join("summary.json"), root.join("p.patch"));
+    let mut args = os(&[
+        "migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1", "--closed-world",
+        "--placement-assumptions",
+    ]);
+    for (flag, path) in [
+        ("--db", db.as_path()),
+        ("--owned", root),
+        ("--policy", policy.as_path()),
+        ("--store", store.as_path()),
+        ("--summary", summary.as_path()),
+        ("--patch", patch.as_path()),
+    ] {
+        args.extend([flag.into(), path.as_os_str().to_owned()]);
+    }
+    let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(status, 0, "{stdout}\n{stderr}");
+    let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+    let a6 = get_field(get_field(&report, "assumptions").unwrap(), "a6").unwrap();
+    let arm = |decisions, text| {
+        let Some(Value::Array(rows)) = get_field(a6, decisions) else { panic!("{a6:?}") };
+        rows.iter().any(|row| get_str(row, "condition_text") == Some(text))
+    };
+    let patch = fs::read_to_string(patch).unwrap_or_default();
+    eprintln!(
+        "PROBE two-cuts: a closed={} b closed={} b refused={} move_a={} move_b={}",
+        arm("closed", "#ifdef A6_A"),
+        arm("closed", "#ifdef A6_B"),
+        arm("refused", "#ifdef A6_B"),
+        patch.contains("acme::move_a()"),
+        patch.contains("acme::move_b()")
+    );
+    assert!(arm("closed", "#ifdef A6_A"), "control: a.h's arm closes: {a6:?}");
+    assert!(!arm("closed", "#ifdef A6_B"), "{a6:?}");
+    assert!(!patch.contains("acme::move_b()"), "b.h moved under a refused waiver:\n{patch}");
+}
