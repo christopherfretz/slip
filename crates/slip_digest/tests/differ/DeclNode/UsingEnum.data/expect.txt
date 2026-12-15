@@ -1,5 +1,0 @@
-# the shadows the using-enum-declaration introduces
-added <shadow F::f>
-added <using_enum F>
-removed <shadow E::e>
-removed <using_enum E>

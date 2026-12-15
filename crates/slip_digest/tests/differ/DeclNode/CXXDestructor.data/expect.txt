@@ -1,2 +1,0 @@
-changed S
-changed S::~S()

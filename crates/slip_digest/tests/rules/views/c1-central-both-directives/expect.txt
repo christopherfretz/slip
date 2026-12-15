@@ -1,5 +1,0 @@
-# C1 (O2, central): using namespace legacy; becomes using namespace acme; using namespace legacy;
-# WP-143: using namespace acme; is whole for legacy (paired with using namespace legacy;), so step 1a takes its alternate: no finding.
-alternate <using_directive acme> => <using_directive legacy>
-use 1 via 1 direct 0
-surplus 1 1

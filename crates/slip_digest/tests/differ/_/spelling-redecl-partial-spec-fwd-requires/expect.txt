@@ -1,1 +1,0 @@
-changed template <class> requires (sizeof (f(T())) == 1) P<type-parameter-0-0 *>

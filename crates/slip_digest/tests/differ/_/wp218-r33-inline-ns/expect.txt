@@ -1,6 +1,0 @@
-changed S
-added N::I::X
-removed N::I::X
-added S::<friend N::I::X>
-removed S::<friend N::I::X>
-added lib::ok(lib::A, int)

@@ -1,5 +1,0 @@
-# Kiln WP-5134 joins the pattern declaration. The instantiated
-# friend still has a distinct derived key for each spelling.
-exact derived
-derived-added N::V1::O<int>::S<long>::<friend N::V1::X>
-derived-removed N::V1::O<int>::S<long>::<friend N::V1::X>

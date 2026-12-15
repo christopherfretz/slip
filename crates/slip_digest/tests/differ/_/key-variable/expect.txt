@@ -1,3 +1,0 @@
-removed v
-added w
-changed <order>

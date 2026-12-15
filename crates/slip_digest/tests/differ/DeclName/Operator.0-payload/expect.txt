@@ -1,3 +1,0 @@
-changed S
-removed S::operator+(S)
-added S::operator-(S)

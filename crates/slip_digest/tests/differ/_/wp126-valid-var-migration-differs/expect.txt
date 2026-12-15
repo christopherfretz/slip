@@ -1,5 +1,0 @@
-changed nu::S
-added nu::S::<friend old::X>
-removed nu::S::<friend old::X>
-added old::X
-removed old::X

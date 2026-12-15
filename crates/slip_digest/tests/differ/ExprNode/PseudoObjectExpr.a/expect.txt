@@ -1,3 +1,0 @@
-# the defaulted operator<=> is defined by the use; its body is in its resolved unit `definition` (WP-045)
-changed X
-derived-changed X::operator<=>(const X &) const::<definition>

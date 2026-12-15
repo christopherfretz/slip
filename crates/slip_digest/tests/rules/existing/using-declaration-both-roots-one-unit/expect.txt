@@ -1,2 +1,0 @@
-# Local: two using-declarations in two files (one existing, one moved) in one observer -> equal.
-use 1 via 1 direct 0

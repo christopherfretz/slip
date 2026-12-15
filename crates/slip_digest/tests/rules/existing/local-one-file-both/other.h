@@ -1,1 +1,0 @@
-namespace other { int v; }

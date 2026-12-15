@@ -1,2 +1,0 @@
-relocate X::mf(long) => X :: mg
-relocate X::f(long) => X :: g

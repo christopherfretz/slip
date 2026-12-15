@@ -1,3 +1,0 @@
-spec: edits §9.1
-run: rename --from f --to g
-state: not_verified

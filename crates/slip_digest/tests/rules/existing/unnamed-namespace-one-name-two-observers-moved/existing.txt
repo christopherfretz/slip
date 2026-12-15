@@ -1,1 +1,0 @@
-post acme::(anonymous namespace)::helper() @ other.cpp

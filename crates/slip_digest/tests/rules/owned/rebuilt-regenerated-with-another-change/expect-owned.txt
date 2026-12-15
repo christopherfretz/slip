@@ -1,3 +1,0 @@
-# Every file owned: the same difference.
-changed legacy::G
-added acme::G::w

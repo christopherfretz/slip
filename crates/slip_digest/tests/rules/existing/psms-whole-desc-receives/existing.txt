@@ -1,2 +1,0 @@
-acme::mid::x()
-acme::mid::sub::y()

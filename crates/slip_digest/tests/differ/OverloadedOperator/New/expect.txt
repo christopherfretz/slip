@@ -1,3 +1,0 @@
-changed S
-removed S::operator new(unsigned long)
-added S::operator new[](unsigned long)

@@ -1,2 +1,0 @@
-# Every file owned.
-made fresh::legacy_init()

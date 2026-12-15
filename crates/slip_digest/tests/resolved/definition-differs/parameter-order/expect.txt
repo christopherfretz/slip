@@ -1,2 +1,0 @@
-changed Q::g(int, int)
-changed Q<int>::g(int, int)::<definition>

@@ -1,5 +1,0 @@
-#ifndef DECL
-#define DECL(n)
-#endif
-DECL(f1)
-#undef DECL

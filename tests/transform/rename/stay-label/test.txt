@@ -1,4 +1,0 @@
-# A label named like the old name, and the goto to it, are kept (edits §4.2: a name token that denotes something that is not a subject is `keep`).
-spec: edits §4.2
-run: rename --from a::f --to g
-state: verified

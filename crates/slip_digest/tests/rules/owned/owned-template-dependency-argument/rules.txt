@@ -1,2 +1,0 @@
-# spec/verify.md §2.1, WP-110 item 5. An owned template whose specialisation has a dependency type as its argument.
-relocate legacy => :: acme

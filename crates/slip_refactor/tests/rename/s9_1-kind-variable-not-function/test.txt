@@ -1,4 +1,0 @@
-spec: edits.md §9.1 table (kind variable: a function of the target's name is another kind)
-from: n::f
-to: g
-kind: variable

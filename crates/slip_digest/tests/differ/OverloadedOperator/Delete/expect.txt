@@ -1,3 +1,0 @@
-changed S
-removed S::operator delete(void *)
-added S::operator delete[](void *)

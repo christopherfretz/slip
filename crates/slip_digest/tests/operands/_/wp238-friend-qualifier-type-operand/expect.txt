@@ -1,3 +1,0 @@
-operands F::<friend Q<4>::f()>
-count digest.operands.site.4 1
-count digest.operands.site.9 0

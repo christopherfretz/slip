@@ -1,3 +1,0 @@
-changed P<type-parameter-0-0, 0>::In
-exact derived
-derived-changed P<type-parameter-0-0, 0>::In::<operands>

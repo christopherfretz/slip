@@ -1,3 +1,0 @@
-# WP-115 item 2 (digest §9): g2's __impl object is numbered among the uses
-# its own initializer holds, so g1's new use does not renumber it.
-changed g1

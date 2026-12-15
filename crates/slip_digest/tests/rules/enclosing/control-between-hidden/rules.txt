@@ -1,1 +1,0 @@
-relocate h::f() => k :: =

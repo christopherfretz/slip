@@ -1,6 +1,0 @@
-# WP-156 fix round 1 (S4).
-# WP-327 (Kiln WP-4702): prototype parameter rows follow their recorded declarations. FT and fp retain the findings and the duplicate <order> finding is gone.
-exact derived
-changed gp
-derived-changed FT::<operands>
-derived-changed fp::<operands>

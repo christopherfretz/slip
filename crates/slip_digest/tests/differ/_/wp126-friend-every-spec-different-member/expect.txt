@@ -1,3 +1,0 @@
-changed X
-added X::<friend int (type-parameter-1-0 &)>
-removed X::<friend int (type-parameter-1-0 &)>

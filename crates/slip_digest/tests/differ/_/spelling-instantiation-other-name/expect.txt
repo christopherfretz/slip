@@ -1,1 +1,0 @@
-changed template <class> A<8> g(type-parameter-0-0)

@@ -1,1 +1,0 @@
-relocate D::x() => D :: y

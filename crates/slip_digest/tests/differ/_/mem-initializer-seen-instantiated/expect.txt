@@ -1,4 +1,0 @@
-# WP-214: the pattern is determinate and changed; the instantiation S<int>::S() is determinate on both sides and the same, its definition differs.
-exact derived
-changed S::S<T>()
-derived-changed S<int>::S()::<definition>

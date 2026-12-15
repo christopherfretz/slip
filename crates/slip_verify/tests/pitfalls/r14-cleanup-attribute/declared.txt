@@ -1,1 +1,0 @@
-relocate app::release(int *) => app :: drop

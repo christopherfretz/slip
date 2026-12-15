@@ -1,5 +1,0 @@
-changed N::S
-changed N::I::g(int)
-changed N::g(int)
-added N::S::<friend N::g(int)>
-removed N::S::<friend N::I::g(int)>

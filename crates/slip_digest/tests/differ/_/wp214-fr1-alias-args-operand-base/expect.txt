@@ -1,4 +1,0 @@
-exact derived
-derived-changed S::<operands>
-derived-added bindings in alias A<int, long>
-derived-removed bindings in alias A<int, int>

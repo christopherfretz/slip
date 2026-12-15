@@ -1,3 +1,0 @@
-changed M
-removed M::<friend It<type-parameter-0-0, 0>>
-added M::<friend It<type-parameter-0-0, 0>>

@@ -1,5 +1,0 @@
-# WP-327 (Kiln WP-4702): the prototype ParmVar's context stays the class. The recorded text owner is the friend, which writes the changed binding under T5.
-exact derived
-removed n::X
-removed n::X::a
-derived-changed n::FN::<friend n::ftn<void (*)(int (*)[4])>(void (*)(int (*)[4]))>::<operands>

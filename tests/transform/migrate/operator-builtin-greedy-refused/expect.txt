@@ -1,1 +1,0 @@
-refuse(operator_captured) a.cpp:4:30 pin legacy::Bits, legacy::g()

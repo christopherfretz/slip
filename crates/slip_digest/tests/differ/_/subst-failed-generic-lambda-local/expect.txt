@@ -1,4 +1,0 @@
-# `make_l()` is unchanged; only `u()` changes.
-changed u()
-# WP-4670 PR4 keys the deduction, whose local template owner still refuses.
-indeterminate-a <substitution local> (unaccounted substitution/local)

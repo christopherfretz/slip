@@ -1,3 +1,0 @@
-## 12. estimate
-  dir .: movers=2 stayers=0 edits_expected=1 refusals_expected=0
-total: movers=2 stayers=0 edits_expected=1 refusals_expected=0

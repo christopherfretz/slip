@@ -1,3 +1,0 @@
-namespace legacy {
-struct Dep {};
-}

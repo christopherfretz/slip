@@ -1,3 +1,0 @@
-# WP-146 ruling 2, F3: parts of owned entities: none listed.
-made fresh::S
-made fresh::g(int)

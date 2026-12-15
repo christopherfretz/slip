@@ -1,4 +1,0 @@
-spec: edits.md §9.5 name_taken (a friend declaration enters its namespace, not the class it is written in)
-from: n::f
-to: g
-kind: function

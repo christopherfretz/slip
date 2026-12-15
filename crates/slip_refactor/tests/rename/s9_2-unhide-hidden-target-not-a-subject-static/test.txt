@@ -1,4 +1,0 @@
-spec: edits.md §9.2 followers, WP-120 fix round F1: as -hidden-target-not-a-subject, the hider a static member function
-from: n::A::f
-to: g
-kind: function

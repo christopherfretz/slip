@@ -1,2 +1,0 @@
-# WP-434: the friend first declares the template and Kiln WP-5134 links
-# its key to the later namespace declaration. The relocation maps both.

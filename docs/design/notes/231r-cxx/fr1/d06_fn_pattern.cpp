@@ -1,4 +1,0 @@
-#include "../head.h"
-template <class T, class U = VT(typename T::X)> using AD = int;
-template <class T> int f() { AD<T> v = 0; return v; }
-int u = f<n::S>();

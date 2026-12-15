@@ -1,3 +1,0 @@
-exact derived
-added h(int)
-derived-changed S::S<T>()::<operands>

@@ -1,4 +1,0 @@
-acme::S
-acme::si
-acme::hf(acme::S<int>)
-acme::operator==(acme::S<int>, acme::S<int>)

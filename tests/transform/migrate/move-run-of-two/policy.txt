@@ -1,2 +1,0 @@
-stay legacy::s1()
-stay legacy::s2()

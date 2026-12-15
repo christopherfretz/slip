@@ -1,2 +1,0 @@
-# WP-260 (WP-241 re-check b N): stale `# pending` dropped; passes cleanly.
-changed template <class> void g(type-parameter-0-0, char (*)[2])

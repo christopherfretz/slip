@@ -1,8 +1,0 @@
-subjects:
-  1fd2c435 seed - rule=yes n::S::B::f()
-  4afd77d0 follower - rule=yes n::S<int>::B::f() of=1fd2c435
-links:
-claims:
-  main.cpp:1:61+1 replace "g" t0 votes=1 none [1fd2c435]
-  main.cpp:2:30+1 replace spell(1fd2c435, "g") t0 votes=1 none [1fd2c435]
-changed:

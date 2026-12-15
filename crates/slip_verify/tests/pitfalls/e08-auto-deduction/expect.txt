@@ -1,3 +1,0 @@
-# E08: auto x = 1u deduces unsigned, and f(x) then calls f(unsigned).
-good: verified
-bad:  mismatch changed caller() @ main.cpp:5

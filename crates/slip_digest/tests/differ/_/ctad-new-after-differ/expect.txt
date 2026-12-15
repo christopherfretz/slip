@@ -1,4 +1,0 @@
-# WP-218 fix round 3 (ledger row 81); live in WP-233 after Kiln WP-3880 (pin 7445c40de).
-# Kiln WP-4804 (WP-352) prints the `new` expression in the label; it was `...`.
-removed template <class> decltype(new A(t)) g(type-parameter-0-0)
-added template <class> decltype(new K(t)) g(type-parameter-0-0)

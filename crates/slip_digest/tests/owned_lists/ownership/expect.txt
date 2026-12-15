@@ -1,3 +1,0 @@
-file /case/main.cpp
-  space shared opened
-    wide shared::own_fn() 5:6

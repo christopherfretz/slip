@@ -1,1 +1,0 @@
-#define WIDE 1

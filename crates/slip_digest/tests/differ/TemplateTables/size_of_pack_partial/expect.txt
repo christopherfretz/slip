@@ -1,2 +1,0 @@
-added template <class...> void g(Z<2UL + sizeof...(U)>)
-removed template <class...> void g(Z<1UL + sizeof...(U)>)

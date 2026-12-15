@@ -1,3 +1,0 @@
-changed X
-added X::<friend Z>
-removed X::<friend Y>

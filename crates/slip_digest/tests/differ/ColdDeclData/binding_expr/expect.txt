@@ -1,3 +1,0 @@
-changed a
-changed b
-changed [a, b]

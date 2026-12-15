@@ -1,3 +1,0 @@
-relocate legacy => :: acme
-placed legacy::<using acme::Mine>
-placed legacy::<shadow acme::Mine>

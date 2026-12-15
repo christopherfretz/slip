@@ -1,2 +1,0 @@
-changed C
-changed C::operator=(const C &)

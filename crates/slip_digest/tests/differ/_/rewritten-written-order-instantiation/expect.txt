@@ -1,3 +1,0 @@
-# the instantiation's initialiser is in T<1>::v's resolved unit `definition` (WP-045)
-changed T::v
-derived-changed T<1>::v::<definition>

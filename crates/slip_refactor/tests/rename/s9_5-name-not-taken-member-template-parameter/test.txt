@@ -1,4 +1,0 @@
-spec: edits.md §9.5 (a member template parameter: not name_taken; WP-071 review B1)
-from: n::C::f
-to: U
-kind: function

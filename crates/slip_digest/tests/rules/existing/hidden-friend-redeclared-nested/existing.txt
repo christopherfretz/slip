@@ -1,3 +1,0 @@
-acme::d1::d2::Outer
-acme::d1::d2::oi
-acme::d1::d2::hf(acme::d1::d2::Outer<int>::Inner)

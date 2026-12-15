@@ -1,4 +1,0 @@
-spec: edits.md §9.3 "The pieces" (a token whose derivations have different origins, both subjects: a literal)
-from: n::f
-to: g
-kind: function

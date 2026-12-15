@@ -1,2 +1,0 @@
-acme::(anonymous namespace)::S @ main.cpp
-acme::(anonymous namespace)::si @ main.cpp

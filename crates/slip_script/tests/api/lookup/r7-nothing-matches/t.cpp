@@ -1,3 +1,0 @@
-namespace n {
-int x;
-}

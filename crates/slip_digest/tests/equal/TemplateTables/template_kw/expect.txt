@@ -1,1 +1,0 @@
-# the qualified name is in an initialiser, an expression

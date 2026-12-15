@@ -1,4 +1,0 @@
-declare ok
-states mismatch
-finding changed g()
-finding derived_changed zz_check_1::<value>

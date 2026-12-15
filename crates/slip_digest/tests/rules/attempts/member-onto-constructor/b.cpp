@@ -1,1 +1,0 @@
-struct S { void g() {} };

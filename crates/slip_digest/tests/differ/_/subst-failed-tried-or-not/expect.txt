@@ -1,3 +1,0 @@
-# Only the side trying the candidate has the failed deduction record (Kiln WP-4670 PR4).
-exact derived
-derived-removed bindings in deduction of template <class> decltype(t.size()) a::g(type-parameter-0-0)<a::S>

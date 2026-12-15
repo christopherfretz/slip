@@ -1,6 +1,0 @@
-# WP-434 follows the later namespace declaration for the unqualified
-# pattern friend. The instantiated friend retains its distinct derived
-# key for each spelling, as in wp126-sweep-include-requalify.
-exact derived
-derived-added N::S<int>::<friend N::X>
-derived-removed N::S<int>::<friend N::X>

@@ -1,2 +1,0 @@
-resolved g<long>(long, int)::<default_argument 1>
-added h()

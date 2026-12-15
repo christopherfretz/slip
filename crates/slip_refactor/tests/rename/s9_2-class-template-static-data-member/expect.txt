@@ -1,9 +1,0 @@
-subjects:
-  1a299696 follower - rule=yes n::S<int>::v of=ca7a693b
-  ca7a693b seed - rule=yes n::S::v
-links:
-claims:
-  main.cpp:1:56+1 replace "w" t0 votes=1 none [ca7a693b]
-  main.cpp:1:91+1 replace "w" t0 votes=1 none [ca7a693b]
-  main.cpp:2:29+1 replace spell(ca7a693b, "w") t0 votes=1 none [ca7a693b]
-changed:

@@ -1,3 +1,0 @@
-marked init()
-marked fini()
-marked-a S::s<int>()::<definition>

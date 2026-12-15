@@ -1,5 +1,0 @@
-# Every file owned.
-made fresh::twice(int)
-collisions 1
-indeterminate fresh::twice(int)
-indeterminate old::twice(int)

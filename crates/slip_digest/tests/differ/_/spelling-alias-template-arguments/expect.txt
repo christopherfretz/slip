@@ -1,2 +1,0 @@
-added f(long)
-changed template <class> void h(type-parameter-0-0, decltype(f(T())))

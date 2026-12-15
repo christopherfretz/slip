@@ -1,1 +1,0 @@
-relocate top::legacy => top :: acme

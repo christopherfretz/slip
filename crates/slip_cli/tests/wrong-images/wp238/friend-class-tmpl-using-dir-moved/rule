@@ -1,3 +1,0 @@
-relocate legacy => :: acme
-kept legacy::C
-kept legacy::sub::X

@@ -1,2 +1,0 @@
-present A<int>::f()::<exception_spec>
-added h(A<int> &)

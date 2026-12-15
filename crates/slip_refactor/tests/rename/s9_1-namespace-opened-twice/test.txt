@@ -1,4 +1,0 @@
-spec: edits.md §9.1 (a namespace opened twice: one scope)
-from: n::f
-to: g
-kind: function

@@ -1,3 +1,0 @@
-added Y
-added operator+(Y, Y)
-changed template <class> decltype(t + t) h(type-parameter-0-0)

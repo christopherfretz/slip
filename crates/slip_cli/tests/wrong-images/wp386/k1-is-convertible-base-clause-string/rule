@@ -1,2 +1,0 @@
-relocate a => :: b
-kept a::begin(ref<std::__cxx11::basic_string<char> ()>)

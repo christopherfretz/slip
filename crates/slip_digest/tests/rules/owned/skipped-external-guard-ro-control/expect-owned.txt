@@ -1,3 +1,0 @@
-# Every file owned: equal.
-use 1 via 1 direct 0
-made acme::CondY

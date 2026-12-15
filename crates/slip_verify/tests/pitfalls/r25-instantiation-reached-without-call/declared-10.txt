@@ -1,1 +1,0 @@
-relocate X::mf(int) => X :: mi

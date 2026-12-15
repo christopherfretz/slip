@@ -1,1 +1,0 @@
-relocate t::S => d :: =

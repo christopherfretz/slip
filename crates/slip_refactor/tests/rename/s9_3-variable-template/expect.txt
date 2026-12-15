@@ -1,8 +1,0 @@
-subjects:
-  d7b266e8 seed - rule=yes n::v
-links:
-claims:
-  main.cpp:2:32+1 replace "w" t0 votes=1 none [d7b266e8]
-  main.cpp:4:21+1 replace spell(d7b266e8, "w") t0 votes=1 none [d7b266e8]
-  main.cpp:4:37+1 replace spell(d7b266e8, "w") t0 votes=1 none [d7b266e8]
-changed:

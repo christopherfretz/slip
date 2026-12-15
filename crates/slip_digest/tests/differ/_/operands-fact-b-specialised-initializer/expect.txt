@@ -1,5 +1,0 @@
-# WP-156 fix round 3 (KT1 2.9 (b)); Kiln WP-4880 closes fact (b).
-exact derived
-removed lib::make(lib::X)
-changed Q<4>::s
-derived-added make<lib::X>(lib::X)

@@ -1,3 +1,0 @@
-# key/rule-on-instantiated-member
-indeterminate W<int>::W(int)
-indeterminate f()

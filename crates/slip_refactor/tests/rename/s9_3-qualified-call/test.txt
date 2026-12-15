@@ -1,4 +1,0 @@
-spec: edits.md §9.3 row 4 (a qualified name: the last component only)
-from: n::f
-to: g
-kind: function

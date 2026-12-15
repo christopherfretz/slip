@@ -1,5 +1,0 @@
-# An owned using-directive redirected from legacy to acme, which dep.h opens (row N08's edit, D1).
-# WP-143: acme has both views; the directive is whole for legacy and takes its alternate: no finding.
-alternate <using_directive acme> => <using_directive legacy>
-use 1 via 1 direct 0
-surplus 1 1

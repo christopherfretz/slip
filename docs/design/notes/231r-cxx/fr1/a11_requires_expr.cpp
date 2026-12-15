@@ -1,5 +1,0 @@
-#include "../head.h"
-template <class T> struct G3 { G3(T) {} };
-template <class T, class = VT(typename T::X)> using GA3 = G3<T>;
-template <class U> concept CK = requires (U u) { GA3{u}; };
-bool b = CK<n::S>;

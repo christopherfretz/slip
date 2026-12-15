@@ -1,9 +1,0 @@
-# The same difference.
-removed user(legacy::Mine *)
-removed legacy
-removed legacy::Mine
-removed legacy::Mine::v
-added acme::Mine::v
-added acme::Mine
-added user(acme::Mine *)
-added acme

@@ -1,4 +1,0 @@
-relocate n => :: b
-kept n::MA
-kept n::operator==(n::MA, std::nullopt_t)
-kept n::copy(const n::MA &)

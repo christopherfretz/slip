@@ -1,2 +1,0 @@
-owned /case
-readonly /case/dep

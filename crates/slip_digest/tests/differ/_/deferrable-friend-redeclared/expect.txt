@@ -1,2 +1,0 @@
-changed A::friend g(int)
-changed g(int)

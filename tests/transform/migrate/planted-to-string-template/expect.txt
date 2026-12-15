@@ -1,1 +1,0 @@
-refuse(adl_captured) a.cpp:10:10 pin legacy::to_string(const legacy::Item &)

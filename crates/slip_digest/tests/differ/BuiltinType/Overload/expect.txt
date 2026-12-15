@@ -1,1 +1,0 @@
-changed template <class> void f(M, type-parameter-0-0)

@@ -1,1 +1,0 @@
-rename template <class> int n::g(type-parameter-0-0) => f

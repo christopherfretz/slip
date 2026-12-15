@@ -1,2 +1,0 @@
-# spec/verify.md §2.1, WP-110 item 5. A declaration made by a dependency macro invoked in an owned file: owned (the expansion location decides, not the spelling).
-relocate legacy => :: acme

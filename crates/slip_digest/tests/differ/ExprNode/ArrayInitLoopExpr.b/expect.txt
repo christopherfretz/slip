@@ -1,3 +1,0 @@
-added S::S(S &)
-changed [p, q]
-changed S

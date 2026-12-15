@@ -1,3 +1,0 @@
-changed n::Box
-added n::Box::<friend int (int)>
-removed n::Box::<friend int (int)>

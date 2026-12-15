@@ -1,3 +1,0 @@
-indeterminate C
-# Its tilde Type entry now has a site-9 operand unit (WP-325).
-indeterminate C::<operands>

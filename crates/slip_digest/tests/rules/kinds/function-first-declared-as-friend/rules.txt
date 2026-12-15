@@ -1,3 +1,0 @@
-# Fix round 3, X8: a function first declared as a friend of a class template.
-# The later namespace definition supplies the entity, which takes one direct rule.
-relocate f(int) => :: g

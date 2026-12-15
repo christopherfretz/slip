@@ -1,4 +1,0 @@
-declare ok
-finding indeterminate legacy::d(int)
-stale moved acme::d(int)
-kept via

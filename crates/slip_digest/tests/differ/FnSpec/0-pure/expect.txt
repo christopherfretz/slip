@@ -1,2 +1,0 @@
-changed C::f()
-changed C

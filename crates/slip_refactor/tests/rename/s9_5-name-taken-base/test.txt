@@ -1,4 +1,0 @@
-spec: edits.md §9.5 name_taken (a base of the class declares the new name)
-from: C::f
-to: g
-kind: function

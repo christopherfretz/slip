@@ -1,2 +1,0 @@
-relocate legacy => :: acme
-kept legacy::operator""_x(unsigned long long)

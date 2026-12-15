@@ -1,5 +1,0 @@
-declare ok
-states mismatch
-finding changed a::a::zz_check_0
-finding changed other::S
-finding added a::a::legacy

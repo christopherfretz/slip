@@ -1,2 +1,0 @@
-# spec/verify.md "Tests": a relocated namespace.
-relocate acme => :: legacy

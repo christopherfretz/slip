@@ -1,7 +1,0 @@
-added b
-added b::S
-added b::S::<friend b::cf(int)>
-changed a::cf(int)
-removed a
-removed a::S
-removed a::S::<friend a::cf(int)>

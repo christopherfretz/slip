@@ -1,9 +1,0 @@
-subjects:
-  2c88f435 candidate - rule=yes n::E::f()
-  bceee8a5 seed - rule=yes n::Base::f()
-links:
-  2c88f435 bceee8a5
-claims:
-  main.cpp:2:28+1 replace "g" t0 votes=1 none [bceee8a5]
-  main.cpp:3:43+1 replace "g" t0 votes=1 none [2c88f435]
-changed:

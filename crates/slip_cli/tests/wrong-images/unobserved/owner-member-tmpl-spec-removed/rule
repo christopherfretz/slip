@@ -1,2 +1,0 @@
-relocate legacy => :: acme
-stayer legacy::A::f<int>(int)

@@ -1,4 +1,0 @@
-# Kiln WP-4670 PR4 records the one-sided deduction. WP-4742 places its entries.
-exact derived
-added u()
-derived-added bindings in deduction of template <class> decltype(t.size()) g(type-parameter-0-0)<int>

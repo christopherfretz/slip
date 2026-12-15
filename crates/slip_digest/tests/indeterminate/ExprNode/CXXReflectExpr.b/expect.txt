@@ -1,2 +1,0 @@
-indeterminate v
-indeterminate v::<value>

@@ -1,3 +1,0 @@
-added lib::g(lib::A, int)
-derived-changed C::C()::<operands>
-derived-changed C::f()::<operands>

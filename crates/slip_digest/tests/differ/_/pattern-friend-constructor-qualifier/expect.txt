@@ -1,3 +1,0 @@
-changed S
-added S::<friend void ()>
-removed S::<friend A::X::X()>

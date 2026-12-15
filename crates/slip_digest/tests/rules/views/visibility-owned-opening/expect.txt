@@ -1,4 +1,0 @@
-# The moved opening carries a visibility attribute, which applies to its own declarations only.
-# WP-261: the namespace's unit does not hold it (the members' rows do): equal. Before WP-261
-# it was changed acme, WP-140's stated limit.
-use 1 via 1 direct 0

@@ -1,1 +1,0 @@
-# WP-260 (WP-241 re-check b N): stale `# pending` dropped; passes cleanly.

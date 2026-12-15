@@ -1,3 +1,0 @@
-changed S::b
-# WP-112: the names digest of this unit differs (digest §9).
-names-changed f(int)

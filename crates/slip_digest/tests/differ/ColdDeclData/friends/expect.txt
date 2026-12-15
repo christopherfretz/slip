@@ -1,5 +1,0 @@
-changed X
-changed f()
-changed g()
-added X::<friend g()>
-removed X::<friend f()>

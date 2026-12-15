@@ -1,3 +1,0 @@
-changed S
-removed S::operator->*(int)
-added S::operator()(int)

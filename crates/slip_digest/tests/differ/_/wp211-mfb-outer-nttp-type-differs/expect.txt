@@ -1,6 +1,0 @@
-# Kiln WP-5134 joins the pattern friend to its namespace declaration.
-changed N::S
-added N::S::<friend N::Y>
-removed N::S::<friend N::Y>
-derived-added N::S<int>::<friend N::Y>
-derived-removed N::S<int>::<friend N::Y>

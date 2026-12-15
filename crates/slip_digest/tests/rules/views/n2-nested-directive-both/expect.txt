@@ -1,5 +1,0 @@
-# N2 (O1): N1 with acme::detail opened by the dependency too.
-# WP-143: step 1a takes the alternate: no finding.
-alternate <using_directive acme::detail> => <using_directive legacy::detail>
-use 1 via 1 direct 0
-surplus 1 1

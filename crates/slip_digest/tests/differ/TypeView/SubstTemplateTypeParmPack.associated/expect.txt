@@ -1,2 +1,0 @@
-changed template <class...> void Outer::g()
-changed Outer<int, long>::g<int, long>()

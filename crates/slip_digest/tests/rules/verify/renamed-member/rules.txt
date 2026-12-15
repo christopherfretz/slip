@@ -1,2 +1,0 @@
-# spec/verify.md "Tests": a renamed member.
-relocate S::f() => S :: g

@@ -1,3 +1,0 @@
-relocate legacy => :: acme
-stayer legacy::C::g()
-stayer legacy::C::h()

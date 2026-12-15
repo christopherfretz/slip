@@ -1,2 +1,0 @@
-# WP-131 item 2: implicit members of an instantiation
-relocate a::detail => a :: impl

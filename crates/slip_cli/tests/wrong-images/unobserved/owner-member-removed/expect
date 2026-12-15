@@ -1,5 +1,0 @@
-declare ok
-states mismatch
-finding changed legacy::C
-finding removed legacy::C::g()
-finding added acme::g()

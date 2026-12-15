@@ -1,3 +1,0 @@
-# WP-209 differ: class moves into existing namespace acme while acme itself is not relocated from legacy.
-use 1 via 1 direct 0
-changed legacy::C::f()

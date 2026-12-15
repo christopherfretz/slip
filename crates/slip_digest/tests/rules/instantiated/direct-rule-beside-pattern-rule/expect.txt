@@ -1,3 +1,0 @@
-# equal (WP-119 item 1); was indeterminate u(), S<int>::g() and its definition
-use 4 via 1 direct 0
-use 5 via 1 direct 0

@@ -1,5 +1,0 @@
-# N3 (O1): D1 where the dependency's acme has inline namespace v1.
-# WP-143: step 1a takes the alternate: no finding.
-alternate <using_directive acme> => <using_directive legacy>
-use 1 via 1 direct 0
-surplus 1 1

@@ -1,1 +1,0 @@
-# The defining pattern supplies the mapped name to the shared namespace entity.

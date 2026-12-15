@@ -1,2 +1,0 @@
-rule namespace | root | id fresh | none | root | id old
-# vacuous

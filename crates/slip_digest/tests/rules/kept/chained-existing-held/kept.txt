@@ -1,2 +1,0 @@
-acme::S
-acme::y(acme::S)

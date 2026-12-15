@@ -1,3 +1,0 @@
-# spec/verify.md "Tests": a swap.
-relocate f() => :: g
-relocate g() => :: f

@@ -1,2 +1,0 @@
-changed template <class> void g()
-added f(long)

@@ -1,4 +1,0 @@
-# Kiln WP-4313 records expansion rows for the unchanged template-for
-# bodies. Clang 19 cannot compile expansion statements. The head_coverage
-# test checks one row and zero misses, and the four differ fixtures still
-# catch their changes.

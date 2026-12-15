@@ -1,4 +1,0 @@
-exact derived
-derived-changed X::f(int)::<operands>
-derived-changed X::h()::<operands>
-derived-changed X::k()::<operands>

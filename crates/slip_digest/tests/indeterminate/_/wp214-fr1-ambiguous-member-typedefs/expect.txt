@@ -1,2 +1,0 @@
-# Kiln WP-4915 diagnoses side A (clang 19 rejects it too): the record is failed.
-indeterminate N::S::S<T>()

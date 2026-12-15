@@ -1,3 +1,0 @@
-# pending
-# resolved units
-changed S::~S()

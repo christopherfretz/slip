@@ -1,3 +1,0 @@
-changed k
-derived-changed k::<value>
-derived-changed x::<value>

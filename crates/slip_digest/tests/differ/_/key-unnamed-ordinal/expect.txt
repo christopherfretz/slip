@@ -1,3 +1,0 @@
-changed S
-changed S::(anonymous enum 0)
-removed S::(anonymous enum 1)

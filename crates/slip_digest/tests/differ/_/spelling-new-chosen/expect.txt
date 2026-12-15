@@ -1,3 +1,0 @@
-# Kiln WP-4804 (WP-352) prints the `new` expression in the label; it was `...`.
-added operator new(unsigned long, int)
-changed template <class> decltype(new (1) int , t) h(type-parameter-0-0)

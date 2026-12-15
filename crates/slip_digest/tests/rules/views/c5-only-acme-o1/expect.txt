@@ -1,5 +1,0 @@
-# C5 (O1): C2 where legacy has no dependency part.
-# WP-143: E(legacy) = {Na}, so using namespace acme; is whole for legacy and takes its alternate: no finding.
-alternate <using_directive acme> => <using_directive legacy>
-use 1 via 1 direct 0
-surplus 1 1

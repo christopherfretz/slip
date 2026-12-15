@@ -1,4 +1,0 @@
-spec: edits.md §9.2 followers (a using-declaration in a derived class that makes a base's function public; a call found through the shadow)
-from: n::B::f
-to: g
-kind: function

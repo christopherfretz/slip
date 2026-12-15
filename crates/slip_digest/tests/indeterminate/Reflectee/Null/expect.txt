@@ -1,2 +1,0 @@
-indeterminate r
-indeterminate std::meta::info::<operands>

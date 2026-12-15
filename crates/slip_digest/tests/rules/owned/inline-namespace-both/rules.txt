@@ -1,2 +1,0 @@
-# spec/verify.md §2.1, WP-110 item 5. An inline namespace both open.
-relocate legacy => :: acme

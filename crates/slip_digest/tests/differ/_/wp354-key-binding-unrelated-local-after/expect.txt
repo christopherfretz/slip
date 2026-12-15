@@ -1,3 +1,0 @@
-exact derived
-changed template <class> int M::f(type-parameter-1-0)
-derived-changed template <class> int M::f(type-parameter-1-0)::<operands>

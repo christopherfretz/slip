@@ -1,3 +1,0 @@
-acme::(anonymous namespace)::S @ main.cpp
-acme::(anonymous namespace)::si @ main.cpp
-acme::(anonymous namespace)::hf(acme::(anonymous namespace)::S<int>) @ main.cpp

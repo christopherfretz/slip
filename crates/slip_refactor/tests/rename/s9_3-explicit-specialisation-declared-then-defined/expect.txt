@@ -1,9 +1,0 @@
-subjects:
-  725d1d7a seed - rule=yes n::f
-links:
-claims:
-  main.cpp:2:25+1 replace "g" t0 votes=1 none [725d1d7a]
-  main.cpp:3:18+1 replace "g" t0 votes=1 none [725d1d7a]
-  main.cpp:4:18+1 replace "g" t0 votes=1 none [725d1d7a]
-  main.cpp:6:15+1 replace spell(725d1d7a, "g") t0 votes=1 none [725d1d7a]
-changed:

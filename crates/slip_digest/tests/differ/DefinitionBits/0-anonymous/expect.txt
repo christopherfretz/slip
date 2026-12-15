@@ -1,7 +1,0 @@
-changed S
-added S::a
-removed S::x
-added S::(anonymous struct for a)
-added S::(anonymous struct for a)::a
-removed S::(anonymous struct for x)
-removed S::(anonymous struct for x)::a

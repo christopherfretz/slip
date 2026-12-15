@@ -1,2 +1,0 @@
-added <deduction guide for S>(char)
-removed <deduction guide for S>(int)

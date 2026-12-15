@@ -1,4 +1,0 @@
-derived-changed X<int>::~X()
-changed c
-# Kiln WP-4712 accounts for the prospective destructor's pure dependent initializer.
-derived-changed bindings in the satisfaction of X<int>::~X() requires c<T><int>

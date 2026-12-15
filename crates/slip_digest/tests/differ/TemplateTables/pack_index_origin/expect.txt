@@ -1,3 +1,0 @@
-# WP-260 (WP-241 re-check b N): stale `# pending` dropped; passes cleanly.
-changed template <int...> int f()
-derived-changed f<1>()::<definition>

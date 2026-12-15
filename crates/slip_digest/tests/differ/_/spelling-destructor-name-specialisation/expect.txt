@@ -1,3 +1,0 @@
-exact derived
-changed template <class> void g(type-parameter-0-0, X<8> *)
-added f(long)

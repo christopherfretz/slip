@@ -1,4 +1,0 @@
-# the instantiated initialiser is in rv<X>'s resolved unit `definition` (WP-045)
-changed X
-removed X::operator+(int)
-derived-changed rv<X>::<definition>

@@ -1,4 +1,0 @@
-acme::C
-acme::c
-acme::cf(acme::C)
-acme::operator==(acme::C, acme::C)

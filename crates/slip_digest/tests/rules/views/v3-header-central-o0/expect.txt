@@ -1,3 +1,0 @@
-# V3 (o0): C2 in a header use.h.
-# Pinned as it is before WP-141's build.
-use 1 via 1 direct 0

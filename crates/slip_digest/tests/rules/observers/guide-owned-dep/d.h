@@ -1,1 +1,0 @@
-namespace old { template <class T> struct Box { Box(T); }; }

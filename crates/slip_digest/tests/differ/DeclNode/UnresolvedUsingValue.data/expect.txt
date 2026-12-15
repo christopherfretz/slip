@@ -1,3 +1,0 @@
-changed D
-removed D::<using T::f>
-added D::<using U::f>

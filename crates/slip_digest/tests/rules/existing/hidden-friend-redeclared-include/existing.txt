@@ -1,3 +1,0 @@
-acme::S
-acme::si
-acme::hf(acme::S<int>)

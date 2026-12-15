@@ -1,5 +1,0 @@
-# WP-111 re-check (the reviewer's zz-dep-opens-target-moved): dependency-opens-target-kept-moved
-# without kept.txt. Moving g into acme, which read-only dep.h opens: g's keys agree. Until WP-140 the
-# post-image's acme was keyed only as the dependency's namespace, so the unit legacy had no partner
-# and the rule was used by no level (via 0); WP-140 gives acme a unit in the owned view: equal, via 1.
-relocate legacy => :: acme

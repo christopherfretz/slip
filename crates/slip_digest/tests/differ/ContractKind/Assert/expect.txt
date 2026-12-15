@@ -1,2 +1,0 @@
-# a precondition is ColdDeclData `contracts` (WP-033); an assertion is a statement of the body.
-changed f(int)

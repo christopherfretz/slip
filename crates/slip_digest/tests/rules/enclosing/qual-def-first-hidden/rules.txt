@@ -1,1 +1,0 @@
-relocate n::f() => m :: =

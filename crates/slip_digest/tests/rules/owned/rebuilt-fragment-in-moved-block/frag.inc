@@ -1,1 +1,0 @@
-struct G { int v; };

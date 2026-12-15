@@ -1,2 +1,0 @@
-added lib::g(lib::A, int)
-changed C::f(int)

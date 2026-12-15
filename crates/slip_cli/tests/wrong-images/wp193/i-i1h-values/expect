@@ -1,5 +1,0 @@
-declare ok
-states mismatch
-finding changed other::S
-finding changed other::zz_check_0
-finding derived_changed other::zz_check_0::<value>

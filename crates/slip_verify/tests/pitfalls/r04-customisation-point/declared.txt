@@ -1,1 +1,0 @@
-relocate app::prepare(app::Mine &) => app :: ready

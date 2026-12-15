@@ -1,1 +1,0 @@
-namespace acme { struct Dep {}; }

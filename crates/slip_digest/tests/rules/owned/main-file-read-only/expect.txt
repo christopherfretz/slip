@@ -1,3 +1,0 @@
-# main.cpp rebuilt (WP-118, a unity-build main file): user() is owned and
-# src.h is owned through it; equal, and the entry is relied on.
-relied main.cpp

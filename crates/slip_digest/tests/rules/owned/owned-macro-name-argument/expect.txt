@@ -1,1 +1,0 @@
-# The name is spelled in a.cpp (the argument): owned, equal (verified).

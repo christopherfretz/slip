@@ -1,4 +1,0 @@
-changed S
-added template <int...> decltype(((Ms * Ms) + ...)) S::g()
-removed template <int...> decltype(((Ns * Ms) + ...)) S::g()
-changed p

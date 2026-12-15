@@ -1,2 +1,0 @@
-added lib::not_co_await(o::M &&)
-added lib::not_co_await(o::X)

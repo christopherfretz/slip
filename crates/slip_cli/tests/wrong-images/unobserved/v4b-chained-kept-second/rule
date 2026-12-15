@@ -1,3 +1,0 @@
-relocate b => :: c
-relocate a => :: b
-kept b::y()

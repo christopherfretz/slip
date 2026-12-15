@@ -1,3 +1,0 @@
-added <using n::g>
-added <shadow g>
-added g

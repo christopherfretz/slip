@@ -1,1 +1,0 @@
-changed template <class> decltype(Bq<sizeof (sizeof (f(t)))>::value) g(type-parameter-0-0)

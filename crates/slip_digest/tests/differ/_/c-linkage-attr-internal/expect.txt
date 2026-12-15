@@ -1,4 +1,0 @@
-added b
-added b::f()
-removed a
-removed a::f()

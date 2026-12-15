@@ -1,8 +1,0 @@
-# Every file owned.
-# The post-image still declares the friend in old, as in expect.txt.
-made fresh::peek(old::D<int> &)
-changed old::D
-exact derived
-added old::D::friend old::peek(old::D<int> &)
-added old::D::<friend old::peek(old::D<int> &)>
-removed old::D::<friend old::peek(old::D<int> &)>

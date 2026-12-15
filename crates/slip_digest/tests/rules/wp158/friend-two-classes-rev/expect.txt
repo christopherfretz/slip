@@ -1,7 +1,0 @@
-# WP-158 fix round (review F1), closed in WP-191 (Kiln WP-3686):
-# B<X>, whose friend fr is defined, is instantiated before A<X>, which declares
-# fr again; Kiln now instantiates fr's definition regardless of class
-# instantiation order, so the call u.mf(1L) binds the other overload and the
-# friend's definition unit differs (matching friend-two-classes).
-exact derived
-derived-changed fr(X, D *)::<definition>

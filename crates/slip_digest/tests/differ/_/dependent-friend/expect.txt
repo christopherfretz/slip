@@ -1,5 +1,0 @@
-changed A
-added A::<friend f(A<type-parameter-0-0> *, long)>
-added A::friend f(A<type-parameter-0-0> *, long)
-removed A::<friend f(A<type-parameter-0-0> *, int)>
-removed A::friend f(A<type-parameter-0-0> *, int)

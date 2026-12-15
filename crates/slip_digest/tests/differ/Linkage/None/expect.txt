@@ -1,2 +1,0 @@
-changed (anonymous struct for T)
-changed T

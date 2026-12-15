@@ -1,2 +1,0 @@
-relocate legacy::s() => acme :: =
-kept legacy::s()

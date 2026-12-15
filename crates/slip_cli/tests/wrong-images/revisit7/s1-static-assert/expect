@@ -1,4 +1,0 @@
-declare ok
-states mismatch
-finding removed <static_assert>
-finding added <static_assert>

@@ -1,2 +1,0 @@
-changed A
-derived-changed A::<key_function>

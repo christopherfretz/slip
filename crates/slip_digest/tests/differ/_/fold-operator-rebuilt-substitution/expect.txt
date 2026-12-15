@@ -1,2 +1,0 @@
-exact derived
-added operator+(N::X, N::X)

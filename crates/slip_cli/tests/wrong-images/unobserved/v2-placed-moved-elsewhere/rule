@@ -1,2 +1,0 @@
-relocate legacy => :: acme
-placed legacy::compat()

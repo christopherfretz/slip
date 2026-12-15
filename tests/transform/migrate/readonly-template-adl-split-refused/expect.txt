@@ -1,1 +1,0 @@
-refuse(not_owned) dep/dep.h:10:10 pin legacy::Mine

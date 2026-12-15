@@ -1,3 +1,0 @@
-WP-305 (U1): the right image of keep-all-moved: the directive is retargeted
-(`using namespace acme;`).
-clang++-19 -std=c++20: pre and post both compile; verify accepts.

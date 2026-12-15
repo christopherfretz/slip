@@ -1,2 +1,0 @@
-resolved g<int>(int)::<exception_spec>
-added h()

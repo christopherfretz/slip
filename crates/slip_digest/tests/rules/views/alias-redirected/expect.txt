@@ -1,5 +1,0 @@
-# An owned namespace alias redirected from legacy to acme, which dep.h opens.
-# WP-143: acme has both views; the alias is whole for legacy and takes its alternate: no finding.
-alternate L => L
-use 1 via 1 direct 0
-surplus 1 1

@@ -1,3 +1,0 @@
-resolved A<int>::A()::<exception_spec>
-resolved A<int>::f(int)::<default_argument 0>
-added h()

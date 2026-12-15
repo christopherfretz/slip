@@ -1,4 +1,0 @@
-spec: edits.md §9.5 (main is unsupported)
-from: main
-to: start
-kind: function

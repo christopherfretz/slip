@@ -1,2 +1,0 @@
-changed C::a
-changed C
