@@ -1,0 +1,251 @@
+{
+  "round": 8,
+  "stop_reason": "refusal_free",
+  "planned": 297,
+  "unparsed": 0,
+  "edits": 10020,
+  "edit_set_state": "accepted",
+  "edit_set_id": "bc0ac0aa508c0e65a800f31ee508f45e0329397a1d5d81e73573caa9c7837f15",
+  "basis_id": "ebbd0c02bcc6f08e2e8672f70279c691e22ce85cafe27f73a36c96e96935584a",
+  "basis_verified": true,
+  "stay_set_size": 2378,
+  "pins_added": 0,
+  "lookup_retries": 0,
+  "pins_total": 553,
+  "frozen_added": 0,
+  "frozen_total": 0,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1668,
+  "stayers": 2221,
+  "stay_seeds_by_rule": {
+    "PhysicalFriend": 216,
+    "S1g": 3,
+    "S2": 2,
+    "S4": 482,
+    "S6": 1184,
+    "S7": 491
+  },
+  "t2_entities": [
+    {
+      "key": "008a5aae8ec0e253b2495d5f7aa7a5d16d1fc474a7a3e224f75f483a2bd29a44",
+      "name": "llvm::Value::stripPointerCastsSameRepresentation() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "0fd98374242a77199d566642fc1af63214b0e8ea3f8061680bbadd6fc2db3e38",
+      "name": "llvm::Value::stripPointerCastsAndAliases() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "11eeabefe53f48e42f0c96b7860d1a8169b3358f6bd9cf9996e6e1be3dcc52c1",
+      "name": "llvm::User::operator new(unsigned long, unsigned int, unsigned int)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/User.h"
+    },
+    {
+      "key": "4b65cbff065c24d840308e11bcc0883675624d81bfb822a9273a6b0a12ae9360",
+      "name": "llvm::Value::stripInBoundsConstantOffsets() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "57626e38741daff747a1044e3e51c18cc78263dc1424d0760dec465977f87b74",
+      "name": "llvm::Value::Value(llvm::Type *, unsigned int)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "71fd36301b42fd4df38414e6832e9dacd7d6211946bcc7c9c57ce7835c57a18c",
+      "name": "llvm::Value::getSingleUndroppableUse()",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "8631dc58aa7b5555d1f831d304e7d5f447eed7aae6e49b41dcb776cfb4709b51",
+      "name": "llvm::Value::stripAndAccumulateConstantOffsets(const llvm::DataLayout &, llvm::APInt &, bool, bool, llvm::function_ref<bool (llvm::Value &, llvm::APInt &)>) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "865c910508465d08fd415f3de351bcbb9f57af4c2ce9c0d9ab9fc55c11424128",
+      "name": "llvm::Value::print(llvm::raw_ostream &, bool) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "8d65c8c65854cf33d0b58da7a834232e5e52fcc210fc6aed82756659653b6f16",
+      "name": "llvm::Value::~Value()",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "9bfcf83c213b2efc11bf4b05f4d4312cd1cf8d10d8dd66ce1bcfc35e9684a705",
+      "name": "llvm::Value::deleteValue()",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "a5ec0444b8cfdd53adfcc9d1363a049daf3986c8712438754839860568055d43",
+      "name": "llvm::Value::getMetadata(llvm::StringRef) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "b99dc8844a579246c5e374f98d7b079de3a0518eb2ab9c5f5fa65d8c963c183b",
+      "name": "llvm::User::operator new(unsigned long)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/User.h"
+    },
+    {
+      "key": "cbb1e8a0b51ec405ce9dfcd5efb50c4136280a1db83578b02dfcff0efe79a35f",
+      "name": "llvm::Value::stripPointerCasts() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "cd8c2715521bd798bf3a1552622fee9204f0a8537b66dda47c3438cc741964f3",
+      "name": "llvm::Value::DoPHITranslation(const llvm::BasicBlock *, const llvm::BasicBlock *) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "cea0e690075dbb331b27542345c498f0d8904ba1cd1f43af769064ebd7325b6e",
+      "name": "llvm::Value::getMetadataImpl(unsigned int) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "d0155ef1c7d45741360840058833d1d7f2f322a1e332ef1a4b51acbef90ca347",
+      "name": "llvm::Value::getUniqueUndroppableUser()",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "d274004e748865c280944a3517e26ccef24e27a05082c0043ba0d22e693b8e75",
+      "name": "llvm::User::operator new(unsigned long, unsigned int)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/User.h"
+    },
+    {
+      "key": "d7f4a20187dc344567a1a40cc80e99e08681477f7811276e9d8ba7506c1a252c",
+      "name": "llvm::Value::stripPointerCastsForAliasAnalysis() const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    },
+    {
+      "key": "db13e132da9624350d989539b7f47f7103a488fc7d84f335f33c78894cc7e573",
+      "name": "llvm::User::operator delete(void *)",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/User.h"
+    },
+    {
+      "key": "fddfae30acd56f3ef10ebed32ea35b722a1750d47c02209dde10d15eadaeb706",
+      "name": "llvm::Value::stripInBoundsOffsets(llvm::function_ref<void (const llvm::Value *)>) const",
+      "declaration": "$CORPUS/llvm/src/llvm/include/llvm/IR/Value.h"
+    }
+  ],
+  "sites_by_reason": {},
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 0,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "hf_uncovered_stayers": 0,
+  "hf_uncovered_macro_stayers": 0,
+  "hf_span_roots": 0,
+  "macro_held": 0,
+  "macro_block_new_pins_by_cause": {},
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 873,
+  "macro_edited_t2": 11,
+  "block_refusals": {},
+  "requalify_refusals": {},
+  "contested": {},
+  "indeterminate": {
+    "unaccounted": 86948
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 1254,
+  "wrap_causes": {},
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 2854570763719,
+  "peak_rss_max": 345395200,
+  "peak_rss_sum": 345395200,
+  "physical_friend_links": 236,
+  "m4.rq.judge.offered_refusals": 40,
+  "m4.rq.judge.joined": 40,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 40,
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "m4.rq.judge.blinded": 0,
+  "m4.rq.judge.pre_pin": {},
+  "m4.rq.judge.pair_fallback": 0,
+  "m4.rq.judge.pair_pins": 0,
+  "m4.rq.judge.passes": 1,
+  "judge_passes": [
+    {
+      "verify_round": 9223372036854775809,
+      "verify_cpu_ns": 1959840000000,
+      "overlay": "88dea00ed0e1bcbf614885b9fca2cc9880fcb71035fd9f4217c87fb440df5b3c",
+      "preview": false,
+      "sites_by_class": {
+        "spell_rejected:admit_image_lookup_failed": 40
+      },
+      "m4.rq.cert.plan": 0,
+      "m4.rq.cert.post": 40,
+      "m4.rq.judge.refuted": 0,
+      "m4.rq.judge.unobserved": 0,
+      "m4.rq.judge.blinded": 0,
+      "judge_unattributed": 27,
+      "judge_unattributed_observers": [
+        "052727e8a2facf29c752519137f5618f693084a2ccac3bd165abe84ad5439313",
+        "0fd3eb9db321eda5b07330f07e5313ae41a049b735c5c82b7dcd336174edb9f3",
+        "2c39cbef2d33c09dce150714a31b7b730f2c948c116f70dc0fb0221e61af348a",
+        "3580202be9e552bdfbbe978d718c97c934f8ae43eb9217b53a5c88ce823eb32e",
+        "39232b5e01bb1249240a857534bdabd1a91ce2e82055befc644dae19028e34ee",
+        "4b9c701273d2013857a3a42cad61d6d85e5a637af1dbdd775d60b933222a9faf",
+        "4e128ecbb39974207d3bc96e34848b376b45410efcf9d081b73d4f6e90b56ebe",
+        "53cd627adfd6d1b2fb26dca13ac8fc073c7759c06611fabcd8cc67ac1cddff15",
+        "578d7014c5e4b39f67517c1e42672894cd6f55bdcd89af6fac6d3144eabe92f6",
+        "58e21c8935eafc6b0da8c3b18c5d9ce26027a05f5db1fc21315ef54e08134b9b",
+        "6152c39d8be25348efc46c042b1e197b76d50dc8fde7139cb2cc24b43e9a04c2",
+        "62875d4ec10bd9b71de62e88dba9959391c4ea83c5da26b5dc8ccab2d987cb06",
+        "63febb8ff1d21f9c00897c920b1af372cf13fe776712ff71e4943a584ee22cfd",
+        "6a5ce4274d3d971eb915227808914c37dc49e334a784fc6e8dce74b7227d639a",
+        "7ced8343ded8a2d9a1e5ea9b6ecdd9f070c732ea5545a536027768eb5c5a825d",
+        "88abb21aad8aad02bf03721f87ab0975509f8694054c3ab7f2eeb6da29e3947d",
+        "99cc3dbf3cf458851f8470103db273b57bbc4cc06b9f57c747a52d71e1fe9865",
+        "9afe27242c87f9950905aa2c8e1753000a390672ab57edaf3270fe10abd3a74f",
+        "a3415cedc54de5745bd888c15c3cfb60f45b8c557903491c0a0cb9beffb45ac7",
+        "a7cbfb8cd13b55c855105940ac41f02c68d69d8994855d2a3b9b42e0a3b3a109",
+        "b6a9c16f97fea6aa90ae6365f25f661e4d9ba7dd725a377ef48b1555119f2e4e",
+        "bc1940884f92fa102eb94e63bca115897a881bb72db820f6d5d3995dde9e1cd4",
+        "c1cbe04456c97c6ea5c5d0b16ccc7243a0d86cee71ae4aab6db1dea1fc7c1891",
+        "df8e68479d78fd2151f0bf25eacae57329d8ab7c36c8b97c0701ef0edac9e910",
+        "e1603e97fc8b277ff51f7e90975506ce6d594228e5a18f21be1e30b4123ff420",
+        "fb56cfd27914d85801db0840e379173e0fa232fefef96b35c7d7b836f9362814",
+        "fed037c715ae2a7342725ff15c20cc980ae6daaca2c5811eb763affe423981ad"
+      ]
+    }
+  ],
+  "judge_unattributed": 27,
+  "judge_unattributed_observers": [
+    "052727e8a2facf29c752519137f5618f693084a2ccac3bd165abe84ad5439313",
+    "0fd3eb9db321eda5b07330f07e5313ae41a049b735c5c82b7dcd336174edb9f3",
+    "2c39cbef2d33c09dce150714a31b7b730f2c948c116f70dc0fb0221e61af348a",
+    "3580202be9e552bdfbbe978d718c97c934f8ae43eb9217b53a5c88ce823eb32e",
+    "39232b5e01bb1249240a857534bdabd1a91ce2e82055befc644dae19028e34ee",
+    "4b9c701273d2013857a3a42cad61d6d85e5a637af1dbdd775d60b933222a9faf",
+    "4e128ecbb39974207d3bc96e34848b376b45410efcf9d081b73d4f6e90b56ebe",
+    "53cd627adfd6d1b2fb26dca13ac8fc073c7759c06611fabcd8cc67ac1cddff15",
+    "578d7014c5e4b39f67517c1e42672894cd6f55bdcd89af6fac6d3144eabe92f6",
+    "58e21c8935eafc6b0da8c3b18c5d9ce26027a05f5db1fc21315ef54e08134b9b",
+    "6152c39d8be25348efc46c042b1e197b76d50dc8fde7139cb2cc24b43e9a04c2",
+    "62875d4ec10bd9b71de62e88dba9959391c4ea83c5da26b5dc8ccab2d987cb06",
+    "63febb8ff1d21f9c00897c920b1af372cf13fe776712ff71e4943a584ee22cfd",
+    "6a5ce4274d3d971eb915227808914c37dc49e334a784fc6e8dce74b7227d639a",
+    "7ced8343ded8a2d9a1e5ea9b6ecdd9f070c732ea5545a536027768eb5c5a825d",
+    "88abb21aad8aad02bf03721f87ab0975509f8694054c3ab7f2eeb6da29e3947d",
+    "99cc3dbf3cf458851f8470103db273b57bbc4cc06b9f57c747a52d71e1fe9865",
+    "9afe27242c87f9950905aa2c8e1753000a390672ab57edaf3270fe10abd3a74f",
+    "a3415cedc54de5745bd888c15c3cfb60f45b8c557903491c0a0cb9beffb45ac7",
+    "a7cbfb8cd13b55c855105940ac41f02c68d69d8994855d2a3b9b42e0a3b3a109",
+    "b6a9c16f97fea6aa90ae6365f25f661e4d9ba7dd725a377ef48b1555119f2e4e",
+    "bc1940884f92fa102eb94e63bca115897a881bb72db820f6d5d3995dde9e1cd4",
+    "c1cbe04456c97c6ea5c5d0b16ccc7243a0d86cee71ae4aab6db1dea1fc7c1891",
+    "df8e68479d78fd2151f0bf25eacae57329d8ab7c36c8b97c0701ef0edac9e910",
+    "e1603e97fc8b277ff51f7e90975506ce6d594228e5a18f21be1e30b4123ff420",
+    "fb56cfd27914d85801db0840e379173e0fa232fefef96b35c7d7b836f9362814",
+    "fed037c715ae2a7342725ff15c20cc980ae6daaca2c5811eb763affe423981ad"
+  ]
+}

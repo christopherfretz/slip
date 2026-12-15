@@ -1,0 +1,1 @@
+Hub run -218 r2 1a7d394df on Kiln bc441d23d, target support (SupportTests closure), census off (pre-census head). Outcome: moved 42.9% (1668/3889), wrong 0, verified 16, vbo 138, indet 96, verify_rejected 21, refused 15, 8 rounds, 553 pins. Paths: $CORPUS = corpus root; binary records rewritten in place (same length).
