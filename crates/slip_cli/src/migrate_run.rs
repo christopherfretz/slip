@@ -68,6 +68,7 @@ mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
 pub(crate) mod placement;
+pub(crate) mod placement_census;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -156,6 +157,8 @@ struct RoundSummary {
     wrap_causes: BTreeMap<String, u64>,
     /// Kiln WP-5271 assumptions on successful W1 cut queries, by root and observer.
     placement_assumptions: BTreeMap<String, u64>,
+    /// Full placement hazard census summary, when diagnostics were requested.
+    placement_hazards: Option<Value>,
     judge: Option<judge::Counts>,
     fold_error: Option<String>,
     /// The fold error's own text (WP-378): `fold_error` is its stable kind, this
@@ -456,6 +459,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // number of directives in the plan's files.
     let mut growth_rounds = 0u64;
     let mut round = 0u64;
+    let census_requested = std::env::var_os("SLIP_PLACEMENT_HAZARD_CENSUS").as_deref()
+        == Some(std::ffi::OsStr::new("1"));
     while round < a.max_rounds + growth_rounds {
         round += 1;
         let round_start = Instant::now();
@@ -534,6 +539,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     wraps: 0,
                     wrap_causes: BTreeMap::new(),
                     placement_assumptions: BTreeMap::new(),
+                    placement_hazards: None,
                     judge: (a.judge_rounds > 0).then(judge::Counts::default),
                     fold_error: Some(reason.clone()),
                     fold_error_detail: Some(e.to_string()),
@@ -583,6 +589,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let sites_dir = scratch.join(format!("migrate-sites-r{round}"));
         fs::create_dir(&sites_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", sites_dir.display())))?;
+        let census_enabled = if census_requested {
+            match fs::File::create(sites_dir.join(placement_census::MARKER)) {
+                Ok(_) => true,
+                Err(e) => {
+                    let _ = writeln!(err, "slip: placement census: {e}");
+                    false
+                }
+            }
+        } else {
+            false
+        };
 
         let mut map = |round, dir: &Path, judge| {
             run_plan_map(
@@ -759,6 +776,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
             }
         }
+        let placement_hazards = if census_enabled {
+            match placement_census::collect(&store, &sites_dir, round, &selected) {
+                Ok(summary) => Some(summary),
+                Err(e) => {
+                    let _ = writeln!(err, "slip: placement census: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let _ = fs::remove_dir_all(&sites_dir);
 
         let failed: BTreeSet<_> = tracks
@@ -1036,6 +1064,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wraps: counts.wraps,
             wrap_causes: counts.wrap_causes,
             placement_assumptions,
+            placement_hazards,
             judge: (a.judge_rounds > 0).then_some(judge_counts),
             fold_error: None,
             fold_error_detail: None,
@@ -2125,6 +2154,9 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     ];
     if rs.physical_friend_links > 0 {
         fields.push(("physical_friend_links", json_u64(rs.physical_friend_links)));
+    }
+    if let Some(census) = &rs.placement_hazards {
+        fields.push(("placement_hazards", census.clone()));
     }
     if let Some(judge) = &rs.judge {
         fields.extend(judge_fields(judge));
