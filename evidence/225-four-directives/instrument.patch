@@ -1,0 +1,59 @@
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 7cf9cfb2c..6eb6c7fac 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -807,4 +807,5 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                                     // WP-351: the pairs on its routes are not written.
+                                     if !pins.paired_movers.is_empty() {
++                                        eprintln!("wpD unpair {} {lo}..{hi} {wrapped} {:?} {:?}",unit.sm().file_name(file).rsplit('/').next().unwrap(),retained.map(|p|p.map(|_|())),route_pairs(row,after_image));
+                                         unpair.extend(route_pairs(row, after_image));
+                                     }
+@@ -1061,4 +1062,5 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                     // still refused when it would be edited without them.
+                     if reason == Reason::Rebuilt {
++                        eprintln!("wpD rebuilt {} {}..{} {:?}",unit.sm().file_name(at.file).rsplit('/').next().unwrap(),at.lo,at.hi,route_pairs(row,after_image));
+                         unpair.extend(route_pairs(row, after_image));
+                     }
+diff --git a/crates/slip_refactor/src/relocate/requalify/retained.rs b/crates/slip_refactor/src/relocate/requalify/retained.rs
+index 733fd0117..61c29571d 100644
+--- a/crates/slip_refactor/src/relocate/requalify/retained.rs
++++ b/crates/slip_refactor/src/relocate/requalify/retained.rs
+@@ -405,4 +405,10 @@ pub(super) fn session<'u>(
+         })));
+     }
++    if let Err(failure) = &result
++        && let Some((file, byte)) = failure.boundary.and_then(|loc| sm.offset_of(loc))
++    {
++        eprintln!("wpD boundary {} {byte} {:?}", sm.file_name(file).rsplit('/').next().unwrap(),failure.reason);
++    }
++    eprintln!("wpD session {:?} additions={}",result.as_ref().map(|_|()),additions.len());
+     Ok(Some(result))
+ }
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index bb23f3d75..85178ba15 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -750,4 +750,5 @@ fn retained_declarator(
+     let sm = ask.unit.sm();
+     let unrooted = query(MemberDeclaratorForm::Unrooted);
++    eprintln!("wpD member {} {lo}..{hi} is_member={member} {:?}",sm.file_name(file).rsplit('/').next().unwrap(),unrooted.as_ref().map(|_|()));
+     if let Ok(edit) = &unrooted
+         && let Some(UnchangedDeclarator::CLanguageLinkage(_)) = edit.unchanged
+diff --git a/crates/slip_refactor/src/relocate/requalify/udir.rs b/crates/slip_refactor/src/relocate/requalify/udir.rs
+index fd15ba0f8..f639dbfba 100644
+--- a/crates/slip_refactor/src/relocate/requalify/udir.rs
++++ b/crates/slip_refactor/src/relocate/requalify/udir.rs
+@@ -209,4 +209,5 @@ pub(super) fn after_image<L: BasisPartLoader>(
+         };
+         let after = decision.after;
++        eprintln!("wpD basis {d:?} {off} {after:?}");
+         if after == DirectiveAfter::Keep {
+             continue;
+@@ -883,4 +884,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
+                 ),
+             ];
++            for (d,(path,off)) in &sites {
++                eprintln!("wpD image {} {d:?} {off} {:?} withheld={} demoted={} fallen={}", String::from_utf8_lossy(path).rsplit('/').next().unwrap(), set.get(d).map(|a|a.after),withheld.contains_key(d),demoted.contains_key(d),fallen.contains(d));
++            }
+             return Ok((classifier, out, Image { set, withheld, demoted, sites }, counters));
+         }
