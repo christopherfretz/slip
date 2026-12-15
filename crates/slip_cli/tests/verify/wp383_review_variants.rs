@@ -10,7 +10,8 @@
 //! verify. Each relocates `legacy` to `::acme` while the
 //! dependency keeps a `legacy::X` of the same size as the owned `::X`. The
 //! bad image leaves `X` as written (in `acme` it names the owned one), so it
-//! must never verify; the good image (`legacy::X`) should verify.
+//! must fail comparison. The qualified side preserves the operand. Only a
+//! rebuilt definition can also discharge its ABI obligation (WP-453).
 
 use super::wp327_namespace_operands::verify_files;
 use super::{Value, groups, str_at};
@@ -38,6 +39,21 @@ fn sides(head: &str, body: &str, tail: &str) -> [String; 3] {
 /// The bad image must not verify (a wrong image verifying is the fail-open);
 /// the good image must verify.
 fn probe(name: &str, head: &str, body: &str, tail: &str, extra: &[(&str, &str)]) {
+    probe_pair(name, head, body, tail, extra, false);
+}
+
+fn extern_probe(name: &str, head: &str, body: &str, tail: &str, extra: &[(&str, &str)]) {
+    probe_pair(name, head, body, tail, extra, true);
+}
+
+fn probe_pair(
+    name: &str,
+    head: &str,
+    body: &str,
+    tail: &str,
+    extra: &[(&str, &str)],
+    missing_provider: bool,
+) {
     let [pre, post_bad, post_good] = sides(head, body, tail);
     let run = |tag: &str, post: &str| -> (super::Out, Value) {
         let post_x = if tag == "good" { "legacy::X" } else { "X" };
@@ -57,7 +73,13 @@ fn probe(name: &str, head: &str, body: &str, tail: &str, extra: &[(&str, &str)])
     let good_verdict = str_at(&report_g, "verdict").to_owned();
     eprintln!("PROBE {name} good: verdict {good_verdict} groups {:?}", groups(&report_g));
     assert_ne!(bad_verdict, "verified", "{name}: WRONG IMAGE VERIFIED: {out:?}");
-    assert_eq!(good_verdict, "verified", "{name}: good image not verified: {out_g:?}");
+    if missing_provider {
+        // A global ABI refusal must never mask loss of the operand finding.
+        assert!(!groups(&report).is_empty(), "{name}: {out:?}");
+        super::wp383_explicit_instantiation::assert_missing_provider(&out_g, &report_g);
+    } else {
+        assert_eq!(good_verdict, "verified", "{name}: good image not verified: {out_g:?}");
+    }
 }
 
 #[test]
@@ -227,7 +249,7 @@ fn wp383_rv_variable_template_array_type() {
 
 #[test]
 fn wp383_rv2_extern_class_alone() {
-    probe(
+    extern_probe(
         "r2-extern_class_alone",
         "",
         "template <int N> struct C { int f() { return N; } };\nextern template struct C<sizeof($X)>;\n",
@@ -238,7 +260,7 @@ fn wp383_rv2_extern_class_alone() {
 
 #[test]
 fn wp383_rv2_extern_function_alone() {
-    probe(
+    extern_probe(
         "r2-extern_function_alone",
         "",
         "template <int N> int at() { return N; }\nextern template int at<sizeof($X)>();\n",
@@ -249,7 +271,7 @@ fn wp383_rv2_extern_function_alone() {
 
 #[test]
 fn wp383_rv2_extern_variable_alone() {
-    probe(
+    extern_probe(
         "r2-extern_variable_alone",
         "",
         "template <int N> int va = N;\nextern template int va<sizeof($X)>;\n",
@@ -260,7 +282,7 @@ fn wp383_rv2_extern_variable_alone() {
 
 #[test]
 fn wp383_rv2_extern_member_class_alone() {
-    probe(
+    extern_probe(
         "r2-extern_member_class_alone",
         "",
         "template <int N> struct O { struct In { int h() { return N; } }; };\nextern template struct O<sizeof($X)>::In;\n",
@@ -327,7 +349,7 @@ fn wp383_rv2_prototype_param_default_free() {
 /// An `extern template` of a function in an owned header included twice.
 #[test]
 fn wp383_rv2_extern_function_header_twice() {
-    probe(
+    extern_probe(
         "r2-extern_function_header_twice",
         "",
         "template <int N> int at() { return N; }\n",
@@ -339,7 +361,7 @@ fn wp383_rv2_extern_function_header_twice() {
 /// An `extern template` of a class in an owned header included twice.
 #[test]
 fn wp383_rv2_extern_class_header_twice() {
-    probe(
+    extern_probe(
         "r2-extern_class_header_twice",
         "",
         "template <int N> struct C { int f() { return N; } };\n",
@@ -416,7 +438,7 @@ fn wp383_rv3_class_prototype_argument() {
 
 #[test]
 fn wp383_rv3_extern_class_prototype_argument() {
-    probe(
+    extern_probe(
         "r3-extern-class-proto",
         "",
         "template <class F> struct K { int f() { return 0; } };\nextern template struct K<void (*)($X)>;\n",
@@ -427,7 +449,7 @@ fn wp383_rv3_extern_class_prototype_argument() {
 
 #[test]
 fn wp383_rv3_extern_class_decltype() {
-    probe(
+    extern_probe(
         "r3-extern-class-decltype",
         "",
         "template <int N> struct C { int f() { return N; } };\nextern template struct C<sizeof(decltype($X{}))>;\n",

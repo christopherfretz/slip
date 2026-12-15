@@ -2072,24 +2072,7 @@ fn check_stay_explanation(c_linkage: bool) {
                  + legacy::dead({}) + legacy::t<char>('x'); }\n";
     fs::write(src.join("h.h"), h).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
-    let policy = root.join("policy.txt");
-    fs::write(&policy, "stay legacy::s()\n").unwrap();
-    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
-    args.push(cdb.into());
-    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
-    args.push(src.into());
-    for (flag, path) in [
-        ("--policy", policy),
-        ("--store", root.join("store")),
-        ("--summary", root.join("summary.json")),
-    ] {
-        args.push(flag.into());
-        args.push(path.into());
-    }
-    args.extend(os(&["-j", "1"]));
-    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let summary = run_migrate(&root, &src, &["a.cpp"], Some("stay legacy::s()\n"), None);
     let text = fs::read_to_string(root.join("store").join("stay-explain.1")).unwrap();
     assert_dead_reach_lost(&root, &text, c_linkage);
     // Each line without its key column and with the `at` file reduced to its name.
@@ -2124,7 +2107,6 @@ fn check_stay_explanation(c_linkage: bool) {
     );
     // WP-404 (F5): the census counts per rule and arm, without the arm's per-unit
     // detail: `legacy::C`'s `member[…]` is `S2:member`.
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let Some(Value::Object(by_rule)) =
         get_field(&summary, "stayer_census").and_then(|c| get_field(c, "by_rule"))
     else {

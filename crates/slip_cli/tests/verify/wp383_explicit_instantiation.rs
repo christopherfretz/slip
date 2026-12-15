@@ -7,7 +7,8 @@
 //! directive's `X` (or `W`) is left as written, so in `acme` it names the
 //! owned one: the program clang 19 builds still runs, and the image must
 //! not verify. On the good side the name is qualified, `legacy::X`, and
-//! the image verifies.
+//! the operand comparison succeeds. An extern instantiation without a
+//! definition still fails the separate ABI proof (WP-453).
 
 use super::wp327_namespace_operands::{assert_verified, verify_files};
 use super::{Value, assert_verdict, groups};
@@ -38,7 +39,7 @@ fn sides(head: &str, body: &str, tail: &str) -> [String; 3] {
 /// The bad image is not verified, with exactly `bad` as its findings'
 /// groups (`(kind, name)`), and the good image verifies.
 fn check(name: &str, body: &str, bad: &[(&str, &str)]) {
-    check_files(name, "", body, "", &[], bad);
+    check_files(name, "", body, "", &[], bad, assert_verified);
 }
 
 fn check_files(
@@ -48,6 +49,7 @@ fn check_files(
     tail: &str,
     extra: &[(&str, &str)],
     bad: &[(&str, &str)],
+    check_good: fn(&super::Out, &Value),
 ) {
     let [pre, post_bad, post_good] = sides(head, body, tail);
     let side = |post: &str, post_x: &str| -> Vec<(String, String, String)> {
@@ -70,7 +72,23 @@ fn check_files(
         bad.iter().map(|&(k, n)| (k.to_owned(), n.to_owned())).collect();
     assert_eq!(groups(&report), want, "{name}: {out:?}");
     let (out, report) = run("good", &post_good);
-    assert_verified(&out, &report);
+    check_good(&out, &report);
+}
+
+/// WP-453. The fully qualified operand retains its meaning. An extern
+/// instantiation alone still leaves the changed symbol without a definition.
+pub(super) fn assert_missing_provider(out: &super::Out, report: &Value) {
+    assert_verdict(out, report, "not_verified");
+    assert_eq!(super::states(report), [1, 0, 0, 0, 0, 0, 0], "{out:?}");
+    assert!(groups(report).is_empty(), "{out:?}");
+    let findings = super::get(report, "abi_findings").as_array().unwrap();
+    assert!(
+        !findings.is_empty()
+            && findings.iter().all(|r| {
+                r.as_str().is_some_and(|s| s.ends_with("no definition in closed world"))
+            }),
+        "{out:?}"
+    );
 }
 
 fn changed(unit: &str) -> (&str, &str) {
@@ -156,10 +174,14 @@ fn wp383_member_template() {
 
 #[test]
 fn wp383_extern_template() {
-    check(
+    check_files(
         "extern",
+        "",
         "template <int N> int at() { return N; }\nextern template int at<sizeof($X)>();\n",
+        "",
+        &[],
         &[changed("legacy::at<4>()::<operands>")],
+        assert_missing_provider,
     );
 }
 
@@ -247,6 +269,7 @@ fn wp383_extern_template_in_a_header_included_twice() {
         "#include \"inst.h\"\n#include \"inst.h\"\n",
         &[("inst.h", "namespace $NS { extern template int at<sizeof($X)>(); }\n")],
         &[changed("legacy::at<4>()::<operands>")],
+        assert_missing_provider,
     );
 }
 

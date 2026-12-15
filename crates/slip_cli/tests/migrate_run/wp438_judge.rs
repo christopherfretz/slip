@@ -350,9 +350,16 @@ fn wp438_pins_the_guarded_pair_when_its_refold_still_does_not_parse() {
 fn wp438_default_limits_keep_an_unchecked_pair_out_of_the_final_patch() {
     let root = test_root("wp438-default-limits-pair-patch");
     let summary = run(&root, "2", &pair_with_failed_recheck(), "", PAIR_FILES);
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("+using namespace ::legacy::yaml;"), "{patch}");
-    assert!(!patch.contains("+namespace acme::yaml"), "{patch}");
+    // WP-453 checks the remaining candidate after the guarded pair is
+    // pinned. The deliberately failing assertion blocks publication.
+    let held = fs::read_to_string(root.join("store/stay-explain.3")).unwrap();
+    assert!(held.contains("S6\tpin\tlegacy::yaml::late_mover()\t"), "{held}");
+    let reason = fs::read_to_string(root.join("store/abi-explain.3")).unwrap();
+    assert!(reason.contains("post-image ABI parse failed"), "{reason}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("refused"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert!(get_str(&summary, "overlay").is_none());
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
     assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(1), "{summary:?}");
     assert!(count(&summary, "m4.rq.judge.pair_pins") > 0, "{summary:?}");
 }
@@ -486,9 +493,14 @@ fn wp438_pins_a_blinded_refusal_when_the_judge_stops() {
     assert_eq!(get_u64(blinded, "judge_unattributed"), Some(1), "{blinded:?}");
     assert_eq!(get_u64(blinded, "pins_added"), Some(1), "{blinded:?}");
     assert_eq!(count(&summary, "fallback_added"), 0, "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("namespace acme"), "{patch}");
-    assert!(!patch.contains("return acme::pick(t);"), "{patch}");
+    // The judge still pins pick. ABI replay cannot certify the remaining
+    // ambiguous image even after the last local mover is pinned (WP-453).
+    let held = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
+    assert!(held.contains("S6\tpin\tlegacy::pick\t"), "{held}");
+    let reason = fs::read_to_string(root.join("store/abi-explain.3")).unwrap();
+    assert!(reason.contains("post-image ABI parse failed"), "{reason}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"));
+    assert!(get_str(&summary, "overlay").is_none());
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
