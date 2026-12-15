@@ -916,7 +916,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let retries = lookup_retries(&edit_set, &pins.adopted, &pins.retried_openings);
         let mut deferred = judge::places(&edit_set, &judge_counts.deferred);
         deferred.extend(retries.keys().copied());
-        let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
+        let mut refusal_pins =
+            collect_refusal_pins_deferring(&edit_set, &contests, &deferred, &retries);
         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
         let stringized_blocked =
             final_judged.is_none() && judge_counts.pin_unchecked_stringized(&edit_set)?;
@@ -924,7 +925,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             refusal_pins.has_blocking_refusal = true;
             refusal_pins.pin_keys.extend(&judge_counts.stringized_pins);
         }
-        let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
+        let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred, &retries);
         // A round that grows the fallback set takes no pins, so it splits none.
         let split = if refusal_pins.fallback_grows {
             PinSplit::default()

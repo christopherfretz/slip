@@ -16,40 +16,40 @@ CASES = {
 }
 
 
-def check(folder, case, treatment):
+def check(folder, case, treatment, cases=CASES):
     summary = json.loads((folder / "summary.json").read_bytes())
     report = json.loads((folder / "verify-report.json").read_bytes())
     assert all(summary[k] == report[k] for k in ("plan", "overlay"))
     assert report["closed_world_effective"]
     assert summary["stop_reason"] == "refusal_free"
     assert report["observers"]["plan"] == report["observers"]["selected"] == 1
-    assert report["outcome_verdict"] == CASES[case][2]
-    assert report["findings"]["total"] == CASES[case][3]
-    assert sum(row["indeterminate"] for row in report.get("not_verified", [])) == CASES[case][3]
-    if case == "Endian":
+    assert report["outcome_verdict"] == cases[case][2]
+    assert report["findings"]["total"] == cases[case][3]
+    assert sum(row["indeterminate"] for row in report.get("not_verified", [])) == cases[case][3]
+    if cases[case][2] == "verified":
         assert report["verdict"] == "verified"
     spellings = report["spellings"]
     assert spellings["passed"] == spellings["obligations"] and not spellings["failed"]
     movers = set(summary["sides"]["movers"])
     got = len(movers), summary["pins_added"], summary["rounds_run"], spellings["passed"]
-    assert got == CASES[case][int(treatment)], (case, got)
+    assert got == cases[case][int(treatment)], (case, got)
     return movers
 
 
-def run(args, case, folder, binary):
+def run(args, case, folder, binary, caller=None, rules="stay llvm::finish\n"):
     folder.mkdir(parents=True)
     root = args.llvm
-    source = "MD5" if case == "Endian" else case
+    source = "MD5" if case == "Endian" or caller else case
     db = args.database.read_text().replace("$CORPUS/llvm", str(root))
     row, = [x for x in json.loads(db) if x["file"].endswith("/lib/Support/" + source + ".cpp")]
     ownership = ["--owned", root / "src/llvm", "--rebuilt", root / "build"]
     policy = []
-    if case == "Endian":
-        src = Path(__file__).resolve().with_name("endian.cpp")
+    if case == "Endian" or caller:
+        src = caller or Path(__file__).resolve().with_name("endian.cpp")
         row["command"] = row["command"].replace(row["file"], shlex.quote(str(src)))
         row["file"] = str(src)
         ownership.extend(["--owned", src])
-        (folder / "policy").write_text("stay llvm::finish\n")
+        (folder / "policy").write_text(rules)
         policy = ["--policy", "policy"]
     (folder / "db.json").write_text(json.dumps([row]))
 

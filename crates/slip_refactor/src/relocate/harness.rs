@@ -286,7 +286,7 @@ pub fn directive_contests(edit_set: &EditSet) -> DirectiveContests {
 /// plan's directive fallback set cures) still block but pin nothing and are never
 /// `pin none`.
 pub fn collect_refusal_pins_except(edit_set: &EditSet, cured: &DirectiveContests) -> RefusalPins {
-    collect_refusal_pins_deferring(edit_set, cured, &BTreeSet::new())
+    collect_refusal_pins_deferring(edit_set, cured, &BTreeSet::new(), &BTreeMap::new())
 }
 
 /// Ignore candidate-site pins for this fold while retaining its refused state.
@@ -294,6 +294,7 @@ pub fn collect_refusal_pins_deferring(
     edit_set: &EditSet,
     cured: &DirectiveContests,
     deferred: &BTreeSet<Place>,
+    retries: &BTreeMap<Place, Digest>,
 ) -> RefusalPins {
     let mut out = RefusalPins::default();
     if edit_set.state == SetState::Accepted {
@@ -309,7 +310,7 @@ pub fn collect_refusal_pins_deferring(
         blocking_sites += 1;
         if let Some(fi) = r.file {
             let at = Place { file: fi, lo: r.lo, hi: r.hi };
-            if r.macro_site.is_none() && can_defer(r.cause, r.reason) && deferred.contains(&at) {
+            if can_defer(r.cause, r.reason, r.macro_site.is_some(), at, deferred, retries) {
                 continue;
             }
             if r.cause == Cause::Contested && cured.ranges.contains(&at) {
@@ -445,7 +446,7 @@ pub fn pins_by_class(edit_set: &EditSet) -> PinsByClass {
 /// [`pins_by_class`], where the refusals of `cured` (WP-361) are of the class
 /// [`PinsByClass::FALLBACK`] and pin nothing (never `pin none`).
 pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> PinsByClass {
-    pins_by_class_deferring(edit_set, cured, &BTreeSet::new())
+    pins_by_class_deferring(edit_set, cured, &BTreeSet::new(), &BTreeMap::new())
 }
 
 /// Classify only the pins available to this fold.
@@ -453,15 +454,15 @@ pub fn pins_by_class_deferring(
     edit_set: &EditSet,
     cured: &DirectiveContests,
     deferred: &BTreeSet<Place>,
+    retries: &BTreeMap<Place, Digest>,
 ) -> PinsByClass {
     let mut out = PinsByClass::default();
     if edit_set.state == SetState::Accepted {
         return out;
     }
     let mut note = |cause: Cause, reason: Reason, site: Option<PinSite>, in_macro: bool| {
-        if !in_macro
-            && can_defer(cause, reason)
-            && matches!(site, Some(PinSite::Range(at)) if deferred.contains(&at))
+        if let Some(PinSite::Range(at)) = site
+            && can_defer(cause, reason, in_macro, at, deferred, retries)
         {
             return;
         }
@@ -519,7 +520,9 @@ pub fn pins_by_class_deferring(
             continue;
         }
         let place = r.file.map(|file| Place { file, lo: r.lo, hi: r.hi });
-        if r.macro_site.is_none() && place.is_some_and(|p| deferred.contains(&p)) {
+        if place.is_some_and(|at| {
+            can_defer(r.cause, r.reason, r.macro_site.is_some(), at, deferred, retries)
+        }) {
             continue;
         }
         let class = spell_class(place.and_then(|p| codes.get(&p)));
@@ -531,8 +534,26 @@ pub fn pins_by_class_deferring(
     out
 }
 
-fn can_defer(cause: Cause, reason: Reason) -> bool {
-    matches!((cause, reason), (Cause::SiteRefused, Reason::SpellRejected) | (Cause::Divergent, _))
+fn can_defer(
+    cause: Cause,
+    reason: Reason,
+    in_macro: bool,
+    at: Place,
+    deferred: &BTreeSet<Place>,
+    retries: &BTreeMap<Place, Digest>,
+) -> bool {
+    // A judge candidate alone never defers an argument. Require the
+    // independent opening receipt for this exact refused range.
+    if in_macro {
+        return cause == Cause::SiteRefused
+            && reason == Reason::SpellRejected
+            && retries.contains_key(&at);
+    }
+    deferred.contains(&at)
+        && matches!(
+            (cause, reason),
+            (Cause::SiteRefused, Reason::SpellRejected) | (Cause::Divergent, _)
+        )
 }
 
 /// WP-404: the `spell_rejected` codes of a reduced [`EditSet`]'s refused sites, from
@@ -555,6 +576,7 @@ pub fn spell_rejected_codes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<Stri
 /// A replacement at this exact argument site relies on the split stringization certificate.
 pub const STRINGIZED_SPLIT_NOTE: &[u8] = b"stringized split certificate";
 
+pub(super) const ARGUMENT_BLOCKER_NOTE: &str = "argument lookup waits for opening: ";
 pub(super) const LOOKUP_BLOCKER_NOTE: &str = "lookup waits for opening: ";
 
 pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
@@ -563,7 +585,7 @@ pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
     slip_model::hash::content_digest(&encoder.into_bytes())
 }
 
-/// File-text lookup refusals to revisit after this round adopts a pin for
+/// File-text and unanimous argument lookup refusals to revisit after this round adopts a pin for
 /// their refused opening. Every refusing reader must record the same exact
 /// blocker. The refusal still prevents publishing the current image.
 pub fn lookup_retries(
@@ -588,13 +610,20 @@ pub fn lookup_retries(
     if opening_ids.is_empty() {
         return BTreeMap::new();
     }
-    let mut receipts: BTreeMap<Place, (Option<Digest>, u64)> = BTreeMap::new();
+    let mut receipts: BTreeMap<Place, (Option<(Digest, bool)>, u64)> = BTreeMap::new();
     for report in &edit_set.reports {
         let Some(place) = report.report.place else { continue };
-        let Some(raw) = report.report.message.strip_prefix(LOOKUP_BLOCKER_NOTE.as_bytes()) else {
-            continue;
-        };
-        let opening = std::str::from_utf8(raw).ok().and_then(Digest::from_hex);
+        let message = &report.report.message;
+        let (raw, argument) =
+            if let Some(raw) = message.strip_prefix(LOOKUP_BLOCKER_NOTE.as_bytes()) {
+                (raw, false)
+            } else if let Some(raw) = message.strip_prefix(ARGUMENT_BLOCKER_NOTE.as_bytes()) {
+                (raw, true)
+            } else {
+                continue;
+            };
+        let opening =
+            std::str::from_utf8(raw).ok().and_then(Digest::from_hex).map(|id| (id, argument));
         receipts
             .entry(place)
             .and_modify(|(id, readers)| {
@@ -609,14 +638,14 @@ pub fn lookup_retries(
         .refusals
         .iter()
         .filter_map(|r| {
-            if r.cause != Cause::SiteRefused
-                || r.reason != Reason::SpellRejected
-                || r.macro_site.is_some()
-            {
+            if r.cause != Cause::SiteRefused || r.reason != Reason::SpellRejected {
                 return None;
             }
             let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
-            let &(Some(opening), readers) = receipts.get(&place)? else { return None };
+            let &(Some((opening, argument)), readers) = receipts.get(&place)? else { return None };
+            if argument != r.macro_site.is_some() {
+                return None;
+            }
             (readers == r.observers && opening_ids.contains(&opening)).then_some((place, opening))
         })
         .collect()
@@ -877,6 +906,66 @@ mod tests {
         set.refusals[1].macro_site = None;
 
         set.refusals[0].reason = Reason::MacroBody;
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+    }
+
+    #[test]
+    fn wp457_argument_receipts_match_every_reader_and_only_defer_once() {
+        let mut set = refused();
+        let lookup = Place { file: 0, lo: 20, hi: 22 };
+        let opening = lookup_blocker_id(b"/a.h", 10, 12);
+        let empty = BTreeSet::new();
+        let report = |kind: &str, id: Digest| Reported {
+            report: Report {
+                place: Some(lookup),
+                severity: Severity::Note,
+                message: format!("{kind}{id}").into_bytes(),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        };
+        set.refusals[0].reason = Reason::StayNotHonoured;
+        set.refusals[1].reason = Reason::SpellRejected;
+        set.refusals[1].macro_site = in_macro(true);
+        set.refusals[1].observers = 2;
+        set.reports = vec![report(ARGUMENT_BLOCKER_NOTE, opening)];
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        set.reports.push(report(LOOKUP_BLOCKER_NOTE, opening));
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        set.reports[1] = report(ARGUMENT_BLOCKER_NOTE, lookup_blocker_id(b"/b.h", 10, 12));
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        set.reports[1] = report(ARGUMENT_BLOCKER_NOTE, opening);
+        let retries = lookup_retries(&set, &empty, &empty);
+        assert_eq!(retries, BTreeMap::from([(lookup, opening)]));
+        assert!(lookup_retries(&set, &empty, &BTreeSet::from([opening])).is_empty());
+        assert!(lookup_retries(&set, &BTreeSet::from([key(b"a"), key(b"b")]), &empty).is_empty());
+        let judge = BTreeSet::from([lookup]);
+        assert!(!can_defer(
+            Cause::SiteRefused,
+            Reason::SpellRejected,
+            true,
+            lookup,
+            &judge,
+            &BTreeMap::new()
+        ));
+        assert!(can_defer(
+            Cause::SiteRefused,
+            Reason::SpellRejected,
+            true,
+            lookup,
+            &judge,
+            &retries
+        ));
+        assert!(!can_defer(
+            Cause::Divergent,
+            Reason::SpellRejected,
+            true,
+            lookup,
+            &judge,
+            &retries
+        ));
+        set.refusals[1].macro_site = None;
         assert!(lookup_retries(&set, &empty, &empty).is_empty());
     }
 

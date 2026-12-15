@@ -216,7 +216,12 @@ impl Basis<'_> {
             return Ok((None, counts));
         }
         let deferred = places(self.ordinary, choices.keys());
-        let hard = pins_by_class_deferring(self.ordinary, &DirectiveContests::default(), &deferred);
+        let hard = pins_by_class_deferring(
+            self.ordinary,
+            &DirectiveContests::default(),
+            &deferred,
+            &BTreeMap::new(),
+        );
         counts.pre_pin = hard
             .classes
             .into_iter()

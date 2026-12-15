@@ -178,10 +178,10 @@ fn wp218_reasks_the_lookup_after_the_openings_pin() {
 }
 
 #[test]
-fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
+fn wp218_former_macro_definition_clears_after_the_opening_pin() {
     let root = test_root("wp218-opening-retry-once");
-    // Keep a mover in the refused opening after the first pin. The following
-    // fold still cannot construct the split: namespace had a macro definition.
+    // On the placement integration pin both conversion and unrelated are
+    // pinned by the opening. Round two can certify the two file lookups.
     let header = format!(
         "#define namespace namespace\n#undef namespace\n{}",
         MIXED.replace("CONVERSIONS(Buffer)\n}", "CONVERSIONS(Buffer)\nint unrelated();\n}")
@@ -197,9 +197,10 @@ fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
     assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(2), "{summary:?}");
     assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
-    assert!(get_u64(&rounds[1], "pins_added").is_some_and(|n| n >= 3), "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(2));
+    assert_eq!(get_u64(&rounds[1], "pins_added"), Some(0));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("+namespace acme::detail"), "{patch}");
+    assert!(patch.contains("::acme::detail::f(::acme::detail::S{})"), "{patch}");
 }
 
 /// WP-450: a failed post-image parse has no digest mismatch to attribute.
@@ -297,4 +298,96 @@ fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
     assert!(!patch.lines().any(|l| l.starts_with('+') && l.contains("EXPECT(")), "{patch}");
+}
+
+const ARG_CALL: &str = "#include \"memory.h\"\n#define IDENT(x) x\n\
+    int main() { return IDENT(detail::f(S{})) - 1 + marker_8; }\n";
+
+#[test]
+fn wp457_reasks_both_argument_names_then_verifies_the_overlay() {
+    let root = test_root("wp457-arg");
+    let declared = root.join("declared.decl");
+    let summary = migrate(
+        &root,
+        ARG_CALL,
+        "stay legacy::Buffer\n",
+        &[("memory.h", MIXED)],
+        &["--declared", declared.to_str().unwrap()],
+    );
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    assert_eq!(rounds.len(), 2, "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(2));
+    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(1));
+    assert_eq!(get_u64(&rounds[1], "movers"), Some(2));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("IDENT(::acme::detail::f(::acme::detail::S{}))"), "{patch}");
+    let src = root.join("src");
+    let main = src.join("m.cpp");
+    assert_eq!(clang_runs_fixture(&main, &root.join("pre"), None), 0);
+    assert_eq!(clang_runs_fixture(&main, &root.join("post"), Some(&root.join("vfs.json"))), 0);
+    let store = root.join("store");
+    let plan = get_str(&summary, "plan").unwrap();
+    let mut args = os(&["parse", "--plan", plan, "-j", "1"]);
+    for (flag, path) in [("--store", &store), ("--owned", &src), ("--readonly", &src.join("dep"))] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, _, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "{err}");
+    let report = root.join("verify.json");
+    let mut args = os(&[
+        "verify",
+        "--plan",
+        plan,
+        "--overlay",
+        get_str(&summary, "overlay").unwrap(),
+        "--round",
+        "1",
+        "-j",
+        "1",
+    ]);
+    for (flag, path) in [("--store", &store), ("--declared", &declared), ("--report", &report)] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, _, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "{err}");
+    let verified = json::parse(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(get_str(&verified, "verdict"), Some("verified"));
+}
+
+#[test]
+fn wp457_an_argument_that_still_cannot_bind_takes_the_pin() {
+    let root = test_root("wp457-still-blocked");
+    // The first opening decision is repaired. The second lookup still has
+    // no concrete split session. D-1 can repair the separate file use of S.
+    let source = r#"namespace legacy { namespace detail { int held() {return 1;} } }
+using namespace legacy;
+using namespace detail;
+#define CAT0(a,b) a##b
+#define CAT(a,b) CAT0(a,b)
+namespace legacy { namespace detail {
+struct S {};
+int f(S) { return 1; }
+} }
+int CAT(marker_,__LINE__);
+#include "mixed.h"
+#define IDENT(x) x
+int main() { return IDENT(detail::f(S{})) - 1 + marker_10; }
+"#;
+    let summary = run_with_options(
+        &root,
+        "4",
+        source,
+        "stay legacy::Buffer\nstay legacy::detail::held\n",
+        &[("mixed.h", MIXED)],
+        &["--closed-world"],
+    );
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    assert_eq!(rounds.len(), 3, "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(1));
+    assert!(rounds[1..].iter().all(|r| get_u64(r, "lookup_retries") == Some(0)));
+    assert_eq!(get_u64(&rounds[1], "pins_added"), Some(1));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("IDENT(::legacy::detail::f("), "{patch}");
+    let main = root.join("src/m.cpp");
+    assert_eq!(clang_runs_fixture(&main, &root.join("post"), Some(&root.join("vfs.json"))), 0);
 }

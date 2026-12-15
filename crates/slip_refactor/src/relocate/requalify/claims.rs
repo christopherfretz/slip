@@ -94,7 +94,9 @@ use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
 use crate::relocate::fates::{self, Account, Block};
-use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
+use crate::relocate::harness::{
+    ARGUMENT_BLOCKER_NOTE, LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id,
+};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
@@ -116,6 +118,8 @@ struct Landing {
     at: At,
     /// Never edited (class L, O, A, or T with no edit), or its own stance.
     want: Want<Stance>,
+    /// Exact opening that prevented this argument landing's split query.
+    lookup_blocker: Option<Digest>,
     /// Its rooted spelling (rung 3 toward its own found view), when the site
     /// has more than one landing and one could be written, or (tier 2) when
     /// some landing of the site edits.
@@ -604,6 +608,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 holder_and_found(&classifier, ast, keys, row.id, false),
                             );
                             landings_at.entry(site).or_default().push(Landing {
+                                lookup_blocker: None,
                                 anchor: row.id,
                                 at,
                                 want: Want::Claim(Stance::Refuse {
@@ -1030,6 +1035,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         family
                     });
                     landings_at.entry(site).or_default().push(Landing {
+                        lookup_blocker,
                         anchor: row.id,
                         at,
                         want: Want::Claim(stance),
@@ -1094,6 +1100,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Want::Never
                         };
                         landings_at.entry(site).or_default().push(Landing {
+                            lookup_blocker: None,
                             anchor: row.id,
                             at,
                             want,
@@ -1125,6 +1132,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 RowClass::L | RowClass::O | RowClass::A => {
                     if let Some((site, at)) = reading(unit, row, r, &t0_readings) {
                         landings_at.entry(site).or_default().push(Landing {
+                            lookup_blocker: None,
                             anchor: row.id,
                             at,
                             want: Want::Never,
@@ -1477,7 +1485,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         format!("{SPELL_NOTE}{}", code.name()).into_bytes(),
                     );
                 }
-                if let Some(note) = lookup_blocker_note(why, c.lookup_blocker, taken) {
+                if let Some(note) = lookup_blocker_note(why, c.lookup_blocker, taken, tier) {
                     builder.push_note(file, lo, hi, note);
                 }
                 finish(builder, &mut counters);
@@ -1817,12 +1825,22 @@ fn retry_split_lookup(
     Ok(planned)
 }
 
-fn lookup_blocker_note(why: Why, blocker: Option<Digest>, taken: bool) -> Option<Vec<u8>> {
+fn lookup_blocker_note(
+    why: Why,
+    blocker: Option<Digest>,
+    taken: bool,
+    tier: u64,
+) -> Option<Vec<u8>> {
     if why.spell() != Some(SpellRejected::AdmitImageLookupFailed) || taken {
         return None;
     }
     let blocker = blocker?;
-    Some(format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes())
+    let prefix = match tier {
+        tiers::T0 => LOOKUP_BLOCKER_NOTE,
+        tiers::T1 => ARGUMENT_BLOCKER_NOTE,
+        _ => return None,
+    };
+    Some(format!("{prefix}{blocker}").into_bytes())
 }
 
 /// The claims of one site as one (§11.8). Tier-0 `replace`s that write
@@ -2918,7 +2936,8 @@ fn combine_landings(
     stage: Stage,
     counters: &mut BTreeMap<String, u64>,
 ) -> Result<Option<Claim>, String> {
-    let body = stage != Stage::T1;
+    let argument = stage == Stage::T1;
+    let body = !argument;
     let stage = stage.name();
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings.iter().map(vote).collect();
     let site_guard = site.and_then(|s| s.guard);
@@ -3032,7 +3051,32 @@ fn combine_landings(
         *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
     }
     *counters.entry(format!("m4.rq.{stage}.sites")).or_default() += 1;
-    Ok(Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes, lookup_blocker: None }))
+    let lookup_blocker =
+        if argument && site_guard.is_none() { argument_blocker(landings, &at) } else { None };
+    Ok(Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes, lookup_blocker }))
+}
+
+/// An argument is one edit. Each landing must independently identify
+/// the same unavailable opening. Keeps, guards and other tiers abstain.
+fn argument_blocker(landings: &[Landing], at: &At) -> Option<Digest> {
+    if at.tier != tiers::T1 || at.macro_site.is_none() {
+        return None;
+    }
+    let opening = landings.first()?.lookup_blocker?;
+    landings
+        .iter()
+        .all(|l| {
+            l.guard.is_none()
+                && l.lookup_blocker == Some(opening)
+                && matches!(
+                    l.want,
+                    Want::Claim(Stance::Refuse {
+                        reason: Why::Spell(SpellRejected::AdmitImageLookupFailed),
+                        ..
+                    })
+                )
+        })
+        .then_some(opening)
 }
 
 /// Every cause a site's fates give, its guard's first (a tier-2 site can give
@@ -3272,11 +3316,19 @@ mod tests {
         let blocker = pin_key("opening").0;
         let why = SpellRejected::AdmitImageLookupFailed.into();
         assert_eq!(
-            lookup_blocker_note(why, Some(blocker), false),
+            lookup_blocker_note(why, Some(blocker), false, tiers::T0),
             Some(format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes()),
         );
-        assert!(lookup_blocker_note(why, Some(blocker), true).is_none());
-        assert!(lookup_blocker_note(Reason::CommentInName.into(), Some(blocker), false).is_none());
+        assert_eq!(
+            lookup_blocker_note(why, Some(blocker), false, tiers::T1),
+            Some(format!("{ARGUMENT_BLOCKER_NOTE}{blocker}").into_bytes()),
+        );
+        assert!(lookup_blocker_note(why, Some(blocker), false, tiers::T2).is_none());
+        assert!(lookup_blocker_note(why, Some(blocker), true, tiers::T0).is_none());
+        assert!(
+            lookup_blocker_note(Reason::CommentInName.into(), Some(blocker), false, tiers::T0)
+                .is_none()
+        );
     }
 
     #[test]
@@ -3529,6 +3581,53 @@ mod tests {
         });
     }
 
+    #[test]
+    fn wp457_argument_retry_needs_unanimous_unguarded_landings() {
+        with_anchor(|anchor, file| {
+            let opening = pin_key("opening").0;
+            let at = At {
+                file,
+                lo: 10,
+                hi: 12,
+                tier: tiers::T1,
+                macro_site: Some(MacroSite { name_start: 0, name: b"IDENT".to_vec() }),
+            };
+            let landing = Landing {
+                lookup_blocker: Some(opening),
+                anchor,
+                at: at.clone(),
+                want: Want::Claim(Stance::Refuse {
+                    reason: SpellRejected::AdmitImageLookupFailed.into(),
+                    pins: Pins::default(),
+                }),
+                rooted: None,
+                pins: Pins::default(),
+                guard: None,
+                family: None,
+            };
+            let joined = |other, stage| {
+                combine_landings(&[landing.clone(), other], None, stage, &mut BTreeMap::new())
+                    .unwrap()
+                    .unwrap()
+                    .lookup_blocker
+            };
+            assert_eq!(joined(landing.clone(), Stage::T1), Some(opening));
+            assert_eq!(joined(landing.clone(), Stage::T2), None);
+            for other in [
+                Landing { lookup_blocker: None, ..landing.clone() },
+                Landing { lookup_blocker: Some(pin_key("other").0), ..landing.clone() },
+                Landing { want: Want::Claim(Stance::Keep), ..landing.clone() },
+                Landing {
+                    guard: Some(Guard { reason: Reason::MacroBody, cause: "record_gap" }),
+                    ..landing.clone()
+                },
+                Landing { at: At { tier: tiers::T0, ..at.clone() }, ..landing.clone() },
+            ] {
+                assert_eq!(joined(other, Stage::T1), None);
+            }
+        });
+    }
+
     /// `combine_landings`' refusal loop (refusals not routed through a pair)
     /// keeps every field of every refusing landing (WP-375 review:
     /// `combine_landings` unions through [`Pins::union`]).
@@ -3537,6 +3636,7 @@ mod tests {
         let (a, b) = (Symbol::from_index(1), Symbol::from_index(2));
         with_anchor(|anchor, file| {
             let landing = |tier: u64, want: Stance| Landing {
+                lookup_blocker: None,
                 anchor,
                 at: At { file, lo: 0, hi: 1, tier, macro_site: None },
                 want: Want::Claim(want),
@@ -3567,6 +3667,7 @@ mod tests {
         let a = Symbol::from_index(1);
         with_anchor(|anchor, file| {
             let landing = |want: Stance| Landing {
+                lookup_blocker: None,
                 anchor,
                 at: At { file, lo: 0, hi: 1, tier: tiers::T2, macro_site: None },
                 want: Want::Claim(want),
