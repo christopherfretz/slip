@@ -614,10 +614,7 @@ fn pieces_of(
         (Form::Reroot, _) | (Form::Written, false) => 1,
         (Form::Written, true) | (Form::FullUnrooted | Form::FullRooted, _) => 3,
     };
-    let rung = match (form, lead) {
-        (Form::Written, true) => JudgeRung::Rooted,
-        _ => form.rung(),
-    };
+    let rung = if form == Form::Written && lead { JudgeRung::Rooted } else { form.rung() };
     let post = post.or_else(|| definition.map(|key| (key, PostReason::DefinitionCandidates)));
     let check = match post {
         Some((expected, reason)) => SpellingCheck::Post { expected, reason },

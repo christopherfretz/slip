@@ -297,6 +297,22 @@ fn added_directive<'a>(
     })
 }
 
+fn added_directives<'a>(
+    unit: &Unit<'_>,
+    image: &'a AfterImage,
+    boundaries: Option<&BTreeMap<Loc, BoundarySide>>,
+) -> Result<Vec<AddedUsingDirective<'a>>, SplitSegmentRefusal> {
+    let mut additions = Vec::new();
+    for (&decl, applied) in image {
+        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { continue };
+        let directive = added_directive(unit, decl, *file, *at, path, boundaries)?;
+        additions.push((decl, directive));
+    }
+    // Same insertion order as `claims::write_directive_edits` at one position.
+    additions.sort_unstable_by_key(|(decl, _)| *decl);
+    Ok(additions.into_iter().map(|(_, directive)| directive).collect())
+}
+
 pub(super) struct PlanSession<'u> {
     proof: Result<RequalSession<'u, 'static>, SplitSegmentRefusal>,
     using_only: bool,
@@ -382,18 +398,10 @@ pub(super) fn session<'u>(
         None
     };
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
-    let mut additions = Vec::new();
-    for (&decl, applied) in after_image {
-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { continue };
-        let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
-            Ok(directive) => directive,
-            Err(refusal) => return Ok(refuse(refusal)),
-        };
-        additions.push((decl, directive));
-    }
-    // Same insertion order as `claims::write_directive_edits` at one position.
-    additions.sort_unstable_by_key(|(decl, _)| *decl);
-    let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
+    let additions = match added_directives(unit, after_image, boundaries) {
+        Ok(additions) => additions,
+        Err(refusal) => return Ok(refuse(refusal)),
+    };
     let result = if let Some(projection) = projection {
         RequalSession::with_split_segments(
             ast,
