@@ -905,7 +905,7 @@ fn parse_observer_hooked<R: Send>(
         let main_exposure = main_exposure_of(&main_given, fe, &buffers, &inputs);
         let linkage = |movement: Option<&kiln_driver::DeclIdentityMove<'_>>| match movement {
             Some(m) => kiln_driver::attributed_linkage_names_after_move(fe, m),
-            None => kiln_driver::linkage_names(fe, None),
+            None => kiln_driver::attributed_linkage_names(fe, None),
         };
         let unit = Unit {
             linkage: options.linkage.then_some(&linkage),

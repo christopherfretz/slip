@@ -44,6 +44,9 @@ impl Ledger {
     /// across observers on the original key, so a stale provider cannot
     /// hide behind two different projections of the same declaration.
     pub fn observe(&mut self, pre: Image, mut post: Image) {
+        if pre.independent != post.independent {
+            self.refuse("inconsistent independent ABI spellings".into(), &pre.movers);
+        }
         for (key, before) in pre.groups {
             self.preexisting.insert(key.0);
             let subjects = if before.subjects.is_empty() { &pre.movers } else { &before.subjects };
@@ -273,6 +276,20 @@ mod tests {
             );
         }
         assert!(ledger.finish().reasons.is_empty());
+    }
+
+    #[test]
+    fn wp453_independence_never_suppresses_exact_name_differences() {
+        let mut pre = Image::default();
+        pre.independent.push(vec!["old".into()]);
+        let mut after = pre.clone();
+        after.independent.push(vec!["new".into()]);
+        let mut ledger = Ledger::default();
+        ledger.observe(pre.clone(), pre.clone());
+        assert!(ledger.finish().reasons.is_empty());
+        let mut ledger = Ledger::default();
+        ledger.observe(pre, after);
+        assert!(!ledger.finish().reasons.is_empty());
     }
 
     #[test]

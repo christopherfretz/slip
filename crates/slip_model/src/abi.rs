@@ -36,5 +36,8 @@ pub struct Emission {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Image {
     pub groups: Groups,
+    /// Actual spelling sets retained for disjoint, otherwise unpairable
+    /// entities. Sorted with multiplicity, including known empty sets.
+    pub independent: Vec<Vec<String>>,
     pub movers: BTreeSet<Digest>,
 }

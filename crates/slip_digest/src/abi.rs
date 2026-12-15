@@ -1,6 +1,8 @@
 //! WP-453. Kiln supplies the linkage evidence. The migration's own unit
 //! keys are used only to select the move and to return refusal subjects.
 
+mod certificate;
+
 use crate::{Input, ReadOnly, ReadOnlyFiles, query::Keys};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::{DeclId, decl::DeclKind, templates::SpecKind};
@@ -83,7 +85,7 @@ pub fn local_movers(input: &Input<'_>, movers: &BTreeSet<Digest>) -> BTreeSet<Di
 
 /// Recover the relocation from the declared mapping for a standalone
 /// verify. A signature-only change does not move its enclosing namespace.
-fn mapped_units(input: &Input<'_>, declared: &Declared, files: &ReadOnlyFiles) -> BTreeSet<Digest> {
+fn mapped_units(input: &Input<'_>, declared: &Declared, files: &ReadOnlyFiles) -> Selection {
     let mut actual = Keys::new(input);
     let mut mapped = Keys::with_rules(
         input,
@@ -93,13 +95,25 @@ fn mapped_units(input: &Input<'_>, declared: &Declared, files: &ReadOnlyFiles) -
         declared.existing_local(),
         declared.existing_openings(),
     );
-    candidates(input)
-        .filter_map(|decl| {
-            let entity = actual.entity(decl);
-            let parent = actual.key(entity).ok()?.parent;
-            (mapped.key(entity).ok()?.parent != parent).then(|| mapped.unit_id(entity).ok())?
-        })
-        .collect()
+    let mut selection = Selection::default();
+    for decl in candidates(input) {
+        let entity = actual.entity(decl);
+        match (actual.key(entity), mapped.key(entity)) {
+            (Ok(before), Ok(after)) if before.parent == after.parent => {}
+            (Ok(_), Ok(_)) => match mapped.unit_id(entity) {
+                Ok(id) => selection.select(input, decl, id),
+                Err(_) => selection.incomplete = true,
+            },
+            _ => {
+                // An unkeyable declaration outside the relocation cannot be a
+                // mover. Require exact agreement of the two parent identities.
+                selection.incomplete |= !input.ast.semantic_parent(decl).is_some_and(
+                    |p| matches!((actual.key_id(p), mapped.key_id(p)), (Ok(a), Ok(b)) if a == b),
+                );
+            }
+        }
+    }
+    selection
 }
 
 /// Read an unmodified post-image record. The actual spellings are never
@@ -113,9 +127,9 @@ pub fn post(
     declared: &Declared,
 ) -> Result<(Image, Option<Vec<String>>), String> {
     let files = ReadOnlyFiles::new(declared.files(), input.sm, input.subject_path);
-    let movers = mapped_units(input, declared, &files);
+    let selection = mapped_units(input, declared, &files);
     let tu = unit.linkage_names(None).ok_or("missing post-image linkage query")?;
-    let mut image = record(input, declared, &tu, movers, None)?;
+    let mut image = record(input, declared, &tu, selection, false)?;
     if !declared.created().is_empty() {
         let mut mapped = Keys::with_rules(
             input,
@@ -144,6 +158,29 @@ pub fn post(
 
 type Subjects = BTreeMap<Box<[u8]>, BTreeSet<Digest>>;
 
+/// Both Kiln certificates and exact reverse matches refer to the unprojected
+/// keys of the image being queried. The pin IDs remain in Slip's original
+/// fold space on *both* sides.
+#[derive(Default)]
+struct Selection {
+    local: BTreeSet<Digest>,
+    subjects: Subjects,
+    incomplete: bool,
+}
+
+impl Selection {
+    fn select(&mut self, input: &Input<'_>, decl: DeclId, id: Digest) {
+        self.local.insert(id);
+        let ast = input.ast;
+        let canonical = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
+        if let Some(key) = decl_identity_key(ast, input.sm, canonical, None) {
+            self.subjects.entry(key).or_default().insert(id);
+        } else {
+            self.incomplete = true;
+        }
+    }
+}
+
 /// Project the original declarations while preserving original-image
 /// dependencies. Each observer can see a different subset of the movers.
 ///
@@ -159,8 +196,7 @@ pub fn pre(
     let mut keys = Keys::new(input);
     let mut selected = BTreeSet::new();
     let mut retained = BTreeSet::new();
-    let mut subjects = Subjects::new();
-    let mut local = BTreeSet::new();
+    let mut selection = Selection::default();
     let ast = input.ast;
     for decl in candidates(input) {
         let entity = keys.entity(decl);
@@ -168,10 +204,7 @@ pub fn pre(
         let canonical = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
         if movers.contains(&id) {
             selected.insert(canonical);
-            local.insert(id);
-            if let Some(key) = decl_identity_key(ast, input.sm, canonical, None) {
-                subjects.entry(key).or_default().insert(id);
-            }
+            selection.select(input, decl, id);
         } else if ast.partial_spec_info(canonical).is_some() || ast.spec_info(canonical).is_some() {
             retained.insert(canonical);
         }
@@ -191,7 +224,7 @@ pub fn pre(
     // changed identity then fails the pairing check instead of being skipped.
     let (Some(from), Some(to)) = (path(input, declared, false), target) else {
         let tu = unit.linkage_names(None).ok_or("missing original ABI record")?;
-        return record(input, declared, &tu, local, Some(&subjects));
+        return record(input, declared, &tu, selection, true);
     };
     let from = from.iter().map(String::as_str).collect::<Vec<_>>();
     let to = to.iter().map(String::as_str).collect::<Vec<_>>();
@@ -199,7 +232,7 @@ pub fn pre(
     let movement = DeclIdentityMove::new(ast, input.sm, rename, &moved, &retained)
         .map_err(|why| format!("linkage projection failed {why:?}"))?;
     let tu = unit.linkage_names(Some(&movement)).ok_or("missing pre-image linkage query")?;
-    record(input, declared, &tu, local, Some(&subjects))
+    record(input, declared, &tu, selection, true)
 }
 
 fn identity(key: &[u8]) -> Digest {
@@ -236,11 +269,12 @@ fn record(
     input: &Input<'_>,
     declared: &Declared,
     tu: &TuLinkage,
-    movers: BTreeSet<Digest>,
-    subjects: Option<&Subjects>,
+    selection: Selection,
+    pre: bool,
 ) -> Result<Image, String> {
-    let mut image = Image { movers, ..Image::default() };
-    let mut pins = subjects.map(|keys| reverse(tu, keys)).unwrap_or_default();
+    let mut image = Image::default();
+    let mut pins = if pre { reverse(tu, &selection.subjects) } else { BTreeMap::new() };
+    let bounds = certificate::Bounds::new(tu, &selection, pre);
     let mut writable = BTreeMap::new();
     for f in input.sm.file_ids() {
         let owned = declared
@@ -249,19 +283,31 @@ fn record(
         writable.entry(input.sm.file_name(f)).and_modify(|ok| *ok &= owned).or_insert(owned);
     }
     for (e, row) in tu.entities.iter().enumerate() {
-        let symbols = row
-            .symbols
-            .as_deref()
-            .map_err(|why| format!("unavailable ABI set {why:?} for {}", row.qualified_name))?;
+        let symbols = match &row.symbols {
+            Ok(symbols) => symbols,
+            Err(why) => {
+                let independent = bounds.independent(e).ok_or_else(|| {
+                    format!("unavailable ABI set {why:?} for {}", row.qualified_name)
+                })?;
+                // These are actual parsed names on each side. A projected
+                // pre-image spelling is never evidence of the edited image.
+                if let Some(names) = &independent.original_names {
+                    let mut actual: Vec<_> = names.iter().map(ToString::to_string).collect();
+                    actual.sort();
+                    image.independent.push(actual);
+                }
+                continue;
+            }
+        };
         if symbols.is_empty() {
             continue;
         }
         let key = identity(row.key.as_deref().ok_or("missing projected ABI key")?);
-        let original = if subjects.is_some() && row.kind == LinkageKind::ModuleUnit {
+        let original = if pre && row.kind == LinkageKind::ModuleUnit {
             // Module initializers have no DeclId. Their keys are invariant
             // under namespace moves and include the partition.
             Some(key)
-        } else if subjects.is_some() {
+        } else if pre {
             Some(identity(
                 &decl_identity_key(input.ast, input.sm, row.decl, None)
                     .ok_or("missing original ABI key")?,
@@ -301,6 +347,8 @@ fn record(
             }
         }
     }
+    image.independent.sort();
+    image.movers = selection.local;
     Ok(image)
 }
 
@@ -492,8 +540,8 @@ mod tests {
                                 input,
                                 &Declared::none(),
                                 tu,
-                                BTreeSet::new(),
-                                Some(&subjects),
+                                Selection { subjects: subjects.clone(), ..Selection::default() },
+                                true,
                             )
                             .unwrap();
                             let mut post = pre.clone();

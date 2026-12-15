@@ -32,6 +32,13 @@ pub(super) fn write(pre: &Image, post: &Image) -> Vec<u8> {
         for id in &image.movers {
             e.digest(id);
         }
+        e.count(image.independent.len());
+        for group in &image.independent {
+            e.count(group.len());
+            for name in group {
+                e.str(name);
+            }
+        }
         e.count(image.groups.len());
         for ((key, variant), row) in &image.groups {
             e.digest(key).str(variant).bool(row.original.is_some());
@@ -63,6 +70,13 @@ pub(super) fn read(bytes: &[u8]) -> Option<(Image, Image)> {
         let mut out = Image::default();
         for _ in 0..d.count().ok()? {
             out.movers.insert(d.digest().ok()?);
+        }
+        for _ in 0..d.count().ok()? {
+            let mut names = Vec::new();
+            for _ in 0..d.count().ok()? {
+                names.push(d.str().ok()?.to_owned());
+            }
+            out.independent.push(names);
         }
         for _ in 0..d.count().ok()? {
             let key = (d.digest().ok()?, d.str().ok()?.to_owned());
