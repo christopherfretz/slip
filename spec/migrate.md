@@ -764,6 +764,40 @@ keyless name. `09` §7:
   P0 records `directive_visibility_unknown` at the directive and pins
   those units.
 
+**Resident destinations (WP-460).** A program-wide or file-local
+destination resident prohibits adding an import or retargeting the
+directive into the destination. Its provisional `keep` is checked for
+each observer, including at block scope and for a directive with no uses.
+Use the same prior stayer evidence as above, separately for each
+nominee. A stayer in the parent does not witness the follower's nomination
+of a child.
+
+If any observer lacks that evidence, per-file basis extension 21 records
+`refuse_resident` (code 5) at the directive token. Its subjects are the
+sorted union of moving keys in the direct and nested preceding samples
+of those observers. This decision permits an empty list. Even an empty
+opening may be renamed, and a later member does not precede the directive.
+Bit 3 must be clear. Earlier readers reject this unlisted code. Existing
+codes, the kind 21 survey payload and the `BASI` v1 envelope are unchanged.
+
+P0 may keep the original text when the reader has no opening edits or
+when Kiln certifies that the written path still designates the original
+namespace at the directive in the exact opening projection. Otherwise P0
+records `directive_visibility_unknown` at the directive token. An empty
+subject list means `pin none`. Never offer code 5 to WP-458's whole-rename
+check.
+
+For a nonempty refusal, pin the recorded subjects. In this reader, a
+namespace-scope import must also preserve its whole nomination
+(`spec/verify.md` §8). Include moving units declared under its nominee,
+even those declared later. Apply this same rule to owned namespace-scope
+directives that Kiln records on the refused nomination's route. Block
+scope contributes no extra pins. Do not expand those sets to movers
+present only in other readers or to other namespace paths.
+
+Sections 5 and 6 apply to the entire extension payload, including a
+change from an absent row to code 5.
+
 The U1 basis decision marks a pair shared when more than one survey
 reading contributes at the directive's physical offset. Identical fact
 blobs still count all contributing observers. Per-file basis extension 21

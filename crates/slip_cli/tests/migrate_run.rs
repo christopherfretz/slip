@@ -2995,3 +2995,6 @@ mod wp217_placement;
 
 #[path = "migrate_run/wp458_checked_retarget.rs"]
 mod wp458_checked_retarget;
+
+#[path = "migrate_run/wp460_resident_veto.rs"]
+mod wp460_resident_veto;

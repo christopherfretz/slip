@@ -1067,6 +1067,96 @@ fn consulted_negative_lookup_remaps() {
     assert_eq!(to_remap, vec![d(0x10)]);
 }
 
+/// WP-460. A cached resident Keep has no extension 21 entry. The same facts
+/// under the new rule must change the file digest and invalidate that reader.
+#[test]
+fn wp460_resident_veto_invalidates_a_cached_keep() {
+    use slip_model::migrate::{
+        BASIS_EXT_DIRECTIVES, DirectiveAfter, DirectiveDecisions, DirectiveEntry, DirectiveScope,
+        DirectivesFact,
+    };
+    let file = b"/src/a.h";
+    let observer = d(0x10);
+    let mover = d(1);
+    let mut store = BTreeMap::new();
+    let entries = vec![DirectiveEntry {
+        file_offset: 11,
+        unit_pos: 0,
+        scope: DirectiveScope::Namespace(Vec::new()),
+        nominated: rule().from,
+        reached: vec![],
+        reached_unkeyed: false,
+        before_sample: vec![mover],
+        before_unkeyed: false,
+        has_more_before: false,
+        before_nested_sample: vec![],
+        before_nested_unkeyed: false,
+        has_more_before_nested: false,
+    }];
+    let blob = put_blob(
+        &mut store,
+        &FactBlob::new(
+            file.to_vec(),
+            vec![
+                OwnershipFact {
+                    entities: vec![owned(mover, KeyKind::Class, "legacy::A", false)],
+                    local: vec![],
+                }
+                .into_row(),
+                members_row(&[mover]),
+                ExistingFact {
+                    program_wide: vec![ExistingEntry {
+                        key: d(9),
+                        kind: KeyKind::Class,
+                        name: "acme::B".into(),
+                    }],
+                    local: vec![],
+                }
+                .into_row(),
+                DirectivesFact { entries }.into_row(),
+            ],
+        ),
+    );
+    let shards =
+        VecShards { items: vec![(observer, Some(make_shard(observer, true, vec![blob])))] };
+    let opts = || FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let mut legacy = opts();
+    legacy.rules.retain(|r| r.name() != "u1-directives");
+    let old = fold(&shards, &store, &NoFiles, &mut legacy).unwrap();
+    let mut lookup = BasisLookup::new(&old.basis, &old.parts_bytes);
+    assert_eq!(lookup.file_extension(file, BASIS_EXT_DIRECTIVES).unwrap(), None);
+    let read = lookup.into_consulted();
+    let new = fold(&shards, &store, &NoFiles, &mut opts()).unwrap();
+    assert_ne!(old.root_digest, new.root_digest);
+    let mut lookup = BasisLookup::new(&new.basis, &new.parts_bytes);
+    let bytes = lookup.file_extension(file, BASIS_EXT_DIRECTIVES).unwrap().unwrap();
+    let rows = DirectiveDecisions::from_bytes(&bytes).unwrap();
+    let veto = rows.at(11).unwrap();
+    assert_eq!(veto.after, DirectiveAfter::RefuseResident);
+    assert_eq!(veto.subjects, [(mover, "legacy::A".to_owned())]);
+    let stale = VecShards {
+        items: vec![(
+            observer,
+            Some(make_shard_consulted(observer, true, vec![blob], read.basis, read.keys.clone())),
+        )],
+    };
+    assert_eq!(
+        observers_to_remap(
+            &old.basis,
+            &old.parts_bytes,
+            &new.basis,
+            &new.parts_bytes,
+            &[(observer, read)]
+        )
+        .unwrap(),
+        [observer]
+    );
+    assert!(matches!(
+        verify_basis(&old.basis, &old.parts_bytes, &stale, &store, &NoFiles, &mut opts()).unwrap(),
+        BasisCheckOutcome::Stale(_)
+    ));
+}
+
 // ---------------------------------------------------------------------------
 // Blob named by anything other than its content digest is rejected
 

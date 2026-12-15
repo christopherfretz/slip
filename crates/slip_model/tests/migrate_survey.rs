@@ -1459,6 +1459,19 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
                 shared_pair: false,
                 subjects: vec![(d(3), "legacy::g()".to_owned())],
             },
+            // WP-460. Empty openings have no subject to pin.
+            DirectiveDecision {
+                file_offset: 55,
+                after: DirectiveAfter::RefuseResident,
+                shared_pair: false,
+                subjects: vec![],
+            },
+            DirectiveDecision {
+                file_offset: 60,
+                after: DirectiveAfter::RefuseResident,
+                shared_pair: false,
+                subjects: vec![(d(4), "legacy::nested::h()".to_owned())],
+            },
         ],
     };
     dec.validate().unwrap();
@@ -1467,6 +1480,8 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(back.at(40).map(|e| e.after), Some(DirectiveAfter::Pair));
     assert_eq!(back.at(50).map(|e| e.after), Some(DirectiveAfter::PairGuarded));
     assert_eq!(DirectiveAfter::PairGuarded.code(), 4);
+    assert_eq!(DirectiveAfter::RefuseResident.code(), 5);
+    assert!(!DirectiveAfter::RefuseResident.is_pair());
     assert!(DirectiveAfter::PairGuarded.is_pair() && DirectiveAfter::Pair.is_pair());
     assert!(back.at(4).is_none());
 
@@ -1486,6 +1501,7 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(bad(&[]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 0, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 9, &[])]), ErrorKind::Malformed);
+    assert_eq!(bad(&[(1, 13, &[1])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 16, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(5, 1, &[]), (5, 1, &[])]), ErrorKind::Malformed);
     assert_eq!(bad(&[(1, 2, &[])]), ErrorKind::Malformed);
