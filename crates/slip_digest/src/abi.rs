@@ -8,7 +8,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::{DeclId, decl::DeclKind, templates::SpecKind};
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename, decl_identity_key};
 use slip_kiln::kiln::linkage::{
-    DependencyMatches, Emission, LanguageLinkage, LinkageKind, TuLinkage,
+    DependencyMatches, Elsewhere, Emission, LanguageLinkage, LinkageKind, ProviderKind, TuLinkage,
 };
 use slip_model::Digest;
 use slip_model::abi::Image;
@@ -279,12 +279,12 @@ fn record(
     let mut image = Image::default();
     let mut pins = if pre { reverse(tu, &selection.subjects) } else { BTreeMap::new() };
     let bounds = certificate::Bounds::new(tu.undetermined(), &selection, pre);
-    let mut writable = BTreeMap::new();
+    let mut rebuilt_sources = BTreeMap::new();
     for f in input.sm.file_ids() {
         let owned = declared
             .files()
             .is_some_and(|files| files.class(&(input.subject_path)(f)) != FileClass::ReadOnly);
-        writable.entry(input.sm.file_name(f)).and_modify(|ok| *ok &= owned).or_insert(owned);
+        rebuilt_sources.entry(input.sm.file_name(f)).and_modify(|ok| *ok &= owned).or_insert(owned);
     }
     for (e, row) in tu.entities.iter().enumerate() {
         let symbols = match &row.symbols {
@@ -325,11 +325,6 @@ fn record(
         } else {
             None
         };
-        let inside =
-            row.provider.as_ref().is_some_and(|p| writable.get(p.file.as_ref()) == Some(&true))
-                && row.provider_unit.is_some()
-                && row.provider_unit == tu.main_file
-                && row.holds_key_function != Some(false);
         for (s, symbol) in symbols.iter().enumerate() {
             let group = image.groups.entry((key, format!("{:?}", symbol.variant))).or_default();
             if group.original.is_some() && group.original != original {
@@ -338,18 +333,38 @@ fn record(
             group.original = original;
             group.c_linkage |= row.language == LanguageLinkage::C;
             group.names.insert(symbol.name.to_string());
-            match symbol.emission {
-                Emission::Always(_) | Emission::OnUse(_) => {
-                    group.emission.conditional |= matches!(symbol.emission, Emission::OnUse(_));
-                    if inside {
-                        group.provided.insert(symbol.name.to_string());
-                    } else {
-                        group.emission.outside = true;
-                    }
-                }
-                Emission::Elsewhere(_) => {}
+            // A nested member or auxiliary entry point can have a different
+            // provider from the primary declaration. Only the symbol's own
+            // source and unit can discharge its obligation.
+            let pattern = symbol.provider_kind == Some(ProviderKind::Pattern);
+            let conditional = match symbol.emission {
+                Emission::Always(_) => Some(false),
+                Emission::OnUse(_) => Some(true),
+                // An implicit static member may have a generic definition
+                // even when this command never instantiates its storage.
+                Emission::Elsewhere(Elsewhere::NoDefinition) if pattern => Some(true),
+                Emission::Elsewhere(_) => None,
                 Emission::Unknown(_) | Emission::NoSymbol(_) => {
                     group.emission.uncertain = true;
+                    None
+                }
+            };
+            if let Some(conditional) = conditional {
+                group.emission.conditional |= conditional || pattern;
+                let local = symbol.provider_unit.is_some() && symbol.provider_unit == tu.main_file;
+                let rebuilt = symbol
+                    .provider
+                    .as_ref()
+                    .is_some_and(|p| rebuilt_sources.get(p.file.as_ref()) == Some(&true));
+                if local
+                    && rebuilt
+                    && (pattern
+                        || (symbol.provider_kind == Some(ProviderKind::Definition)
+                            && symbol.defined_here))
+                {
+                    group.provided.insert(symbol.name.to_string());
+                } else {
+                    group.emission.outside = true;
                 }
             }
             if let Some(subjects) = pins.remove(&(e, s)) {
@@ -446,6 +461,79 @@ mod tests {
     }
 
     #[test]
+    fn wp453_nested_and_uninstantiated_patterns_require_rebuilt_sources() {
+        let root = case_scratch::Scratch::in_test_root_or_temp("wp453-patterns")
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let header = root.join("x.h");
+        std::fs::write(
+            &header,
+            "namespace legacy {
+                struct W { struct { int as; }; union { int bs; }; };
+                inline int ua() { return W{}.as + W{}.bs; }
+                template<class T> struct R { static int h; static int get(); };
+                template<class T> int R<T>::h = 1;
+                template<class T> int R<T>::get() { return h; }
+                template<> int R<char>::h = 2;
+                R<long> raw;
+            }",
+        )
+        .unwrap();
+        std::fs::write(root.join("test.cpp"), "#include \"x.h\"\n").unwrap();
+        let observer = observer(&root);
+        let mut options = ParseOptions::default();
+        options.linkage = true;
+        options.pp_record = true;
+        options.written = true;
+        let (shard, ran) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+            crate::map::with_input(unit, &|p| p.to_vec(), |input| {
+                let tu = unit.linkage_names(None).unwrap();
+                for class in [FileClass::Owned, FileClass::Rebuilt, FileClass::ReadOnly] {
+                    let mut files = slip_model::transform::Ownership {
+                        owned: vec![observer.main.path.clone()],
+                        rebuilt: vec![],
+                        readonly: vec![],
+                    };
+                    match class {
+                        FileClass::Owned => &mut files.owned,
+                        FileClass::Rebuilt => &mut files.rebuilt,
+                        FileClass::ReadOnly => &mut files.readonly,
+                    }
+                    .push(header.as_os_str().as_encoded_bytes().to_vec());
+                    let declared = Declared::none().with_files(Some(files));
+                    let image = record(input, &declared, &tu, Selection::default(), false).unwrap();
+                    for name in [
+                        "_ZN6legacy1WUt_D1Ev",
+                        "_ZN6legacy1WUt_D2Ev",
+                        "_ZN6legacy1WUt0_D1Ev",
+                        "_ZN6legacy1WUt0_D2Ev",
+                        "_ZN6legacy1RIcE3getEv",
+                        "_ZN6legacy1RIlE1hE", // storage pattern, no local instantiation
+                    ] {
+                        let group = image
+                            .groups
+                            .values()
+                            .find(|g| g.names.contains(name))
+                            .unwrap_or_else(|| panic!("missing {name}"));
+                        assert!(group.emission.conditional, "{name}");
+                        assert_eq!(
+                            group.provided.contains(name),
+                            class != FileClass::ReadOnly,
+                            "{class:?} {name} {group:?}"
+                        );
+                        assert_eq!(group.emission.outside, class == FileClass::ReadOnly, "{name}");
+                    }
+                }
+            })
+            .unwrap();
+        })
+        .unwrap();
+        assert_eq!(shard.outcome.status, Status::Ok);
+        assert!(ran.is_some());
+    }
+
+    #[test]
     fn wp453_nested_namespace_uses_both_parent_paths() {
         for (decl, accepted) in [("void f();", false), ("void f() {}", true)] {
             let result = transition_rule(
@@ -462,6 +550,8 @@ mod tests {
     fn wp453_variable_class_and_c_providers() {
         for (source, ok) in [
             ("extern int variable;", false),
+            ("struct A { static const int value = 1; };", false),
+            ("struct A { inline static const int value = 1; };", true),
             ("inline int variable = 42;", true),
             ("struct Dynamic { virtual void f(); };", false),
             ("struct Dynamic { virtual void f(); }; void Dynamic::f() {}", true),
