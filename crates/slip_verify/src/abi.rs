@@ -17,7 +17,9 @@ pub struct Findings {
 struct Transition {
     before: BTreeSet<String>,
     after: BTreeSet<String>,
-    provider: bool,
+    changed: bool,
+    needs_object: bool,
+    guaranteed: bool,
     invalid: Option<&'static str>,
     subjects: BTreeSet<Digest>,
 }
@@ -61,6 +63,7 @@ impl Ledger {
                 row.invalid = Some("inconsistent linkage-name transition");
             }
             if changed {
+                row.changed = true;
                 row.subjects.extend(subjects);
                 if before.c_linkage || after.c_linkage {
                     row.invalid = Some("changed C linkage");
@@ -74,7 +77,13 @@ impl Ledger {
                 {
                     row.invalid = Some("inconsistent provider");
                 }
-                row.provider |= before.provided == before.names && after.provided == after.names;
+                // An on-use copy may satisfy this command's own uses. It
+                // cannot prove that another object can resolve a reference.
+                row.needs_object |= before.provided.is_empty() || after.provided.is_empty();
+                row.guaranteed |= before.provided == before.names
+                    && after.provided == after.names
+                    && !before.conditional
+                    && !after.conditional;
             }
         }
         if let Some((key, variant)) = post.groups.keys().next() {
@@ -90,12 +99,14 @@ impl Ledger {
     #[must_use]
     pub fn finish_with_coverage(mut self, complete: bool) -> Findings {
         for ((key, variant), row) in std::mem::take(&mut self.rows) {
-            let missing = row.before != row.after && !row.provider;
+            if !row.changed {
+                continue;
+            }
+            let missing = row.needs_object && !row.guaranteed;
             if let Some(reason) = row
                 .invalid
                 .or(missing.then_some("no definition in closed world"))
-                .or((row.before != row.after && !complete)
-                    .then_some("incomplete observer selection"))
+                .or((!complete).then_some("incomplete observer selection"))
             {
                 self.refuse(format!("{key} {variant}: {reason}"), &row.subjects);
             }
@@ -196,6 +207,38 @@ mod tests {
                 assert!(result.reasons.iter().any(|s| s.contains("unresolved provider emission")));
             }
         }
+    }
+
+    #[test]
+    fn wp453_conditional_provider_covers_its_own_uses_only() {
+        for other_client in [false, true] {
+            let mut ledger = Ledger::default();
+            let local = |name| {
+                let mut result = image("Ordinary", name, true, false);
+                result.groups.values_mut().next().unwrap().conditional = true;
+                result
+            };
+            ledger.observe(local("old"), local("new"));
+            if other_client {
+                ledger.observe(
+                    image("Ordinary", "old", false, false),
+                    image("Ordinary", "new", false, false),
+                );
+            }
+            assert_eq!(ledger.finish().reasons.is_empty(), !other_client);
+        }
+    }
+
+    #[test]
+    fn wp453_unchanged_configuration_specific_names_need_no_provider() {
+        let mut ledger = Ledger::default();
+        for name in ["first", "second"] {
+            ledger.observe(
+                image("Ordinary", name, false, false),
+                image("Ordinary", name, false, false),
+            );
+        }
+        assert!(ledger.finish().reasons.is_empty());
     }
 
     #[test]

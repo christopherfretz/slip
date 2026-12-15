@@ -848,6 +848,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
         // Only a complete candidate can prove a symbol-name transition.
         // A failed proof joins the normal pin loop before any image escapes.
+        let mut abi_details = String::new();
         let mut abi_blocked = false;
         if edit_set.state == SetState::Accepted && edit_set.has_edits() && !pair_blocked {
             let candidate = match final_judged.take() {
@@ -891,12 +892,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     "abi_linkage".into(),
                     (1, u64::from(findings.unassigned), findings.pins),
                 );
-                let details = findings.reasons.into_iter().collect::<Vec<_>>().join("\n");
-                write_store_file_atomic(
-                    &store,
-                    &format!("abi-explain.{round}"),
-                    details.as_bytes(),
-                )?;
+                abi_details = findings.reasons.into_iter().collect::<Vec<_>>().join("\n");
             }
         }
         // A round that grows the fallback set takes no pins, so it splits none.
@@ -905,6 +901,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         } else {
             by_class.split(&pins.adopted)
         };
+        write_store_file_atomic(&store, &format!("abi-explain.{round}"), abi_details.as_bytes())?;
         write_store_file_atomic(
             &store,
             &format!("pins-explain.{round}"),

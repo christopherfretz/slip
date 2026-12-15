@@ -260,6 +260,7 @@ fn record(
             group.names.insert(symbol.name.to_string());
             match symbol.emission {
                 Emission::Always(_) | Emission::OnUse(_) => {
+                    group.conditional |= matches!(symbol.emission, Emission::OnUse(_));
                     if inside {
                         group.provided.insert(symbol.name.to_string());
                     } else {

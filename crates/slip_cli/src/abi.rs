@@ -225,7 +225,7 @@ pub(crate) fn worker(
     )?;
     let post = if shard.outcome.status != Status::Ok {
         Err("post-image ABI parse failed".to_owned())
-    } else if !planning && !verified && shard.inputs.as_ref() != Some(&binding.pre) {
+    } else if !planning && !verified && !same_inputs(image, &binding.pre, shard.inputs.as_deref()) {
         // Semantic comparison was not requested for this observer. Its
         // actual overlay parse must establish that it remained untouched.
         Err("unverified observer reads a changed input".to_owned())
@@ -311,4 +311,23 @@ fn load_overlay<'a>(store: &Store, image: &'a Image) -> Result<Option<Loaded<'a>
             Ok(loaded)
         })
         .transpose()
+}
+
+/// Verify shards carry actual post paths. Compare omitted readers in
+/// subject space while rejecting accidental reads of the old tree.
+fn same_inputs(image: &Image, original: &[FileRef], post: Option<&[FileRef]>) -> bool {
+    let Some(post) = post else { return false };
+    if image.maps().is_empty() {
+        return original == post;
+    }
+    let mut resolver = image.resolver();
+    let mut projected = post.to_vec();
+    for file in &mut projected {
+        if resolver.under_subject(&file.path) {
+            return false;
+        }
+        file.path = image.to_subject(&file.path);
+    }
+    projected.sort();
+    projected == original
 }

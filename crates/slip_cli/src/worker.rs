@@ -1183,7 +1183,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     }
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
-    task.verify.abi = args.abi_source.clone().zip(args.abi_request);
+    task.verify.abi.clone_from(&args.abi);
     task.verify.closed_world = args.closed_world;
     task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {

@@ -59,7 +59,14 @@ fn wp453_visible_provider_renames_with_the_client_and_links() {
     fs::write(dir.join("api.h"), DECL).unwrap();
     fs::write(dir.join("client.cpp"), format!("#include \"api.h\"\n{CLIENT}")).unwrap();
     fs::write(dir.join("provider.cpp"), format!("#include \"api.h\"\n{BODY}")).unwrap();
+    // A present provider never excuses a missing compile, even with the
+    // closed-world flag. The next complete run must clear stale witnesses.
+    let incomplete = migrate(dir, &["client.cpp", "provider.cpp", "missing.cpp"]);
+    let evidence = dir.join("store/abi-explain.1");
+    assert!(!incomplete.contains("acme"), "{incomplete}");
+    assert!(fs::read_to_string(&evidence).unwrap().contains("incomplete observer selection"));
     let patch = migrate(dir, &["client.cpp", "provider.cpp"]);
+    assert!(fs::read(evidence).unwrap().is_empty());
     assert!(patch.contains("namespace acme") && patch.contains("acme::fneg"), "{patch}");
     compile(dir, &["-ivfsoverlay", "vfs.json", "client.cpp", "provider.cpp", "-o", "client"]);
 }
@@ -153,4 +160,87 @@ fn wp453_verifier_rejects_an_injected_external_signature_change() {
             .any(|r| r.as_str().unwrap().contains("no definition in closed world")),
         "{doc:?}"
     );
+}
+
+/// WP-453. The semantic selection cannot hide an inline provider. The
+/// selected command alone has a perfectly consistent rebuilt definition.
+#[test]
+fn wp453_unselected_provider_cannot_hide_a_mixed_transition() {
+    let root = test_root("wp453-coverage");
+    let pre = root.join("pre");
+    let post = root.join("post");
+    fs::create_dir(&pre).unwrap();
+    fs::create_dir(&post).unwrap();
+    let old = "namespace legacy { inline int shared() { return 42; } }\n";
+    let new = "namespace acme { inline int shared() { return 42; } }\n";
+    fs::write(pre.join("client.cpp"), old).unwrap();
+    fs::write(pre.join("provider.cpp"), old).unwrap();
+    fs::write(post.join("client.cpp"), new).unwrap();
+    fs::write(post.join("provider.cpp"), old).unwrap();
+    let cdb = write_cdb(&pre, oracle::oracle().as_command_word(), &["client.cpp", "provider.cpp"]);
+    let store = root.join("store");
+    let run = |args: &[&str], code| {
+        let mut words = os(args);
+        words.extend(["--store".into(), store.as_os_str().into()]);
+        let (actual, out, err) = run_slip_env(&words, None);
+        assert_eq!(actual, code, "{args:?} {out}\n{err}");
+        out
+    };
+    let from = pre.to_str().unwrap();
+    let to = post.to_str().unwrap();
+    let out = run(&["parse", "--db", cdb.to_str().unwrap(), "--owned", from, "-j", "1"], 0);
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap();
+    let text = root.join("rules");
+    fs::write(&text, "relocate legacy => :: acme\nenumerate\n").unwrap();
+    let decl = root.join("decl");
+    let declared = decl.to_str().unwrap();
+    run(
+        &[
+            "declare",
+            "--plan",
+            plan,
+            "--from",
+            text.to_str().unwrap(),
+            "--out",
+            declared,
+            "--owned",
+            from,
+            "--root",
+            from,
+            "--post",
+            to,
+        ],
+        0,
+    );
+    let report = root.join("report.json");
+    for (round, body, reason) in [
+        ("1", old, "inconsistent linkage-name transition"),
+        ("2", new, "unverified observer reads a changed input"),
+    ] {
+        fs::write(post.join("provider.cpp"), body).unwrap();
+        run(
+            &[
+                "verify",
+                "--plan",
+                plan,
+                "--only",
+                "client.cpp",
+                "--round",
+                round,
+                "--declared",
+                declared,
+                "--root",
+                from,
+                "--post",
+                to,
+                "--report",
+                report.to_str().unwrap(),
+                "-j",
+                "1",
+            ],
+            1,
+        );
+        let doc = fs::read_to_string(&report).unwrap();
+        assert!(doc.contains(reason), "{doc}");
+    }
 }

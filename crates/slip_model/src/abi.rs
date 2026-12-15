@@ -18,6 +18,8 @@ pub struct Group {
     pub outside: bool,
     /// A spelling is known but Kiln could not prove its provider.
     pub uncertain: bool,
+    /// At least one entry point is emitted only when used in this command.
+    pub conditional: bool,
     pub c_linkage: bool,
     /// Fold subjects from the pre-image dependency index.
     pub subjects: BTreeSet<Digest>,
