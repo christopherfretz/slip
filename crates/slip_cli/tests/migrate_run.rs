@@ -2470,6 +2470,8 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
 #[path = "migrate_run/wp329_retained_spelling.rs"]
 mod wp329_retained_spelling;
 
+#[path = "migrate_run/wp218_split_lookup.rs"]
+mod wp218_split_lookup;
 #[path = "migrate_run/wp438_judge.rs"]
 mod wp438_judge;
 
