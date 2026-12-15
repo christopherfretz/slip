@@ -1,0 +1,2 @@
+-218 r2 lib/Support slice store (1a7d394df, Kiln bc441d23d): 1490/2837 movers, wrong 0, 4 rounds. No blobs.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
