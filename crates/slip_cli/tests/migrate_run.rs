@@ -2992,3 +2992,6 @@ mod wp190_old_directive;
 
 #[path = "migrate_run/wp217_placement.rs"]
 mod wp217_placement;
+
+#[path = "migrate_run/wp230_origins.rs"]
+mod wp230_origins;
