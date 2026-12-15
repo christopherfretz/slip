@@ -291,10 +291,16 @@ fn record(
                 })?;
                 // These are actual parsed names on each side. A projected
                 // pre-image spelling is never evidence of the edited image.
-                if let Some(names) = &independent.original_names {
-                    let mut actual: Vec<_> = names.iter().map(ToString::to_string).collect();
-                    actual.sort();
-                    image.independent.push(actual);
+                if let Some(names) = &independent.original_names
+                    && !names.is_empty()
+                {
+                    let key = decl_identity_key(input.ast, input.sm, row.decl, None)
+                        .ok_or("missing certified ABI identity")?;
+                    image
+                        .independent
+                        .entry(identity(&key))
+                        .or_default()
+                        .extend(names.iter().map(ToString::to_string));
                 }
                 continue;
             }
@@ -347,7 +353,9 @@ fn record(
             }
         }
     }
-    image.independent.sort();
+    for names in image.independent.values_mut() {
+        names.sort();
+    }
     image.movers = selection.local;
     Ok(image)
 }
@@ -466,6 +474,22 @@ mod tests {
                 assert!(!result.pins.is_empty(), "{source}");
             }
         }
+    }
+
+    #[test]
+    fn wp453_block_scoped_extern_and_constexpr_template_use_actual_linkage() {
+        let lib = "namespace lib { inline void run(){ void finish(); finish(); } }
+            template<class T> constexpr int width = 1; auto p = &width<int>;";
+        let good = transition(
+            &format!("{lib} namespace legacy {{ int value() {{ return 1; }} }}"),
+            &format!("{lib} namespace acme {{ int value() {{ return 1; }} }}"),
+        );
+        assert!(good.reasons.is_empty(), "{good:?}");
+        let before = "namespace legacy { struct Arg {}; }
+            namespace lib { inline void run(){ void finish(legacy::Arg); finish({}); } }";
+        let bad = transition(before, &before.replace("legacy", "acme"));
+        assert!(!bad.pins.is_empty(), "{bad:?}");
+        assert!(bad.reasons.iter().any(|s| s.contains("no definition")), "{bad:?}");
     }
 
     #[test]

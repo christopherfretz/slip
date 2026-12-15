@@ -31,6 +31,28 @@ pub struct Ledger {
     /// No new entry point may be excused for an existing entity in any command.
     preexisting: BTreeSet<Digest>,
     additions: BTreeMap<(Digest, String), Transition>,
+    independent: BTreeSet<Digest>,
+}
+
+/// One side may lack a projected key while its counterpart has full eager
+/// evidence. Compare the complete actual group in the same identity space.
+/// Never consume a variant of another original entity or accept a collision.
+fn gather_names(image: &mut Image, keys: &BTreeSet<Digest>, pre: bool) -> bool {
+    let mut exact: BTreeMap<Digest, Vec<String>> = BTreeMap::new();
+    let mut valid = true;
+    image.groups.retain(|(key, _), row| {
+        if !keys.contains(key) {
+            return true;
+        }
+        valid &= (!pre || row.original == Some(*key)) && !image.independent.contains_key(key);
+        exact.entry(*key).or_default().extend(row.names.iter().cloned());
+        false
+    });
+    for (key, mut names) in exact {
+        names.sort();
+        image.independent.insert(key, names);
+    }
+    valid
 }
 
 impl Ledger {
@@ -43,9 +65,17 @@ impl Ledger {
     /// Join on Kiln's projected key and variant within one observer. Join
     /// across observers on the original key, so a stale provider cannot
     /// hide behind two different projections of the same declaration.
-    pub fn observe(&mut self, pre: Image, mut post: Image) {
-        if pre.independent != post.independent {
-            self.refuse("inconsistent independent ABI spellings".into(), &pre.movers);
+    pub fn observe(&mut self, mut pre: Image, mut post: Image) {
+        if !pre.independent.is_empty() || !post.independent.is_empty() {
+            let keys = pre.independent.keys().chain(post.independent.keys()).copied().collect();
+            if !gather_names(&mut pre, &keys, true)
+                || !gather_names(&mut post, &keys, false)
+                || pre.independent != post.independent
+            {
+                self.refuse("inconsistent independent ABI spellings".into(), &pre.movers);
+            }
+            self.preexisting.extend(&keys);
+            self.independent.extend(keys);
         }
         for (key, before) in pre.groups {
             self.preexisting.insert(key.0);
@@ -129,6 +159,10 @@ impl Ledger {
             let missing = row.needs_object && !row.guaranteed;
             if let Some(reason) = row
                 .invalid
+                .or(self
+                    .independent
+                    .contains(&key)
+                    .then_some("inconsistent independent observation"))
                 .or(missing.then_some("no definition in closed world"))
                 .or((!complete).then_some("incomplete observer selection"))
             {
@@ -280,15 +314,48 @@ mod tests {
 
     #[test]
     fn wp453_independence_never_suppresses_exact_name_differences() {
-        let mut pre = Image::default();
-        pre.independent.push(vec!["old".into()]);
-        let mut after = pre.clone();
-        after.independent.push(vec!["new".into()]);
+        let mut certified = Image::default();
+        let key = Digest([2; 32]);
+        certified.independent.insert(key, vec!["old".into()]);
+        let mut exact = image("Ordinary", "old", false, false);
+        exact.groups.values_mut().next().unwrap().original = Some(key);
+        for reverse in [false, true] {
+            let mut ledger = Ledger::default();
+            let (before, after) = if reverse {
+                (exact.clone(), certified.clone())
+            } else {
+                (certified.clone(), exact.clone())
+            };
+            ledger.observe(before, after);
+            assert!(ledger.finish().reasons.is_empty());
+        }
+        for changed in [image("Ordinary", "new", true, false), Image::default()] {
+            let mut ledger = Ledger::default();
+            ledger.observe(certified.clone(), changed);
+            assert!(!ledger.finish().reasons.is_empty());
+        }
+        // A sibling exact set still needs its provider. Sharing an observer
+        // with a disjoint certificate cannot turn a missing definition into one.
+        let mut pre = certified.clone();
+        let mut post = exact.clone();
+        for (image, name) in [(&mut pre, "before"), (&mut post, "after")] {
+            let mut row = Group { original: Some(OTHER), ..Group::default() };
+            row.names.insert(name.into());
+            row.subjects.insert(TYPE);
+            image.groups.insert((OTHER, "Ordinary".into()), row);
+        }
         let mut ledger = Ledger::default();
-        ledger.observe(pre.clone(), pre.clone());
-        assert!(ledger.finish().reasons.is_empty());
+        ledger.observe(pre, post);
+        let found = ledger.finish();
+        assert_eq!(found.pins, BTreeSet::from([TYPE]));
+        assert!(found.reasons.iter().any(|s| s.contains("no definition")));
+        // An unchanged command cannot discharge or hide a second command's
+        // inconsistent transition, even with a provider in that second one.
         let mut ledger = Ledger::default();
-        ledger.observe(pre, after);
+        ledger.observe(certified, exact.clone());
+        let mut provider = image("Ordinary", "old", true, false);
+        provider.groups.values_mut().next().unwrap().original = Some(key);
+        ledger.observe(provider, image("Ordinary", "new", true, false));
         assert!(!ledger.finish().reasons.is_empty());
     }
 
