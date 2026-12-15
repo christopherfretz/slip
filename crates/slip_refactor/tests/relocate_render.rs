@@ -18627,3 +18627,4 @@ fn wp429_unevaluated_sfinae_traits_move_and_verify() {
     assert!(post.contains("sizeof(acme::HasTraits<acme::Input>)"), "{post}");
     assert_t1_verified("wp429-sfinae", &done, &["u.cpp"]);
 }
+include!("zz_review_264_tu.rs");
