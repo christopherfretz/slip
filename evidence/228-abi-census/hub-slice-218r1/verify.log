@@ -1,0 +1,2769 @@
+plan 7a03e1d79aa4aa5b5425e73d38f95e9ad2723e660b8cf5df9e1f670808ffa73f
+closed_world true effective false, strict_patterns false
+round 228
+declared 722191ec0377c516a5d94601ef62c3ea37a5d8b4a5e8acf7055d5b7d95e52e4a rules 60665e8db200c8bf30abbcbc2ca0cf496dc14ca4e7d53503f3d7e1262b92c832
+image overlay e03834eb0f365ccdddf0c91e584f3ff7131ab09a771ee72380a26885d892e594
+selected 151 of 151
+observer verified 4
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 147
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+mismatch verified_by_outcome 0
+outcome_verdict not_verified
+findings 0 total, 0 listed, 0 group(s)
+exemption kept 0007de7ee61d32e8 observers 0
+exemption kept 00298b2736d84d46 observers 0
+exemption kept 006227c26835ba7e observers 0
+exemption kept 0093eb9a4ff8fa09 observers 0
+exemption kept 00943d8e61e452b5 observers 0
+exemption kept 011d0cbafdd451b1 observers 0
+exemption kept 0148c7c3c539692a observers 0
+exemption kept 015a8ced7a539a8d observers 0
+exemption kept 017d505d6d7b801d observers 0
+exemption kept 0195b27f177c6572 observers 0
+exemption kept 0198f0c6d88651b2 observers 0
+exemption kept 01d03e26f6653c38 observers 0
+exemption kept 01fed560ceeb8cde observers 0
+exemption kept 023cbd5114330ba2 observers 0
+exemption kept 02a6358142c9f6d9 observers 0
+exemption kept 02c6a5f225a490ce observers 0
+exemption kept 02ca07a7d99333b5 observers 0
+exemption kept 02e28b5b4fb552ad observers 0
+exemption kept 03054baba486aab9 observers 0
+exemption kept 031f4c0a5cd0348e observers 0
+exemption kept 0370b2c72a52d352 observers 0
+exemption kept 039c0955a1ac88f5 observers 0
+exemption kept 03acb072ca30f0f2 observers 0
+exemption kept 03cd1b2f1bd25567 observers 0
+exemption kept 045b007d84106f7d observers 0
+exemption kept 045cac53cd3f7467 observers 0
+exemption kept 0471f36d9aa30a5b observers 0
+exemption kept 04720cd738f913e8 observers 0
+exemption kept 04a51cdc21caa058 observers 0
+exemption kept 04aa9c3b8c85c829 observers 0
+exemption kept 04d6958c214e163c observers 0
+exemption kept 04f3291ffe151bb3 observers 0
+exemption kept 04fc7a43f800fd18 observers 0
+exemption kept 052dbc2a991998ac observers 0
+exemption kept 053939f8b3465cf7 observers 0
+exemption kept 053d8b8bbf3ee395 observers 0
+exemption kept 05a8daf14006f6ae observers 0
+exemption kept 05b8f2981836566c observers 0
+exemption kept 05c6316b392dd51f observers 0
+exemption kept 061aacaad4025ec7 observers 0
+exemption kept 06361324daa24de3 observers 0
+exemption kept 063bb96e1cd6c692 observers 0
+exemption kept 0686f1368af22a0b observers 0
+exemption kept 06bd90d172b8f4fb observers 0
+exemption kept 079f4c062e8c575d observers 0
+exemption kept 07d88d55c8d48054 observers 0
+exemption kept 07f0bb7f29bca00b observers 0
+exemption kept 0813c0a9f2abc97e observers 0
+exemption kept 081f91e496b8742f observers 0
+exemption kept 084000e94b489567 observers 0
+exemption kept 0901b75511b37a37 observers 0
+exemption kept 0919c92cc79044ba observers 0
+exemption kept 09f8ac06f72ed8ca observers 0
+exemption kept 0a1aef32a4a9ff1c observers 0
+exemption kept 0a54f1ab99d49818 observers 0
+exemption kept 0a72c8c7c6423f37 observers 0
+exemption kept 0a8793f131a59860 observers 0
+exemption kept 0ae43bbf5f35fe04 observers 0
+exemption kept 0aef3bac023836a9 observers 0
+exemption kept 0b67a04755f59c3d observers 0
+exemption kept 0b86b1571fe0f76d observers 0
+exemption kept 0be69ec8474c1f35 observers 0
+exemption kept 0c86798337e39792 observers 0
+exemption kept 0cad37b2164b4de8 observers 0
+exemption kept 0cd7ee2e748e6011 observers 0
+exemption kept 0cfc9c9ba9e492cf observers 0
+exemption kept 0dbdf59e7ba35dc0 observers 0
+exemption kept 0dcd07718d26e471 observers 0
+exemption kept 0e16dfb93204ab7b observers 0
+exemption kept 0ec8cb6d071fa344 observers 0
+exemption kept 0edc5113b0a1a229 observers 0
+exemption kept 0f20ed0c5596cfae observers 0
+exemption kept 0f2868bf7ec07498 observers 0
+exemption kept 0fc2dbb3754aeb24 observers 0
+exemption kept 0fc85350a44dca77 observers 0
+exemption kept 0fedb30d09dfee2f observers 0
+exemption kept 102ac0759df260e5 observers 0
+exemption kept 106870518250aab6 observers 0
+exemption kept 1086a2693bdc0d36 observers 0
+exemption kept 10d87f36fb6e31ac observers 0
+exemption kept 10e8d1bf90bd61d0 observers 0
+exemption kept 10f1df2d8748c7d9 observers 0
+exemption kept 11dadef069f5961f observers 0
+exemption kept 1251bffbb7a53742 observers 0
+exemption kept 127d85a51bf2648c observers 0
+exemption kept 128049cb7bc64f88 observers 0
+exemption kept 1298f88b7cc3aee7 observers 0
+exemption kept 13d207bd3e53a44f observers 0
+exemption kept 13fa74f32bf399e8 observers 0
+exemption kept 140431e0131494e5 observers 0
+exemption kept 147d1cd11961e357 observers 0
+exemption kept 150679fedf58f2b1 observers 0
+exemption kept 15122ea37a8bc855 observers 0
+exemption kept 152ddd385fd853a2 observers 0
+exemption kept 1570cf542b90c788 observers 0
+exemption kept 15735edcd099f159 observers 0
+exemption kept 15b0fbb16e0dc737 observers 0
+exemption kept 15caecbb3c833bdb observers 0
+exemption kept 161589ea0ed405e3 observers 0
+exemption kept 1635fb11a525da70 observers 0
+exemption kept 16674464ad51cb85 observers 0
+exemption kept 1683aab7c299558e observers 0
+exemption kept 16c3b56f7ea3d67c observers 0
+exemption kept 16cdb4a3c6c96430 observers 0
+exemption kept 16cf8cba0869dd02 observers 0
+exemption kept 16df6982dee279b8 observers 0
+exemption kept 16e250d9315d3692 observers 0
+exemption kept 1745e8df88814777 observers 0
+exemption kept 177f513e92f08c23 observers 0
+exemption kept 178a3901ca015854 observers 0
+exemption kept 180b1052ff8cd00f observers 0
+exemption kept 1815674d409efa94 observers 0
+exemption kept 1841b13ebbd543ac observers 0
+exemption kept 18bb8210a4e88746 observers 0
+exemption kept 18f5eaeb9d014ddd observers 0
+exemption kept 1905cb03351892cf observers 0
+exemption kept 19244da1cb09807c observers 0
+exemption kept 1931cd6f9c2c4137 observers 0
+exemption kept 1941d64ed1b24211 observers 0
+exemption kept 195b433a90744028 observers 0
+exemption kept 195c31bc3852a237 observers 0
+exemption kept 196b6eadb739672b observers 0
+exemption kept 19892da349a29623 observers 0
+exemption kept 199c1196f2d4a264 observers 0
+exemption kept 199ec16fa81f67da observers 0
+exemption kept 19fc145d18fdeb19 observers 0
+exemption kept 1a62a1bf53db3396 observers 0
+exemption kept 1af8a2c9049333e3 observers 0
+exemption kept 1b0cb3d799ba2278 observers 0
+exemption kept 1b1be71cbbc228fe observers 0
+exemption kept 1b40cf7aa92c357f observers 0
+exemption kept 1b50b656676c2c5b observers 0
+exemption kept 1cbe9b3ca848f19b observers 0
+exemption kept 1d286216da7706fa observers 0
+exemption kept 1dd730ec6a182ffa observers 0
+exemption kept 1e04ce2ff9fe89ea observers 0
+exemption kept 1e398ec28ca79d31 observers 0
+exemption kept 1ed1cbd511bad9b7 observers 0
+exemption kept 1ed38535deb5675b observers 0
+exemption kept 1f0146d2dbd087d8 observers 0
+exemption kept 1f0e3bfc2eea824f observers 0
+exemption kept 1f49dc2d07a26846 observers 0
+exemption kept 1f70b4726d1e646f observers 0
+exemption kept 1f85152c293dbf19 observers 0
+exemption kept 1fd6cb9b2cc3af0c observers 0
+exemption kept 200fdf3637f35bcb observers 0
+exemption kept 2033630779439619 observers 0
+exemption kept 203b99334352c493 observers 0
+exemption kept 2079e2bad741344e observers 0
+exemption kept 2096202c13307d94 observers 0
+exemption kept 20aac3af6105b476 observers 0
+exemption kept 20d75d5b40fe10f9 observers 0
+exemption kept 20dee256f7dca230 observers 0
+exemption kept 20ed6ac42942c8be observers 0
+exemption kept 20ff6541b6787aec observers 0
+exemption kept 21039d4fa2300087 observers 0
+exemption kept 210593ac9d7684de observers 0
+exemption kept 2128c2c18b7ee635 observers 0
+exemption kept 21337f8e3f4399f2 observers 0
+exemption kept 2174f324d8e8fa60 observers 0
+exemption kept 218a02835b4134c1 observers 0
+exemption kept 21ff3ec0a37f70e7 observers 0
+exemption kept 223977359bcd28c1 observers 0
+exemption kept 224b3c5a0f01bf27 observers 0
+exemption kept 22777ddc73d0c8a2 observers 0
+exemption kept 229d6a879bd18662 observers 0
+exemption kept 22f74097f111b59b observers 0
+exemption kept 22f9518c369e3e7f observers 0
+exemption kept 2306ad9ececaffec observers 0
+exemption kept 230edcb82f4d336f observers 0
+exemption kept 23124abf85bb70e0 observers 0
+exemption kept 23142e62c626c145 observers 0
+exemption kept 233233214abbc295 observers 0
+exemption kept 23b500912732d9b3 observers 0
+exemption kept 24626d3ea7673590 observers 0
+exemption kept 24b83bdea4d8bbf3 observers 0
+exemption kept 250f4515a790d716 observers 0
+exemption kept 255171203ae6ca9c observers 0
+exemption kept 2576d00a0cedceb7 observers 0
+exemption kept 259d7ecfb4e9f2f6 observers 0
+exemption kept 2628ff62e32ce726 observers 0
+exemption kept 26c5ce35ce89d796 observers 0
+exemption kept 26f529b6e815eec8 observers 0
+exemption kept 270a4c54d4302c93 observers 0
+exemption kept 274380b89d982e06 observers 0
+exemption kept 27b1bc0b51b4a4e9 observers 0
+exemption kept 2801d8fb201479fc observers 0
+exemption kept 28146df3d63a3b00 observers 0
+exemption kept 28282b90f8a148ca observers 0
+exemption kept 284747c39d730d56 observers 0
+exemption kept 28651f926ebae22e observers 0
+exemption kept 288137f796ab4c89 observers 0
+exemption kept 28cde6e9effca4f5 observers 0
+exemption kept 28ce9f58e3c4ad50 observers 0
+exemption kept 28d6c65c0f17b2aa observers 0
+exemption kept 28f89608e451846d observers 0
+exemption kept 292946df33dfc1c0 observers 0
+exemption kept 2962ecd8ba958b05 observers 0
+exemption kept 296e96025e2cb853 observers 0
+exemption kept 296eda56c8262ff4 observers 0
+exemption kept 299ff92c18a29e12 observers 0
+exemption kept 2a0d317f1960890f observers 0
+exemption kept 2a53c5ca51ea6d64 observers 0
+exemption kept 2a8c8275cf79ea8a observers 0
+exemption kept 2af874995c005769 observers 0
+exemption kept 2b1787b4212801d4 observers 0
+exemption kept 2b2c40d6abe7b3c9 observers 0
+exemption kept 2b5abe1b8fee3da6 observers 0
+exemption kept 2ba435c4ff4ca72c observers 0
+exemption kept 2ba6d6d2588f0b98 observers 0
+exemption kept 2bb4242d30abe98c observers 0
+exemption kept 2beb0a8226c93f13 observers 0
+exemption kept 2beebf1119be3d9e observers 0
+exemption kept 2c3e6da24f6bcc20 observers 0
+exemption kept 2c44758afce0f8ab observers 0
+exemption kept 2c59d6a6869d6e8c observers 0
+exemption kept 2c7dd6cc5c375bd0 observers 0
+exemption kept 2c9192a3130ef397 observers 0
+exemption kept 2c97bd61a856557a observers 0
+exemption kept 2ce6fb7cc4e2ce31 observers 0
+exemption kept 2ced10d0d8f0c7cf observers 0
+exemption kept 2d159b24da334be3 observers 0
+exemption kept 2dae8ffca0b49453 observers 0
+exemption kept 2dfdec3fb83d4e41 observers 0
+exemption kept 2e3badfd96af5ac3 observers 0
+exemption kept 2e3d4fd00c9d3d44 observers 0
+exemption kept 2ea617bf6cbbc353 observers 0
+exemption kept 2eae6ec4ee7b3854 observers 0
+exemption kept 2f09f84c8a5d638c observers 0
+exemption kept 2f863b1233e0620c observers 0
+exemption kept 2fc46c0d0379f478 observers 0
+exemption kept 2fcacb287dcf8754 observers 0
+exemption kept 3000b815af13c89c observers 0
+exemption kept 3069dc305462544a observers 0
+exemption kept 308f9a3bebec14c7 observers 0
+exemption kept 309d0e9c5d3035db observers 0
+exemption kept 30c8ded19a638fec observers 0
+exemption kept 30f9a83fea57a0de observers 0
+exemption kept 30fceba6da104e51 observers 0
+exemption kept 311c5978f2f2455a observers 0
+exemption kept 3139c21116b5eef8 observers 0
+exemption kept 316ab2c73fb2475a observers 0
+exemption kept 31ae28a90bd12bf3 observers 0
+exemption kept 320128d948aef4cd observers 0
+exemption kept 32014031022eecc6 observers 0
+exemption kept 32081148a02282a8 observers 0
+exemption kept 32176237c8b56011 observers 0
+exemption kept 3219e8990c50b2af observers 0
+exemption kept 3269377925580747 observers 0
+exemption kept 326d4e77e633e2c6 observers 0
+exemption kept 3297dd1764605bf4 observers 0
+exemption kept 32b163f22838d8cc observers 0
+exemption kept 32b7f4d2dd2a0a6b observers 0
+exemption kept 32d9bc92e6423fad observers 0
+exemption kept 32eabacd6de7d93e observers 0
+exemption kept 32ec090335212a35 observers 0
+exemption kept 33171f7001e85a3d observers 0
+exemption kept 3330396745776041 observers 0
+exemption kept 3350751c449a7f2d observers 0
+exemption kept 335fe371bfb5a920 observers 0
+exemption kept 3371512dc3907400 observers 0
+exemption kept 3384760b22babdd5 observers 0
+exemption kept 33b4ab02220635b7 observers 0
+exemption kept 33cd000876ec339b observers 0
+exemption kept 340032ef10946b3f observers 0
+exemption kept 3495feab96763d4e observers 0
+exemption kept 34d1fba76a62d9b7 observers 0
+exemption kept 34e232d6c11e4b2e observers 0
+exemption kept 35570b99fed22c60 observers 0
+exemption kept 355cff31f1046ba0 observers 0
+exemption kept 35f350c31e1c7c4f observers 0
+exemption kept 361d2ec67f4c2b65 observers 0
+exemption kept 368808f8d1626ea1 observers 0
+exemption kept 3694a35a9d3dc24d observers 0
+exemption kept 370b3c10fe1f2704 observers 0
+exemption kept 3719f3645a7e2cb3 observers 0
+exemption kept 372990cccf248f3d observers 0
+exemption kept 3797cec265708f64 observers 0
+exemption kept 37cf160f0f9f5f26 observers 0
+exemption kept 37fb09107180aa16 observers 0
+exemption kept 3884af7a24a25337 observers 0
+exemption kept 390794489fc41445 observers 0
+exemption kept 390f814f87fe298e observers 0
+exemption kept 391c2de2290d3ac4 observers 0
+exemption kept 3948db18d6e3489d observers 0
+exemption kept 3991a1283eb78c8a observers 0
+exemption kept 39c5bc1b62030f43 observers 0
+exemption kept 39db445ba89efb5f observers 0
+exemption kept 3a01210ceb306636 observers 0
+exemption kept 3a369470b3cf8e64 observers 0
+exemption kept 3a798117f5da0a7b observers 0
+exemption kept 3a89683d573c89c2 observers 0
+exemption kept 3a95f3abb2e70543 observers 0
+exemption kept 3b63d0d08af45ce7 observers 0
+exemption kept 3bb64e371bf4e9e1 observers 0
+exemption kept 3bb7d0b61e21ff26 observers 0
+exemption kept 3bc26458deef4f10 observers 0
+exemption kept 3c045e1c324e4b28 observers 0
+exemption kept 3c33c9412727e363 observers 0
+exemption kept 3c52120aaa3a9e67 observers 0
+exemption kept 3d5fa456bb59a4da observers 0
+exemption kept 3d656e274ca84e59 observers 0
+exemption kept 3df6771a204defda observers 0
+exemption kept 3e2f56dc9267e220 observers 0
+exemption kept 3e9c3238c3f51e97 observers 0
+exemption kept 3eaba833bccd91bd observers 0
+exemption kept 3ede5afd05ca3efb observers 0
+exemption kept 3f463c98585251c5 observers 0
+exemption kept 3f78d5b9cfc84096 observers 0
+exemption kept 3fab1885d5fb1942 observers 0
+exemption kept 3fdeb52587bef9d0 observers 0
+exemption kept 403cc766c457d230 observers 0
+exemption kept 40efe75ccf97d215 observers 0
+exemption kept 41215c4723b8d305 observers 0
+exemption kept 4123d9194876b020 observers 0
+exemption kept 413b639b4f2665cb observers 0
+exemption kept 415e5452ad9912ea observers 0
+exemption kept 4160fd0b33e147f8 observers 0
+exemption kept 4165e15f621ae339 observers 0
+exemption kept 41957ef46e0d18df observers 0
+exemption kept 41bb084654330bd6 observers 0
+exemption kept 41c17fa9d2ac82bd observers 0
+exemption kept 421be3424f7e9a55 observers 0
+exemption kept 4229f166362c6c88 observers 0
+exemption kept 427da487093bc979 observers 0
+exemption kept 42891e12083d9310 observers 0
+exemption kept 42898109bdeac604 observers 0
+exemption kept 42d7494f860a0636 observers 0
+exemption kept 4301005e1ff0a5f7 observers 0
+exemption kept 430ae4fe518ca296 observers 0
+exemption kept 43248f260bfc2f3d observers 0
+exemption kept 437a6a365cfc4ece observers 0
+exemption kept 43bc7ddd79125113 observers 0
+exemption kept 43e4c394c5542282 observers 0
+exemption kept 444b107f4f941e9d observers 0
+exemption kept 4462b2721151d545 observers 0
+exemption kept 4472c4fcf3eba44f observers 0
+exemption kept 453e0b83e6bad6d0 observers 0
+exemption kept 45b8e51c31a362ce observers 0
+exemption kept 463195854ad89360 observers 0
+exemption kept 4689359d4a61768b observers 0
+exemption kept 46bc6124bffa1d53 observers 0
+exemption kept 46d1e31d4dc3d2c9 observers 0
+exemption kept 476af46c14b6cd19 observers 0
+exemption kept 4786a5422dbe20e1 observers 0
+exemption kept 47dda5535488ec3c observers 0
+exemption kept 47e2993f56c59492 observers 0
+exemption kept 486c1c35e97668ff observers 0
+exemption kept 48de2444d7966dea observers 0
+exemption kept 48f3899dfb6f454a observers 0
+exemption kept 4997a5c2bed6880c observers 0
+exemption kept 499e12b0c52cdc1e observers 0
+exemption kept 49a0e81b825a597f observers 0
+exemption kept 49de1fe4c28dec02 observers 0
+exemption kept 4a3e56af546fcc75 observers 0
+exemption kept 4a5314cb1daf9a69 observers 0
+exemption kept 4aed18fb04ae5d2d observers 0
+exemption kept 4b03bbc38fea9ef8 observers 0
+exemption kept 4b4411bd3c4b24ec observers 0
+exemption kept 4b7d88f0c6ac73e2 observers 0
+exemption kept 4b8ea23ef0c560dc observers 0
+exemption kept 4bc5dfd05f23cf97 observers 0
+exemption kept 4bf1cd70eb28744a observers 0
+exemption kept 4c5fc621ac04e169 observers 0
+exemption kept 4c89c88f525fe457 observers 0
+exemption kept 4cb45c4ee3705359 observers 0
+exemption kept 4ccdcc11b6d8e477 observers 0
+exemption kept 4d14234c5471bd5f observers 0
+exemption kept 4d4e8d355d73e941 observers 0
+exemption kept 4d6d90c9c6468040 observers 0
+exemption kept 4d72b16e1836bca9 observers 0
+exemption kept 4d8cbb7589592297 observers 0
+exemption kept 4e74ebab29775764 observers 0
+exemption kept 4e8d56b24373791a observers 0
+exemption kept 4eac31ad4be1f489 observers 0
+exemption kept 4ebbcd29d897cc7a observers 0
+exemption kept 4fa539fc263fcb73 observers 0
+exemption kept 4fa771561d0e4b25 observers 0
+exemption kept 4fd79dd73363b7b0 observers 0
+exemption kept 4ffdb7ddb9d151cf observers 0
+exemption kept 501df32be65e6a94 observers 0
+exemption kept 503b924d029c0168 observers 0
+exemption kept 5063c7460b7a7efe observers 0
+exemption kept 5089012a268ea55c observers 0
+exemption kept 50933af8ffb824cf observers 0
+exemption kept 50b9f9f8dda3ff77 observers 0
+exemption kept 50e89a7321af7394 observers 0
+exemption kept 511c491f5080ad55 observers 0
+exemption kept 5180b45d58b554f8 observers 0
+exemption kept 51e8d07edd7b89b4 observers 0
+exemption kept 5247b80f067ca56d observers 0
+exemption kept 524f4a1da410b425 observers 0
+exemption kept 52522af5cfdeb3df observers 0
+exemption kept 52d62f02370b8776 observers 0
+exemption kept 53a8bac0e81eff60 observers 0
+exemption kept 53ab76062cf8766f observers 0
+exemption kept 540a5b8e4a895d81 observers 0
+exemption kept 546845275c849703 observers 0
+exemption kept 5471b2799b5d3f5b observers 0
+exemption kept 54b244fb781d7ea6 observers 0
+exemption kept 54b2d3d0b9ad2c51 observers 0
+exemption kept 552ea4e28484af87 observers 0
+exemption kept 55aa421281876727 observers 0
+exemption kept 55cd5e96be78f6f7 observers 0
+exemption kept 560e7f234cb8cc97 observers 0
+exemption kept 566178f90324825a observers 0
+exemption kept 56e9a590801c528e observers 0
+exemption kept 56f388547949dd71 observers 0
+exemption kept 570ec022df01a2c2 observers 0
+exemption kept 57201854dab19652 observers 0
+exemption kept 57626e1da842d246 observers 0
+exemption kept 578694591b6c68ba observers 0
+exemption kept 578d66904ef758c9 observers 0
+exemption kept 5793de2d7254a842 observers 0
+exemption kept 579d1f0b39e4049f observers 0
+exemption kept 57bed99a751e2832 observers 0
+exemption kept 57c454ff806bfdc8 observers 0
+exemption kept 57db735509784ef9 observers 0
+exemption kept 57dbe2d2e42a391f observers 0
+exemption kept 57f4bcce2cdbbbf2 observers 0
+exemption kept 58137e46b3ee6922 observers 0
+exemption kept 588e5128a51b4e4c observers 0
+exemption kept 58b6d21de1311d35 observers 0
+exemption kept 58e20e275cf89aec observers 0
+exemption kept 59122d569bdf58a0 observers 0
+exemption kept 591df8cfbbb1d13c observers 0
+exemption kept 5942919e2673cb9b observers 0
+exemption kept 5949fa4bf1f056db observers 0
+exemption kept 5990fe0286dc1541 observers 0
+exemption kept 599b50c57df84150 observers 0
+exemption kept 59d073a91064761c observers 0
+exemption kept 59d13017616fca9e observers 0
+exemption kept 59df13cc31c1a9fb observers 0
+exemption kept 5a16f2dbe3fbd2d0 observers 0
+exemption kept 5a23ca9b103bda89 observers 0
+exemption kept 5a9dd38b7488d541 observers 0
+exemption kept 5b0a6844774f9885 observers 0
+exemption kept 5b1f1c814f835e74 observers 0
+exemption kept 5be052e986dbf561 observers 0
+exemption kept 5be81ab1d0d041b5 observers 0
+exemption kept 5c0c1232a8da9b29 observers 0
+exemption kept 5c1ca214e2230aad observers 0
+exemption kept 5c44f60a7e41b3e3 observers 0
+exemption kept 5c62a64e6c1f3d95 observers 0
+exemption kept 5c70d3da94af8168 observers 0
+exemption kept 5c840ec8529f1a1e observers 0
+exemption kept 5c951e1cb3015ab0 observers 0
+exemption kept 5cf32fb9cf72e05a observers 0
+exemption kept 5d0cdcf04d149401 observers 0
+exemption kept 5dbb06740065536c observers 0
+exemption kept 5dcaffeee3c48510 observers 0
+exemption kept 5e1100d7c5b68753 observers 0
+exemption kept 5e20d450377a0b1a observers 0
+exemption kept 5e49067295fd7db4 observers 0
+exemption kept 5ec1f307a2bfe802 observers 0
+exemption kept 5f262c0b7f719dbc observers 0
+exemption kept 5f679e3a8834fddb observers 0
+exemption kept 5fc1eb25434c4059 observers 0
+exemption kept 5ff2859c1eab4dee observers 0
+exemption kept 600c8202e939ca68 observers 0
+exemption kept 601ed812b0fe80d2 observers 0
+exemption kept 6034041d7dcd23c4 observers 0
+exemption kept 6091eaf68e36c36f observers 0
+exemption kept 609e5f99b9bcfc6d observers 0
+exemption kept 610598d69bd4ef4c observers 0
+exemption kept 61913edde4d84b43 observers 0
+exemption kept 61928dce4eefe24d observers 0
+exemption kept 61cbc068b4666610 observers 0
+exemption kept 6265baa1e6014e95 observers 0
+exemption kept 62e7e7eaeb386efa observers 0
+exemption kept 6337969ebcf7388e observers 0
+exemption kept 634c7b76d558e0da observers 0
+exemption kept 6353a9af6645dad3 observers 0
+exemption kept 638f9547838064e0 observers 0
+exemption kept 63e10c8b28accb39 observers 0
+exemption kept 63ed6ebb22969afd observers 0
+exemption kept 63f8b636851b088a observers 0
+exemption kept 645a05b61369f857 observers 0
+exemption kept 646252a1366f1101 observers 0
+exemption kept 64a83a0d3f5d5024 observers 0
+exemption kept 650a2764ec16244e observers 0
+exemption kept 652de7a240e1f419 observers 0
+exemption kept 653190b40359a945 observers 0
+exemption kept 6554a951af4f2253 observers 0
+exemption kept 655adb3c06095cef observers 0
+exemption kept 656d23a20bf8cbd7 observers 0
+exemption kept 65db45f191874033 observers 0
+exemption kept 661bf0e4c1d15276 observers 0
+exemption kept 6645122b4c667deb observers 0
+exemption kept 667c2e88b21e4af8 observers 0
+exemption kept 6698c78b4657e668 observers 0
+exemption kept 66a3c9744756739a observers 0
+exemption kept 66b9026594909359 observers 0
+exemption kept 66f48c53bebf8cfb observers 0
+exemption kept 6753b866de714cbb observers 0
+exemption kept 6755385e4b2d51ef observers 0
+exemption kept 675cb9bb28ade934 observers 0
+exemption kept 682879c5a820909a observers 0
+exemption kept 685feac49e9a4f43 observers 0
+exemption kept 688453d5a7559c7d observers 0
+exemption kept 688768f823165f94 observers 0
+exemption kept 689e0b331b4714d4 observers 0
+exemption kept 68bd64bfaebbb98f observers 0
+exemption kept 68c4264582d00af0 observers 0
+exemption kept 68d49d89abd1a023 observers 0
+exemption kept 68fba31b4519f808 observers 0
+exemption kept 691f8d4af85b2856 observers 0
+exemption kept 6941c8e3da1e8e20 observers 0
+exemption kept 695b199a81a7e3cc observers 0
+exemption kept 696009187c2027e8 observers 0
+exemption kept 69901ca1437309de observers 0
+exemption kept 69b869899ee72730 observers 0
+exemption kept 69c8690269af16ea observers 0
+exemption kept 6a7786870c880383 observers 0
+exemption kept 6ac0f00c2169bb3b observers 0
+exemption kept 6b31fc025910b68d observers 0
+exemption kept 6b493295aba465ee observers 0
+exemption kept 6b773a614c22a2e8 observers 0
+exemption kept 6bc884e637bd0c44 observers 0
+exemption kept 6c0d6570a6b2e47c observers 0
+exemption kept 6c1ff2528e4bdeee observers 0
+exemption kept 6c4be8f835bb2494 observers 0
+exemption kept 6c54e738f421973d observers 0
+exemption kept 6c731be30a04172b observers 0
+exemption kept 6c8acbedecffa718 observers 0
+exemption kept 6c8e9c99ebaa7a86 observers 0
+exemption kept 6c917fee8d399b97 observers 0
+exemption kept 6ca7fe6674d962ec observers 0
+exemption kept 6cb2b61c5e4945d8 observers 0
+exemption kept 6d3d3853600d6594 observers 0
+exemption kept 6d6c3f369c3f0a80 observers 0
+exemption kept 6d974cf716104725 observers 0
+exemption kept 6e45a05ef1a658aa observers 0
+exemption kept 6e631aad263e9685 observers 0
+exemption kept 6e71dc7d518e2e2d observers 0
+exemption kept 6eb78cabf77942eb observers 0
+exemption kept 6ef5be0b30e3a3b5 observers 0
+exemption kept 6f0fd908b49d7496 observers 0
+exemption kept 6f6de7aa6a57e049 observers 0
+exemption kept 6f6f6e0fb1d79618 observers 0
+exemption kept 6fba223e1ee06cf0 observers 0
+exemption kept 6ff76b2c9dce7207 observers 0
+exemption kept 6fff6d720f1b50d8 observers 0
+exemption kept 70198509d9a39b7a observers 0
+exemption kept 70c4823f8f1da5f3 observers 0
+exemption kept 71bc6e482d835d30 observers 0
+exemption kept 71be99544d7bcf95 observers 0
+exemption kept 71c087f06983b6e0 observers 0
+exemption kept 72740e50a2ed8f68 observers 0
+exemption kept 729ba5f4ba7e54fd observers 0
+exemption kept 729d9d69b259e74d observers 0
+exemption kept 72ce6b16cc3534e9 observers 0
+exemption kept 732383253043b8e9 observers 0
+exemption kept 7329087c44f8338c observers 0
+exemption kept 732f08e08feca89e observers 0
+exemption kept 7337ea02ff6c7337 observers 0
+exemption kept 734d28cb60086102 observers 0
+exemption kept 7375c89a3560dbbd observers 0
+exemption kept 737d1fc00bb919d3 observers 0
+exemption kept 738c44aeb83be389 observers 0
+exemption kept 73ebfb515c7a0c61 observers 0
+exemption kept 742936db36060dd4 observers 0
+exemption kept 745cea942893f0fc observers 0
+exemption kept 746eb14b5ef891c7 observers 0
+exemption kept 74a92eeb4546a9a1 observers 0
+exemption kept 74c33b61e263ae2c observers 0
+exemption kept 751639c6bbc4f9d4 observers 0
+exemption kept 75430fe0344766c3 observers 0
+exemption kept 759173dcd7fc22b5 observers 0
+exemption kept 75b4c51965ff3cbc observers 0
+exemption kept 75d89db5345212bb observers 0
+exemption kept 7665f84ddf555c31 observers 0
+exemption kept 7678a1c629bcb25a observers 0
+exemption kept 77f9b2077b7745d9 observers 0
+exemption kept 77f9d3e8a63708fd observers 0
+exemption kept 7974c80d7b95289f observers 0
+exemption kept 797b11e54be79f5d observers 0
+exemption kept 79f6ab4b026a0787 observers 0
+exemption kept 7a03d348a794b0bb observers 0
+exemption kept 7a8b05395f4ab379 observers 0
+exemption kept 7aec1612d21ebe47 observers 0
+exemption kept 7b2e1f7c17c7326f observers 0
+exemption kept 7b63386dc23d0c05 observers 0
+exemption kept 7c9e8093c521679c observers 0
+exemption kept 7cc1914b43da968e observers 0
+exemption kept 7cebf1eeef388693 observers 0
+exemption kept 7cee10aa3187bfff observers 0
+exemption kept 7d012a5c540eda36 observers 0
+exemption kept 7d1f64fe6a11951c observers 1
+exemption kept 7d3018c9be3c747d observers 0
+exemption kept 7d4afd2b3d14a9cf observers 0
+exemption kept 7d834d46b7a59666 observers 0
+exemption kept 7d836cf1777854fd observers 0
+exemption kept 7d91f114c1b655ba observers 0
+exemption kept 7e193a6047f453db observers 0
+exemption kept 7e466081b32b3e7a observers 0
+exemption kept 7e524ba063f6631d observers 0
+exemption kept 7e7481a8f00c12f2 observers 0
+exemption kept 7e9100f2dc9a9cab observers 0
+exemption kept 7f351a52dd400493 observers 0
+exemption kept 7f4d6efca4469b4d observers 0
+exemption kept 7f5c21bbc921d321 observers 0
+exemption kept 7f6e467adaa020a6 observers 0
+exemption kept 7f8db666a4c6b1c5 observers 0
+exemption kept 800bc68b54598684 observers 0
+exemption kept 8028bdedb976fa2a observers 0
+exemption kept 8040c32cbf0b7696 observers 0
+exemption kept 8044623d8ad2be28 observers 0
+exemption kept 8060d7cc3a34adf0 observers 0
+exemption kept 807161b7d8a7547d observers 0
+exemption kept 80754d14029a1d99 observers 0
+exemption kept 809c2b0a92c66d08 observers 0
+exemption kept 80a1d9213e0fa4fa observers 0
+exemption kept 80ef6910acb9e9c5 observers 0
+exemption kept 8120c307d41d996d observers 0
+exemption kept 81746a07d2689a7c observers 0
+exemption kept 820a5da5bd061026 observers 0
+exemption kept 8246b54dff4caa4d observers 0
+exemption kept 825720ab11498341 observers 0
+exemption kept 828d5e0e41c3a28a observers 0
+exemption kept 8294876ef82a6602 observers 0
+exemption kept 82f99cfa0ac84d78 observers 0
+exemption kept 8310d9bf5cd67c74 observers 0
+exemption kept 839e854ade05ae5c observers 0
+exemption kept 83bba3f38b5c3e94 observers 0
+exemption kept 840bc68985f7661d observers 0
+exemption kept 8474fe26b2ebed7a observers 0
+exemption kept 849b734c3d4f92d4 observers 0
+exemption kept 84c122d8f1fc088a observers 0
+exemption kept 84f1c20613f9b69a observers 0
+exemption kept 851128a717cd30e3 observers 0
+exemption kept 8568c2ecaa60210c observers 0
+exemption kept 85c74119f99d35b9 observers 0
+exemption kept 85d1b5b912090961 observers 0
+exemption kept 85dcff9a0c8b0ab4 observers 0
+exemption kept 85de2cfc55fc485e observers 0
+exemption kept 85f0db9c751d9fd5 observers 0
+exemption kept 862499fb1378e0f1 observers 0
+exemption kept 866d547ddc304979 observers 0
+exemption kept 86de0c603731daa3 observers 0
+exemption kept 875f4d66aec1e01e observers 0
+exemption kept 8837d65599ae852d observers 0
+exemption kept 8842b22072b9cf22 observers 0
+exemption kept 8854814e601a11a9 observers 0
+exemption kept 8860623bc4b4bc31 observers 0
+exemption kept 886f6e9e7a65b987 observers 0
+exemption kept 88a04c40f193f671 observers 0
+exemption kept 88b82db736834d7e observers 0
+exemption kept 88e34be26781a078 observers 0
+exemption kept 890b887939fa8a7f observers 0
+exemption kept 891466c70947edfd observers 0
+exemption kept 893afc777c49f320 observers 0
+exemption kept 89705c467c2e76ea observers 0
+exemption kept 8a1f94e639ce4598 observers 0
+exemption kept 8a38b81afce6c0a0 observers 0
+exemption kept 8a38f5ea732db7ca observers 0
+exemption kept 8a5250faa0ad6439 observers 0
+exemption kept 8aea1ccc3666f106 observers 0
+exemption kept 8b066edbf36c3562 observers 0
+exemption kept 8b6e060150daa82a observers 0
+exemption kept 8b7a3813a48184c1 observers 0
+exemption kept 8c04aa3df9e6b698 observers 0
+exemption kept 8c529bea2cc98777 observers 0
+exemption kept 8c5adf0b368310c0 observers 0
+exemption kept 8c5ded8b6324564e observers 0
+exemption kept 8c72cfc04879c6bb observers 0
+exemption kept 8c7a532ea1421c8b observers 0
+exemption kept 8c82ccbf18636544 observers 0
+exemption kept 8c868ef6778f9fe7 observers 0
+exemption kept 8c9360abfe420f19 observers 0
+exemption kept 8ce4d137b64b69fb observers 0
+exemption kept 8daaae07e1b1ab1e observers 0
+exemption kept 8db94c03bd966bb5 observers 0
+exemption kept 8ddce171b531c351 observers 0
+exemption kept 8de8296b0b894582 observers 0
+exemption kept 8df20cb248f91ca4 observers 0
+exemption kept 8e169ec78f0b976b observers 0
+exemption kept 8e30c7154271814d observers 0
+exemption kept 8e359046648e6ff7 observers 0
+exemption kept 8ed7f94939b9e3b6 observers 0
+exemption kept 8ef30d3c3b4a7698 observers 0
+exemption kept 8f00c8cd4b2f5da1 observers 0
+exemption kept 8f1593a7b6206fe6 observers 0
+exemption kept 8f17847092722a8c observers 0
+exemption kept 8f4097f4351992e4 observers 0
+exemption kept 8f821c605e40d2d2 observers 0
+exemption kept 8faf21b0872ea794 observers 0
+exemption kept 8fba91c45857dcb8 observers 0
+exemption kept 8fce82f027c08f5e observers 0
+exemption kept 8fd092ce82b59ae6 observers 0
+exemption kept 8fdef3733264bf08 observers 0
+exemption kept 8ff113a877b525c4 observers 0
+exemption kept 901c19098b666fa3 observers 0
+exemption kept 9046436211c1ef30 observers 0
+exemption kept 905c91a522b81df7 observers 0
+exemption kept 906de693050bc798 observers 0
+exemption kept 908abfeddd3b6e4f observers 0
+exemption kept 908c306264e160e0 observers 0
+exemption kept 90955c3976b8afef observers 0
+exemption kept 90c2b9b121118889 observers 0
+exemption kept 90c5adcb0e5bb7d4 observers 0
+exemption kept 90d4105f7e70bb24 observers 0
+exemption kept 90dd21c0d4f86ab9 observers 0
+exemption kept 90f286194277ee52 observers 0
+exemption kept 910a6aa4de20f9bb observers 0
+exemption kept 9112d1edbb364b23 observers 0
+exemption kept 9133f6fc1de94459 observers 0
+exemption kept 9140dcdf7b8fb5e9 observers 0
+exemption kept 9176fde268256e7f observers 0
+exemption kept 91af17a1709de7a4 observers 0
+exemption kept 9212a80fbcf45588 observers 0
+exemption kept 923edf59b6bb48db observers 0
+exemption kept 9298744db35e816b observers 0
+exemption kept 92d7e51e654ccf23 observers 0
+exemption kept 930b1ad5c7daf1ce observers 0
+exemption kept 931516f89ec06ac0 observers 0
+exemption kept 931556d56be9de8e observers 0
+exemption kept 93158c6af9ba4db7 observers 0
+exemption kept 934edcff5915a2dc observers 0
+exemption kept 938d8771f374d924 observers 0
+exemption kept 93cacc3bc8d546b4 observers 0
+exemption kept 93cd2c61e6e44f59 observers 0
+exemption kept 93d2d14e82bb9583 observers 0
+exemption kept 93e7bf833307b44a observers 0
+exemption kept 9436d85d1827d91e observers 0
+exemption kept 945433b754dba816 observers 0
+exemption kept 945b1825fc017ea4 observers 0
+exemption kept 946ee431a0dc5686 observers 0
+exemption kept 94af6420009f44cb observers 0
+exemption kept 94c08d20598a1016 observers 0
+exemption kept 94ef221e45918f49 observers 0
+exemption kept 954fd0ad7932a691 observers 0
+exemption kept 956ed3f66b208fee observers 0
+exemption kept 95f02ec95ec144aa observers 0
+exemption kept 960391d4632fd2de observers 0
+exemption kept 966e1aa493628b03 observers 0
+exemption kept 96857c031d812e4b observers 0
+exemption kept 96c4c4f355df899c observers 0
+exemption kept 97206524cd4dcbec observers 0
+exemption kept 97242de54b5b8d5b observers 0
+exemption kept 97461ef0031c37a2 observers 0
+exemption kept 97b0d80764fc2c37 observers 0
+exemption kept 97cef969b7157153 observers 0
+exemption kept 981b2b7010457732 observers 0
+exemption kept 987f72a33013d5de observers 0
+exemption kept 9892b1d02b7bdd9c observers 0
+exemption kept 98ba12a8c6bb4e38 observers 0
+exemption kept 98d02154d939cad2 observers 0
+exemption kept 994575716c000d71 observers 0
+exemption kept 99934ad176a5a466 observers 0
+exemption kept 9a10fde75c38443a observers 0
+exemption kept 9a44963a5c37a8cb observers 0
+exemption kept 9b52c07343f38a0c observers 0
+exemption kept 9b543154bc099f67 observers 0
+exemption kept 9b7c15b08d41969f observers 0
+exemption kept 9bb15f681a4702fe observers 0
+exemption kept 9bee9118fb0e269a observers 0
+exemption kept 9c064751977bb6aa observers 0
+exemption kept 9c10fa6c901db272 observers 0
+exemption kept 9c2c5234f438375e observers 0
+exemption kept 9c3aeab53ac0919e observers 0
+exemption kept 9c5043466f32ab59 observers 0
+exemption kept 9cabd490581b670c observers 0
+exemption kept 9ceca4ba7aa4ba47 observers 0
+exemption kept 9d25f9d4ab9abba5 observers 0
+exemption kept 9d2931af60eaf9f0 observers 0
+exemption kept 9d3ea405dc878528 observers 0
+exemption kept 9d79027cfc9eb06c observers 0
+exemption kept 9d81f6dc43a827fb observers 0
+exemption kept 9da0dbf0e00d9395 observers 0
+exemption kept 9e319079af3550ea observers 0
+exemption kept 9e46f4f13823512c observers 0
+exemption kept 9e671e61197f26f6 observers 0
+exemption kept 9ebe673d9ca892b3 observers 0
+exemption kept 9f34d4f1fcb7e58e observers 0
+exemption kept 9f447bce273560ba observers 0
+exemption kept 9f520d7aebbb6a6c observers 0
+exemption kept 9f9afca345459b43 observers 0
+exemption kept 9fade390d8499dfa observers 0
+exemption kept 9fcfc65562ad0c3d observers 0
+exemption kept 9fec601c958f929f observers 0
+exemption kept a02426c86f76fefb observers 0
+exemption kept a06882a4e24d805f observers 0
+exemption kept a0e908ea3476733b observers 0
+exemption kept a14b4606878e341a observers 0
+exemption kept a179d54ee0d411fa observers 0
+exemption kept a24aa6078f1fc169 observers 0
+exemption kept a2bc577709b7b0e1 observers 0
+exemption kept a2c60fde41c6a7bb observers 0
+exemption kept a2ff27c27c5f8911 observers 0
+exemption kept a31a0cb2b2084406 observers 0
+exemption kept a37ea5301317d9bb observers 0
+exemption kept a40ca13cef5df129 observers 0
+exemption kept a410c07da24cdd40 observers 0
+exemption kept a45bd21d4e8d3622 observers 0
+exemption kept a46c95a31c94e2ab observers 0
+exemption kept a4d22e396ddc9cf5 observers 0
+exemption kept a4f33d15677c30f3 observers 0
+exemption kept a54ab464a6877c3c observers 0
+exemption kept a550598cd47dea92 observers 0
+exemption kept a579cf21cd8c1370 observers 0
+exemption kept a588d3812c0003e4 observers 0
+exemption kept a599d74bf7035699 observers 0
+exemption kept a5c0b18e20cd72bb observers 0
+exemption kept a5d58171a27a504a observers 0
+exemption kept a61a6cc58f6e2ea7 observers 0
+exemption kept a63231246b15f011 observers 0
+exemption kept a654d97b3b122711 observers 0
+exemption kept a6799cff29085629 observers 0
+exemption kept a6be0ba57c6191e5 observers 0
+exemption kept a7181d5e6ecc8dd6 observers 0
+exemption kept a75b07122235eed2 observers 0
+exemption kept a765b84a2d44a5ae observers 0
+exemption kept a84f6e5082db1e2c observers 0
+exemption kept a8604e307befce07 observers 0
+exemption kept a86841a32e01f0a4 observers 0
+exemption kept a8754913fbd71dd6 observers 0
+exemption kept a887e822b560599c observers 0
+exemption kept a8bb0250706aed9e observers 0
+exemption kept a9303b7c1b55a2e9 observers 0
+exemption kept a931c2c7d5e81672 observers 0
+exemption kept aa54182843432ed8 observers 0
+exemption kept aa5fadbeb5337317 observers 0
+exemption kept aa722983ebdd0a4a observers 0
+exemption kept aa77bbe556a18845 observers 0
+exemption kept aa7a2ef4cf897f3b observers 0
+exemption kept ab2ab5f05ace3cc9 observers 1
+exemption kept ab7ccf5a231b9ad7 observers 0
+exemption kept ac0ce4997469e6ac observers 0
+exemption kept ac0e482761810a3e observers 0
+exemption kept ac52d7a7dc642eae observers 0
+exemption kept acb617f5ae46ede3 observers 0
+exemption kept ad134eb52bfb7059 observers 0
+exemption kept ad460e813121c213 observers 0
+exemption kept ad4802fd7ce86cf0 observers 0
+exemption kept ad4e31c75da062ea observers 0
+exemption kept ad5edd570164b763 observers 0
+exemption kept add4c9c9391d0ffd observers 0
+exemption kept ade05cf2e007ee70 observers 0
+exemption kept ae0e47e601448ab1 observers 0
+exemption kept ae2540b5b43d8c7b observers 0
+exemption kept ae61d47890ce7082 observers 0
+exemption kept ae79d0f3e84beaf4 observers 0
+exemption kept aeaf76c674fbdb42 observers 0
+exemption kept af0a822ba5a868b1 observers 0
+exemption kept af83dfe8011843ee observers 0
+exemption kept afb8dc2079653639 observers 0
+exemption kept afbf130d5aaa1113 observers 0
+exemption kept b0029d18ebedd9d3 observers 0
+exemption kept b02643fc7b4f2ffa observers 0
+exemption kept b070ff8ff49e8bb6 observers 0
+exemption kept b0c5901dc73138a1 observers 0
+exemption kept b15b12b524c80c76 observers 0
+exemption kept b1c1e679e02db255 observers 0
+exemption kept b1d5c1143be80d5d observers 0
+exemption kept b1ee7de149d2f4d2 observers 0
+exemption kept b216e72551c62fa2 observers 0
+exemption kept b22ae0e093f722e4 observers 0
+exemption kept b23c26bd606903d9 observers 0
+exemption kept b25235c2911d7004 observers 0
+exemption kept b2591a2f7b3154ac observers 0
+exemption kept b2a3221f1e9e5077 observers 0
+exemption kept b2ed2d227204b63b observers 0
+exemption kept b2efe66ad5c47a03 observers 0
+exemption kept b31eb2f3ab81104c observers 0
+exemption kept b3302d3cfed02808 observers 0
+exemption kept b330c01f579e13a9 observers 0
+exemption kept b35de51805b6210f observers 0
+exemption kept b363eca4d2b0494c observers 0
+exemption kept b3858596da9ed1dd observers 0
+exemption kept b3acc8370ee06372 observers 0
+exemption kept b3fd13358da6f736 observers 0
+exemption kept b41f875e01ef949a observers 0
+exemption kept b432ff74284270a3 observers 0
+exemption kept b491f0b245004428 observers 0
+exemption kept b50fe40c731c0386 observers 0
+exemption kept b556bba6db00ddd7 observers 0
+exemption kept b596918272cfa375 observers 0
+exemption kept b5b2e3b8beebfca0 observers 0
+exemption kept b5db2bbb986f8a36 observers 0
+exemption kept b5fbdd5deb82e18c observers 0
+exemption kept b615ffebe50329b1 observers 0
+exemption kept b627f84e85d6c279 observers 0
+exemption kept b65d1c1f13ea168b observers 0
+exemption kept b73c6254ceaf5c9a observers 0
+exemption kept b78f7d612a7397f8 observers 0
+exemption kept b7c0d12e6e1717ea observers 0
+exemption kept b8117816c3b69bc6 observers 0
+exemption kept b85924ed11ac31c6 observers 0
+exemption kept ba5e36be5d9ec5fc observers 0
+exemption kept ba85cd2f0bd65d4b observers 0
+exemption kept bab12e473a3978c0 observers 0
+exemption kept bab50e152b1f0be7 observers 0
+exemption kept baf33ff3e8a2b046 observers 0
+exemption kept bb57c8c8f5801ef2 observers 0
+exemption kept bb74c3fe2d8b1a30 observers 0
+exemption kept bb7837832f8a6a44 observers 0
+exemption kept bb8f9f62d0686d8d observers 0
+exemption kept bbdbea40cc8c2634 observers 0
+exemption kept bbfa909a086321e4 observers 0
+exemption kept bc36f64559848382 observers 0
+exemption kept bcf56007aca7ac48 observers 0
+exemption kept bcfaaabbf0331c5c observers 0
+exemption kept bd1b4db47f4fbe7e observers 0
+exemption kept bd1d21a713cd2dea observers 0
+exemption kept bd32112cba01e1d6 observers 0
+exemption kept bd5558250af5e47f observers 0
+exemption kept bd82e596fe083cb6 observers 0
+exemption kept bd8c0ec4cf152207 observers 0
+exemption kept be10eab3faafac94 observers 0
+exemption kept be1f5bf49e33bbe5 observers 0
+exemption kept be44131a1ab88357 observers 0
+exemption kept be447bfcd65792dc observers 0
+exemption kept be834765c4b708eb observers 0
+exemption kept beadaeea4b5089b0 observers 0
+exemption kept bed90504a43a4a73 observers 0
+exemption kept beed36068ce27a56 observers 0
+exemption kept bf257ab3b8ccbf8d observers 0
+exemption kept bf815abf19335249 observers 0
+exemption kept bfad09858e616922 observers 0
+exemption kept bfeb1f649682e331 observers 0
+exemption kept c0321507103387ee observers 0
+exemption kept c06877dd288f0139 observers 0
+exemption kept c0c78a8f7e9d5eb4 observers 0
+exemption kept c0e363efdaaee06f observers 0
+exemption kept c12cf90cd95a13a0 observers 0
+exemption kept c13a5710b576c5af observers 0
+exemption kept c14ee668ef91ddb8 observers 0
+exemption kept c18879798c9d37bb observers 0
+exemption kept c1ea7a43ab6aa3ea observers 0
+exemption kept c2cbdb407425a3d5 observers 0
+exemption kept c2d63d69380dcb04 observers 0
+exemption kept c35362d87bfa1cb3 observers 0
+exemption kept c3cbd06924219154 observers 0
+exemption kept c402ccf36ddc5f85 observers 0
+exemption kept c413dde58f2fb882 observers 0
+exemption kept c4461619032cc765 observers 0
+exemption kept c4689f8331ccba44 observers 0
+exemption kept c47a97f5350dd6bc observers 0
+exemption kept c4b5f3bab5b375ab observers 0
+exemption kept c4cdae9c9d53e112 observers 0
+exemption kept c5323060c0224c28 observers 0
+exemption kept c580823e3eb34e08 observers 0
+exemption kept c61937995223b947 observers 0
+exemption kept c621492acfdb82f7 observers 0
+exemption kept c66921fcb7d059ee observers 0
+exemption kept c701a9fccfe62929 observers 0
+exemption kept c704eb8a46a22851 observers 0
+exemption kept c757602a2167a6a3 observers 0
+exemption kept c7a4951bb3abb3b2 observers 0
+exemption kept c7cbc5c8f79362e2 observers 0
+exemption kept c7d641a48c16bc0b observers 0
+exemption kept c814289c537dbb77 observers 0
+exemption kept c8271767e4f66fb6 observers 0
+exemption kept c85262768b95b9cc observers 0
+exemption kept c87942dec4b93618 observers 0
+exemption kept c88624f18eefea09 observers 0
+exemption kept c889d7e89c0a8816 observers 0
+exemption kept c8bf6fdc8686004f observers 0
+exemption kept c913b060cfc9be55 observers 0
+exemption kept c97fb2d9fa2e21fe observers 0
+exemption kept c9cb7866e1eeb2b4 observers 0
+exemption kept ca0242cc22ab405f observers 0
+exemption kept ca65604e949f5301 observers 0
+exemption kept ca8f70611773469f observers 0
+exemption kept cadefcf7a4bc818d observers 0
+exemption kept cb60094cf0871220 observers 0
+exemption kept cbd4007545e9ba99 observers 0
+exemption kept ccc35ebafd90aaf7 observers 0
+exemption kept cd246f1cbfae45df observers 0
+exemption kept cd2be6eff1c43f54 observers 0
+exemption kept cdb1daae8fd899a1 observers 0
+exemption kept cdcca0ed3410ed50 observers 0
+exemption kept cdf3cd170958f20f observers 0
+exemption kept ce18b66ea602f6a7 observers 0
+exemption kept ce1ba092c083496f observers 0
+exemption kept ce23cb0d6cee0a48 observers 0
+exemption kept ce45efe76510f0cc observers 0
+exemption kept cea05e1acd15e7dd observers 0
+exemption kept ced6279b530d9407 observers 0
+exemption kept cef33960508bb5e2 observers 0
+exemption kept cef66967e98c5aae observers 0
+exemption kept cf2cd968df38e290 observers 0
+exemption kept cf2d36417db3a044 observers 0
+exemption kept cf5c01c4f585f8fb observers 0
+exemption kept cfc4df7032ea004f observers 0
+exemption kept cfd858117f5d8331 observers 0
+exemption kept d02621798b640574 observers 0
+exemption kept d11648218047a6ef observers 0
+exemption kept d127141300f93806 observers 0
+exemption kept d1369c8d76e34f3a observers 0
+exemption kept d1408ac4e1724af7 observers 0
+exemption kept d255bd03eea3e59c observers 0
+exemption kept d2d49b8e0df4837d observers 0
+exemption kept d2fd9406edb3dc40 observers 0
+exemption kept d33ad46444988116 observers 0
+exemption kept d33fcc950b14a1e5 observers 0
+exemption kept d39a3b3c37a34e93 observers 0
+exemption kept d3a5d91464006d6f observers 0
+exemption kept d3ba650379ade1f6 observers 0
+exemption kept d3baeec7ff7e3ce6 observers 0
+exemption kept d3c686c4ef24eecb observers 0
+exemption kept d40a572063eb4f35 observers 0
+exemption kept d462dbc1b968c689 observers 0
+exemption kept d48a8e9326349a0c observers 0
+exemption kept d4b73f64ff990dc2 observers 0
+exemption kept d4d1ea99ebf799f7 observers 0
+exemption kept d4d65fa82212cffa observers 0
+exemption kept d509822b16073846 observers 0
+exemption kept d51d409b8d025e01 observers 0
+exemption kept d57ebf3fba57c227 observers 0
+exemption kept d5979b7bf2c4d43e observers 0
+exemption kept d5c83ede9dc39f33 observers 0
+exemption kept d66467f39bd64602 observers 0
+exemption kept d6d6789ad03022a7 observers 0
+exemption kept d6ef6abe37671239 observers 0
+exemption kept d760c8af039784ef observers 0
+exemption kept d784c0a5252acdba observers 0
+exemption kept d78e8b033e2d3f23 observers 0
+exemption kept d7ae0b18350f26ae observers 0
+exemption kept d7ce0fd0562910ef observers 0
+exemption kept d80d07f2e3af3507 observers 0
+exemption kept d81d924c48d48470 observers 0
+exemption kept d84e40cbfca40748 observers 0
+exemption kept d86dd991dc0fdb2b observers 0
+exemption kept d8a0b5b74d030373 observers 0
+exemption kept d8bee38cfe65d712 observers 0
+exemption kept d9cb2655f594e588 observers 0
+exemption kept d9e2a5f9fbe36985 observers 0
+exemption kept da0b960d7f5527a2 observers 0
+exemption kept da2a8d33e39f2619 observers 0
+exemption kept dad94a9757425294 observers 0
+exemption kept dadbbb6474da8737 observers 0
+exemption kept db3d2fcfe336adc1 observers 0
+exemption kept db7117ad26bbf578 observers 0
+exemption kept dbba3c28ba584b89 observers 0
+exemption kept dbf002de4d5b8d5c observers 0
+exemption kept dc092610f47810f3 observers 0
+exemption kept dc18fcddc9717212 observers 0
+exemption kept dc4f08ac4e63ce8f observers 0
+exemption kept dc75680e2aee5afc observers 0
+exemption kept dca821088256caf2 observers 0
+exemption kept dcc045f449ec9484 observers 0
+exemption kept dcc9a8afec89d2c9 observers 0
+exemption kept dd0df35d2503abed observers 0
+exemption kept dd92761aecd093dd observers 0
+exemption kept ddd5e1c563ebef06 observers 0
+exemption kept ddf2b440ab7c1fef observers 0
+exemption kept de20529c4afb3a64 observers 0
+exemption kept dea00941bb346ff2 observers 0
+exemption kept dea34967e90301bc observers 0
+exemption kept decfad2822cc2d2b observers 0
+exemption kept dfe2d6e15aaae4af observers 0
+exemption kept e02805f6981adb4f observers 0
+exemption kept e04316f17856f28b observers 0
+exemption kept e0da9953d9462d98 observers 0
+exemption kept e112076c22967ab9 observers 0
+exemption kept e11463610cc6d154 observers 0
+exemption kept e1426b987082c46a observers 0
+exemption kept e163b4c45168859b observers 0
+exemption kept e188d3758e2afea9 observers 0
+exemption kept e18ad62d85b87463 observers 0
+exemption kept e1c1d414d5a953f2 observers 0
+exemption kept e1d19b5487fc6257 observers 0
+exemption kept e1f6c4b65d43ebf2 observers 0
+exemption kept e2237222c2175741 observers 0
+exemption kept e2ac0458031c2175 observers 0
+exemption kept e2bd2d11893d35bc observers 0
+exemption kept e2d914e9e1ce491c observers 0
+exemption kept e2e543b1a2825962 observers 0
+exemption kept e35185317cad63ae observers 0
+exemption kept e3764dda756c64db observers 0
+exemption kept e394c9aeadd59896 observers 0
+exemption kept e3d05d21c2a4e38d observers 0
+exemption kept e40edf7d5a3b698c observers 0
+exemption kept e43ceec235b631a4 observers 0
+exemption kept e489e257827e2090 observers 0
+exemption kept e48bea03833c7b92 observers 0
+exemption kept e4a1ac00b1a28bc2 observers 0
+exemption kept e4cf4bf163e0c01a observers 0
+exemption kept e4e07eb7150adf06 observers 0
+exemption kept e513df9553377806 observers 0
+exemption kept e54a824ba43c7a8a observers 0
+exemption kept e54f335332b32526 observers 0
+exemption kept e582b05c44155862 observers 0
+exemption kept e5897ffebcb5d7d1 observers 0
+exemption kept e5c7e6780de31cc6 observers 0
+exemption kept e5cae19532b87c1b observers 0
+exemption kept e6067eab787bba6b observers 0
+exemption kept e6078d437308a51f observers 0
+exemption kept e6098ee210ecbb96 observers 0
+exemption kept e624a20479b90420 observers 0
+exemption kept e64233ddbdab91a5 observers 0
+exemption kept e66bdf7e4d4337b2 observers 0
+exemption kept e684e0154ef14b29 observers 0
+exemption kept e68a9e2feddf1431 observers 0
+exemption kept e6ed5db83eb78367 observers 0
+exemption kept e753d1bba90da479 observers 0
+exemption kept e75c7dd4cea1bd28 observers 0
+exemption kept e77cec37919275c7 observers 0
+exemption kept e7844505a4d31b10 observers 0
+exemption kept e7bfa1d3eaffcc34 observers 0
+exemption kept e7e7e921f6c98204 observers 0
+exemption kept e8444a269d45990f observers 0
+exemption kept e8869f5878b0f554 observers 0
+exemption kept e8a772132cd7ddba observers 0
+exemption kept e8ccbd70ec7fc9d5 observers 0
+exemption kept e8cf6276442cc708 observers 0
+exemption kept e8fbdf608ce915fc observers 0
+exemption kept e9104f9137136576 observers 0
+exemption kept e92cf2bc609a074b observers 0
+exemption kept e96f6d956bcaff4b observers 0
+exemption kept e97ce5180e4cf878 observers 0
+exemption kept e98ca2efb810d62d observers 0
+exemption kept e9c0b622f066b61d observers 0
+exemption kept e9f77d39a9b79d0e observers 0
+exemption kept ea0e845abbb262ca observers 0
+exemption kept ea207666d861f3aa observers 0
+exemption kept ea820b16cf7ac67f observers 0
+exemption kept ea960dab4ede8cd0 observers 0
+exemption kept eaca4816d88bd275 observers 0
+exemption kept eadf91a24dde091e observers 0
+exemption kept eb190115359e5682 observers 0
+exemption kept eb22170c740781af observers 0
+exemption kept ebb36c1055de915c observers 0
+exemption kept ebee020934c598b0 observers 0
+exemption kept ebf19f8f06cc0266 observers 0
+exemption kept ec13ddff12e88ee2 observers 0
+exemption kept ec59a1d90a6e0ae8 observers 0
+exemption kept ec7a7ca4d82e7b5f observers 0
+exemption kept ec9ef49c4df0e2a8 observers 0
+exemption kept ed0eb12fc9232f7f observers 0
+exemption kept ed5c7c7e7a9814f8 observers 0
+exemption kept ed6d21b96936cb1e observers 0
+exemption kept ed795316154aed6d observers 0
+exemption kept ed7b1a5176c01164 observers 0
+exemption kept edbab8ae842625e3 observers 0
+exemption kept eded37d01eea7f26 observers 0
+exemption kept edfdfd223472bd60 observers 0
+exemption kept ee6c4000c461c20f observers 0
+exemption kept ee7c14a501d39a96 observers 0
+exemption kept eec3f422c3862748 observers 0
+exemption kept eec7bc08d13f0414 observers 1
+exemption kept eef7e001c96197f1 observers 0
+exemption kept ef17718ee33580bc observers 0
+exemption kept ef337be1d1d94f21 observers 0
+exemption kept ef4d1b4004df20ac observers 0
+exemption kept efa1dceca9382ee0 observers 0
+exemption kept efd62e9ff1295b31 observers 0
+exemption kept efe6a15750702800 observers 0
+exemption kept eff1cdacd700fc39 observers 0
+exemption kept eff773571f8a639b observers 0
+exemption kept f039391114aa5353 observers 0
+exemption kept f098d2e8995569da observers 0
+exemption kept f0ce635606e7dc74 observers 0
+exemption kept f10ea61ac60798a3 observers 0
+exemption kept f12ccdc4a7f4bfe7 observers 0
+exemption kept f13a52fc53706939 observers 0
+exemption kept f1a8d33ebf80ce99 observers 0
+exemption kept f1abca85acc40740 observers 0
+exemption kept f1af259528fa8dbf observers 0
+exemption kept f1eeb7a72c293eb6 observers 0
+exemption kept f1f0ea6d45e94aa4 observers 0
+exemption kept f20b59f532031627 observers 0
+exemption kept f232a62fc25b7245 observers 0
+exemption kept f23a2e024627d847 observers 0
+exemption kept f23eeaedba9c38c7 observers 0
+exemption kept f24e12f39dfb3a9e observers 0
+exemption kept f27d1d3696520a9e observers 0
+exemption kept f3777f50b8bee0c2 observers 0
+exemption kept f390fab3e8f05a8b observers 0
+exemption kept f3a128076079dba5 observers 0
+exemption kept f3aa77651a0235a2 observers 0
+exemption kept f3b99082e43ca6cb observers 0
+exemption kept f4007622717da4d9 observers 0
+exemption kept f402e42507e3fd0d observers 0
+exemption kept f46d89cac14f4268 observers 0
+exemption kept f470c0a9a182b12b observers 0
+exemption kept f4cece5e6887e8a5 observers 0
+exemption kept f4f186654b5ccc26 observers 0
+exemption kept f503490ca434157d observers 0
+exemption kept f508b56eea2e4d1a observers 0
+exemption kept f58cc3ce89f7c762 observers 0
+exemption kept f5d21305b3fd6b8c observers 0
+exemption kept f5db0ea2e89da725 observers 0
+exemption kept f61589d288778a54 observers 0
+exemption kept f6322015a15532ee observers 0
+exemption kept f68906175ce43c57 observers 0
+exemption kept f69155ce0ac92358 observers 0
+exemption kept f72ca2ad8eebf770 observers 0
+exemption kept f741e2ff94f15ee8 observers 0
+exemption kept f74d7b829b704062 observers 0
+exemption kept f794ef09757fbb19 observers 0
+exemption kept f7e1535ed8d40783 observers 0
+exemption kept f7fc48b4433cd076 observers 0
+exemption kept f80662be30399d52 observers 0
+exemption kept f8cd2cc537854d2b observers 0
+exemption kept f8da5a1ac7418440 observers 0
+exemption kept f929d7a383f7a4f1 observers 0
+exemption kept f92c620dde3f1b8f observers 0
+exemption kept f95da2f66679872c observers 0
+exemption kept f99dcb7c83689ecb observers 0
+exemption kept f9d8dc327edd0720 observers 0
+exemption kept fa273917b8e1577f observers 0
+exemption kept fa616c199304d563 observers 0
+exemption kept fa75da7011e1d4ea observers 0
+exemption kept facee97b9ad41eb0 observers 0
+exemption kept fae7d7b1a756750e observers 0
+exemption kept faecb5e1c13801cc observers 0
+exemption kept fb22112d49395fc9 observers 0
+exemption kept fb5522b979ce22e7 observers 0
+exemption kept fb864600455e76a6 observers 0
+exemption kept fbb89a0861fe111c observers 0
+exemption kept fbca0e334183ed21 observers 0
+exemption kept fc569310ae743941 observers 0
+exemption kept fc6004014cb8b3b8 observers 0
+exemption kept fc70ab26dcf91e0c observers 0
+exemption kept fd11643a24a5f5a6 observers 0
+exemption kept fd3f6fa83b727fbb observers 0
+exemption kept fd438e648674ab55 observers 0
+exemption kept fd4affc3f719002d observers 0
+exemption kept fd4e61260c349886 observers 0
+exemption kept fd878cc62df06c8f observers 0
+exemption kept fd8c68e14ea9e029 observers 0
+exemption kept fdcef5d567164de7 observers 0
+exemption kept fde2b58db696864b observers 0
+exemption kept fdf39e096b40ef25 observers 0
+exemption kept fe6a62d1953b1373 observers 0
+exemption kept fea45bf145050859 observers 0
+exemption kept ff00ab6b0e7d0283 observers 0
+exemption kept ff03d237ec64dde4 observers 0
+exemption kept ff1b14c0aa1901bb observers 0
+exemption kept ff33c50c3af73809 observers 0
+exemption kept ff4957bc04fe9b3b observers 0
+exemption kept ff82db9e19d123dc observers 0
+exemption kept ffb30fa6a813bd25 observers 0
+exemption kept ffde26bdac511f67 observers 0
+exemption kept ffedd3e9eeed4c69 observers 0
+agreement rules 1 stale 0 unused 0
+kept 0007de7ee61d32e8 held 0 via 0 unfit 0
+kept 00298b2736d84d46 held 0 via 0 unfit 0
+kept 006227c26835ba7e held 0 via 0 unfit 0
+kept 0093eb9a4ff8fa09 held 0 via 0 unfit 0
+kept 00943d8e61e452b5 held 0 via 0 unfit 0
+kept 011d0cbafdd451b1 held 0 via 0 unfit 0
+kept 0148c7c3c539692a held 0 via 0 unfit 0
+kept 015a8ced7a539a8d held 0 via 0 unfit 0
+kept 017d505d6d7b801d held 0 via 0 unfit 0
+kept 0195b27f177c6572 held 0 via 0 unfit 0
+kept 0198f0c6d88651b2 held 0 via 0 unfit 0
+kept 01d03e26f6653c38 held 0 via 0 unfit 0
+kept 01fed560ceeb8cde held 0 via 0 unfit 0
+kept 023cbd5114330ba2 held 0 via 0 unfit 0
+kept 02a6358142c9f6d9 held 0 via 0 unfit 0
+kept 02c6a5f225a490ce held 0 via 0 unfit 0
+kept 02ca07a7d99333b5 held 0 via 0 unfit 0
+kept 02e28b5b4fb552ad held 0 via 0 unfit 0
+kept 03054baba486aab9 held 0 via 0 unfit 0
+kept 031f4c0a5cd0348e held 0 via 0 unfit 0
+kept 0370b2c72a52d352 held 0 via 0 unfit 0
+kept 039c0955a1ac88f5 held 0 via 0 unfit 0
+kept 03acb072ca30f0f2 held 0 via 0 unfit 0
+kept 03cd1b2f1bd25567 held 0 via 0 unfit 0
+kept 045b007d84106f7d held 0 via 0 unfit 0
+kept 045cac53cd3f7467 held 0 via 0 unfit 0
+kept 0471f36d9aa30a5b held 0 via 0 unfit 0
+kept 04720cd738f913e8 held 0 via 0 unfit 0
+kept 04a51cdc21caa058 held 0 via 0 unfit 0
+kept 04aa9c3b8c85c829 held 0 via 0 unfit 0
+kept 04d6958c214e163c held 0 via 0 unfit 0
+kept 04f3291ffe151bb3 held 0 via 0 unfit 0
+kept 04fc7a43f800fd18 held 0 via 0 unfit 0
+kept 052dbc2a991998ac held 0 via 0 unfit 0
+kept 053939f8b3465cf7 held 0 via 0 unfit 0
+kept 053d8b8bbf3ee395 held 0 via 0 unfit 0
+kept 05a8daf14006f6ae held 0 via 0 unfit 0
+kept 05b8f2981836566c held 0 via 0 unfit 0
+kept 05c6316b392dd51f held 0 via 0 unfit 0
+kept 061aacaad4025ec7 held 0 via 0 unfit 0
+kept 06361324daa24de3 held 0 via 0 unfit 0
+kept 063bb96e1cd6c692 held 0 via 0 unfit 0
+kept 0686f1368af22a0b held 0 via 0 unfit 0
+kept 06bd90d172b8f4fb held 0 via 0 unfit 0
+kept 079f4c062e8c575d held 0 via 0 unfit 0
+kept 07d88d55c8d48054 held 0 via 0 unfit 0
+kept 07f0bb7f29bca00b held 0 via 0 unfit 0
+kept 0813c0a9f2abc97e held 0 via 0 unfit 0
+kept 081f91e496b8742f held 0 via 0 unfit 0
+kept 084000e94b489567 held 0 via 0 unfit 0
+kept 0901b75511b37a37 held 0 via 0 unfit 0
+kept 0919c92cc79044ba held 0 via 0 unfit 0
+kept 09f8ac06f72ed8ca held 0 via 0 unfit 0
+kept 0a1aef32a4a9ff1c held 0 via 0 unfit 0
+kept 0a54f1ab99d49818 held 0 via 0 unfit 0
+kept 0a72c8c7c6423f37 held 0 via 0 unfit 0
+kept 0a8793f131a59860 held 0 via 0 unfit 0
+kept 0ae43bbf5f35fe04 held 0 via 0 unfit 0
+kept 0aef3bac023836a9 held 0 via 0 unfit 0
+kept 0b67a04755f59c3d held 0 via 0 unfit 0
+kept 0b86b1571fe0f76d held 0 via 0 unfit 0
+kept 0be69ec8474c1f35 held 0 via 0 unfit 0
+kept 0c86798337e39792 held 0 via 0 unfit 0
+kept 0cad37b2164b4de8 held 0 via 0 unfit 0
+kept 0cd7ee2e748e6011 held 0 via 0 unfit 0
+kept 0cfc9c9ba9e492cf held 0 via 0 unfit 0
+kept 0dbdf59e7ba35dc0 held 0 via 0 unfit 0
+kept 0dcd07718d26e471 held 0 via 0 unfit 0
+kept 0e16dfb93204ab7b held 0 via 0 unfit 0
+kept 0ec8cb6d071fa344 held 0 via 0 unfit 0
+kept 0edc5113b0a1a229 held 0 via 0 unfit 0
+kept 0f20ed0c5596cfae held 0 via 0 unfit 0
+kept 0f2868bf7ec07498 held 0 via 0 unfit 0
+kept 0fc2dbb3754aeb24 held 0 via 0 unfit 0
+kept 0fc85350a44dca77 held 0 via 0 unfit 0
+kept 0fedb30d09dfee2f held 0 via 0 unfit 0
+kept 102ac0759df260e5 held 0 via 0 unfit 0
+kept 106870518250aab6 held 0 via 0 unfit 0
+kept 1086a2693bdc0d36 held 0 via 0 unfit 0
+kept 10d87f36fb6e31ac held 0 via 0 unfit 0
+kept 10e8d1bf90bd61d0 held 0 via 0 unfit 0
+kept 10f1df2d8748c7d9 held 0 via 0 unfit 0
+kept 11dadef069f5961f held 0 via 0 unfit 0
+kept 1251bffbb7a53742 held 0 via 0 unfit 0
+kept 127d85a51bf2648c held 0 via 0 unfit 0
+kept 128049cb7bc64f88 held 0 via 0 unfit 0
+kept 1298f88b7cc3aee7 held 0 via 0 unfit 0
+kept 13d207bd3e53a44f held 0 via 0 unfit 0
+kept 13fa74f32bf399e8 held 0 via 0 unfit 0
+kept 140431e0131494e5 held 0 via 0 unfit 0
+kept 147d1cd11961e357 held 0 via 0 unfit 0
+kept 150679fedf58f2b1 held 0 via 0 unfit 0
+kept 15122ea37a8bc855 held 0 via 0 unfit 0
+kept 152ddd385fd853a2 held 0 via 0 unfit 0
+kept 1570cf542b90c788 held 0 via 0 unfit 0
+kept 15735edcd099f159 held 0 via 0 unfit 0
+kept 15b0fbb16e0dc737 held 0 via 0 unfit 0
+kept 15caecbb3c833bdb held 0 via 0 unfit 0
+kept 161589ea0ed405e3 held 0 via 0 unfit 0
+kept 1635fb11a525da70 held 0 via 0 unfit 0
+kept 16674464ad51cb85 held 0 via 0 unfit 0
+kept 1683aab7c299558e held 0 via 0 unfit 0
+kept 16c3b56f7ea3d67c held 0 via 0 unfit 0
+kept 16cdb4a3c6c96430 held 0 via 0 unfit 0
+kept 16cf8cba0869dd02 held 0 via 0 unfit 0
+kept 16df6982dee279b8 held 0 via 0 unfit 0
+kept 16e250d9315d3692 held 0 via 0 unfit 0
+kept 1745e8df88814777 held 0 via 0 unfit 0
+kept 177f513e92f08c23 held 0 via 0 unfit 0
+kept 178a3901ca015854 held 0 via 0 unfit 0
+kept 180b1052ff8cd00f held 0 via 0 unfit 0
+kept 1815674d409efa94 held 0 via 0 unfit 0
+kept 1841b13ebbd543ac held 0 via 0 unfit 0
+kept 18bb8210a4e88746 held 0 via 0 unfit 0
+kept 18f5eaeb9d014ddd held 0 via 0 unfit 0
+kept 1905cb03351892cf held 0 via 0 unfit 0
+kept 19244da1cb09807c held 0 via 0 unfit 0
+kept 1931cd6f9c2c4137 held 0 via 0 unfit 0
+kept 1941d64ed1b24211 held 0 via 0 unfit 0
+kept 195b433a90744028 held 0 via 0 unfit 0
+kept 195c31bc3852a237 held 0 via 0 unfit 0
+kept 196b6eadb739672b held 0 via 0 unfit 0
+kept 19892da349a29623 held 0 via 0 unfit 0
+kept 199c1196f2d4a264 held 0 via 0 unfit 0
+kept 199ec16fa81f67da held 0 via 0 unfit 0
+kept 19fc145d18fdeb19 held 0 via 0 unfit 0
+kept 1a62a1bf53db3396 held 0 via 0 unfit 0
+kept 1af8a2c9049333e3 held 0 via 0 unfit 0
+kept 1b0cb3d799ba2278 held 0 via 0 unfit 0
+kept 1b1be71cbbc228fe held 0 via 0 unfit 0
+kept 1b40cf7aa92c357f held 0 via 0 unfit 0
+kept 1b50b656676c2c5b held 0 via 0 unfit 0
+kept 1cbe9b3ca848f19b held 0 via 0 unfit 0
+kept 1d286216da7706fa held 0 via 0 unfit 0
+kept 1dd730ec6a182ffa held 0 via 0 unfit 0
+kept 1e04ce2ff9fe89ea held 0 via 0 unfit 0
+kept 1e398ec28ca79d31 held 0 via 0 unfit 0
+kept 1ed1cbd511bad9b7 held 0 via 0 unfit 0
+kept 1ed38535deb5675b held 0 via 0 unfit 0
+kept 1f0146d2dbd087d8 held 0 via 0 unfit 0
+kept 1f0e3bfc2eea824f held 0 via 0 unfit 0
+kept 1f49dc2d07a26846 held 0 via 0 unfit 0
+kept 1f70b4726d1e646f held 0 via 0 unfit 0
+kept 1f85152c293dbf19 held 0 via 0 unfit 0
+kept 1fd6cb9b2cc3af0c held 0 via 0 unfit 0
+kept 200fdf3637f35bcb held 0 via 0 unfit 0
+kept 2033630779439619 held 0 via 0 unfit 0
+kept 203b99334352c493 held 0 via 0 unfit 0
+kept 2079e2bad741344e held 0 via 0 unfit 0
+kept 2096202c13307d94 held 0 via 0 unfit 0
+kept 20aac3af6105b476 held 0 via 0 unfit 0
+kept 20d75d5b40fe10f9 held 0 via 0 unfit 0
+kept 20dee256f7dca230 held 0 via 0 unfit 0
+kept 20ed6ac42942c8be held 0 via 0 unfit 0
+kept 20ff6541b6787aec held 0 via 0 unfit 0
+kept 21039d4fa2300087 held 0 via 0 unfit 0
+kept 210593ac9d7684de held 0 via 0 unfit 0
+kept 2128c2c18b7ee635 held 0 via 0 unfit 0
+kept 21337f8e3f4399f2 held 0 via 0 unfit 0
+kept 2174f324d8e8fa60 held 0 via 0 unfit 0
+kept 218a02835b4134c1 held 0 via 0 unfit 0
+kept 21ff3ec0a37f70e7 held 0 via 0 unfit 0
+kept 223977359bcd28c1 held 0 via 0 unfit 0
+kept 224b3c5a0f01bf27 held 0 via 0 unfit 0
+kept 22777ddc73d0c8a2 held 0 via 0 unfit 0
+kept 229d6a879bd18662 held 0 via 0 unfit 0
+kept 22f74097f111b59b held 0 via 0 unfit 0
+kept 22f9518c369e3e7f held 0 via 0 unfit 0
+kept 2306ad9ececaffec held 0 via 0 unfit 0
+kept 230edcb82f4d336f held 0 via 0 unfit 0
+kept 23124abf85bb70e0 held 0 via 0 unfit 0
+kept 23142e62c626c145 held 0 via 0 unfit 0
+kept 233233214abbc295 held 0 via 0 unfit 0
+kept 23b500912732d9b3 held 0 via 0 unfit 0
+kept 24626d3ea7673590 held 0 via 0 unfit 0
+kept 24b83bdea4d8bbf3 held 0 via 0 unfit 0
+kept 250f4515a790d716 held 0 via 0 unfit 0
+kept 255171203ae6ca9c held 0 via 0 unfit 0
+kept 2576d00a0cedceb7 held 0 via 0 unfit 0
+kept 259d7ecfb4e9f2f6 held 0 via 0 unfit 0
+kept 2628ff62e32ce726 held 0 via 0 unfit 0
+kept 26c5ce35ce89d796 held 0 via 0 unfit 0
+kept 26f529b6e815eec8 held 0 via 0 unfit 0
+kept 270a4c54d4302c93 held 0 via 0 unfit 0
+kept 274380b89d982e06 held 0 via 0 unfit 0
+kept 27b1bc0b51b4a4e9 held 0 via 0 unfit 0
+kept 2801d8fb201479fc held 0 via 0 unfit 0
+kept 28146df3d63a3b00 held 0 via 0 unfit 0
+kept 28282b90f8a148ca held 0 via 0 unfit 0
+kept 284747c39d730d56 held 0 via 0 unfit 0
+kept 28651f926ebae22e held 0 via 0 unfit 0
+kept 288137f796ab4c89 held 0 via 0 unfit 0
+kept 28cde6e9effca4f5 held 0 via 0 unfit 0
+kept 28ce9f58e3c4ad50 held 0 via 0 unfit 0
+kept 28d6c65c0f17b2aa held 0 via 0 unfit 0
+kept 28f89608e451846d held 0 via 0 unfit 0
+kept 292946df33dfc1c0 held 0 via 0 unfit 0
+kept 2962ecd8ba958b05 held 0 via 0 unfit 0
+kept 296e96025e2cb853 held 0 via 0 unfit 0
+kept 296eda56c8262ff4 held 0 via 0 unfit 0
+kept 299ff92c18a29e12 held 0 via 0 unfit 0
+kept 2a0d317f1960890f held 0 via 0 unfit 0
+kept 2a53c5ca51ea6d64 held 0 via 0 unfit 0
+kept 2a8c8275cf79ea8a held 0 via 0 unfit 0
+kept 2af874995c005769 held 0 via 0 unfit 0
+kept 2b1787b4212801d4 held 0 via 0 unfit 0
+kept 2b2c40d6abe7b3c9 held 0 via 0 unfit 0
+kept 2b5abe1b8fee3da6 held 0 via 0 unfit 0
+kept 2ba435c4ff4ca72c held 0 via 0 unfit 0
+kept 2ba6d6d2588f0b98 held 0 via 0 unfit 0
+kept 2bb4242d30abe98c held 0 via 0 unfit 0
+kept 2beb0a8226c93f13 held 0 via 0 unfit 0
+kept 2beebf1119be3d9e held 0 via 0 unfit 0
+kept 2c3e6da24f6bcc20 held 0 via 0 unfit 0
+kept 2c44758afce0f8ab held 0 via 0 unfit 0
+kept 2c59d6a6869d6e8c held 0 via 0 unfit 0
+kept 2c7dd6cc5c375bd0 held 0 via 0 unfit 0
+kept 2c9192a3130ef397 held 0 via 0 unfit 0
+kept 2c97bd61a856557a held 0 via 0 unfit 0
+kept 2ce6fb7cc4e2ce31 held 0 via 0 unfit 0
+kept 2ced10d0d8f0c7cf held 0 via 0 unfit 0
+kept 2d159b24da334be3 held 0 via 0 unfit 0
+kept 2dae8ffca0b49453 held 0 via 0 unfit 0
+kept 2dfdec3fb83d4e41 held 0 via 0 unfit 0
+kept 2e3badfd96af5ac3 held 0 via 0 unfit 0
+kept 2e3d4fd00c9d3d44 held 0 via 0 unfit 0
+kept 2ea617bf6cbbc353 held 0 via 0 unfit 0
+kept 2eae6ec4ee7b3854 held 0 via 0 unfit 0
+kept 2f09f84c8a5d638c held 0 via 0 unfit 0
+kept 2f863b1233e0620c held 0 via 0 unfit 0
+kept 2fc46c0d0379f478 held 0 via 0 unfit 0
+kept 2fcacb287dcf8754 held 0 via 0 unfit 0
+kept 3000b815af13c89c held 0 via 0 unfit 0
+kept 3069dc305462544a held 0 via 0 unfit 0
+kept 308f9a3bebec14c7 held 0 via 0 unfit 0
+kept 309d0e9c5d3035db held 0 via 0 unfit 0
+kept 30c8ded19a638fec held 0 via 0 unfit 0
+kept 30f9a83fea57a0de held 0 via 0 unfit 0
+kept 30fceba6da104e51 held 0 via 0 unfit 0
+kept 311c5978f2f2455a held 0 via 0 unfit 0
+kept 3139c21116b5eef8 held 0 via 0 unfit 0
+kept 316ab2c73fb2475a held 0 via 0 unfit 0
+kept 31ae28a90bd12bf3 held 0 via 0 unfit 0
+kept 320128d948aef4cd held 0 via 0 unfit 0
+kept 32014031022eecc6 held 0 via 0 unfit 0
+kept 32081148a02282a8 held 0 via 0 unfit 0
+kept 32176237c8b56011 held 0 via 0 unfit 0
+kept 3219e8990c50b2af held 0 via 0 unfit 0
+kept 3269377925580747 held 0 via 0 unfit 0
+kept 326d4e77e633e2c6 held 0 via 0 unfit 0
+kept 3297dd1764605bf4 held 0 via 0 unfit 0
+kept 32b163f22838d8cc held 0 via 0 unfit 0
+kept 32b7f4d2dd2a0a6b held 0 via 0 unfit 0
+kept 32d9bc92e6423fad held 0 via 0 unfit 0
+kept 32eabacd6de7d93e held 0 via 0 unfit 0
+kept 32ec090335212a35 held 0 via 0 unfit 0
+kept 33171f7001e85a3d held 0 via 0 unfit 0
+kept 3330396745776041 held 0 via 0 unfit 0
+kept 3350751c449a7f2d held 0 via 0 unfit 0
+kept 335fe371bfb5a920 held 0 via 0 unfit 0
+kept 3371512dc3907400 held 0 via 0 unfit 0
+kept 3384760b22babdd5 held 0 via 0 unfit 0
+kept 33b4ab02220635b7 held 0 via 0 unfit 0
+kept 33cd000876ec339b held 0 via 0 unfit 0
+kept 340032ef10946b3f held 0 via 0 unfit 0
+kept 3495feab96763d4e held 0 via 0 unfit 0
+kept 34d1fba76a62d9b7 held 0 via 0 unfit 0
+kept 34e232d6c11e4b2e held 0 via 0 unfit 0
+kept 35570b99fed22c60 held 0 via 0 unfit 0
+kept 355cff31f1046ba0 held 0 via 0 unfit 0
+kept 35f350c31e1c7c4f held 0 via 0 unfit 0
+kept 361d2ec67f4c2b65 held 0 via 0 unfit 0
+kept 368808f8d1626ea1 held 0 via 0 unfit 0
+kept 3694a35a9d3dc24d held 0 via 0 unfit 0
+kept 370b3c10fe1f2704 held 0 via 0 unfit 0
+kept 3719f3645a7e2cb3 held 0 via 0 unfit 0
+kept 372990cccf248f3d held 0 via 0 unfit 0
+kept 3797cec265708f64 held 0 via 0 unfit 0
+kept 37cf160f0f9f5f26 held 0 via 0 unfit 0
+kept 37fb09107180aa16 held 0 via 0 unfit 0
+kept 3884af7a24a25337 held 0 via 0 unfit 0
+kept 390794489fc41445 held 0 via 0 unfit 0
+kept 390f814f87fe298e held 0 via 0 unfit 0
+kept 391c2de2290d3ac4 held 0 via 0 unfit 0
+kept 3948db18d6e3489d held 0 via 0 unfit 0
+kept 3991a1283eb78c8a held 0 via 0 unfit 0
+kept 39c5bc1b62030f43 held 0 via 0 unfit 0
+kept 39db445ba89efb5f held 0 via 0 unfit 0
+kept 3a01210ceb306636 held 0 via 0 unfit 0
+kept 3a369470b3cf8e64 held 0 via 0 unfit 0
+kept 3a798117f5da0a7b held 0 via 0 unfit 0
+kept 3a89683d573c89c2 held 0 via 0 unfit 0
+kept 3a95f3abb2e70543 held 0 via 0 unfit 0
+kept 3b63d0d08af45ce7 held 0 via 0 unfit 0
+kept 3bb64e371bf4e9e1 held 0 via 0 unfit 0
+kept 3bb7d0b61e21ff26 held 0 via 0 unfit 0
+kept 3bc26458deef4f10 held 0 via 0 unfit 0
+kept 3c045e1c324e4b28 held 0 via 0 unfit 0
+kept 3c33c9412727e363 held 0 via 0 unfit 0
+kept 3c52120aaa3a9e67 held 0 via 0 unfit 0
+kept 3d5fa456bb59a4da held 0 via 0 unfit 0
+kept 3d656e274ca84e59 held 0 via 0 unfit 0
+kept 3df6771a204defda held 0 via 0 unfit 0
+kept 3e2f56dc9267e220 held 0 via 0 unfit 0
+kept 3e9c3238c3f51e97 held 0 via 0 unfit 0
+kept 3eaba833bccd91bd held 0 via 0 unfit 0
+kept 3ede5afd05ca3efb held 0 via 0 unfit 0
+kept 3f463c98585251c5 held 0 via 0 unfit 0
+kept 3f78d5b9cfc84096 held 0 via 0 unfit 0
+kept 3fab1885d5fb1942 held 0 via 0 unfit 0
+kept 3fdeb52587bef9d0 held 0 via 0 unfit 0
+kept 403cc766c457d230 held 0 via 0 unfit 0
+kept 40efe75ccf97d215 held 0 via 0 unfit 0
+kept 41215c4723b8d305 held 0 via 0 unfit 0
+kept 4123d9194876b020 held 0 via 0 unfit 0
+kept 413b639b4f2665cb held 0 via 0 unfit 0
+kept 415e5452ad9912ea held 0 via 0 unfit 0
+kept 4160fd0b33e147f8 held 0 via 0 unfit 0
+kept 4165e15f621ae339 held 0 via 0 unfit 0
+kept 41957ef46e0d18df held 0 via 0 unfit 0
+kept 41bb084654330bd6 held 0 via 0 unfit 0
+kept 41c17fa9d2ac82bd held 0 via 0 unfit 0
+kept 421be3424f7e9a55 held 0 via 0 unfit 0
+kept 4229f166362c6c88 held 0 via 0 unfit 0
+kept 427da487093bc979 held 0 via 0 unfit 0
+kept 42891e12083d9310 held 0 via 0 unfit 0
+kept 42898109bdeac604 held 0 via 0 unfit 0
+kept 42d7494f860a0636 held 0 via 0 unfit 0
+kept 4301005e1ff0a5f7 held 0 via 0 unfit 0
+kept 430ae4fe518ca296 held 0 via 0 unfit 0
+kept 43248f260bfc2f3d held 0 via 0 unfit 0
+kept 437a6a365cfc4ece held 0 via 0 unfit 0
+kept 43bc7ddd79125113 held 0 via 0 unfit 0
+kept 43e4c394c5542282 held 0 via 0 unfit 0
+kept 444b107f4f941e9d held 0 via 0 unfit 0
+kept 4462b2721151d545 held 0 via 0 unfit 0
+kept 4472c4fcf3eba44f held 0 via 0 unfit 0
+kept 453e0b83e6bad6d0 held 0 via 0 unfit 0
+kept 45b8e51c31a362ce held 0 via 0 unfit 0
+kept 463195854ad89360 held 0 via 0 unfit 0
+kept 4689359d4a61768b held 0 via 0 unfit 0
+kept 46bc6124bffa1d53 held 0 via 0 unfit 0
+kept 46d1e31d4dc3d2c9 held 0 via 0 unfit 0
+kept 476af46c14b6cd19 held 0 via 0 unfit 0
+kept 4786a5422dbe20e1 held 0 via 0 unfit 0
+kept 47dda5535488ec3c held 0 via 0 unfit 0
+kept 47e2993f56c59492 held 0 via 0 unfit 0
+kept 486c1c35e97668ff held 0 via 0 unfit 0
+kept 48de2444d7966dea held 0 via 0 unfit 0
+kept 48f3899dfb6f454a held 0 via 0 unfit 0
+kept 4997a5c2bed6880c held 0 via 0 unfit 0
+kept 499e12b0c52cdc1e held 0 via 0 unfit 0
+kept 49a0e81b825a597f held 0 via 0 unfit 0
+kept 49de1fe4c28dec02 held 0 via 0 unfit 0
+kept 4a3e56af546fcc75 held 0 via 0 unfit 0
+kept 4a5314cb1daf9a69 held 0 via 0 unfit 0
+kept 4aed18fb04ae5d2d held 0 via 0 unfit 0
+kept 4b03bbc38fea9ef8 held 0 via 0 unfit 0
+kept 4b4411bd3c4b24ec held 0 via 0 unfit 0
+kept 4b7d88f0c6ac73e2 held 0 via 0 unfit 0
+kept 4b8ea23ef0c560dc held 0 via 0 unfit 0
+kept 4bc5dfd05f23cf97 held 0 via 0 unfit 0
+kept 4bf1cd70eb28744a held 0 via 0 unfit 0
+kept 4c5fc621ac04e169 held 0 via 0 unfit 0
+kept 4c89c88f525fe457 held 0 via 0 unfit 0
+kept 4cb45c4ee3705359 held 0 via 0 unfit 0
+kept 4ccdcc11b6d8e477 held 0 via 0 unfit 0
+kept 4d14234c5471bd5f held 0 via 0 unfit 0
+kept 4d4e8d355d73e941 held 0 via 0 unfit 0
+kept 4d6d90c9c6468040 held 0 via 0 unfit 0
+kept 4d72b16e1836bca9 held 0 via 0 unfit 0
+kept 4d8cbb7589592297 held 0 via 0 unfit 0
+kept 4e74ebab29775764 held 0 via 0 unfit 0
+kept 4e8d56b24373791a held 0 via 0 unfit 0
+kept 4eac31ad4be1f489 held 0 via 0 unfit 0
+kept 4ebbcd29d897cc7a held 0 via 0 unfit 0
+kept 4fa539fc263fcb73 held 0 via 0 unfit 0
+kept 4fa771561d0e4b25 held 0 via 0 unfit 0
+kept 4fd79dd73363b7b0 held 0 via 0 unfit 0
+kept 4ffdb7ddb9d151cf held 0 via 0 unfit 0
+kept 501df32be65e6a94 held 0 via 0 unfit 0
+kept 503b924d029c0168 held 0 via 0 unfit 0
+kept 5063c7460b7a7efe held 0 via 0 unfit 0
+kept 5089012a268ea55c held 0 via 0 unfit 0
+kept 50933af8ffb824cf held 0 via 0 unfit 0
+kept 50b9f9f8dda3ff77 held 0 via 0 unfit 0
+kept 50e89a7321af7394 held 0 via 0 unfit 0
+kept 511c491f5080ad55 held 0 via 0 unfit 0
+kept 5180b45d58b554f8 held 0 via 0 unfit 0
+kept 51e8d07edd7b89b4 held 0 via 0 unfit 0
+kept 5247b80f067ca56d held 0 via 0 unfit 0
+kept 524f4a1da410b425 held 0 via 0 unfit 0
+kept 52522af5cfdeb3df held 0 via 0 unfit 0
+kept 52d62f02370b8776 held 0 via 0 unfit 0
+kept 53a8bac0e81eff60 held 0 via 0 unfit 0
+kept 53ab76062cf8766f held 0 via 0 unfit 0
+kept 540a5b8e4a895d81 held 0 via 0 unfit 0
+kept 546845275c849703 held 0 via 0 unfit 0
+kept 5471b2799b5d3f5b held 0 via 0 unfit 0
+kept 54b244fb781d7ea6 held 0 via 0 unfit 0
+kept 54b2d3d0b9ad2c51 held 0 via 0 unfit 0
+kept 552ea4e28484af87 held 0 via 0 unfit 0
+kept 55aa421281876727 held 0 via 0 unfit 0
+kept 55cd5e96be78f6f7 held 0 via 0 unfit 0
+kept 560e7f234cb8cc97 held 0 via 0 unfit 0
+kept 566178f90324825a held 0 via 0 unfit 0
+kept 56e9a590801c528e held 0 via 0 unfit 0
+kept 56f388547949dd71 held 0 via 0 unfit 0
+kept 570ec022df01a2c2 held 0 via 0 unfit 0
+kept 57201854dab19652 held 0 via 0 unfit 0
+kept 57626e1da842d246 held 0 via 0 unfit 0
+kept 578694591b6c68ba held 0 via 0 unfit 0
+kept 578d66904ef758c9 held 0 via 0 unfit 0
+kept 5793de2d7254a842 held 0 via 0 unfit 0
+kept 579d1f0b39e4049f held 0 via 0 unfit 0
+kept 57bed99a751e2832 held 0 via 0 unfit 0
+kept 57c454ff806bfdc8 held 0 via 0 unfit 0
+kept 57db735509784ef9 held 0 via 0 unfit 0
+kept 57dbe2d2e42a391f held 0 via 0 unfit 0
+kept 57f4bcce2cdbbbf2 held 0 via 0 unfit 0
+kept 58137e46b3ee6922 held 0 via 0 unfit 0
+kept 588e5128a51b4e4c held 0 via 0 unfit 0
+kept 58b6d21de1311d35 held 0 via 0 unfit 0
+kept 58e20e275cf89aec held 0 via 0 unfit 0
+kept 59122d569bdf58a0 held 0 via 0 unfit 0
+kept 591df8cfbbb1d13c held 0 via 0 unfit 0
+kept 5942919e2673cb9b held 0 via 0 unfit 0
+kept 5949fa4bf1f056db held 0 via 0 unfit 0
+kept 5990fe0286dc1541 held 0 via 0 unfit 0
+kept 599b50c57df84150 held 0 via 0 unfit 0
+kept 59d073a91064761c held 0 via 0 unfit 0
+kept 59d13017616fca9e held 0 via 0 unfit 0
+kept 59df13cc31c1a9fb held 0 via 0 unfit 0
+kept 5a16f2dbe3fbd2d0 held 0 via 0 unfit 0
+kept 5a23ca9b103bda89 held 0 via 0 unfit 0
+kept 5a9dd38b7488d541 held 0 via 0 unfit 0
+kept 5b0a6844774f9885 held 0 via 0 unfit 0
+kept 5b1f1c814f835e74 held 0 via 0 unfit 0
+kept 5be052e986dbf561 held 0 via 0 unfit 0
+kept 5be81ab1d0d041b5 held 0 via 0 unfit 0
+kept 5c0c1232a8da9b29 held 0 via 0 unfit 0
+kept 5c1ca214e2230aad held 0 via 0 unfit 0
+kept 5c44f60a7e41b3e3 held 0 via 0 unfit 0
+kept 5c62a64e6c1f3d95 held 0 via 0 unfit 0
+kept 5c70d3da94af8168 held 0 via 0 unfit 0
+kept 5c840ec8529f1a1e held 0 via 0 unfit 0
+kept 5c951e1cb3015ab0 held 0 via 0 unfit 0
+kept 5cf32fb9cf72e05a held 0 via 0 unfit 0
+kept 5d0cdcf04d149401 held 0 via 0 unfit 0
+kept 5dbb06740065536c held 0 via 0 unfit 0
+kept 5dcaffeee3c48510 held 0 via 0 unfit 0
+kept 5e1100d7c5b68753 held 0 via 0 unfit 0
+kept 5e20d450377a0b1a held 0 via 0 unfit 0
+kept 5e49067295fd7db4 held 0 via 0 unfit 0
+kept 5ec1f307a2bfe802 held 0 via 0 unfit 0
+kept 5f262c0b7f719dbc held 0 via 0 unfit 0
+kept 5f679e3a8834fddb held 0 via 0 unfit 0
+kept 5fc1eb25434c4059 held 0 via 0 unfit 0
+kept 5ff2859c1eab4dee held 0 via 0 unfit 0
+kept 600c8202e939ca68 held 0 via 0 unfit 0
+kept 601ed812b0fe80d2 held 0 via 0 unfit 0
+kept 6034041d7dcd23c4 held 0 via 0 unfit 0
+kept 6091eaf68e36c36f held 0 via 0 unfit 0
+kept 609e5f99b9bcfc6d held 0 via 0 unfit 0
+kept 610598d69bd4ef4c held 0 via 0 unfit 0
+kept 61913edde4d84b43 held 0 via 0 unfit 0
+kept 61928dce4eefe24d held 0 via 0 unfit 0
+kept 61cbc068b4666610 held 0 via 0 unfit 0
+kept 6265baa1e6014e95 held 0 via 0 unfit 0
+kept 62e7e7eaeb386efa held 0 via 0 unfit 0
+kept 6337969ebcf7388e held 0 via 0 unfit 0
+kept 634c7b76d558e0da held 0 via 0 unfit 0
+kept 6353a9af6645dad3 held 0 via 0 unfit 0
+kept 638f9547838064e0 held 0 via 0 unfit 0
+kept 63e10c8b28accb39 held 0 via 0 unfit 0
+kept 63ed6ebb22969afd held 0 via 0 unfit 0
+kept 63f8b636851b088a held 0 via 0 unfit 0
+kept 645a05b61369f857 held 0 via 0 unfit 0
+kept 646252a1366f1101 held 0 via 0 unfit 0
+kept 64a83a0d3f5d5024 held 0 via 0 unfit 0
+kept 650a2764ec16244e held 0 via 0 unfit 0
+kept 652de7a240e1f419 held 0 via 0 unfit 0
+kept 653190b40359a945 held 0 via 0 unfit 0
+kept 6554a951af4f2253 held 0 via 0 unfit 0
+kept 655adb3c06095cef held 0 via 0 unfit 0
+kept 656d23a20bf8cbd7 held 0 via 0 unfit 0
+kept 65db45f191874033 held 0 via 0 unfit 0
+kept 661bf0e4c1d15276 held 0 via 0 unfit 0
+kept 6645122b4c667deb held 0 via 0 unfit 0
+kept 667c2e88b21e4af8 held 0 via 0 unfit 0
+kept 6698c78b4657e668 held 0 via 0 unfit 0
+kept 66a3c9744756739a held 0 via 0 unfit 0
+kept 66b9026594909359 held 0 via 0 unfit 0
+kept 66f48c53bebf8cfb held 0 via 0 unfit 0
+kept 6753b866de714cbb held 0 via 0 unfit 0
+kept 6755385e4b2d51ef held 0 via 0 unfit 0
+kept 675cb9bb28ade934 held 0 via 0 unfit 0
+kept 682879c5a820909a held 0 via 0 unfit 0
+kept 685feac49e9a4f43 held 0 via 0 unfit 0
+kept 688453d5a7559c7d held 0 via 0 unfit 0
+kept 688768f823165f94 held 0 via 0 unfit 0
+kept 689e0b331b4714d4 held 0 via 0 unfit 0
+kept 68bd64bfaebbb98f held 0 via 0 unfit 0
+kept 68c4264582d00af0 held 0 via 0 unfit 0
+kept 68d49d89abd1a023 held 0 via 0 unfit 0
+kept 68fba31b4519f808 held 0 via 0 unfit 0
+kept 691f8d4af85b2856 held 0 via 0 unfit 0
+kept 6941c8e3da1e8e20 held 0 via 0 unfit 0
+kept 695b199a81a7e3cc held 0 via 0 unfit 0
+kept 696009187c2027e8 held 0 via 0 unfit 0
+kept 69901ca1437309de held 0 via 0 unfit 0
+kept 69b869899ee72730 held 0 via 0 unfit 0
+kept 69c8690269af16ea held 0 via 0 unfit 0
+kept 6a7786870c880383 held 0 via 0 unfit 0
+kept 6ac0f00c2169bb3b held 0 via 0 unfit 0
+kept 6b31fc025910b68d held 0 via 0 unfit 0
+kept 6b493295aba465ee held 0 via 0 unfit 0
+kept 6b773a614c22a2e8 held 0 via 0 unfit 0
+kept 6bc884e637bd0c44 held 0 via 0 unfit 0
+kept 6c0d6570a6b2e47c held 0 via 0 unfit 0
+kept 6c1ff2528e4bdeee held 0 via 0 unfit 0
+kept 6c4be8f835bb2494 held 0 via 0 unfit 0
+kept 6c54e738f421973d held 0 via 0 unfit 0
+kept 6c731be30a04172b held 0 via 0 unfit 0
+kept 6c8acbedecffa718 held 0 via 0 unfit 0
+kept 6c8e9c99ebaa7a86 held 0 via 0 unfit 0
+kept 6c917fee8d399b97 held 0 via 0 unfit 0
+kept 6ca7fe6674d962ec held 0 via 0 unfit 0
+kept 6cb2b61c5e4945d8 held 0 via 0 unfit 0
+kept 6d3d3853600d6594 held 0 via 0 unfit 0
+kept 6d6c3f369c3f0a80 held 0 via 0 unfit 0
+kept 6d974cf716104725 held 0 via 0 unfit 0
+kept 6e45a05ef1a658aa held 0 via 0 unfit 0
+kept 6e631aad263e9685 held 0 via 0 unfit 0
+kept 6e71dc7d518e2e2d held 0 via 0 unfit 0
+kept 6eb78cabf77942eb held 0 via 0 unfit 0
+kept 6ef5be0b30e3a3b5 held 0 via 0 unfit 0
+kept 6f0fd908b49d7496 held 0 via 0 unfit 0
+kept 6f6de7aa6a57e049 held 0 via 0 unfit 0
+kept 6f6f6e0fb1d79618 held 0 via 0 unfit 0
+kept 6fba223e1ee06cf0 held 0 via 0 unfit 0
+kept 6ff76b2c9dce7207 held 0 via 0 unfit 0
+kept 6fff6d720f1b50d8 held 0 via 0 unfit 0
+kept 70198509d9a39b7a held 0 via 0 unfit 0
+kept 70c4823f8f1da5f3 held 0 via 0 unfit 0
+kept 71bc6e482d835d30 held 0 via 0 unfit 0
+kept 71be99544d7bcf95 held 0 via 0 unfit 0
+kept 71c087f06983b6e0 held 0 via 0 unfit 0
+kept 72740e50a2ed8f68 held 0 via 0 unfit 0
+kept 729ba5f4ba7e54fd held 0 via 0 unfit 0
+kept 729d9d69b259e74d held 0 via 0 unfit 0
+kept 72ce6b16cc3534e9 held 0 via 0 unfit 0
+kept 732383253043b8e9 held 0 via 0 unfit 0
+kept 7329087c44f8338c held 0 via 0 unfit 0
+kept 732f08e08feca89e held 0 via 0 unfit 0
+kept 7337ea02ff6c7337 held 0 via 0 unfit 0
+kept 734d28cb60086102 held 0 via 0 unfit 0
+kept 7375c89a3560dbbd held 0 via 0 unfit 0
+kept 737d1fc00bb919d3 held 0 via 0 unfit 0
+kept 738c44aeb83be389 held 0 via 0 unfit 0
+kept 73ebfb515c7a0c61 held 0 via 0 unfit 0
+kept 742936db36060dd4 held 0 via 0 unfit 0
+kept 745cea942893f0fc held 0 via 0 unfit 0
+kept 746eb14b5ef891c7 held 0 via 0 unfit 0
+kept 74a92eeb4546a9a1 held 0 via 0 unfit 0
+kept 74c33b61e263ae2c held 0 via 0 unfit 0
+kept 751639c6bbc4f9d4 held 0 via 0 unfit 0
+kept 75430fe0344766c3 held 0 via 0 unfit 0
+kept 759173dcd7fc22b5 held 0 via 0 unfit 0
+kept 75b4c51965ff3cbc held 0 via 0 unfit 0
+kept 75d89db5345212bb held 0 via 0 unfit 0
+kept 7665f84ddf555c31 held 0 via 0 unfit 0
+kept 7678a1c629bcb25a held 0 via 0 unfit 0
+kept 77f9b2077b7745d9 held 0 via 0 unfit 0
+kept 77f9d3e8a63708fd held 0 via 0 unfit 0
+kept 7974c80d7b95289f held 0 via 0 unfit 0
+kept 797b11e54be79f5d held 0 via 0 unfit 0
+kept 79f6ab4b026a0787 held 0 via 0 unfit 0
+kept 7a03d348a794b0bb held 0 via 0 unfit 0
+kept 7a8b05395f4ab379 held 0 via 0 unfit 0
+kept 7aec1612d21ebe47 held 0 via 0 unfit 0
+kept 7b2e1f7c17c7326f held 0 via 0 unfit 0
+kept 7b63386dc23d0c05 held 0 via 0 unfit 0
+kept 7c9e8093c521679c held 0 via 0 unfit 0
+kept 7cc1914b43da968e held 0 via 0 unfit 0
+kept 7cebf1eeef388693 held 0 via 0 unfit 0
+kept 7cee10aa3187bfff held 0 via 0 unfit 0
+kept 7d012a5c540eda36 held 0 via 0 unfit 0
+kept 7d3018c9be3c747d held 0 via 0 unfit 0
+kept 7d4afd2b3d14a9cf held 0 via 0 unfit 0
+kept 7d834d46b7a59666 held 0 via 0 unfit 0
+kept 7d836cf1777854fd held 0 via 0 unfit 0
+kept 7d91f114c1b655ba held 0 via 0 unfit 0
+kept 7e193a6047f453db held 0 via 0 unfit 0
+kept 7e466081b32b3e7a held 0 via 0 unfit 0
+kept 7e524ba063f6631d held 0 via 0 unfit 0
+kept 7e7481a8f00c12f2 held 0 via 0 unfit 0
+kept 7e9100f2dc9a9cab held 0 via 0 unfit 0
+kept 7f351a52dd400493 held 0 via 0 unfit 0
+kept 7f4d6efca4469b4d held 0 via 0 unfit 0
+kept 7f5c21bbc921d321 held 0 via 0 unfit 0
+kept 7f6e467adaa020a6 held 0 via 0 unfit 0
+kept 7f8db666a4c6b1c5 held 0 via 0 unfit 0
+kept 800bc68b54598684 held 0 via 0 unfit 0
+kept 8028bdedb976fa2a held 0 via 0 unfit 0
+kept 8040c32cbf0b7696 held 0 via 0 unfit 0
+kept 8044623d8ad2be28 held 0 via 0 unfit 0
+kept 8060d7cc3a34adf0 held 0 via 0 unfit 0
+kept 807161b7d8a7547d held 0 via 0 unfit 0
+kept 80754d14029a1d99 held 0 via 0 unfit 0
+kept 809c2b0a92c66d08 held 0 via 0 unfit 0
+kept 80a1d9213e0fa4fa held 0 via 0 unfit 0
+kept 80ef6910acb9e9c5 held 0 via 0 unfit 0
+kept 8120c307d41d996d held 0 via 0 unfit 0
+kept 81746a07d2689a7c held 0 via 0 unfit 0
+kept 820a5da5bd061026 held 0 via 0 unfit 0
+kept 8246b54dff4caa4d held 0 via 0 unfit 0
+kept 825720ab11498341 held 0 via 0 unfit 0
+kept 828d5e0e41c3a28a held 0 via 0 unfit 0
+kept 8294876ef82a6602 held 0 via 0 unfit 0
+kept 82f99cfa0ac84d78 held 0 via 0 unfit 0
+kept 8310d9bf5cd67c74 held 0 via 0 unfit 0
+kept 839e854ade05ae5c held 0 via 0 unfit 0
+kept 83bba3f38b5c3e94 held 0 via 0 unfit 0
+kept 840bc68985f7661d held 0 via 0 unfit 0
+kept 8474fe26b2ebed7a held 0 via 0 unfit 0
+kept 849b734c3d4f92d4 held 0 via 0 unfit 0
+kept 84c122d8f1fc088a held 0 via 0 unfit 0
+kept 84f1c20613f9b69a held 0 via 0 unfit 0
+kept 851128a717cd30e3 held 0 via 0 unfit 0
+kept 8568c2ecaa60210c held 0 via 0 unfit 0
+kept 85c74119f99d35b9 held 0 via 0 unfit 0
+kept 85d1b5b912090961 held 0 via 0 unfit 0
+kept 85dcff9a0c8b0ab4 held 0 via 0 unfit 0
+kept 85de2cfc55fc485e held 0 via 0 unfit 0
+kept 85f0db9c751d9fd5 held 0 via 0 unfit 0
+kept 862499fb1378e0f1 held 0 via 0 unfit 0
+kept 866d547ddc304979 held 0 via 0 unfit 0
+kept 86de0c603731daa3 held 0 via 0 unfit 0
+kept 875f4d66aec1e01e held 0 via 0 unfit 0
+kept 8837d65599ae852d held 0 via 0 unfit 0
+kept 8842b22072b9cf22 held 0 via 0 unfit 0
+kept 8854814e601a11a9 held 0 via 0 unfit 0
+kept 8860623bc4b4bc31 held 0 via 0 unfit 0
+kept 886f6e9e7a65b987 held 0 via 0 unfit 0
+kept 88a04c40f193f671 held 0 via 0 unfit 0
+kept 88b82db736834d7e held 0 via 0 unfit 0
+kept 88e34be26781a078 held 0 via 0 unfit 0
+kept 890b887939fa8a7f held 0 via 0 unfit 0
+kept 891466c70947edfd held 0 via 0 unfit 0
+kept 893afc777c49f320 held 0 via 0 unfit 0
+kept 89705c467c2e76ea held 0 via 0 unfit 0
+kept 8a1f94e639ce4598 held 0 via 0 unfit 0
+kept 8a38b81afce6c0a0 held 0 via 0 unfit 0
+kept 8a38f5ea732db7ca held 0 via 0 unfit 0
+kept 8a5250faa0ad6439 held 0 via 0 unfit 0
+kept 8aea1ccc3666f106 held 0 via 0 unfit 0
+kept 8b066edbf36c3562 held 0 via 0 unfit 0
+kept 8b6e060150daa82a held 0 via 0 unfit 0
+kept 8b7a3813a48184c1 held 0 via 0 unfit 0
+kept 8c04aa3df9e6b698 held 0 via 0 unfit 0
+kept 8c529bea2cc98777 held 0 via 0 unfit 0
+kept 8c5adf0b368310c0 held 0 via 0 unfit 0
+kept 8c5ded8b6324564e held 0 via 0 unfit 0
+kept 8c72cfc04879c6bb held 0 via 0 unfit 0
+kept 8c7a532ea1421c8b held 0 via 0 unfit 0
+kept 8c82ccbf18636544 held 0 via 0 unfit 0
+kept 8c868ef6778f9fe7 held 0 via 0 unfit 0
+kept 8c9360abfe420f19 held 0 via 0 unfit 0
+kept 8ce4d137b64b69fb held 0 via 0 unfit 0
+kept 8daaae07e1b1ab1e held 0 via 0 unfit 0
+kept 8db94c03bd966bb5 held 0 via 0 unfit 0
+kept 8ddce171b531c351 held 0 via 0 unfit 0
+kept 8de8296b0b894582 held 0 via 0 unfit 0
+kept 8df20cb248f91ca4 held 0 via 0 unfit 0
+kept 8e169ec78f0b976b held 0 via 0 unfit 0
+kept 8e30c7154271814d held 0 via 0 unfit 0
+kept 8e359046648e6ff7 held 0 via 0 unfit 0
+kept 8ed7f94939b9e3b6 held 0 via 0 unfit 0
+kept 8ef30d3c3b4a7698 held 0 via 0 unfit 0
+kept 8f00c8cd4b2f5da1 held 0 via 0 unfit 0
+kept 8f1593a7b6206fe6 held 0 via 0 unfit 0
+kept 8f17847092722a8c held 0 via 0 unfit 0
+kept 8f4097f4351992e4 held 0 via 0 unfit 0
+kept 8f821c605e40d2d2 held 0 via 0 unfit 0
+kept 8faf21b0872ea794 held 0 via 0 unfit 0
+kept 8fba91c45857dcb8 held 0 via 0 unfit 0
+kept 8fce82f027c08f5e held 0 via 0 unfit 0
+kept 8fd092ce82b59ae6 held 0 via 0 unfit 0
+kept 8fdef3733264bf08 held 0 via 0 unfit 0
+kept 8ff113a877b525c4 held 0 via 0 unfit 0
+kept 901c19098b666fa3 held 0 via 0 unfit 0
+kept 9046436211c1ef30 held 0 via 0 unfit 0
+kept 905c91a522b81df7 held 0 via 0 unfit 0
+kept 906de693050bc798 held 0 via 0 unfit 0
+kept 908abfeddd3b6e4f held 0 via 0 unfit 0
+kept 908c306264e160e0 held 0 via 0 unfit 0
+kept 90955c3976b8afef held 0 via 0 unfit 0
+kept 90c2b9b121118889 held 0 via 0 unfit 0
+kept 90c5adcb0e5bb7d4 held 0 via 0 unfit 0
+kept 90d4105f7e70bb24 held 0 via 0 unfit 0
+kept 90dd21c0d4f86ab9 held 0 via 0 unfit 0
+kept 90f286194277ee52 held 0 via 0 unfit 0
+kept 910a6aa4de20f9bb held 0 via 0 unfit 0
+kept 9112d1edbb364b23 held 0 via 0 unfit 0
+kept 9133f6fc1de94459 held 0 via 0 unfit 0
+kept 9140dcdf7b8fb5e9 held 0 via 0 unfit 0
+kept 9176fde268256e7f held 0 via 0 unfit 0
+kept 91af17a1709de7a4 held 0 via 0 unfit 0
+kept 9212a80fbcf45588 held 0 via 0 unfit 0
+kept 923edf59b6bb48db held 0 via 0 unfit 0
+kept 9298744db35e816b held 0 via 0 unfit 0
+kept 92d7e51e654ccf23 held 0 via 0 unfit 0
+kept 930b1ad5c7daf1ce held 0 via 0 unfit 0
+kept 931516f89ec06ac0 held 0 via 0 unfit 0
+kept 931556d56be9de8e held 0 via 0 unfit 0
+kept 93158c6af9ba4db7 held 0 via 0 unfit 0
+kept 934edcff5915a2dc held 0 via 0 unfit 0
+kept 938d8771f374d924 held 0 via 0 unfit 0
+kept 93cacc3bc8d546b4 held 0 via 0 unfit 0
+kept 93cd2c61e6e44f59 held 0 via 0 unfit 0
+kept 93d2d14e82bb9583 held 0 via 0 unfit 0
+kept 93e7bf833307b44a held 0 via 0 unfit 0
+kept 9436d85d1827d91e held 0 via 0 unfit 0
+kept 945433b754dba816 held 0 via 0 unfit 0
+kept 945b1825fc017ea4 held 0 via 0 unfit 0
+kept 946ee431a0dc5686 held 0 via 0 unfit 0
+kept 94af6420009f44cb held 0 via 0 unfit 0
+kept 94c08d20598a1016 held 0 via 0 unfit 0
+kept 94ef221e45918f49 held 0 via 0 unfit 0
+kept 954fd0ad7932a691 held 0 via 0 unfit 0
+kept 956ed3f66b208fee held 0 via 0 unfit 0
+kept 95f02ec95ec144aa held 0 via 0 unfit 0
+kept 960391d4632fd2de held 0 via 0 unfit 0
+kept 966e1aa493628b03 held 0 via 0 unfit 0
+kept 96857c031d812e4b held 0 via 0 unfit 0
+kept 96c4c4f355df899c held 0 via 0 unfit 0
+kept 97206524cd4dcbec held 0 via 0 unfit 0
+kept 97242de54b5b8d5b held 0 via 0 unfit 0
+kept 97461ef0031c37a2 held 0 via 0 unfit 0
+kept 97b0d80764fc2c37 held 0 via 0 unfit 0
+kept 97cef969b7157153 held 0 via 0 unfit 0
+kept 981b2b7010457732 held 0 via 0 unfit 0
+kept 987f72a33013d5de held 0 via 0 unfit 0
+kept 9892b1d02b7bdd9c held 0 via 0 unfit 0
+kept 98ba12a8c6bb4e38 held 0 via 0 unfit 0
+kept 98d02154d939cad2 held 0 via 0 unfit 0
+kept 994575716c000d71 held 0 via 0 unfit 0
+kept 99934ad176a5a466 held 0 via 0 unfit 0
+kept 9a10fde75c38443a held 0 via 0 unfit 0
+kept 9a44963a5c37a8cb held 0 via 0 unfit 0
+kept 9b52c07343f38a0c held 0 via 0 unfit 0
+kept 9b543154bc099f67 held 0 via 0 unfit 0
+kept 9b7c15b08d41969f held 0 via 0 unfit 0
+kept 9bb15f681a4702fe held 0 via 0 unfit 0
+kept 9bee9118fb0e269a held 0 via 0 unfit 0
+kept 9c064751977bb6aa held 0 via 0 unfit 0
+kept 9c10fa6c901db272 held 0 via 0 unfit 0
+kept 9c2c5234f438375e held 0 via 0 unfit 0
+kept 9c3aeab53ac0919e held 0 via 0 unfit 0
+kept 9c5043466f32ab59 held 0 via 0 unfit 0
+kept 9cabd490581b670c held 0 via 0 unfit 0
+kept 9ceca4ba7aa4ba47 held 0 via 0 unfit 0
+kept 9d25f9d4ab9abba5 held 0 via 0 unfit 0
+kept 9d2931af60eaf9f0 held 0 via 0 unfit 0
+kept 9d3ea405dc878528 held 0 via 0 unfit 0
+kept 9d79027cfc9eb06c held 0 via 0 unfit 0
+kept 9d81f6dc43a827fb held 0 via 0 unfit 0
+kept 9da0dbf0e00d9395 held 0 via 0 unfit 0
+kept 9e319079af3550ea held 0 via 0 unfit 0
+kept 9e46f4f13823512c held 0 via 0 unfit 0
+kept 9e671e61197f26f6 held 0 via 0 unfit 0
+kept 9ebe673d9ca892b3 held 0 via 0 unfit 0
+kept 9f34d4f1fcb7e58e held 0 via 0 unfit 0
+kept 9f447bce273560ba held 0 via 0 unfit 0
+kept 9f520d7aebbb6a6c held 0 via 0 unfit 0
+kept 9f9afca345459b43 held 0 via 0 unfit 0
+kept 9fade390d8499dfa held 0 via 0 unfit 0
+kept 9fcfc65562ad0c3d held 0 via 0 unfit 0
+kept 9fec601c958f929f held 0 via 0 unfit 0
+kept a02426c86f76fefb held 0 via 0 unfit 0
+kept a06882a4e24d805f held 0 via 0 unfit 0
+kept a0e908ea3476733b held 0 via 0 unfit 0
+kept a14b4606878e341a held 0 via 0 unfit 0
+kept a179d54ee0d411fa held 0 via 0 unfit 0
+kept a24aa6078f1fc169 held 0 via 0 unfit 0
+kept a2bc577709b7b0e1 held 0 via 0 unfit 0
+kept a2c60fde41c6a7bb held 0 via 0 unfit 0
+kept a2ff27c27c5f8911 held 0 via 0 unfit 0
+kept a31a0cb2b2084406 held 0 via 0 unfit 0
+kept a37ea5301317d9bb held 0 via 0 unfit 0
+kept a40ca13cef5df129 held 0 via 0 unfit 0
+kept a410c07da24cdd40 held 0 via 0 unfit 0
+kept a45bd21d4e8d3622 held 0 via 0 unfit 0
+kept a46c95a31c94e2ab held 0 via 0 unfit 0
+kept a4d22e396ddc9cf5 held 0 via 0 unfit 0
+kept a4f33d15677c30f3 held 0 via 0 unfit 0
+kept a54ab464a6877c3c held 0 via 0 unfit 0
+kept a550598cd47dea92 held 0 via 0 unfit 0
+kept a579cf21cd8c1370 held 0 via 0 unfit 0
+kept a588d3812c0003e4 held 0 via 0 unfit 0
+kept a599d74bf7035699 held 0 via 0 unfit 0
+kept a5c0b18e20cd72bb held 0 via 0 unfit 0
+kept a5d58171a27a504a held 0 via 0 unfit 0
+kept a61a6cc58f6e2ea7 held 0 via 0 unfit 0
+kept a63231246b15f011 held 0 via 0 unfit 0
+kept a654d97b3b122711 held 0 via 0 unfit 0
+kept a6799cff29085629 held 0 via 0 unfit 0
+kept a6be0ba57c6191e5 held 0 via 0 unfit 0
+kept a7181d5e6ecc8dd6 held 0 via 0 unfit 0
+kept a75b07122235eed2 held 0 via 0 unfit 0
+kept a765b84a2d44a5ae held 0 via 0 unfit 0
+kept a84f6e5082db1e2c held 0 via 0 unfit 0
+kept a8604e307befce07 held 0 via 0 unfit 0
+kept a86841a32e01f0a4 held 0 via 0 unfit 0
+kept a8754913fbd71dd6 held 0 via 0 unfit 0
+kept a887e822b560599c held 0 via 0 unfit 0
+kept a8bb0250706aed9e held 0 via 0 unfit 0
+kept a9303b7c1b55a2e9 held 0 via 0 unfit 0
+kept a931c2c7d5e81672 held 0 via 0 unfit 0
+kept aa54182843432ed8 held 0 via 0 unfit 0
+kept aa5fadbeb5337317 held 0 via 0 unfit 0
+kept aa722983ebdd0a4a held 0 via 0 unfit 0
+kept aa77bbe556a18845 held 0 via 0 unfit 0
+kept aa7a2ef4cf897f3b held 0 via 0 unfit 0
+kept ab7ccf5a231b9ad7 held 0 via 0 unfit 0
+kept ac0ce4997469e6ac held 0 via 0 unfit 0
+kept ac0e482761810a3e held 0 via 0 unfit 0
+kept ac52d7a7dc642eae held 0 via 0 unfit 0
+kept acb617f5ae46ede3 held 0 via 0 unfit 0
+kept ad134eb52bfb7059 held 0 via 0 unfit 0
+kept ad460e813121c213 held 0 via 0 unfit 0
+kept ad4802fd7ce86cf0 held 0 via 0 unfit 0
+kept ad4e31c75da062ea held 0 via 0 unfit 0
+kept ad5edd570164b763 held 0 via 0 unfit 0
+kept add4c9c9391d0ffd held 0 via 0 unfit 0
+kept ade05cf2e007ee70 held 0 via 0 unfit 0
+kept ae0e47e601448ab1 held 0 via 0 unfit 0
+kept ae2540b5b43d8c7b held 0 via 0 unfit 0
+kept ae61d47890ce7082 held 0 via 0 unfit 0
+kept ae79d0f3e84beaf4 held 0 via 0 unfit 0
+kept aeaf76c674fbdb42 held 0 via 0 unfit 0
+kept af0a822ba5a868b1 held 0 via 0 unfit 0
+kept af83dfe8011843ee held 0 via 0 unfit 0
+kept afb8dc2079653639 held 0 via 0 unfit 0
+kept afbf130d5aaa1113 held 0 via 0 unfit 0
+kept b0029d18ebedd9d3 held 0 via 0 unfit 0
+kept b02643fc7b4f2ffa held 0 via 0 unfit 0
+kept b070ff8ff49e8bb6 held 0 via 0 unfit 0
+kept b0c5901dc73138a1 held 0 via 0 unfit 0
+kept b15b12b524c80c76 held 0 via 0 unfit 0
+kept b1c1e679e02db255 held 0 via 0 unfit 0
+kept b1d5c1143be80d5d held 0 via 0 unfit 0
+kept b1ee7de149d2f4d2 held 0 via 0 unfit 0
+kept b216e72551c62fa2 held 0 via 0 unfit 0
+kept b22ae0e093f722e4 held 0 via 0 unfit 0
+kept b23c26bd606903d9 held 0 via 0 unfit 0
+kept b25235c2911d7004 held 0 via 0 unfit 0
+kept b2591a2f7b3154ac held 0 via 0 unfit 0
+kept b2a3221f1e9e5077 held 0 via 0 unfit 0
+kept b2ed2d227204b63b held 0 via 0 unfit 0
+kept b2efe66ad5c47a03 held 0 via 0 unfit 0
+kept b31eb2f3ab81104c held 0 via 0 unfit 0
+kept b3302d3cfed02808 held 0 via 0 unfit 0
+kept b330c01f579e13a9 held 0 via 0 unfit 0
+kept b35de51805b6210f held 0 via 0 unfit 0
+kept b363eca4d2b0494c held 0 via 0 unfit 0
+kept b3858596da9ed1dd held 0 via 0 unfit 0
+kept b3acc8370ee06372 held 0 via 0 unfit 0
+kept b3fd13358da6f736 held 0 via 0 unfit 0
+kept b41f875e01ef949a held 0 via 0 unfit 0
+kept b432ff74284270a3 held 0 via 0 unfit 0
+kept b491f0b245004428 held 0 via 0 unfit 0
+kept b50fe40c731c0386 held 0 via 0 unfit 0
+kept b556bba6db00ddd7 held 0 via 0 unfit 0
+kept b596918272cfa375 held 0 via 0 unfit 0
+kept b5b2e3b8beebfca0 held 0 via 0 unfit 0
+kept b5db2bbb986f8a36 held 0 via 0 unfit 0
+kept b5fbdd5deb82e18c held 0 via 0 unfit 0
+kept b615ffebe50329b1 held 0 via 0 unfit 0
+kept b627f84e85d6c279 held 0 via 0 unfit 0
+kept b65d1c1f13ea168b held 0 via 0 unfit 0
+kept b73c6254ceaf5c9a held 0 via 0 unfit 0
+kept b78f7d612a7397f8 held 0 via 0 unfit 0
+kept b7c0d12e6e1717ea held 0 via 0 unfit 0
+kept b8117816c3b69bc6 held 0 via 0 unfit 0
+kept b85924ed11ac31c6 held 0 via 0 unfit 0
+kept ba5e36be5d9ec5fc held 0 via 0 unfit 0
+kept ba85cd2f0bd65d4b held 0 via 0 unfit 0
+kept bab12e473a3978c0 held 0 via 0 unfit 0
+kept bab50e152b1f0be7 held 0 via 0 unfit 0
+kept baf33ff3e8a2b046 held 0 via 0 unfit 0
+kept bb57c8c8f5801ef2 held 0 via 0 unfit 0
+kept bb74c3fe2d8b1a30 held 0 via 0 unfit 0
+kept bb7837832f8a6a44 held 0 via 0 unfit 0
+kept bb8f9f62d0686d8d held 0 via 0 unfit 0
+kept bbdbea40cc8c2634 held 0 via 0 unfit 0
+kept bbfa909a086321e4 held 0 via 0 unfit 0
+kept bc36f64559848382 held 0 via 0 unfit 0
+kept bcf56007aca7ac48 held 0 via 0 unfit 0
+kept bcfaaabbf0331c5c held 0 via 0 unfit 0
+kept bd1b4db47f4fbe7e held 0 via 0 unfit 0
+kept bd1d21a713cd2dea held 0 via 0 unfit 0
+kept bd32112cba01e1d6 held 0 via 0 unfit 0
+kept bd5558250af5e47f held 0 via 0 unfit 0
+kept bd82e596fe083cb6 held 0 via 0 unfit 0
+kept bd8c0ec4cf152207 held 0 via 0 unfit 0
+kept be10eab3faafac94 held 0 via 0 unfit 0
+kept be1f5bf49e33bbe5 held 0 via 0 unfit 0
+kept be44131a1ab88357 held 0 via 0 unfit 0
+kept be447bfcd65792dc held 0 via 0 unfit 0
+kept be834765c4b708eb held 0 via 0 unfit 0
+kept beadaeea4b5089b0 held 0 via 0 unfit 0
+kept bed90504a43a4a73 held 0 via 0 unfit 0
+kept beed36068ce27a56 held 0 via 0 unfit 0
+kept bf257ab3b8ccbf8d held 0 via 0 unfit 0
+kept bf815abf19335249 held 0 via 0 unfit 0
+kept bfad09858e616922 held 0 via 0 unfit 0
+kept bfeb1f649682e331 held 0 via 0 unfit 0
+kept c0321507103387ee held 0 via 0 unfit 0
+kept c06877dd288f0139 held 0 via 0 unfit 0
+kept c0c78a8f7e9d5eb4 held 0 via 0 unfit 0
+kept c0e363efdaaee06f held 0 via 0 unfit 0
+kept c12cf90cd95a13a0 held 0 via 0 unfit 0
+kept c13a5710b576c5af held 0 via 0 unfit 0
+kept c14ee668ef91ddb8 held 0 via 0 unfit 0
+kept c18879798c9d37bb held 0 via 0 unfit 0
+kept c1ea7a43ab6aa3ea held 0 via 0 unfit 0
+kept c2cbdb407425a3d5 held 0 via 0 unfit 0
+kept c2d63d69380dcb04 held 0 via 0 unfit 0
+kept c35362d87bfa1cb3 held 0 via 0 unfit 0
+kept c3cbd06924219154 held 0 via 0 unfit 0
+kept c402ccf36ddc5f85 held 0 via 0 unfit 0
+kept c413dde58f2fb882 held 0 via 0 unfit 0
+kept c4461619032cc765 held 0 via 0 unfit 0
+kept c4689f8331ccba44 held 0 via 0 unfit 0
+kept c47a97f5350dd6bc held 0 via 0 unfit 0
+kept c4b5f3bab5b375ab held 0 via 0 unfit 0
+kept c4cdae9c9d53e112 held 0 via 0 unfit 0
+kept c5323060c0224c28 held 0 via 0 unfit 0
+kept c580823e3eb34e08 held 0 via 0 unfit 0
+kept c61937995223b947 held 0 via 0 unfit 0
+kept c621492acfdb82f7 held 0 via 0 unfit 0
+kept c66921fcb7d059ee held 0 via 0 unfit 0
+kept c701a9fccfe62929 held 0 via 0 unfit 0
+kept c704eb8a46a22851 held 0 via 0 unfit 0
+kept c757602a2167a6a3 held 0 via 0 unfit 0
+kept c7a4951bb3abb3b2 held 0 via 0 unfit 0
+kept c7cbc5c8f79362e2 held 0 via 0 unfit 0
+kept c7d641a48c16bc0b held 0 via 0 unfit 0
+kept c814289c537dbb77 held 0 via 0 unfit 0
+kept c8271767e4f66fb6 held 0 via 0 unfit 0
+kept c85262768b95b9cc held 0 via 0 unfit 0
+kept c87942dec4b93618 held 0 via 0 unfit 0
+kept c88624f18eefea09 held 0 via 0 unfit 0
+kept c889d7e89c0a8816 held 0 via 0 unfit 0
+kept c8bf6fdc8686004f held 0 via 0 unfit 0
+kept c913b060cfc9be55 held 0 via 0 unfit 0
+kept c97fb2d9fa2e21fe held 0 via 0 unfit 0
+kept c9cb7866e1eeb2b4 held 0 via 0 unfit 0
+kept ca0242cc22ab405f held 0 via 0 unfit 0
+kept ca65604e949f5301 held 0 via 0 unfit 0
+kept ca8f70611773469f held 0 via 0 unfit 0
+kept cadefcf7a4bc818d held 0 via 0 unfit 0
+kept cb60094cf0871220 held 0 via 0 unfit 0
+kept cbd4007545e9ba99 held 0 via 0 unfit 0
+kept ccc35ebafd90aaf7 held 0 via 0 unfit 0
+kept cd246f1cbfae45df held 0 via 0 unfit 0
+kept cd2be6eff1c43f54 held 0 via 0 unfit 0
+kept cdb1daae8fd899a1 held 0 via 0 unfit 0
+kept cdcca0ed3410ed50 held 0 via 0 unfit 0
+kept cdf3cd170958f20f held 0 via 0 unfit 0
+kept ce18b66ea602f6a7 held 0 via 0 unfit 0
+kept ce1ba092c083496f held 0 via 0 unfit 0
+kept ce23cb0d6cee0a48 held 0 via 0 unfit 0
+kept ce45efe76510f0cc held 0 via 0 unfit 0
+kept cea05e1acd15e7dd held 0 via 0 unfit 0
+kept ced6279b530d9407 held 0 via 0 unfit 0
+kept cef33960508bb5e2 held 0 via 0 unfit 0
+kept cef66967e98c5aae held 0 via 0 unfit 0
+kept cf2cd968df38e290 held 0 via 0 unfit 0
+kept cf2d36417db3a044 held 0 via 0 unfit 0
+kept cf5c01c4f585f8fb held 0 via 0 unfit 0
+kept cfc4df7032ea004f held 0 via 0 unfit 0
+kept cfd858117f5d8331 held 0 via 0 unfit 0
+kept d02621798b640574 held 0 via 0 unfit 0
+kept d11648218047a6ef held 0 via 0 unfit 0
+kept d127141300f93806 held 0 via 0 unfit 0
+kept d1369c8d76e34f3a held 0 via 0 unfit 0
+kept d1408ac4e1724af7 held 0 via 0 unfit 0
+kept d255bd03eea3e59c held 0 via 0 unfit 0
+kept d2d49b8e0df4837d held 0 via 0 unfit 0
+kept d2fd9406edb3dc40 held 0 via 0 unfit 0
+kept d33ad46444988116 held 0 via 0 unfit 0
+kept d33fcc950b14a1e5 held 0 via 0 unfit 0
+kept d39a3b3c37a34e93 held 0 via 0 unfit 0
+kept d3a5d91464006d6f held 0 via 0 unfit 0
+kept d3ba650379ade1f6 held 0 via 0 unfit 0
+kept d3baeec7ff7e3ce6 held 0 via 0 unfit 0
+kept d3c686c4ef24eecb held 0 via 0 unfit 0
+kept d40a572063eb4f35 held 0 via 0 unfit 0
+kept d462dbc1b968c689 held 0 via 0 unfit 0
+kept d48a8e9326349a0c held 0 via 0 unfit 0
+kept d4b73f64ff990dc2 held 0 via 0 unfit 0
+kept d4d1ea99ebf799f7 held 0 via 0 unfit 0
+kept d4d65fa82212cffa held 0 via 0 unfit 0
+kept d509822b16073846 held 0 via 0 unfit 0
+kept d51d409b8d025e01 held 0 via 0 unfit 0
+kept d57ebf3fba57c227 held 0 via 0 unfit 0
+kept d5979b7bf2c4d43e held 0 via 0 unfit 0
+kept d5c83ede9dc39f33 held 0 via 0 unfit 0
+kept d66467f39bd64602 held 0 via 0 unfit 0
+kept d6d6789ad03022a7 held 0 via 0 unfit 0
+kept d6ef6abe37671239 held 0 via 0 unfit 0
+kept d760c8af039784ef held 0 via 0 unfit 0
+kept d784c0a5252acdba held 0 via 0 unfit 0
+kept d78e8b033e2d3f23 held 0 via 0 unfit 0
+kept d7ae0b18350f26ae held 0 via 0 unfit 0
+kept d7ce0fd0562910ef held 0 via 0 unfit 0
+kept d80d07f2e3af3507 held 0 via 0 unfit 0
+kept d81d924c48d48470 held 0 via 0 unfit 0
+kept d84e40cbfca40748 held 0 via 0 unfit 0
+kept d86dd991dc0fdb2b held 0 via 0 unfit 0
+kept d8a0b5b74d030373 held 0 via 0 unfit 0
+kept d8bee38cfe65d712 held 0 via 0 unfit 0
+kept d9cb2655f594e588 held 0 via 0 unfit 0
+kept d9e2a5f9fbe36985 held 0 via 0 unfit 0
+kept da0b960d7f5527a2 held 0 via 0 unfit 0
+kept da2a8d33e39f2619 held 0 via 0 unfit 0
+kept dad94a9757425294 held 0 via 0 unfit 0
+kept dadbbb6474da8737 held 0 via 0 unfit 0
+kept db3d2fcfe336adc1 held 0 via 0 unfit 0
+kept db7117ad26bbf578 held 0 via 0 unfit 0
+kept dbba3c28ba584b89 held 0 via 0 unfit 0
+kept dbf002de4d5b8d5c held 0 via 0 unfit 0
+kept dc092610f47810f3 held 0 via 0 unfit 0
+kept dc18fcddc9717212 held 0 via 0 unfit 0
+kept dc4f08ac4e63ce8f held 0 via 0 unfit 0
+kept dc75680e2aee5afc held 0 via 0 unfit 0
+kept dca821088256caf2 held 0 via 0 unfit 0
+kept dcc045f449ec9484 held 0 via 0 unfit 0
+kept dcc9a8afec89d2c9 held 0 via 0 unfit 0
+kept dd0df35d2503abed held 0 via 0 unfit 0
+kept dd92761aecd093dd held 0 via 0 unfit 0
+kept ddd5e1c563ebef06 held 0 via 0 unfit 0
+kept ddf2b440ab7c1fef held 0 via 0 unfit 0
+kept de20529c4afb3a64 held 0 via 0 unfit 0
+kept dea00941bb346ff2 held 0 via 0 unfit 0
+kept dea34967e90301bc held 0 via 0 unfit 0
+kept decfad2822cc2d2b held 0 via 0 unfit 0
+kept dfe2d6e15aaae4af held 0 via 0 unfit 0
+kept e02805f6981adb4f held 0 via 0 unfit 0
+kept e04316f17856f28b held 0 via 0 unfit 0
+kept e0da9953d9462d98 held 0 via 0 unfit 0
+kept e112076c22967ab9 held 0 via 0 unfit 0
+kept e11463610cc6d154 held 0 via 0 unfit 0
+kept e1426b987082c46a held 0 via 0 unfit 0
+kept e163b4c45168859b held 0 via 0 unfit 0
+kept e188d3758e2afea9 held 0 via 0 unfit 0
+kept e18ad62d85b87463 held 0 via 0 unfit 0
+kept e1c1d414d5a953f2 held 0 via 0 unfit 0
+kept e1d19b5487fc6257 held 0 via 0 unfit 0
+kept e1f6c4b65d43ebf2 held 0 via 0 unfit 0
+kept e2237222c2175741 held 0 via 0 unfit 0
+kept e2ac0458031c2175 held 0 via 0 unfit 0
+kept e2bd2d11893d35bc held 0 via 0 unfit 0
+kept e2d914e9e1ce491c held 0 via 0 unfit 0
+kept e2e543b1a2825962 held 0 via 0 unfit 0
+kept e35185317cad63ae held 0 via 0 unfit 0
+kept e3764dda756c64db held 0 via 0 unfit 0
+kept e394c9aeadd59896 held 0 via 0 unfit 0
+kept e3d05d21c2a4e38d held 0 via 0 unfit 0
+kept e40edf7d5a3b698c held 0 via 0 unfit 0
+kept e43ceec235b631a4 held 0 via 0 unfit 0
+kept e489e257827e2090 held 0 via 0 unfit 0
+kept e48bea03833c7b92 held 0 via 0 unfit 0
+kept e4a1ac00b1a28bc2 held 0 via 0 unfit 0
+kept e4cf4bf163e0c01a held 0 via 0 unfit 0
+kept e4e07eb7150adf06 held 0 via 0 unfit 0
+kept e513df9553377806 held 0 via 0 unfit 0
+kept e54a824ba43c7a8a held 0 via 0 unfit 0
+kept e54f335332b32526 held 0 via 0 unfit 0
+kept e582b05c44155862 held 0 via 0 unfit 0
+kept e5897ffebcb5d7d1 held 0 via 0 unfit 0
+kept e5c7e6780de31cc6 held 0 via 0 unfit 0
+kept e5cae19532b87c1b held 0 via 0 unfit 0
+kept e6067eab787bba6b held 0 via 0 unfit 0
+kept e6078d437308a51f held 0 via 0 unfit 0
+kept e6098ee210ecbb96 held 0 via 0 unfit 0
+kept e624a20479b90420 held 0 via 0 unfit 0
+kept e64233ddbdab91a5 held 0 via 0 unfit 0
+kept e66bdf7e4d4337b2 held 0 via 0 unfit 0
+kept e684e0154ef14b29 held 0 via 0 unfit 0
+kept e68a9e2feddf1431 held 0 via 0 unfit 0
+kept e6ed5db83eb78367 held 0 via 0 unfit 0
+kept e753d1bba90da479 held 0 via 0 unfit 0
+kept e75c7dd4cea1bd28 held 0 via 0 unfit 0
+kept e77cec37919275c7 held 0 via 0 unfit 0
+kept e7844505a4d31b10 held 0 via 0 unfit 0
+kept e7bfa1d3eaffcc34 held 0 via 0 unfit 0
+kept e7e7e921f6c98204 held 0 via 0 unfit 0
+kept e8444a269d45990f held 0 via 0 unfit 0
+kept e8869f5878b0f554 held 0 via 0 unfit 0
+kept e8a772132cd7ddba held 0 via 0 unfit 0
+kept e8ccbd70ec7fc9d5 held 0 via 0 unfit 0
+kept e8cf6276442cc708 held 0 via 0 unfit 0
+kept e8fbdf608ce915fc held 0 via 0 unfit 0
+kept e9104f9137136576 held 0 via 0 unfit 0
+kept e92cf2bc609a074b held 0 via 0 unfit 0
+kept e96f6d956bcaff4b held 0 via 0 unfit 0
+kept e97ce5180e4cf878 held 0 via 0 unfit 0
+kept e98ca2efb810d62d held 0 via 0 unfit 0
+kept e9c0b622f066b61d held 0 via 0 unfit 0
+kept e9f77d39a9b79d0e held 0 via 0 unfit 0
+kept ea0e845abbb262ca held 0 via 0 unfit 0
+kept ea207666d861f3aa held 0 via 0 unfit 0
+kept ea820b16cf7ac67f held 0 via 0 unfit 0
+kept ea960dab4ede8cd0 held 0 via 0 unfit 0
+kept eaca4816d88bd275 held 0 via 0 unfit 0
+kept eadf91a24dde091e held 0 via 0 unfit 0
+kept eb190115359e5682 held 0 via 0 unfit 0
+kept eb22170c740781af held 0 via 0 unfit 0
+kept ebb36c1055de915c held 0 via 0 unfit 0
+kept ebee020934c598b0 held 0 via 0 unfit 0
+kept ebf19f8f06cc0266 held 0 via 0 unfit 0
+kept ec13ddff12e88ee2 held 0 via 0 unfit 0
+kept ec59a1d90a6e0ae8 held 0 via 0 unfit 0
+kept ec7a7ca4d82e7b5f held 0 via 0 unfit 0
+kept ec9ef49c4df0e2a8 held 0 via 0 unfit 0
+kept ed0eb12fc9232f7f held 0 via 0 unfit 0
+kept ed5c7c7e7a9814f8 held 0 via 0 unfit 0
+kept ed6d21b96936cb1e held 0 via 0 unfit 0
+kept ed795316154aed6d held 0 via 0 unfit 0
+kept ed7b1a5176c01164 held 0 via 0 unfit 0
+kept edbab8ae842625e3 held 0 via 0 unfit 0
+kept eded37d01eea7f26 held 0 via 0 unfit 0
+kept edfdfd223472bd60 held 0 via 0 unfit 0
+kept ee6c4000c461c20f held 0 via 0 unfit 0
+kept ee7c14a501d39a96 held 0 via 0 unfit 0
+kept eec3f422c3862748 held 0 via 0 unfit 0
+kept eef7e001c96197f1 held 0 via 0 unfit 0
+kept ef17718ee33580bc held 0 via 0 unfit 0
+kept ef337be1d1d94f21 held 0 via 0 unfit 0
+kept ef4d1b4004df20ac held 0 via 0 unfit 0
+kept efa1dceca9382ee0 held 0 via 0 unfit 0
+kept efd62e9ff1295b31 held 0 via 0 unfit 0
+kept efe6a15750702800 held 0 via 0 unfit 0
+kept eff1cdacd700fc39 held 0 via 0 unfit 0
+kept eff773571f8a639b held 0 via 0 unfit 0
+kept f039391114aa5353 held 0 via 0 unfit 0
+kept f098d2e8995569da held 0 via 0 unfit 0
+kept f0ce635606e7dc74 held 0 via 0 unfit 0
+kept f10ea61ac60798a3 held 0 via 0 unfit 0
+kept f12ccdc4a7f4bfe7 held 0 via 0 unfit 0
+kept f13a52fc53706939 held 0 via 0 unfit 0
+kept f1a8d33ebf80ce99 held 0 via 0 unfit 0
+kept f1abca85acc40740 held 0 via 0 unfit 0
+kept f1af259528fa8dbf held 0 via 0 unfit 0
+kept f1eeb7a72c293eb6 held 0 via 0 unfit 0
+kept f1f0ea6d45e94aa4 held 0 via 0 unfit 0
+kept f20b59f532031627 held 0 via 0 unfit 0
+kept f232a62fc25b7245 held 0 via 0 unfit 0
+kept f23a2e024627d847 held 0 via 0 unfit 0
+kept f23eeaedba9c38c7 held 0 via 0 unfit 0
+kept f24e12f39dfb3a9e held 0 via 0 unfit 0
+kept f27d1d3696520a9e held 0 via 0 unfit 0
+kept f3777f50b8bee0c2 held 0 via 0 unfit 0
+kept f390fab3e8f05a8b held 0 via 0 unfit 0
+kept f3a128076079dba5 held 0 via 0 unfit 0
+kept f3aa77651a0235a2 held 0 via 0 unfit 0
+kept f3b99082e43ca6cb held 0 via 0 unfit 0
+kept f4007622717da4d9 held 0 via 0 unfit 0
+kept f402e42507e3fd0d held 0 via 0 unfit 0
+kept f46d89cac14f4268 held 0 via 0 unfit 0
+kept f470c0a9a182b12b held 0 via 0 unfit 0
+kept f4cece5e6887e8a5 held 0 via 0 unfit 0
+kept f4f186654b5ccc26 held 0 via 0 unfit 0
+kept f503490ca434157d held 0 via 0 unfit 0
+kept f508b56eea2e4d1a held 0 via 0 unfit 0
+kept f58cc3ce89f7c762 held 0 via 0 unfit 0
+kept f5d21305b3fd6b8c held 0 via 0 unfit 0
+kept f5db0ea2e89da725 held 0 via 0 unfit 0
+kept f61589d288778a54 held 0 via 0 unfit 0
+kept f6322015a15532ee held 0 via 0 unfit 0
+kept f68906175ce43c57 held 0 via 0 unfit 0
+kept f69155ce0ac92358 held 0 via 0 unfit 0
+kept f72ca2ad8eebf770 held 0 via 0 unfit 0
+kept f741e2ff94f15ee8 held 0 via 0 unfit 0
+kept f74d7b829b704062 held 0 via 0 unfit 0
+kept f794ef09757fbb19 held 0 via 0 unfit 0
+kept f7e1535ed8d40783 held 0 via 0 unfit 0
+kept f7fc48b4433cd076 held 0 via 0 unfit 0
+kept f80662be30399d52 held 0 via 0 unfit 0
+kept f8cd2cc537854d2b held 0 via 0 unfit 0
+kept f8da5a1ac7418440 held 0 via 0 unfit 0
+kept f929d7a383f7a4f1 held 0 via 0 unfit 0
+kept f92c620dde3f1b8f held 0 via 0 unfit 0
+kept f95da2f66679872c held 0 via 0 unfit 0
+kept f99dcb7c83689ecb held 0 via 0 unfit 0
+kept f9d8dc327edd0720 held 0 via 0 unfit 0
+kept fa273917b8e1577f held 0 via 0 unfit 0
+kept fa616c199304d563 held 0 via 0 unfit 0
+kept fa75da7011e1d4ea held 0 via 0 unfit 0
+kept facee97b9ad41eb0 held 0 via 0 unfit 0
+kept fae7d7b1a756750e held 0 via 0 unfit 0
+kept faecb5e1c13801cc held 0 via 0 unfit 0
+kept fb22112d49395fc9 held 0 via 0 unfit 0
+kept fb5522b979ce22e7 held 0 via 0 unfit 0
+kept fb864600455e76a6 held 0 via 0 unfit 0
+kept fbb89a0861fe111c held 0 via 0 unfit 0
+kept fbca0e334183ed21 held 0 via 0 unfit 0
+kept fc569310ae743941 held 0 via 0 unfit 0
+kept fc6004014cb8b3b8 held 0 via 0 unfit 0
+kept fc70ab26dcf91e0c held 0 via 0 unfit 0
+kept fd11643a24a5f5a6 held 0 via 0 unfit 0
+kept fd3f6fa83b727fbb held 0 via 0 unfit 0
+kept fd438e648674ab55 held 0 via 0 unfit 0
+kept fd4affc3f719002d held 0 via 0 unfit 0
+kept fd4e61260c349886 held 0 via 0 unfit 0
+kept fd878cc62df06c8f held 0 via 0 unfit 0
+kept fd8c68e14ea9e029 held 0 via 0 unfit 0
+kept fdcef5d567164de7 held 0 via 0 unfit 0
+kept fde2b58db696864b held 0 via 0 unfit 0
+kept fdf39e096b40ef25 held 0 via 0 unfit 0
+kept fe6a62d1953b1373 held 0 via 0 unfit 0
+kept fea45bf145050859 held 0 via 0 unfit 0
+kept ff00ab6b0e7d0283 held 0 via 0 unfit 0
+kept ff03d237ec64dde4 held 0 via 0 unfit 0
+kept ff1b14c0aa1901bb held 0 via 0 unfit 0
+kept ff33c50c3af73809 held 0 via 0 unfit 0
+kept ff4957bc04fe9b3b held 0 via 0 unfit 0
+kept ff82db9e19d123dc held 0 via 0 unfit 0
+kept ffb30fa6a813bd25 held 0 via 0 unfit 0
+kept ffde26bdac511f67 held 0 via 0 unfit 0
+kept ffedd3e9eeed4c69 held 0 via 0 unfit 0
+ownership pending unsupported kiln/skipped-include-rows at /usr/include/stdio.h:941:1 (no rule matched a key of $CORPUS/llvm/src/llvm/lib/Support/regcomp.c; a dependency's own build may enter the group)
+ownership pending unsupported kiln/skipped-include-rows at $KILN/resource/include/stddef.h:38:1 (no rule matched a key of $CORPUS/llvm/src/llvm/lib/Support/BLAKE3/blake3.c; a dependency's own build may enter the group)
+ownership pending unsupported kiln/skipped-include-rows at $KILN/resource/include/stddef.h:38:1 (no rule matched a key of $CORPUS/llvm/src/llvm/lib/Support/BLAKE3/blake3_neon.c; a dependency's own build may enter the group)
+ownership pending unsupported kiln/skipped-include-rows at $KILN/resource/include/stddef.h:38:1 (no rule matched a key of $CORPUS/llvm/src/llvm/lib/Support/BLAKE3/blake3_dispatch.c; a dependency's own build may enter the group)
+ownership pending unsupported kiln/skipped-include-rows at $KILN/resource/include/stddef.h:38:1 (no rule matched a key of $CORPUS/llvm/src/llvm/lib/Support/BLAKE3/blake3_portable.c; a dependency's own build may enter the group)
+ownership pending unsupported kiln/skipped-include-rows at /usr/include/stdio.h:941:1 (no rule matched a key of $CORPUS/llvm/src/llvm/lib/Support/regexec.c; a dependency's own build may enter the group)
+ownership pending unsupported kiln/skipped-include-rows at /usr/include/stdio.h:941:1 (no rule matched a key of $CORPUS/llvm/src/llvm/lib/Support/regerror.c; a dependency's own build may enter the group)
+ownership pending unsupported kiln/skipped-include-rows at /usr/include/stdio.h:941:1 (no rule matched a key of $CORPUS/llvm/src/llvm/lib/Support/regfree.c; a dependency's own build may enter the group)
+ownership pending unsupported kiln/skipped-include-rows at $KILN/resource/include/stddef.h:38:1 (no rule matched a key of $CORPUS/llvm/src/llvm/lib/Support/regstrlcpy.c; a dependency's own build may enter the group)
+note: verify.ownership.predefine_skipped_includes 6990 (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))
+note: verify.ownership.cmdline_once_guard_skips 120 (guard or once skip of a read-only file decided by a command-line macro or forced include; another build's flags may enter the file; not refused, limit (iii))
+note: verify.ownership.cmdline_skipped_groups 2219 across 54 site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))
+note: cmdline skipped by macro: NDEBUG=1560, _GNU_SOURCE=395, __STDC_CONSTANT_MACROS=132, __STDC_LIMIT_MACROS=132
+note: cmdline skipped group at $KILN/resource/include/__stddef_offsetof.h:14:1 (_GNU_SOURCE) in 2 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at $KILN/resource/include/__stddef_ptrdiff_t.h:14:1 (_GNU_SOURCE) in 2 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at $KILN/resource/include/__stddef_wchar_t.h:16:1 (_GNU_SOURCE) in 1 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/BLAKE3/blake3.c)
+note: cmdline skipped group at $KILN/resource/include/stddef.h:38:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at $KILN/resource/include/stddef.h:51:1 (_GNU_SOURCE) in 2 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at $KILN/resource/include/stddef.h:107:1 (_GNU_SOURCE) in 2 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at $KILN/resource/include/stdint.h:46:1 (__STDC_LIMIT_MACROS) in 132 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/UnicodeNameToCodepointGenerated.cpp)
+note: cmdline skipped group at $KILN/resource/include/stdint.h:50:1 (__STDC_CONSTANT_MACROS) in 132 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/UnicodeNameToCodepointGenerated.cpp)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/byteswap.h:19:1 (_GNU_SOURCE) in 5 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/endian.h:45:1 (_GNU_SOURCE) in 5 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/endianness.h:4:1 (_GNU_SOURCE) in 5 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/libc-header-start.h:41:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/libc-header-start.h:70:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/libc-header-start.h:76:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/libc-header-start.h:82:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/libc-header-start.h:93:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/libc-header-start.h:99:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/libc-header-start.h:108:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/posix1_lim.h:43:1 (_GNU_SOURCE) in 3 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/posix1_lim.h:79:1 (_GNU_SOURCE) in 3 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/posix1_lim.h:86:1 (_GNU_SOURCE) in 3 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/posix1_lim.h:140:1 (_GNU_SOURCE) in 3 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/posix1_lim.h:170:1 (_GNU_SOURCE) in 3 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/posix1_lim.h:179:1 (_GNU_SOURCE) in 3 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/pthread_stack_min-dynamic.h:28:1 (_GNU_SOURCE) in 3 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/select.h:18:1 (_GNU_SOURCE) in 5 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/struct_mutex.h:79:1 (_GNU_SOURCE) in 5 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/uintn-identity.h:19:1 (_GNU_SOURCE) in 5 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/bits/xopen_lim.h:67:1 (_GNU_SOURCE) in 3 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/sys/select.h:42:1 (_GNU_SOURCE) in 5 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/aarch64-linux-gnu/sys/select.h:66:1 (_GNU_SOURCE) in 5 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/assert.h:62:1 (NDEBUG) in 138 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/APFloat.cpp)
+note: cmdline skipped group at /usr/include/ctype.h:40:1 (_GNU_SOURCE) in 3 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/endian.h:54:1 (_GNU_SOURCE) in 5 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/features.h:257:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/features.h:265:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/features.h:307:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/features.h:316:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/features.h:338:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/features.h:396:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/features.h:463:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/features.h:479:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/features.h:495:1 (_GNU_SOURCE) in 9 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdio.h:70:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdio.h:461:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdio.h:537:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdio.h:657:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdio.h:941:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdlib.h:134:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdlib.h:170:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdlib.h:291:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdlib.h:327:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/stdlib.h:1149:1 (_GNU_SOURCE) in 4 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+note: cmdline skipped group at /usr/include/string.h:428:1 (_GNU_SOURCE) in 8 observer(s) (first $CORPUS/llvm/src/llvm/lib/Support/regcomp.c)
+agreement read 4 of 151 observers: rule use of 147 unverifiable not read
+ownership observers 4 of 151 conflicts 0 unkeyable 0
+unused rebuilt $CORPUS/llvm/build
+spelling obligations 5932 passed 3 failed 5929
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:4462-4474 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:5457-5476 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:5525-5534 3157f725c30e6da6 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:5609-5617 d1a1f341643b1390 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:6601-6606 e2bd2d11893d35bc observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:6627-6646 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:6879-6898 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:6935-6940 e2bd2d11893d35bc observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:7046-7065 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:7111-7117 b2a3221f1e9e5077 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:7152-7158 b2a3221f1e9e5077 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:7634-7653 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:7983-8002 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:9368-9374 b2a3221f1e9e5077 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:9445-9451 b2a3221f1e9e5077 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:9460-9465 e2bd2d11893d35bc observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:9519-9525 b2a3221f1e9e5077 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:10143-10149 b2a3221f1e9e5077 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:10361-10368 682879c5a820909a observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:10447-10462 1841b13ebbd543ac observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:10527-10538 10f1df2d8748c7d9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:10616-10627 bd1d21a713cd2dea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:11349-11368 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:11420-11439 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:11495-11514 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:12080-12086 b2a3221f1e9e5077 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:12147-12166 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:12744-12751 682879c5a820909a observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:12814-12833 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:12933-12939 b2a3221f1e9e5077 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:12955-12974 e188d3758e2afea9 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13067-13079 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13142-13151 3157f725c30e6da6 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13178-13190 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13302-13314 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13343-13355 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13392-13404 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13486-13498 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13539-13551 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13658-13670 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13698-13708 a54ab464a6877c3c observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13757-13769 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFixedPoint.h:13791-13803 1fda7ee91d8f51d1 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:6710-6715 e2bd2d11893d35bc observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:6794-6799 e2bd2d11893d35bc observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:10084-10096 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:10176-10188 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:11591-11603 fa51076ffdf9d80a observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:13898-13909 7ba2ffdcfa339c0a observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:13982-13994 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:14055-14067 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:14112-14124 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:14174-14186 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:15238-15250 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:18369-18381 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:19875-19884 3157f725c30e6da6 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:23488-23500 ccec6c7406b65481 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:23572-23584 ccec6c7406b65481 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:23647-23659 ccec6c7406b65481 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:23710-23722 ccec6c7406b65481 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:23825-23837 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:23896-23908 ccec6c7406b65481 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:24826-24838 ccec6c7406b65481 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:25004-25016 ccec6c7406b65481 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:25905-25917 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:26840-26852 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:26905-26917 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:28037-28049 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:28663-28672 3157f725c30e6da6 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:29198-29209 7ba2ffdcfa339c0a observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:29276-29288 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:29652-29664 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:29701-29713 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:29768-29780 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:29830-29842 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:29895-29907 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:32909-32918 3157f725c30e6da6 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:32970-32979 3157f725c30e6da6 observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:33403-33414 7ba2ffdcfa339c0a observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:33602-33614 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:33723-33735 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:33794-33806 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:33954-33966 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:36295-36307 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:37676-37688 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:37768-37780 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:38292-38304 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:38360-38372 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:38424-38436 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:38609-38621 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:38748-38760 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:38855-38867 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:39381-39393 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:39663-39675 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:39913-39925 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:40317-40329 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:40654-40666 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:40927-40939 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:41304-41316 464d8bed7006b7ea observers 0
+spelling unseen $CORPUS/llvm/src/llvm/include/llvm/ADT/APFloat.h:41703-41715 464d8bed7006b7ea observers 0
+spelling: 5829 more (see the report)
+wall 974.949
+peak_rss 289312768 $CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp
+run /build/agent-build/abi228-slice/store/runs/7a03e1d79aa4aa5b5425e73d38f95e9ad2723e660b8cf5df9e1f670808ffa73f/verify.228.1797329431396166631.run
+report /build/agent-build/abi228-slice/report.json
+verdict not verified
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/UnicodeNameToCodepointGenerated.cpp: pre-image: $KILN/resource/include/__stddef_header_macro.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/APFloat.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/VirtualFileSystem.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/APInt.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/CommandLine.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/YAMLParser.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/KnownBits.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/regcomp.c: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Path.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/xxhash.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Z3Solver.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/raw_ostream.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/YAMLTraits.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Unicode.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/ConvertUTF.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/BLAKE3/blake3.c: pre-image: $KILN/resource/include/__stddef_header_macro.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/JSON.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/MemoryBuffer.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/SourceMgr.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/APFixedPoint.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/StringRef.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/ARMAttributeParser.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/OptimizedStructLayout.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/CrashRecoveryContext.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/UnicodeCaseFold.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/UnicodeNameToCodepoint.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Timer.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/TimeProfiler.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/FoldingSet.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/SuffixTree.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/ErrorHandling.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/BLAKE3/blake3_neon.c: pre-image: $KILN/resource/include/__stddef_header_macro.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/DAGDeltaAlgorithm.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/CachePruning.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/BalancedPartitioning.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/raw_socket_stream.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/FileUtilities.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/SHA256.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/PrettyStackTrace.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/ConvertUTFWrapper.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/SlowDynamicAPInt.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/SHA1.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Signals.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/FileCollector.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/LockFileManager.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/GraphWriter.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/MD5.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/StringMap.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/AMDGPUMetadata.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/SmallPtrSet.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Statistic.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Compression.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/SpecialCaseList.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/GlobPattern.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/ThreadPool.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/DebugCounter.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/NativeFormatting.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Caching.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/BLAKE3/blake3_dispatch.c: pre-image: $KILN/resource/include/__stddef_header_macro.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/DynamicLibrary.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/ELFAttributeParser.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/DataExtractor.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/TarWriter.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/SmallVector.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Regex.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/FileOutputBuffer.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Debug.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Error.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/ConvertEBCDIC.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/BLAKE3/blake3_portable.c: pre-image: $KILN/resource/include/__stddef_header_macro.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/regexec.c: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/SipHash.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/FormattedStream.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/CRC.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/BinaryStreamReader.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/WithColor.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/DivisionByConstantInfo.cpp: pre-image: $KILN/resource/include/__stddef_header_macro.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/FormatVariadic.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Twine.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/BinaryStreamRef.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/StringExtras.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/regerror.c: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/IntervalMap.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/CSKYAttributeParser.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Chrono.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Base64.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/RWMutex.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Process.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Program.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Threading.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/InitLLVM.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/Signposts.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/ARMBuildAttrs.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/CodeGenCoverage.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/BranchProbability.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/BinaryStreamWriter.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/DeltaAlgorithm.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: unverifiable: $CORPUS/llvm/src/llvm/lib/Support/RISCVISAUtils.cpp: pre-image: $KILN/resource/include/__stdarg___gnuc_va_list.h changed since the map phase
+slip: and 47 more (see the report)
