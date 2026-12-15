@@ -856,6 +856,7 @@ mod tests {
             existing_use: slip_model::ExistingUse::default(),
             skipped_group_opener: None,
             relaxed: Vec::new(),
+            admitted_sets: BTreeSet::new(),
             attempts: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
@@ -933,6 +934,7 @@ mod tests {
                 let mut names = crate::names::names(&w, &written);
                 names.sort();
                 let output = Output {
+                    admitted_sets: BTreeSet::new(),
                     digests: Digests {
                         scheme: 0,
                         tu: slip_model::Digest([0; 32]),

@@ -71,9 +71,10 @@ struct Arg {{}};
 constexpr bool operator==(Arg, Arg) {{ return true; }}
 template<class T> struct Check {{ static_assert(T{{}} == T{{}}); }};
 }}
+namespace legacy {{ int move_marker = 0; }}
 {witness}
 legacy::Check<int> checked;
-int main() {{ return 0; }}
+int main() {{ return legacy::move_marker; }}
 "
             ),
         )
@@ -81,6 +82,7 @@ int main() {{ return 0; }}
         let (patch, vfs) = plan_case(&root, &src, &cdb, &policy, tag, true);
         assert!(!patch.contains("::acme::Ref<"), "{tag}: {patch}");
         assert!(!patch.contains("::acme::Check<int>"), "{tag}: {patch}");
+        assert!(patch.contains("return acme::move_marker;"), "{tag}: {patch}");
         assert_eq!(clang_runs_fixture(&main, &root.join("bin"), Some(&vfs)), 0);
     }
 }
@@ -143,6 +145,8 @@ T readNext(const CharT *&p, int order) {
 }
 }
 // readNext is intentionally never instantiated.
+namespace legacy { int move_marker = 0; }
+int probe() { return legacy::move_marker; }
 ",
     )
     .unwrap();
@@ -170,6 +174,7 @@ T readNext(const CharT *&p, int order) {
             !patch.lines().any(|line| line.starts_with('+') && line.contains("readNext")),
             "{patch}"
         );
+        assert!(patch.contains("return acme::move_marker;"), "{mode}: {patch}");
         let cxx20 = clang("-std=c++20");
         assert!(cxx20.status.success(), "{}", String::from_utf8_lossy(&cxx20.stderr));
     }
