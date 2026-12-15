@@ -870,6 +870,7 @@ impl<'r> Unit<'r> {
                 ),
                 assumptions: PlacementAssumptions::NONE,
                 assumed_observed_arms: AssumedObservedArms::None,
+                assumed_paste_products: kiln_driver::AssumedPasteProducts::None,
                 unknown_provenance: vec![],
             };
         };
