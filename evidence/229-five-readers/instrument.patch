@@ -1,0 +1,111 @@
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 7cf9cfb2c..162fb0358 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -311,6 +311,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+     let ast = unit.ast();
+     // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
+     let mut world = World::build(unit, rule, ownership, builder)?;
++    world.trace_blockers(unit);
+     let has_refused_openings = world.has_refused_openings();
+     let split_blocker = if rule.from.len() == 1 && rule.to.len() == 1 && unit.pp_record().is_some()
+     {
+@@ -507,13 +508,25 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+         let judge_enabled = builder.judge_sites.is_some();
+         let spell_reference = |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view| {
+             let planned = spell::spell(ask, keys, rung, side, view);
+-            if spell::may_retry_split_lookup(&planned)
+-                && spell::split_lookup_site(ask)
+-                && let Some(Ok(session)) = retained_session()?
+-                && let Ok((spelling, stringized)) =
+-                    spell::split_lookup_spelling(ask, keys, session, judge_enabled)
+-            {
+-                return Ok((Ok(spelling), stringized));
++            let (fid, lo, hi) = ask.site;
++            let yaml = unit.sm().file_name(fid).ends_with("/Support/YAMLTraits.h");
++            if spell::may_retry_split_lookup(&planned) && spell::split_lookup_site(ask) {
++                match retained_session()? {
++                    Some(Ok(session)) => {
++                        let result = spell::split_lookup_spelling(ask, keys, session, judge_enabled);
++                        if yaml {
++                            eprintln!("wp229\tlookup\t{lo}\t{hi}\t{:?}", result.as_ref().map(|_| ()));
++                        }
++                        if let Ok((spelling, stringized)) = result {
++                            return Ok((Ok(spelling), stringized));
++                        }
++                    }
++                    Some(Err(err)) if yaml => eprintln!("wp229\tsession_refused\t{lo}\t{hi}\t{:?}", err.reason),
++                    None if yaml => eprintln!("wp229\tno_session\t{lo}\t{hi}\t{}", has_refused_openings),
++                    _ => {}
++                }
++            } else if yaml {
++                eprintln!("wp229\tnominal\t{lo}\t{hi}\t{:?}", planned.as_ref().map(|_| ()));
+             }
+             Ok::<_, String>((planned, false))
+         };
+diff --git a/crates/slip_refactor/src/relocate/requalify/retained.rs b/crates/slip_refactor/src/relocate/requalify/retained.rs
+index 733fd0117..86550e424 100644
+--- a/crates/slip_refactor/src/relocate/requalify/retained.rs
++++ b/crates/slip_refactor/src/relocate/requalify/retained.rs
+@@ -323,12 +323,12 @@ pub(super) fn session<'u>(
+     allow_covered_nominations: bool,
+ ) -> Result<Option<Proof<'u>>, String> {
+     let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+-        return Ok(None);
++        eprintln!("wp229\tgate\troot_shape"); return Ok(None);
+     };
+     let (Some(openings), Some(pp), Ok(new_root)) =
+         (world.retained_openings(), unit.pp_record(), std::str::from_utf8(new_root))
+     else {
+-        return Ok(None);
++        eprintln!("wp229\tgate\topenings_pp_or_root"); return Ok(None);
+     };
+     let ast = unit.ast();
+     let sm = unit.sm();
+@@ -336,7 +336,7 @@ pub(super) fn session<'u>(
+         matches!(row.proposal, Proposal::Reroot | Proposal::Spell { .. })
+             && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
+     }) {
+-        return Ok(None);
++        eprintln!("wp229\tgate\tnamespace_alias"); return Ok(None);
+     }
+     let new_root = ast.symbols().intern(new_root);
+     let projection = if world.has_wrapped_openings() {
+@@ -353,7 +353,7 @@ pub(super) fn session<'u>(
+     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
+     let mut additions = Vec::new();
+     for (&decl, applied) in after_image {
+-        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { return Ok(None) };
++        let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { eprintln!("wp229\tgate\tnon_pair_directive"); return Ok(None) };
+         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
+             Ok(directive) => directive,
+             Err(refusal) => return Ok(Some(Err(refusal))),
+diff --git a/crates/slip_refactor/src/relocate/requalify/world.rs b/crates/slip_refactor/src/relocate/requalify/world.rs
+index 9fdf4fff6..0a3ade327 100644
+--- a/crates/slip_refactor/src/relocate/requalify/world.rs
++++ b/crates/slip_refactor/src/relocate/requalify/world.rs
+@@ -405,6 +405,24 @@ impl<'u> World<'u> {
+         !self.refused.is_empty()
+     }
+ 
++    pub(super) fn trace_blockers(&self, unit: &Unit<'_>) {
++        for &root in &self.refused {
++            let Some(extent) = self.ast.decl_extents.get(root) else {
++                eprintln!("wp229\tmissing_extent");
++                continue;
++            };
++            let Some((file, offset)) = opening_start(self.sm, extent.full) else {
++                eprintln!("wp229\tmissing_open");
++                continue;
++            };
++            let close = opening_file_span(self.sm, extent.full).map(|(_, _, hi)| hi);
++            let (file, lo, hi, _, site) = opening_anchor(unit, extent.full.lo, file, offset, close);
++            let path = self.sm.file_name(file);
++            let path = path.split_once("/llvm/").map_or("outside", |(_, f)| f);
++            eprintln!("wp229\topening\t{path}\t{lo}\t{hi}\t{}\t{}", self.roots.contains_key(&root), site.is_some());
++        }
++    }
++
+     /// The block claim that prevents a split session, when there is exactly
+     /// one refused root and its physical anchor is known.
+     pub(super) fn split_blocker(&self, unit: &Unit<'_>) -> Option<(FileId, u64, u64)> {
