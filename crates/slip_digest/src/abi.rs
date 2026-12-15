@@ -269,6 +269,38 @@ fn reverse(tu: &TuLinkage, subjects: &Subjects) -> BTreeMap<(usize, usize), BTre
     pins
 }
 
+// Kiln -1842 R1 F1 can report deleted anonymous-union constructors
+// as usable patterns on the containing class. The symbol has no child
+// DeclId. Veto that family conservatively until R2 reports NoSymbol(Deleted).
+fn suspect_union_pattern(
+    ast: &slip_kiln::kiln::ast::Ast,
+    row: &slip_kiln::kiln::linkage::LinkageEntity,
+    symbol: &slip_kiln::kiln::linkage::LinkageSymbol,
+) -> bool {
+    use slip_kiln::kiln::ast::decl::{DeclKind, Defaulted, TagKind};
+    use slip_kiln::kiln::linkage::{Emission, LinkageKind, LinkageVariant, OnUse, ProviderKind};
+
+    if row.kind != LinkageKind::Class
+        || !matches!(symbol.variant, LinkageVariant::C1 | LinkageVariant::C2)
+        || symbol.emission != Emission::OnUse(OnUse::NotUserProvided)
+        || symbol.provider_kind != Some(ProviderKind::Pattern)
+    {
+        return false;
+    }
+    let owner = ast.definition(row.decl).unwrap_or(row.decl);
+    ast.members(owner).any(|member| {
+        ast.is_anonymous_record(member)
+            && ast.decls.record(member).is_some_and(|r| r.tag == TagKind::Union)
+            && ast.members(member).any(|d| {
+                ast.decls.get(d).kind() == DeclKind::CXXConstructor
+                    && ast
+                        .decls
+                        .function(d)
+                        .is_some_and(|f| f.spec.defaulted() == Defaulted::Implicit)
+            })
+    })
+}
+
 fn record(
     input: &Input<'_>,
     declared: &Declared,
@@ -338,6 +370,10 @@ fn record(
             // source and unit can discharge its obligation.
             let pattern = symbol.provider_kind == Some(ProviderKind::Pattern);
             let conditional = match symbol.emission {
+                Emission::OnUse(_) if suspect_union_pattern(input.ast, row, symbol) => {
+                    group.emission.uncertain = true;
+                    None
+                }
                 Emission::Always(_) => Some(false),
                 Emission::OnUse(_) => Some(true),
                 // An implicit static member may have a generic definition
@@ -458,6 +494,95 @@ mod tests {
         let mut ledger = Ledger::default();
         ledger.observe(pre, post);
         ledger.finish()
+    }
+
+    #[test]
+    fn wp453_deleted_anonymous_union_constructors_are_not_providers() {
+        // Define NT outside the move so that no missing user definition can
+        // hide the spurious C1/C2 providers on W (Kiln -1842 R1 F1).
+        let source = "struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
+            namespace legacy {
+                struct W;
+                struct W { union { NT a; int x; }; };
+                static_assert(!__is_constructible(W, const W&));
+                int use(W *w) { return w->x; }
+            }";
+        let result = transition(source, &source.replace("legacy", "acme"));
+        assert!(!result.pins.is_empty(), "{result:?}");
+        assert_eq!(result.reasons.len(), 2, "{result:?}");
+        assert!(
+            result.reasons.iter().all(|s| s.contains("unresolved provider emission")),
+            "{result:?}"
+        );
+        // Unchanged names for this class do not block a different move.
+        let other = source.replace("legacy", "fixed") + " namespace legacy { int i; }";
+        let result = transition(&other, &other.replace("legacy", "acme"));
+        assert!(result.reasons.is_empty(), "{result:?}");
+    }
+
+    #[test]
+    fn wp453_named_field_of_unnamed_union_type_keeps_its_provider() {
+        // llvm::APInt's storage shape. The anonymous-union veto must
+        // distinguish an unnamed type from an anonymous union.
+        let source = "namespace legacy {
+            struct W { union { int x; int* p; } U; W(){ U.x=1; } };
+            int use(W *w) { return w->U.x; }
+        }";
+        let result = transition(source, &source.replace("legacy", "acme"));
+        assert!(result.reasons.is_empty(), "{result:?}");
+    }
+
+    #[test]
+    fn wp453_extern_template_needs_a_symbol_provider() {
+        for ty in ["int", "unsigned"] {
+            let source = "namespace legacy {
+                template<class T> struct R { static int k() { return 7; } static int g(); };
+                template<class T> inline int R<T>::g() { return 8; }
+                extern template struct R<TYPE>;
+                int u() { return R<TYPE>::k() + R<TYPE>::g(); }
+            }"
+            .replace("TYPE", ty);
+            let result = transition(&source, &source.replace("legacy", "acme"));
+            assert!(!result.pins.is_empty(), "{ty} {result:?}");
+            assert_eq!(result.reasons.len(), 2, "{ty} {result:?}");
+            assert!(
+                result.reasons.iter().all(|s| s.contains("no definition in closed world")),
+                "{ty} {result:?}"
+            );
+            let supplied = source.replace("extern template", "template");
+            let result = transition(&supplied, &supplied.replace("legacy", "acme"));
+            assert!(result.reasons.is_empty(), "{ty} {result:?}");
+        }
+    }
+
+    #[test]
+    fn wp453_anonymous_structs_and_template_parameter_objects_keep_providers() {
+        for body in [
+            "struct { NT a; int x; }; union { int b; };",
+            "struct { NT a; int x; }; union { int b; }; ~W();",
+            "struct { struct { NT a; }; int x; };",
+        ] {
+            let source = format!(
+                "namespace legacy {{
+                struct NT {{ NT(){{}} NT(const NT&){{}} NT(NT&&){{}}
+                    NT& operator=(const NT&){{return *this;}}
+                    NT& operator=(NT&&){{return *this;}} ~NT(){{}} int v; }};
+                struct W {{ {body} }};
+                int use(W *w) {{ return w->x; }}
+            }}"
+            );
+            let result = transition(&source, &source.replace("legacy", "acme"));
+            if body.contains("~W") {
+                assert_eq!(result.reasons.len(), 2, "{body} {result:?}");
+                assert!(result.reasons.iter().all(|r| r.contains("no definition")), "{result:?}");
+            } else {
+                assert!(result.reasons.is_empty(), "{body} {result:?}");
+            }
+        }
+        let source = "namespace legacy { struct A { int v; };
+            template<A a> int f() { return *&a.v; } int use() { return f<A{3}>(); } }";
+        let result = transition(source, &source.replace("legacy", "acme"));
+        assert!(result.reasons.is_empty(), "{result:?}");
     }
 
     #[test]
