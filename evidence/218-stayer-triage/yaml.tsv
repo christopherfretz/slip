@@ -1,0 +1,14 @@
+root	name	active_sites	candidate_sites	readers	total
+136737520a8c6ef39d79a0083e921490a8b5a5b3285b2d74c8b98244413551ff	llvm::yaml::TaggedScalarTraits	3	4	5	2
+44c71c4c9a94600855d0b3fa581a7adef72793fd4a20c94f277534cb84ff71c3	llvm::yaml::ScalarBitSetTraits	1	2	5	4
+937fb8e74c22a831e7d80ff3c53a5283b0b250ba1c5374cc9200afffb7cdd879	llvm::yaml::MappingTraits	1	7	5	35
+a6573a7de552b689f658c157de91609d6aba201bfeee3391ec636d4a5f82fd76	llvm::yaml::BlockScalarTraits	2	3	5	2
+a8253d85aaee076377ae4a24d59af3f4a8c979efaae8cbb643ecf7a3fbfa299e	llvm::yaml::PolymorphicTraits	4	5	5	2
+ba5c6e1b87a0f807fc0dd8ac0e59dca20993ec1fcc70fe45e0b46e4b71d2aaa9	llvm::yaml::SequenceTraits	4	6	5	6
+bb7837832f8a6a44e1de1752c599dbc6a1518de03e7ab3884b79e9c2a995b05d	llvm::yaml::missingTraits	1	1	5	1
+c280da5d6ad56aebc48ff75569513553654f3c528f165aa0a069fc1c0b695678	llvm::raw_svector_ostream	1	1	1	1
+c8271767e4f66fb6d2e3704521c2f3fca6884cb3eab00feeb3a7542001f60dfa	llvm::yaml::validatedMappingTraits	1	1	5	1
+ca9342bc6cc4f190d168f56bbda6c8cbb47a75530d3f7a9fe42c0aee2abdb26f	llvm::yaml::ScalarEnumerationTraits	1	2	5	11
+dea34967e90301bc9f92a668e5a39af2feb947056911ac60a1d60e98801b9685	llvm::yaml::has_SequenceTraits	5	5	5	1
+e1f6c4b65d43ebf25142fe86def8fe4360d9f61417cdbb9becbe7406e67958e4	llvm::yaml::ScalarTraits	4	5	5	24
+ef337be1d1d94f21899167d37a6e62612b5a229cfbb2adfd938acb39687316b4	llvm::yaml::unvalidatedMappingTraits	1	1	5	1
