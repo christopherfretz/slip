@@ -1,0 +1,94 @@
+{
+  "file": "placement-hazards.2.jsonl",
+  "requested_observers": 151,
+  "reported_observers": 151,
+  "refused_cuts": 149,
+  "receipt_refusals": 0,
+  "diagnostic_mismatches": 0,
+  "classes": [
+    {
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": true,
+      "count": 525,
+      "example": {
+        "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+        "offset": 28406
+      }
+    },
+    {
+      "rule": "A5ExternalMacro",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": "undef-redef-chain",
+      "waived": true,
+      "count": 44,
+      "example": {
+        "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+        "offset": 28406
+      }
+    },
+    {
+      "rule": "GapOrBoundary",
+      "reason": "NotMemberBoundary",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 2,
+      "example": {
+        "observer": "16fead21fcf59bbcf2209075978e8b6b6783c5824dbe476c1cd9662f6915a0e9",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/Parallel.cpp",
+        "offset": 6137
+      }
+    },
+    {
+      "rule": "GapOrBoundary",
+      "reason": "SkippedGroup",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 8,
+      "example": {
+        "observer": "cbb43f63f2a832f22fc24b1633c3445b3f340f837447e6c1847589cd69007da8",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/Path.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/lib/Support/Unix/Path.inc",
+        "offset": 46066
+      }
+    },
+    {
+      "rule": "R1InactiveBranch",
+      "reason": "ConditionalArmChangesScope",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 117,
+      "example": {
+        "observer": "f10fb3940b9dbd27c869d333f622910199a350c8714b6fb6bc299fc41d5759ec",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/DynamicAPInt.cpp",
+        "query": "edit",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/ADT/Hashing.h",
+        "offset": 2845
+      }
+    },
+    {
+      "rule": "R4H3GapMacro",
+      "reason": "UnknownText",
+      "a5_unknown_cause": null,
+      "waived": false,
+      "count": 22,
+      "example": {
+        "observer": "aa42c82060347af2a8c2fc7f09be7b1096b6d237d8d391aa12dcd5f19dc1918b",
+        "main": "$CORPUS/llvm/src/llvm/lib/Support/ScaledNumber.cpp",
+        "query": "fact",
+        "file": "$CORPUS/llvm/src/llvm/include/llvm/Support/ScaledNumber.h",
+        "offset": 28406
+      }
+    }
+  ]
+}
