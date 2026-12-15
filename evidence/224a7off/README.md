@@ -1,0 +1,2 @@
+-224 SupportTests A7 OFF, max_rounds 1 (21b0e2774, Kiln 371e4fb03): round 1 refused 286 units, 0 pins. For the A7 attribution vs store 969582 round 1. No blobs.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
