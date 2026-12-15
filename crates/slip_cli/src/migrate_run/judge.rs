@@ -108,6 +108,7 @@ pub(super) struct Counts {
     pub pair_pins: BTreeSet<Digest>,
     pub pair_pin_none: bool,
     pub stringized_pins: BTreeSet<Digest>,
+    pub stringized_deferred: u64,
     pub unattributed: BTreeSet<Digest>,
 }
 
@@ -185,6 +186,7 @@ pub(super) struct Basis<'a> {
     pub round: u64,
     pub args: &'a MigrateRunArgs,
     pub ordinary: &'a EditSet,
+    pub adopted_pins: &'a BTreeSet<Digest>,
     pub directive_fallback: &'a BTreeSet<(Vec<u8>, u64)>,
     pub tracks: &'a [UnitTrack],
     pub retained: &'a RetainedSpellings,
@@ -390,6 +392,12 @@ impl Basis<'_> {
                 return Ok((None, counts));
             }
             if !preview && !check_stringized(&set, self.tracks, &report, &checked, &mut counts) {
+                // A guard pin changes the next image. Confirmed ordinary sites can wait
+                // for that image's judge pass, but their certificates cannot carry over.
+                if pass_number < budget && !counts.stringized_pins.is_subset(self.adopted_pins) {
+                    counts.stringized_deferred = confirmed.len() as u64;
+                    counts.deferred.extend(confirmed.into_keys());
+                }
                 return Ok((None, counts));
             }
             if accepted && !preview {
@@ -793,6 +801,7 @@ mod tests {
             round: ordinary.round,
             args: &args,
             ordinary: &ordinary,
+            adopted_pins: &BTreeSet::new(),
             directive_fallback: &BTreeSet::new(),
             tracks: &[],
             retained: &RetainedSpellings::new(),

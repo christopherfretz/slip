@@ -743,6 +743,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 round,
                 args: a,
                 ordinary: &edit_set,
+                adopted_pins: &pins.adopted,
                 directive_fallback: &fallback,
                 tracks: &tracks,
                 retained: &retained,
@@ -2076,7 +2077,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     json_obj(fields)
 }
 
-fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
+fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 15] {
     let observers = |ids: &BTreeSet<Digest>| {
         Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
     };
@@ -2107,6 +2108,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
         ("m4.rq.judge.pre_pin", map_to_json(&judge.pre_pin)),
         ("m4.rq.judge.pair_fallback", json_u64(judge.pair_fallback.len() as u64)),
         ("m4.rq.judge.pair_pins", json_u64(judge.pair_pins.len() as u64)),
+        ("m4.rq.judge.stringized_deferred", json_u64(judge.stringized_deferred)),
         ("m4.rq.judge.passes", json_u64(judge.passes.len() as u64)),
         ("judge_passes", Value::Array(passes.collect())),
         ("judge_unattributed", json_u64(judge.unattributed.len() as u64)),
@@ -2218,6 +2220,7 @@ fn render_summary_json(
             total.blinded += round.blinded;
             total.pair_fallback.extend(round.pair_fallback.iter().cloned());
             total.pair_pins.extend(&round.pair_pins);
+            total.stringized_deferred += round.stringized_deferred;
             for (class, n) in &round.pre_pin {
                 *total.pre_pin.entry(class.clone()).or_default() += n;
             }

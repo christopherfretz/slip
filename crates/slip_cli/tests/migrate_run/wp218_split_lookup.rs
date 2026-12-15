@@ -103,6 +103,65 @@ fn wp218_sizeof_stringized_argument_keeps_its_original_length() {
 }
 
 #[test]
+fn wp218_refolds_stringized_pins_before_rejudging_ordinary_sites() {
+    let stringized = format!(
+        "{MOVE}#define EXPECT(expr) ((expr) + int(sizeof(#expr)))\n\
+         int main() {{ return EXPECT(detail::f(S{{}})) - 16 + marker_8; }}\n\
+         namespace legacy {{ int unrelated() {{ return 0; }} }}\n",
+    );
+    let ordinary = "namespace legacy {\n\
+         template<class T> int pick(T t) { return int(t); }\n\
+         int pick(int t) { return t; }\n\
+         }\n\
+         template<class T> int call(T t) { return legacy::pick(t); }\n\
+         int instantiate() { return call(42); }\n";
+    let (patch, report, summary) = wp343_run_summary(
+        "wp218-str-refold",
+        &[("m.cpp", &stringized), ("ordinary.cpp", ordinary), ("dep/lookup.h", LOOKUP)],
+        &["m.cpp", "ordinary.cpp"],
+    );
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    let guard = rounds
+        .iter()
+        .find(|round| get_u64(round, "m4.rq.judge.stringized_deferred") == Some(1))
+        .unwrap_or_else(|| panic!("no deferral: {summary:?}"));
+    assert_eq!(get_str(guard, "stop_reason"), Some("continue"));
+    assert!(get_u64(guard, "pins_added").is_some_and(|n| n > 0));
+    let guard_pass = &get_field(guard, "judge_passes").unwrap().as_array().unwrap()[0];
+    let final_round = rounds.last().unwrap();
+    assert_ne!(get_u64(guard, "round"), get_u64(final_round, "round"));
+    assert_eq!(get_str(final_round, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(final_round, "m4.rq.cert.post"), Some(1));
+    let final_pass = &get_field(final_round, "judge_passes").unwrap().as_array().unwrap()[0];
+    assert_ne!(get_str(guard_pass, "overlay"), get_str(final_pass, "overlay"));
+    assert_eq!(get_str(final_pass, "overlay"), get_str(&summary, "overlay"));
+    assert!(patch.contains("return acme::pick(t);"), "{patch}");
+    assert!(
+        !patch.lines().any(|line| line.starts_with('+') && line.contains("EXPECT(")),
+        "{patch}"
+    );
+    wp343_verified("wp218-str-refold", &report, &patch);
+
+    let root = test_root("wp218-str-refold-limit");
+    let limited = run_with_options(
+        &root,
+        "1",
+        &stringized,
+        "",
+        &[("dep/lookup.h", LOOKUP), ("ordinary.cpp", ordinary)],
+        &[],
+    );
+    let rounds = get_field(&limited, "rounds").unwrap().as_array().unwrap();
+    assert!(
+        rounds.iter().all(|round| get_u64(round, "m4.rq.judge.stringized_deferred") == Some(0))
+    );
+    assert_eq!(get_u64(&limited, "m4.rq.judge.passes"), Some(1), "{limited:?}");
+    assert_eq!(get_str(&limited, "stop_reason"), Some("refusal_free"), "{limited:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("acme::pick") && !patch.contains("EXPECT(::acme"), "{patch}");
+}
+
+#[test]
 fn wp218_stringized_argument_keeps_deduced_array_bound() {
     assert_length_sensitive_argument(
         "wp218-str-deduction",
