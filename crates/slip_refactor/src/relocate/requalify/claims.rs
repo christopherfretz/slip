@@ -521,7 +521,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 })
                 .as_ref()
                 .map_err(|defect| format!("requalify: {defect}"))
-                .map(|proof| proof.as_ref().and_then(|projection| projection.for_spelling(checked_using)))
+                .map(|proof| {
+                    proof.as_ref().and_then(|projection| projection.for_spelling(checked_using))
+                })
         };
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
@@ -956,11 +958,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Proposal::Reroot if row.head.is_some() => Some((Side::S, ast.tu)),
                             _ => found_views.get(&row.id).copied(),
                         };
-                        let retained = if checked_using {
-                            retained_session(true)?
-                        } else {
-                            None
-                        };
+                        let retained = if checked_using { retained_session(true)? } else { None };
                         Some(match target {
                             Some((target_side, view)) => {
                                 let ask = Ask {
