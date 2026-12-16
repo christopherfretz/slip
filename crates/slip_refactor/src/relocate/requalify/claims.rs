@@ -775,7 +775,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     planned,
                                     Err(Why::Other(Reason::DeclaratorPlacementUnknown))
                                 )
-                                && let Some(session) = retained_session()?
+                                && let Some(session) = retained_session(false)?
                             {
                                 ask.retained = Some(session);
                                 planned =
