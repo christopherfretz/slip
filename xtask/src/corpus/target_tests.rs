@@ -2328,3 +2328,7 @@ target_link_libraries(myapp PRIVATE mylib)
         );
     }
 }
+
+#[cfg(test)]
+#[path = "zz_judge_probe.rs"]
+mod zz_judge_probe;
