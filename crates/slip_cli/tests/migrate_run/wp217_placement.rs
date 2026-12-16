@@ -312,20 +312,24 @@ fn placement_a6_rediscovery_rejects_the_fallback_read_by_another_command() {
     check_rediscovered_arm(true);
 }
 
-/// `DiscoverAll` admits the mention of `F` through Unknown A5, without an arm.
-/// With only `WP217_SEED` allowed, Kiln instead needs the inactive `#else`.
-/// The second command reads that header *after* its own cut, so it cannot
-/// supply a placement answer for `edit.cpp`. It can still veto the new arm.
+/// `DiscoverAll` admits `WP217_FALLBACK` through A5, without waiving `#else`.
+/// A third command defines `WP217_FALLBACK` non-neutrally, so A5 refuses it and
+/// rediscovery runs with only `WP217_SEED` allowed, where Kiln instead waives
+/// the inactive `#else`. The second command reads `fallback.h` *after* its own
+/// cut, so it cannot supply a placement answer for `edit.cpp` but can still
+/// veto the rediscovered arm.
 fn check_rediscovered_arm(active: bool) {
     let root = test_root("placement-a6-rediscovery");
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
     let edit = src.join("edit.cpp");
     let other = src.join("other.cpp");
+    let non_neutral = src.join("non_neutral.cpp");
     fs::write(
         src.join("fallback.h"),
-        "#define BASE 10\n#ifndef F\n#define F BASE\n#endif\n\
-         static int fallback() {\n#ifndef LIVE\n  return 1;\n#else\n  return F;\n#endif\n}\n",
+        "#ifndef WP217_FALLBACK\n#define WP217_FALLBACK 10\n#endif\n\
+         static int fallback() {\n#ifndef LIVE\n  return 1;\n#else\n  return WP217_FALLBACK;\n\
+         #endif\n}\n",
     )
     .unwrap();
     fs::write(
@@ -346,11 +350,20 @@ fn check_rediscovered_arm(active: bool) {
          int other() { return legacy::seed() + legacy::fixed(); }\n",
     )
     .unwrap();
+    fs::write(&non_neutral, "int unrelated() { return 0; }\n").unwrap();
     let policy = root.join("policy");
     fs::write(&policy, "stay legacy::stay()\nstay legacy::fixed()\n").unwrap();
     let db = root.join("compile_commands.json");
     let flag = if active { "-DLIVE" } else { "-ULIVE" };
-    write_commands(&src, &db, [(edit.as_path(), None), (other.as_path(), Some(flag))]);
+    write_commands(
+        &src,
+        &db,
+        [
+            (edit.as_path(), None),
+            (other.as_path(), Some(flag)),
+            (non_neutral.as_path(), Some("-DWP217_FALLBACK=namespace")),
+        ],
+    );
 
     let summary = root.join("summary.json");
     let patch = root.join("change.patch");
@@ -406,7 +419,14 @@ fn assert_rediscovery_receipts(report: &Value, active: bool) {
         get_field(a5, "allowed").unwrap().as_array().unwrap(),
         &[Value::Str("WP217_SEED".into())]
     );
-    assert!(super::get_u64(a5, "unknown_dependencies").unwrap() > 0, "{a5:?}");
+    assert!(
+        get_field(a5, "refused").unwrap().as_array().unwrap().iter().any(|row| get_str(
+            row, "name"
+        ) == Some(
+            "WP217_FALLBACK"
+        )),
+        "{a5:?}"
+    );
     let a6 = get_field(assumptions, "a6").unwrap();
     let closed = get_field(a6, "closed").unwrap().as_array().unwrap();
     assert!(closed.iter().any(|row| get_str(row, "condition_text") == Some("#ifdef WP217_SCOPE")));
