@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use slip_cli::args::{
     self, DEFAULT_FINDINGS, DEFAULT_LOCATE, DEFAULT_STORE, DEFAULT_WORKER_JOBS,
     DEFAULT_WORKER_STACK, Db, DeclareArgs, ImageArgs, Invocation, ParseArgs, PlanArgs, PlanSource,
-    RunArgs, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
+    RunArgs, SurveyRecords, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
 };
 
 fn os(words: &[&str]) -> Vec<OsString> {
@@ -210,7 +210,7 @@ fn s8_4_worker_options() {
             findings: DEFAULT_FINDINGS,
             locate: DEFAULT_LOCATE,
             survey_from: None,
-            survey_cover_records: false,
+            survey_records: SurveyRecords::default(),
             survey_to: None,
             migrate_basis: None,
             migrate_transform: None,
@@ -228,7 +228,7 @@ fn s8_4_worker_options() {
             findings: DEFAULT_FINDINGS,
             locate: DEFAULT_LOCATE,
             survey_from: None,
-            survey_cover_records: false,
+            survey_records: SurveyRecords::default(),
             survey_to: None,
             migrate_basis: None,
             migrate_transform: None,
@@ -246,7 +246,7 @@ fn s8_4_worker_options() {
             findings: 3,
             locate: 0,
             survey_from: None,
-            survey_cover_records: false,
+            survey_records: SurveyRecords::default(),
             survey_to: None,
             migrate_basis: None,
             migrate_transform: None,
@@ -264,7 +264,7 @@ fn s8_4_worker_options() {
             findings: 0,
             locate: 100,
             survey_from: None,
-            survey_cover_records: false,
+            survey_records: SurveyRecords::default(),
             survey_to: None,
             migrate_basis: None,
             migrate_transform: None,
@@ -305,7 +305,10 @@ fn wp322_cover_records_option_belongs_to_survey_workers() {
     ]);
     assert!(matches!(
         worker,
-        Ok(Invocation::Worker(WorkerArgs { survey_cover_records: true, .. }))
+        Ok(Invocation::Worker(WorkerArgs {
+            survey_records: SurveyRecords { cover_records: true, .. },
+            ..
+        }))
     ));
 }
 

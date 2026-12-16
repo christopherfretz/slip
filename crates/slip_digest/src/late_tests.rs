@@ -208,7 +208,7 @@ mod tests {
                 false,
                 false,
                 false,
-                |w, _, _| {
+                |w, _, _, _| {
                     w.note_key(&key);
                 },
             );
@@ -235,7 +235,7 @@ mod tests {
                 false,
                 false,
                 false,
-                |w, _, o| {
+                |w, _, o, _| {
                     w.note_key(&key);
                     o
                 },

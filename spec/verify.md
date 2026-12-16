@@ -70,9 +70,11 @@ Declared := rules:          list<Rule>            digest.md §3.4; sorted by (pa
             existing_local:    list<ExistingLocal>    version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
             tokens:            list<Token>            version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
             existing_openings: list<ExistingOpening>  version 6 (WP-223): pre-existing empty owned namespace openings already in a rule's target, by (key, file); strictly ascending; presence-only, written by `slip declare` only from `enumerate` (§2.1)
+            forwarders:     list<Forwarder>      version 7: added namespace-scope function using-declarations (§4.0)
 
 ExistingLocal   := key: KeyId, file: bytes        canonical absolute subject path, as an `Ownership` entry is
 ExistingOpening := key: KeyId, file: bytes        canonical absolute subject file path (not `/`)
+Forwarder       := scope: digest, qualifier: digest, name: Name
 Token           := file: path                     post-image subject path: canonical, not `/` (`spec/edits.md` §2.1)
                    lo:   uv                       byte range `[lo, hi)` of the token in that post-image file; `lo < hi`
                    hi:   uv
@@ -92,9 +94,9 @@ encoded `(parent, kind, name, disc)`, keys by their bytes, `existing_local`
 and `existing_openings` by `(key, file)`, `tokens` by `(file, lo)` with
 no shared byte); a key may be in more than one of the exemption lists and
 in `kept`, except that a kept key is in neither `removed` nor the keys a
-rule produces (row 3a). Every `KeyId` is in the key space of the pre-image: for an
-entity a rule renames, the key it had before. The container form is kind
-`DECL`, versions 1 to 6 (one required section `declared`, id 1, holding
+rule produces (row 3a). The exemption keys are in the key space of the
+pre-image. For an entity a rule renames, use the key it had before. The container form is kind
+`DECL`, versions 1 to 7 (one required section `declared`, id 1, holding
 this record); its JSON rendering follows `spec/model.md` §10, with
 members `rules`, `changed`, `created`, `removed`, in version 2 `kept` and
 `files` (`null`, or `{"owned": [...], "readonly": [...]}`, each path in
@@ -104,13 +106,20 @@ inside `files`, in version 4 `"existing"` and `"existing_local"`
 "hi", "was", "now"}, ...]`), and in version 6 `"existing_openings"`
 (`[{"key": …, "file": …}]`). `files` is encoded as `opt` of the record
 `owned: list<bytes>, readonly: list<bytes>` (plus `rebuilt: list<bytes>`
-in versions 3 to 6, which may be empty in versions 4 to 6). A writer
+in versions 3 to 7, which may be empty in versions 4 to 7). A writer
 writes version 6 iff `existing_openings` is not empty (WP-223), else
 version 5 iff `tokens` is not empty (WP-154), else version 4 iff
 `existing` or `existing_local` is not empty (WP-144), else version 3 iff
 `files.rebuilt` is not empty (WP-118), else version 2; `dump` and
-`undump` keep a file's version, so a version 1, 2, 3, 4 or 5 file's
-rendering keeps its version and members.
+`undump` keep a file's version, so a version 1 to 6 file's
+rendering keeps its version and members. Version 7 appends `forwarders`.
+Its JSON entries have fields `scope`, `qualifier`, and `name`, in that
+order, using the same notation for `Name` as a rule. The two namespace
+keys are unmapped post-image keys. Entries strictly ascend by
+`(scope, qualifier, name)`. The writer chooses version 7 when
+`forwarders` is nonempty. Earlier versions read it as empty.
+`Binding.declared` covers this list. Each entry's reporting identity is
+`H("slip.forwarder.v1", scope, qualifier, name)`.
 `files`, `existing`, `existing_local` and `existing_openings` are part of
 the rule table's identity. `rules_id` is:
 
@@ -136,8 +145,8 @@ post-image**: each token names a byte range of a post-image file, so the
 container cannot be reused across a different post-image (on another image
 a range that does not match a dependent entry's name token is inert, never
 wrong). `tokens` does not require `rules`, `files` or `existing` to be
-present. A `DECL` with no `existing_openings` has the exact bytes and
-`rules_id` of version 2, 3, 4 or 5; a reader reads versions 1 to 5 as
+present. A `DECL` with neither `existing_openings` nor `forwarders` has
+the exact bytes and `rules_id` of version 2, 3, 4 or 5. A reader reads versions 1 to 5 as
 `existing_openings` empty, versions 1 to 4 as `tokens` empty and
 versions 1 to 3 as both `existing` lists empty.
 
@@ -221,6 +230,10 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    and `existing_openings without a namespace rule` (at
    `existing_openings`, when non-empty and `rules` has no rule of kind
    `namespace`).
+11. `forwarders` (version 7). The reader requires a namespace rule,
+    strictly ascending entries, distinct namespace keys in each entry,
+    and a function name (identifier, operator or literal operator).
+    An empty version 7 list is refused.
 
 A value made in memory may hold rules and no files; `validate` refuses
 it (rows 3 to 6), and so does the writer's debug assertion.
@@ -2011,6 +2024,76 @@ and the units of the `tu` group are compared together as the **declared
 multiset** `D`; derived units as the **derived multiset** `V`.
 
 ## 4. Comparison
+
+### 4.0 Declared namespace forwards
+
+With a nonempty `forwarders` list, the exact post-image parse may produce
+a comparison view using the recorded using-declarations and shadows in
+`digest.md` §8.2. Verify checks the proposed entries against this
+observer's re-read pre-image. Both images must pass the ordinary input
+guards of §5.3. The strict shard digests retain the declarations and
+their shadows.
+
+- The using-declaration is in owned code. Its written scope and rooted
+  qualifier name the two namespaces of one relocation rule, with the
+  same relative namespace path. Their exact keys and the declaration
+  name match one declared entry.
+- Every shadow is visible. Its typed chain must go through exact declared
+  forwarders, ending at a namespace-scope function or function template
+  in the mirrored namespace. The chain may return an overload originally
+  in the using-declaration's own namespace. Every actual target requires
+  a unique determinate pre-image declaration under its comparison key.
+  A destination-resident classification or pre-image declaration with a
+  destination target's unmapped key refuses the entry.
+- The using-declaration and its shadows must be additions. This check also
+  applies to each using-declaration and shadow traversed by the chain.
+  A pre-image unit with one of their comparison or unmapped keys prevents
+  the exemption. A failed entry leaves comparison strict and emits a
+  finding naming the forwarder.
+- Kiln's written and specialization route answers describe sites that
+  use an added shadow. Query the exact post-image without a rename
+  override so the route keys retain both physical namespace roots.
+  Apply the digest walk's key mapping to the recorded target and keep
+  Kiln's introducing chain. An unknown or incomplete route is reported as
+  an unlisted site. The comparison still checks that site's outcome.
+
+In the comparison view, step 2 omits the certified added
+using-declaration and shadow units. Normal digest comparison still
+requires equality of the found sets and selected bindings. Kiln records
+the function targets in the set and the shadows in the separate route.
+The digest compares those target keys with the ordinary mapping, sorting
+and collapsing duplicates. An independent relaxed-set waiver cannot
+approve a differing projected comparison.
+
+| Stream position | Comparison for D-2a |
+| --- | --- |
+| `UnresolvedLookupExpr` ordinary found set and its `Fact::Found` spelling fact | Strict target sets. The existing encoding reads the target declarations from `UnresolvedLookupExpr.b`; `Ast::unresolved_found_pairs` supplies the separate shadow evidence through Kiln's route query. |
+| Operator lookup sets and `Fact::Oper` | Strict. `Fact::Oper` already records Kiln's operator function targets. The separate `found` fields retain any shadow used to reach those targets. |
+| `TypeView::Using` and `TemplateName::Using` | Strict. |
+| Namespace qualifier routes and namespace fingerprints | Strict. |
+| Scope member lists and template/member lookup records | Strict. |
+| `clear` and `hider_refs` of relaxed set sites | Strict. |
+| Selected bindings, ADL and instantiated selections | Compare as before. |
+
+Bound Verify shards carry forwarder receipts for the migration judge.
+Each observation records the post-image declaration location and the
+comparison keys of its actual shadow targets. Observed chains retain the
+locations of the using-declarations they traverse, and a route receipt
+records whether each site was listed. A refusal identifies the exact
+using-declaration and its typed reason. For a diagnosed reader, an error
+at the statement's edited bytes or a note bound to those bytes can refute
+that statement. A reader with a diagnostic elsewhere may leave it
+unobserved during a judge pass. Final verification still requires proof
+from every reader of the statement and the ordinary final Verify checks.
+
+After checking the forwarder declarations against the pre-image, the
+rule-use census omits the same certified added declaration and shadow
+entities. The census filters exact typed declarations before counting
+or capping named entries. The ownership lists already exclude these
+repeatable declaration kinds. The comparison still reports all
+remaining findings. The by-outcome tier uses the differing groups of
+the checked projection and applies its ordinary finding and completeness
+guards.
 
 Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
 

@@ -468,9 +468,16 @@ pub struct MigrateSurveyArgs {
     pub run: RunArgs,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LiftStart {
+    Fresh,
+    FloorPins,
+}
+
 /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
 /// Never accepts `--write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
@@ -489,6 +496,12 @@ pub struct MigrateRunArgs {
     pub residue_budget: u64,
     /// Total post-image judge pass limit. Zero uses C-plan only.
     pub judge_rounds: u64,
+    /// Permit opposite-side ordinary lookups backed by post-image forwarders.
+    pub forwarders: bool,
+    /// Lift passes that refute at least one statement have a separate budget.
+    pub forwarder_rounds: u64,
+    /// Seed the optional lift with the floor's adopted subject pins.
+    pub lift_start: LiftStart,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
     pub declared: Option<PathBuf>,
@@ -511,8 +524,7 @@ pub struct WorkerArgs {
     /// `--survey-from` / `--survey-to`: round-0 survey migration rule (WP-192).
     pub survey_from: Option<String>,
     pub survey_to: Option<String>,
-    /// The round-0 survey also records the unruled pre-image keys for DECL.
-    pub survey_cover_records: bool,
+    pub survey_records: SurveyRecords,
     /// `--migrate-basis` / `--migrate-transform`: hidden harness-only round >= 1
     /// migration planning parameters (`docs/wp/WP-272.md`, N-D2).
     pub migrate_basis: Option<slip_model::Digest>,
@@ -523,6 +535,15 @@ pub struct WorkerArgs {
     pub migrate_judge_sites: bool,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
+}
+
+/// Optional records produced by a round-0 migration survey.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurveyRecords {
+    /// Record the unruled pre-image keys for DECL.
+    pub cover_records: bool,
+    /// Record the first written function introductions for forwarder placement.
+    pub forwarders: bool,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -1464,6 +1485,7 @@ fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
 }
 
+#[allow(clippy::too_many_lines, reason = "keeps one command's argument grammar together")]
 fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
         "--plan",
@@ -1481,6 +1503,9 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--max-pins",
         "--residue-budget",
         "--judge-rounds",
+        "--forwarders",
+        "--forwarder-rounds",
+        "--lift-from",
         "--patch",
         "--vfs",
         "--declared",
@@ -1519,6 +1544,21 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?.unwrap_or(0);
     let judge_rounds = values.number("--judge-rounds", 0)?.unwrap_or(DEFAULT_MIGRATE_JUDGE_ROUNDS);
+    let forwarders = match values.one("--forwarders").map(OsString::as_os_str) {
+        Some(value) if value == "on" => true,
+        None => false,
+        Some(value) if value == "off" => false,
+        Some(_) => return usage("`--forwarders` needs `off` or `on`"),
+    };
+    let forwarder_rounds = values.number("--forwarder-rounds", 0)?.unwrap_or(6);
+    let lift_start = match values.one("--lift-from").map(OsString::as_os_str) {
+        None => LiftStart::Fresh,
+        Some(value) if value == "floor" && forwarders => LiftStart::FloorPins,
+        Some(value) if value == "floor" => {
+            return usage("`--lift-from floor` requires `--forwarders on`");
+        }
+        Some(_) => return usage("`--lift-from` needs `floor`"),
+    };
     let patch = values.one("--patch").map(PathBuf::from);
     let vfs = values.one("--vfs").map(PathBuf::from);
     let declared = values.one("--declared").map(PathBuf::from);
@@ -1540,6 +1580,9 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         max_pins,
         residue_budget,
         judge_rounds,
+        forwarders,
+        forwarder_rounds,
+        lift_start,
         patch,
         vfs,
         declared,
@@ -1621,6 +1664,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--survey-from",
             "--survey-to",
             "--survey-cover-records",
+            "--survey-forwarders",
             "--migrate-basis",
             "--migrate-transform",
             "--migrate-sites-dir",
@@ -1628,7 +1672,12 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--verify-diagnostics-dir",
             "--closed-world",
         ],
-        &["--survey-cover-records", "--closed-world", "--migrate-judge-sites"],
+        &[
+            "--survey-cover-records",
+            "--survey-forwarders",
+            "--closed-world",
+            "--migrate-judge-sites",
+        ],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1669,6 +1718,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if survey_cover_records && (survey_from.is_none() || migrate_basis.is_some()) {
         return usage("`--survey-cover-records` requires a round-0 survey");
     }
+    let survey_forwarders = values.flag("--survey-forwarders");
+    if survey_forwarders && (survey_from.is_none() || migrate_basis.is_some()) {
+        return usage("`--survey-forwarders` requires a round-0 survey");
+    }
     Ok(Invocation::Worker(WorkerArgs {
         closed_world: values.flag("--closed-world"),
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
@@ -1676,7 +1729,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         survey_from,
-        survey_cover_records,
+        survey_records: SurveyRecords {
+            cover_records: survey_cover_records,
+            forwarders: survey_forwarders,
+        },
         survey_to,
         migrate_basis,
         migrate_transform,

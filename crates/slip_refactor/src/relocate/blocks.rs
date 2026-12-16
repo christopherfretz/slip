@@ -37,6 +37,7 @@ use slip_model::edits::{
     SCHEME, Severity, Stance, Subject, tiers,
 };
 use slip_model::editset::InsertSite;
+use slip_model::forwarders::{BASIS_FILE_EXT_FORWARDERS, FileForwarders};
 use slip_model::migrate::{
     BASIS_EXT_DESTINATION, BASIS_FILE_EXT_MACRO_ROOT_CUTS, BasisLookup, BasisPartLoader, BasisRoot,
     BlockDecision, BlockDisposition, BlockRefusalKind, Consulted, DestinationExtension,
@@ -46,7 +47,7 @@ use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
 use super::requalify::{JudgeSite, Side as WorldSide};
-use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_root_wraps};
+use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_forwarder_tails, plan_root_wraps};
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
     unit_key,
@@ -163,6 +164,7 @@ struct RawClaim {
 struct RawInsertClaim {
     file: FileId,
     claim: InsertClaim,
+    forwarder_tail: bool,
 }
 
 /// Composable builder shared across M4 map-phase claim writers (M4-M1a,
@@ -384,7 +386,20 @@ impl MigrateClaimBuilder {
                 [claim.reason],
             );
         }
-        self.insertions.push(RawInsertClaim { file, claim });
+        self.insertions.push(RawInsertClaim { file, claim, forwarder_tail: false });
+        Ok(())
+    }
+
+    /// A certified closing cut inserts only a forwarder segment. Existing
+    /// declarations all remain on their planned sides.
+    fn push_forwarder_tail(
+        &mut self,
+        file: FileId,
+        claim: InsertClaim,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.ensure_file(file, files)?;
+        self.insertions.push(RawInsertClaim { file, claim, forwarder_tail: true });
         Ok(())
     }
 
@@ -427,9 +442,14 @@ impl MigrateClaimBuilder {
         !self.insertions.is_empty()
     }
 
-    /// The `(file, at)` of every insertion claim recorded so far.
+    /// The `(file, at)` of each insertion recorded so far.
     pub fn insertion_sites(&self) -> impl Iterator<Item = (FileId, u64)> + '_ {
         self.insertions.iter().map(|ic| (ic.file, ic.claim.at))
+    }
+
+    /// Every insertion that can change the side of existing declarations.
+    pub(super) fn wrap_insertion_sites(&self) -> impl Iterator<Item = (FileId, u64)> + '_ {
+        self.insertions.iter().filter(|ic| !ic.forwarder_tail).map(|ic| (ic.file, ic.claim.at))
     }
 
     /// Adds `note` to the last claim pushed (a refusal's cause, design 194r §2.6),
@@ -475,6 +495,13 @@ impl MigrateClaimBuilder {
     /// Increments a shard counter by `delta`.
     pub fn add_counter(&mut self, name: &str, delta: u64) {
         *self.counters.entry(name.to_owned()).or_insert(0) += delta;
+    }
+
+    fn record_placement_assumptions(&mut self, assumptions: openings::PlacementAssumptions) {
+        for tag in assumptions.tags() {
+            let name = tag.to_ascii_lowercase().replace(['/', '-'], "_").replace('\'', "");
+            self.add_counter(&format!("m4.w1.placement_assumption.{name}"), 1);
+        }
     }
 
     /// Finalises into canonical `(Edits, Option<Vec<PinEntry>>, Vec<Counter>)`.
@@ -972,15 +999,12 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 unit,
                 at,
                 &root,
-                (old_ident, &new_tail[0]),
+                rule,
                 macro_cut.as_ref(),
                 basis,
                 &mut assumptions,
             )?;
-            for tag in assumptions.tags() {
-                let name = tag.to_ascii_lowercase().replace(['/', '-'], "_").replace('\'', "");
-                builder.add_counter(&format!("m4.w1.placement_assumption.{name}"), 1);
-            }
+            builder.record_placement_assumptions(assumptions);
             let (note, pins) = match planned {
                 WrapPlan::Refuse { note, pins } => (note, pins),
                 WrapPlan::Wrap { halves, runs, pins, first_cut } => {
@@ -1013,6 +1037,9 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             builder.ensure_subject(key, display);
                         }
                         for (file, claim) in halves {
+                            for &key in &claim.subjects {
+                                builder.ensure_subject(key, key.to_string());
+                            }
                             builder.push_insertion(file, claim, None, files)?;
                             wrap_halves += 1;
                         }
@@ -1057,13 +1084,54 @@ pub fn plan_blocks<L: BasisPartLoader>(
         match located {
             // Tier 0 in an owned file: M1 / M3 rename, or M2 keep vote.
             Located::At { file: name_file, lo, hi, tier: tiers::T0, macro_site: None } => {
-                if needs_rename && !keep_only {
-                    if let Some(rf) = member_refusal {
-                        if builder.waive() {
-                            continue;
-                        }
-                        return Err(unplanned_refusal(sm, open_file, &file_path, rf));
+                if needs_rename
+                    && !keep_only
+                    && let Some(rf) = member_refusal
+                {
+                    if builder.waive() {
+                        continue;
                     }
+                    return Err(unplanned_refusal(sm, open_file, &file_path, rf));
+                }
+                if let Some(root_end) = close_offset
+                    && let Some(bytes) =
+                        basis.file_extension(&file_path, BASIS_FILE_EXT_FORWARDERS)?
+                {
+                    let planned = FileForwarders::from_bytes(&bytes).map_err(|e| e.to_string())?;
+                    if planned.entries.iter().any(|entry| entry.half.at_end()) {
+                        let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
+                        let root =
+                            WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+                        let tails = plan_forwarder_tails(
+                            unit,
+                            at,
+                            &root,
+                            root_end,
+                            needs_rename && !keep_only,
+                            &planned,
+                            rule,
+                        )?;
+                        builder.record_placement_assumptions(tails.assumptions);
+                        for (opening, cut, reason) in tails.refused {
+                            builder.push_note(
+                                name_file,
+                                lo,
+                                hi,
+                                format!(
+                                    "stay_not_honoured: forwarder_cut_seam:{opening}:{cut} {reason}"
+                                )
+                                .into_bytes(),
+                            );
+                        }
+                        for claim in tails.claims {
+                            for &key in &claim.subjects {
+                                builder.ensure_subject(key, key.to_string());
+                            }
+                            builder.push_forwarder_tail(open_file, claim, files)?;
+                        }
+                    }
+                }
+                if needs_rename && !keep_only {
                     renamed_roots.insert(d);
                     builder.push_replace(
                         name_file,

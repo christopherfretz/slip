@@ -26,6 +26,8 @@ use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
 
 use crate::commands::{Failure, Result as CommandResult};
 
+pub(crate) const FORWARDER_SURVEY: &str = "m4.survey.forwarder_introductions";
+
 /// The content digest of the image this process runs, read once per process (design
 /// 254r2 §1.2): `/proc/self/exe` where that exists (the running inode, even after the
 /// path was replaced), else `std::env::current_exe()`. `None` when neither can be read.
@@ -55,6 +57,7 @@ pub(crate) struct Key {
     pub files: Digest,
     pub tool: Digest,
     pub cover_records: bool,
+    pub forwarders: bool,
 }
 
 /// The first condition of R a stored shard failed (§1.3).
@@ -82,6 +85,7 @@ pub(crate) enum Stale {
     NoDigests,
     /// A DECL writer needs pre-image cover records from the round-0 worker.
     NoCoverRecords,
+    NoForwarderSurvey,
     /// Condition 6: a blob of `facts.blobs` is not in the store.
     Blob(Digest),
     /// Condition 7: no `inputs` section.
@@ -106,6 +110,9 @@ impl fmt::Display for Stale {
             Stale::Files => f.write_str("the shard was made under other ownership lists"),
             Stale::NoDigests => f.write_str("the shard has no digests section"),
             Stale::NoCoverRecords => f.write_str("the shard has no pre-image cover records"),
+            Stale::NoForwarderSurvey => {
+                f.write_str("the shard has no namespace introduction survey")
+            }
             Stale::Blob(id) => write!(f, "fact blob {id} is not in the store"),
             Stale::NoInputs => f.write_str("the shard has no inputs section"),
             Stale::Input(p) => write!(f, "input {} changed", String::from_utf8_lossy(p)),
@@ -176,6 +183,9 @@ pub(crate) fn valid(
         return Err(Stale::NotOk);
     }
     keyed(&shard, key, &observer.id, 0)?;
+    if key.forwarders && !shard.counters.iter().any(|counter| counter.name == FORWARDER_SURVEY) {
+        return Err(Stale::NoForwarderSurvey);
+    }
     if shard.digests.is_none() {
         return Err(Stale::NoDigests);
     }
@@ -408,6 +418,7 @@ mod tests {
             files: Digest([0xf1; 32]),
             tool,
             cover_records: false,
+            forwarders: false,
         }
     }
 

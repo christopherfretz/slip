@@ -79,6 +79,8 @@ pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 pub const FACT_KIND_MACRO_OPENINGS: u64 = 36;
 /// Kiln ODR-use evidence for the declared-only entities in this file.
 pub const FACT_KIND_ODR_USES: u64 = 37;
+/// Namespace member introductions and name limits for candidate-side forwarders.
+pub const FACT_KIND_FORWARDER_INTRODUCTIONS: u64 = 38;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -1013,7 +1015,10 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
             LookupHoldsFact::from_bytes(payload)?;
         }
         FACT_KIND_ORDINARY_LOOKUP => {
-            LookupHoldsFact::from_ordinary_lookup_bytes(payload)?;
+            crate::forwarders::OrdinaryLookupFact::from_bytes(payload)?;
+        }
+        FACT_KIND_FORWARDER_INTRODUCTIONS => {
+            crate::forwarders::IntroductionsFact::from_bytes(payload)?;
         }
         FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
@@ -2911,6 +2916,10 @@ impl LookupHoldsFact {
     /// Decodes an S6 fact. Each row has one direct ordinary route and holder,
     /// making the row a same-side requirement for that candidate.
     pub fn from_ordinary_lookup_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        crate::forwarders::OrdinaryLookupFact::from_bytes(bytes).map(|fact| fact.holds)
+    }
+
+    pub(crate) fn from_ordinary_hold_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let fact = Self::from_bytes(bytes)?;
         if fact.rows.iter().any(|row| {
             row.class != HoldClass::HDep
@@ -4537,6 +4546,46 @@ impl FileBasisPart {
             }
             if i > 0 && self.extensions[i - 1].kind >= ext.kind {
                 return Err("FileBasisPart extensions are not strictly ascending by kind");
+            }
+            if ext.kind == crate::forwarders::BASIS_FILE_EXT_FORWARDERS {
+                self.validate_forwarders(&ext.payload)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_forwarders(&self, bytes: &[u8]) -> Result<(), &'static str> {
+        use crate::forwarders::{FileForwarders, ForwarderHalf};
+        let forwarders =
+            FileForwarders::from_bytes(bytes).map_err(|_| "invalid FileBasisPart forwarders")?;
+        for entry in &forwarders.entries {
+            let block = self.block(entry.opening).ok_or("forwarder has no W1 opening")?;
+            if entry.half.at_end() {
+                if entry.at != block.body_hi {
+                    return Err("forwarder has no closing cut");
+                }
+                continue;
+            }
+            let run = block
+                .runs
+                .iter()
+                .find(|run| entry.at == if entry.half.is_trailing() { run.hi } else { run.lo })
+                .ok_or("forwarder has no W1 cut")?;
+            for site in &entry.uses {
+                let stayer = match entry.half {
+                    ForwarderHalf::Lead => {
+                        if site.file != self.file || site.site < run.lo || site.site >= run.hi {
+                            return Err("lead forwarder does not cover the site");
+                        }
+                        site.pair.holder
+                    }
+                    ForwarderHalf::Trail | ForwarderHalf::NextNew => site.pair.candidate,
+                    ForwarderHalf::NextOld => continue,
+                    ForwarderHalf::EndOld | ForwarderHalf::EndNew => unreachable!(),
+                };
+                if run.keys.binary_search(&stayer).is_err() {
+                    return Err("forwarder has no stayer in its run");
+                }
             }
         }
         Ok(())

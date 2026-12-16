@@ -2990,5 +2990,8 @@ mod wp406_paired_routes;
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
 
+#[path = "migrate_run/forwarders.rs"]
+mod forwarders;
+
 #[path = "migrate_run/wp217_placement.rs"]
 mod wp217_placement;

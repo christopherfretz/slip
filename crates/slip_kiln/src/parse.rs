@@ -1018,9 +1018,10 @@ pub fn parse_observer_with<R: Send>(
     parse_observer_hooked(observer, phase, round, options, f, |_| {}, None)
 }
 
-/// As [`parse_observer_with`], with optional physical error carets and typed
-/// ambiguity candidate notes from Kiln. The shard's error count also includes
-/// errors whose physical locations are unavailable.
+/// As [`parse_observer_with`], with optional physical error and note carets
+/// from Kiln. The sidecar distinguishes ambiguity candidates and missing
+/// qualified members. The shard's error count also includes errors whose
+/// physical locations are unavailable.
 ///
 /// # Errors
 ///
@@ -1267,7 +1268,14 @@ impl DiagnosticInputs {
                 } else {
                     Vec::new()
                 };
-                Some(MigrationDiagnostic { primary, candidates })
+                let notes = d
+                    .notes
+                    .iter()
+                    .filter(|note| note.level == Level::Note)
+                    .filter_map(|note| self.point(note, inputs))
+                    .collect();
+                let names_nothing = d.id == Some(DiagId::sema_no_member);
+                Some(MigrationDiagnostic { primary, candidates, notes, names_nothing })
             }));
         }
     }

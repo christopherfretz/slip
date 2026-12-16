@@ -217,8 +217,8 @@ impl<'u> World<'u> {
                 unit.sm().file_name(file)
             ));
         }
-        // WP-300: the segments of a root renamed with wraps; every insertion (a wrap
-        // half) lies in one of them.
+        // WP-300: a wrap half moves written declarations between sides, so it
+        // needs segments. A closing forwarder segment contains no original declarations.
         let mut wrapped = HashMap::new();
         for root in builder.segment_roots() {
             let segs = builder.root_segments(root).expect("a listed root has segments");
@@ -234,7 +234,7 @@ impl<'u> World<'u> {
             validate_segments(segs)?;
             wrapped.insert(root, segs.clone());
         }
-        if let Some((file, at)) = builder.insertion_sites().find(|&(file, at)| {
+        if let Some((file, at)) = builder.wrap_insertion_sites().find(|&(file, at)| {
             !wrapped.values().any(|s| s.file == file && s.body_lo <= at && at <= s.body_hi)
         }) {
             return Err(format!(

@@ -6,7 +6,7 @@
 
 use crate::Digest;
 use crate::declared::{
-    Declared, ExistingLocal, ExistingOpening, Token, first_local_not_ascending,
+    Declared, ExistingLocal, ExistingOpening, Forwarder, Token, first_local_not_ascending,
     first_not_ascending, first_opening_not_ascending,
 };
 use crate::json::Value;
@@ -71,6 +71,20 @@ const FIELDS_V6: [&str; 10] = [
     "tokens",
     "existing_openings",
 ];
+const FIELDS_V7: [&str; 11] = [
+    "rules",
+    "changed",
+    "created",
+    "removed",
+    "kept",
+    "files",
+    "existing",
+    "existing_local",
+    "tokens",
+    "existing_openings",
+    "forwarders",
+];
+const FORWARDER_FIELDS: [&str; 3] = ["scope", "qualifier", "name"];
 const RULE_FIELDS: [&str; 6] = ["parent", "kind", "name", "disc", "to_parent", "to_name"];
 const TOKEN_FIELDS: [&str; 5] = ["file", "lo", "hi", "was", "now"];
 
@@ -112,6 +126,8 @@ enum Loc {
     ExistingOpenings,
     ExistingOpeningAt(usize),
     ExistingOpeningFileAt(usize),
+    Forwarders,
+    ForwarderAt(usize),
 }
 
 impl Loc {
@@ -136,6 +152,8 @@ impl Loc {
             Loc::ExistingOpenings => format!("{S}.existing_openings"),
             Loc::ExistingOpeningAt(i) => format!("{S}.existing_openings[{i}]"),
             Loc::ExistingOpeningFileAt(i) => format!("{S}.existing_openings[{i}].file"),
+            Loc::Forwarders => format!("{S}.forwarders"),
+            Loc::ForwarderAt(i) => format!("{S}.forwarders[{i}]"),
         }
     }
 }
@@ -293,6 +311,34 @@ fn violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
     if !openings.is_empty() && !x.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace) {
         return Some((Loc::ExistingOpenings, EXISTING_OPENINGS_NO_NS_RULE));
     }
+    forwarder_violation(x, version)
+}
+
+fn forwarder_violation(x: &Declared, version: u32) -> Option<(Loc, &'static str)> {
+    let forwarders = x.forwarders();
+    if version == 7 && forwarders.is_empty() {
+        return Some((Loc::Forwarders, "a version 7 container has no forwarder"));
+    }
+    if version < 7 && !forwarders.is_empty() {
+        return Some((Loc::ForwarderAt(0), "a container before version 7 has a forwarder"));
+    }
+    for (index, f) in forwarders.iter().enumerate() {
+        let at = Loc::ForwarderAt(index);
+        if index > 0 && forwarders[index - 1] >= *f {
+            return Some((at, "forwarders are not strictly ascending"));
+        }
+        if f.scope == f.qualifier {
+            return Some((at, "a forwarder's scope is its qualifier"));
+        }
+        match &f.name {
+            Name::Identifier(bytes) | Name::LiteralOperator(bytes) if !bytes.is_empty() => {}
+            Name::Operator(n) if *n > 0 => {}
+            _ => return Some((at, "a forwarder must name a namespace-scope function")),
+        }
+    }
+    if !forwarders.is_empty() && !x.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace) {
+        return Some((Loc::Forwarders, "forwarders without a namespace rule"));
+    }
     None
 }
 
@@ -360,13 +406,16 @@ fn ownership_violation(o: &Ownership) -> Option<(Loc, &'static str)> {
     None
 }
 
-/// The version a value is written in: 6 exactly when `existing_openings` is
+/// The version a value is written in: 7 when `forwarders` is not empty,
+/// else 6 when `existing_openings` is
 /// not empty (WP-223), else 5 when `tokens` is not empty (WP-154 §5.1),
 /// else 4 when `existing` or `existing_local` is not empty (WP-144), else 3
 /// when its files have a `rebuilt` entry (WP-118 R5.4), else 2.
 pub(super) fn version_of(x: &Declared) -> u32 {
-    if !x.existing_openings().is_empty() {
+    if !x.forwarders().is_empty() {
         Declared::VERSION
+    } else if !x.existing_openings().is_empty() {
+        6
     } else if !x.tokens().is_empty() {
         5
     } else if !x.existing().is_empty() || !x.existing_local().is_empty() {
@@ -458,6 +507,12 @@ pub(super) fn encode_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Vec
             e.digest(&entry.key).bytes(&entry.file);
         }
     }
+    if version >= 7 {
+        e.count(x.forwarders().len());
+        for f in x.forwarders() {
+            f.encode(&mut e);
+        }
+    }
     seal(Declared::KIND, version, &[(DECLARED, e.as_bytes())], extras)
 }
 
@@ -484,6 +539,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
         files: opened.end,
         tokens: opened.end,
         existing_openings: opened.end,
+        forwarders: opened.end,
         ..Offsets::default()
     };
     let (kept, files) = if opened.version >= 2 {
@@ -533,13 +589,11 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
     } else {
         Vec::new()
     };
-    let existing_openings = if opened.version >= 6 {
-        o.existing_openings = d.offset();
-        dec_list(&mut d, Some(&mut o.existing_opening_at), |d| {
-            let key = d.digest()?;
-            o.existing_opening_file_at.push(d.offset());
-            let file = d.bytes()?.to_vec();
-            Ok(ExistingOpening { key, file })
+    let existing_openings = decode_openings(&mut d, &mut o, opened.version)?;
+    let forwarders = if opened.version >= 7 {
+        o.forwarders = d.offset();
+        dec_list(&mut d, Some(&mut o.forwarder_at), |d| {
+            Ok(Forwarder { scope: d.digest()?, qualifier: d.digest()?, name: Name::decode(d)? })
         })?
     } else {
         Vec::new()
@@ -562,11 +616,29 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
         existing_local,
         tokens,
         existing_openings,
+        forwarders,
     );
     if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
     }
     Ok((x, opened.extras, opened.content_id, opened.version))
+}
+
+fn decode_openings(
+    d: &mut Decoder<'_>,
+    o: &mut Offsets,
+    version: u32,
+) -> Result<Vec<ExistingOpening>> {
+    if version < 6 {
+        return Ok(Vec::new());
+    }
+    o.existing_openings = d.offset();
+    dec_list(d, Some(&mut o.existing_opening_at), |d| {
+        let key = d.digest()?;
+        o.existing_opening_file_at.push(d.offset());
+        let file = d.bytes()?.to_vec();
+        Ok(ExistingOpening { key, file })
+    })
 }
 
 /// The offsets [`violation`]'s locations name in a binary file.
@@ -590,6 +662,8 @@ struct Offsets {
     existing_openings: usize,
     existing_opening_at: Vec<usize>,
     existing_opening_file_at: Vec<usize>,
+    forwarders: usize,
+    forwarder_at: Vec<usize>,
 }
 
 impl Offsets {
@@ -613,6 +687,8 @@ impl Offsets {
             Loc::ExistingOpenings => self.existing_openings,
             Loc::ExistingOpeningAt(i) => self.existing_opening_at[i],
             Loc::ExistingOpeningFileAt(i) => self.existing_opening_file_at[i],
+            Loc::Forwarders => self.forwarders,
+            Loc::ForwarderAt(i) => self.forwarder_at[i],
         }
     }
 }
@@ -808,6 +884,23 @@ fn read_token(v: &Value, at: &At<'_>) -> JResult<Token> {
     })
 }
 
+fn json_forwarder(f: &Forwarder) -> Value {
+    object(vec![
+        ("scope", json_digest(&f.scope)),
+        ("qualifier", json_digest(&f.qualifier)),
+        ("name", json_name(&f.name)),
+    ])
+}
+
+fn read_forwarder(v: &Value, at: &At<'_>) -> JResult<Forwarder> {
+    let [scope, qualifier, name] = read_record(v, at, FORWARDER_FIELDS)?;
+    Ok(Forwarder {
+        scope: read_digest(scope, &at.key("scope"))?,
+        qualifier: read_digest(qualifier, &at.key("qualifier"))?,
+        name: read_name(name, &at.key("name"))?,
+    })
+}
+
 pub(super) fn render(x: &Declared, extras: &[Extra<'_>]) -> Value {
     render_as(x, extras, version_of(x))
 }
@@ -867,6 +960,12 @@ pub(super) fn render_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Val
             ));
         }
     }
+    if version >= 7 {
+        declared.push((
+            "forwarders",
+            Value::Array(x.forwarders().iter().map(json_forwarder).collect()),
+        ));
+    }
     render_container(Declared::KIND, version, &NAMES, vec![("declared", object(declared))], extras)
 }
 
@@ -887,7 +986,39 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
     let root = At::Root;
     let sections = root.key("sections");
     let at = sections.key("declared");
-    let (rules, changed, created, removed, v2, v4, v5_tokens, v6_openings) = if s.version >= 6 {
+    let (rules, changed, created, removed, v2, v4, v5_tokens, v6_openings, v7) = if s.version >= 6 {
+        let (fields, forwarders) = if s.version >= 7 {
+            let [
+                rules,
+                changed,
+                created,
+                removed,
+                kept,
+                files,
+                existing,
+                existing_local,
+                tokens,
+                openings,
+                forwarders,
+            ] = read_record(section, &at, FIELDS_V7)?;
+            (
+                [
+                    rules,
+                    changed,
+                    created,
+                    removed,
+                    kept,
+                    files,
+                    existing,
+                    existing_local,
+                    tokens,
+                    openings,
+                ],
+                Some(forwarders),
+            )
+        } else {
+            (read_record(section, &at, FIELDS_V6)?, None)
+        };
         let [
             rules,
             changed,
@@ -899,7 +1030,7 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
             existing_local,
             tokens,
             existing_openings,
-        ] = read_record(section, &at, FIELDS_V6)?;
+        ] = fields;
         (
             rules,
             changed,
@@ -909,6 +1040,7 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
             Some((existing, existing_local)),
             Some(tokens),
             Some(existing_openings),
+            forwarders,
         )
     } else if s.version >= 5 {
         let [rules, changed, created, removed, kept, files, existing, existing_local, tokens] =
@@ -921,6 +1053,7 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
             Some((kept, files)),
             Some((existing, existing_local)),
             Some(tokens),
+            None,
             None,
         )
     } else if s.version >= 4 {
@@ -935,13 +1068,14 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
             Some((existing, existing_local)),
             None,
             None,
+            None,
         )
     } else if s.version >= 2 {
         let [rules, changed, created, removed, kept, files] = read_record(section, &at, FIELDS_V2)?;
-        (rules, changed, created, removed, Some((kept, files)), None, None, None)
+        (rules, changed, created, removed, Some((kept, files)), None, None, None, None)
     } else {
         let [rules, changed, created, removed] = read_record(section, &at, FIELDS)?;
-        (rules, changed, created, removed, None, None, None, None)
+        (rules, changed, created, removed, None, None, None, None, None)
     };
     let rules_at = at.key("rules");
     let rules = read_list(rules, &rules_at, read_rule)?;
@@ -1002,6 +1136,10 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
             })
         })?,
     };
+    let forwarders = v7
+        .map(|f| read_list(f, &at.key("forwarders"), read_forwarder))
+        .transpose()?
+        .unwrap_or_default();
 
     let rules =
         RuleTable::from_sorted(rules).map_err(|(i, e)| rules_at.index(i).error(sort_what(e)))?;
@@ -1018,6 +1156,7 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
         existing_local,
         tokens,
         existing_openings,
+        forwarders,
     );
     if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

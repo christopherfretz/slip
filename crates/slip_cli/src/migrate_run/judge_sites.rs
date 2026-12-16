@@ -265,7 +265,38 @@ pub(super) struct Choice<'a> {
     tried: Vec<JudgeAction>,
 }
 
+#[derive(Clone)]
+pub(super) struct RungProgress {
+    after: JudgeRung,
+    actions: Vec<JudgeAction>,
+    expected: BTreeMap<Digest, ExpectedBinding>,
+}
+
 impl Choice<'_> {
+    fn expected_bindings(&self) -> BTreeMap<Digest, ExpectedBinding> {
+        self.joined.readings.iter().map(|(&reader, action)| (reader, action.expected)).collect()
+    }
+
+    pub fn after_refutation(&self) -> RungProgress {
+        let mut actions = self.tried.clone();
+        actions.push(self.joined.action.clone());
+        RungProgress { after: self.joined.rung, actions, expected: self.expected_bindings() }
+    }
+
+    pub fn resume(&mut self, previous: &RungProgress) -> bool {
+        if self.expected_bindings() != previous.expected {
+            return true;
+        }
+        let Some(joined) =
+            choose(self.readers, self.offers, Some(previous.after), &previous.actions)
+        else {
+            return false;
+        };
+        self.joined = joined;
+        self.tried.clone_from(&previous.actions);
+        true
+    }
+
     /// Return whether this site still has a candidate. A diagnosis at a
     /// different site does not consume this site's current spelling.
     pub fn review(&mut self, answer: SiteAnswer) -> bool {

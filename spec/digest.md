@@ -2756,6 +2756,29 @@ same candidates and of the exact same kinds, and equal `sel`:
    resistance), so the strict unit digests cannot differ (`verify.md` §4 step
    2r treats that contradiction as a `CompareError`).
 
+### 8.2 Declared forwarder view
+
+Verify may request a second grouping of the post-image digest units
+using the exact using-declarations of `verify.md` §4.0. The view is local
+to that comparison. The strict unit stream, digest scheme and published
+shard digest use the original units. An in-memory evidence record for
+each using-declaration names the declaration unit, its shadow units,
+and each target's comparison key. When a shadow names another shadow,
+the walk follows Kiln's typed links through visible shadows of declared
+forwarders. The evidence carries the declarations along that chain and
+the terminal function key. Verify checks every link against the strict
+pre-image before accepting the view.
+
+The `UnresolvedLookupExpr` ordinary found set and its `Fact::Found`
+own-spelling fact already encode the target declarations in Kiln's
+expression record. The shadow provenance lives separately and can
+certify a forwarder route. The ordinary reference encoder maps, sorts
+and deduplicates the target set. The walk reads the using-declarations
+and shadows as usual. The view omits only their certified units from
+the comparison groups. Verify
+checks those omissions against the strict pre-image before using the
+view.
+
 ## 9. Values that come from names and positions
 
 `__func__`, `__PRETTY_FUNCTION__` and the fields of `std::source_location`

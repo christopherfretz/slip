@@ -12,6 +12,7 @@ use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::edits::{Place, Reason};
 use slip_model::editset::{Cause, EditSet, SetState};
+use slip_model::forwarders::{BridgeLimit, BridgePair};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
@@ -19,7 +20,7 @@ use slip_refactor::relocate::harness::{
     DirectiveContests, pins_by_class_deferring, spell_class, spell_rejected_codes,
 };
 use slip_verify::run::migration::{
-    CandidateSite, JudgeInput, MigrationReport, MigrationVerdict, SiteAnswer,
+    CandidateSite, JudgeInput, MigrationReason, MigrationReport, MigrationVerdict, SiteAnswer,
 };
 
 use super::judge_pairs;
@@ -34,21 +35,52 @@ use crate::transform::reduce::{JudgeClaims, reduce_round_with_claims};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
 /// Keeps internal judge map and verify shards outside ordinary rounds.
-const FIRST_JUDGE_ROUND: u64 = 1 << 63;
+pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 
 pub(super) struct Driver {
     next_round: u64,
+    ladder_spent: u64,
+    forwarder_spent: u64,
+    proved: BTreeSet<super::forwarders::ProofKey>,
+    rungs: BTreeMap<Site, judge_sites::RungProgress>,
+    lift: bool,
     pre_ready: Option<bool>,
     pending_pairs: judge_pairs::Pairs,
 }
 
 impl Default for Driver {
     fn default() -> Self {
-        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None, pending_pairs: BTreeMap::new() }
+        Self {
+            next_round: FIRST_JUDGE_ROUND,
+            ladder_spent: 0,
+            forwarder_spent: 0,
+            proved: BTreeSet::new(),
+            rungs: BTreeMap::new(),
+            lift: false,
+            pre_ready: None,
+            pending_pairs: BTreeMap::new(),
+        }
     }
 }
 
 impl Driver {
+    pub(super) fn take_verify_round(&mut self) -> Result<u64> {
+        let round = self.next_round;
+        self.next_round = round
+            .checked_add(1)
+            .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+        Ok(round)
+    }
+
+    pub(super) fn next_stage(self) -> Self {
+        Self {
+            next_round: self.next_round,
+            pre_ready: self.pre_ready,
+            lift: true,
+            ..Self::default()
+        }
+    }
+
     pub fn pair_origins(&self) -> impl Iterator<Item = &judge_pairs::Origin> {
         self.pending_pairs.keys()
     }
@@ -95,6 +127,8 @@ pub(super) struct Counts {
     pub passes: Vec<Pass>,
     pub offered_refusals: u64,
     pub joined: u64,
+    pub ladder_passes: u64,
+    pub forwarder_passes: u64,
     pub plan: u64,
     pub post: u64,
     pub refuted: u64,
@@ -106,6 +140,11 @@ pub(super) struct Counts {
     pub pair_pins: BTreeSet<Digest>,
     pub pair_pin_none: bool,
     pub unattributed: BTreeSet<Digest>,
+    pub diagnosed_readers: BTreeSet<Digest>,
+    pub diagnosed_files: BTreeSet<Vec<u8>>,
+    pub forwarder_refusals: BTreeMap<BridgePair, BridgeLimit>,
+    pub forwarder_uses: super::forwarders::Uses,
+    pub forwarder_targets: super::forwarders::Targets,
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +224,7 @@ pub(super) struct Basis<'a> {
     pub tracks: &'a [UnitTrack],
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
+    pub forwarders: &'a super::forwarders::Forwarders,
 }
 
 impl Basis<'_> {
@@ -199,17 +239,28 @@ impl Basis<'_> {
         err: &mut dyn Write,
     ) -> Result<(Option<Winner>, Counts)> {
         let (mut choices, offered_refusals) = offers.choices(observed, self.ordinary);
+        choices.retain(|site, choice| {
+            driver.rungs.get(site).is_none_or(|previous| choice.resume(previous))
+        });
         let mut counts =
             Counts { offered_refusals, joined: choices.len() as u64, ..Counts::default() };
-        if choices.is_empty()
+        if !driver.lift
+            && choices.is_empty()
+            && self.forwarders.is_empty()
             && (driver.pending_pairs.is_empty() || self.ordinary.state != SetState::Accepted)
         {
             return Ok((None, counts));
         }
-        let spent = driver.next_round - FIRST_JUDGE_ROUND;
-        let budget = self.args.judge_rounds.saturating_sub(spent);
+        let remaining = self.args.judge_rounds.saturating_sub(driver.ladder_spent);
+        let mut budget = remaining;
         if budget == 0 {
-            return Ok((None, counts));
+            if !driver.lift || self.ordinary.state != SetState::Accepted {
+                return Ok((None, counts));
+            }
+            // An exact certification is required even with D-1 disabled or
+            // exhausted. That pass cannot authorize any D-1 alternatives.
+            choices.clear();
+            budget = 1;
         }
         let deferred = places(self.ordinary, choices.keys());
         let hard = pins_by_class_deferring(self.ordinary, &DirectiveContests::default(), &deferred);
@@ -257,13 +308,17 @@ impl Basis<'_> {
             let heads = head_obligations(&set, self.heads)?;
             let mut all_kept = kept.clone();
             judge_sites::kept_spellings(&set, &choices, &mut all_kept);
+            let mut forwarder_image = self.forwarders.image();
             let Ok((mut overlay, line_counts)) = slip_apply::build_counted(
                 &set,
                 set_id,
                 &DiskFiles,
                 &all_kept,
                 &heads,
-                &mut |_, bytes| blobs.put(bytes).map(|_| ()),
+                &mut |file, bytes| {
+                    forwarder_image.bind_file(file, bytes);
+                    blobs.put(bytes).map(|_| ())
+                },
             ) else {
                 // Candidate geometry cannot be applied under ordinary guards.
                 break;
@@ -290,10 +345,7 @@ impl Basis<'_> {
                 declared = Some((id, decl));
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
-            let round = driver.next_round;
-            driver.next_round = round
-                .checked_add(1)
-                .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+            let round = driver.take_verify_round()?;
             let args = VerifyArgs {
                 plan: OsString::from(self.plan_id.to_string()),
                 round,
@@ -331,12 +383,53 @@ impl Basis<'_> {
                 .ok_or_else(|| {
                     Failure::Input("migration judge is missing its exact-image report".into())
                 })?;
+            let diagnosed = forwarder_image.diagnosed(&overlay, &checked);
+            let assessment = forwarder_image.refusals(&overlay, &checked, self.tracks);
+            driver.proved.extend(assessment.proved);
+            counts.forwarder_refusals.clone_from(&diagnosed);
+            counts.diagnosed_readers.clear();
+            counts.diagnosed_files.clear();
+            let mut readers_blinded_by_forwarders = BTreeSet::new();
+            if driver.lift {
+                for (&reader, errors) in &checked.parse_diagnostics {
+                    if forwarder_image.all_errors_in_refuted_statements(
+                        &overlay,
+                        errors.total,
+                        checked.forwarder_diagnostics.get(&reader).map_or(&[], Vec::as_slice),
+                        &diagnosed,
+                    ) {
+                        readers_blinded_by_forwarders.insert(reader);
+                        continue;
+                    }
+                    counts.diagnosed_readers.insert(reader);
+                    counts.diagnosed_files.extend(errors.unchanged_files.iter().cloned());
+                    counts.diagnosed_files.extend(errors.overlay_points.iter().filter_map(
+                        |&(file, offset)| {
+                            let file = overlay.files.get(file)?;
+                            let in_edit = file
+                                .spans
+                                .iter()
+                                .any(|s| s.post_lo <= offset && offset < s.post_hi);
+                            (!in_edit).then(|| file.path.clone())
+                        },
+                    ));
+                }
+                // A known unparsed reader with no complete physical attribution
+                // must still prevent this exact lift image from being published.
+                counts.diagnosed_readers.extend(checked.observers.iter().filter_map(|row| {
+                    (row.reasons.contains(&MigrationReason::NotParsed)
+                        && !readers_blinded_by_forwarders.contains(&row.observer))
+                    .then_some(row.observer)
+                }));
+            }
+            counts.forwarder_uses.clone_from(&checked.forwarder_uses);
+            counts.forwarder_targets = forwarder_image.targets(&checked);
             let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
             let rechecked = driver.limit_pair_fallback(
                 &mut repairs,
                 self.directive_fallback,
                 pass_number,
-                budget,
+                budget.saturating_add(u64::from(driver.lift && !diagnosed.is_empty())),
                 &checked,
                 self.tracks,
             );
@@ -350,31 +443,87 @@ impl Basis<'_> {
                 refuted: 0,
                 unobserved: 0,
                 blinded: 0,
-                unattributed: checked.unattributed,
+                unattributed: checked.unattributed.clone(),
             };
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
             let mut exhausted = false;
             let mut blinded = BTreeSet::new();
+            let mut blamed = BTreeSet::new();
             choices.retain(|physical, choice| {
                 let (site, &answer) = results.next().expect("one answer per joined site");
+                let blinding_readers = || {
+                    checked.observers.iter().filter(|row| {
+                        row.reasons.contains(&MigrationReason::SiteBlinded)
+                            && row.sites.contains(&site.location)
+                    })
+                };
+                let blinded_by_forwarder = answer == SiteAnswer::Blinded
+                    && blinding_readers().next().is_some()
+                    && blinding_readers()
+                        .all(|row| readers_blinded_by_forwarders.contains(&row.observer));
+                if driver.lift
+                    && (self.forwarders.mentions_refuted_pair(physical, &diagnosed)
+                        || blinded_by_forwarder)
+                {
+                    blamed.insert(physical.clone());
+                    return true;
+                }
                 if pass.record_site(site, answer, choice, &checked.observers) {
                     confirmed.insert(physical.clone(), choice.clone());
                     return true;
                 }
                 if answer == SiteAnswer::Blinded {
                     blinded.insert(physical.clone());
+                } else if driver.lift {
+                    driver.rungs.insert(physical.clone(), choice.after_refutation());
                 }
                 let has_candidate = choice.review(answer);
                 exhausted |= !has_candidate;
                 has_candidate
             });
             let changed = pass.changed();
+            let repairs_pending =
+                !repairs.fallback.is_empty() || !repairs.pins.is_empty() || repairs.pin_none;
             let accepted = pass.accepted(rechecked);
+            // The final gate checks all emitted statements, including ones
+            // never attempted in a previous pass. An ordinary parse repair
+            // gets a chance before its missing receipts are charged to them.
+            if accepted
+                && !preview
+                && !repairs_pending
+                && counts.forwarder_refusals.is_empty()
+                && counts.diagnosed_readers.is_empty()
+                && !self.forwarders.is_empty()
+            {
+                counts.forwarder_refusals = assessment.refused;
+            }
+            let refuted = !counts.forwarder_refusals.is_empty();
+            if refuted {
+                if driver.forwarder_spent >= self.args.forwarder_rounds {
+                    counts
+                        .forwarder_refusals
+                        .extend(self.forwarders.unproved_pairs(&driver.proved));
+                }
+                driver.forwarder_spent = driver.forwarder_spent.saturating_add(1);
+                counts.forwarder_passes = driver.forwarder_spent;
+            } else if remaining != 0 && (!driver.lift || !sites.is_empty() || repairs_pending) {
+                driver.ladder_spent += 1;
+            }
             counts.refuted += pass.refuted;
             counts.unobserved += pass.unobserved;
             counts.blinded += pass.blinded;
             counts.unattributed.clone_from(&pass.unattributed);
+            counts.ladder_passes = driver.ladder_spent;
+            if refuted {
+                // These claims are useful for deciding which ordinary pins
+                // to take. The exact candidate is still withheld.
+                counts.plan = pass.plan;
+                counts.post = pass.post;
+                counts.deferred.extend(confirmed.keys().cloned());
+                counts.deferred.extend(blamed);
+                defer_surviving_sites(&mut counts.deferred, choices.keys(), &blinded, 0, remaining);
+            }
             counts.passes.push(pass);
             if !repairs.fallback.is_empty() || !repairs.pins.is_empty() || repairs.pin_none {
                 counts.pair_fallback.extend(repairs.fallback.keys().cloned());
@@ -383,7 +532,10 @@ impl Basis<'_> {
                 counts.pair_pin_none = repairs.pin_none;
                 return Ok((None, counts));
             }
-            if accepted && !preview {
+            if refuted {
+                return Ok((None, counts));
+            }
+            if accepted && !preview && counts.diagnosed_readers.is_empty() {
                 self.publish(&set, set_id)?;
                 let pass = counts.passes.last().expect("just recorded");
                 counts.plan = pass.plan;
@@ -578,6 +730,7 @@ fn defer_surviving_sites<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrate_run::forwarders::Forwarders;
 
     #[test]
     fn wp438_failed_refold_reader_prevents_publication_and_releases_pair_pins() {
@@ -611,6 +764,18 @@ mod tests {
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::from([reader]),
             unparsed_files: BTreeSet::new(),
+            post_file_readers: BTreeMap::new(),
+            forwarder_diagnostic_points: BTreeSet::new(),
+            forwarder_diagnostics: BTreeMap::new(),
+            parse_diagnostics: BTreeMap::new(),
+            forwarder_comparison_keys: BTreeSet::new(),
+            forwarder_incomplete_comparisons: BTreeSet::new(),
+            forwarder_refusals: BTreeMap::new(),
+            forwarder_refutations: BTreeMap::new(),
+            forwarder_observations: BTreeMap::new(),
+            forwarder_uses: BTreeMap::new(),
+            forwarder_chains: BTreeMap::new(),
+            forwarder_sites: BTreeMap::new(),
         };
         let pass = Pass {
             verify_round: FIRST_JUDGE_ROUND + 1,
@@ -665,6 +830,18 @@ mod tests {
             ambiguity_candidates: BTreeSet::new(),
             parsed_readers: BTreeSet::new(),
             unparsed_files: BTreeSet::from([prior.0.clone()]),
+            post_file_readers: BTreeMap::new(),
+            forwarder_diagnostic_points: BTreeSet::new(),
+            forwarder_diagnostics: BTreeMap::new(),
+            parse_diagnostics: BTreeMap::new(),
+            forwarder_comparison_keys: BTreeSet::new(),
+            forwarder_incomplete_comparisons: BTreeSet::new(),
+            forwarder_refusals: BTreeMap::new(),
+            forwarder_refutations: BTreeMap::new(),
+            forwarder_observations: BTreeMap::new(),
+            forwarder_uses: BTreeMap::new(),
+            forwarder_chains: BTreeMap::new(),
+            forwarder_sites: BTreeMap::new(),
         };
         let mut driver = Driver::default();
         driver.pending_pairs.insert(prior, BTreeSet::from([prior_subject]));
@@ -733,6 +910,7 @@ mod tests {
             tracks: &[],
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
+            forwarders: &Forwarders::default(),
         };
         let path = b"/s/a.cc".to_vec();
         let mut driver = Driver::default();
