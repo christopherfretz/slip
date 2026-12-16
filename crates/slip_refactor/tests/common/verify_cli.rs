@@ -181,7 +181,10 @@ fn indeterminate_line(line: &str) -> bool {
     let w: Vec<&str> = line.splitn(6, ' ').collect();
     match w[0] {
         "verdict" | "observers" | "verified_by_outcome" => true,
-        "abi" => line.starts_with("abi unavailable ABI set "),
+        "abi" => {
+            line.starts_with("abi unavailable ABI set ")
+                || line.starts_with("abi linkage projection failed Unkeyable(")
+        }
         "finding" => w.get(1).is_some_and(|k| INDETERMINATE.contains(k)),
         "stale" => w.get(3) == Some(&"left") && w.get(4) == Some(&"-"),
         _ => false,
@@ -1025,6 +1028,7 @@ fn abi_findings(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
             Some((id, rest))
                 if Digest::from_hex(id).is_some()
                     && (rest.starts_with("unavailable ABI set ")
+                        || rest.starts_with("linkage projection failed ")
                         || matches!(
                             rest,
                             "pre-image ABI parse failed" | "post-image ABI parse failed"
