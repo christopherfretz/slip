@@ -6299,3 +6299,37 @@ fn judge_target_tests_separates_new_failures_from_lost_tests() {
     assert_eq!(get_field(judge, "tests_passed").and_then(Value::as_u64), Some(2));
     assert_eq!(get_field(judge, "tests_total").and_then(Value::as_u64), Some(3));
 }
+
+/// F8: a test-less slice whose migrated build fails must fail the run
+/// (`Ok(false)`), record `build=fail`/`link=fail`/`met=false` in the result
+/// file and history line, and never exit passing.
+#[test]
+fn judge_run_slice_build_failure_fails_the_run() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let breaking_patch = "\
+--- /dev/null
++++ break_T1
+@@ -0,0 +1 @@
++fail
+";
+    let env = tests_fixture(&fx, breaking_patch, "");
+    let opts = target_options(&fx, "mini-all.child");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(
+        matches!(r, Ok(false)),
+        "a slice whose migrated build fails must fail the run: {r:?}\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-all.child"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(false)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("fail"), "{judge:?}");
+    assert_eq!(get_field(judge, "link").and_then(Value::as_str), Some("fail"), "{judge:?}");
+    assert_eq!(get_field(judge, "met"), Some(&Value::Bool(false)), "{judge:?}");
+    assert!(
+        transcript.lines().any(|l| l.starts_with("target=mini-all.child ")
+            && l.contains("build=fail link=fail tests=- met=false")),
+        "{transcript}"
+    );
+}

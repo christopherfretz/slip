@@ -2322,7 +2322,8 @@ in `verified_by_outcome`.
     tree, applies `final.patch`, verifies read-only paths, seals the sources,
     configures with the CMake file API, and builds every CMake target whose
     compiled units overlap the slice's selected units (with link dependencies,
-    dropping subsumed targets). When the migration changed nothing, nothing is
+    dropping subsumed targets). A build or link failure fails the run even when
+    the migration itself passed. When the migration changed nothing, nothing is
     built (`build=not_built link=not_built`) and the run keeps `migrated.passed`.
   - `--policy <file>` goes to `slip migrate run` when the row has a policy;
     the selection records it (relative to the repository) and, for a
