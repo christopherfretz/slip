@@ -1,0 +1,2 @@
+Slip lib/Support slice control 2c2a042dc on Kiln next-cand-1863 cdb582b98: 634/2837 movers. migrate-store/placement-hazards.N.jsonl lists refused cuts per round.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
