@@ -5195,7 +5195,7 @@ fn target_options(fx: &MigrateFixture, target: &str) -> RunOptions {
 #[test]
 fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
     let fx = target_fixture();
-    let opts = target_options(&fx, "mini-all.child");
+    let opts = RunOptions { no_tests: true, ..target_options(&fx, "mini-all.child") };
     let mut out = Vec::new();
     assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
     let transcript = String::from_utf8_lossy(&out).into_owned();
@@ -5355,9 +5355,8 @@ fn target_run_checks_witnesses_and_prints_policy_and_kept() {
     let (a, b) = (a.as_str(), b.as_str());
     stage_asked(&fx, &[("legacy::ok_fn", &[a]), ("legacy::dep_anchor", &[b])], &[a], &[b]);
     let mut out = Vec::new();
-    assert!(
-        targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
-    );
+    let wopts = RunOptions { no_tests: true, ..target_options(&fx, "mini-witness") };
+    assert!(targets::run(&fx.repo, &wopts, &fx.env(), &mut out).unwrap());
     let line = target_line(&out);
     for part in [" policy=2/1 ", " witnesses=2/0 ", " kept=1/0/1 ", " status=ok "] {
         assert!(line.contains(part), "{part}: {line}");
@@ -5400,9 +5399,8 @@ fn target_run_failed_witness_is_vacuous_not_wrong() {
     // `ok_fn`'s unit stayed.
     stage_asked(&fx, &[("legacy::ok_fn", &[a]), ("legacy::dep_anchor", &[b])], &[], &[a, b]);
     let mut out = Vec::new();
-    assert!(
-        !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
-    );
+    let wopts = RunOptions { no_tests: true, ..target_options(&fx, "mini-witness") };
+    assert!(!targets::run(&fx.repo, &wopts, &fx.env(), &mut out).unwrap());
     let text = String::from_utf8_lossy(&out).into_owned();
     assert!(
         text.contains("WITNESS FAILED: moved `legacy::ok_fn`: aaaaaaaaaaaaaaaa stayer"),
@@ -5659,6 +5657,12 @@ fn tests_fixture(fx: &MigrateFixture, final_patch: &str, registry_extra: &str) -
                 "#!/bin/sh\nfor t; do :; done\n\
                  echo \"make $* MAKEFLAGS=${{MAKEFLAGS-}}\" >> {stage}/make-calls\n\
                  if [ -e ../src/break_$t ]; then echo \"make: *** [$t] Error 1\"; exit 2; fi\n\
+                 if [ -e ../src/linkbreak_$t ]; then\n\
+                   echo \"[ 50%] Linking CXX executable $t\"\n\
+                   echo \"ld.lld: error: undefined symbol: moved_fn()\"\n\
+                   echo \"make[2]: *** [dir/build.make:10: $t] Error 1\"\n\
+                   exit 2\n\
+                 fi\n\
                  mkdir -p bin\ncp {stage}/test-binary bin/$t\n"
             ),
         ),
@@ -5673,9 +5677,12 @@ fn tests_fixture(fx: &MigrateFixture, final_patch: &str, registry_extra: &str) -
          --gtest_output=json:*) out=\"${a#--gtest_output=json:}\" ;; esac; done\n\
          { printf '{\"tests\": 1, \"testsuites\": [{\"name\": \"S\", \"testsuite\": ['\n\
          sep=\"\"\nwhile read -r test result; do\n\
-         extra=\"\"; [ \"$result\" = passed ] || extra=', \"failures\": [{\"failure\": \"x\"}]'\n\
-         printf '%s{\"name\": \"%s\", \"status\": \"RUN\", \"result\": \"COMPLETED\"%s}' \
-         \"$sep\" \"$test\" \"$extra\"\nsep=\", \"\n\
+         if [ \"$result\" = skipped ]; then\n\
+           printf '%s{\"name\": \"%s\", \"status\": \"RUN\", \"result\": \"SKIPPED\"}' \"$sep\" \"$test\"\n\
+         else\n\
+           extra=\"\"; [ \"$result\" = passed ] || extra=', \"failures\": [{\"failure\": \"x\"}]'\n\
+           printf '%s{\"name\": \"%s\", \"status\": \"RUN\", \"result\": \"COMPLETED\"%s}' \"$sep\" \"$test\" \"$extra\"\n\
+         fi\nsep=\", \"\n\
          done < \"$(dirname \"$0\")/../../src/tests_$name.txt\"\nprintf ']}]}\\n'; } > \"$out\"\n",
     )
     .unwrap();
@@ -6026,9 +6033,8 @@ fn target_run_fold_error_checks_no_witness_and_prints_dash() {
     write_json(&path, &summary);
     fs::write(fx.stage.join("migrate-exit"), "1").unwrap();
     let mut out = Vec::new();
-    assert!(
-        !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
-    );
+    let wopts = RunOptions { no_tests: true, ..target_options(&fx, "mini-witness") };
+    assert!(!targets::run(&fx.repo, &wopts, &fx.env(), &mut out).unwrap());
     let line = target_line(&out);
     for part in [" witnesses=- ", " policy=- ", " status=error "] {
         assert!(line.contains(part), "{part}: {line}");
@@ -6183,4 +6189,375 @@ fn wp449_corpus_result_carries_assumptions_record() {
     let a6 = get_field(got, "a6").expect("assumptions.a6");
     let closed = get_field(a6, "closed").and_then(Value::as_array).unwrap();
     assert_eq!(get_field(&closed[0], "file").and_then(Value::as_str), Some("include/h.h"));
+}
+
+fn set_fixture_moved_above_90(fx: &MigrateFixture) {
+    let summary_path = fx.stage.join("summary.json");
+    let text = fs::read_to_string(&summary_path).unwrap();
+    let updated = text
+        .replace("\"movers\": 37", "\"movers\": 95")
+        .replace("\"moved_pct\": 88.1", "\"moved_pct\": 95.0");
+    assert_ne!(updated, text, "expected movers=37 in fixture summary");
+    fs::write(summary_path, updated).unwrap();
+}
+
+/// Runs `targets::run` through `target_tests::run_slice` (no `--no-tests`) on
+/// a test-less target:
+/// - With >90% moved and a clean build/link, `met=true` is recorded in both the
+///   real result file and the history line.
+/// - With an empty patch (nothing migrated), the judge reports
+///   `build=not_built link=not_built met=false` and keeps `migrated.passed`.
+#[test]
+fn judge_run_slice_reports_met_and_not_built_through_real_result_file() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let benign_patch =
+        "--- tests_T1.txt\n+++ tests_T1.txt\n@@ -1,2 +1,2 @@\n a passed\n-b passed\n+b passed\n";
+    let env = tests_fixture(&fx, benign_patch, "");
+    let opts = target_options(&fx, "mini-all.child");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r, Ok(true)), "{r:?}\n{transcript}");
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-all.child"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(true)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(judge, "link").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(judge, "met"), Some(&Value::Bool(true)));
+    assert!(
+        transcript.lines().any(|l| l.starts_with("target=mini-all.child ")
+            && l.contains("build=ok link=ok tests=- met=true")),
+        "{transcript}"
+    );
+    let history = fs::read_to_string(fx.repo.join("curves/mini-all.child.jsonl")).unwrap();
+    let last: Value = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+    assert_eq!(get_field(&last, "met"), Some(&Value::Bool(true)));
+
+    // Empty patch: nothing migrated -> nothing built (`not_built`), keeping migrated.passed.
+    fs::write(fx.stage.join("final.patch"), "").unwrap();
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(
+        matches!(r, Ok(true)),
+        "nothing built must preserve migrated.passed: {r:?}\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-all.child"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(false)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("not_built"));
+    assert_eq!(get_field(judge, "link").and_then(Value::as_str), Some("not_built"));
+    assert_eq!(get_field(judge, "build_errors"), Some(&Value::Array(Vec::new())));
+    assert!(
+        transcript.lines().any(|l| l.starts_with("target=mini-all.child ")
+            && l.contains("build=not_built link=not_built tests=- met=false")),
+        "{transcript}"
+    );
+}
+
+/// Runs `targets::run` through `target_tests::run`:
+/// - `met=true` from the real history point when >90% moved, build/link ok, and tests clean.
+/// - Skipped tests are excluded from `tests=<pass>/<pass+fail>` and printed as `skipped=<n>`.
+/// - The baseline cache key includes the pinned `kiln` commit and invalidates when it moves.
+#[test]
+fn judge_target_tests_reports_met_skipped_format_and_kiln_pin_cache_key() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    // Give `fx.repo/kiln` a real git HEAD so `git_kiln_pin` returns a concrete SHA.
+    let kiln_dir = fx.repo.join("kiln");
+    fs::create_dir_all(&kiln_dir).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&kiln_dir)
+            .env("GIT_AUTHOR_NAME", "test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git(&["init"]);
+    git(&["commit", "--allow-empty", "-m", "pin1"]);
+    let pin1 = git(&["rev-parse", "HEAD"]);
+
+    let benign_patch =
+        "--- tests_T1.txt\n+++ tests_T1.txt\n@@ -1,2 +1,2 @@\n a passed\n-b skipped\n+b skipped\n";
+    let env = tests_fixture(&fx, benign_patch, "");
+    fs::write(fx.layout.src.join("tests_T1.txt"), "a passed\nb skipped\n").unwrap();
+    let opts = target_options(&fx, "mini-tests");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r, Ok(true)), "{r:?}\n{transcript}");
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(true)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(judge, "link").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(judge, "tests_passed").and_then(Value::as_u64), Some(3));
+    assert_eq!(get_field(judge, "tests_total").and_then(Value::as_u64), Some(3));
+    assert_eq!(get_field(judge, "tests_skipped").and_then(Value::as_u64), Some(1));
+    assert_eq!(get_field(judge, "met"), Some(&Value::Bool(true)));
+    assert!(
+        transcript.lines().any(|l| l.starts_with("target=mini-tests ")
+            && l.contains("build=ok link=ok tests=3/3 skipped=1 met=true tests_status=same")),
+        "{transcript}"
+    );
+    let tdoc = tests_doc(&fx);
+    let cache_key_id = get_field(&tdoc, "baseline")
+        .and_then(|b| get_field(b, "cache"))
+        .and_then(Value::as_str)
+        .unwrap();
+    let key_file = fx.repo.join("target/baseline/mini").join(cache_key_id).join("key.txt");
+    let key_text = fs::read_to_string(&key_file).unwrap();
+    assert!(key_text.contains(&format!("kiln {pin1}\n")), "{key_text}");
+
+    // Second run at same kiln pin reuses baseline; advancing kiln pin invalidates it.
+    let (r2, t2) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r2, Ok(true)), "{r2:?}\n{t2}");
+    assert!(t2.contains("baseline: reused"), "{t2}");
+
+    git(&["commit", "--allow-empty", "-m", "pin2"]);
+    let pin2 = git(&["rev-parse", "HEAD"]);
+    assert_ne!(pin1, pin2);
+    let (r3, t3) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r3, Ok(true)), "{r3:?}\n{t3}");
+    assert!(!t3.contains("baseline: reused"), "kiln pin change must bust baseline cache:\n{t3}");
+}
+
+/// Kills M4: `judge.new_failures` records tests that fail after migration while
+/// `judge.lost` records tests missing from the migrated run.
+#[test]
+fn judge_target_tests_separates_new_failures_from_lost_tests() {
+    let fx = target_fixture();
+    let diff_patch = "\
+--- tests_T1.txt
++++ tests_T1.txt
+@@ -1,2 +1,2 @@
+ a passed
+-b passed
++b failed
+--- tests_T2.txt
++++ tests_T2.txt
+@@ -1,2 +1,1 @@
+ c passed
+-d passed
+";
+    let env = tests_fixture(&fx, diff_patch, "");
+    let (r, transcript) = tests_run(&fx, &env, &target_options(&fx, "mini-tests"));
+    assert!(matches!(r, Ok(false)), "{r:?}\n{transcript}");
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-tests"));
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(
+        get_field(judge, "new_failures"),
+        Some(&Value::Array(vec![Value::Str("T1:S.b".to_owned())])),
+        "{judge:?}"
+    );
+    assert_eq!(
+        get_field(judge, "lost"),
+        Some(&Value::Array(vec![Value::Str("T2:S.d".to_owned())])),
+        "{judge:?}"
+    );
+    assert_eq!(get_field(judge, "tests_passed").and_then(Value::as_u64), Some(2));
+    assert_eq!(get_field(judge, "tests_total").and_then(Value::as_u64), Some(3));
+}
+
+/// F8: a test-less slice whose migrated build fails must fail the run
+/// (`Ok(false)`), record `build=fail`/`link=fail`/`met=false` in the result
+/// file and history line, and never exit passing.
+#[test]
+fn judge_run_slice_build_failure_fails_the_run() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let breaking_patch = "\
+--- /dev/null
++++ break_T1
+@@ -0,0 +1 @@
++fail
+";
+    let env = tests_fixture(&fx, breaking_patch, "");
+    let opts = target_options(&fx, "mini-all.child");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(
+        matches!(r, Ok(false)),
+        "a slice whose migrated build fails must fail the run: {r:?}\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-all.child"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(false)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("fail"), "{judge:?}");
+    assert_eq!(get_field(judge, "link").and_then(Value::as_str), Some("fail"), "{judge:?}");
+    assert_eq!(get_field(judge, "met"), Some(&Value::Bool(false)), "{judge:?}");
+    assert!(
+        transcript.lines().any(|l| l.starts_with("target=mini-all.child ")
+            && l.contains("build=fail link=fail tests=- met=false")),
+        "{transcript}"
+    );
+}
+
+/// F9: a test-less slice whose migrated build compiles cleanly but fails at
+/// link (`build=ok link=fail`) must fail the run (`Ok(false)`), record the
+/// undefined symbol, and never exit passing.
+#[test]
+fn judge_run_slice_link_only_failure_fails_the_run() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let link_breaking_patch = "\
+--- /dev/null
++++ linkbreak_T1
+@@ -0,0 +1 @@
++linkfail
+";
+    let env = tests_fixture(&fx, link_breaking_patch, "");
+    let opts = target_options(&fx, "mini-all.child");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(
+        matches!(r, Ok(false)),
+        "a slice whose migrated link fails must fail the run: {r:?}\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-all.child"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(false)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("ok"), "{judge:?}");
+    assert_eq!(get_field(judge, "link").and_then(Value::as_str), Some("fail"), "{judge:?}");
+    assert_eq!(get_field(judge, "met"), Some(&Value::Bool(false)), "{judge:?}");
+    assert_eq!(
+        get_field(judge, "undefined_symbols"),
+        Some(&Value::Array(vec![Value::Str("moved_fn()".to_owned())])),
+        "{judge:?}"
+    );
+    assert!(
+        transcript.lines().any(|l| l.starts_with("target=mini-all.child ")
+            && l.contains("build=ok link=fail tests=- met=false")),
+        "{transcript}"
+    );
+}
+
+/// An extra `closure_targets` entry adds its link closure to the migration
+/// database, is built in both baseline and migrated sides (without running
+/// tests), and survives a cached baseline round-trip.
+#[test]
+fn target_run_with_closure_targets_migrates_builds_and_caches_extra_target() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let extra_reg = "\n[mini-extra]\nbase = \"mini-all\"\ntests = [\"T1\"]\n\
+                     closure_targets = [\"A\", \"B\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                     [[mini-extra.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+    let env = tests_fixture(&fx, "--- a.cpp\n+++ a.cpp\n@@ -1 +1 @@\n-old\n+new\n", extra_reg);
+    fs::write(fx.layout.src.join("a.cpp"), "old\n").unwrap();
+    let opts = target_options(&fx, "mini-extra");
+
+    // Run 1: baseline built and cached, migrated builds T1, A, and B (runs tests only for T1).
+    let (r1, t1) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r1, Ok(true)), "{r1:?}\n{t1}");
+    let doc1 = read_json(&targets::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(get_field(&doc1, "met"), Some(&Value::Bool(true)), "{doc1:?}");
+    let closure1 = get_field(&doc1, "closure").unwrap();
+    let units1: Vec<&str> = get_field(closure1, "units")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(units1.contains(&"ok_tu.cpp"), "{units1:?}");
+    assert!(units1.contains(&"refused_tu.cpp"), "extra closure target unit missing: {units1:?}");
+    assert!(
+        units1.contains(&"verify_rejected_tu.cpp"),
+        "extra closure target unit missing: {units1:?}"
+    );
+    let tdoc1 = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    let extras1 = get_field(&tdoc1, "closure_targets").unwrap().as_array().unwrap();
+    assert_eq!(extras1.len(), 2, "{extras1:?}");
+    assert_eq!(get_field(&extras1[0], "name").and_then(Value::as_str), Some("A"));
+    assert_eq!(get_field(&extras1[0], "status").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(&extras1[0], "closure_units").and_then(Value::as_u64), Some(2));
+    assert_eq!(get_field(&extras1[1], "name").and_then(Value::as_str), Some("B"));
+    assert_eq!(get_field(&extras1[1], "status").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(&extras1[1], "closure_units").and_then(Value::as_u64), Some(3));
+    let bins1 = get_field(&tdoc1, "binaries").unwrap().as_array().unwrap();
+    assert_eq!(bins1.len(), 1, "only T1 runs as a test binary: {bins1:?}");
+    let make_calls1 = fs::read_to_string(fx.stage.join("make-calls")).unwrap();
+    assert_eq!(
+        make_calls1.lines().filter(|l| l.contains(" A ")).count(),
+        2,
+        "expected baseline + migrated builds of extra target A:\n{make_calls1}"
+    );
+    assert_eq!(
+        make_calls1.lines().filter(|l| l.contains(" B ")).count(),
+        2,
+        "expected baseline + migrated builds of extra target B:\n{make_calls1}"
+    );
+
+    // Run 2: cached baseline reused, extra closure target units still selected and built.
+    fs::write(fx.stage.join("make-calls"), "").unwrap();
+    let (r2, t2) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r2, Ok(true)), "{r2:?}\n{t2}");
+    let tdoc2 = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(
+        get_field(get_field(&tdoc2, "baseline").unwrap(), "source").and_then(Value::as_str),
+        Some("cached"),
+        "{tdoc2:?}"
+    );
+    let doc2 = read_json(&targets::result_path(&fx.repo, "mini-extra"));
+    let units2: Vec<&str> = get_field(get_field(&doc2, "closure").unwrap(), "units")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(units2, units1, "cached run must preserve extra closure target units");
+    let make_calls2 = fs::read_to_string(fx.stage.join("make-calls")).unwrap();
+    assert_eq!(
+        make_calls2.lines().filter(|l| l.contains(" A ")).count(),
+        1,
+        "expected only migrated build of extra target A on cached run:\n{make_calls2}"
+    );
+    assert_eq!(
+        make_calls2.lines().filter(|l| l.contains(" B ")).count(),
+        1,
+        "expected only migrated build of extra target B on cached run:\n{make_calls2}"
+    );
+}
+
+/// When a `closure_targets` entry fails to build after migration, the judge
+/// fails the run even when every test binary passes.
+#[test]
+fn target_run_with_failing_closure_target_fails_the_run() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let extra_reg = "\n[mini-extra]\nbase = \"mini-all\"\ntests = [\"T1\"]\n\
+                     closure_targets = [\"A\", \"B\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                     [[mini-extra.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+    let breaking_patch = "\
+--- /dev/null
++++ break_A
+@@ -0,0 +1 @@
++fail
+";
+    let env = tests_fixture(&fx, breaking_patch, extra_reg);
+    let opts = target_options(&fx, "mini-extra");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(
+        matches!(r, Ok(false)),
+        "failing extra closure target must fail the run: {r:?}\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(false)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("fail"), "{judge:?}");
+    let tdoc = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    let tests_summary = get_field(&tdoc, "tests").unwrap();
+    assert_eq!(
+        get_field(tests_summary, "build_failed").and_then(Value::as_u64),
+        Some(1),
+        "{tests_summary:?}"
+    );
+    let extras = get_field(&tdoc, "closure_targets").unwrap().as_array().unwrap();
+    assert_eq!(get_field(&extras[0], "status").and_then(Value::as_str), Some("build_failed"));
+    assert_eq!(get_field(&extras[1], "status").and_then(Value::as_str), Some("ok"));
 }

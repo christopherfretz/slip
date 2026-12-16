@@ -932,6 +932,18 @@ fn run_migrate_plan(
         args.push(a.into());
     }
     args.push(src.into());
+    if !only.is_empty() {
+        for entry in fs::read_dir(src).unwrap() {
+            let p = entry.unwrap().path();
+            if p.extension().and_then(|e| e.to_str()) == Some("cpp")
+                && let Some(name) = p.file_name().and_then(|n| n.to_str())
+                && !only.contains(&name)
+            {
+                args.push("--readonly".into());
+                args.push(p.into());
+            }
+        }
+    }
     args.push("--store".into());
     args.push(root.join("store").into());
     args.push("--rounds-dir".into());
@@ -1229,6 +1241,7 @@ fn design_11_explicit_instantiation_with_shared_header_and_adl() {
 // its surveys for a selection of the two readers alone (T10), and T9 repeats
 // the no-edit outcome with the healthy observer.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
     let InstantiationReaders { root, src, db, store_lock } = instantiation_readers();
     // The other reader test uses the same store. Keep the output overlay around
@@ -1287,20 +1300,26 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
         let bytes = store.latest_run_of_round(&plan_id, Phase::Map, 0).unwrap().unwrap();
         RunRecord::from_bytes(&bytes).unwrap().run.started_unix_ns
     };
-    let first_started = survey_started();
-    let readers = run_migrate_plan(
-        root,
-        src,
-        "--plan",
-        same_plan,
-        &files,
-        Some(DESIGN_11_INSTANTIATION_STAYS),
-        None,
-    );
+    // Narrowing `--only` narrows ownership (excluding `healthy.cpp`), so the
+    // first narrowed run refreshes round-0 shards and the repeat reuses them.
+    let run_narrow = || {
+        run_migrate_plan(
+            root,
+            src,
+            "--plan",
+            same_plan,
+            &files,
+            Some(DESIGN_11_INSTANTIATION_STAYS),
+            None,
+        )
+    };
+    let _seed_narrow = run_narrow();
+    let narrow_started = survey_started();
+    let readers = run_narrow();
     let survey = get_field(get_field(&readers, "phases").unwrap(), "survey").unwrap();
     assert_eq!(get_u64(survey, "peak_rss_max"), Some(0), "both surveys are reused");
     assert_eq!(get_u64(survey, "peak_rss_sum"), Some(0));
-    assert_eq!(survey_started(), first_started);
+    assert_eq!(survey_started(), narrow_started);
     assert_eq!(get_str(&readers, "plan_state"), Some("complete"));
     assert_eq!(get_str(&readers, "stop_reason"), Some("refusal_free"));
     let [round] = rounds_of(&readers) else { panic!("expected one map round") };
@@ -2082,23 +2101,21 @@ fn migrate_run_writes_stay_explanation() {
             let mut cols: Vec<&str> = l.split('\t').collect();
             assert_eq!(cols.len(), 6, "{l}");
             cols.remove(3);
-            let at = cols[4].trim_start_matches("at=").rsplit('/').next().unwrap_or("");
-            format!(
-                "{} {} {} {} at={at}",
-                cols[0],
-                cols[1],
-                cols[2],
-                cols[3].split(':').next().unwrap()
-            )
+            let (prefix, rest) = cols[4]
+                .strip_prefix("decl=")
+                .map_or(("at", cols[4].trim_start_matches("at=")), |r| ("decl", r));
+            let loc = rest.rsplit('/').next().unwrap_or("");
+            let via = cols[3].split(':').next().unwrap();
+            format!("{} {} {} {via} {prefix}={loc}", cols[0], cols[1], cols[2])
         })
         .collect();
     assert_eq!(
         lines,
         [
-            "S2 declared_only legacy::dead(legacy::P) via=0 at=h.h@0",
-            "S2 declared_only legacy::only() via=0 at=h.h@0",
-            "S2 declared_only legacy::t<char>(char) via=0 at=h.h@0",
-            "S2 member[virtual=0,used=1,incomplete=0] legacy::C via=1 at=h.h@0",
+            "S2 declared_only legacy::dead(legacy::P) via=0 decl=h.h",
+            "S2 declared_only legacy::only() via=0 decl=h.h",
+            "S2 declared_only legacy::t<char>(char) via=0 decl=h.h",
+            "S2 member[virtual=0,used=1,incomplete=0] legacy::C via=1 decl=h.h",
             "S3 policy legacy::s() via=0 at=",
             "S7 dependent_to_primary legacy::t via=1 at=",
         ],
@@ -3136,3 +3153,6 @@ int use() { return marker() + keep(); }
     assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
     wp343_verified(tag, &report, &patch);
 }
+
+#[path = "migrate_run/closure_gap.rs"]
+mod closure_gap;

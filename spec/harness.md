@@ -2271,7 +2271,11 @@ in `verified_by_outcome`.
   (`planned`, `bring-up`, `met` or `parked`), all required and non-empty;
   a `parked` target's `why` and `until` (both required for `parked`,
   refused on any other state); the selection,
-  `tests` (test binaries: the union of their link closures) or `only`
+  `tests` (test binaries: the union of their link closures), optional
+  `closure_targets` (extra `CMake` targets whose link closures join a `tests`
+  target's selection and are built by the judge without running as test
+  binaries; requires `tests`, never combined with `only` or overlapping
+  `tests`), or `only`
   (substrings of a unit's path), never both, neither selecting every unit of
   the database; `owned`, `readonly`, `rebuilt` (as `corpus migrate`'s flags,
   with its defaults when empty); `max_rounds` (default 8), `jobs`; `policy`
@@ -2305,9 +2309,10 @@ in `verified_by_outcome`.
   - A target with `tests` configures a scratch build of the corpus
     (`$CARGO_TARGET_DIR/corpus-targets/<target>/`, else `target/`; removed
     after unless `--keep`) with the corpus row's cmake arguments and a file
-    API query, reads the link closure of each test binary as
-    `corpus support-tests` does (`xtask/src/corpus/closure.rs`), takes their
-    union, and removes the `excluded` units (an excluded unit outside the
+    API query, reads the link closure of each test binary and each entry of
+    `closure_targets` as `corpus support-tests` does
+    (`xtask/src/corpus/closure.rs`), takes their union, and removes the
+    `excluded` units (an excluded unit outside the
     closure is an error). The selection is a **filtered compilation
     database**: the corpus database's entries whose `file`, resolved against
     their `directory`, is a selected unit, byte for byte and in order, written
@@ -2316,6 +2321,15 @@ in `verified_by_outcome`.
     Closure units with no database entry are printed and recorded. Such a
     target runs its tests before and after (§6.6.3) unless `--no-tests` or
     `--plan-only` is given.
+  - A target without `tests` runs the build/link judge (`target_tests::run_slice`,
+    §6.6.3) unless `--no-tests` or `--plan-only` is given: after the migration
+    writes `final.patch`, the judge copies the corpus into a scratch `migrated/`
+    tree, applies `final.patch`, verifies read-only paths, seals the sources,
+    configures with the CMake file API, and builds every CMake target whose
+    compiled units overlap the slice's selected units (with link dependencies,
+    dropping subsumed targets). A build or link failure fails the run even when
+    the migration itself passed. When the migration changed nothing, nothing is
+    built (`build=not_built link=not_built`) and the run keeps `migrated.passed`.
   - `--policy <file>` goes to `slip migrate run` when the row has a policy;
     the selection records it (relative to the repository) and, for a
     filtered database, `database: "filtered"`.
@@ -2343,9 +2357,13 @@ in `verified_by_outcome`.
     (the last round's), `policy` (entries asked `/` honoured), `witnesses`
     (ok `/` failed) and `kept` (held `/` via `/` held 0) of §6.6.2, the wall
     time of each phase (`survey`, `plan`,
-    `apply`, `coord`, `clang`, `verify`), `wall`, `rss_sum` and `rss_max`
+    `apply`, `coord`, `clang`, `verify`), judge fields when the judge ran
+    (`build=ok|fail|not_built`, `link=ok|fail|not_built`,
+    `tests=<pass>/<pass+fail>` with `skipped=<n>` for test targets or `tests=-`
+    for test-less targets, and `met=true|false`), `wall`, `rss_sum` and `rss_max`
     (GiB), and `plan_only=true` for a plan-only run; `-` for what the run
-    did not record. A run with tests adds §6.6.3's fields.
+    did not record. A run with tests also prints §6.6.3's comparison fields
+    (using `tests_status=` when `tests=` carries `<pass>/<pass+fail>`).
 - **`sweep --tier <tier>`** runs `run` on every target of the tier that is
   not parked, in the registry's order, each whatever the one before did,
   then prints `<target>: passed`, `failed` or `error: <message>` for each.
@@ -2434,14 +2452,19 @@ migration and compares them test by test (WP-399, generalising WP-364's
   else `target/`) holds `baseline/` and `migrated/`, each a copy of the
   corpus's `src/` (all but `.git`), made read-only, configured with the
   corpus row's cmake arguments and a file API query in its own `build/`.
-  The baseline's codemodel gives each binary's closure (§6.6.1); their
-  union, less `excluded`, is the filtered database the migration runs on.
-  The migration runs beside the baseline's builds.
-- **Builds.** One binary after another, `make -k --output-sync=target <T>`
+  The baseline's codemodel gives each test binary's and each
+  `closure_targets` entry's link closure (§6.6.1); their union, less
+  `excluded`, is the filtered database the migration runs on. The migration
+  runs beside the baseline's builds.
+- **Builds.** One target after another (`tests`, then `closure_targets`),
+  `make -k --output-sync=target <T>`
   under `time -v`, with the caller's `MAKEFLAGS` jobserver and nothing
-  else: the harness passes no `-j` of its own. A baseline binary that
-  builds runs twice, a migrated one once, each with a gtest JSON report,
-  its own `HOME` and `TMPDIR`, and `--test-timeout` (default 1800 s).
+  else: the harness passes no `-j` of its own. Each baseline test binary that
+  builds runs twice, each migrated one once, with a gtest JSON report,
+  its own `HOME` and `TMPDIR`, and `--test-timeout` (default 1800 s). Entries
+  of `closure_targets` are built in both baseline and migrated sides (their
+  build failures count toward `build_failed` and fail the judge verdict),
+  without test runs.
 - **The migrated side** is the copy with the migration's `final.patch`
   applied (`patch -p0`). Every file under a `readonly` entry (the longest
   `owned`/`readonly` entry covering a path decides) must then be
@@ -2471,13 +2494,14 @@ migration and compares them test by test (WP-399, generalising WP-364's
   build records; no trees) is kept under `<root>/<corpus>/<key>/`, the root
   `$SLIP_BUILD_ROOT/baseline` when that is set (checkouts share it), else
   `<target dir>/baseline`, and reused by a later run of the same key, which then builds no baseline.
-  The key is the corpus's fetch stamp (url, tag, commit) and the cmake
+  The key is the corpus's fetch stamp (url, tag, commit), the pinned `kiln`
+  submodule commit (`kiln <sha>`), and the cmake
   arguments the baseline side is configured with, the row's as they are
   now with the side's own directory written `<side>` (not the corpus's
   configure stamp, which a row change without a reconfigure leaves
   behind), the real path and content digest of `cc`, `c++`, `cmake` and
   `make`, the C++ compiler's `--version` and `#include <...>` search list,
-  the test binaries in order and the cache's version; the whole key text is
+  the test binaries in order, any `closure_targets` in order, and the cache's version (`version 2`); the whole key text is
   compared, not only its digest. A new entry removes the entries of the
   same tests under other keys. A corpus without a fetch stamp is not
   cached; `--fresh-baseline` does not reuse. Known limits, not detected:
@@ -2492,10 +2516,19 @@ migration and compares them test by test (WP-399, generalising WP-364's
   `expected_unused`, and per binary its status, build and run records and
   the `identical` count, `differ`, `declared` and `wrong` (test, baseline,
   migrated outcome), flakes and unaccepted units. The migration's own
-  result (§6.6.1) is written as before; the run appends one history line,
-  §6.6.1's with a `tests` object of the counts, also when it ends in an
+  result (§6.6.1) is written as before and gains a `judge` object (`build` and
+  `link` each `ok`, `fail` or `not_built`; `met`, true iff `moved_owned > 90%`,
+  `build == ok`, `link == ok`, and for test targets no test differs from the
+  baseline; `targets`, `build_errors`, `undefined_symbols`, `wall_s`, `cpu_s`,
+  and for test targets `tests_passed`, `tests_total` = `pass + fail`,
+  `tests_skipped` = `skipped + notrun`, `new_failures` and `lost`) plus top-level
+  `met`; the run appends one history line,
+  §6.6.1's with `judge`, `met`, and (for test targets) a `tests` object of the
+  counts, also when it ends in an
   error. The run's line adds the tests' `wrong` to `wrong=` and prints
-  `tests=` (the status), `baseline=`, `binaries=`, `same=`, `differ=`,
+  `build=`, `link=`, `tests=<pass>/<pass+fail>`, `skipped=<n>`, `met=`,
+  `tests_status=` (the status; printed as `tests=` when no judge counts are present),
+  `baseline=`, `binaries=`, `same=`, `differ=`,
   `declared=`, `tests_wrong=`, `flaky=`, `build_failed=`, `not_compiled=`,
   `readonly_edited=` and `frozen_unlisted=`.
 - **Reaping.** Every way out removes both sides' sources, build trees and

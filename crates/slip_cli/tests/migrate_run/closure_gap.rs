@@ -1,0 +1,196 @@
+//! Run-level closure-gap refusal and S2 `decl=` reporting tests.
+//!
+//! An owned C/C++ source file (`.c`/`.cc`/`.cpp`/etc.) that the run never
+//! compiles (neither as a selected main file nor as an included survey input)
+//! makes `migrate run` fail closed before folding or emitting any patch,
+//! listing the uncompiled owned source files. When the defining file is
+//! compiled (or excluded via `--readonly` / narrowed `--owned`), the run
+//! proceeds cleanly; remaining S2 stayers record `decl=<file>` in
+//! `stay-explain.<round>`.
+
+use super::*;
+
+fn run_closure_case(
+    tag: &str,
+    files: &[(&str, &str)],
+    cdb_tus: &[&str],
+    readonly_rels: &[&str],
+) -> (case_scratch::Scratch, PathBuf, i32, String, String) {
+    let root = test_root(tag);
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for (rel, content) in files {
+        let p = src.join(rel);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(&p, content).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), cdb_tus);
+    let mut args = os(&["migrate", "run", "--db"]);
+    args.push(cdb.as_os_str().into());
+    for a in ["--from", "legacy", "--to", "acme", "--owned"] {
+        args.push(a.into());
+    }
+    args.push(src.as_os_str().into());
+    for ro in readonly_rels {
+        args.push("--readonly".into());
+        args.push(src.join(ro).into_os_string());
+    }
+    for (flag, name) in [
+        ("--store", "store"),
+        ("--rounds-dir", "rounds"),
+        ("--summary", "summary.json"),
+        ("--vfs", "vfs.json"),
+        ("--declared", "declared.decl"),
+        ("--patch", "final.patch"),
+    ] {
+        args.push(flag.into());
+        args.push(root.join(name).into_os_string());
+    }
+    args.push("-j".into());
+    args.push("1".into());
+    let (rc, so, se) = run_slip_env(&args, Some("1"));
+    (root, src, rc, so, se)
+}
+
+fn compile_and_link(root: &Path, src: &Path, tus: &[&str], use_vfs: bool) -> i32 {
+    let prog = root.join(if use_vfs { "prog-post" } else { "prog-pre" });
+    let mut clang = oracle::oracle().link();
+    clang.arg("-std=c++20");
+    clang.arg(format!("-I{}", src.display()));
+    if use_vfs {
+        clang.arg("-ivfsoverlay").arg(root.join("vfs.json"));
+    }
+    for tu in tus {
+        clang.arg(src.join(tu));
+    }
+    let out = clang.arg("-o").arg(&prog).output().unwrap();
+    assert!(
+        out.status.success(),
+        "clang++ link failed (use_vfs={use_vfs}):\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    proc::program(&prog).status().unwrap().code().unwrap()
+}
+
+/// Demangle shape: an unused declaration in an owned header whose out-of-line
+/// definition lives in an owned `.cpp` file not compiled by the run. Fails
+/// closed at run level, listing `def.cpp`, and emits no patch.
+#[test]
+fn unused_decl_defined_in_uncompiled_owned_file_refuses_run() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-refuse-unused-decl",
+        &[("h.h", h), ("user.cpp", user), ("def.cpp", def)],
+        &["user.cpp"],
+        &[],
+    );
+    assert_eq!(rc, 2, "must refuse uncompiled owned source (stdout={so}\nstderr={se})");
+    assert!(se.contains("closure_gap"), "stderr must name closure_gap: {se}");
+    assert!(se.contains("def.cpp"), "stderr must list uncompiled def.cpp: {se}");
+    assert!(!root.join("final.patch").exists(), "refused run must emit no patch");
+}
+
+/// Member shape: an owned class defined in a header whose unused member is
+/// defined out of line in an owned `.cpp` file not compiled by the run. Fails
+/// closed at run level, listing `v.cpp`, and emits no patch.
+#[test]
+fn class_with_member_defined_in_uncompiled_owned_file_refuses_run() {
+    let v_h = "#pragma once\nnamespace legacy {\nstruct Value {\n  int f();\n};\n}\n";
+    let t = "#include \"v.h\"\nint main() { legacy::Value v; (void)v; return 0; }\n";
+    let v_cpp = "#include \"v.h\"\nnamespace legacy {\nint Value::f() { return 41; }\n}\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-refuse-unused-member",
+        &[("v.h", v_h), ("t.cpp", t), ("v.cpp", v_cpp)],
+        &["t.cpp"],
+        &[],
+    );
+    assert_eq!(rc, 2, "must refuse uncompiled owned source (stdout={so}\nstderr={se})");
+    assert!(se.contains("closure_gap"), "stderr must name closure_gap: {se}");
+    assert!(se.contains("v.cpp"), "stderr must list uncompiled v.cpp: {se}");
+    assert!(!root.join("final.patch").exists(), "refused run must emit no patch");
+}
+
+/// Passing twin: when `def.cpp` is compiled in the run, both declarations and
+/// definitions move together, and the post image compiles, links, and runs.
+#[test]
+fn compiled_defining_file_in_run_moves_and_links() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let (root, src, rc, so, se) = run_closure_case(
+        "cg-compiled-def",
+        &[("h.h", h), ("user.cpp", user), ("def.cpp", def)],
+        &["user.cpp", "def.cpp"],
+        &[],
+    );
+    assert_eq!(rc, 0, "stdout={so}\nstderr={se}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace acme"), "{patch}");
+    assert_eq!(compile_and_link(&root, &src, &["user.cpp", "def.cpp"], false), 0);
+    assert_eq!(compile_and_link(&root, &src, &["user.cpp", "def.cpp"], true), 0);
+}
+
+/// Uncompiled sources under `--readonly` (e.g. target-specific C files) and
+/// sources compiled via `#include` (e.g. unity builds like `gtest-all.cc`)
+/// do not trigger a closure-gap refusal.
+#[test]
+fn readonly_uncompiled_source_and_included_source_do_not_refuse() {
+    let h = "#pragma once\nnamespace legacy {\nint helper();\n}\n";
+    let part_cc = "#include \"h.h\"\nnamespace legacy { int helper() { return 7; } }\n";
+    let all_cc = "#include \"part.cc\"\nint main() { return legacy::helper() == 7 ? 0 : 1; }\n";
+    let ro_c = "int platform_only(void) { return 0; }\n";
+    let (root, src, rc, so, se) = run_closure_case(
+        "cg-ro-and-included",
+        &[("h.h", h), ("part.cc", part_cc), ("all.cc", all_cc), ("ro/plat.c", ro_c)],
+        &["all.cc"],
+        &["ro"],
+    );
+    assert_eq!(rc, 0, "stdout={so}\nstderr={se}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace acme"), "{patch}");
+    assert_eq!(compile_and_link(&root, &src, &["all.cc"], true), 0);
+}
+
+/// An owned header declaration whose definition lives outside `--owned` stays
+/// by S2 and names its declaring file with `decl=<file>` in `stay-explain`.
+#[test]
+fn s2_stayer_reports_decl_file_in_stay_explain() {
+    let h = "#pragma once\nnamespace legacy {\nint external_fn();\ninline int mover() { return 1; }\n}\n";
+    let user =
+        "#include \"h.h\"\nint main() { return legacy::external_fn() + legacy::mover() - 42; }\n";
+    let (root, src, rc, so, se) =
+        run_closure_case("cg-s2-decl", &[("h.h", h), ("user.cpp", user)], &["user.cpp"], &[]);
+    assert_eq!(rc, 0, "stdout={so}\nstderr={se}");
+    let ext = root.join("ext.cpp");
+    fs::write(&ext, "namespace legacy { int external_fn() { return 41; } }\n").unwrap();
+    let explain = fs::read_to_string(root.join("store/stay-explain.1")).unwrap();
+    let s2_line = explain
+        .lines()
+        .find(|l| l.starts_with("S2\tdeclared_only\tlegacy::external_fn()"))
+        .unwrap_or_else(|| panic!("missing S2 line in stay-explain:\n{explain}"));
+    assert!(s2_line.contains("\tdecl="), "S2 row must use decl=<file>: {s2_line}");
+    assert!(s2_line.ends_with("h.h"), "S2 row must name declaring header h.h: {s2_line}");
+
+    // Post image links cleanly against external unowned provider.
+    let prog = root.join("prog-ext");
+    let out = oracle::oracle()
+        .link()
+        .arg("-std=c++20")
+        .arg(format!("-I{}", src.display()))
+        .arg("-ivfsoverlay")
+        .arg(root.join("vfs.json"))
+        .arg(src.join("user.cpp"))
+        .arg(&ext)
+        .arg("-o")
+        .arg(&prog)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(proc::program(&prog).status().unwrap().code(), Some(0));
+}

@@ -11,6 +11,8 @@
 #   tests         test binaries (CMake targets): the selection is the union of
 #                 their link closures, from the CMake file API, passed to
 #                 `slip` as a filtered compilation database
+#   closure_targets  extra CMake targets whose link closures join the selection
+#                 and are built by the judge without running as test binaries
 #   only          substrings of a unit's path: the selection of a target
 #                 without tests (one or the other, never both; neither selects
 #                 every unit of the database)
@@ -44,12 +46,23 @@
 # ---------------------------------------------------------------------------
 # Lines without tests: `corpus migrate`'s selections
 
-[lib-support-slice]               # the curve: llvm/lib/Support
+[lib-support-slice]               # the curve: llvm/lib/Support + link closure (lib/Demangle)
 corpus = "llvm"
 from = "llvm"
 to = "mason"
-only = ["llvm/lib/Support/"]
-owned = ["src/llvm"]
+only = ["llvm/lib/Support/", "llvm/lib/Demangle/"]
+owned = [
+    "src/llvm/include/llvm/ADT",
+    "src/llvm/include/llvm/Config",
+    "src/llvm/include/llvm/Demangle",
+    "src/llvm/include/llvm/Support",
+    "src/llvm/lib/Demangle",
+    "src/llvm/lib/Support",
+]
+readonly = [
+    "src/llvm/lib/Support/BLAKE3",
+    "src/llvm/lib/Support/rpmalloc",
+]
 rebuilt = ["build"]
 tier = "manual"
 state = "planned"
@@ -57,6 +70,11 @@ state = "planned"
 [lib-ir-slice]                    # the diagnostic lib/IR slice
 base = "lib-support-slice"
 only = ["llvm/lib/IR/"]
+owned = [
+    "src/llvm/include/llvm/IR",
+    "src/llvm/lib/IR",
+]
+readonly = []
 tier = "manual"
 state = "planned"
 
@@ -68,8 +86,42 @@ corpus = "llvm"
 from = "llvm"
 to = "mason"
 tests = ["SupportTests"]
-owned = ["src/llvm", "src/third-party/unittest"]
-readonly = []
+closure_targets = ["LLVMCore"]
+owned = [
+    "src/llvm/include/llvm/ADT",
+    "src/llvm/include/llvm/BinaryFormat",
+    "src/llvm/include/llvm/Bitstream",
+    "src/llvm/include/llvm/Config",
+    "src/llvm/include/llvm/Demangle",
+    "src/llvm/include/llvm/IR",
+    "src/llvm/include/llvm/Object",
+    "src/llvm/include/llvm/Remarks",
+    "src/llvm/include/llvm/Support",
+    "src/llvm/include/llvm/TargetParser",
+    "src/llvm/include/llvm/Testing/Support",
+    "src/llvm/include/llvm/InitializePasses.h",
+    "src/llvm/include/llvm/Pass.h",
+    "src/llvm/include/llvm/PassAnalysisSupport.h",
+    "src/llvm/include/llvm/PassInfo.h",
+    "src/llvm/include/llvm/PassRegistry.h",
+    "src/llvm/include/llvm/PassSupport.h",
+    "src/llvm/lib/BinaryFormat",
+    "src/llvm/lib/Bitstream",
+    "src/llvm/lib/Demangle",
+    "src/llvm/lib/IR",
+    "src/llvm/lib/Remarks",
+    "src/llvm/lib/Support",
+    "src/llvm/lib/TargetParser",
+    "src/llvm/lib/Testing/Support",
+    "src/llvm/unittests/Support",
+    "src/third-party/unittest",
+]
+readonly = [
+    "src/llvm/lib/Support/BLAKE3",
+    "src/llvm/lib/Support/rpmalloc",
+    "src/third-party/unittest/googlemock/src/gmock_main.cc",
+    "src/third-party/unittest/googletest/src/gtest_main.cc",
+]
 rebuilt = ["build"]
 tier = "landing"
 state = "planned"
@@ -79,17 +131,26 @@ max_rounds = 12
 [adt]                             # A1
 base = "support"
 tests = ["ADTTests"]
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
 tier = "daily"
 state = "planned"
 
 [ir-small]                        # A3
 base = "support"
 tests = ["AsmParserTests", "SandboxIRTests", "RemarksTests"]
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
 tier = "daily"
 state = "planned"
 
 [leaves]                          # A2
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
 tests = [
     "DemangleTests",
     "BitstreamTests",
@@ -113,6 +174,9 @@ state = "planned"
 
 [object]                          # A4
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
 tests = [
     "ObjectTests",
     "ObjectYAMLTests",
@@ -126,6 +190,9 @@ state = "planned"
 
 [debuginfo]                       # A5
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
 tests = [
     "DebugInfoGSYMTests",
     "DebugInfoPDBTests",
@@ -139,12 +206,18 @@ state = "planned"
 
 [analysis]                        # A6
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
 tests = ["BitcodeTests", "LinkerTests", "VectorizeTests", "FuzzMutateTests", "IPOTests"]
 tier = "weekly"
 state = "planned"
 
 [passes]                          # A7
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
 tests = [
     "IRTests",
     "AnalysisTests",
@@ -160,6 +233,9 @@ state = "planned"
 
 [codegen]                         # A8
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
 tests = [
     "CodeGenTests",
     "GlobalISelTests",
@@ -199,6 +275,7 @@ state = "planned"
 [tp.dependency-stays]             # B2: a dependency never migrates
 base = "support"
 tests = ["TargetParserTests", "SupportTests"]
+closure_targets = []
 owned = [
     "src/llvm/lib/TargetParser",
     "src/llvm/include/llvm/TargetParser",
