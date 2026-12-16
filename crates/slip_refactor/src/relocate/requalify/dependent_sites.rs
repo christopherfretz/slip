@@ -201,10 +201,8 @@ pub(super) fn check<'u, L: BasisPartLoader>(
 
     let session_holder =
         retained::session(unit, rule, world, rows, (after_image, &[]), allow_covered_nominations)?;
-    let session = session_holder
-        .as_ref()
-        .and_then(|plan| plan.for_spelling(false))
-        .and_then(|res| res.as_ref().ok());
+    let session =
+        session_holder.as_ref().and_then(|plan| plan.for_spelling(false)).and_then(Result::ok);
 
     for site in split_sites {
         let Some(session) = session else {

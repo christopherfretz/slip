@@ -413,6 +413,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             cmdline_skipped_groups: Vec::new(),
             predefine_skipped_includes: 0,
             cmdline_once_guard_skips: 0,
+            admitted_sets: BTreeSet::new(),
             relaxed: Vec::new(),
             attempts: Vec::new(),
             relax_missing: Vec::new(),

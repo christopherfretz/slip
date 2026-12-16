@@ -1236,16 +1236,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
                 // A-applied can later withdraw a claim that relied on a using-shadow.
                 independent_nomination(&rows, id)
-                    && retained::required_nomination(
-                        unit,
-                        session,
-                        after_image,
-                        &kept_rooted,
-                        id,
-                    )
-                    .is_some_and(|(site, spelling)| {
-                        delivers_nomination(id, site, &spelling, &claims, builder)
-                    })
+                    && retained::required_nomination(unit, session, after_image, &kept_rooted, id)
+                        .is_some_and(|(site, spelling)| {
+                            delivers_nomination(id, site, &spelling, &claims, builder)
+                        })
             });
             if !guarded_delivered || !respelled_delivered {
                 // Regenerate the claims without assuming undeclared edits. In

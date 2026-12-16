@@ -355,6 +355,7 @@ fn s8_5_cause_counters() {
         cmdline_skipped_groups: Vec::new(),
         predefine_skipped_includes: 0,
         cmdline_once_guard_skips: 0,
+        admitted_sets: std::collections::BTreeSet::new(),
     };
     let got: Vec<(String, u64)> =
         counters(&output).into_iter().map(|c| (c.name, c.value)).collect();

@@ -363,16 +363,14 @@ fn project<'u>(
     }
     let mut roots: Vec<_> = openings.iter().map(|&(root, _)| root).collect();
     roots.sort_unstable();
-    RequalSession::with_retained_openings_options(
-        ast, sm, pp, &roots, new_root, additions, options,
-    )
-    .map_err(|reason| SplitSegmentRefusal {
-        segment: None,
-        opening: None,
-        boundary: None,
-        decl: None,
-        reason,
-    })
+    RequalSession::with_retained_openings_options(ast, sm, pp, &roots, new_root, additions, options)
+        .map_err(|reason| SplitSegmentRefusal {
+            segment: None,
+            opening: None,
+            boundary: None,
+            decl: None,
+            reason,
+        })
 }
 
 type GuardedPair<'a> = (DeclId, WrittenRefId, Site, Loc, &'a [Symbol]);
@@ -507,24 +505,11 @@ pub(super) fn session<'u>(
     }) {
         return Ok(None);
     }
-    let old_root = ast.symbols().intern(old_root);
-    let mut retargets = Vec::new();
-    for (&decl, applied) in after_image {
-        match &applied.edit {
-            edit @ UdirEdit::Retarget { .. } => retargets.push((decl, edit)),
-            UdirEdit::RefuseVisibility { .. } => return Ok(None),
-            UdirEdit::Pair { .. } => {}
-        }
-    }
-    let using_only = !retargets.is_empty();
-    if using_only
-        && !rows.iter().any(|row| {
-            row.id == row.terminal
-                && spell::checked_using(ast, ast.written_refs.get(row.id), row.body.is_some())
-        })
-    {
+    let Some(retargets) = collect_retargets(unit, rows, after_image) else {
         return Ok(None);
-    }
+    };
+    let old_root = ast.symbols().intern(old_root);
+    let using_only = !retargets.is_empty();
     let refuse = |reason| {
         (!using_only).then_some(PlanSession {
             proof: Err(reason),
@@ -577,24 +562,16 @@ pub(super) fn session<'u>(
     // The remaining rows depend on exact replacement claims from the caller.
     let retained_nominations: Vec<_> =
         session.respelled_directives().into_iter().filter(|id| !retargeted.contains(id)).collect();
-    // A split projection may assume that an existing nomination is rooted.
-    // An active rooted pair or a rooted follower can supply that edit. The
-    // caller checks its exact replacement claim before using this pass's
-    // declarator spellings.
-    if let Some(directive) = retained_nominations.iter().copied().find(|&id| {
-        if guarded_pair.as_ref().is_some_and(|(row, _, _)| *row == id) {
-            return false;
-        }
-        !allow_covered_nominations
-            || required_nomination(unit, &session, after_image, kept_rooted, id).is_none()
-    }) {
-        return Ok(refuse(SplitSegmentRefusal {
-            segment: None,
-            opening: None,
-            boundary: None,
-            decl: ast.written_refs.get(directive).enclosing,
-            reason: RequalReason::DirectiveNomination,
-        }));
+    if let Some(refusal) = unapproved_nomination_refusal(
+        unit,
+        &session,
+        after_image,
+        kept_rooted,
+        &retained_nominations,
+        guarded_pair.as_ref().map(|(row, _, _)| *row),
+        allow_covered_nominations,
+    ) {
+        return Ok(refuse(refusal));
     }
     let segments = projection.as_ref().map_or(&[][..], |p| p.segments.as_slice());
     if !certify_session(unit, &session, segments, &additions) {
@@ -607,6 +584,56 @@ pub(super) fn session<'u>(
         }));
     }
     Ok(Some(PlanSession { proof: Ok(session), using_only, retained_nominations, guarded_pair }))
+}
+
+fn collect_retargets<'a>(
+    unit: &Unit<'_>,
+    rows: &[Row],
+    after_image: &'a AfterImage,
+) -> Option<Vec<(DeclId, &'a UdirEdit)>> {
+    let ast = unit.ast();
+    let mut retargets = Vec::new();
+    for (&decl, applied) in after_image {
+        match &applied.edit {
+            edit @ UdirEdit::Retarget { .. } => retargets.push((decl, edit)),
+            UdirEdit::RefuseVisibility { .. } => return None,
+            UdirEdit::Pair { .. } => {}
+        }
+    }
+    if !retargets.is_empty()
+        && !rows.iter().any(|row| {
+            row.id == row.terminal
+                && spell::checked_using(ast, ast.written_refs.get(row.id), row.body.is_some())
+        })
+    {
+        return None;
+    }
+    Some(retargets)
+}
+
+fn unapproved_nomination_refusal(
+    unit: &Unit<'_>,
+    session: &RequalSession<'_, '_>,
+    after_image: &AfterImage,
+    kept_rooted: &[(DeclId, Vec<DeclId>)],
+    retained_nominations: &[WrittenRefId],
+    guarded_row: Option<WrittenRefId>,
+    allow_covered_nominations: bool,
+) -> Option<SplitSegmentRefusal> {
+    let directive = retained_nominations.iter().copied().find(|&id| {
+        if guarded_row == Some(id) {
+            return false;
+        }
+        !allow_covered_nominations
+            || required_nomination(unit, session, after_image, kept_rooted, id).is_none()
+    })?;
+    Some(SplitSegmentRefusal {
+        segment: None,
+        opening: None,
+        boundary: None,
+        decl: unit.ast().written_refs.get(directive).enclosing,
+        reason: RequalReason::DirectiveNomination,
+    })
 }
 
 fn certify_session(

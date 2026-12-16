@@ -652,9 +652,9 @@ int main() { return legacy::holder(legacy::X{}) - 1 + legacy::mover_a() + legacy
 }
 
 /// Regression for `fold: unit_unknown` on internal-linkage holders: when a
-/// holder template inside an anonymous namespace is pinned by
-/// `DependentSiteRefused`, it must emit the fold's `local_unit_key` (via
-/// `unit_key`), never the raw `keys.key_id`.
+/// `static` function-template holder is pinned by `DependentSiteRefused`, it
+/// must emit the fold's `local_unit_key` (via `unit_key`), never the raw
+/// `keys.key_id`.
 #[test]
 fn unit2_internal_linkage_holder_pin_uses_local_unit_key() {
     let code = r"namespace acme {
@@ -665,9 +665,7 @@ struct X {};
 struct P {};
 inline int g(X) { return 1; }
 inline int g(P) { return 2; }
-namespace {
-template <class T> int local_holder(T t) { return g(t); }
-}
+template <class T> static int local_holder(T t) { return g(t); }
 inline int unrelated() { return 0; }
 }
 int main() { return legacy::local_holder(legacy::X{}) - 1 + legacy::unrelated(); }

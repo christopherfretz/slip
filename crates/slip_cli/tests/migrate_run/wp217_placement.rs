@@ -420,12 +420,11 @@ fn assert_rediscovery_receipts(report: &Value, active: bool) {
         &[Value::Str("WP217_SEED".into())]
     );
     assert!(
-        get_field(a5, "refused")
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| get_str(row, "name") == Some("WP217_FALLBACK")),
+        get_field(a5, "refused").unwrap().as_array().unwrap().iter().any(|row| get_str(
+            row, "name"
+        ) == Some(
+            "WP217_FALLBACK"
+        )),
         "{a5:?}"
     );
     let a6 = get_field(assumptions, "a6").unwrap();
