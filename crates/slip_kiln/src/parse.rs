@@ -3,7 +3,7 @@
 //! (`spec/model.md` §8, §8.4, `spec/exec.md` §5.1). Work packages WP-010,
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -34,8 +34,7 @@ use crate::openings::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
 };
 use kiln_driver::{
-    AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions,
-    PlacementHazardReport, PlacementReason,
+    AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions, PlacementReason,
 };
 
 /// What the front end of [`parse_observer_with`] keeps beyond what the
@@ -89,22 +88,7 @@ pub struct ParseOptions<'a> {
     pub placement_checks: Option<&'a crate::placement_checks::Policy<'a>>,
     /// Fixed survey policy when the same parse also plans edits for this round.
     pub fact_placement: Option<PlacementPolicy<'a>>,
-    /// Collect full Kiln hazard reports for refused placement queries.
-    pub placement_census: bool,
 }
-
-/// The placement census reports each refused cut once per query kind and observer.
-#[derive(Debug)]
-pub struct PlacementCensusCut {
-    pub query: &'static str,
-    pub file: String,
-    pub offset: u32,
-    pub refusal: PlacementReason,
-    pub kiln_refusal: Option<PlacementReason>,
-    pub report: Option<PlacementHazardReport>,
-}
-
-type PlacementCensus = BTreeMap<(&'static str, FileId, u32), PlacementCensusCut>;
 
 /// The placement options and the receipts for the answers that use them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -478,7 +462,6 @@ pub struct Unit<'r> {
     placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
     fact_placement: Option<PlacementPolicy<'r>>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
-    placement_census: Option<std::sync::Mutex<PlacementCensus>>,
 }
 
 impl<'r> Unit<'r> {
@@ -520,7 +503,6 @@ impl<'r> Unit<'r> {
             placement_checks: None,
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
-            placement_census: None,
         }
     }
 
@@ -722,7 +704,7 @@ impl<'r> Unit<'r> {
         file: FileId,
         offset: u32,
     ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
-        self.placement_at("edit", file, offset, self.placement_options(), self.placement_checks)
+        self.placement_at(file, offset, self.placement_options(), self.placement_checks)
     }
 
     /// Survey witnesses must use identical placement policy in the fold and its recheck.
@@ -737,12 +719,11 @@ impl<'r> Unit<'r> {
             .map_or((self.placement_options(), self.placement_checks), |policy| {
                 (policy.options, policy.checks.as_ref())
             });
-        self.placement_at("fact", file, offset, options, checks)
+        self.placement_at(file, offset, options, checks)
     }
 
     fn placement_at(
         &self,
-        query: &'static str,
         file: FileId,
         offset: u32,
         options: &PlacementOptions,
@@ -753,8 +734,7 @@ impl<'r> Unit<'r> {
                 self.ast, self.sm, pp, file, offset, options,
             )
         });
-        let kiln_refusal = placement.as_ref().err().copied();
-        let result = placement.and_then(|answer| {
+        placement.and_then(|answer| {
             let key = || crate::placement_checks::direct(self, file, offset).into_iter().collect();
             if !self.check_placement(
                 options,
@@ -766,34 +746,6 @@ impl<'r> Unit<'r> {
                 return Err(PlacementReason::UnknownText);
             }
             Ok(answer)
-        });
-        if let Err(refusal) = result
-            && let Some(census) = &self.placement_census
-        {
-            census
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry((query, file, offset))
-                .or_insert_with(|| PlacementCensusCut {
-                    query,
-                    file: self.sm.file_name(file).to_owned(),
-                    offset,
-                    refusal,
-                    kiln_refusal,
-                    report: self.pp_record.map(|pp| {
-                        kiln_driver::placement_hazards(self.ast, self.sm, pp, file, offset, options)
-                    }),
-                });
-        }
-        result
-    }
-
-    /// Takes the diagnostic-only reports after mapping the observer.
-    pub fn take_placement_census(&self) -> Vec<PlacementCensusCut> {
-        self.placement_census.as_ref().map_or_else(Vec::new, |census| {
-            std::mem::take(&mut *census.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
-                .into_values()
-                .collect()
         })
     }
 
@@ -1134,7 +1086,6 @@ fn parse_observer_hooked<R: Send>(
             placement_checks: options.placement_checks,
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
-            placement_census: options.placement_census.then(std::sync::Mutex::default),
         };
         let value = f(&unit);
         let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
@@ -1761,10 +1712,11 @@ mod tests {
     // recognition), WP-5217 (333, conditional placement checks), and
     // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
     // (335, selection coverage), WP-5232 (336, deduction input provenance),
-    // and WP-5268 (337, the transient using-declaration ID in diagnostics).
+    // and WP-5094/WP-5084/WP-5301/WP-5380 (337..345, satisfaction/constexpr
+    // evidence and transitive skipped-include closure).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-337");
+        let base = test_dir("pch-345");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1783,8 +1735,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &337u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x7b37_0a08_1dbc_392eu64.to_le_bytes());
+        assert_eq!(&header[..4], &345u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xe3a7_898f_14d4_490du64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1833,7 +1785,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &215u32.to_le_bytes(), "expected current image format 215");
+        assert_eq!(&img.bytes[..4], &223u32.to_le_bytes(), "expected current image format 223");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1846,8 +1798,23 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln WP-5232 adds function-template deduction-input provenance.
-        img.bytes[..4].copy_from_slice(&214u32.to_le_bytes());
+        // Kiln image format advanced through WP-5380 to 223. Since Kiln
+        // WP-5111, a source capsule with an incompatible declaration image
+        // replays its source instead of diagnosing, while a truncated image
+        // section that bypasses the header gate still fails in sema with
+        // `unsupported version`.
+        img.bytes[..4].copy_from_slice(&222u32.to_le_bytes());
+        std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
+        let replayed = parse_with_pcm(&old_pcm);
+        assert_eq!(replayed.outcome.status, Status::Ok, "{:?}", replayed.outcome);
+        assert_eq!(replayed.outcome.errors, 0, "{:?}", replayed.outcome);
+
+        let img = capsule
+            .sections
+            .iter_mut()
+            .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
+            .expect("precompiled module carries SECTION_IMAGE");
+        img.bytes = 222u32.to_le_bytes().to_vec();
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

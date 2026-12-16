@@ -101,7 +101,9 @@ fn wp194_b_q2c_nested_owned_macros() {
     );
 }
 
-// crates/slip_refactor/tests/zz_review194b.rs:368
+// WP-5217 R2: the live CAT(name, space) paste forms a scope keyword.
+// Both macro-written namespace openings require placement that Kiln
+// cannot certify across the pasted token.
 #[test]
 fn wp194_b_q2d_paste_forms_namespace() {
     pin(

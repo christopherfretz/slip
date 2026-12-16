@@ -1012,7 +1012,12 @@ fn wp448_rooted_follower_needs_no_pair_of_its_own() {
     let (patch, report, summary) = wp448_follower_fixture("wp448-rooted-follower", "");
     assert_eq!(get_u64(&summary, "rounds_run"), Some(1), "{summary:?}");
     assert!(patch.contains("+using namespace legacy; using namespace ::acme;"), "{patch}");
-    assert!(patch.contains("+using namespace ::legacy::detail;"), "{patch}");
+    // The retained declarator assumes a plain directive nomination. The exact
+    // same unqualified token must get a rooted replacement in the final image.
+    assert!(
+        patch.contains("\n-using namespace detail;\n+using namespace ::legacy::detail;\n"),
+        "{patch}"
+    );
     assert!(patch.contains("+Big legacy::detail::Big::operator+(long b) const"), "{patch}");
     assert!(!patch.contains("using namespace ::acme::detail;"), "{patch}");
     wp343_verified("wp448-rooted-follower", &report, &patch);

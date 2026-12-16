@@ -405,19 +405,25 @@ impl<'u> World<'u> {
         !self.refused.is_empty()
     }
 
-    /// The block claim that prevents a split session, when there is exactly
-    /// one refused root and its physical anchor is known.
-    pub(super) fn split_blocker(&self, unit: &Unit<'_>) -> Option<(FileId, u64, u64)> {
-        let root = *self.refused.iter().next()?;
-        if self.refused.len() != 1 || !self.roots.contains_key(&root) {
+    /// Physical anchors of every refused opening under the root, when every
+    /// refused opening can be anchored. Returns `None` if there are no refused
+    /// openings or any refused opening cannot be anchored (fail closed).
+    pub(super) fn split_blockers(&self, unit: &Unit<'_>) -> Option<Vec<(FileId, u64, u64)>> {
+        if self.refused.is_empty() {
             return None;
         }
-        let extent = self.ast.decl_extents.get(root)?;
-        let (open_file, open_offset) = opening_start(self.sm, extent.full)?;
-        let close = opening_file_span(self.sm, extent.full).map(|(_, _, hi)| hi);
-        let (file, lo, hi, _, _) =
-            opening_anchor(unit, extent.full.lo, open_file, open_offset, close);
-        Some((file, lo, hi))
+        let mut blockers = Vec::with_capacity(self.refused.len());
+        for &opening in &self.refused {
+            let extent = self.ast.decl_extents.get(opening)?;
+            let (open_file, open_offset) = opening_start(self.sm, extent.full)?;
+            let close = opening_file_span(self.sm, extent.full).map(|(_, _, hi)| hi);
+            let (file, lo, hi, _, _) =
+                opening_anchor(unit, extent.full.lo, open_file, open_offset, close);
+            blockers.push((file, lo, hi));
+        }
+        blockers.sort_unstable();
+        blockers.dedup();
+        Some(blockers)
     }
 
     /// Every opening the plan renames, along with its W1 runs when it wraps.
@@ -834,7 +840,7 @@ mod tests {
     use slip_model::edits::{Reason, tiers};
 
     #[test]
-    fn wp218_split_session_requires_a_single_refused_root() {
+    fn wp218_split_session_collects_all_refused_openings() {
         let scratch = Scratch::in_test_root_or_temp("wp218-blockers").unwrap();
         let tree = Tree::new(
             &scratch,
@@ -856,9 +862,12 @@ mod tests {
                     rebuilt: vec![],
                 };
                 let mut builder = MigrateClaimBuilder::new();
+                let world0 = World::build(unit, &rule, &own, &builder).unwrap();
+                assert_eq!(world0.split_blockers(unit), None);
                 let roots: Vec<_> = unit.ast().namespace_defs().collect();
                 assert_eq!(roots.len(), 2);
-                for (i, root) in roots.into_iter().enumerate() {
+                let mut expected = Vec::new();
+                for root in roots {
                     let extent = unit.ast().decl_extents.get(root.decl).unwrap();
                     let (open_file, offset) = opening_start(unit.sm(), extent.full).unwrap();
                     let close = opening_file_span(unit.sm(), extent.full).map(|(_, _, hi)| hi);
@@ -878,8 +887,10 @@ mod tests {
                             &|id| (id == file).then(|| input.clone()),
                         )
                         .unwrap();
+                    expected.push((file, lo, hi));
+                    expected.sort_unstable();
                     let world = World::build(unit, &rule, &own, &builder).unwrap();
-                    assert_eq!(world.split_blocker(unit), (i == 0).then_some((file, lo, hi)));
+                    assert_eq!(world.split_blockers(unit), Some(expected.clone()));
                 }
             })
             .unwrap();
