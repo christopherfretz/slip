@@ -269,50 +269,6 @@ fn reverse(tu: &TuLinkage, subjects: &Subjects) -> BTreeMap<(usize, usize), BTre
     pins
 }
 
-// Kiln -1842 R1 F1 reports deleted constructors of anonymous unions
-// as patterns on the enclosing class. R2 still does this for anonymous
-// structs. The symbol has no child DeclId. Until both are fixed, veto
-// these constructor groups only when the linkage names change.
-fn suspect_anonymous_pattern(
-    ast: &slip_kiln::kiln::ast::Ast,
-    row: &slip_kiln::kiln::linkage::LinkageEntity,
-    symbol: &slip_kiln::kiln::linkage::LinkageSymbol,
-) -> bool {
-    use slip_kiln::kiln::ast::decl::{DeclKind, Defaulted};
-    use slip_kiln::kiln::linkage::{Emission, LinkageKind, LinkageVariant, OnUse, ProviderKind};
-
-    if row.kind != LinkageKind::Class
-        || !matches!(symbol.variant, LinkageVariant::C1 | LinkageVariant::C2)
-        || symbol.emission != Emission::OnUse(OnUse::NotUserProvided)
-        || symbol.provider_kind != Some(ProviderKind::Pattern)
-    {
-        return false;
-    }
-    // The enclosing row also collects symbols from unnamed record types
-    // at any depth, including unnamed types used for named fields.
-    let mut pending = vec![ast.definition(row.decl).unwrap_or(row.decl)];
-    while let Some(owner) = pending.pop() {
-        for member in ast.members(owner) {
-            if !ast.decls.get(member).name().is_empty() || ast.decls.record(member).is_none() {
-                continue;
-            }
-            if ast.is_anonymous_record(member)
-                && ast.members(member).any(|d| {
-                    ast.decls.get(d).kind() == DeclKind::CXXConstructor
-                        && ast
-                            .decls
-                            .function(d)
-                            .is_some_and(|f| f.spec.defaulted() == Defaulted::Implicit)
-                })
-            {
-                return true;
-            }
-            pending.push(member);
-        }
-    }
-    false
-}
-
 fn record(
     input: &Input<'_>,
     declared: &Declared,
@@ -382,10 +338,6 @@ fn record(
             // source and unit can discharge its obligation.
             let pattern = symbol.provider_kind == Some(ProviderKind::Pattern);
             let conditional = match symbol.emission {
-                Emission::OnUse(_) if suspect_anonymous_pattern(input.ast, row, symbol) => {
-                    group.emission.uncertain = true;
-                    None
-                }
                 Emission::Always(_) => Some(false),
                 Emission::OnUse(_) => Some(true),
                 // An implicit static member may have a generic definition
@@ -465,12 +417,25 @@ mod tests {
         transition_rule(before, after, "legacy", "acme")
     }
 
+    fn try_transition(before: &str, after: &str) -> Result<slip_verify::abi::Findings, String> {
+        try_transition_rule(before, after, "legacy", "acme")
+    }
+
     fn transition_rule(
         before: &str,
         after: &str,
         from: &str,
         to: &str,
     ) -> slip_verify::abi::Findings {
+        try_transition_rule(before, after, from, to).unwrap()
+    }
+
+    fn try_transition_rule(
+        before: &str,
+        after: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<slip_verify::abi::Findings, String> {
         let root = case_scratch::Scratch::in_test_root_or_temp("wp453-pair")
             .unwrap()
             .canonicalized()
@@ -499,19 +464,20 @@ mod tests {
             })
             .unwrap();
             assert_eq!(shard.outcome.status, Status::Ok, "{text}");
-            ran.unwrap().unwrap().unwrap()
+            ran.unwrap().unwrap()
         };
-        let (post, target) = parse(after, None, None);
-        let (pre, _) = parse(before, Some(&post.movers), target.as_deref());
+        let (post, target) = parse(after, None, None)?;
+        let (pre, _) = parse(before, Some(&post.movers), target.as_deref())?;
         let mut ledger = Ledger::default();
         ledger.observe(pre, post);
-        ledger.finish()
+        Ok(ledger.finish())
     }
 
     #[test]
     fn wp453_deleted_anonymous_union_constructors_are_not_providers() {
         // Define NT outside the move so that no missing user definition can
-        // hide the spurious C1/C2 providers on W (Kiln -1842 R1 F1).
+        // hide the spurious C1/C2 providers on W. Kiln WP-5359 withholds the
+        // anonymous-subobject symbol set directly.
         let source = "struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
             namespace legacy {
                 struct W;
@@ -527,12 +493,10 @@ mod tests {
                 .replace(union, &format!("struct {{ {union} }} nested;"))
                 .replace("w->x", "w->nested.x"),
         ] {
-            let result = transition(&text, &text.replace("legacy", "acme"));
-            assert!(!result.pins.is_empty(), "{text} {result:?}");
-            assert_eq!(result.reasons.len(), 2, "{text} {result:?}");
+            let err = try_transition(&text, &text.replace("legacy", "acme")).unwrap_err();
             assert!(
-                result.reasons.iter().all(|s| s.contains("unresolved provider emission")),
-                "{text} {result:?}"
+                err.contains("unavailable ABI set Emission(AnonymousSubobject)"),
+                "{text} {err}"
             );
         }
         // Unchanged names for this class do not block a different move.
@@ -548,13 +512,11 @@ mod tests {
                 struct W { struct { NT a; int x; }; };
                 int use(W *w) { return w->x; }
             }";
-        let result = transition(source, &source.replace("legacy", "acme"));
-        assert!(!result.pins.is_empty(), "{result:?}");
-        assert_eq!(result.reasons.len(), 2, "{result:?}");
-        assert!(
-            result.reasons.iter().all(|s| s.contains("unresolved provider emission")),
-            "{result:?}"
-        );
+        let err = try_transition(source, &source.replace("legacy", "acme")).unwrap_err();
+        assert!(err.contains("unavailable ABI set Emission(AnonymousSubobject)"), "{err}");
+        let other = source.replace("legacy", "fixed") + " namespace legacy { int i; }";
+        let result = transition(&other, &other.replace("legacy", "acme"));
+        assert!(result.reasons.is_empty(), "{result:?}");
     }
 
     #[test]
@@ -593,12 +555,31 @@ mod tests {
     }
 
     #[test]
-    fn wp453_anonymous_struct_veto_is_limited_to_constructor_groups() {
+    fn wp453_anonymous_structs_keep_valid_providers() {
         for body in [
-            "struct { NT a; int x; }; union { int b; };",
-            "struct { NT a; int x; }; union { int b; }; ~W();",
-            "struct { struct { NT a; }; int x; };",
+            "struct { int a; int x; }; union { int b; };",
+            "struct { int a; int x; }; union { int b; }; ~W();",
+            "struct { struct { int a; }; int x; };",
         ] {
+            let source = format!(
+                "namespace legacy {{
+                struct W {{ {body} }};
+                int use(W *w) {{ return w->x; }}
+            }}"
+            );
+            let result = transition(&source, &source.replace("legacy", "acme"));
+            if body.contains("~W") {
+                assert_eq!(result.reasons.len(), 2, "{body} {result:?}");
+                assert!(result.reasons.iter().all(|r| r.contains("no definition")), "{result:?}");
+            } else {
+                assert!(result.reasons.is_empty(), "{body} {result:?}");
+            }
+        }
+        // Non-trivial anonymous subobjects withhold their symbol sets in Kiln
+        // WP-5359 when moving, while leaving unrelated moves unaffected.
+        for body in
+            ["struct { NT a; int x; }; union { int b; };", "struct { struct { NT a; }; int x; };"]
+        {
             let source = format!(
                 "namespace legacy {{
                 struct NT {{ NT(){{}} NT(const NT&){{}} NT(NT&&){{}}
@@ -608,26 +589,25 @@ mod tests {
                 int use(W *w) {{ return w->x; }}
             }}"
             );
-            let result = transition(&source, &source.replace("legacy", "acme"));
-            // These non-deleted constructors are collateral until Kiln
-            // can distinguish each sibling's emission. D1/D2 stay exact.
-            for variant in ["C1", "C2"] {
-                assert!(
-                    result
-                        .reasons
-                        .iter()
-                        .any(|r| r.contains(&format!("{variant}: unresolved provider emission"))),
-                    "{body} {result:?}"
-                );
-            }
-            let missing = if body.contains("~W") { 2 } else { 0 };
-            assert_eq!(result.reasons.len(), 2 + missing, "{body} {result:?}");
-            assert_eq!(
-                result.reasons.iter().filter(|r| r.contains("no definition")).count(),
-                missing,
-                "{result:?}"
+            let err = try_transition(&source, &source.replace("legacy", "acme")).unwrap_err();
+            assert!(
+                err.contains("unavailable ABI set Emission(AnonymousSubobject)"),
+                "{body} {err}"
             );
+            let other = source.replace("legacy", "fixed") + " namespace legacy { int i; }";
+            let result = transition(&other, &other.replace("legacy", "acme"));
+            assert!(result.reasons.is_empty(), "{body} {result:?}");
         }
+    }
+
+    #[test]
+    fn wp453_unrelated_std_variant_does_not_poison_move() {
+        let source = "#include <variant>
+            #include <string>
+            namespace legacy { int i = 1; }
+            int f(std::variant<int, std::string> v) { return (int)v.index() + legacy::i; }";
+        let result = transition(source, &source.replace("legacy", "acme"));
+        assert!(result.reasons.is_empty(), "{result:?}");
     }
 
     #[test]
