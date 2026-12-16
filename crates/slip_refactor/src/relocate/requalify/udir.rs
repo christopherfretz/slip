@@ -837,8 +837,21 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             .filter(|(_, a)| matches!(a.edit, UdirEdit::Pair { rooted: true, .. }))
             .map(|(&d, _)| d)
             .collect();
+        let symbols = unit.ast().symbols();
+        let pair_paths = set
+            .values()
+            .filter_map(|a| match &a.edit {
+                UdirEdit::Pair { path, .. } if a.after.is_pair() => {
+                    let rest = path.get(rule.to.len()..)?;
+                    let mut p = rule.from.clone();
+                    p.extend(rest.iter().map(|&s| symbols.as_str(s).as_bytes().to_vec()));
+                    Some(p)
+                }
+                _ => None,
+            })
+            .collect();
         let classifier =
-            Classifier::with_after_image(unit, rule, decisions, rooted, fallen.clone());
+            Classifier::with_after_image(unit, rule, decisions, rooted, pair_paths, fallen.clone());
         let mut out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();
         for d in &out.demote {

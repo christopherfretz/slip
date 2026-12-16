@@ -521,7 +521,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 })
                 .as_ref()
                 .map_err(|defect| format!("requalify: {defect}"))
-                .map(|proof| proof.as_ref().map(Result::as_ref))
+                .map(|proof| proof.as_ref().map(|res| res.as_ref().map(|s| &s.requal)))
         };
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
@@ -1213,20 +1213,35 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             unpaired.extend(unpair);
             continue;
         }
-        if let Some(Ok(Some(Ok(session)))) = retained_requal.get()
-            && !session.respelled_directives().into_iter().all(|id| {
+        if let Some(Ok(Some(Ok(split)))) = retained_requal.get() {
+            let guarded_delivered =
+                split.guarded_pair.as_ref().is_none_or(|(id, site, spelling)| {
+                    independent_nomination(&rows, *id)
+                        && delivers_nomination(*id, *site, spelling, &claims, builder)
+                });
+            let respelled_delivered = split.requal.respelled_directives().into_iter().all(|id| {
+                if split.guarded_pair.as_ref().is_some_and(|(row, _, _)| *row == id) {
+                    return true;
+                }
                 // A-applied can later withdraw a claim that relied on a using-shadow.
                 independent_nomination(&rows, id)
-                    && retained::required_nomination(unit, session, after_image, &kept_rooted, id)
-                        .is_some_and(|(site, spelling)| {
-                            delivers_nomination(id, site, &spelling, &claims, builder)
-                        })
-            })
-        {
-            // Regenerate the claims without assuming undeclared edits. In
-            // particular, a candidate that failed to spell does not count.
-            allow_covered_nominations = false;
-            continue;
+                    && retained::required_nomination(
+                        unit,
+                        &split.requal,
+                        after_image,
+                        &kept_rooted,
+                        id,
+                    )
+                    .is_some_and(|(site, spelling)| {
+                        delivers_nomination(id, site, &spelling, &claims, builder)
+                    })
+            });
+            if !guarded_delivered || !respelled_delivered {
+                // Regenerate the claims without assuming undeclared edits. In
+                // particular, a candidate that failed to spell does not count.
+                allow_covered_nominations = false;
+                continue;
+            }
         }
         break (
             classifier,

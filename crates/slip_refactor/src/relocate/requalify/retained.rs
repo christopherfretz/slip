@@ -8,7 +8,8 @@ use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::exact_map::is_before_in_tu;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::ns_lookup::{
-    NamespaceLookupAt, NsRef, SplitNomineeEmptiness, SplitSegment,
+    NamespaceLookupAt, NsRef, SplitDirectivePair, SplitGuardedImport, SplitNomineeEmptiness,
+    SplitSegment,
 };
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRef, WrittenRefId};
 use slip_kiln::kiln::requal::{
@@ -18,7 +19,7 @@ use slip_kiln::kiln::requal::{
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_kiln::ranges::{FileRange, Tier, token_range_or_why};
-use slip_model::migrate::MigrateRule;
+use slip_model::migrate::{DirectiveAfter, MigrateRule};
 
 use super::rows::{Proposal, Row, Site};
 use super::udir::{AfterImage, PAIR_ORDER, UdirEdit};
@@ -296,7 +297,95 @@ fn added_directive<'a>(
     })
 }
 
-type Proof<'u> = Result<RequalSession<'u, 'static>, SplitSegmentRefusal>;
+/// A certified split requalification session and any single nested guarded
+/// directive pair whose retained leg must be delivered by the unit's claims.
+pub(super) struct SplitSession<'u> {
+    pub(super) requal: RequalSession<'u, 'static>,
+    pub(super) guarded_pair: Option<(WrittenRefId, Site, Vec<u8>)>,
+}
+
+type Proof<'u> = Result<SplitSession<'u>, SplitSegmentRefusal>;
+
+fn directive_semi_loc(unit: &Unit<'_>, decl: DeclId, file: FileId, at: u64) -> Option<Loc> {
+    unit.ast().decl_extents.get(decl).and_then(DeclExtent::semi).map(|semi| semi.hi).filter(
+        |&loc| {
+            unit.sm().offset_of(loc).is_some_and(|(f, offset)| f == file && u64::from(offset) == at)
+        },
+    )
+}
+
+type GuardedPair<'a> = (DeclId, WrittenRefId, Site, Loc, &'a [Symbol]);
+
+fn single_nested_guarded_pair<'a>(
+    unit: &Unit<'_>,
+    after_image: &'a AfterImage,
+) -> Option<GuardedPair<'a>> {
+    let ast = unit.ast();
+    let mut found = None;
+    for (&decl, applied) in after_image {
+        if applied.after != DirectiveAfter::PairGuarded {
+            continue;
+        }
+        let UdirEdit::Pair { file, at, path, rooted: true, old_site: None, .. } = &applied.edit
+        else {
+            continue;
+        };
+        if path.len() <= 1 {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        let loc = directive_semi_loc(unit, decl, *file, *at)?;
+        let (row, wr) = ast
+            .written_refs
+            .iter()
+            .find(|&(_, row)| row.role == RefRole::UsingDirective && row.enclosing == Some(decl))?;
+        let site = plain_nomination_site(unit, wr)?;
+        if site.0 != *file {
+            return None;
+        }
+        found = Some((decl, row, site, loc, path.as_slice()));
+    }
+    found
+}
+
+fn guarded_pair_session<'u>(
+    unit: &'u Unit<'u>,
+    projection: &Projection,
+    roots: (Symbol, Symbol),
+    additions: &[AddedUsingDirective<'_>],
+    (guard_decl, guard_row, guard_site, guard_at, guard_path): GuardedPair<'_>,
+) -> (Result<RequalSession<'u, 'static>, SplitSegmentRefusal>, (WrittenRefId, Site, Vec<u8>)) {
+    let ast = unit.ast();
+    let (old_root, new_root) = roots;
+    let retained_path: Vec<Symbol> =
+        std::iter::once(old_root).chain(guard_path[1..].iter().copied()).collect();
+    let mut spelling = Vec::new();
+    for &component in &retained_path {
+        spelling.extend_from_slice(b"::");
+        spelling.extend_from_slice(component.as_str(ast.symbols()).as_bytes());
+    }
+    let pair = SplitDirectivePair {
+        retained_directive: guard_decl,
+        retained: &retained_path,
+        guard: Some(SplitGuardedImport {
+            at: guard_at,
+            target: guard_path,
+            id: u64::from(guard_decl.index()),
+        }),
+    };
+    let result = RequalSession::with_split_directive_pair(
+        ast,
+        unit.sm(),
+        unit.pp_record().expect("guarded pair caller checked pp_record"),
+        (&projection.edited, &projection.segments),
+        new_root,
+        additions,
+        pair,
+    );
+    (result, (guard_row, guard_site, spelling))
+}
 
 /// A replacement of one unqualified nomination identifier must cover its
 /// exact tier-zero token. A qualified spelling would need a different claim.
@@ -322,12 +411,15 @@ pub(super) fn session<'u>(
     (after_image, kept_rooted): (&AfterImage, &[(DeclId, Vec<DeclId>)]),
     allow_covered_nominations: bool,
 ) -> Result<Option<Proof<'u>>, String> {
-    let ([_], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+    let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
         return Ok(None);
     };
-    let (Some(openings), Some(pp), Ok(new_root)) =
-        (world.retained_openings(), unit.pp_record(), std::str::from_utf8(new_root))
-    else {
+    let (Some(openings), Some(pp), Ok(old_root), Ok(new_root)) = (
+        world.retained_openings(),
+        unit.pp_record(),
+        std::str::from_utf8(old_root),
+        std::str::from_utf8(new_root),
+    ) else {
         return Ok(None);
     };
     let ast = unit.ast();
@@ -338,8 +430,11 @@ pub(super) fn session<'u>(
     }) {
         return Ok(None);
     }
+    let old_root = ast.symbols().intern(old_root);
     let new_root = ast.symbols().intern(new_root);
-    let projection = if world.has_wrapped_openings() {
+    let guarded =
+        allow_covered_nominations.then(|| single_nested_guarded_pair(unit, after_image)).flatten();
+    let projection = if world.has_wrapped_openings() || guarded.is_some() {
         match Projection::from_openings(unit, &openings) {
             Ok(projection) => {
                 check_coverage(&projection.edited, &projection.segments)?;
@@ -353,6 +448,9 @@ pub(super) fn session<'u>(
     let boundaries = projection.as_ref().map(|p| &p.pair_boundaries);
     let mut additions = Vec::new();
     for (&decl, applied) in after_image {
+        if guarded.is_some_and(|(guard_decl, _, _, _, _)| guard_decl == decl) {
+            continue;
+        }
         let UdirEdit::Pair { file, at, path, .. } = &applied.edit else { return Ok(None) };
         let directive = match added_directive(unit, decl, *file, *at, path, boundaries) {
             Ok(directive) => directive,
@@ -363,7 +461,14 @@ pub(super) fn session<'u>(
     // Same insertion order as `claims::write_directive_edits` at one position.
     additions.sort_unstable_by_key(|(decl, _)| *decl);
     let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
-    let result = if let Some(projection) = projection {
+    let mut guarded_pair = None;
+    let result = if let Some(guard) = guarded {
+        let projection = projection.as_ref().expect("guarded pair built projection");
+        let (result, required) =
+            guarded_pair_session(unit, projection, (old_root, new_root), &additions, guard);
+        guarded_pair = Some(required);
+        result
+    } else if let Some(projection) = projection {
         RequalSession::with_split_segments(
             ast,
             sm,
@@ -392,6 +497,9 @@ pub(super) fn session<'u>(
     // declarator spellings.
     if let Ok(session) = &result
         && let Some(directive) = session.respelled_directives().into_iter().find(|&id| {
+            if guarded_pair.as_ref().is_some_and(|(row, _, _)| *row == id) {
+                return false;
+            }
             !allow_covered_nominations
                 || required_nomination(unit, session, after_image, kept_rooted, id).is_none()
         })
@@ -404,7 +512,7 @@ pub(super) fn session<'u>(
             reason: RequalReason::DirectiveNomination,
         })));
     }
-    Ok(Some(result))
+    Ok(Some(result.map(|requal| SplitSession { requal, guarded_pair })))
 }
 
 /// The exact tier-zero edit the plan must emit to cover a Kiln assumption.
@@ -638,8 +746,11 @@ using namespace legacy::sys;
                 },
             };
             let mut image = AfterImage::from([(first, root_pair.clone())]);
-            let refusal =
-                session(unit, rule, world, &[], (&image, &[]), true).unwrap().unwrap().unwrap_err();
+            let Err(refusal) =
+                session(unit, rule, world, &[], (&image, &[]), true).unwrap().unwrap()
+            else {
+                panic!("expected directive nomination refusal")
+            };
             assert_eq!(refusal.reason, RequalReason::DirectiveNomination);
             assert_eq!(refusal.decl, Some(follower));
 
@@ -647,7 +758,8 @@ using namespace legacy::sys;
             let session = session(unit, rule, world, &[], (&image, &rooted_followers), true)
                 .unwrap()
                 .unwrap()
-                .unwrap();
+                .unwrap()
+                .requal;
             let range = (file, offset(row.range.lo), offset(row.range.hi));
             assert_eq!(plain_nomination_site(unit, row), Some(range));
             assert!(plain_nomination_site(unit, qualified).is_none());
@@ -834,5 +946,75 @@ int last() { return 0; }
                 reason: RequalReason::UnsupportedForm,
             }
         );
+    }
+
+    #[test]
+    fn guarded_pair_session_certifies_retained_declarator() {
+        const SOURCE: &[u8] = b"namespace legacy { namespace detail { struct Slow { int v; }; int hash_value(Slow); Slow floorDiv(Slow, Slow); } }
+namespace legacy { int moved(); }
+using namespace legacy;
+using namespace detail;
+int detail::hash_value(Slow x) { return x.v; }
+Slow detail::floorDiv(Slow a, Slow b) { return a; }
+";
+        with_renamed_second_root("guarded-pair-declarator", SOURCE, |unit, rule, world, _| {
+            let ast = unit.ast();
+            let sm = unit.sm();
+            let file = unit.main_file().unwrap();
+            let offset = |at| u64::from(sm.offset_of(at).unwrap().1);
+            let mut directives = ast
+                .written_refs
+                .iter()
+                .filter_map(|(id, row)| (row.role == RefRole::UsingDirective).then_some(id));
+            let first = ast.written_refs.get(directives.next().unwrap()).enclosing.unwrap();
+            let second_ref = directives.next().unwrap();
+            let second = ast.written_refs.get(second_ref).enclosing.unwrap();
+            let semi1 = ast.decl_extents.get(first).unwrap().semi().unwrap();
+            let semi2 = ast.decl_extents.get(second).unwrap().semi().unwrap();
+            let mason = ast.symbols().intern("mason");
+            let detail = ast.symbols().intern("detail");
+            let image = AfterImage::from([
+                (
+                    first,
+                    Applied {
+                        after: DirectiveAfter::Pair,
+                        edit: UdirEdit::Pair {
+                            file,
+                            at: offset(semi1.hi),
+                            semi_lo: offset(semi1.lo),
+                            path: vec![mason],
+                            pieces: vec![],
+                            subjects: vec![],
+                            rooted: false,
+                            old_site: None,
+                        },
+                    },
+                ),
+                (
+                    second,
+                    Applied {
+                        after: DirectiveAfter::PairGuarded,
+                        edit: UdirEdit::Pair {
+                            file,
+                            at: offset(semi2.hi),
+                            semi_lo: offset(semi2.lo),
+                            path: vec![mason, detail],
+                            pieces: vec![],
+                            subjects: vec![],
+                            rooted: true,
+                            old_site: None,
+                        },
+                    },
+                ),
+            ]);
+            let split = match session(unit, rule, world, &[], (&image, &[]), true).unwrap().unwrap()
+            {
+                Ok(s) => s,
+                Err(err) => panic!("guarded pair session refused: {err:?}"),
+            };
+            let (row, _, spelling) = split.guarded_pair.unwrap();
+            assert_eq!(row, second_ref);
+            assert_eq!(spelling, b"::legacy::detail");
+        });
     }
 }
