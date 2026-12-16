@@ -5657,6 +5657,12 @@ fn tests_fixture(fx: &MigrateFixture, final_patch: &str, registry_extra: &str) -
                 "#!/bin/sh\nfor t; do :; done\n\
                  echo \"make $* MAKEFLAGS=${{MAKEFLAGS-}}\" >> {stage}/make-calls\n\
                  if [ -e ../src/break_$t ]; then echo \"make: *** [$t] Error 1\"; exit 2; fi\n\
+                 if [ -e ../src/linkbreak_$t ]; then\n\
+                   echo \"[ 50%] Linking CXX executable $t\"\n\
+                   echo \"ld.lld: error: undefined symbol: moved_fn()\"\n\
+                   echo \"make[2]: *** [dir/build.make:10: $t] Error 1\"\n\
+                   exit 2\n\
+                 fi\n\
                  mkdir -p bin\ncp {stage}/test-binary bin/$t\n"
             ),
         ),
@@ -6330,6 +6336,45 @@ fn judge_run_slice_build_failure_fails_the_run() {
     assert!(
         transcript.lines().any(|l| l.starts_with("target=mini-all.child ")
             && l.contains("build=fail link=fail tests=- met=false")),
+        "{transcript}"
+    );
+}
+
+/// F9: a test-less slice whose migrated build compiles cleanly but fails at
+/// link (`build=ok link=fail`) must fail the run (`Ok(false)`), record the
+/// undefined symbol, and never exit passing.
+#[test]
+fn judge_run_slice_link_only_failure_fails_the_run() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let link_breaking_patch = "\
+--- /dev/null
++++ linkbreak_T1
+@@ -0,0 +1 @@
++linkfail
+";
+    let env = tests_fixture(&fx, link_breaking_patch, "");
+    let opts = target_options(&fx, "mini-all.child");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(
+        matches!(r, Ok(false)),
+        "a slice whose migrated link fails must fail the run: {r:?}\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-all.child"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(false)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("ok"), "{judge:?}");
+    assert_eq!(get_field(judge, "link").and_then(Value::as_str), Some("fail"), "{judge:?}");
+    assert_eq!(get_field(judge, "met"), Some(&Value::Bool(false)), "{judge:?}");
+    assert_eq!(
+        get_field(judge, "undefined_symbols"),
+        Some(&Value::Array(vec![Value::Str("moved_fn()".to_owned())])),
+        "{judge:?}"
+    );
+    assert!(
+        transcript.lines().any(|l| l.starts_with("target=mini-all.child ")
+            && l.contains("build=ok link=fail tests=- met=false")),
         "{transcript}"
     );
 }
