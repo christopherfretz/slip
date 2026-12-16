@@ -17687,24 +17687,6 @@ fn wp398_written_call_kept_adl_route_from_bringers() {
     }
 }
 
-/// Ordinary lookup still agrees in both commands. A specialization of
-/// the read-only template now has a different linkage name. The raw
-/// renderer bypasses the migration loop that would pin its mover.
-fn wp398_readonly_patterns(done: &Done, keys: &[&str]) {
-    if verify_target() {
-        let outcome = engine(done).shared.as_ref().and_then(|s| s.outcome.as_ref());
-        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
-            panic!("expected a read-only pattern refusal: {outcome:?}");
-        };
-        let mut lines: Vec<_> = keys
-            .iter()
-            .map(|key| format!("abi {key} Ordinary: definition outside the rebuilt world"))
-            .collect();
-        lines.extend(["observers verified=2".to_owned(), "verdict not_verified".to_owned()]);
-        assert_eq!(rejection.lines, lines);
-    }
-}
-
 /// WP-398, the bringer that moves away: `f(r, 0)` selects the template
 /// `f(T &, int)` of a read-only header (it stays), found by ordinary lookup through
 /// `using namespace legacy;` and by argument-dependent lookup through `R`, which
@@ -17732,10 +17714,9 @@ int g() { R r; return f(r, 0); }
     let text = engine_text(&done, "a.cpp");
     assert!(text.contains("return ::legacy::f(r, 0);"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
-    wp398_readonly_patterns(
-        &done,
-        &["3013425de907328c8a0ebbf2e6b11f57183800706738cb29d12ddad0d1fd89b2"],
-    );
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
 }
 
 /// WP-398: every entity that brings the namespace must hold. `f(r, s)` and
@@ -17761,13 +17742,9 @@ int g() { R r; S s; return f(r, s) + f(s, r); }
     let text = engine_text(&done, "a.cpp");
     assert!(text.contains("return ::legacy::f(r, s) + ::legacy::f(s, r);"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
-    wp398_readonly_patterns(
-        &done,
-        &[
-            "510c23a2d43a95437cb8d63abd0b872e6c45b54438868be3e546dae140422752",
-            "c871760fc735163e017123571e767ae5ae8fbb7f42f8a53dad530721d8a84fd3",
-        ],
-    );
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
 }
 
 /// WP-398, a bringer with no namespace-scope text: a lambda's closure type
@@ -18252,10 +18229,9 @@ namespace legacy { struct S {}; int g() { R r; S s; return fun(r, s); } }
     let text = engine_text(&done, "a.cpp");
     assert!(text.contains("return ::legacy::fun(r, s);"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
-    wp398_readonly_patterns(
-        &done,
-        &["8033dbadfd012c6d47280a2c9ac08f01a4023dcc405bdc3680619676659d4ded"],
-    );
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
 }
 
 /// WP-398, a closure type written at namespace scope (an alias's `decltype` and a
