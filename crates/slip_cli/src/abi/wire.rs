@@ -40,8 +40,12 @@ pub(super) fn write(pre: &Image, post: &Image) -> Vec<u8> {
             }
         }
         e.count(image.groups.len());
-        for ((key, variant), row) in &image.groups {
-            e.digest(key).str(variant).bool(row.original.is_some());
+        for ((key, member, variant), row) in &image.groups {
+            e.digest(key).bool(member.is_some());
+            if let Some(member) = member {
+                e.digest(member);
+            }
+            e.str(variant).bool(row.original.is_some());
             if let Some(original) = row.original {
                 e.digest(&original);
             }
@@ -82,7 +86,10 @@ pub(super) fn read(bytes: &[u8]) -> Option<(Image, Image)> {
             }
         }
         for _ in 0..d.count().ok()? {
-            let key = (d.digest().ok()?, d.str().ok()?.to_owned());
+            let entity = d.digest().ok()?;
+            let member = if d.bool().ok()? { Some(d.digest().ok()?) } else { None };
+            let variant = d.str().ok()?.to_owned();
+            let key = (entity, member, variant);
             let mut row = Group::default();
             if d.bool().ok()? {
                 row.original = Some(d.digest().ok()?);

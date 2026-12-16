@@ -3,9 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Digest;
 
-/// The digest of a projected Kiln key, and Kiln's ABI entry-point variant.
-/// Each variant is a set because one entity can have several thunks.
-pub type Groups = BTreeMap<(Digest, String), Group>;
+/// Key of one ABI symbol group: `(entity_key, member_key, variant)`.
+/// `member_key` is `None` for the entity's own direct symbols and `Some(...)`
+/// for nested declarations and distinct auxiliary members (Kiln WP-5388).
+pub type GroupKey = (Digest, Option<Digest>, String);
+
+/// The digest of a projected Kiln key, optional move-normalized member key, and
+/// Kiln's ABI entry-point variant.
+pub type Groups = BTreeMap<GroupKey, Group>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Group {

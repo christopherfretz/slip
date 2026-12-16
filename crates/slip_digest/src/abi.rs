@@ -257,7 +257,7 @@ pub fn post(
                 created.insert(identity(key));
             }
         }
-        for ((key, _), group) in &mut image.groups {
+        for ((key, _, _), group) in &mut image.groups {
             group.created = created.contains(key);
         }
     }
@@ -345,6 +345,10 @@ pub fn pre(
 
 fn identity(key: &[u8]) -> Digest {
     tagged_digest("slip.linkage.v1", key)
+}
+
+fn member_identity(key: &[u8]) -> Digest {
+    tagged_digest("slip.linkage.member.v1", key)
 }
 
 /// Convert the reverse query into per-row pin sets. Undetermined entries
@@ -497,7 +501,9 @@ fn record(
             None
         };
         for (s, symbol) in symbols.iter().enumerate() {
-            let group = image.groups.entry((key, format!("{:?}", symbol.variant))).or_default();
+            let member = symbol.member_key.as_deref().map(member_identity);
+            let group =
+                image.groups.entry((key, member, format!("{:?}", symbol.variant))).or_default();
             if group.original.is_some() && group.original != original {
                 return Err("ambiguous ABI projection".into());
             }
@@ -774,30 +780,17 @@ mod tests {
             #include <string>
             namespace legacy { int i = 1; }
             int f(std::variant<int, std::string> v) { return (int)v.index() + legacy::i; }";
-        let result17 = try_transition_rule_std(
-            source,
-            &source.replace("legacy", "acme"),
-            "legacy",
-            "acme",
-            "-std=c++17",
-        )
-        .unwrap();
-        assert!(result17.reasons.is_empty(), "c++17: {result17:?}");
-        // In C++20, libstdc++'s requires-constrained variant() constructor
-        // still withholds an uncertified AnonymousSubobject bound and fails closed.
-        let err20 = try_transition_rule_std(
-            source,
-            &source.replace("legacy", "acme"),
-            "legacy",
-            "acme",
-            "-std=c++20",
-        )
-        .unwrap_err();
-        assert!(
-            err20.reason.contains("unavailable ABI set Emission(AnonymousSubobject)")
-                && err20.reason.contains("variant"),
-            "c++20: {err20}"
-        );
+        for std_flag in ["-std=c++17", "-std=c++20"] {
+            let result = try_transition_rule_std(
+                source,
+                &source.replace("legacy", "acme"),
+                "legacy",
+                "acme",
+                std_flag,
+            )
+            .unwrap();
+            assert!(result.reasons.is_empty(), "{std_flag}: {result:?}");
+        }
     }
 
     #[test]
@@ -825,11 +818,34 @@ mod tests {
         .unwrap();
         assert!(result.reasons.is_empty(), "std templates of legacy::S: {result:?}");
 
-        // `push_back` instantiates libstdc++'s `_M_realloc_append`, whose local
-        // `struct _Guard` declares an undefined `private: _Guard(const _Guard&);`.
-        // No `definition outside the rebuilt world` may remain; only the Kiln
-        // local-class `_Guard` `inconsistent provider` row can appear until Kiln
-        // stops emitting uncallable local-class declarations as `Elsewhere`.
+        // Kiln WP-5388 omits unused bodiless local-class members and separates
+        // distinct nested members via `LinkageSymbol::member_key`, so both the
+        // reduced local-class `_Guard` repro and real `std::vector::push_back`
+        // (libstdc++ `_M_realloc_append`) verify with zero ABI findings.
+        let local_guard = "namespace std_like {
+            template <typename T> void push(T) {
+                struct _Guard {
+                    _Guard(T*) {}
+                    ~_Guard() {}
+                private:
+                    _Guard(const _Guard&);
+                };
+                T x{};
+                _Guard g(&x);
+            }
+        }
+        namespace legacy { struct S { int x; }; }
+        void use() { std_like::push(legacy::S{1}); }";
+        let guard_res = try_transition_rule_std(
+            local_guard,
+            &local_guard.replace("legacy", "acme"),
+            "legacy",
+            "acme",
+            "-std=c++17",
+        )
+        .unwrap();
+        assert!(guard_res.reasons.is_empty(), "std_like::push _Guard: {guard_res:?}");
+
         let push = "#include <vector>
             namespace legacy { struct S { int x; }; }
             int use() { std::vector<legacy::S> v; v.push_back({1}); return (int)v.size(); }";
@@ -841,10 +857,26 @@ mod tests {
             "-std=c++17",
         )
         .unwrap();
-        assert!(
-            push_res.reasons.iter().all(|r| !r.contains("outside")),
-            "no definition-outside-rebuilt-world allowed on vector::push_back: {push_res:?}"
-        );
+        assert!(push_res.reasons.is_empty(), "std::vector::push_back: {push_res:?}");
+
+        // Kiln WP-5387 encodes deeply nested template identities iteratively,
+        // so unrelated deep instantiations no longer fail with `Identity`.
+        let deep = "namespace fixed {
+            template <typename T> struct Box { int f() { return 1; } };
+            template <int N, typename T> struct Nest { using type = typename Nest<N - 1, Box<T>>::type; };
+            template <typename T> struct Nest<0, T> { using type = T; };
+        }
+        namespace legacy { int ok = 1; }
+        int use() { fixed::Nest<30, int>::type b; return b.f() + legacy::ok; }";
+        let deep_res = try_transition_rule_std(
+            deep,
+            &deep.replace("legacy", "acme"),
+            "legacy",
+            "acme",
+            "-std=c++17",
+        )
+        .unwrap();
+        assert!(deep_res.reasons.is_empty(), "deep template nesting: {deep_res:?}");
     }
 
     #[test]

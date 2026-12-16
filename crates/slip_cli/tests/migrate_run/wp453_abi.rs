@@ -330,16 +330,17 @@ fn wp453_g1_unmangled_mentions_move() {
 /// `pin_none`.
 #[test]
 fn wp453_untouched_uncertified_observer_does_not_poison_or_pin_none() {
+    // A used bodiless local-class member (`Unknown(Invalid)`) yields an
+    // uncertified `unavailable ABI set` with no dependency bound.
     let root = test_root("wp453-untouched-uncertified");
     let dir = root.as_ref();
     fs::write(
         dir.join("deep.cpp"),
-        "namespace fixed {\n\
-         template <typename T> struct Box { int f() { return 1; } };\n\
-         template <int N, typename T> struct Nest { using type = typename Nest<N - 1, Box<T>>::type; };\n\
-         template <typename T> struct Nest<0, T> { using type = T; };\n\
-         }\n\
-         int deep_use() { fixed::Nest<30, int>::type b; return b.f(); }\n",
+        "inline void bad_local() {\n\
+         struct L { void f(); };\n\
+         L l;\n\
+         l.f();\n\
+         }\n",
     )
     .unwrap();
     fs::write(
@@ -385,12 +386,12 @@ fn wp453_untouched_uncertified_observer_does_not_poison_or_pin_none() {
     fs::write(
         dir2.join("deep.cpp"),
         "#include \"shared.h\"\n\
-         namespace fixed {\n\
-         template <typename T> struct Box { int f() { return 1; } };\n\
-         template <int N, typename T> struct Nest { using type = typename Nest<N - 1, Box<T>>::type; };\n\
-         template <typename T> struct Nest<0, T> { using type = T; };\n\
+         inline void bad_local() {\n\
+         struct L { void f(); };\n\
+         L l;\n\
+         l.f();\n\
          }\n\
-         int deep_use() { fixed::Nest<30, int>::type b; return b.f() + legacy::shared(); }\n",
+         int deep_use() { return legacy::shared(); }\n",
     )
     .unwrap();
     fs::write(
@@ -404,7 +405,7 @@ fn wp453_untouched_uncertified_observer_does_not_poison_or_pin_none() {
     assert_eq!(get_str(&summary2, "stop_reason"), Some("refusal_free"), "{summary2:?}");
     assert!(patch2.contains("acme::ok()"), "{patch2}");
     let evidence2 = fs::read_to_string(dir2.join("store/abi-explain.1")).unwrap();
-    assert!(evidence2.contains("unavailable ABI set Identity"), "{evidence2}");
+    assert!(evidence2.contains("unavailable ABI set Emission(Invalid)"), "{evidence2}");
 }
 
 /// WP-453. When an edited observer hits `unavailable ABI set` on a moving

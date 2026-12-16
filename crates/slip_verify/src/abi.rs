@@ -3,7 +3,7 @@
 //! prove that an object built from the original header will link.
 
 use slip_model::Digest;
-use slip_model::abi::Image;
+use slip_model::abi::{GroupKey, Image};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -28,11 +28,11 @@ struct Transition {
 
 #[derive(Default, Debug)]
 pub struct Ledger {
-    rows: BTreeMap<(Digest, String), Transition>,
+    rows: BTreeMap<GroupKey, Transition>,
     findings: Findings,
     /// No new entry point may be excused for an existing entity in any command.
     preexisting: BTreeSet<Digest>,
-    additions: BTreeMap<(Digest, String), Transition>,
+    additions: BTreeMap<GroupKey, Transition>,
     independent: BTreeSet<Digest>,
 }
 
@@ -42,7 +42,7 @@ pub struct Ledger {
 fn gather_names(image: &mut Image, keys: &BTreeSet<Digest>, pre: bool) -> bool {
     let mut exact: BTreeMap<Digest, Vec<String>> = BTreeMap::new();
     let mut valid = true;
-    image.groups.retain(|(key, _), row| {
+    image.groups.retain(|(key, _, _), row| {
         if !keys.contains(key) {
             return true;
         }
@@ -101,12 +101,12 @@ impl Ledger {
             self.preexisting.insert(original);
             let Some(after) = post.groups.remove(&key) else {
                 self.refuse(
-                    format!("missing post-image ABI variant {} {}", key.0, key.1),
+                    format!("missing post-image ABI variant {} {}", key.0, key.2),
                     subjects,
                 );
                 continue;
             };
-            let row = self.rows.entry((original, key.1)).or_default();
+            let row = self.rows.entry((original, key.1, key.2)).or_default();
             let changed = before.names != after.names;
             if row.before.is_empty() {
                 row.before.clone_from(&before.names);
@@ -138,12 +138,12 @@ impl Ledger {
                     && !after.emission.conditional;
             }
         }
-        for ((key, variant), group) in post.groups {
+        for ((key, member, variant), group) in post.groups {
             if !group.created {
                 self.refuse(format!("missing pre-image ABI variant {key} {variant}"), &pre.movers);
                 continue;
             }
-            let row = self.additions.entry((key, variant)).or_default();
+            let row = self.additions.entry((key, member, variant)).or_default();
             if row.after.is_empty() {
                 row.after.clone_from(&group.names);
             }
@@ -166,7 +166,7 @@ impl Ledger {
 
     #[must_use]
     pub fn finish_with_coverage(mut self, complete: bool) -> Findings {
-        for ((key, variant), row) in std::mem::take(&mut self.rows) {
+        for ((key, _, variant), row) in std::mem::take(&mut self.rows) {
             if !row.changed {
                 continue;
             }
@@ -183,7 +183,7 @@ impl Ledger {
                 self.refuse(format!("{key} {variant}: {reason}"), &row.subjects);
             }
         }
-        for ((key, variant), row) in std::mem::take(&mut self.additions) {
+        for ((key, _, variant), row) in std::mem::take(&mut self.additions) {
             if !complete
                 || self.preexisting.contains(&key)
                 || row.invalid.is_some()
@@ -216,7 +216,7 @@ mod tests {
         if provider {
             row.provided.insert(name.into());
         }
-        out.groups.insert((Digest([2; 32]), variant.into()), row);
+        out.groups.insert((Digest([2; 32]), None, variant.into()), row);
         out
     }
 
@@ -373,7 +373,7 @@ mod tests {
             let mut row = Group { original: Some(OTHER), ..Group::default() };
             row.names.insert(name.into());
             row.subjects.insert(TYPE);
-            image.groups.insert((OTHER, "Ordinary".into()), row);
+            image.groups.insert((OTHER, None, "Ordinary".into()), row);
         }
         let mut ledger = Ledger::default();
         ledger.observe(pre, post);
@@ -446,5 +446,38 @@ mod tests {
                 assert_eq!(findings.pins, before.movers);
             }
         }
+    }
+
+    #[test]
+    fn wp453_member_keys_separate_nested_members_in_same_variant() {
+        let mut pre = Image::default();
+        let mut post = Image::default();
+        pre.movers.insert(TYPE);
+        post.movers.insert(TYPE);
+        let entity = Digest([2; 32]);
+        let orig = Digest([1; 32]);
+        let m1 = Some(Digest([3; 32]));
+        let m2 = Some(Digest([4; 32]));
+        for (img, n1, n2) in
+            [(&mut pre, "old_ctor_a", "old_ctor_b"), (&mut post, "new_ctor_a", "new_ctor_b")]
+        {
+            let mut g1 = Group { original: Some(orig), ..Group::default() };
+            g1.names.insert(n1.into());
+            g1.provided.insert(n1.into());
+            g1.subjects.insert(TYPE);
+            img.groups.insert((entity, m1, "C1".into()), g1);
+
+            let mut g2 = Group { original: Some(orig), ..Group::default() };
+            g2.names.insert(n2.into());
+            g2.subjects.insert(TYPE);
+            img.groups.insert((entity, m2, "C1".into()), g2);
+        }
+        // Member m1 is provided while m2 is unprovided: kept separate by member_key,
+        // so m2 reports `no definition in closed world` rather than `inconsistent provider`.
+        let mut ledger = Ledger::default();
+        ledger.observe(pre, post);
+        let found = ledger.finish();
+        assert!(found.reasons.iter().any(|r| r.contains("no definition")), "{found:?}");
+        assert!(found.reasons.iter().all(|r| !r.contains("inconsistent provider")), "{found:?}");
     }
 }
