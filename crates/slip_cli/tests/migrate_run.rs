@@ -3020,6 +3020,8 @@ mod split_moving_declarators;
 
 #[path = "migrate_run/s2_linkage_identity.rs"]
 mod s2_linkage_identity;
+#[path = "migrate_run/zz_s2_variants.rs"]
+mod zz_s2_variants;
 
 /// M-4 writes one keyed body edit. Overlay verification must observe the
 /// operator at both expansions of that edit.
