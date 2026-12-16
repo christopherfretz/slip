@@ -73,7 +73,8 @@ readonly = []
 rebuilt = ["build"]
 tier = "landing"
 state = "planned"
-max_rounds = 8
+# Deferred declarators add a round per refused-opening layer.
+max_rounds = 12
 
 [adt]                             # A1
 base = "support"

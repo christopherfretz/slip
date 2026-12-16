@@ -16,10 +16,13 @@
 //!   anchor ends the claim site and is one plain tier-0 identifier of an owned
 //!   file (tier 1 when the site is argument text, every component then at tier
 //!   1: `Row::landing`; tier 2 when it is replacement-list text, every
-//!   component then a tier-2 token of an owned file: `Row::body`), or a plain tier-0 operator declarator-id with a
-//!   selected namespace route (WP-306). An unqualified identifier also starts its site. Every written
-//!   component before the anchor names
-//!   a namespace; and no component of the view is unnamed, or inline without
+//!   component then a tier-2 token of an owned file: `Row::body`), a plain
+//!   tier-0 operator declarator-id with a selected namespace route (WP-306),
+//!   a file or replacement-list operator using-declarator checked by Kiln
+//!   (WP-5230), or a qualified identifier using-declarator with the same proof
+//!   in a replacement list. An unqualified identifier also starts its site.
+//!   Every written component before the anchor names a namespace. No
+//!   component of the view is unnamed, or inline without
 //!   the row writing it (R4, item 8: always a refusal, `inline_view`, decided
 //!   from Kiln's `is_inline` flag; whether a shorter spelling names the same
 //!   set is lookup, Kiln's KR-5, never decided here).
@@ -43,16 +46,17 @@ use slip_kiln::kiln::ast::written_refs::{
 };
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::pp::Place;
 use slip_kiln::kiln::requal::{
     LandingReason, MemberDeclaratorForm, RequalReason, RequalSession, SplitSegmentRefusal,
-    UnchangedDeclarator, projected_respell_target, respell_admissible,
+    UnchangedDeclarator, placement_certificate, projected_respell_target, respell_admissible,
     respell_admissible_projected, respell_member_declarator_admissible,
     respell_member_declarator_in_place, respell_namespace_declarator_admissible,
     respell_out_of_line_in_place, respell_stringized_argument_admissible,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Span};
-use slip_kiln::ranges::{Tier, file_range_of_span_in, token_range_or_why};
+use slip_kiln::ranges::{Tier, body_range, file_range_of_span_in, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::Digest;
 use slip_model::edits::{Piece, Reason, tiers};
@@ -589,23 +593,28 @@ fn pieces_of(
         expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
     let anchor = anchor_piece(ask, keys, definition.is_some())?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
+    if ask.anchor == ask.terminal
+        && checked_using(ast, ast.written_refs.get(ask.anchor), ask.tier == Tier::MacroBody)
+    {
+        return checked_using_spelling(ask, components.len() - 1, anchor)
+            .map(BuiltSpelling::declarator);
+    }
     if ask.split_reference {
         return macro_split_spelling(ask, anchor, components.len() - 1);
     }
     let unqualified = components.len() == 1 && !global;
-    let needs_declarator_proof =
-        side == Side::M && !global && function_or_variable_declarator(ast, ask.terminal);
+    let is_moving_declarator =
+        side == Side::M && function_or_variable_declarator(ast, ask.terminal);
+    let needs_declarator_proof = is_moving_declarator && !global;
     let exact_spelling = |anchor: AnchorPiece| {
-        if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
-            return in_place_member_path(ask, view, &components, anchor.lo)
-                .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
-                .map_err(Why::from);
-        }
-        in_place_path(ask, view)
-            .map(|path| Spelled::Replace(spelled(true, path, anchor, 3)))
-            .map_err(|why| {
-                if needs_declarator_proof { Reason::DeclaratorPlacementUnknown.into() } else { why }
-            })
+        exact_declarator_spelling(
+            ask,
+            view,
+            &components,
+            anchor,
+            is_moving_declarator,
+            needs_declarator_proof,
+        )
     };
     // WP-404: when the in-place fallback does not apply, preserve the
     // refusal of the image path.
@@ -653,7 +662,7 @@ fn pieces_of(
         }
         if let Some(retained) = ask.retained {
             let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
-            return retained_declarator(ask, session, view, components.len() - 1, anchor)
+            return split_declarator(ask, session, side, view, components.len() - 1, anchor)
                 .map(BuiltSpelling::declarator)
                 .map_err(Why::from);
         }
@@ -662,10 +671,7 @@ fn pieces_of(
         (Form::Reroot, _) | (Form::Written, false) => 1,
         (Form::Written, true) | (Form::FullUnrooted | Form::FullRooted, _) => 3,
     };
-    let rung = match (form, lead) {
-        (Form::Written, true) => JudgeRung::Rooted,
-        _ => form.rung(),
-    };
+    let rung = if form == Form::Written && lead { JudgeRung::Rooted } else { form.rung() };
     let post = post.or_else(|| definition.map(|key| (key, PostReason::DefinitionCandidates)));
     let check = match post {
         Some((expected, reason)) => SpellingCheck::Post { expected, reason },
@@ -699,6 +705,40 @@ fn image_spelling(
     Ok((lead, names.into_iter().skip(dropped).collect()))
 }
 
+/// Certifies a moving declarator via the concrete split session when the
+/// opening is wrapped or directives are paired, and otherwise via Kiln's
+/// in-place query.
+fn exact_declarator_spelling(
+    ask: &Ask<'_>,
+    view: DeclId,
+    components: &[WrittenRefId],
+    anchor: AnchorPiece,
+    is_moving_declarator: bool,
+    needs_declarator_proof: bool,
+) -> Result<Spelled, Why> {
+    if is_moving_declarator && let Some(retained) = ask.retained {
+        let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
+        return split_declarator(ask, session, Side::M, view, components.len() - 1, anchor)
+            .map_err(Why::from);
+    }
+    let ast = ask.unit.ast();
+    if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
+        return in_place_member_path(ask, view, components, anchor.lo)
+            .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
+            .map_err(Why::from);
+    }
+    match in_place_path(ask, view) {
+        Ok(path) => Ok(Spelled::Replace(spelled(true, path, anchor, 3))),
+        Err(why) => {
+            if needs_declarator_proof {
+                Err(Reason::DeclaratorPlacementUnknown.into())
+            } else {
+                Err(why)
+            }
+        }
+    }
+}
+
 /// Adding a leading `::` to these declarators requires exact-site proof.
 /// Their type specifier can fuse with the new qualifier.
 pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bool {
@@ -721,11 +761,64 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
     false
 }
 
-/// Writes the path returned by the exact-site query. For a member anchor
-/// the untouched suffix, including the member, lies outside this claim.
-fn retained_declarator(
+/// Verifies that `target`'s projected namespace path in `session` matches
+/// `view`'s moved path under `rule` (`from -> to`), using Kiln's recorded
+/// namespace chain alone.
+fn projected_path_matches_moved_view(
+    ast: &Ast,
+    rule: &MigrateRule,
+    session: &RequalSession<'_, '_>,
+    view: DeclId,
+    target: NsRef,
+) -> bool {
+    let Some(view_components) = view_path(ast, view) else {
+        return false;
+    };
+    let from = &rule.from;
+    if view_components.len() < from.len()
+        || view_components.iter().any(|c| c.name.is_none())
+        || view_components[..from.len()]
+            .iter()
+            .zip(from)
+            .any(|(c, f)| c.name.map(|s| ast.symbols().as_str(s).as_bytes()) != Some(f.as_slice()))
+    {
+        return false;
+    }
+    let mut expected: Vec<&[u8]> = rule.to.iter().map(Vec::as_slice).collect();
+    expected.extend(
+        view_components[from.len()..]
+            .iter()
+            .filter_map(|c| c.name.map(|s| ast.symbols().as_str(s).as_bytes())),
+    );
+    let mut actual: Vec<&[u8]> = Vec::new();
+    let mut cur = target;
+    for _ in 0..MAX_DEPTH {
+        let Ok(ns) = session.projected_namespace(cur) else {
+            return false;
+        };
+        let Some(parent) = ns.parent else {
+            actual.reverse();
+            return actual == expected;
+        };
+        if ns.anonymous {
+            return false;
+        }
+        let Some(name) = ns.name else {
+            return false;
+        };
+        actual.push(ast.symbols().as_str(name).as_bytes());
+        cur = parent;
+    }
+    false
+}
+
+/// Writes the path returned by the exact-site query for a retained (`Side::S`)
+/// or moving (`Side::M`) out-of-line declarator. For a member anchor the
+/// untouched suffix, including the member, lies outside this claim.
+fn split_declarator(
     ask: &Ask<'_>,
     session: &RequalSession<'_, '_>,
+    side: Side,
     view: DeclId,
     replaced: usize,
     anchor: AnchorPiece,
@@ -733,12 +826,26 @@ fn retained_declarator(
     let refuse = Reason::DeclaratorPlacementUnknown;
     let ast = ask.unit.ast();
     let replaced = u8::try_from(replaced).map_err(|_| refuse)?;
-    let target = NsRef::Real(ast.primary_context(view));
+    let declaration = ast.written_refs.declared(ask.terminal).ok_or(refuse)?;
+    let member = ast.decls.get(declaration).ctx().is_some_and(|c| ast.decls.record(c).is_some());
+    let target = match side {
+        Side::S => NsRef::Real(ast.primary_context(view)),
+        Side::M => {
+            let target_row = if member { ask.anchor } else { ask.terminal };
+            let target =
+                projected_respell_target(session, target_row, replaced).map_err(|_| refuse)?;
+            if target == NsRef::Real(ast.primary_context(view))
+                || !projected_path_matches_moved_view(ast, ask.rule, session, view, target)
+            {
+                return Err(refuse);
+            }
+            target
+        }
+        Side::Out => return Err(refuse),
+    };
     let names = |prefix: Vec<Symbol>| {
         prefix.iter().map(|s| s.as_str(ast.symbols()).as_bytes().to_vec()).collect()
     };
-    let declaration = ast.written_refs.declared(ask.terminal).ok_or(refuse)?;
-    let member = ast.decls.get(declaration).ctx().is_some_and(|c| ast.decls.record(c).is_some());
     let query = |form| {
         if member {
             respell_member_declarator_admissible(session, ask.terminal, replaced, target, form)
@@ -749,7 +856,8 @@ fn retained_declarator(
     let (file, lo, hi) = ask.site;
     let sm = ask.unit.sm();
     let unrooted = query(MemberDeclaratorForm::Unrooted);
-    if let Ok(edit) = &unrooted
+    if side == Side::S
+        && let Ok(edit) = &unrooted
         && let Some(UnchangedDeclarator::CLanguageLinkage(_)) = edit.unchanged
     {
         // Kiln WP-4731 certifies the written declarator-id. Keep its
@@ -769,6 +877,7 @@ fn retained_declarator(
         return Ok(Spelled::Replace(spelled(true, names(prefix), anchor, 3)));
     }
     if let Ok(edit) = unrooted
+        && !edit.is_unchanged()
         && sm.offset_of(edit.declarator_id.lo) == Some((file, lo))
         && sm.offset_of(edit.declarator_id.hi).is_some_and(|(f, end)| f == file && end >= hi)
     {
@@ -901,8 +1010,81 @@ struct AnchorPiece {
     lo: u32,
 }
 
-/// An identifier or a recorded namespace operator redeclaration. Identifiers
-/// can be unkeyed. An operator's multi-token name must retain its selected key.
+/// The multi-token using-declarators for which Kiln checks the nominated
+/// namespace, terminal spelling and complete introduced set (WP-5230).
+pub(super) fn operator_using(ast: &Ast, row: &WrittenRef) -> bool {
+    row.role == RefRole::UsingDecl
+        && row.found.or(row.entity).is_some_and(|decl| {
+            let name = ast.decls.get(decl).name();
+            name.as_operator().is_some() || name.as_literal_operator().is_some()
+        })
+}
+
+/// Ordinary qualified identifier using-declarations need this proof only
+/// when a claim would rewrite replacement-list text shared by expansions.
+pub(super) fn checked_using(ast: &Ast, row: &WrittenRef, body: bool) -> bool {
+    operator_using(ast, row)
+        || body
+            && row.role == RefRole::UsingDecl
+            && matches!(row.qualifier.link(), QualLink::Entry(_))
+            && row.enclosing.is_some_and(|decl| ast.decls.get(decl).kind() == DeclKind::Using)
+            && row
+                .found
+                .or(row.entity)
+                .is_some_and(|decl| ast.decls.get(decl).name().as_ident().is_some())
+}
+
+fn checked_using_spelling(
+    ask: &Ask<'_>,
+    qualifiers: usize,
+    anchor: AnchorPiece,
+) -> Result<Spelled, Why> {
+    let refuse = if ask.tier == Tier::MacroBody {
+        Reason::MacroBody
+    } else {
+        Reason::DeclaratorPlacementUnknown
+    };
+    let ast = ask.unit.ast();
+    let row = ast.written_refs.get(ask.anchor);
+    let session = ask.retained.and_then(Result::ok).ok_or(refuse)?;
+    let named = ast.strip_shadow(row.found.or(row.entity).ok_or(refuse)?);
+    let target = session.projected_owner(named).map_err(|_| refuse)?;
+    let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
+    if ask.tier == Tier::MacroBody {
+        if !matches!(anchor.piece, Piece::Spelled { .. }) {
+            return Err(refuse.into());
+        }
+        check_using_body(session, ask.anchor, replaced, target, ask.site)?;
+    }
+    let prefix =
+        respell_admissible(session, ask.anchor, replaced, target, true).map_err(|_| refuse)?;
+    let path =
+        prefix.into_iter().map(|sym| ast.symbols().as_str(sym).as_bytes().to_vec()).collect();
+    Ok(Spelled::Replace(spelled(true, path, anchor, 3)))
+}
+
+/// Require the placement certificate's recorded body site to match the edit
+/// site. Per-landing admissibility (including `row` itself) is enforced by
+/// `respell_admissible` via Kiln's `landing::certify`.
+fn check_using_body(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    site: Site,
+) -> Result<(), Reason> {
+    let cert = placement_certificate(session, row, replaced, target, true)
+        .map_err(|_| Reason::MacroBody)?;
+    if (cert.site.file, cert.site.lo, cert.site.hi) != site
+        || !matches!(cert.site.place, Place::Body { .. })
+    {
+        return Err(Reason::MacroBody);
+    }
+    Ok(())
+}
+
+/// An identifier or a recorded namespace operator redeclaration or
+/// using-declarator. An operator's multi-token name must retain its key.
 fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<AnchorPiece, Why> {
     let ast = ask.unit.ast();
     let refs = &ast.written_refs;
@@ -944,6 +1126,10 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
         return Ok(AnchorPiece { piece, lo: l });
     }
 
+    if ask.anchor == ask.terminal && operator_using(ast, r) {
+        return using_operator_anchor(ask, r, key.ok_or(R::OperatorUnkeyed)?);
+    }
+
     let refs = &ast.written_refs;
     if r.role != RefRole::Redecl
         || name.as_operator().is_none()
@@ -958,6 +1144,50 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     let lo = operator_anchor(ask, r, text.as_bytes())?;
     let piece = Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() };
     Ok(AnchorPiece { piece, lo })
+}
+
+/// Copy the compiler's terminal span verbatim. Spelling and placement are
+/// checked by Kiln before the claim is written.
+fn using_operator_anchor(ask: &Ask<'_>, row: &WrittenRef, key: Digest) -> Result<AnchorPiece, Why> {
+    let (file, lo, hi) = ask.site;
+    let terminal = match ask.tier {
+        Tier::File => file_range_of_span_in(&ask.unit.tokens(), row.range),
+        Tier::MacroBody => body_range(ask.unit, row.range).map(|body| body.range),
+        Tier::MacroArgument => None,
+    }
+    .ok_or(R::OperatorRangeUnlocated)?;
+    let keyword_end = ask.unit.token_end(row.range.lo).ok_or(R::OperatorKeywordEndUnknown)?;
+    let keyword = Span::new(row.range.lo, keyword_end);
+    let clean = match ask.tier {
+        Tier::MacroBody => ask
+            .sites
+            .body_token(keyword, b"operator")
+            .is_some_and(|(f, start, _)| f == file && start == terminal.lo),
+        Tier::File => matches!(
+            ask.sites.name_token(keyword, b"operator"),
+            Located::At { file: f, lo: start, tier: tiers::T0, macro_site: None, .. }
+                if f == file && start == u64::from(terminal.lo)
+        ),
+        Tier::MacroArgument => false,
+    };
+    if !clean
+        || terminal.file != file
+        || terminal.tier != ask.tier
+        || terminal.lo < lo
+        || terminal.hi != hi
+    {
+        return Err(R::OperatorRangeMismatch.into());
+    }
+    let text = ask
+        .unit
+        .sm()
+        .text(file)
+        .as_bytes()
+        .get(terminal.lo as usize..hi as usize)
+        .ok_or(R::OperatorRangeMismatch)?
+        .to_vec();
+    let piece = Piece::Spelled { key, text };
+    Ok(AnchorPiece { piece, lo: terminal.lo })
 }
 
 /// Checks the compiler's multi-token operator name against the exact written
@@ -1497,6 +1727,57 @@ mod judge_tests {
     }
 
     #[test]
+    fn m4_identifier_using_rejects_a_mismatched_body_range() {
+        let source = "namespace legacy::detail { int any() { return 1; } }
+#define ENABLE() using ::legacy::detail::any;
+namespace use_site { ENABLE() }
+";
+        let scratch = Scratch::in_test_root_or_temp("m4-identifier-using-range").unwrap();
+        let tree = Tree::new(&scratch, "names", &[("t.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("t.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        let (_, result) = tree
+            .parse(&observer, &options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let root = ast.namespace_defs().find(|op| op.parent == ast.tu).unwrap();
+                let session = RequalSession::with_retained_openings(
+                    ast,
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &[root.decl],
+                    ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap();
+                let refs = &ast.written_refs;
+                let (id, row) =
+                    refs.iter().find(|(_, row)| row.role == RefRole::UsingDecl).unwrap();
+                assert!(checked_using(ast, row, true));
+                let span = Span::new(refs.qualified_lo(id), row.range.hi);
+                let range = body_range(unit, span).unwrap().range;
+                let (chain, _) = chain(ast, id).unwrap();
+                let replaced = u8::try_from(chain.len() - 1).unwrap();
+                let target = session
+                    .projected_owner(ast.strip_shadow(row.found.or(row.entity).unwrap()))
+                    .unwrap();
+                let (file, lo, hi) = (range.file, range.lo, range.hi);
+                assert_eq!(
+                    check_using_body(&session, id, replaced, target, (file, lo, hi)),
+                    Ok(())
+                );
+                assert_eq!(
+                    check_using_body(&session, id, replaced, target, (file, lo + 1, hi)),
+                    Err(Reason::MacroBody)
+                );
+            })
+            .unwrap();
+        result.unwrap();
+    }
+
+    #[test]
     fn wp218_split_lookup_requires_the_nominal_lookup_failure() {
         let nominal = Err(R::AdmitImageLookupFailed.into());
         let trivia = Err(Reason::CommentInName.into());
@@ -1899,5 +2180,445 @@ mod wp404_tests {
             macro_site: None,
         };
         assert_eq!(anchor_token_at(&refused, Tier::File), Err(R::AnchorTokenRefused));
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercises moving, staying, and specialization declarators on one split session"
+    )]
+    fn split_moving_declarators_certify_members_and_namespace_decls_and_fail_closed_on_stayers() {
+        use slip_kiln::kiln::requal::{AddedUsingDirective, OpeningWrapSegment, SplitSide};
+        use slip_model::transform::Ownership;
+
+        const HEADER: &[u8] = b"#pragma once
+namespace legacy {
+namespace yaml {
+struct Stayer { Stayer(); void stay(); };
+struct Node {};
+struct IO {
+  IO(int x);
+  ~IO();
+  void set(int x);
+  Node *get();
+  Node val();
+  static int count;
+};
+template <class T> struct ScalarTraits {};
+template <> struct ScalarTraits<int> { static void output(int x); };
+template <class T> struct Seq {};
+}
+namespace cl {
+void stayer();
+void mover();
+extern int flag;
+}
+}
+#define REOPEN(T) namespace legacy { namespace yaml { template <> struct Seq<T> {}; } }
+REOPEN(int)
+REOPEN(long)
+";
+        const MAIN: &[u8] = b"#include \"h.h\"
+using namespace legacy;
+using namespace yaml;
+using namespace cl;
+Stayer::Stayer() {}
+void Stayer::stay() {}
+IO::IO(int x) { (void)x; }
+IO::~IO() {}
+void IO::set(int x) { (void)x; }
+Node *IO::get() { return nullptr; }
+Node IO::val() { return Node{}; }
+int IO::count = 0;
+void ScalarTraits<int>::output(int x) { (void)x; }
+void cl::stayer() {}
+void cl::mover() {}
+int cl::flag = 1;
+";
+        let scratch = Scratch::in_test_root_or_temp("split-moving-decl-unit").unwrap();
+        let tree = Tree::new(&scratch, "u", &[("h.h", HEADER), ("m.cpp", MAIN)]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, res) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let pp = unit.pp_record().unwrap();
+                let acme = ast.symbols().intern("acme");
+                let yaml = ast.symbols().intern("yaml");
+                let cl = ast.symbols().intern("cl");
+                let mut defs = ast.namespace_defs();
+                let root = defs.next().unwrap().decl;
+                let ns_yaml = defs.next().unwrap().decl;
+                let ns_cl = defs.next().unwrap().decl;
+                let stayer_cls = ast.decls.members(ns_yaml).next().unwrap();
+                let stayer_ext = ast.decl_extents.get(stayer_cls).unwrap().full;
+                let cl_stayer = ast.decls.members(ns_cl).next().unwrap();
+                let cl_stayer_ext = ast.decl_extents.get(cl_stayer).unwrap().full;
+                let segments = vec![
+                    OpeningWrapSegment {
+                        opening: root,
+                        start: None,
+                        end: Some(stayer_ext.lo),
+                        side: SplitSide::Moved,
+                    },
+                    OpeningWrapSegment {
+                        opening: root,
+                        start: Some(stayer_ext.lo),
+                        end: Some(stayer_ext.hi),
+                        side: SplitSide::Retained,
+                    },
+                    OpeningWrapSegment {
+                        opening: root,
+                        start: Some(stayer_ext.hi),
+                        end: Some(cl_stayer_ext.lo),
+                        side: SplitSide::Moved,
+                    },
+                    OpeningWrapSegment {
+                        opening: root,
+                        start: Some(cl_stayer_ext.lo),
+                        end: Some(cl_stayer_ext.hi),
+                        side: SplitSide::Retained,
+                    },
+                    OpeningWrapSegment {
+                        opening: root,
+                        start: Some(cl_stayer_ext.hi),
+                        end: None,
+                        side: SplitSide::Moved,
+                    },
+                    OpeningWrapSegment {
+                        opening: ns_yaml,
+                        start: None,
+                        end: Some(stayer_ext.lo),
+                        side: SplitSide::Moved,
+                    },
+                    OpeningWrapSegment {
+                        opening: ns_yaml,
+                        start: Some(stayer_ext.lo),
+                        end: Some(stayer_ext.hi),
+                        side: SplitSide::Retained,
+                    },
+                    OpeningWrapSegment {
+                        opening: ns_yaml,
+                        start: Some(stayer_ext.hi),
+                        end: None,
+                        side: SplitSide::Moved,
+                    },
+                    OpeningWrapSegment {
+                        opening: ns_cl,
+                        start: None,
+                        end: Some(cl_stayer_ext.lo),
+                        side: SplitSide::Moved,
+                    },
+                    OpeningWrapSegment {
+                        opening: ns_cl,
+                        start: Some(cl_stayer_ext.lo),
+                        end: Some(cl_stayer_ext.hi),
+                        side: SplitSide::Retained,
+                    },
+                    OpeningWrapSegment {
+                        opening: ns_cl,
+                        start: Some(cl_stayer_ext.hi),
+                        end: None,
+                        side: SplitSide::Moved,
+                    },
+                ];
+                let dirs: Vec<_> = ast
+                    .written_refs
+                    .iter()
+                    .filter(|(_, r)| r.role == RefRole::UsingDirective)
+                    .map(|(_, r)| r.enclosing.unwrap())
+                    .collect();
+                let p0 = [acme];
+                let p1 = [acme, yaml];
+                let p2 = [acme, cl];
+                let additions = [
+                    AddedUsingDirective {
+                        at: ast.decl_extents.get(dirs[0]).unwrap().semi().unwrap().hi,
+                        written: &p0,
+                        rooted: true,
+                        target: &p0,
+                        at_boundary: None,
+                    },
+                    AddedUsingDirective {
+                        at: ast.decl_extents.get(dirs[1]).unwrap().semi().unwrap().hi,
+                        written: &p1,
+                        rooted: true,
+                        target: &p1,
+                        at_boundary: None,
+                    },
+                    AddedUsingDirective {
+                        at: ast.decl_extents.get(dirs[2]).unwrap().semi().unwrap().hi,
+                        written: &p2,
+                        rooted: true,
+                        target: &p2,
+                        at_boundary: None,
+                    },
+                ];
+                let session = RequalSession::with_split_segments(
+                    ast,
+                    sm,
+                    pp,
+                    &[root, ns_yaml, ns_cl],
+                    &segments,
+                    acme,
+                    &additions,
+                )
+                .unwrap();
+                let own = Ownership {
+                    owned: unit.inputs().iter().map(|f| f.path.clone()).collect(),
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let sites = Sites::new(unit, &own);
+                let builder = MigrateClaimBuilder::new();
+                let world = World::build(unit, &rule, &own, &builder).unwrap();
+                let main_file = unit.main_file().unwrap();
+                let mut seen = std::collections::BTreeMap::new();
+                for (id, row) in ast.written_refs.iter() {
+                    if !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget) {
+                        continue;
+                    }
+                    let Some(decl) = ast.written_refs.declared(id) else { continue };
+                    let member =
+                        ast.decls.get(decl).ctx().is_some_and(|c| ast.decls.record(c).is_some());
+                    let anchor_id = if member {
+                        let QualLink::Entry(q) = row.qualifier.link() else { continue };
+                        q
+                    } else {
+                        id
+                    };
+                    let (comps, _) = chain(ast, anchor_id).unwrap();
+                    let first = ast.written_refs.get(comps[0]).range.lo;
+                    let last = ast.written_refs.get(anchor_id).range.hi;
+                    let Some((file, lo)) = sm.offset_of(first) else { continue };
+                    let Some((f2, hi)) = sm.offset_of(last) else { continue };
+                    if file != main_file || f2 != main_file {
+                        continue;
+                    }
+                    let anchor_lo =
+                        sm.offset_of(ast.written_refs.get(anchor_id).range.lo).unwrap().1;
+                    let view = if member {
+                        ast.decls.get(ast.decls.get(decl).ctx().unwrap()).ctx().unwrap()
+                    } else {
+                        ast.decls.get(decl).ctx().unwrap()
+                    };
+                    let ask = Ask {
+                        unit,
+                        rule: &rule,
+                        sites: &sites,
+                        world: &world,
+                        partial_move: None,
+                        requal: None,
+                        retained: Some(Ok(&session)),
+                        refuse_wrapped_retained: false,
+                        split_reference: false,
+                        anchor: anchor_id,
+                        terminal: id,
+                        site: (file, lo, hi),
+                        tier: Tier::File,
+                        qualifiers: vec![vec![]; comps.len() - 1],
+                        head: false,
+                    };
+                    let anchor_text =
+                        sm.text(file).as_bytes()[anchor_lo as usize..hi as usize].to_vec();
+                    let anchor_piece = AnchorPiece {
+                        piece: Piece::Identifier { text: anchor_text, key: None },
+                        lo: anchor_lo,
+                    };
+                    let decl_entry = ast.decls.get(decl);
+                    let label = match decl_entry.kind() {
+                        DeclKind::CXXConstructor => {
+                            let cls = ast.decls.get(decl_entry.ctx().unwrap()).name();
+                            ast.names
+                                .simple_spelling(cls, ast.symbols())
+                                .unwrap_or_else(|| format!("{cls:?}"))
+                        }
+                        DeclKind::CXXDestructor => {
+                            let cls = ast.decls.get(decl_entry.ctx().unwrap()).name();
+                            format!(
+                                "~{}",
+                                ast.names
+                                    .simple_spelling(cls, ast.symbols())
+                                    .unwrap_or_else(|| format!("{cls:?}"))
+                            )
+                        }
+                        _ => ast
+                            .names
+                            .simple_spelling(decl_entry.name(), ast.symbols())
+                            .unwrap_or_else(|| format!("{:?}", decl_entry.name())),
+                    };
+                    // Side::Out always fails closed.
+                    assert_eq!(
+                        split_declarator(
+                            &ask,
+                            &session,
+                            Side::Out,
+                            view,
+                            comps.len() - 1,
+                            anchor_piece.clone(),
+                        )
+                        .err(),
+                        Some(Reason::DeclaratorPlacementUnknown)
+                    );
+                    let res = split_declarator(
+                        &ask,
+                        &session,
+                        Side::M,
+                        view,
+                        comps.len() - 1,
+                        anchor_piece,
+                    );
+                    let got = match res {
+                        Ok(Spelled::Replace(r)) => {
+                            Ok(String::from_utf8(r.bytes().unwrap()).unwrap())
+                        }
+                        Ok(Spelled::KeepCertified(_)) => panic!("Side::M must not keep certified"),
+                        Err(e) => Err(e),
+                    };
+                    seen.insert(label, got);
+                }
+                assert_eq!(seen.get("IO"), Some(&Ok("::acme::yaml::IO".to_owned())));
+                assert_eq!(seen.get("~IO"), Some(&Ok("::acme::yaml::IO".to_owned())));
+                assert_eq!(seen.get("set"), Some(&Ok("::acme::yaml::IO".to_owned())));
+                assert_eq!(seen.get("get"), Some(&Ok("::acme::yaml::IO".to_owned())));
+                assert_eq!(seen.get("val"), Some(&Ok("acme::yaml::IO".to_owned())));
+                assert_eq!(seen.get("count"), Some(&Ok("::acme::yaml::IO".to_owned())));
+                assert_eq!(seen.get("mover"), Some(&Ok("::acme::cl::mover".to_owned())));
+                assert_eq!(seen.get("flag"), Some(&Ok("::acme::cl::flag".to_owned())));
+                // Kiln WP-5273 certifies out-of-line member spellings of explicit
+                // specializations (`ScalarTraits<int>::output`).
+                assert_eq!(seen.get("output"), Some(&Ok("::acme::yaml::ScalarTraits".to_owned())));
+                // Stayers still fail closed under Side::M.
+                assert_eq!(seen.get("Stayer"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
+                assert_eq!(seen.get("stay"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
+                assert_eq!(seen.get("stayer"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
+            })
+            .unwrap();
+        res.unwrap();
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "sets up split session and checks both C-linkage forms under Side::M"
+    )]
+    fn split_declarator_refuses_side_m_unchanged_c_linkage_on_both_forms() {
+        use slip_kiln::kiln::requal::{OpeningWrapSegment, SplitSide};
+        use slip_model::transform::Ownership;
+
+        const HEADER: &[u8] = b"#pragma once\nnamespace legacy {\nint stay_sibling();\nnamespace a { extern \"C\" int c_fn(); }\n}\n";
+        const MAIN: &[u8] =
+            b"#include \"h.h\"\nnamespace legacy {\nnamespace a { extern \"C\" int c_fn() { return 1; } }\n}\n";
+        let scratch = Scratch::in_test_root_or_temp("split-moving-c-linkage-unit").unwrap();
+        let tree = Tree::new(&scratch, "u", &[("h.h", HEADER), ("m.cpp", MAIN)]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, res) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let (ast, sm, pp) = (unit.ast(), unit.sm(), unit.pp_record().unwrap());
+                let acme = ast.symbols().intern("acme");
+                let mut defs = ast.namespace_defs();
+                let (h_root, ns_a, m_root, m_ns_a) = (
+                    defs.next().unwrap().decl,
+                    defs.next().unwrap().decl,
+                    defs.next().unwrap().decl,
+                    defs.next().unwrap().decl,
+                );
+                let stayer = ast.decls.members(h_root).next().unwrap();
+                let ext = ast.decl_extents.get(stayer).unwrap().full;
+                let seg =
+                    |opening, start, end, side| OpeningWrapSegment { opening, start, end, side };
+                let segments = vec![
+                    seg(h_root, None, Some(ext.lo), SplitSide::Moved),
+                    seg(h_root, Some(ext.lo), Some(ext.hi), SplitSide::Retained),
+                    seg(h_root, Some(ext.hi), None, SplitSide::Moved),
+                    seg(ns_a, None, None, SplitSide::Moved),
+                    seg(m_root, None, None, SplitSide::Moved),
+                    seg(m_ns_a, None, None, SplitSide::Moved),
+                ];
+                let session = RequalSession::with_split_segments(
+                    ast,
+                    sm,
+                    pp,
+                    &[h_root, ns_a, m_root, m_ns_a],
+                    &segments,
+                    acme,
+                    &[],
+                )
+                .unwrap();
+                let own = Ownership {
+                    owned: unit.inputs().iter().map(|f| f.path.clone()).collect(),
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let (sites, builder) = (Sites::new(unit, &own), MigrateClaimBuilder::new());
+                let world = World::build(unit, &rule, &own, &builder).unwrap();
+                let main_file = unit.main_file().unwrap();
+                let mut tested = false;
+                for (id, row) in ast.written_refs.iter() {
+                    if row.role != RefRole::Redecl {
+                        continue;
+                    }
+                    let Some(decl) = ast.written_refs.declared(id) else {
+                        continue;
+                    };
+                    if ast.decls.get(decl).kind() != DeclKind::Function {
+                        continue;
+                    }
+                    let (Some((file, lo)), Some((f2, hi))) =
+                        (sm.offset_of(row.range.lo), sm.offset_of(row.range.hi))
+                    else {
+                        continue;
+                    };
+                    if file != main_file || f2 != main_file {
+                        continue;
+                    }
+                    let target = projected_respell_target(&session, id, 0).unwrap();
+                    for form in
+                        [MemberDeclaratorForm::Unrooted, MemberDeclaratorForm::ParenthesizedRooted]
+                    {
+                        let edit =
+                            respell_namespace_declarator_admissible(&session, id, 0, target, form)
+                                .unwrap();
+                        assert!(edit.is_unchanged(), "{form:?}: {edit:?}");
+                    }
+                    let ask = Ask {
+                        unit,
+                        rule: &rule,
+                        sites: &sites,
+                        world: &world,
+                        partial_move: None,
+                        requal: None,
+                        retained: Some(Ok(&session)),
+                        refuse_wrapped_retained: false,
+                        split_reference: false,
+                        anchor: id,
+                        terminal: id,
+                        site: (file, lo, hi),
+                        tier: Tier::File,
+                        qualifiers: vec![],
+                        head: false,
+                    };
+                    let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
+                    let piece = AnchorPiece { piece: Piece::Identifier { text, key: None }, lo };
+                    assert_eq!(
+                        split_declarator(&ask, &session, Side::M, ns_a, 0, piece).err(),
+                        Some(Reason::DeclaratorPlacementUnknown)
+                    );
+                    tested = true;
+                }
+                assert!(tested, "expected unqualified extern \"C\" redeclaration in m.cpp");
+            })
+            .unwrap();
+        res.unwrap();
     }
 }

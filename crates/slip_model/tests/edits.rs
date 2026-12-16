@@ -1269,6 +1269,7 @@ fn edits_reason_values() {
         (Reason::DeclaratorPlacementUnknown, 50, "declarator_placement_unknown"),
         // WP-366 (`migrate.md` §11.8 rule 4).
         (Reason::UsesDisagree, 51, "uses_disagree"),
+        (Reason::LinkageIdentity, 52, "linkage_identity"),
         (Reason::DependentSiteRefused, 53, "dependent_site_refused"),
     ];
     for (reason, n, name) in all {

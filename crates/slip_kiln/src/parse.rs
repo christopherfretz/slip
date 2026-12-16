@@ -1766,10 +1766,11 @@ mod tests {
     // recognition), WP-5217 (333, conditional placement checks), and
     // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
     // (335, selection coverage), WP-5232 (336, deduction input provenance),
-    // and WP-5268 (337, the transient using-declaration ID in diagnostics).
+    // and WP-5094/WP-5084/WP-5301/WP-5380 (337..345, satisfaction/constexpr
+    // evidence and transitive skipped-include closure).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-337");
+        let base = test_dir("pch-345");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1851,8 +1852,23 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln WP-5232 adds function-template deduction-input provenance.
+        // Kiln image format advanced through WP-5380 to 223. Since Kiln
+        // WP-5111, a source capsule with an incompatible declaration image
+        // replays its source instead of diagnosing, while a truncated image
+        // section that bypasses the header gate still fails in sema with
+        // `unsupported version`.
         img.bytes[..4].copy_from_slice(&222u32.to_le_bytes());
+        std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
+        let replayed = parse_with_pcm(&old_pcm);
+        assert_eq!(replayed.outcome.status, Status::Ok, "{:?}", replayed.outcome);
+        assert_eq!(replayed.outcome.errors, 0, "{:?}", replayed.outcome);
+
+        let img = capsule
+            .sections
+            .iter_mut()
+            .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
+            .expect("precompiled module carries SECTION_IMAGE");
+        img.bytes = 222u32.to_le_bytes().to_vec();
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

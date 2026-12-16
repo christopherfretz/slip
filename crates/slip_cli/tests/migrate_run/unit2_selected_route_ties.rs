@@ -650,3 +650,43 @@ int main() { return legacy::holder(legacy::X{}) - 1 + legacy::mover_a() + legacy
     );
     assert_eq!(compile_and_run(&run, "c++20", "m.cpp"), 0);
 }
+
+/// Regression for `fold: unit_unknown` on internal-linkage holders: when a
+/// holder template inside an anonymous namespace is pinned by
+/// `DependentSiteRefused`, it must emit the fold's `local_unit_key` (via
+/// `unit_key`), never the raw `keys.key_id`.
+#[test]
+fn unit2_internal_linkage_holder_pin_uses_local_unit_key() {
+    let code = r"namespace acme {
+template <class T> int g(T) { return 99; }
+}
+namespace legacy {
+struct X {};
+struct P {};
+inline int g(X) { return 1; }
+inline int g(P) { return 2; }
+namespace {
+template <class T> int local_holder(T t) { return g(t); }
+}
+inline int unrelated() { return 0; }
+}
+int main() { return legacy::local_holder(legacy::X{}) - 1 + legacy::unrelated(); }
+";
+    let run = run_unit2_case(
+        "unit2-local-holder-pin",
+        "c++20",
+        &[("m.cpp", code)],
+        &["m.cpp"],
+        Some("stay legacy::g(legacy::P)\n"),
+        None,
+    );
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{:?}", run.summary);
+    assert_verify_accepted(&run.verify_report);
+    let stayers = final_stay_names(&run);
+    assert!(
+        stayers.iter().any(|s| s.contains("local_holder")),
+        "local_holder must stay cleanly without fold_error: {stayers:?}"
+    );
+    assert!(!stayers.iter().any(|s| s.contains("::unrelated")), "unrelated must move: {stayers:?}");
+    assert_eq!(compile_and_run(&run, "c++20", "m.cpp"), 0);
+}

@@ -36,7 +36,7 @@ use slip_model::migrate::{
 use slip_model::{Digest, FileRef};
 
 use super::super::blocks::MigrateClaimBuilder;
-use super::super::{NsCache, namespace_scope_unit};
+use super::super::{FileCache, NsCache, namespace_scope_unit, unit_key};
 use super::retained;
 use super::rows::Row;
 use super::udir::AfterImage;
@@ -56,7 +56,7 @@ struct SplitSite {
     hi: u64,
     role: RefRole,
     def_count: usize,
-    holders: Vec<(DeclId, Digest)>,
+    holders: Vec<(DeclId, Digest, Side)>,
 }
 
 /// Certify every split, non-reinstated dependent site under the round's real
@@ -72,6 +72,7 @@ pub(super) fn check<'u, L: BasisPartLoader>(
     world: &mut World<'u>,
     basis: &mut BasisLookup<'_, L>,
     keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
     rows: &[Row],
     after_image: &AfterImage,
     allow_covered_nominations: bool,
@@ -128,8 +129,14 @@ pub(super) fn check<'u, L: BasisPartLoader>(
         for &decl in holders_raw {
             let owner = if row.role == RefRole::Operator { refs.text_owner(decl) } else { decl };
             let unit_decl = namespace_scope_unit(ast, keys, owner);
+            if matches!(
+                ast.decls.get(unit_decl).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            ) {
+                continue;
+            }
             let side = world.side(unit_decl);
-            if let Ok(key) = keys.key_id(unit_decl)
+            if let Some(key) = unit_key(ast, sm, keys, file_cache, unit_decl)
                 && !holders.iter().any(|(_, k, _)| *k == key)
             {
                 holders.push((unit_decl, key, side));
@@ -148,7 +155,7 @@ pub(super) fn check<'u, L: BasisPartLoader>(
             }
             let cand_unit = namespace_scope_unit(ast, keys, cand.found);
             let cand_side = world.side(cand_unit);
-            let cand_key = keys.key_id(cand_unit).ok();
+            let cand_key = unit_key(ast, sm, keys, file_cache, cand_unit);
             for &(_, h_key, h_side) in &holders {
                 if sides_split(h_side, cand_side)
                     && cand_key.is_none_or(|ck| !existing_ties.contains(&(h_key, ck)))
@@ -171,7 +178,7 @@ pub(super) fn check<'u, L: BasisPartLoader>(
             hi,
             role: row.role,
             def_count: found.decls.len(),
-            holders: holders.into_iter().map(|(d, k, _)| (d, k)).collect(),
+            holders,
         });
     }
 
@@ -194,10 +201,10 @@ pub(super) fn check<'u, L: BasisPartLoader>(
 
     let session_holder =
         retained::session(unit, rule, world, rows, (after_image, &[]), allow_covered_nominations)?;
-    let session = match &session_holder {
-        Some(Ok(session)) => Some(session),
-        _ => None,
-    };
+    let session = session_holder
+        .as_ref()
+        .and_then(|plan| plan.for_spelling(false))
+        .and_then(|res| res.as_ref().ok());
 
     for site in split_sites {
         let Some(session) = session else {
@@ -270,11 +277,17 @@ pub(super) fn check<'u, L: BasisPartLoader>(
             }
             Err(DependentSiteRefusal::SelectedLost { selected, .. }) => {
                 let sel_unit = namespace_scope_unit(ast, keys, selected);
-                let sel_key = keys.key_id(sel_unit).ok();
+                let sel_side = world.side(sel_unit);
+                let sel_key = (!matches!(
+                    ast.decls.get(sel_unit).kind(),
+                    DeclKind::Namespace | DeclKind::TranslationUnit
+                ))
+                .then(|| unit_key(ast, sm, keys, file_cache, sel_unit))
+                .flatten();
                 let mut tied = false;
                 if let Some(sk) = sel_key {
-                    for &(_, hk) in &site.holders {
-                        if hk != sk {
+                    for &(_, hk, h_side) in &site.holders {
+                        if hk != sk && sides_split(h_side, sel_side) {
                             let (a, b) = if hk < sk { (hk, sk) } else { (sk, hk) };
                             let note = format!("{DEP_TIE_PREFIX}{a}:{b}");
                             builder.push_refuse(
@@ -297,7 +310,15 @@ pub(super) fn check<'u, L: BasisPartLoader>(
                     }
                 }
                 if !tied {
-                    emit_holder_pin(ast, builder, counters, files, &site, "selected_lost_unkeyed")?;
+                    emit_holder_pin(
+                        ast,
+                        basis,
+                        builder,
+                        counters,
+                        files,
+                        &site,
+                        "selected_lost_unkeyed",
+                    )?;
                 }
             }
             Err(
@@ -308,7 +329,7 @@ pub(super) fn check<'u, L: BasisPartLoader>(
                 | DependentSiteRefusal::RewriteTargetChanged { .. }
                 | DependentSiteRefusal::TemplateIdBasis(_)),
             ) => {
-                emit_holder_pin(ast, builder, counters, files, &site, refusal_tag(refusal))?;
+                emit_holder_pin(ast, basis, builder, counters, files, &site, refusal_tag(refusal))?;
             }
             Err(DependentSiteRefusal::NoEvidence(reason)) => {
                 emit_reinstate(
@@ -336,8 +357,9 @@ fn sides_split(a: Side, b: Side) -> bool {
     matches!((a, b), (Side::M, Side::S) | (Side::S, Side::M))
 }
 
-fn emit_holder_pin(
+fn emit_holder_pin<L: BasisPartLoader>(
     ast: &Ast,
+    basis: &mut BasisLookup<'_, L>,
     builder: &mut MigrateClaimBuilder,
     counters: &mut BTreeMap<String, u64>,
     files: &dyn Fn(FileId) -> Option<FileRef>,
@@ -345,9 +367,15 @@ fn emit_holder_pin(
     tag: &str,
 ) -> Result<(), String> {
     let mut pinned = Vec::with_capacity(site.holders.len());
-    for &(decl, key) in &site.holders {
+    for &(decl, key, side) in &site.holders {
+        if side != Side::M || basis.is_stay(&key)? {
+            continue;
+        }
         builder.ensure_subject(key, display_name(ast, decl));
         pinned.push(key);
+    }
+    if pinned.is_empty() {
+        return emit_reinstate(builder, counters, files, site.file, site.lo, site.hi, tag);
     }
     builder.push_refuse(
         site.file,

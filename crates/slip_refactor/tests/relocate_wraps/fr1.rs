@@ -190,7 +190,9 @@ const A_VARIANTS: &[Variant] = &[
 ];
 
 const B_VARIANTS: &[Variant] = &[
-    // F2 (`zz_f2`): `MAYBE` is a stayer under `-DA` and empty otherwise.
+    // WP-5217 R1: MAYBE expands to a declaration only under -DA.
+    // The two views read both arms, so the macro-written opening has no
+    // certified wrap across the conditional member run.
     Variant {
         class: "B",
         name: "b1-owned-macro-runs-two-views",
@@ -214,7 +216,8 @@ const B_VARIANTS: &[Variant] = &[
 
         pre_ill_formed: false,
     },
-    // Three views; `s2` only in the middle one (`-DB`), `s4` only in the first.
+    // WP-5217 R1: the three views disagree on which optional members MID
+    // and FIRST contribute. Both macro-written runs stay unedited.
     Variant {
         class: "B",
         name: "b2-owned-macro-runs-three-views-middle-member",
@@ -240,7 +243,8 @@ const B_VARIANTS: &[Variant] = &[
 
         pre_ill_formed: false,
     },
-    // The same in a plain (file-written) mixed block, which the fold always served.
+    // WP-5217 R1: the file-written opening still has a conditional member
+    // from MID. Strict placement refuses the cut after it.
     Variant {
         class: "B",
         name: "b3-mixed-runs-three-views-middle-member",
@@ -266,8 +270,8 @@ const B_VARIANTS: &[Variant] = &[
 
         pre_ill_formed: false,
     },
-    // A macro that expands to a stayer in one view and a mover in the other, in a
-    // block of an owned macro.
+    // WP-5217 R1: X names a stayer in one compile view and a mover in the
+    // other. The cut after X remains unproved in the macro-written block.
     Variant {
         class: "B",
         name: "b4-owned-macro-member-stayer-or-mover-by-view",
@@ -868,6 +872,7 @@ const DIRECT: &[Variant] = &[
     },
     Variant {
         class: "F2",
+        // WP-5217 R1 applies to the conditional member even with a spelled opening.
         name: "fr1-f2-plain-two-views",
         policy: B_VARIANTS[0].policy,
         files: PLAIN_FILES,

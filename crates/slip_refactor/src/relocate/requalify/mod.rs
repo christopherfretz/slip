@@ -15,6 +15,7 @@ pub mod propose;
 pub mod rejected;
 pub(super) mod retained;
 pub mod rows;
+mod s2_linkage;
 mod spell;
 mod udir;
 pub mod world;

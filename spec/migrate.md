@@ -3103,16 +3103,18 @@ database later rejects. In that case, for both survey facts and each
 round's edits, Slip asks Kiln again for the affected commands with the
 allowed names fixed and A6 enabled. The new per-command cut evidence
 replaces that command's preliminary answers. This pass cannot add names,
-publish edits or supply facts to the fold. Any newly requested arms are
-checked against **every** command on the same inputs before publication.
-Missing or changed evidence stops the run. A6 is available at a physical
-cut only if each command proves the waived arm inactive or independently
-certifies that same cut. A command that reads a waived arm and cannot
-certify the cut prevents use of the waiver. An unknown set cannot be
-closed. The publishing map checks the actual assumptions against both
-allowlists on the same inputs. The summary records allowed and refused
-A5 names, the A6 sites waived by each command's macro-neutrality proof, and
-closed and refused A6 arms and cuts for placement.
+publish edits or supply facts to the fold. Any newly requested arms are checked against **every** command on the same
+inputs before publication. Missing or changed evidence stops the run. A6 is
+available at a physical cut only if, for every command, Slip's preprocessor-arm
+derivation (`observed_arms::inactive`) shows the waived arm inactive or that
+command independently certifies the same cut under the allowed A5 names. A
+command that reads a waived arm and cannot certify the cut prevents use of the
+waiver. An unknown set cannot be closed. On the publishing map, Kiln enforces
+the fixed A5 allowlist through `PlacementOptions` (`Allowlist` policy) on the
+same inputs, while Slip (`placement_checks::admit`) checks each answer's waived
+A6 arms against the closed arm set for that cut key. The summary records allowed
+and refused A5 names, the A6 sites waived by each command's macro-neutrality
+proof, and closed and refused A6 arms and cuts for placement.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
@@ -4356,8 +4358,16 @@ pair can be removed by a stay. Without those pins it uses row 111 and leaves
 the image to verification. A refused opening defers the declarator's projection
 and its paired-mover pins until the opening's own refusal is cured. When
 another site in the observer can already cure the round, defer paired-mover
-pins and keep any independent pins at the declarator. A
-namespace-alias respelling or a directive retarget also prevents the projection.
+pins and keep any independent pins at the declarator. A namespace-alias
+respelling still prevents the projection.
+
+A directive retarget prevents the projection for a retained declarator.
+An operator using-declarator or a qualified identifier using-declarator in a
+replacement list can use Kiln WP-5136's projection of a directive whose
+entire nominee moves. Kiln certifies the complete post-image nomination
+in the same session as any added directives. Slip requires the certificate
+to match the written range, root qualification and components of the planned
+edit. An uncertified retarget prevents this projection.
 
 Kiln WP-4731 can certify that an unqualified function or variable
 redeclaration with C language linkage denotes the same entity in the
@@ -4407,6 +4417,15 @@ replacement list (tier 2) are claimed once per site per observer over all
 their landings: `spec/landed/migrate/WP-366.md` §3 and
 `spec/landed/migrate/WP-373.md` §2 to §4 (tier 2 always rooted, and checked
 against Kiln's `fates` before it is written).
+A namespace-qualified operator using-declarator may have a multi-token
+terminal in file text or in the same owned replacement list as its
+qualifier. Kiln WP-5230 checks the rooted qualifier against the plan's
+namespace projection and the complete introduced set. The same check applies
+to a qualified identifier using-declarator in a replacement list. For a body
+claim, Kiln's `placement_certificate` must cover the exact written body range
+and certify every landing. The edit copies the terminal bytes into the
+existing keyed spelling obligation. The body fates and the observer join
+must also admit the edit. A body placement refusal pins through §11.9.
 A name whose anchor is an argument or a `##` result and whose namespace
 qualifier is written in one owned replacement list is a head site: the
 qualifier alone is respelled rooted, every landing agreeing, and carries a

@@ -592,6 +592,7 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
         49 => Some(Reason::DirectiveVisibilityUnknown),
         50 => Some(Reason::DeclaratorPlacementUnknown),
         51 => Some(Reason::UsesDisagree),
+        52 => Some(Reason::LinkageIdentity),
         53 => Some(Reason::DependentSiteRefused),
         _ => None,
     })

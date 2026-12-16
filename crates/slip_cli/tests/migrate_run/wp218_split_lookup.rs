@@ -141,7 +141,13 @@ fn assert_length_sensitive_argument(tag: &str, prelude: &str) {
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let classes =
         get_field(get_field(&summary, "stayer_census").unwrap(), "pinned_by_class").unwrap();
-    assert!(get_u64(classes, "stringized_argument_mismatch").is_some_and(|n| n > 0), "{summary:?}");
+    // Kiln WP-5379 proves runtime pointer decay at plan time and rejects
+    // length-observed / non-decaying stringized copies before the judge runs.
+    assert_eq!(
+        get_u64(classes, "spell_rejected:admit_image_lookup_failed"),
+        Some(2),
+        "{summary:?}"
+    );
     assert!(
         !patch.lines().any(|line| line.starts_with('+') && line.contains("EXPECT(")),
         "{patch}"
@@ -179,18 +185,34 @@ fn wp218_reasks_the_lookup_after_the_openings_pin() {
 
 #[test]
 fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
+    // Place `#include "memory.h"` before `MOVE`'s `CAT(marker_, __LINE__)` paste
+    // so Kiln's A7 paste check does not refuse `memory.h` at the opening on
+    // round 1. Round 1 refuses the opening on the first `#if 1` conditional
+    // envelope (`hold()` stays, pinning only `Tag`), which makes `adl_on_tag(Tag)`
+    // stay by ADL in round 2 and turns the second `#if 1` envelope mixed in the
+    // SAME opening, exercising the per-opening one-retry cap.
+    const HEADER: &str = "#pragma once\n\
+namespace legacy {\n\
+#if 1\n\
+struct Tag {};\n\
+int hold() { return 7; }\n\
+#endif\n\
+int later_hold() { return 1; }\n\
+#if 1\n\
+int adl_on_tag(Tag) { return 2; }\n\
+int move_me() { return 3; }\n\
+#endif\n\
+}\n";
     let root = test_root("wp218-opening-retry-once");
-    // Keep a mover in the refused opening after the first pin. The following
-    // fold still cannot construct the split: namespace had a macro definition.
-    let header = format!(
-        "#define namespace namespace\n#undef namespace\n{}",
-        MIXED.replace("CONVERSIONS(Buffer)\n}", "CONVERSIONS(Buffer)\nint unrelated();\n}")
+    let main_src = format!(
+        "#include \"memory.h\"\n{MOVE}int main() {{ return detail::f(S{{}}) - 1 + marker_9; }}\n"
     );
-    let summary = migrate(
+    let summary = run_with_options(
         &root,
-        "#include \"memory.h\"\nint main() { return detail::f(S{}) - 1 + marker_8; }\n",
-        "stay legacy::Buffer\n",
-        &[("memory.h", &header)],
+        "0",
+        &main_src,
+        "stay legacy::hold()\nstay legacy::later_hold()\n",
+        &[("dep/lookup.h", LOOKUP), ("memory.h", HEADER)],
         &[],
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
@@ -293,8 +315,11 @@ fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
     let pins: Vec<_> = rounds.iter().map(|r| get_u64(r, "pins_added").unwrap()).collect();
-    assert_eq!(pins, [2, 2, 0], "{summary:?}");
+    // Kiln WP-5379 rejects `sizeof(#expr)` in `first` at plan time in round 1
+    // (no judge pass spent), leaving round 2 refusal-free.
+    assert_eq!(pins, [2, 0], "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
-    assert!(!patch.lines().any(|l| l.starts_with('+') && l.contains("EXPECT(")), "{patch}");
+    assert!(!patch.contains("EXPECT(::acme::detail::f"), "{patch}");
+    assert!(patch.contains("EXPECT(::acme::second::f(::acme::second::S{}))"), "{patch}");
 }
