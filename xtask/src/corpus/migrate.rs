@@ -52,13 +52,26 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
 /// `max_rounds` is recorded `unfinished`, a measurement and not a result.
 pub const DEFAULT_MAX_ROUNDS: u64 = 8;
 
-/// Default `--owned` list for `llvm` (`docs/design/notes/195ka-h-at-fold-names-macros.md`
-/// §5, §6.2; `spec/harness.md` §6.6): whole `src/llvm` tree (with `build` as
-/// `--rebuilt` when present).
-pub const LLVM_DEFAULT_OWNED: [&str; 1] = ["src/llvm"];
+/// Default `--only` list for `llvm` (`spec/harness.md` §6.6): `lib/Support` and
+/// its link-closure dependency `lib/Demangle`, matching `[lib-support-slice]`.
+pub const LLVM_DEFAULT_ONLY: [&str; 2] = ["llvm/lib/Support/", "llvm/lib/Demangle/"];
 
-/// Default `--readonly` list for `llvm` (`spec/harness.md` §6.6): empty.
-pub const LLVM_DEFAULT_READONLY: [&str; 0] = [];
+/// Default `--owned` list for `llvm` (`spec/harness.md` §6.6): the closed
+/// header and source set of `[lib-support-slice]` (with `build` as `--rebuilt`
+/// when present) so the run-level closure check sees no uncompiled owned sources.
+pub const LLVM_DEFAULT_OWNED: [&str; 6] = [
+    "src/llvm/include/llvm/ADT",
+    "src/llvm/include/llvm/Config",
+    "src/llvm/include/llvm/Demangle",
+    "src/llvm/include/llvm/Support",
+    "src/llvm/lib/Demangle",
+    "src/llvm/lib/Support",
+];
+
+/// Default `--readonly` list for `llvm` (`spec/harness.md` §6.6): platform-gated
+/// third-party C files under `lib/Support` that are not compiled on every host.
+pub const LLVM_DEFAULT_READONLY: [&str; 2] =
+    ["src/llvm/lib/Support/BLAKE3", "src/llvm/lib/Support/rpmalloc"];
 
 /// Bound on one `clang -fsyntax-only` invocation, matching §6.5 check 4.
 const CLANG_TIMEOUT: Duration = Duration::from_mins(2);
@@ -529,7 +542,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
         return Err(format!("`--from` and `--to` must differ (`{from}`)"));
     }
     if corpus == "llvm" && only.is_empty() {
-        only.push("llvm/lib/Support/".to_owned());
+        only.extend(LLVM_DEFAULT_ONLY.iter().map(|s| (*s).to_owned()));
     }
     Ok((
         corpus,
@@ -569,8 +582,9 @@ fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, String> {
 /// Resolves owned, readonly, and rebuilt paths for `corpus` under `layout`.
 ///
 /// Relative paths resolve under `<corpus>` (`layout.dir`), matching `corpus survey`.
-/// For `llvm`, omitting `--owned` defaults to `src/llvm`, omitting `--readonly`
-/// defaults to empty, and omitting `--rebuilt` adds `<corpus>/build` iff it exists.
+/// For `llvm`, omitting `--owned` defaults to [`LLVM_DEFAULT_OWNED`] (and
+/// omitting `--readonly` alongside it defaults to [`LLVM_DEFAULT_READONLY`]),
+/// and omitting `--rebuilt` adds `<corpus>/build` iff it exists.
 /// Resolved `(owned, readonly, rebuilt)` directory lists.
 pub type ResolvedOwnership = (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>);
 
@@ -591,11 +605,12 @@ pub fn resolve_ownership(
     } else {
         opts.owned.iter().map(|p| resolve(p)).collect()
     };
-    let readonly: Vec<PathBuf> = if opts.readonly.is_empty() && corpus == "llvm" {
-        LLVM_DEFAULT_READONLY.iter().map(|s| resolve(Path::new(s))).collect()
-    } else {
-        opts.readonly.iter().map(|p| resolve(p)).collect()
-    };
+    let readonly: Vec<PathBuf> =
+        if opts.readonly.is_empty() && opts.owned.is_empty() && corpus == "llvm" {
+            LLVM_DEFAULT_READONLY.iter().map(|s| resolve(Path::new(s))).collect()
+        } else {
+            opts.readonly.iter().map(|p| resolve(p)).collect()
+        };
     let rebuilt: Vec<PathBuf> = if opts.rebuilt.is_empty() {
         if layout.build.is_dir() { vec![layout.build.clone()] } else { Vec::new() }
     } else {
@@ -3289,7 +3304,7 @@ fn git_head(repo: &Path) -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
-fn git_kiln_pin(repo: &Path) -> String {
+pub(crate) fn git_kiln_pin(repo: &Path) -> String {
     let kiln_dir = repo.join("kiln");
     if kiln_dir.exists()
         && let Ok(o) = Command::new("git")

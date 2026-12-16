@@ -194,3 +194,113 @@ fn s2_stayer_reports_decl_file_in_stay_explain() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(proc::program(&prog).status().unwrap().code(), Some(0));
 }
+
+/// F8 / M4: an uncompiled owned `.cc` defining file must refuse the run.
+#[test]
+fn uncompiled_owned_cc_defining_file_refuses() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-cc-refuse",
+        &[("h.h", h), ("user.cpp", user), ("def.cc", def)],
+        &["user.cpp"],
+        &[],
+    );
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("def.cc"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// F8 / M5: an uncompiled owned `.c` file must refuse the run.
+#[test]
+fn uncompiled_owned_c_file_refuses() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let c = "int legacy_c_helper(void) { return 0; }\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-c-refuse",
+        &[("h.h", h), ("user.cpp", user), ("def.cpp", def), ("plat.c", c)],
+        &["user.cpp", "def.cpp"],
+        &[],
+    );
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("plat.c"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// A defining file present in the compilation database but deselected by
+/// `--only` is not compiled by the run and must refuse.
+#[test]
+fn defining_unit_deselected_by_only_refuses() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let root = test_root("cg-only-deselect");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("user.cpp"), user).unwrap();
+    fs::write(src.join("def.cpp"), def).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["user.cpp", "def.cpp"]);
+    let mut args = os(&["migrate", "run", "--db"]);
+    args.push(cdb.as_os_str().into());
+    args.extend(os(&["--only", "user.cpp", "--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.as_os_str().into());
+    for (flag, name) in [
+        ("--store", "store"),
+        ("--rounds-dir", "rounds"),
+        ("--summary", "summary.json"),
+        ("--vfs", "vfs.json"),
+        ("--patch", "final.patch"),
+    ] {
+        args.push(flag.into());
+        args.push(root.join(name).into_os_string());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (rc, so, se) = run_slip_env(&args, Some("1"));
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("def.cpp"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// F8 / M6: a symlinked `.cpp` file pointing to an already-compiled owned file
+/// canonicalizes via `real_path` to the compiled path and is not falsely
+/// refused as uncompiled.
+#[cfg(unix)]
+#[test]
+fn symlink_to_compiled_owned_file_resolves_via_real_path() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n";
+    let root = test_root("cg-symlink-canon");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("user.cpp"), user).unwrap();
+    fs::write(src.join("def.cpp"), def).unwrap();
+    std::os::unix::fs::symlink(src.join("def.cpp"), src.join("alias.cpp")).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["user.cpp", "def.cpp"]);
+    let mut args = os(&["migrate", "run", "--db"]);
+    args.push(cdb.as_os_str().into());
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.as_os_str().into());
+    for (flag, name) in [
+        ("--store", "store"),
+        ("--rounds-dir", "rounds"),
+        ("--summary", "summary.json"),
+        ("--vfs", "vfs.json"),
+        ("--patch", "final.patch"),
+    ] {
+        args.push(flag.into());
+        args.push(root.join(name).into_os_string());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (rc, so, se) = run_slip_env(&args, Some("1"));
+    assert_eq!(rc, 0, "symlink to compiled def.cpp must not refuse: stdout={so}\nstderr={se}");
+    assert!(root.join("final.patch").exists());
+}

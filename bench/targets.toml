@@ -100,7 +100,6 @@ state = "planned"
 [ir-small]                        # A3
 base = "support"
 tests = ["AsmParserTests", "SandboxIRTests", "RemarksTests"]
-readonly = []
 tier = "daily"
 state = "planned"
 
@@ -129,7 +128,6 @@ state = "planned"
 
 [object]                          # A4
 base = "support"
-readonly = []
 tests = [
     "ObjectTests",
     "ObjectYAMLTests",
@@ -143,7 +141,6 @@ state = "planned"
 
 [debuginfo]                       # A5
 base = "support"
-readonly = []
 tests = [
     "DebugInfoGSYMTests",
     "DebugInfoPDBTests",
@@ -157,14 +154,12 @@ state = "planned"
 
 [analysis]                        # A6
 base = "support"
-readonly = []
 tests = ["BitcodeTests", "LinkerTests", "VectorizeTests", "FuzzMutateTests", "IPOTests"]
 tier = "weekly"
 state = "planned"
 
 [passes]                          # A7
 base = "support"
-readonly = []
 tests = [
     "IRTests",
     "AnalysisTests",
@@ -180,7 +175,6 @@ state = "planned"
 
 [codegen]                         # A8
 base = "support"
-readonly = []
 tests = [
     "CodeGenTests",
     "GlobalISelTests",
