@@ -8,7 +8,7 @@ use slip_exec::store::Store;
 use slip_kiln::PlacementCensusCut;
 use slip_kiln::openings::{
     AssumedExternalMacros, AssumedObservedArms, PlacementAssumptions, PlacementHazard,
-    PlacementReason, WaivedArmTarget,
+    PlacementReason, SkippedDefinitionKind, WaivedArmTarget,
 };
 use slip_model::Observer;
 use slip_model::json::{self, Value};
@@ -125,19 +125,37 @@ fn hazard_json(hazard: PlacementHazard) -> Value {
 }
 
 fn receipt_json(target: WaivedArmTarget) -> Value {
-    let (kind, file, bytes, chain, arm, text) = match target {
+    let (kind, arm_file, file, bytes, chain, arm, text) = match target {
         WaivedArmTarget::ConditionalArm {
             file,
             chain_id,
             arm_index,
             byte_range,
             condition_text,
-        } => ("conditional_arm", file, byte_range, chain_id, arm_index, condition_text),
+        } => ("conditional_arm", None, file, byte_range, chain_id, arm_index, condition_text),
         WaivedArmTarget::SkippedInclude { file, chain_id, arm_index, byte_range, include_text } => {
-            ("skipped_include", file, byte_range, chain_id, arm_index, include_text)
+            ("skipped_include", None, file, byte_range, chain_id, arm_index, include_text)
+        }
+        WaivedArmTarget::SkippedDefinition {
+            arm_file,
+            chain_id,
+            arm_index,
+            file,
+            byte_range,
+            macro_name,
+            kind,
+        } => {
+            let kind = match kind {
+                SkippedDefinitionKind::Define => "skipped_define",
+                SkippedDefinitionKind::Undef => "skipped_undef",
+            };
+            (kind, Some(arm_file), file, byte_range, chain_id, arm_index, macro_name)
         }
     };
     let mut fields = site_fields(file, bytes, chain, arm);
+    if let Some(arm_file) = arm_file {
+        fields.push(("arm_file", Value::Str(arm_file)));
+    }
     fields.push(("kind", string(kind)));
     fields.push(("text", Value::Str(text)));
     json_obj(fields)
