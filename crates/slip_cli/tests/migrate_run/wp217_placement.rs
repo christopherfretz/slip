@@ -301,3 +301,129 @@ fn assert_same_qualified_facts(store: &Path, report: &Value) {
         rounds.iter().all(|round| get_field(round, "basis_verified") == Some(&Value::Bool(true)))
     );
 }
+
+#[test]
+fn placement_a6_rediscovery_closes_the_fallback_after_a5_is_checked() {
+    check_rediscovered_arm(false);
+}
+
+#[test]
+fn placement_a6_rediscovery_rejects_the_fallback_read_by_another_command() {
+    check_rediscovered_arm(true);
+}
+
+/// `DiscoverAll` admits the mention of `F` through Unknown A5, without an arm.
+/// With only `WP217_SEED` allowed, Kiln instead needs the inactive `#else`.
+/// The second command reads that header *after* its own cut, so it cannot
+/// supply a placement answer for `edit.cpp`. It can still veto the new arm.
+fn check_rediscovered_arm(active: bool) {
+    let root = test_root("placement-a6-rediscovery");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let edit = src.join("edit.cpp");
+    let other = src.join("other.cpp");
+    fs::write(
+        src.join("fallback.h"),
+        "#define BASE 10\n#ifndef F\n#define F BASE\n#endif\n\
+         static int fallback() {\n#ifndef LIVE\n  return 1;\n#else\n  return F;\n#endif\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        &edit,
+        "#include \"fallback.h\"\nnamespace legacy {\nint move() { return 1; }\n\
+         int stay() { return 2; }\n}\nint main() { return legacy::move() + legacy::stay() - 3; }\n",
+    )
+    .unwrap();
+    // Ensure a nonempty A5 allowlist AND an independently closed A6 cut.
+    // The old checked pass therefore asked Kiln with A6 enabled, but
+    // rejected the new arm because its receipt covered only WP217_SCOPE.
+    fs::write(
+        &other,
+        "#ifndef WP217_SEED\n#define WP217_SEED 11\n#endif\nint count = WP217_SEED;\n\
+         #ifdef WP217_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+         #define WRAP }\nWRAP\n#endif\nnamespace legacy {\nint seed() { return 4; }\n\
+         int fixed() { return 5; }\n}\n#include \"fallback.h\"\n\
+         int other() { return legacy::seed() + legacy::fixed(); }\n",
+    )
+    .unwrap();
+    let policy = root.join("policy");
+    fs::write(&policy, "stay legacy::stay()\nstay legacy::fixed()\n").unwrap();
+    let db = root.join("compile_commands.json");
+    let flag = if active { "-DLIVE" } else { "-ULIVE" };
+    write_commands(&src, &db, [(edit.as_path(), None), (other.as_path(), Some(flag))]);
+
+    let summary = root.join("summary.json");
+    let patch = root.join("change.patch");
+    let vfs = root.join("vfs.json");
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--closed-world",
+        "--placement-assumptions",
+    ]);
+    for (name, path) in [
+        ("--db", &db),
+        ("--owned", &src),
+        ("--policy", &policy),
+        ("--store", &root.join("store")),
+        ("--summary", &summary),
+        ("--patch", &patch),
+        ("--vfs", &vfs),
+    ] {
+        args.extend([name.into(), path.as_os_str().to_owned()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+    assert_eq!(get_str(&report, "plan_state"), Some("complete"));
+    assert_rediscovery_receipts(&report, active);
+    assert_eq!(super::get_u64(&report, "pins_added"), Some(u64::from(active)));
+
+    let patch = fs::read_to_string(patch).unwrap();
+    assert!(patch.contains("acme::seed() + legacy::fixed()"), "{patch}");
+    assert_eq!(patch.contains("acme::move() + legacy::stay()"), !active, "{patch}");
+    assert_eq!(super::clang_runs_fixture(&edit, &root.join("post"), Some(&vfs)), 0);
+    let result = oracle::oracle()
+        .compile()
+        .args(["-std=c++17", "-fsyntax-only", flag, "-ivfsoverlay"])
+        .arg(&vfs)
+        .arg(&other)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+}
+
+fn assert_rediscovery_receipts(report: &Value, active: bool) {
+    let assumptions = get_field(report, "assumptions").unwrap();
+    let a5 = get_field(assumptions, "a5").unwrap();
+    assert_eq!(
+        get_field(a5, "allowed").unwrap().as_array().unwrap(),
+        &[Value::Str("WP217_SEED".into())]
+    );
+    assert!(super::get_u64(a5, "unknown_dependencies").unwrap() > 0, "{a5:?}");
+    let a6 = get_field(assumptions, "a6").unwrap();
+    let closed = get_field(a6, "closed").unwrap().as_array().unwrap();
+    assert!(closed.iter().any(|row| get_str(row, "condition_text") == Some("#ifdef WP217_SCOPE")));
+    let fallback = |row: &Value| {
+        get_str(row, "file").is_some_and(|file| file.ends_with("fallback.h"))
+            && get_str(row, "condition_text") == Some("#else")
+    };
+    assert_eq!(closed.iter().any(fallback), !active, "{a6:?}");
+    let refused = get_field(a6, "refused").unwrap().as_array().unwrap();
+    let blocker = refused.iter().find(|row| fallback(row));
+    assert_eq!(blocker.is_some(), active, "{a6:?}");
+    if let Some(blocker) = blocker {
+        let units = get_field(report, "units").unwrap().as_array().unwrap();
+        let other = units
+            .iter()
+            .find(|unit| get_str(unit, "main_path").is_some_and(|file| file.ends_with("other.cpp")))
+            .unwrap();
+        assert_eq!(get_str(blocker, "observer").unwrap(), get_str(other, "observer").unwrap());
+    }
+}
