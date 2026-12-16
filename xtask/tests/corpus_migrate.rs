@@ -5195,7 +5195,7 @@ fn target_options(fx: &MigrateFixture, target: &str) -> RunOptions {
 #[test]
 fn target_run_records_its_own_result_and_history_and_passes_the_policy() {
     let fx = target_fixture();
-    let opts = target_options(&fx, "mini-all.child");
+    let opts = RunOptions { no_tests: true, ..target_options(&fx, "mini-all.child") };
     let mut out = Vec::new();
     assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
     let transcript = String::from_utf8_lossy(&out).into_owned();
@@ -5355,9 +5355,8 @@ fn target_run_checks_witnesses_and_prints_policy_and_kept() {
     let (a, b) = (a.as_str(), b.as_str());
     stage_asked(&fx, &[("legacy::ok_fn", &[a]), ("legacy::dep_anchor", &[b])], &[a], &[b]);
     let mut out = Vec::new();
-    assert!(
-        targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
-    );
+    let wopts = RunOptions { no_tests: true, ..target_options(&fx, "mini-witness") };
+    assert!(targets::run(&fx.repo, &wopts, &fx.env(), &mut out).unwrap());
     let line = target_line(&out);
     for part in [" policy=2/1 ", " witnesses=2/0 ", " kept=1/0/1 ", " status=ok "] {
         assert!(line.contains(part), "{part}: {line}");
@@ -5400,9 +5399,8 @@ fn target_run_failed_witness_is_vacuous_not_wrong() {
     // `ok_fn`'s unit stayed.
     stage_asked(&fx, &[("legacy::ok_fn", &[a]), ("legacy::dep_anchor", &[b])], &[], &[a, b]);
     let mut out = Vec::new();
-    assert!(
-        !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
-    );
+    let wopts = RunOptions { no_tests: true, ..target_options(&fx, "mini-witness") };
+    assert!(!targets::run(&fx.repo, &wopts, &fx.env(), &mut out).unwrap());
     let text = String::from_utf8_lossy(&out).into_owned();
     assert!(
         text.contains("WITNESS FAILED: moved `legacy::ok_fn`: aaaaaaaaaaaaaaaa stayer"),
@@ -6026,9 +6024,8 @@ fn target_run_fold_error_checks_no_witness_and_prints_dash() {
     write_json(&path, &summary);
     fs::write(fx.stage.join("migrate-exit"), "1").unwrap();
     let mut out = Vec::new();
-    assert!(
-        !targets::run(&fx.repo, &target_options(&fx, "mini-witness"), &fx.env(), &mut out).unwrap()
-    );
+    let wopts = RunOptions { no_tests: true, ..target_options(&fx, "mini-witness") };
+    assert!(!targets::run(&fx.repo, &wopts, &fx.env(), &mut out).unwrap());
     let line = target_line(&out);
     for part in [" witnesses=- ", " policy=- ", " status=error "] {
         assert!(line.contains(part), "{part}: {line}");

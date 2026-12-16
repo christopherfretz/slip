@@ -261,26 +261,56 @@ pub fn compare(
 // Build logs and `time -v`
 
 /// A target `make -k` could not build, with the first error line of its
-/// recipe's output.
+/// recipe's output, whether the failure occurred at link time, and any
+/// undefined symbols reported by the linker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildFailure {
     /// The make target (an object file, a generated file, an artifact),
     /// relative to the build directory.
     pub target: String,
     pub first_error: Option<String>,
+    pub is_link: bool,
+    pub undefined_symbols: Vec<String>,
 }
 
 /// The name a recipe's progress line (`[ 12%] Building CXX object x.o`,
 /// `[ 40%] Linking CXX executable SupportTests`, `[  3%] Building foo.inc...`)
-/// announces.
-fn progress_name(line: &str) -> Option<&str> {
+/// announces, plus whether it is a link step.
+fn progress_name(line: &str) -> Option<(&str, bool)> {
     let rest = line.strip_prefix('[')?;
     let (pct, rest) = rest.split_once("%] ")?;
     if !pct.trim().bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    let is_link = rest.starts_with("Linking ");
     let last = rest.split_whitespace().last()?;
-    Some(last.trim_end_matches("..."))
+    Some((last.trim_end_matches("..."), is_link))
+}
+
+fn extract_undefined_symbol(line: &str) -> Option<String> {
+    if let Some((_, sym)) = line.split_once("undefined symbol: ") {
+        return Some(sym.trim().to_owned());
+    }
+    if let Some((_, rest)) = line.split_once("undefined reference to `")
+        && let Some((sym, _)) = rest.split_once('\'')
+    {
+        return Some(sym.trim().to_owned());
+    }
+    if let Some((_, rest)) = line.split_once("undefined reference to '")
+        && let Some((sym, _)) = rest.split_once('\'')
+    {
+        return Some(sym.trim().to_owned());
+    }
+    None
+}
+
+fn is_linker_error_line(line: &str) -> bool {
+    line.contains("undefined symbol:")
+        || line.contains("undefined reference to ")
+        || line.contains("ld.lld: error:")
+        || line.contains("ld: error:")
+        || line.contains("collect2: error:")
+        || line.contains("Undefined symbols")
 }
 
 /// The target of a make error line for a recipe of a per-target
@@ -306,19 +336,38 @@ fn make_error_target(line: &str) -> Option<&str> {
 /// block. A failed recipe whose block has no `error:` line is reported
 /// with none.
 pub fn parse_build_log(log: &str) -> Vec<BuildFailure> {
-    let mut first_error: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+    #[derive(Default)]
+    struct RecipeAcc<'a> {
+        first_error: Option<&'a str>,
+        is_link: bool,
+        undefined_symbols: Vec<String>,
+    }
+    let mut acc: BTreeMap<&str, RecipeAcc<'_>> = BTreeMap::new();
     let mut current: Option<&str> = None;
     let mut failed: Vec<&str> = Vec::new();
     for line in log.lines() {
-        if let Some(name) = progress_name(line) {
+        if let Some((name, is_link)) = progress_name(line) {
             current = Some(name);
-            first_error.entry(name).or_insert(None);
+            let e = acc.entry(name).or_default();
+            e.is_link |= is_link;
         } else if let Some(t) = make_error_target(line) {
             failed.push(t);
-        } else if line.contains("error:")
-            && let Some(name) = current
-        {
-            first_error.entry(name).or_insert(None).get_or_insert(line.trim());
+        } else if let Some(name) = current {
+            let is_link_err = is_linker_error_line(line);
+            if line.contains("error:") || is_link_err {
+                let e = acc.entry(name).or_default();
+                e.first_error.get_or_insert(line.trim());
+                if is_link_err {
+                    e.is_link = true;
+                }
+            }
+            if let Some(sym) = extract_undefined_symbol(line) {
+                let e = acc.entry(name).or_default();
+                e.is_link = true;
+                if !e.undefined_symbols.contains(&sym) {
+                    e.undefined_symbols.push(sym);
+                }
+            }
         }
     }
     let mut out = Vec::new();
@@ -329,13 +378,15 @@ pub fn parse_build_log(log: &str) -> Vec<BuildFailure> {
         }
         // The progress line names an object by its path from the build
         // directory and an artifact by its path from the target's directory.
-        let error = first_error.get(t).copied().flatten().or_else(|| {
-            first_error
-                .iter()
-                .find(|(name, _)| t.ends_with(&format!("/{name}")))
-                .and_then(|(_, e)| *e)
+        let rec = acc.get(t).or_else(|| {
+            acc.iter().find(|(name, _)| t.ends_with(&format!("/{name}"))).map(|(_, r)| r)
         });
-        out.push(BuildFailure { target: t.to_owned(), first_error: error.map(str::to_owned) });
+        out.push(BuildFailure {
+            target: t.to_owned(),
+            first_error: rec.and_then(|r| r.first_error).map(str::to_owned),
+            is_link: rec.is_some_and(|r| r.is_link),
+            undefined_symbols: rec.map_or_else(Vec::new, |r| r.undefined_symbols.clone()),
+        });
     }
     out
 }
@@ -367,7 +418,7 @@ pub fn parse_time_v(text: &str) -> Usage {
 // The pieces of a run
 
 /// The tools a run needs, resolved on `PATH`.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Tools {
     pub(crate) cmake: PathBuf,
     pub(crate) make: PathBuf,
@@ -688,7 +739,12 @@ impl Run<'_> {
         let mut failures: Vec<BuildFailure> = parse_build_log(&text);
         if !status.success() && failures.is_empty() {
             let last = text.lines().rev().find(|l| l.contains("***")).map(str::to_owned);
-            failures.push(BuildFailure { target: target.to_owned(), first_error: last });
+            failures.push(BuildFailure {
+                target: target.to_owned(),
+                first_error: last,
+                is_link: false,
+                undefined_symbols: Vec::new(),
+            });
         }
         let objects = object_sources(&layout)?;
         let failures = failures
@@ -925,7 +981,12 @@ pub(crate) fn failures_json(failures: &[(BuildFailure, Option<String>)]) -> Valu
                 obj(vec![
                     ("target", Value::Str(f.target.clone())),
                     ("unit", unit.clone().map_or(Value::Null, Value::Str)),
+                    ("is_link", Value::Bool(f.is_link)),
                     ("first_error", f.first_error.clone().map_or(Value::Null, Value::Str)),
+                    (
+                        "undefined_symbols",
+                        Value::Array(f.undefined_symbols.iter().cloned().map(Value::Str).collect()),
+                    ),
                 ])
             })
             .collect(),
@@ -933,8 +994,11 @@ pub(crate) fn failures_json(failures: &[(BuildFailure, Option<String>)]) -> Valu
 }
 
 pub(crate) fn built_json(b: &Built) -> Value {
+    let compile_ok = b.ok || b.failures.iter().all(|(f, _)| f.is_link);
     obj(vec![
         ("ok", Value::Bool(b.ok)),
+        ("compile_ok", Value::Bool(compile_ok)),
+        ("link_ok", Value::Bool(b.ok)),
         ("measure", b.measured.json()),
         ("failures", failures_json(&b.failures)),
         ("not_compiled_count", u64_val(b.not_compiled.len() as u64)),
@@ -1324,10 +1388,14 @@ make: *** [Makefile:156: SupportTests] Error 2
                         "/src/llvm/lib/Support/Bad.cpp:10:3: error: use of undeclared identifier 'llvm'"
                             .to_owned()
                     ),
+                    is_link: false,
+                    undefined_symbols: Vec::new(),
                 },
                 BuildFailure {
                     target: "unittests/Support/SupportTests".to_owned(),
                     first_error: Some("ld.lld: error: undefined symbol: mason::foo()".to_owned()),
+                    is_link: true,
+                    undefined_symbols: vec!["mason::foo()".to_owned()],
                 },
             ]
         );
@@ -1343,6 +1411,8 @@ make: *** [Makefile:156: SupportTests] Error 2
             [BuildFailure {
                 target: "include/llvm/TargetParser/ARMTargetParserDef.inc".to_owned(),
                 first_error: None,
+                is_link: false,
+                undefined_symbols: Vec::new(),
             }]
         );
     }

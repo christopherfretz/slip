@@ -1082,8 +1082,11 @@ pub fn run(
     let targets = load(repo).map_err(Failure::Error)?;
     let t = find(&targets, &o.target).map_err(Failure::Usage)?;
     runnable(t)?;
-    if !t.tests.is_empty() && !o.no_tests && !o.plan_only {
-        return target_tests::run(repo, t, o, env, out);
+    if !o.no_tests && !o.plan_only {
+        if !t.tests.is_empty() {
+            return target_tests::run(repo, t, o, env, out);
+        }
+        return target_tests::run_slice(repo, t, o, env, out);
     }
     let mut opts = migrate_options(repo, t, o);
     let mut selection = selection_fields(t, 0);
@@ -1256,8 +1259,11 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     }
     let mut put =
         |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
+    let has_judge_tests = point.get("judge").is_some_and(|j| judge_fields(point, j, &mut put));
     if let Some(t) = tests {
-        test_fields(t, &mut put);
+        test_fields(t, has_judge_tests, &mut put);
+    } else if point.get("judge").is_some() && !has_judge_tests {
+        put("tests", None);
     }
     put("wall", num(point, "wall_ns").map(secs));
     put("rss_sum", num(point, "peak_rss_sum").map(gib));
@@ -1273,11 +1279,34 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     line
 }
 
+fn judge_fields(
+    point: &Value,
+    j: &Value,
+    put: &mut impl FnMut(&'static str, Option<String>),
+) -> bool {
+    let num = |k: &str| j.get(k).and_then(Value::as_u64);
+    put("build", j.get("build").and_then(Value::as_str).map(str::to_owned));
+    put("link", j.get("link").and_then(Value::as_str).map(str::to_owned));
+    let mut has_tests = false;
+    if let (Some(passed), Some(total)) = (num("tests_passed"), num("tests_total")) {
+        put("tests", Some(format!("{passed}/{total}")));
+        has_tests = true;
+    }
+    if let Some(Value::Bool(met)) = j.get("met").or_else(|| point.get("met")) {
+        put("met", Some(met.to_string()));
+    }
+    has_tests
+}
+
 /// The run line's fields from a target's test comparison (`spec/harness.md` §6.6.1).
-fn test_fields(t: &Value, put: &mut impl FnMut(&'static str, Option<String>)) {
+fn test_fields(
+    t: &Value,
+    has_judge_tests: bool,
+    put: &mut impl FnMut(&'static str, Option<String>),
+) {
     let num = |k: &str| t.get(k).and_then(Value::as_u64).map(|n| n.to_string());
     let text = |k: &str| t.get(k).and_then(Value::as_str).map(str::to_owned);
-    put("tests", text("status"));
+    put(if has_judge_tests { "tests_status" } else { "tests" }, text("status"));
     put("baseline", text("baseline"));
     for (label, key) in [
         ("binaries", "binaries"),
@@ -2217,6 +2246,37 @@ mod tests {
         }
         assert!(!l.contains("unjudged"), "{l}");
         assert_eq!(moved_pct(Some(0), Some(0)), None);
+    }
+
+    #[test]
+    fn the_line_prints_judge_fields_and_met_flag() {
+        let ok_point = json::parse(
+            br#"{"target":"support","commit":"abc","kiln_pin":"def","rounds":3,"stop_reason":"converged","status":"ok",
+                "totals":{"total":10,"wrong":0,"verified":10,"verified_by_outcome":0,"refused":0,"verify_rejected":0,
+                "clang_rejected":0,"unchanged":0,"indeterminate":0},
+                "movers_round1":200,"movers_final":190,"movers":190,"stayers":10,"pins_added":1,"wall_ns":61000000000,
+                "met":true,
+                "judge":{"build":"ok","link":"ok","met":true,"tests_passed":1339,"tests_total":1339,"new_failures":[],"lost":[]}}"#,
+        )
+        .unwrap();
+        let l_ok = line(&ok_point, None);
+        for part in ["build=ok", "link=ok", "tests=1339/1339", "met=true"] {
+            assert!(l_ok.contains(part), "{part}: {l_ok}");
+        }
+
+        let fail_point = json::parse(
+            br#"{"target":"lib-support-slice","commit":"abc","kiln_pin":"def","rounds":3,"stop_reason":"converged","status":"ok",
+                "totals":{"total":10,"wrong":0,"verified":10,"verified_by_outcome":0,"refused":0,"verify_rejected":0,
+                "clang_rejected":0,"unchanged":0,"indeterminate":0},
+                "movers_round1":200,"movers_final":190,"movers":190,"stayers":10,"pins_added":1,"wall_ns":61000000000,
+                "met":false,
+                "judge":{"build":"fail","link":"fail","met":false,"tests_passed":null,"tests_total":null,"new_failures":[],"lost":[]}}"#,
+        )
+        .unwrap();
+        let l_fail = line(&fail_point, None);
+        for part in ["build=fail", "link=fail", "tests=-", "met=false"] {
+            assert!(l_fail.contains(part), "{part}: {l_fail}");
+        }
     }
 
     #[test]
