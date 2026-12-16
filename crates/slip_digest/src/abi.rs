@@ -391,12 +391,16 @@ mod tests {
     use slip_verify::abi::Ledger;
 
     fn observer(root: &std::path::Path) -> Observer {
+        observer_std(root, "-std=c++20")
+    }
+
+    fn observer_std(root: &std::path::Path, std_flag: &str) -> Observer {
         let file = root.join("test.cpp");
         Observer {
             id: Digest([0; 32]),
             command: Command {
                 directory: root.to_str().unwrap().as_bytes().to_vec(),
-                argv: ["clang++", "-std=c++20", "-c", "test.cpp"]
+                argv: ["clang++", std_flag, "-c", "test.cpp"]
                     .iter()
                     .map(|s| s.as_bytes().to_vec())
                     .collect(),
@@ -436,12 +440,22 @@ mod tests {
         from: &str,
         to: &str,
     ) -> Result<slip_verify::abi::Findings, String> {
+        try_transition_rule_std(before, after, from, to, "-std=c++20")
+    }
+
+    fn try_transition_rule_std(
+        before: &str,
+        after: &str,
+        from: &str,
+        to: &str,
+        std_flag: &str,
+    ) -> Result<slip_verify::abi::Findings, String> {
         let root = case_scratch::Scratch::in_test_root_or_temp("wp453-pair")
             .unwrap()
             .canonicalized()
             .unwrap();
         let file = root.join("test.cpp");
-        let observer = observer(&root);
+        let observer = observer_std(&root, std_flag);
         let rule = slip_model::migrate::MigrateRule::parse(to, from).unwrap();
         let declared = Declared::new(vec![rule.to_key_rule()], vec![], vec![], vec![])
             .unwrap()
@@ -601,13 +615,51 @@ mod tests {
     }
 
     #[test]
+    fn wp453_unrelated_std_string_does_not_poison_move() {
+        let source = "#include <string>\nnamespace legacy { int i = 1; }\n";
+        for std_flag in ["-std=c++17", "-std=c++20"] {
+            let result = try_transition_rule_std(
+                source,
+                &source.replace("legacy", "acme"),
+                "legacy",
+                "acme",
+                std_flag,
+            )
+            .unwrap();
+            assert!(result.reasons.is_empty(), "{std_flag}: {result:?}");
+        }
+    }
+
+    #[test]
     fn wp453_unrelated_std_variant_does_not_poison_move() {
         let source = "#include <variant>
             #include <string>
             namespace legacy { int i = 1; }
             int f(std::variant<int, std::string> v) { return (int)v.index() + legacy::i; }";
-        let result = transition(source, &source.replace("legacy", "acme"));
-        assert!(result.reasons.is_empty(), "{result:?}");
+        let result17 = try_transition_rule_std(
+            source,
+            &source.replace("legacy", "acme"),
+            "legacy",
+            "acme",
+            "-std=c++17",
+        )
+        .unwrap();
+        assert!(result17.reasons.is_empty(), "c++17: {result17:?}");
+        // In C++20, libstdc++'s requires-constrained variant() constructor
+        // still withholds an uncertified AnonymousSubobject bound and fails closed.
+        let err20 = try_transition_rule_std(
+            source,
+            &source.replace("legacy", "acme"),
+            "legacy",
+            "acme",
+            "-std=c++20",
+        )
+        .unwrap_err();
+        assert!(
+            err20.contains("unavailable ABI set Emission(AnonymousSubobject)")
+                && err20.contains("variant"),
+            "c++20: {err20}"
+        );
     }
 
     #[test]
