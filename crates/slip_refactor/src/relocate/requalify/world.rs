@@ -31,7 +31,9 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::Nns;
-use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::definition_lookup::{
+    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename,
+};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Stance, tiers};
@@ -106,6 +108,23 @@ pub struct HViolation {
     pub pi: Side,
     /// σ of its unit.
     pub sigma: Side,
+}
+
+/// Transient placement blockers that prevented [`World::identity_move`] from
+/// constructing a selective [`DeclIdentityMove`] for this round.
+#[derive(Default)]
+pub(super) struct IdentityMoveBlockers {
+    /// Entities with written declarations on both `S` and `M`.
+    pub(super) entities: HashSet<DeclId>,
+    /// Refused openings holding a primary/originating template whose
+    /// specialization moved (`SpecializationWithoutTemplate`).
+    pub(super) openings: HashSet<DeclId>,
+}
+
+impl IdentityMoveBlockers {
+    pub(super) fn is_empty(&self) -> bool {
+        self.entities.is_empty() && self.openings.is_empty()
+    }
 }
 
 /// The placement world of one unit under one plan.
@@ -279,28 +298,33 @@ impl<'u> World<'u> {
         (roots, nested)
     }
 
-    /// Whether `d` lies under an opening the plan refuses (WP-253, §11.3
-    /// `contested_refused`, coordinator's ruling 3): any opening on the lexical
-    /// chain from the one that holds `d` up to its root, the root included. The
-    /// chain runs through linkage and `export` blocks between openings, as
-    /// [`World::root_of`] does (WP-253 F2).
-    pub(in crate::relocate) fn in_refused(&self, d: DeclId) -> bool {
+    /// The refused opening that holds `d`, if any (WP-253, §11.3
+    /// `contested_refused`, coordinator's ruling 3): the first refused opening
+    /// on the lexical chain from the one that holds `d` up to its root, the
+    /// root included. The chain runs through linkage and `export` blocks
+    /// between openings, as [`World::root_of`] does (WP-253 F2).
+    pub(super) fn refused_opening_of(&self, d: DeclId) -> Option<DeclId> {
         if self.refused.is_empty() {
-            return false;
+            return None;
         }
         let ast = self.ast;
         let mut cur = self.opening_of(d);
         for _ in 0..MAX_CTX {
-            let Some(x) = cur else { return false };
+            let x = cur?;
             if self.refused.contains(&x) {
-                return true;
+                return Some(x);
             }
             if self.roots.contains_key(&x) || ast.decls.get(x).kind() == DeclKind::TranslationUnit {
-                return false;
+                return None;
             }
             cur = ast.decls.lexical_ctx(x);
         }
-        false
+        None
+    }
+
+    /// Whether `d` lies under an opening the plan refuses (WP-253).
+    pub(in crate::relocate) fn in_refused(&self, d: DeclId) -> bool {
+        self.refused_opening_of(d).is_some()
     }
 
     /// π of the root opening `d` (`None` if `d` is no root opening).
@@ -342,12 +366,13 @@ impl<'u> World<'u> {
     }
 
     /// Encode the planned sides of written entities. A nonempty error
-    /// identifies all entities placed on both sides. No other failure
+    /// identifies all entities placed on both sides and any refused openings
+    /// holding a primary template whose specialization moves. No other failure
     /// justifies delaying a pin.
     pub(super) fn identity_move<'a>(
         &mut self,
         rename: NamespaceRename<'a>,
-    ) -> Result<DeclIdentityMove<'a>, HashSet<DeclId>>
+    ) -> Result<DeclIdentityMove<'a>, IdentityMoveBlockers>
     where
         'u: 'a,
     {
@@ -380,19 +405,22 @@ impl<'u> World<'u> {
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
             let side = self.compute_side(decl);
             if side == Side::Out {
-                return Err(HashSet::new());
+                return Err(IdentityMoveBlockers::default());
             }
             if placements.insert(entity, side).is_some_and(|old| old != side) {
                 conflicts.insert(entity);
             }
         }
         if !conflicts.is_empty() {
-            return Err(conflicts);
+            let Some(openings) = self.missing_template_openings(&placements, &conflicts) else {
+                return Err(IdentityMoveBlockers::default());
+            };
+            return Err(IdentityMoveBlockers { entities: conflicts, openings });
         }
         let mut moved = Vec::new();
         let mut retained = Vec::new();
         let mut using_scopes = HashSet::new();
-        for (entity, side) in placements {
+        for (&entity, &side) in &placements {
             if side == Side::M {
                 moved.push(entity);
                 if ast.decls.get(entity).kind() == DeclKind::Using
@@ -406,7 +434,7 @@ impl<'u> World<'u> {
             }
         }
         if moved.is_empty() {
-            return Err(HashSet::new());
+            return Err(IdentityMoveBlockers::default());
         }
         // A shadow's identity includes the namespace of its written
         // qualifier. Selecting it selects the entire subtree, so require
@@ -422,7 +450,83 @@ impl<'u> World<'u> {
         }
         moved.sort_unstable();
         retained.sort_unstable();
-        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).map_err(|_| HashSet::new())
+        match DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained) {
+            Ok(plan) => Ok(plan),
+            Err(DeclIdentityMoveError::SpecializationWithoutTemplate(_)) => {
+                match self.missing_template_openings(&placements, &conflicts) {
+                    Some(openings) if !openings.is_empty() => {
+                        Err(IdentityMoveBlockers { entities: HashSet::new(), openings })
+                    }
+                    _ => Err(IdentityMoveBlockers::default()),
+                }
+            }
+            Err(_) => Err(IdentityMoveBlockers::default()),
+        }
+    }
+
+    /// For every moving specialization whose primary/originating template is
+    /// not moving (and not already in `conflicts`), require that every written
+    /// declaration of that template in the source namespace sits in a refused
+    /// opening, and return those refused openings. Returns `None` if any such
+    /// template is stayed outside a refused opening.
+    fn missing_template_openings(
+        &self,
+        placements: &HashMap<DeclId, Side>,
+        conflicts: &HashSet<DeclId>,
+    ) -> Option<HashSet<DeclId>> {
+        let ast = self.ast;
+        let mut openings = HashSet::new();
+        for (&entity, &side) in placements {
+            if side != Side::M
+                || conflicts.contains(&entity)
+                || (ast.partial_spec_info(entity).is_none() && ast.spec_info(entity).is_none())
+            {
+                continue;
+            }
+            let mut cur = entity;
+            for _ in 0..MAX_CTX {
+                let next = if let Some((_, p)) = ast.partial_spec_info(cur) {
+                    p.template
+                } else if let Some((_, s)) = ast.spec_info(cur) {
+                    if ast.partial_spec_info(s.from).is_some() { s.from } else { s.template }
+                } else {
+                    break;
+                };
+                let owner = ast.entity_key(ast.described_template(next).unwrap_or(next));
+                if conflicts.contains(&owner) || placements.get(&owner) == Some(&Side::M) {
+                    cur = owner;
+                    continue;
+                }
+                let mut saw_redecl = false;
+                for redecl in ast.redecls_of(owner) {
+                    if is_synthetic_or_invalid(ast, redecl) || self.root_of(redecl).is_none() {
+                        continue;
+                    }
+                    saw_redecl = true;
+                    openings.insert(self.refused_opening_of(redecl)?);
+                }
+                if !saw_redecl {
+                    return None;
+                }
+                break;
+            }
+        }
+        Some(openings)
+    }
+
+    /// The physical anchor range of a refused opening (same anchor `plan_blocks`
+    /// writes its refusal at).
+    pub(super) fn opening_anchor_range(
+        &self,
+        unit: &Unit<'_>,
+        opening: DeclId,
+    ) -> Option<(FileId, u64, u64)> {
+        let extent = self.ast.decl_extents.get(opening)?;
+        let (open_file, open_offset) = opening_start(self.sm, extent.full)?;
+        let close = opening_file_span(self.sm, extent.full).map(|(_, _, hi)| hi);
+        let (file, lo, hi, _, _) =
+            opening_anchor(unit, extent.full.lo, open_file, open_offset, close);
+        Some((file, lo, hi))
     }
 
     pub(super) fn has_wrapped_openings(&self) -> bool {
@@ -440,12 +544,7 @@ impl<'u> World<'u> {
         if self.refused.len() != 1 || !self.roots.contains_key(&root) {
             return None;
         }
-        let extent = self.ast.decl_extents.get(root)?;
-        let (open_file, open_offset) = opening_start(self.sm, extent.full)?;
-        let close = opening_file_span(self.sm, extent.full).map(|(_, _, hi)| hi);
-        let (file, lo, hi, _, _) =
-            opening_anchor(unit, extent.full.lo, open_file, open_offset, close);
-        Some((file, lo, hi))
+        self.opening_anchor_range(unit, root)
     }
 
     /// Every opening the plan renames, along with its W1 runs when it wraps.

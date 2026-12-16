@@ -727,6 +727,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         .map_err(crate::transform::failure)?;
 
         let mut judge_counts = judge::Counts::default();
+        let mut ready_dependent_offers = BTreeMap::new();
         final_judged = None;
         if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
             && failed.is_empty()
@@ -774,6 +775,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                 }
             }
+            if final_judged.is_none() {
+                ready_dependent_offers = offers.ready_dependent_offers(&edit_set);
+            }
         }
 
         if final_judged.is_some() {
@@ -808,7 +812,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
         let retries = lookup_retries(&edit_set, &pins.adopted, &pins.retried_openings);
         let dep_retries = if round < a.max_rounds + growth_rounds {
-            dependent_retries(&edit_set, &pins.adopted, &pins.retried_calls)
+            dependent_retries(
+                &edit_set,
+                &ready_dependent_offers,
+                &pins.adopted,
+                &pins.retried_calls,
+            )
         } else {
             BTreeMap::new()
         };

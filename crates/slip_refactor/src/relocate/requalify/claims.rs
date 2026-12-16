@@ -338,10 +338,21 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         partial_paths.as_ref().map(|(from, to)| world.identity_move(NamespaceRename { from, to }));
     let (partial_move, conflicts) = match projection {
         Some(Ok(projection)) => (Some(projection), None),
-        Some(Err(entities)) if !entities.is_empty() => {
-            let units =
-                entities.into_iter().map(|d| keys.unit_id(d).ok()).collect::<Option<BTreeSet<_>>>();
-            (None, units)
+        Some(Err(blockers)) if !blockers.is_empty() => {
+            let units = blockers
+                .entities
+                .into_iter()
+                .map(|d| keys.unit_id(d).ok())
+                .collect::<Option<BTreeSet<_>>>();
+            let openings = blockers
+                .openings
+                .into_iter()
+                .map(|opening| {
+                    let (file, lo, hi) = world.opening_anchor_range(unit, opening)?;
+                    Some(lookup_blocker_id(&files(file)?.path, lo, hi))
+                })
+                .collect::<Option<BTreeSet<_>>>();
+            (None, units.zip(openings))
         }
         _ => (None, None),
     };
@@ -1492,13 +1503,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     && offer.is_none()
                     && matches!(why, Why::Spell(SpellRejected::AnchorUnnamed))
                     && dependent_sites.contains(&c.anchor)
-                    && let Some(blockers) = &conflicts
+                    && let Some((entities, openings)) = &conflicts
                 {
                     builder.push_note(
                         file,
                         lo,
                         hi,
-                        super::super::harness::dependent_note(blockers),
+                        super::super::harness::dependent_note(entities, openings),
                     );
                 }
                 // WP-404: the `spell_rejected` code, noted at the site for the run's

@@ -255,6 +255,30 @@ impl Offers {
         }
         out
     }
+
+    /// Count of refusing readers per site that already supplied a
+    /// `DefinitionCandidates` offer (`Offer::unnamed_reroot`). Strictly
+    /// disjoint from `DEPENDENT_NOTE` readers (which only emit when
+    /// `offer.is_none()`).
+    pub(super) fn ready_dependent_offers(&self, set: &EditSet) -> BTreeMap<Place, u64> {
+        self.by_site
+            .iter()
+            .filter_map(|(site, offers)| {
+                let p = place(set, site)?;
+                let count = offers
+                    .values()
+                    .filter(|o| {
+                        o.original == Stance::Refuse
+                            && !o.candidates.is_empty()
+                            && o.candidates.iter().all(|c| {
+                                c.expected.requirement == Requirement::DefinitionCandidates
+                            })
+                    })
+                    .count() as u64;
+                (count > 0).then_some((p, count))
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone)]
