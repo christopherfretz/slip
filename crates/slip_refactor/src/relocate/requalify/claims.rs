@@ -1222,19 +1222,29 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
         if let Some(Ok(Some(projection))) = retained_requal.get()
             && let Some(Ok(session)) = projection.for_spelling(true)
-            && !projection.retained_nominations.iter().copied().all(|id| {
+        {
+            let guarded_delivered =
+                projection.guarded_pair.as_ref().is_none_or(|(id, site, spelling)| {
+                    independent_nomination(&rows, *id)
+                        && delivers_nomination(*id, *site, spelling, &claims, builder)
+                });
+            let respelled_delivered = projection.retained_nominations.iter().copied().all(|id| {
+                if projection.guarded_pair.as_ref().is_some_and(|(row, _, _)| *row == id) {
+                    return true;
+                }
                 // A-applied can later withdraw a claim that relied on a using-shadow.
                 independent_nomination(&rows, id)
                     && retained::required_nomination(unit, session, after_image, &kept_rooted, id)
                         .is_some_and(|(site, spelling)| {
                             delivers_nomination(id, site, &spelling, &claims, builder)
                         })
-            })
-        {
-            // Regenerate the claims without assuming undeclared edits. In
-            // particular, a candidate that failed to spell does not count.
-            allow_covered_nominations = false;
-            continue;
+            });
+            if !guarded_delivered || !respelled_delivered {
+                // Regenerate the claims without assuming undeclared edits. In
+                // particular, a candidate that failed to spell does not count.
+                allow_covered_nominations = false;
+                continue;
+            }
         }
         break (
             classifier,

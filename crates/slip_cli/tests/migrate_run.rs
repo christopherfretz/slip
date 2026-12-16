@@ -3132,3 +3132,6 @@ int use() { return marker() + keep(); }
 }
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
+
+#[path = "migrate_run/pair_presence.rs"]
+mod pair_presence;
