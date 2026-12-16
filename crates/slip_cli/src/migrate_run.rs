@@ -898,7 +898,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 if !refusal_pins.fallback_grows {
                     pins.pairs.clear();
                     lookup_retries = retries.len() as u64;
-                    pins.retried_openings.extend(retries.into_values());
+                    pins.retried_openings.extend(retries.into_values().flatten());
                 }
                 let before = fallback.len();
                 fallback.extend(contests.sites);
