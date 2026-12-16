@@ -178,28 +178,35 @@ fn wp218_reasks_the_lookup_after_the_openings_pin() {
 }
 
 #[test]
-fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
-    let root = test_root("wp218-opening-retry-once");
-    // Keep a mover in the refused opening after the first pin. The following
-    // fold still cannot construct the split: namespace had a macro definition.
+fn wp218_undefined_macro_allows_the_verified_split_after_one_retry() {
+    // WP-450. The keyword macro has ended before the opening. After the
+    // first pins, re-ask against the actual split and check the rooted uses.
+    let tag = "wp218-opening-retry-once";
     let header = format!(
         "#define namespace namespace\n#undef namespace\n{}",
         MIXED.replace("CONVERSIONS(Buffer)\n}", "CONVERSIONS(Buffer)\nint unrelated();\n}")
     );
-    let summary = migrate(
-        &root,
-        "#include \"memory.h\"\nint main() { return detail::f(S{}) - 1 + marker_8; }\n",
-        "stay legacy::Buffer\n",
-        &[("memory.h", &header)],
-        &[],
+    let source = format!(
+        "{MOVE}#include \"memory.h\"\nint main() {{ return detail::f(S{{}}) - 1 + marker_8; }}\n"
+    );
+    let (patch, report, summary) = wp343_with_policy(
+        tag,
+        &[("m.cpp", &source), ("dep/lookup.h", LOOKUP), ("memory.h", &header)],
+        &["m.cpp"],
+        true,
+        None,
+        Some("stay legacy::Buffer\n"),
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    assert_eq!(rounds.len(), 2, "{summary:?}");
     assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(2), "{summary:?}");
     assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
-    assert!(get_u64(&rounds[1], "pins_added").is_some_and(|n| n >= 3), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("+namespace acme::detail"), "{patch}");
+    assert_eq!(get_u64(&rounds[1], "pins_added"), Some(0), "{summary:?}");
+    assert!(patch.contains("+namespace acme::detail"), "{patch}");
+    assert!(patch.contains("::acme::detail::f(::acme::detail::S{})"), "{patch}");
+    assert!(!patch.contains("+++ memory.h"), "{patch}");
+    wp343_verified(tag, &report, &patch);
 }
 
 /// WP-450: a failed post-image parse has no digest mismatch to attribute.
