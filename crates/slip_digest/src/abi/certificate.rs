@@ -2,8 +2,9 @@
 //! Exact symbol rows always take the eager path, even if their attribution
 //! was inconclusive. A bound cannot suppress comparison of known spellings.
 use super::Selection;
-use slip_kiln::kiln::linkage::Undetermined;
-use std::collections::BTreeMap;
+use slip_kiln::kiln::linkage::{DependencyBound, Undetermined};
+use slip_model::Digest;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Bounds<'a> {
     rows: BTreeMap<usize, &'a Undetermined>,
@@ -26,6 +27,30 @@ impl<'a> Bounds<'a> {
         let keys = self.keys.as_deref()?;
         let bound = if self.pre { &row.original_keys } else { &row.projected_keys };
         (!bound.may_depend_on(keys)).then_some(row)
+    }
+
+    /// Mover unit IDs named by a certified dependency bound for `entity`, or
+    /// `None` when the bound is uncertified or the selection is incomplete.
+    pub(super) fn certified_pins(
+        &self,
+        entity: usize,
+        selection: &Selection,
+    ) -> Option<BTreeSet<Digest>> {
+        if selection.incomplete {
+            return None;
+        }
+        let row = *self.rows.get(&entity)?;
+        let bound = if self.pre { &row.original_keys } else { &row.projected_keys };
+        let DependencyBound::Certified(keys) = bound else {
+            return None;
+        };
+        let pins: BTreeSet<Digest> = keys
+            .iter()
+            .filter_map(|k| selection.subjects.get(k.as_ref()))
+            .flatten()
+            .copied()
+            .collect();
+        (!pins.is_empty()).then_some(pins)
     }
 }
 

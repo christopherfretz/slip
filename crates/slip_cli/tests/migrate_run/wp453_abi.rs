@@ -322,3 +322,113 @@ fn wp453_g1_unmangled_mentions_move() {
         assert!(patch.contains("namespace acme"), "{tag}: {patch}");
     }
 }
+
+/// WP-453. A 2-TU migration where TU 1 carries an uncertified `Identity`
+/// symbol (`MAX_DEPTH` overflow on an unrelated nested template) with no
+/// edited inputs, while TU 2 moves `legacy::ok` -> `acme::ok`. Skipping ABI
+/// replay for byte-identical untouched observers lets TU 2 move without
+/// `pin_none`.
+#[test]
+fn wp453_untouched_uncertified_observer_does_not_poison_or_pin_none() {
+    let root = test_root("wp453-untouched-uncertified");
+    let dir = root.as_ref();
+    fs::write(
+        dir.join("deep.cpp"),
+        "namespace fixed {\n\
+         template <typename T> struct Box { int f() { return 1; } };\n\
+         template <int N, typename T> struct Nest { using type = typename Nest<N - 1, Box<T>>::type; };\n\
+         template <typename T> struct Nest<0, T> { using type = T; };\n\
+         }\n\
+         int deep_use() { fixed::Nest<30, int>::type b; return b.f(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("move.cpp"),
+        "namespace legacy { int ok() { return 7; } }\n\
+         int use_ok() { return legacy::ok(); }\n",
+    )
+    .unwrap();
+    let patch = migrate(dir, &["deep.cpp", "move.cpp"]);
+    let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(patch.contains("namespace acme"), "{patch}");
+    assert!(patch.contains("acme::ok()"), "{patch}");
+    let plan = get_str(&summary, "plan").unwrap();
+    let overlay = get_str(&summary, "overlay").unwrap();
+    let mut parse_args = os(&["parse", "--plan", plan, "-j", "1"]);
+    for (flag, path) in [("--owned", dir), ("--store", &dir.join("store"))] {
+        parse_args.extend([flag.into(), path.into()]);
+    }
+    let (pcode, pout, perr) = run_slip_env(&parse_args, None);
+    assert_eq!(pcode, 0, "parse failed: {pout}\n{perr}");
+    let report = dir.join("verify-report.json");
+    let mut verify_args =
+        os(&["verify", "--plan", plan, "--round", "1", "--overlay", overlay, "-j", "1"]);
+    for (flag, path) in [
+        ("--store", &dir.join("store")),
+        ("--declared", &dir.join("out.decl")),
+        ("--report", &report),
+    ] {
+        verify_args.extend([flag.into(), path.into()]);
+    }
+    let (vcode, vout, verr) = run_slip_env(&verify_args, Some("1"));
+    assert_eq!(vcode, 0, "verify --overlay failed: {vout}\n{verr}");
+    let vreport = json::parse(&fs::read(&report).unwrap()).unwrap();
+    assert_eq!(get_str(&vreport, "verdict"), Some("verified"), "{vreport:?}");
+
+    // Same uncertified TU when it ALSO reads an edited shared header: round 1
+    // falls back to `local_movers` (pinning `shared`), round 2 skips the now
+    // byte-identical observer, and `move.cpp` still completes with `refusal_free`.
+    let root2 = test_root("wp453-edited-then-untouched-uncertified");
+    let dir2 = root2.as_ref();
+    fs::write(dir2.join("shared.h"), "namespace legacy { int shared() { return 1; } }\n").unwrap();
+    fs::write(
+        dir2.join("deep.cpp"),
+        "#include \"shared.h\"\n\
+         namespace fixed {\n\
+         template <typename T> struct Box { int f() { return 1; } };\n\
+         template <int N, typename T> struct Nest { using type = typename Nest<N - 1, Box<T>>::type; };\n\
+         template <typename T> struct Nest<0, T> { using type = T; };\n\
+         }\n\
+         int deep_use() { fixed::Nest<30, int>::type b; return b.f() + legacy::shared(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir2.join("move.cpp"),
+        "namespace legacy { int ok() { return 7; } }\n\
+         int use_ok() { return legacy::ok(); }\n",
+    )
+    .unwrap();
+    let patch2 = migrate(dir2, &["deep.cpp", "move.cpp"]);
+    let summary2 = json::parse(&fs::read(dir2.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&summary2, "stop_reason"), Some("refusal_free"), "{summary2:?}");
+    assert!(patch2.contains("acme::ok()"), "{patch2}");
+    let evidence2 = fs::read_to_string(dir2.join("store/abi-explain.1")).unwrap();
+    assert!(evidence2.contains("unavailable ABI set Identity"), "{evidence2}");
+}
+
+/// WP-453. When an edited observer hits `unavailable ABI set` on a moving
+/// entity (`W` with a non-trivial anonymous union), scoped pins hold only `W`
+/// so an unrelated mover (`other`) in the same TU still moves.
+#[test]
+fn wp453_scoped_pin_on_unavailable_abi_set_keeps_unrelated_mover() {
+    let root = test_root("wp453-scoped-pin");
+    let dir = root.as_ref();
+    fs::write(
+        dir.join("u.cpp"),
+        "struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };\n\
+         namespace legacy {\n\
+         struct W { union { NT a; int x; }; };\n\
+         int other() { return 7; }\n\
+         int use(W *w) { return w->x + other(); }\n\
+         }\n",
+    )
+    .unwrap();
+    let patch = migrate(dir, &["u.cpp"]);
+    let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let evidence = fs::read_to_string(dir.join("store/abi-explain.1")).unwrap();
+    assert!(evidence.contains("unavailable ABI set Emission(AnonymousSubobject)"), "{evidence}");
+    assert!(patch.contains("namespace acme"), "{patch}");
+    assert!(patch.contains("int other()"), "{patch}");
+}

@@ -685,7 +685,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .filter(|track| track.final_map_failure().is_some())
             .map(|track| track.observer)
             .collect();
-        let newly_failed = failed.iter().any(|id| !frozen.contains_key(id));
+        let mut newly_failed = failed.iter().any(|id| !frozen.contains_key(id));
         let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
         match verify_basis_with_surveys(
             &fold_out.basis,
@@ -879,8 +879,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 final_judged = Some(candidate);
             } else {
                 abi_blocked = true;
+                let mut abi_newly_failed = false;
+                for (&obs, reason) in &findings.unassigned_observers {
+                    if !frozen.contains_key(&obs) {
+                        abi_newly_failed = true;
+                    }
+                    if let Some(track) = tracks.iter_mut().find(|t| t.observer == obs) {
+                        track.map_failed("abi_linkage", reason.clone());
+                    }
+                }
+                newly_failed |= abi_newly_failed;
+                let run_level_unassigned = findings.unassigned
+                    && (findings.unassigned_observers.is_empty() || !abi_newly_failed);
                 refusal_pins.has_blocking_refusal = true;
-                refusal_pins.has_pin_none |= findings.unassigned;
+                refusal_pins.has_pin_none |= run_level_unassigned;
                 refusal_pins.pin_keys.extend(&findings.pins);
                 by_class.other_keys.extend(&findings.pins);
                 for &pin in &findings.pins {
@@ -890,7 +902,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
                 by_class.classes.insert(
                     "abi_linkage".into(),
-                    (1, u64::from(findings.unassigned), findings.pins),
+                    (1, u64::from(run_level_unassigned), findings.pins),
                 );
                 abi_details = findings.reasons.into_iter().collect::<Vec<_>>().join("\n");
             }

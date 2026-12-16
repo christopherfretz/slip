@@ -78,6 +78,39 @@ impl Check<'_> {
             return Ok(Findings::default());
         }
         let original = self.store;
+        // Skip ABI replay only when an overlay proves an observer's entire pre
+        // input set is byte-identical post (no edited file in its binding).
+        // Tree images have no overlay proof and always replay every observer.
+        let to_replay: Vec<Observer> = match self.image.overlay_of() {
+            Some((_, overlay)) => {
+                let edited: BTreeSet<&[u8]> = overlay
+                    .files
+                    .iter()
+                    .filter(|f| f.pre != f.post)
+                    .map(|f| f.path.as_slice())
+                    .collect();
+                observers
+                    .iter()
+                    .filter(|o| {
+                        let unchanged = matches!(
+                            read_map_shard(original, &self.plan, self.round, &o.id),
+                            Ok(Some(MapRead::Shard(shard, _)))
+                                if shard.outcome.status == Status::Ok
+                                    && shard.inputs.as_ref().is_some_and(|pre| {
+                                        !pre.is_empty()
+                                            && pre.iter().all(|f| !edited.contains(f.path.as_slice()))
+                                    })
+                        );
+                        !unchanged
+                    })
+                    .cloned()
+                    .collect()
+            }
+            None => observers.to_vec(),
+        };
+        if to_replay.is_empty() {
+            return Ok(Findings::default());
+        }
         let error = |e| commands::store_failure(original.root(), &e);
         let scratch = original.scratch_dir().map_err(error)?.join("abi");
         let store = Store::open(&scratch, Access::Exclusive).map_err(error)?;
@@ -95,7 +128,7 @@ impl Check<'_> {
         let summary = pool::run_with(
             &store,
             &self.plan,
-            observers,
+            &to_replay,
             Phase::Verify,
             round,
             &extra,
@@ -112,7 +145,7 @@ impl Check<'_> {
         })?;
         let last = last_shards(&summary.run);
         let mut ledger = Ledger::default();
-        for o in observers {
+        for o in &to_replay {
             let shard = this_runs_shard(&store, &self.plan, round, o, &last)?;
             let bound = shard.as_ref().filter(|s| {
                 s.observer == o.id
@@ -130,7 +163,7 @@ impl Check<'_> {
             };
             if let Some((reason, pins)) = bytes("abi.refusal.").and_then(|b| wire::read_refusal(&b))
             {
-                ledger.refuse(format!("{} {reason}", o.id), &pins);
+                ledger.refuse_observer(o.id, reason, &pins);
             } else if bound.is_some_and(|s| s.outcome.status == Status::Ok)
                 && let Some((pre, post)) = bytes("abi.evidence.").and_then(|b| wire::read(&b))
             {
@@ -138,7 +171,7 @@ impl Check<'_> {
             } else {
                 let message =
                     shard.as_ref().map_or("missing ABI shard", |s| s.outcome.message.as_str());
-                ledger.refuse(format!("{} ABI replay failed {message}", o.id), fallback);
+                ledger.refuse_observer(o.id, format!("ABI replay failed {message}"), fallback);
             }
         }
         Ok(ledger.finish_with_coverage(self.complete))
@@ -213,26 +246,30 @@ pub(crate) fn worker(
         job.round,
         post_options,
         None,
-        |unit, subject| {
+        |unit, subject| -> Result<_, abi::AbiError> {
             if unit.errors() != 0 {
-                return Err("post-image ABI parse failed".to_owned());
+                return Err(abi::AbiError::uncertified("post-image ABI parse failed"));
             }
             if loaded.is_some_and(|l| l.not_overlaid(unit.inputs(), &reads(unit)).is_some()) {
-                return Err("post-image ABI parse missed an overlay file".to_owned());
+                return Err(abi::AbiError::uncertified(
+                    "post-image ABI parse missed an overlay file",
+                ));
             }
-            with_input(unit, subject, |input| abi::post(unit, input, declared))?
+            with_input(unit, subject, |input| abi::post(unit, input, declared))
+                .map_err(abi::AbiError::uncertified)?
         },
     )?;
     let post = if shard.outcome.status != Status::Ok {
-        Err("post-image ABI parse failed".to_owned())
+        Err(abi::AbiError::uncertified("post-image ABI parse failed"))
     } else if !planning && !verified && !same_inputs(image, &binding.pre, shard.inputs.as_deref()) {
         // Semantic comparison was not requested for this observer. Its
         // actual overlay parse must establish that it remained untouched.
-        Err("unverified observer reads a changed input".to_owned())
+        Err(abi::AbiError::uncertified("unverified observer reads a changed input"))
     } else if binding.post.is_some() && shard.inputs != binding.post {
-        Err("post-image ABI inputs changed".to_owned())
+        Err(abi::AbiError::uncertified("post-image ABI inputs changed"))
     } else {
-        post.ok_or("missing post-image linkage evidence")?
+        post.ok_or_else(|| abi::AbiError::uncertified("missing post-image linkage evidence"))
+            .and_then(|r| r)
     };
     let mut receipt = shard;
     let (shard, evidence) = image.parse_unit(
@@ -247,16 +284,18 @@ pub(crate) fn worker(
                 return Err("pre-image ABI parse failed".to_owned());
             }
             with_input(unit, subject, |input| {
-                // A broken overlay cannot identify a symbol. Pin just the movers
-                // visible to this command in the matching original parse.
-                let refusal = |reason: &str| {
-                    let local =
-                        subjects.map(|ids| abi::local_movers(input, ids)).unwrap_or_default();
-                    ("refusal", wire::refusal(reason, &local))
+                // Scope to the failing entity or its certified dependency keys
+                // first; fall back to local_movers only when uncertified.
+                let refusal = |err: &abi::AbiError| {
+                    let pins = match &err.pins {
+                        Some(scoped) if !scoped.is_empty() => scoped.clone(),
+                        _ => subjects.map(|ids| abi::local_movers(input, ids)).unwrap_or_default(),
+                    };
+                    ("refusal", wire::refusal(&err.reason, &pins))
                 };
                 let (after, target) = match &post {
                     Ok(after) => after,
-                    Err(reason) => return refusal(reason),
+                    Err(err) => return refusal(err),
                 };
                 match abi::pre(
                     unit,
@@ -266,7 +305,7 @@ pub(crate) fn worker(
                     target.as_deref(),
                 ) {
                     Ok(pre) => ("evidence", wire::write(&pre, after)),
-                    Err(reason) => refusal(&reason),
+                    Err(err) => refusal(&err),
                 }
             })
         },

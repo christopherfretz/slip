@@ -11,6 +11,8 @@ pub struct Findings {
     pub reasons: BTreeSet<String>,
     pub pins: BTreeSet<Digest>,
     pub unassigned: bool,
+    /// Observers that refused ABI verification with an empty pin set.
+    pub unassigned_observers: BTreeMap<Digest, String>,
 }
 
 #[derive(Debug, Default)]
@@ -60,6 +62,18 @@ impl Ledger {
         self.findings.reasons.insert(reason);
         self.findings.pins.extend(pins);
         self.findings.unassigned |= pins.is_empty();
+    }
+
+    /// Record a per-observer refusal. An empty pin set identifies that
+    /// observer so migration can freeze it rather than halting the whole run
+    /// with `pin_none`.
+    pub fn refuse_observer(&mut self, observer: Digest, reason: String, pins: &BTreeSet<Digest>) {
+        self.findings.reasons.insert(format!("{observer} {reason}"));
+        self.findings.pins.extend(pins);
+        if pins.is_empty() {
+            self.findings.unassigned = true;
+            self.findings.unassigned_observers.entry(observer).or_insert(reason);
+        }
     }
 
     /// Join on Kiln's projected key and variant within one observer. Join
@@ -247,6 +261,23 @@ mod tests {
             );
             assert_eq!(ledger.finish().reasons.is_empty(), !outside);
         }
+    }
+
+    #[test]
+    fn wp453_refuse_observer_records_unassigned_observer_only_when_pins_empty() {
+        let mut ledger = Ledger::default();
+        let obs_a = Digest([1; 32]);
+        let obs_b = Digest([2; 32]);
+        ledger.refuse_observer(obs_a, "scoped failure".into(), &BTreeSet::from([TYPE]));
+        ledger.refuse_observer(obs_b, "empty pin failure".into(), &BTreeSet::new());
+        let findings = ledger.finish();
+        assert!(findings.unassigned);
+        assert_eq!(findings.pins, BTreeSet::from([TYPE]));
+        assert_eq!(findings.unassigned_observers.len(), 1);
+        assert_eq!(
+            findings.unassigned_observers.get(&obs_b).map(String::as_str),
+            Some("empty pin failure")
+        );
     }
 
     #[test]

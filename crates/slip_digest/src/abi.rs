@@ -8,7 +8,8 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::{DeclId, decl::DeclKind, templates::SpecKind};
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename, decl_identity_key};
 use slip_kiln::kiln::linkage::{
-    DependencyMatches, Elsewhere, Emission, LanguageLinkage, LinkageKind, ProviderKind, TuLinkage,
+    DependencyMatches, Elsewhere, Emission, LanguageLinkage, LinkageKind, OnUse, ProviderKind,
+    TuLinkage,
 };
 use slip_model::Digest;
 use slip_model::abi::Image;
@@ -17,6 +18,109 @@ use slip_model::hash::tagged_digest;
 use slip_model::keys::{KeyKind, Name, Parent};
 use slip_model::transform::FileClass;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+/// Failure to extract or certify a command's ABI image. When `pins` is `Some`,
+/// it names the exact mover unit IDs responsible (the failing entity or its
+/// certified dependency bound); `None` means uncertified, so callers fall back
+/// to `local_movers`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AbiError {
+    pub reason: String,
+    pub pins: Option<BTreeSet<Digest>>,
+}
+
+impl AbiError {
+    pub fn uncertified(reason: impl Into<String>) -> Self {
+        Self { reason: reason.into(), pins: None }
+    }
+}
+
+impl fmt::Display for AbiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl From<&str> for AbiError {
+    fn from(reason: &str) -> Self {
+        Self::uncertified(reason)
+    }
+}
+
+impl From<String> for AbiError {
+    fn from(reason: String) -> Self {
+        Self::uncertified(reason)
+    }
+}
+
+/// Whether `d` is (or lies inside) an implicit class template instantiation
+/// without being explicitly specialized or explicitly instantiated itself.
+/// Kiln classifies defaulted/implicit special members of implicit class
+/// template specializations as `OnUse(NotUserProvided)` and synthesized
+/// inheriting constructors as `OnUse(Inline)` before `OnUse(ImplicitInstantiation)`;
+/// like other implicit instantiations, they are emitted on-use in the compiling
+/// translation unit.
+fn in_implicit_class_instantiation(ast: &slip_kiln::kiln::ast::Ast, mut d: DeclId) -> bool {
+    if ast.member_spec_info(d).is_some_and(|(_, m)| m.kind != SpecKind::ImplicitInstantiation) {
+        return false;
+    }
+    for _ in 0..64 {
+        if let Some((_, s)) = ast.spec_info(d) {
+            return s.kind == SpecKind::ImplicitInstantiation;
+        }
+        let Some(parent) = ast.semantic_parent(d) else { return false };
+        let kind = ast.decls.get(parent).kind();
+        if !matches!(kind, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization) {
+            return false;
+        }
+        d = parent;
+    }
+    false
+}
+
+/// Mover unit IDs directly identifying `decl` (or its enclosing class/namespace
+/// declaration) within `selection.local`. On the post image, maps through
+/// `declared`'s reverse rules so the returned IDs stay in original fold space.
+fn failing_entity_pins(
+    input: &Input<'_>,
+    declared: &Declared,
+    pre: bool,
+    mut decl: DeclId,
+    selection: &Selection,
+) -> BTreeSet<Digest> {
+    let files = ReadOnlyFiles::new(declared.files(), input.sm, input.subject_path);
+    let mut keys = if pre {
+        Keys::new(input)
+    } else {
+        Keys::with_rules(
+            input,
+            declared.rules(),
+            ReadOnly::files(&files),
+            declared.existing(),
+            declared.existing_local(),
+            declared.existing_openings(),
+        )
+    };
+    let mut pins = BTreeSet::new();
+    for _ in 0..64 {
+        let entity = keys.entity(decl);
+        if let Ok(id) = keys.unit_id(entity)
+            && selection.local.contains(&id)
+        {
+            pins.insert(id);
+            break;
+        }
+        let Some(parent) = input.ast.semantic_parent(decl) else { break };
+        if input.ast.decls.get(parent).kind() == DeclKind::Namespace
+            || input.ast.decls.get(parent).kind() == DeclKind::TranslationUnit
+        {
+            break;
+        }
+        decl = parent;
+    }
+    pins
+}
 
 /// A namespace rule can relocate a type inside a retained signature.
 pub fn migration(declared: &Declared) -> bool {
@@ -129,7 +233,7 @@ pub fn post(
     unit: &Unit<'_>,
     input: &Input<'_>,
     declared: &Declared,
-) -> Result<(Image, Option<Vec<String>>), String> {
+) -> Result<(Image, Option<Vec<String>>), AbiError> {
     let files = ReadOnlyFiles::new(declared.files(), input.sm, input.subject_path);
     let selection = mapped_units(input, declared, &files);
     let tu = unit.linkage_names(None).ok_or("missing post-image linkage query")?;
@@ -196,7 +300,7 @@ pub fn pre(
     declared: &Declared,
     movers: &BTreeSet<Digest>,
     target: Option<&[String]>,
-) -> Result<Image, String> {
+) -> Result<Image, AbiError> {
     let mut keys = Keys::new(input);
     let mut selected = BTreeSet::new();
     let mut retained = BTreeSet::new();
@@ -234,7 +338,7 @@ pub fn pre(
     let to = to.iter().map(String::as_str).collect::<Vec<_>>();
     let rename = NamespaceRename { from: &from, to: &to };
     let movement = DeclIdentityMove::new(ast, input.sm, rename, &moved, &retained)
-        .map_err(|why| format!("linkage projection failed {why:?}"))?;
+        .map_err(|why| AbiError::uncertified(format!("linkage projection failed {why:?}")))?;
     let tu = unit.linkage_names(Some(&movement)).ok_or("missing pre-image linkage query")?;
     record(input, declared, &tu, selection, true)
 }
@@ -269,13 +373,72 @@ fn reverse(tu: &TuLinkage, subjects: &Subjects) -> BTreeMap<(usize, usize), BTre
     pins
 }
 
+/// A nested member or auxiliary entry point can have a different provider from
+/// the primary declaration. Only the symbol's own source and unit can discharge
+/// its obligation.
+fn record_provider(
+    ast: &slip_kiln::kiln::ast::Ast,
+    tu: &TuLinkage,
+    rebuilt_sources: &BTreeMap<&str, bool>,
+    decl: DeclId,
+    symbol: &slip_kiln::kiln::linkage::LinkageSymbol,
+    group: &mut slip_model::abi::Group,
+) {
+    let pattern = symbol.provider_kind == Some(ProviderKind::Pattern);
+    let conditional = match symbol.emission {
+        Emission::Always(_) => Some(false),
+        Emission::OnUse(_) => Some(true),
+        // An implicit static member may have a generic definition even when
+        // this command never instantiates its storage.
+        Emission::Elsewhere(Elsewhere::NoDefinition) if pattern => Some(true),
+        Emission::Elsewhere(_) => None,
+        Emission::Unknown(_) | Emission::NoSymbol(_) => {
+            group.emission.uncertain = true;
+            None
+        }
+    };
+    let Some(conditional) = conditional else { return };
+    group.emission.conditional |= conditional || pattern;
+    let local = symbol.provider_unit.is_some() && symbol.provider_unit == tu.main_file;
+    // An implicit template instantiation (including defaulted/implicit special
+    // members and inheriting constructors of an implicit class template
+    // specialization) is emitted on-use by the compiling translation unit,
+    // even when the template header itself is read-only (e.g. standard
+    // library). Every other provider kind requires the provider's own source
+    // file to be rebuilt.
+    let emitted_where_used = pattern
+        && (matches!(symbol.emission, Emission::OnUse(OnUse::ImplicitInstantiation))
+            || (matches!(
+                symbol.emission,
+                Emission::OnUse(OnUse::NotUserProvided | OnUse::Inline)
+            ) && in_implicit_class_instantiation(ast, decl)));
+    let rebuilt = if emitted_where_used {
+        symbol.provider.is_some()
+            && tu.main_file.as_deref().is_some_and(|f| rebuilt_sources.get(f) == Some(&true))
+    } else {
+        symbol
+            .provider
+            .as_ref()
+            .is_some_and(|p| rebuilt_sources.get(p.file.as_ref()) == Some(&true))
+    };
+    if local
+        && rebuilt
+        && (pattern
+            || (symbol.provider_kind == Some(ProviderKind::Definition) && symbol.defined_here))
+    {
+        group.provided.insert(symbol.name.to_string());
+    } else {
+        group.emission.outside = true;
+    }
+}
+
 fn record(
     input: &Input<'_>,
     declared: &Declared,
     tu: &TuLinkage,
     selection: Selection,
     pre: bool,
-) -> Result<Image, String> {
+) -> Result<Image, AbiError> {
     let mut image = Image::default();
     let mut pins = if pre { reverse(tu, &selection.subjects) } else { BTreeMap::new() };
     let bounds = certificate::Bounds::new(tu.undetermined(), &selection, pre);
@@ -290,9 +453,17 @@ fn record(
         let symbols = match &row.symbols {
             Ok(symbols) => symbols,
             Err(why) => {
-                let independent = bounds.independent(e).ok_or_else(|| {
-                    format!("unavailable ABI set {why:?} for {}", row.qualified_name)
-                })?;
+                let Some(independent) = bounds.independent(e) else {
+                    let mut scoped =
+                        failing_entity_pins(input, declared, pre, row.decl, &selection);
+                    if let Some(certified) = bounds.certified_pins(e, &selection) {
+                        scoped.extend(certified);
+                    }
+                    return Err(AbiError {
+                        reason: format!("unavailable ABI set {why:?} for {}", row.qualified_name),
+                        pins: (!scoped.is_empty()).then_some(scoped),
+                    });
+                };
                 // These are actual parsed names on each side. A projected
                 // pre-image spelling is never evidence of the edited image.
                 if let Some(names) = &independent.original_names
@@ -333,40 +504,7 @@ fn record(
             group.original = original;
             group.c_linkage |= row.language == LanguageLinkage::C;
             group.names.insert(symbol.name.to_string());
-            // A nested member or auxiliary entry point can have a different
-            // provider from the primary declaration. Only the symbol's own
-            // source and unit can discharge its obligation.
-            let pattern = symbol.provider_kind == Some(ProviderKind::Pattern);
-            let conditional = match symbol.emission {
-                Emission::Always(_) => Some(false),
-                Emission::OnUse(_) => Some(true),
-                // An implicit static member may have a generic definition
-                // even when this command never instantiates its storage.
-                Emission::Elsewhere(Elsewhere::NoDefinition) if pattern => Some(true),
-                Emission::Elsewhere(_) => None,
-                Emission::Unknown(_) | Emission::NoSymbol(_) => {
-                    group.emission.uncertain = true;
-                    None
-                }
-            };
-            if let Some(conditional) = conditional {
-                group.emission.conditional |= conditional || pattern;
-                let local = symbol.provider_unit.is_some() && symbol.provider_unit == tu.main_file;
-                let rebuilt = symbol
-                    .provider
-                    .as_ref()
-                    .is_some_and(|p| rebuilt_sources.get(p.file.as_ref()) == Some(&true));
-                if local
-                    && rebuilt
-                    && (pattern
-                        || (symbol.provider_kind == Some(ProviderKind::Definition)
-                            && symbol.defined_here))
-                {
-                    group.provided.insert(symbol.name.to_string());
-                } else {
-                    group.emission.outside = true;
-                }
-            }
+            record_provider(input.ast, tu, &rebuilt_sources, row.decl, symbol, group);
             if let Some(subjects) = pins.remove(&(e, s)) {
                 group.subjects.extend(subjects);
             }
@@ -421,7 +559,7 @@ mod tests {
         transition_rule(before, after, "legacy", "acme")
     }
 
-    fn try_transition(before: &str, after: &str) -> Result<slip_verify::abi::Findings, String> {
+    fn try_transition(before: &str, after: &str) -> Result<slip_verify::abi::Findings, AbiError> {
         try_transition_rule(before, after, "legacy", "acme")
     }
 
@@ -439,7 +577,7 @@ mod tests {
         after: &str,
         from: &str,
         to: &str,
-    ) -> Result<slip_verify::abi::Findings, String> {
+    ) -> Result<slip_verify::abi::Findings, AbiError> {
         try_transition_rule_std(before, after, from, to, "-std=c++20")
     }
 
@@ -449,7 +587,7 @@ mod tests {
         from: &str,
         to: &str,
         std_flag: &str,
-    ) -> Result<slip_verify::abi::Findings, String> {
+    ) -> Result<slip_verify::abi::Findings, AbiError> {
         let root = case_scratch::Scratch::in_test_root_or_temp("wp453-pair")
             .unwrap()
             .canonicalized()
@@ -509,7 +647,7 @@ mod tests {
         ] {
             let err = try_transition(&text, &text.replace("legacy", "acme")).unwrap_err();
             assert!(
-                err.contains("unavailable ABI set Emission(AnonymousSubobject)"),
+                err.reason.contains("unavailable ABI set Emission(AnonymousSubobject)"),
                 "{text} {err}"
             );
         }
@@ -527,7 +665,7 @@ mod tests {
                 int use(W *w) { return w->x; }
             }";
         let err = try_transition(source, &source.replace("legacy", "acme")).unwrap_err();
-        assert!(err.contains("unavailable ABI set Emission(AnonymousSubobject)"), "{err}");
+        assert!(err.reason.contains("unavailable ABI set Emission(AnonymousSubobject)"), "{err}");
         let other = source.replace("legacy", "fixed") + " namespace legacy { int i; }";
         let result = transition(&other, &other.replace("legacy", "acme"));
         assert!(result.reasons.is_empty(), "{result:?}");
@@ -605,7 +743,7 @@ mod tests {
             );
             let err = try_transition(&source, &source.replace("legacy", "acme")).unwrap_err();
             assert!(
-                err.contains("unavailable ABI set Emission(AnonymousSubobject)"),
+                err.reason.contains("unavailable ABI set Emission(AnonymousSubobject)"),
                 "{body} {err}"
             );
             let other = source.replace("legacy", "fixed") + " namespace legacy { int i; }";
@@ -656,10 +794,73 @@ mod tests {
         )
         .unwrap_err();
         assert!(
-            err20.contains("unavailable ABI set Emission(AnonymousSubobject)")
-                && err20.contains("variant"),
+            err20.reason.contains("unavailable ABI set Emission(AnonymousSubobject)")
+                && err20.reason.contains("variant"),
             "c++20: {err20}"
         );
+    }
+
+    #[test]
+    fn wp453_std_vector_of_moved_type_is_emitted_where_used() {
+        // Instantiating read-only standard-library templates with a moved type
+        // emits implicit instantiations (and their defaulted/implicit special
+        // members) in the compiling translation unit, not in libstdc++.
+        let source = "#include <memory>
+            #include <utility>
+            #include <vector>
+            namespace legacy { struct S { int x; }; }
+            int use() {
+                std::vector<legacy::S> v(2);
+                auto p = std::make_pair(legacy::S{1}, 2);
+                std::unique_ptr<legacy::S> u(new legacy::S{p.first.x});
+                return (int)v.size() + u->x;
+            }";
+        let result = try_transition_rule_std(
+            source,
+            &source.replace("legacy", "acme"),
+            "legacy",
+            "acme",
+            "-std=c++17",
+        )
+        .unwrap();
+        assert!(result.reasons.is_empty(), "std templates of legacy::S: {result:?}");
+
+        // `push_back` instantiates libstdc++'s `_M_realloc_append`, whose local
+        // `struct _Guard` declares an undefined `private: _Guard(const _Guard&);`.
+        // No `definition outside the rebuilt world` may remain; only the Kiln
+        // local-class `_Guard` `inconsistent provider` row can appear until Kiln
+        // stops emitting uncallable local-class declarations as `Elsewhere`.
+        let push = "#include <vector>
+            namespace legacy { struct S { int x; }; }
+            int use() { std::vector<legacy::S> v; v.push_back({1}); return (int)v.size(); }";
+        let push_res = try_transition_rule_std(
+            push,
+            &push.replace("legacy", "acme"),
+            "legacy",
+            "acme",
+            "-std=c++17",
+        )
+        .unwrap();
+        assert!(
+            push_res.reasons.iter().all(|r| !r.contains("outside")),
+            "no definition-outside-rebuilt-world allowed on vector::push_back: {push_res:?}"
+        );
+    }
+
+    #[test]
+    fn wp453_unavailable_abi_set_scopes_pins_to_failing_entity() {
+        // When W's own ABI set is unavailable (AnonymousSubobject), scoped pins
+        // identify only W, not unrelated mover `other` in the same TU.
+        let source = "struct NT { NT(){} NT(const NT&){} ~NT(){} int v; };
+            namespace legacy {
+                struct W { union { NT a; int x; }; };
+                int other() { return 7; }
+                int use(W *w) { return w->x + other(); }
+            }";
+        let err = try_transition(source, &source.replace("legacy", "acme")).unwrap_err();
+        assert!(err.reason.contains("unavailable ABI set Emission(AnonymousSubobject)"), "{err}");
+        let pins = err.pins.expect("scoped pins for W");
+        assert_eq!(pins.len(), 1, "must pin only W, not unrelated mover: {pins:?}");
     }
 
     #[test]
@@ -713,12 +914,14 @@ mod tests {
                     .push(header.as_os_str().as_encoded_bytes().to_vec());
                     let declared = Declared::none().with_files(Some(files));
                     let image = record(input, &declared, &tu, Selection::default(), false).unwrap();
+                    // Non-template special members and uninstantiated static
+                    // storage patterns still require the header itself to be
+                    // rebuilt.
                     for name in [
                         "_ZN6legacy1WUt_D1Ev",
                         "_ZN6legacy1WUt_D2Ev",
                         "_ZN6legacy1WUt0_D1Ev",
                         "_ZN6legacy1WUt0_D2Ev",
-                        "_ZN6legacy1RIcE3getEv",
                         "_ZN6legacy1RIlE1hE", // storage pattern, no local instantiation
                     ] {
                         let group = image
@@ -734,7 +937,38 @@ mod tests {
                         );
                         assert_eq!(group.emission.outside, class == FileClass::ReadOnly, "{name}");
                     }
+                    // Implicit template instantiations are emitted on-use in
+                    // the compiling (owned) TU even when the template header is
+                    // ReadOnly.
+                    let inst = "_ZN6legacy1RIcE3getEv";
+                    let group = image
+                        .groups
+                        .values()
+                        .find(|g| g.names.contains(inst))
+                        .unwrap_or_else(|| panic!("missing {inst}"));
+                    assert!(group.emission.conditional, "{inst}");
+                    assert!(group.provided.contains(inst), "{class:?} {inst} {group:?}");
+                    assert!(!group.emission.outside, "{class:?} {inst} {group:?}");
                 }
+                // When the compiling TU itself is ReadOnly, even an implicit
+                // instantiation is outside the rebuilt world.
+                let ro_tu = Declared::none().with_files(Some(slip_model::transform::Ownership {
+                    owned: vec![],
+                    rebuilt: vec![],
+                    readonly: vec![
+                        observer.main.path.clone(),
+                        header.as_os_str().as_encoded_bytes().to_vec(),
+                    ],
+                }));
+                let image = record(input, &ro_tu, &tu, Selection::default(), false).unwrap();
+                let inst = "_ZN6legacy1RIcE3getEv";
+                let group = image
+                    .groups
+                    .values()
+                    .find(|g| g.names.contains(inst))
+                    .unwrap_or_else(|| panic!("missing {inst}"));
+                assert!(!group.provided.contains(inst), "ro_tu {group:?}");
+                assert!(group.emission.outside, "ro_tu {group:?}");
             })
             .unwrap();
         })
