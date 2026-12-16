@@ -433,3 +433,89 @@ fn wp453_scoped_pin_on_unavailable_abi_set_keeps_unrelated_mover() {
     assert!(patch.contains("namespace acme"), "{patch}");
     assert!(patch.contains("int other()"), "{patch}");
 }
+
+/// WP-453. A declared-only function outside `--from` whose signature names a
+/// moving type must pin that type when its provider is unseen so the
+/// post-image still links against the pre-image provider object.
+#[test]
+fn wp453_outside_namespace_declared_only_takes_mover_links() {
+    let root = test_root("wp453-outside-ns-mover");
+    let dir = root.as_ref();
+    fs::write(
+        dir.join("h.h"),
+        "namespace legacy {\n\
+         struct Key { int v; };\n\
+         inline int moves() { return 3; }\n\
+         }\n\
+         namespace other {\n\
+         int take(legacy::Key k);\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("client.cpp"),
+        "#include \"h.h\"\n\
+         int main() { return other::take(legacy::Key{3}) - legacy::moves(); }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("provider.cpp"),
+        "#include \"h.h\"\n\
+         namespace other {\n\
+         int take(legacy::Key k) { return k.v; }\n\
+         }\n",
+    )
+    .unwrap();
+    compile(dir, &["-c", "provider.cpp", "-o", "provider.o"]);
+    let patch = migrate(dir, &["client.cpp"]);
+    assert!(patch.contains("acme::moves"), "{patch}");
+    compile(dir, &["-ivfsoverlay", "vfs.json", "client.cpp", "provider.o", "-o", "client"]);
+    let status = proc::program(dir.join("client")).status().unwrap();
+    assert_eq!(status.code(), Some(0));
+}
+
+/// WP-453. A staying derived class whose vtable/typeinfo lives in an unseen
+/// provider references the base class's typeinfo under the pre-image name;
+/// migrating the base while the derived provider is unseen must pin the base
+/// so the post-image links against the pre-image provider object.
+#[test]
+fn wp453_typeinfo_of_moving_base_with_unseen_derived_provider_links() {
+    let root = test_root("wp453-base-typeinfo");
+    let dir = root.as_ref();
+    fs::write(
+        dir.join("h.h"),
+        "namespace legacy {\n\
+         struct Base { virtual int f() const; virtual ~Base() = default; };\n\
+         struct Shape : Base { int f() const override; };\n\
+         inline int moves() { return 3; }\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("client.cpp"),
+        "#include \"h.h\"\n\
+         namespace legacy {\n\
+         int Base::f() const { return 1; }\n\
+         }\n\
+         int main() {\n\
+           legacy::Shape s;\n\
+           legacy::Base &b = s;\n\
+           return b.f() - legacy::moves() + (dynamic_cast<legacy::Shape *>(&b) ? 0 : 1);\n\
+         }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("provider.cpp"),
+        "#include \"h.h\"\n\
+         namespace legacy {\n\
+         int Shape::f() const { return 3; }\n\
+         }\n",
+    )
+    .unwrap();
+    compile(dir, &["-c", "provider.cpp", "-o", "provider.o"]);
+    let patch = migrate(dir, &["client.cpp"]);
+    assert!(patch.contains("acme::moves"), "{patch}");
+    compile(dir, &["-ivfsoverlay", "vfs.json", "client.cpp", "provider.o", "-o", "client"]);
+    let status = proc::program(dir.join("client")).status().unwrap();
+    assert_eq!(status.code(), Some(0));
+}
