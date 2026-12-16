@@ -725,3 +725,151 @@ impl Report {
         ])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_observer(tag: u8) -> Observer {
+        Observer {
+            id: Digest([tag; 32]),
+            command: slip_model::Command {
+                directory: b"/src".to_vec(),
+                argv: vec![b"clang++".to_vec()],
+                env: Vec::new(),
+            },
+            language: slip_model::Language::Cxx,
+            main: FileRef {
+                path: format!("/src/u{tag}.cpp").into_bytes(),
+                size: 0,
+                content: Digest([tag; 32]),
+            },
+            cost_hint: 0,
+            origins: Vec::new(),
+        }
+    }
+
+    fn dummy_arm() -> Arm {
+        Arm {
+            file: "/src/h.h".to_owned(),
+            content: Digest([1; 32]),
+            chain: 0,
+            arm: 0,
+            lo: 0,
+            hi: 10,
+            kind: ArmKind::Explicit,
+            text: "#ifdef ARM".to_owned(),
+        }
+    }
+
+    /// F2 (i): `close_arms` rejects a waived arm if an active reader's own cut
+    /// check is `incomplete` or relies on an A5 name outside `allowed_names`.
+    #[test]
+    fn close_arms_rejects_incomplete_or_unallowed_reader_check() {
+        let ob1 = dummy_observer(1);
+        let ob2 = dummy_observer(2);
+        let observers = [ob1.clone(), ob2.clone()];
+        let arm = dummy_arm();
+        let cut = Digest([0x42; 32]);
+        let allowed_names = BTreeSet::from(["OK_NAME".to_owned()]);
+
+        // Case 1: ob1 sees the arm inactive and requests it; ob2 reads the arm
+        // (not in `inactive`) and certified the cut only under a refused name.
+        let mut discovered = BTreeMap::new();
+        let mut ev1 = Evidence::default();
+        ev1.checks.insert(
+            cut,
+            Check {
+                names: BTreeSet::new(),
+                arms: BTreeSet::from([arm.clone()]),
+                incomplete: false,
+            },
+        );
+        discovered.insert(ob1.id, ev1);
+        let mut ev2 = Evidence::default();
+        ev2.checks.insert(
+            cut,
+            Check {
+                names: BTreeSet::from(["REFUSED_NAME".to_owned()]),
+                arms: BTreeSet::new(),
+                incomplete: false,
+            },
+        );
+        discovered.insert(ob2.id, ev2);
+
+        let mut checked = BTreeMap::new();
+        let mut chk1 = Evidence::default();
+        chk1.inactive.insert(arm.clone());
+        checked.insert(ob1.id, chk1);
+        checked.insert(ob2.id, Evidence::default());
+
+        let mut report = Report::new(true, true);
+        let closed = report.close_arms(&discovered, &checked, &observers, &allowed_names);
+        assert!(closed.is_empty(), "refused A5 name on active reader must block arm: {closed:?}");
+        assert_eq!(report.refused_arms.get(&arm), Some(&ob2.id));
+        assert!(report.refused_cuts.contains(&cut));
+
+        // Case 2: ob2's own cut check has `incomplete = true` (Unknown deps).
+        discovered.get_mut(&ob2.id).unwrap().checks.insert(
+            cut,
+            Check {
+                names: BTreeSet::from(["OK_NAME".to_owned()]),
+                arms: BTreeSet::new(),
+                incomplete: true,
+            },
+        );
+        let mut report2 = Report::new(true, true);
+        let closed2 = report2.close_arms(&discovered, &checked, &observers, &allowed_names);
+        assert!(
+            closed2.is_empty(),
+            "incomplete check on active reader must block arm: {closed2:?}"
+        );
+        assert_eq!(report2.refused_arms.get(&arm), Some(&ob2.id));
+
+        // Control: ob2 has a complete check whose names are a subset of allowed_names -> closes.
+        discovered.get_mut(&ob2.id).unwrap().checks.insert(
+            cut,
+            Check {
+                names: BTreeSet::from(["OK_NAME".to_owned()]),
+                arms: BTreeSet::new(),
+                incomplete: false,
+            },
+        );
+        let mut report3 = Report::new(true, true);
+        let closed3 = report3.close_arms(&discovered, &checked, &observers, &allowed_names);
+        assert_eq!(closed3.get(&cut), Some(&BTreeSet::from([arm])));
+    }
+
+    /// F2 (iii): `close_names` refuses every requested name with
+    /// `"no complete observer answer"` when any observer's Check shard is
+    /// missing or does not cover the requested name set.
+    #[test]
+    fn close_names_refuses_when_observer_check_shard_is_missing() {
+        let ob1 = dummy_observer(1);
+        let ob2 = dummy_observer(2);
+        let observers = [ob1.clone(), ob2.clone()];
+        let names = BTreeSet::from(["UINT64_MAX".to_owned()]);
+
+        let mut checked = BTreeMap::new();
+        checked.insert(ob1.id, Evidence { names: names.clone(), ..Evidence::default() });
+        // ob2 intentionally omitted (missing Check shard).
+
+        let mut report = Report::new(true, true);
+        let allowed = report.close_names(&checked, &observers, &names);
+        assert!(allowed.is_empty(), "missing Check shard must refuse name: {allowed:?}");
+        assert_eq!(
+            report.refused.get("UINT64_MAX"),
+            Some(&(ob2.id, "no complete observer answer".to_owned()))
+        );
+
+        // Also when ob2's shard exists but checked a different name set -> refused.
+        checked.insert(ob2.id, Evidence::default());
+        let mut report2 = Report::new(true, true);
+        let allowed2 = report2.close_names(&checked, &observers, &names);
+        assert!(allowed2.is_empty(), "incomplete Check shard must refuse name: {allowed2:?}");
+        assert_eq!(
+            report2.refused.get("UINT64_MAX"),
+            Some(&(ob2.id, "no complete observer answer".to_owned()))
+        );
+    }
+}

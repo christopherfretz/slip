@@ -3103,16 +3103,18 @@ database later rejects. In that case, for both survey facts and each
 round's edits, Slip asks Kiln again for the affected commands with the
 allowed names fixed and A6 enabled. The new per-command cut evidence
 replaces that command's preliminary answers. This pass cannot add names,
-publish edits or supply facts to the fold. Any newly requested arms are
-checked against **every** command on the same inputs before publication.
-Missing or changed evidence stops the run. A6 is available at a physical
-cut only if each command proves the waived arm inactive or independently
-certifies that same cut. A command that reads a waived arm and cannot
-certify the cut prevents use of the waiver. An unknown set cannot be
-closed. The publishing map checks the actual assumptions against both
-allowlists on the same inputs. The summary records allowed and refused
-A5 names, the A6 sites waived by each command's macro-neutrality proof, and
-closed and refused A6 arms and cuts for placement.
+publish edits or supply facts to the fold. Any newly requested arms are checked against **every** command on the same
+inputs before publication. Missing or changed evidence stops the run. A6 is
+available at a physical cut only if, for every command, Slip's preprocessor-arm
+derivation (`observed_arms::inactive`) shows the waived arm inactive or that
+command independently certifies the same cut under the allowed A5 names. A
+command that reads a waived arm and cannot certify the cut prevents use of the
+waiver. An unknown set cannot be closed. On the publishing map, Kiln enforces
+the fixed A5 allowlist through `PlacementOptions` (`Allowlist` policy) on the
+same inputs, while Slip (`placement_checks::admit`) checks each answer's waived
+A6 arms against the closed arm set for that cut key. The summary records allowed
+and refused A5 names, the A6 sites waived by each command's macro-neutrality
+proof, and closed and refused A6 arms and cuts for placement.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it

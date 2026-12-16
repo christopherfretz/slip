@@ -427,3 +427,106 @@ fn assert_rediscovery_receipts(report: &Value, active: bool) {
         assert_eq!(get_str(blocker, "observer").unwrap(), get_str(other, "observer").unwrap());
     }
 }
+
+/// F1: prove A5 allowlists reach every `RequalSession` constructor in
+/// `retained.rs`:
+/// - (a) `check_root_cut` (`with_split_segments_options` on a macro-opened split)
+/// - (b) `session()` split branch (`with_split_segments_options` with an added
+///   `using namespace` pair on a wrapped opening)
+/// - (c) `session()` retained-openings branch (`with_retained_openings_options`
+///   with an added `using namespace` pair when openings are unsplit)
+#[test]
+fn placement_a5_reaches_all_requal_session_constructors() {
+    let prelude = "#ifndef UINT64_MAX\n#define UINT64_MAX 0xffffffffffffffffULL\n#endif\n\
+                   unsigned long long capacity = UINT64_MAX;\n";
+    let cases = [
+        (
+            "check-root-cut",
+            format!(
+                "{prelude}#define OPEN_LEGACY namespace legacy {{\n#define CLOSE_LEGACY }}\n\
+                 OPEN_LEGACY\nint stay() {{ return 2; }}\nint move() {{ return 1; }}\nCLOSE_LEGACY\n\
+                 int main() {{ return legacy::move() + legacy::stay() - 3; }}\n"
+            ),
+            "acme::move()",
+        ),
+        (
+            "session-split-segments",
+            format!(
+                "{prelude}namespace legacy {{\nnamespace sys {{\nvoid run();\n\
+                 int moving() {{ return 1; }}\n}}\n}}\nusing namespace legacy;\n\
+                 void sys::run() {{}}\n\
+                 int main() {{ sys::run(); return legacy::sys::moving() - 1; }}\n"
+            ),
+            "void ::legacy::sys::run()",
+        ),
+        (
+            "session-retained-openings",
+            format!(
+                "{prelude}namespace legacy {{ namespace sys {{ void run(); }} }}\n\
+                 namespace legacy {{ namespace sys {{ int moving() {{ return 1; }} }} }}\n\
+                 using namespace legacy;\n\
+                 void sys::run() {{}}\n\
+                 int main() {{ sys::run(); return legacy::sys::moving() - 1; }}\n"
+            ),
+            "void ::legacy::sys::run()",
+        ),
+    ];
+
+    for (label, code, expected_edit) in cases {
+        let root = test_root(&format!("wp217-f1-{label}"));
+        let source = root.join("edit.cpp");
+        let policy = root.join("policy");
+        let db = root.join("compile_commands.json");
+        let summary = root.join("summary.json");
+        let patch = root.join("change.patch");
+        let vfs = root.join("vfs.json");
+        fs::write(&source, &code).unwrap();
+        let stay_name = if label == "check-root-cut" {
+            "stay legacy::stay()\n"
+        } else {
+            "stay legacy::sys::run\n"
+        };
+        fs::write(&policy, stay_name).unwrap();
+        write_commands(&root, &db, [(source.as_path(), None)]);
+
+        let mut args = os(&[
+            "migrate",
+            "run",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "-j",
+            "1",
+            "--closed-world",
+            "--placement-assumptions",
+        ]);
+        for (flag, path) in [
+            ("--db", db.as_path()),
+            ("--owned", root.as_ref()),
+            ("--policy", policy.as_path()),
+            ("--store", &root.join("store")),
+            ("--summary", summary.as_path()),
+            ("--patch", patch.as_path()),
+            ("--vfs", vfs.as_path()),
+        ] {
+            args.extend([flag.into(), path.as_os_str().to_owned()]);
+        }
+        let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+        assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
+        let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
+        assert_eq!(get_str(&report, "plan_state"), Some("complete"), "{label}: {report:?}");
+        let a5 = get_field(get_field(&report, "assumptions").unwrap(), "a5").unwrap();
+        let allowed = get_field(a5, "allowed").unwrap().as_array().unwrap();
+        assert!(
+            allowed.contains(&Value::Str("UINT64_MAX".to_owned())),
+            "{label}: expected UINT64_MAX allowed: {a5:?}"
+        );
+        let patch_text = fs::read_to_string(&patch).unwrap_or_default();
+        assert!(
+            patch_text.contains(expected_edit),
+            "{label}: expected `{expected_edit}` in patch:\n{patch_text}"
+        );
+        assert_eq!(super::clang_runs_fixture(&source, &root.join("post"), Some(&vfs)), 0);
+    }
+}

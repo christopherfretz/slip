@@ -379,6 +379,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             (&mut file_cache, &mut ns_cache),
             &unpaired,
         )?;
+        // Plain `RequalSession::new` uses `NsCounterfactual::NONE` (no split cuts or
+        // added directives), so Kiln never reads placement options on this session.
         let requal = unit.pp_record().map(|pp| {
             slip_kiln::kiln::requal::RequalSession::new(
                 ast,
@@ -386,7 +388,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 pp,
                 &slip_kiln::kiln::ast::NsCounterfactual::NONE,
             )
-            .with_placement_options(unit.placement_options().clone())
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();

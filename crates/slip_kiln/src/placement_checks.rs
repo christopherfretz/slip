@@ -89,3 +89,98 @@ pub(crate) fn admit(
         }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use kiln_driver::WaivedArmTarget;
+    use slip_model::Phase;
+
+    use super::*;
+    use crate::tree::Tree;
+    use crate::{ParseOptions, parse_observer_with};
+
+    /// F2 (ii): `admit` under `Policy::Checked` rejects any waived arm outside
+    /// `allowed[key]` (or for a missing key / empty key slice) and admits only
+    /// when every key's allowlist covers the waived arm set.
+    #[test]
+    fn admit_checked_rejects_arm_outside_key_allowlist() {
+        let header = "#if MODE\nint dead;\n#endif\nint ok = 1;\n";
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-admit-checked").unwrap();
+        let tree = Tree::new(
+            &parent,
+            "admit-checked",
+            &[("h.h", header.as_bytes()), ("m.cpp", b"#define MODE 0\n#include \"h.h\"\n")],
+        )
+        .unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let options = ParseOptions { pp_record: true, ..Default::default() };
+        let (shard, ran) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+            let sm = unit.sm();
+            let h_path = tree.root().join("h.h");
+            let file = sm
+                .file_ids()
+                .find(|&f| unit.real_path(f) == Some(h_path.as_os_str().as_encoded_bytes()))
+                .expect("h.h file id");
+            let target = WaivedArmTarget::ConditionalArm {
+                file: sm.file_name(file).to_owned(),
+                chain_id: 0,
+                arm_index: 0,
+                byte_range: (0, 8),
+                condition_text: "#if MODE".to_owned(),
+            };
+            let waived = AssumedObservedArms::Known(BTreeSet::from([target]));
+            let canonical_arms = observed_arms::canonical(unit, &waived).expect("canonical arms");
+            let key = direct(unit, file, 0).expect("cut key");
+            let other_key = Digest([0xAB; 32]);
+            let mut checks = Checks::new();
+
+            // Key missing from allowlist -> refused.
+            let empty_allowlist = Allowlist::new();
+            assert!(!admit(
+                unit,
+                Some(&Policy::Checked(&empty_allowlist)),
+                &mut checks,
+                &[key],
+                &AssumedExternalMacros::None,
+                &waived,
+            ));
+
+            // Allowlist has the arm under a different key only -> refused.
+            let wrong_key = Allowlist::from([(other_key, canonical_arms.clone())]);
+            assert!(!admit(
+                unit,
+                Some(&Policy::Checked(&wrong_key)),
+                &mut checks,
+                &[key],
+                &AssumedExternalMacros::None,
+                &waived,
+            ));
+
+            // Allowlist has the key with an empty arm set -> refused.
+            let missing_arm = Allowlist::from([(key, BTreeSet::new())]);
+            assert!(!admit(
+                unit,
+                Some(&Policy::Checked(&missing_arm)),
+                &mut checks,
+                &[key],
+                &AssumedExternalMacros::None,
+                &waived,
+            ));
+
+            // Allowlist covers the arm for `key` -> admitted.
+            let matching = Allowlist::from([(key, canonical_arms)]);
+            assert!(admit(
+                unit,
+                Some(&Policy::Checked(&matching)),
+                &mut checks,
+                &[key],
+                &AssumedExternalMacros::None,
+                &waived,
+            ));
+        })
+        .unwrap();
+        assert_eq!(shard.outcome.errors, 0, "{}", shard.outcome.message);
+        ran.unwrap();
+    }
+}
