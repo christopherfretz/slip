@@ -1260,11 +1260,12 @@ Slow detail::floorDiv(Slow a, Slow b) { return a; }
                     },
                 ),
             ]);
-            let split = match session(unit, rule, world, &[], (&image, &[]), true).unwrap().unwrap()
-            {
-                Ok(s) => s,
-                Err(err) => panic!("guarded pair session refused: {err:?}"),
-            };
+            let split = session(unit, rule, world, &[], (&image, &[]), true).unwrap().unwrap();
+            assert!(
+                split.for_spelling(false).unwrap().is_ok(),
+                "guarded pair session refused: {:?}",
+                split.for_spelling(false)
+            );
             let (row, _, spelling) = split.guarded_pair.unwrap();
             assert_eq!(row, second_ref);
             assert_eq!(spelling, b"::legacy::detail");
