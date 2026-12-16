@@ -2975,3 +2975,6 @@ mod split_moving_declarators;
 
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
+
+#[path = "migrate_run/zz_closure_gap_probe.rs"]
+mod zz_closure_gap_probe;
