@@ -123,6 +123,7 @@ struct RoundSummary {
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
     stay_seeds_by_rule: BTreeMap<String, u64>,
     t2_entities: Vec<slip_reduce::fold::T2Entity>,
+    closure_gaps: Vec<slip_reduce::fold::ClosureGap>,
     /// The round's blocking refused sites by class (a site refusal's reason, any
     /// other refusal's cause), those of them with `pin none`, and the files of the
     /// latter (WP-295, conv-plan-2 §2: the last round's are the floor).
@@ -465,6 +466,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     physical_friend_links: 0,
                     stay_seeds_by_rule: BTreeMap::new(),
                     t2_entities: Vec::new(),
+                    closure_gaps: Vec::new(),
                     sites_by_reason: BTreeMap::new(),
                     pin_none_by_reason: BTreeMap::new(),
                     pin_none_files: 0,
@@ -524,6 +526,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &store,
             &format!("stay-explain.{round}"),
             stay_explain_text(&fold_out).as_bytes(),
+        )?;
+        write_store_file_atomic(
+            &store,
+            &format!("closure-gaps.{round}"),
+            closure_gaps_text(&fold_out.closure_gaps).as_bytes(),
         )?;
         write_store_file_atomic(
             &store,
@@ -939,6 +946,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             physical_friend_links: fold_out.physical_friend_links,
             stay_seeds_by_rule: stay_seeds_by_rule(&fold_out.stay_set),
             t2_entities: fold_out.t2_entities.clone(),
+            closure_gaps: fold_out.closure_gaps.clone(),
             // WP-404: the `spell_rejected` sites by code beside the class's total.
             sites_by_reason: by_class
                 .classes
@@ -1461,6 +1469,32 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
         );
     }
     out
+}
+
+fn closure_gaps_text(gaps: &[slip_reduce::fold::ClosureGap]) -> String {
+    let mut out = String::new();
+    for g in gaps {
+        out.push_str(&g.report_line());
+        out.push('\n');
+    }
+    out
+}
+
+fn closure_gaps_json(gaps: &[slip_reduce::fold::ClosureGap]) -> Value {
+    Value::Array(
+        gaps.iter()
+            .map(|g| {
+                json_obj(vec![
+                    ("key", Value::Str(g.key.to_string())),
+                    ("name", Value::Str(g.name.clone())),
+                    ("file", Value::Str(String::from_utf8_lossy(&g.file).into_owned())),
+                    ("used", json_u64(g.used)),
+                    ("declared_only_members", json_u64(g.declared_only_members)),
+                    ("line", Value::Str(g.report_line())),
+                ])
+            })
+            .collect(),
+    )
 }
 
 /// The pin explanation of one round, `pins-explain.<round>` in the store
@@ -2034,6 +2068,8 @@ fn round_to_json(rs: &RoundSummary) -> Value {
                     .collect(),
             ),
         ),
+        ("closure_gap_count", json_u64(rs.closure_gaps.len() as u64)),
+        ("closure_gaps", closure_gaps_json(&rs.closure_gaps)),
         ("sites_by_reason", map_to_json(&rs.sites_by_reason)),
         ("pin_none_by_reason", map_to_json(&rs.pin_none_by_reason)),
         ("pin_none_files", json_u64(rs.pin_none_files)),
@@ -2183,6 +2219,14 @@ fn render_summary_json(
         (
             "adl_reach_lost",
             final_fold.map_or(Value::Null, |f| json_u64(f.adl_reach_lost.len() as u64)),
+        ),
+        (
+            "closure_gap_count",
+            final_fold.map_or(Value::Null, |f| json_u64(f.closure_gaps.len() as u64)),
+        ),
+        (
+            "closure_gaps",
+            final_fold.map_or(Value::Array(Vec::new()), |f| closure_gaps_json(&f.closure_gaps)),
         ),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),

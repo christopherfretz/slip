@@ -2653,6 +2653,7 @@ fn fold_s2_class_members_virtual_used_unused_and_incomplete() {
     assert_eq!(out.stay_set.get(&cls_virt), Some(&[StayReason::S2DeclaredOnly][..]));
     assert_eq!(out.stay_set.get(&cls_used), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(!out.stay_set.contains(&cls_def), "member defined in another observer must not pin");
+    assert_eq!(out.closure_gaps.len(), 2, "exactly cls_virt and cls_used are closure gaps");
     // WP-406: the stay explanation names the members that hold a class (its `via`).
     let via_of = |out: &FoldOutput, cls: Digest| -> Vec<(Digest, String)> {
         out.stay_why.iter().find(|w| w.key == cls).map(|w| w.via.clone()).unwrap_or_default()

@@ -791,6 +791,9 @@ pub struct FoldOutput {
     pub incomplete_use_files: Vec<Vec<u8>>,
     /// Declared-only entities ODR-used in some observer and defined in none.
     pub t2_entities: Vec<T2Entity>,
+    /// Owned entities whose declarations or members are seen in owned files but
+    /// lack definitions in any unit of the run (fail-closed closure gaps).
+    pub closure_gaps: Vec<ClosureGap>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
     pub frozen_explain: FrozenExplain,
 }
@@ -804,6 +807,29 @@ pub struct T2Entity {
     pub key: Digest,
     pub name: String,
     pub declaration: Vec<u8>,
+}
+
+/// An owned entity held because its definition (or a declared-only member's
+/// definition) is not compiled by any unit of the run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosureGap {
+    pub key: Digest,
+    pub name: String,
+    pub file: Vec<u8>,
+    pub used: u64,
+    pub declared_only_members: u64,
+}
+
+impl ClosureGap {
+    /// First-class report line: `closure_gap <entity> file=<file> used=<used>`.
+    pub fn report_line(&self) -> String {
+        format!(
+            "closure_gap {} file={} used={}",
+            self.name,
+            String::from_utf8_lossy(&self.file),
+            self.used
+        )
+    }
 }
 
 /// Per-opening intermediate fold state before Pass 5b's cross-file content-key
@@ -2064,7 +2090,8 @@ fn fold_from_summary(
             }
         }
     }
-    // S2 joins the ODR-use and definition evidence across observers.
+    // S2 joins the ODR-use and definition evidence across observers, and
+    // records every owned (non-S1) S2 stayer as a first-class closure gap.
     let t2_entities = odr_used
         .iter()
         .filter(|(key, _)| !all_defined.contains(*key))
@@ -2076,6 +2103,7 @@ fn fold_from_summary(
             })
         })
         .collect();
+    let mut closure_gap_map: BTreeMap<Digest, ClosureGap> = BTreeMap::new();
     for key in &all_declared_only {
         if (odr_used.contains_key(key)
             || odr_unknown.contains(key)
@@ -2087,6 +2115,26 @@ fn fold_from_summary(
             let mut p = Prov::arm("declared_only");
             p.at = declared_only_file.get(key).map(|f| (f.clone(), 0));
             prov.entry((*key, StayReason::S2DeclaredOnly)).or_insert(p);
+            let is_s1 = stay_set
+                .get(key)
+                .is_some_and(|reasons| reasons.contains(&StayReason::S1Dependency));
+            if !is_s1 {
+                let name = entities
+                    .get(key)
+                    .map(|e| e.name.clone())
+                    .or_else(|| odr_used.get(key).cloned())
+                    .unwrap_or_else(|| key.to_string());
+                let file = declared_only_file.get(key).cloned().unwrap_or_default();
+                let used =
+                    u64::from(odr_used.contains_key(key) || all_used_declared_only.contains(key));
+                closure_gap_map.entry(*key).or_insert(ClosureGap {
+                    key: *key,
+                    name,
+                    file,
+                    used,
+                    declared_only_members: 0,
+                });
+            }
         }
     }
     // S2 (class members, hidden friends, template instantiations, `09` §4 S2, WA3 & WA5):
@@ -2098,13 +2146,12 @@ fn fold_from_summary(
         if all_defined.contains(member) || all_declared_only.contains(member) {
             continue;
         }
-        if (odr_used.contains_key(member)
+        let held = is_virtual
+            || odr_used.contains_key(member)
             || odr_unknown.contains(member)
             || legacy_virtual_members.contains(member)
-            || all_used_declared_only.contains(member))
-            && !policy_moves.contains(member)
-            && !policy_moves.contains(&unit)
-        {
+            || all_used_declared_only.contains(member);
+        if held && !policy_moves.contains(member) && !policy_moves.contains(&unit) {
             stay_set.entry(unit).or_default().insert(StayReason::S2DeclaredOnly);
             let arm = if is_virtual {
                 0
@@ -2133,10 +2180,29 @@ fn fold_from_summary(
             ),
             via,
             via_count: holds.len() as u64,
-            at,
+            at: at.clone(),
         });
+        let is_s1 =
+            stay_set.get(unit).is_some_and(|reasons| reasons.contains(&StayReason::S1Dependency));
+        if !is_s1 {
+            let file = at.map(|(f, _)| f).unwrap_or_default();
+            let name = entities.get(unit).map_or_else(|| unit.to_string(), |e| e.name.clone());
+            let entry = closure_gap_map.entry(*unit).or_insert(ClosureGap {
+                key: *unit,
+                name,
+                file,
+                used: 0,
+                declared_only_members: 0,
+            });
+            entry.used += counts[1];
+            entry.declared_only_members += holds.len() as u64;
+        }
     }
     drop(member_holds);
+    let mut closure_gaps: Vec<ClosureGap> = closure_gap_map.into_values().collect();
+    closure_gaps.sort_by(|a, b| {
+        a.name.cmp(&b.name).then_with(|| a.file.cmp(&b.file)).then_with(|| a.key.cmp(&b.key))
+    });
     // S3: policy `stay` (including `stay <namespace>::*`).
     for key in &policy_stay {
         stay_set.entry(*key).or_default().insert(StayReason::S3Policy);
@@ -3545,6 +3611,7 @@ fn fold_from_summary(
         adl_reach_lost,
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         t2_entities,
+        closure_gaps,
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
