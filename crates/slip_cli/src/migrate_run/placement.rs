@@ -294,6 +294,8 @@ fn encode_arms(enc: &mut Encoder, arms: &BTreeSet<Arm>) {
             ArmKind::Explicit => 0,
             ArmKind::ImplicitElse => 1,
             ArmKind::SkippedInclude => 2,
+            ArmKind::SkippedDefine => 3,
+            ArmKind::SkippedUndef => 4,
         });
         enc.str(&arm.text);
     }
@@ -310,6 +312,8 @@ fn decode_arms(dec: &mut Decoder<'_>) -> Result<BTreeSet<Arm>, String> {
             0 => ArmKind::Explicit,
             1 => ArmKind::ImplicitElse,
             2 => ArmKind::SkippedInclude,
+            3 => ArmKind::SkippedDefine,
+            4 => ArmKind::SkippedUndef,
             _ => return Err("invalid placement arm kind".to_owned()),
         };
         let text = decode(dec.str())?.to_owned();
@@ -363,6 +367,8 @@ fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
         ArmKind::Explicit => "conditional_arm",
         ArmKind::ImplicitElse => "implicit_else",
         ArmKind::SkippedInclude => "skipped_include",
+        ArmKind::SkippedDefine => "skipped_define",
+        ArmKind::SkippedUndef => "skipped_undef",
     };
     json_obj(vec![
         ("file", Value::Str(arm.file.clone())),
