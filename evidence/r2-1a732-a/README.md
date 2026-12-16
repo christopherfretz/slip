@@ -1,0 +1,2 @@
+lib-support-slice on Kiln 1a732aeca, run A (voided after round 4; no final summary). Round 2: 972 pins, 1646 movers, 1191 stayers. Includes placement-hazards census per round.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
