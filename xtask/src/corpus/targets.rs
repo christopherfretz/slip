@@ -1259,11 +1259,10 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     }
     let mut put =
         |k: &'static str, v: Option<String>| fields.push((k, v.unwrap_or_else(|| "-".to_owned())));
-    let has_judge_tests = point.get("judge").is_some_and(|j| judge_fields(point, j, &mut put));
+    let has_judge_tests =
+        point.get("judge").is_some_and(|j| judge_fields(point, j, tests.is_some(), &mut put));
     if let Some(t) = tests {
         test_fields(t, has_judge_tests, &mut put);
-    } else if point.get("judge").is_some() && !has_judge_tests {
-        put("tests", None);
     }
     put("wall", num(point, "wall_ns").map(secs));
     put("rss_sum", num(point, "peak_rss_sum").map(gib));
@@ -1282,6 +1281,7 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
 fn judge_fields(
     point: &Value,
     j: &Value,
+    has_tests_summary: bool,
     put: &mut impl FnMut(&'static str, Option<String>),
 ) -> bool {
     let num = |k: &str| j.get(k).and_then(Value::as_u64);
@@ -1290,7 +1290,12 @@ fn judge_fields(
     let mut has_tests = false;
     if let (Some(passed), Some(total)) = (num("tests_passed"), num("tests_total")) {
         put("tests", Some(format!("{passed}/{total}")));
+        if let Some(skipped) = num("tests_skipped") {
+            put("skipped", Some(skipped.to_string()));
+        }
         has_tests = true;
+    } else if !has_tests_summary {
+        put("tests", None);
     }
     if let Some(Value::Bool(met)) = j.get("met").or_else(|| point.get("met")) {
         put("met", Some(met.to_string()));
@@ -2256,11 +2261,11 @@ mod tests {
                 "clang_rejected":0,"unchanged":0,"indeterminate":0},
                 "movers_round1":200,"movers_final":190,"movers":190,"stayers":10,"pins_added":1,"wall_ns":61000000000,
                 "met":true,
-                "judge":{"build":"ok","link":"ok","met":true,"tests_passed":1339,"tests_total":1339,"new_failures":[],"lost":[]}}"#,
+                "judge":{"build":"ok","link":"ok","met":true,"tests_passed":1339,"tests_total":1339,"tests_skipped":11,"new_failures":[],"lost":[]}}"#,
         )
         .unwrap();
         let l_ok = line(&ok_point, None);
-        for part in ["build=ok", "link=ok", "tests=1339/1339", "met=true"] {
+        for part in ["build=ok", "link=ok", "tests=1339/1339", "skipped=11", "met=true"] {
             assert!(l_ok.contains(part), "{part}: {l_ok}");
         }
 

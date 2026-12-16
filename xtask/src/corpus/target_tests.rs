@@ -772,14 +772,42 @@ struct After<'a> {
     total: Instant,
 }
 
+/// Build/link status reported by the corpus judge.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BuildStatus {
+    Ok,
+    Fail,
+    #[default]
+    NotBuilt,
+}
+
+impl BuildStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Fail => "fail",
+            Self::NotBuilt => "not_built",
+        }
+    }
+
+    pub const fn is_ok(self) -> bool {
+        matches!(self, Self::Ok)
+    }
+
+    pub const fn is_fail(self) -> bool {
+        matches!(self, Self::Fail)
+    }
+}
+
 /// Unified build/link/test judge verdict attached to both `bench/results/targets/<t>.json`
 /// and the target's history line.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct JudgeVerdict {
-    pub build_ok: bool,
-    pub link_ok: bool,
+    pub build: BuildStatus,
+    pub link: BuildStatus,
     pub tests_passed: Option<usize>,
     pub tests_total: Option<usize>,
+    pub tests_skipped: Option<usize>,
     pub new_failures: Vec<String>,
     pub lost: Vec<String>,
     pub build_errors: Vec<Value>,
@@ -795,11 +823,11 @@ pub struct JudgeVerdict {
 /// from baseline.
 pub fn is_met(
     moved_owned_pct: Option<f64>,
-    build_ok: bool,
-    link_ok: bool,
+    build: BuildStatus,
+    link: BuildStatus,
     tests_clean: bool,
 ) -> bool {
-    moved_owned_pct.is_some_and(|p| p > 90.0) && build_ok && link_ok && tests_clean
+    moved_owned_pct.is_some_and(|p| p > 90.0) && build.is_ok() && link.is_ok() && tests_clean
 }
 
 /// Test outcome summary passed into [`JudgeVerdict::from_builds`].
@@ -807,6 +835,7 @@ pub fn is_met(
 pub(crate) struct JudgeTestCounts {
     pub passed: Option<usize>,
     pub total: Option<usize>,
+    pub skipped: Option<usize>,
     pub new_failures: Vec<String>,
     pub lost: Vec<String>,
     pub clean: bool,
@@ -819,8 +848,8 @@ impl JudgeVerdict {
         moved_owned_pct: Option<f64>,
         wall_ns: u64,
     ) -> Self {
-        let mut build_ok = !builds.is_empty();
-        let mut link_ok = !builds.is_empty();
+        let mut build = if builds.is_empty() { BuildStatus::NotBuilt } else { BuildStatus::Ok };
+        let mut link = if builds.is_empty() { BuildStatus::NotBuilt } else { BuildStatus::Ok };
         let mut build_errors = Vec::new();
         let mut undefined_symbols = BTreeSet::new();
         let mut targets = Vec::new();
@@ -833,9 +862,9 @@ impl JudgeVerdict {
                 has_cpu = true;
             }
             if !b.ok {
-                link_ok = false;
+                link = BuildStatus::Fail;
                 if b.failures.is_empty() || b.failures.iter().any(|(f, _)| !f.is_link) {
-                    build_ok = false;
+                    build = BuildStatus::Fail;
                 }
             }
             for (f, unit) in &b.failures {
@@ -850,12 +879,13 @@ impl JudgeVerdict {
                 ]));
             }
         }
-        let met = is_met(moved_owned_pct, build_ok, link_ok, tests.clean);
+        let met = is_met(moved_owned_pct, build, link, tests.clean);
         Self {
-            build_ok,
-            link_ok,
+            build,
+            link,
             tests_passed: tests.passed,
             tests_total: tests.total,
+            tests_skipped: tests.skipped,
             new_failures: tests.new_failures,
             lost: tests.lost,
             build_errors,
@@ -869,8 +899,8 @@ impl JudgeVerdict {
 
     pub fn json(&self) -> Value {
         let mut fields = vec![
-            ("build", Value::Str(if self.build_ok { "ok" } else { "fail" }.to_owned())),
-            ("link", Value::Str(if self.link_ok { "ok" } else { "fail" }.to_owned())),
+            ("build", Value::Str(self.build.as_str().to_owned())),
+            ("link", Value::Str(self.link.as_str().to_owned())),
             ("met", Value::Bool(self.met)),
             ("targets", strings(&self.targets)),
             ("build_errors", Value::Array(self.build_errors.clone())),
@@ -881,6 +911,9 @@ impl JudgeVerdict {
         if let (Some(passed), Some(total)) = (self.tests_passed, self.tests_total) {
             fields.push(("tests_passed", u64_val(passed as u64)));
             fields.push(("tests_total", u64_val(total as u64)));
+            if let Some(skipped) = self.tests_skipped {
+                fields.push(("tests_skipped", u64_val(skipped as u64)));
+            }
             fields.push(("new_failures", strings(&self.new_failures)));
             fields.push(("lost", strings(&self.lost)));
         }
@@ -888,15 +921,32 @@ impl JudgeVerdict {
     }
 }
 
-fn moved_owned_pct_of(mdoc: &Value) -> Option<f64> {
-    let movers = mdoc.get("movers").and_then(Value::as_u64)?;
-    let stayers = mdoc.get("stayers").and_then(Value::as_u64)?;
-    let total = movers + stayers;
-    if total == 0 {
-        return None;
-    }
-    #[allow(clippy::cast_precision_loss, reason = "display percentage over entity counts")]
-    Some((movers as f64) * 100.0 / (total as f64))
+fn moved_owned_pct_of(doc: &Value) -> Option<f64> {
+    let from_counts = |v: &Value| -> Option<f64> {
+        let movers = v.get("movers").and_then(Value::as_u64)?;
+        let stayers = v.get("stayers").and_then(Value::as_u64)?;
+        let total = movers + stayers;
+        if total == 0 {
+            return None;
+        }
+        #[allow(clippy::cast_precision_loss, reason = "display percentage over entity counts")]
+        Some((movers as f64) * 100.0 / (total as f64))
+    };
+    from_counts(doc)
+        .or_else(|| {
+            doc.get("rounds")
+                .and_then(Value::as_array)
+                .and_then(<[Value]>::last)
+                .and_then(from_counts)
+        })
+        .or_else(|| {
+            doc.get("moved_pct").and_then(|v| match v {
+                Value::Float(f) => Some(*f),
+                #[allow(clippy::cast_precision_loss, reason = "display percentage")]
+                Value::Int(i) => Some(*i as f64),
+                _ => None,
+            })
+        })
 }
 
 /// Attaches the `"judge"` object and top-level `"met"` boolean to the target's
@@ -996,7 +1046,7 @@ pub fn run_slice(
     let selected_units: BTreeSet<String> = units.iter().map(|u| u.main.clone()).collect();
     let final_patch = migrated.kept.as_ref().map(|(dir, _)| dir.join("final.patch"));
     let change = Change::of(&mdoc, final_patch.as_deref());
-    let moved_pct = moved_owned_pct_of(&mdoc);
+    let moved_pct = moved_owned_pct_of(&migrated.point).or_else(|| moved_owned_pct_of(&mdoc));
 
     let mut built_targets: Vec<(String, Built)> = Vec::new();
     let mut judge_err: Option<String> = None;
@@ -1046,8 +1096,8 @@ pub fn run_slice(
     let refs: Vec<(String, &Built)> = built_targets.iter().map(|(n, b)| (n.clone(), b)).collect();
     let verdict = if let Some(e) = &judge_err {
         JudgeVerdict {
-            build_ok: false,
-            link_ok: false,
+            build: BuildStatus::Fail,
+            link: BuildStatus::Fail,
             build_errors: vec![obj(vec![
                 ("target", Value::Str(t.name.clone())),
                 ("unit", Value::Null),
@@ -1088,7 +1138,7 @@ pub fn run_slice(
     if let Some(e) = judge_err {
         return Err(Failure::Error(e));
     }
-    Ok(migrated.passed && verdict.build_ok && verdict.link_ok)
+    Ok(migrated.passed && !verdict.build.is_fail() && !verdict.link.is_fail())
 }
 
 /// Runs a target's tests before and after (`target run` of a target with
@@ -1372,8 +1422,8 @@ pub fn run(
                 ..TestsSummary::default()
             },
             JudgeVerdict {
-                build_ok: false,
-                link_ok: false,
+                build: BuildStatus::Fail,
+                link: BuildStatus::Fail,
                 build_errors: vec![obj(vec![
                     ("target", Value::Str(t.name.clone())),
                     ("unit", Value::Null),
@@ -1711,12 +1761,25 @@ fn after_migration(
     let passed = status_passes(status) && frozen_unlisted.is_empty();
     let mut tests_passed_n = 0usize;
     let mut tests_total_n = 0usize;
+    let mut tests_skipped_n = 0usize;
     for (_, ran) in &sides {
         if let Some(r) = ran
             && let Some(tests) = &r.tests
         {
-            tests_total_n += tests.len();
-            tests_passed_n += tests.values().filter(|o| **o == TestOutcome::Passed).count();
+            for outcome in tests.values() {
+                match outcome {
+                    TestOutcome::Passed => {
+                        tests_passed_n += 1;
+                        tests_total_n += 1;
+                    }
+                    TestOutcome::Failed => {
+                        tests_total_n += 1;
+                    }
+                    TestOutcome::Skipped | TestOutcome::NotRun => {
+                        tests_skipped_n += 1;
+                    }
+                }
+            }
         }
     }
     let mut new_failures = Vec::new();
@@ -1744,11 +1807,12 @@ fn after_migration(
         JudgeTestCounts {
             passed: compared.then_some(tests_passed_n),
             total: compared.then_some(tests_total_n),
+            skipped: compared.then_some(tests_skipped_n),
             new_failures,
             lost,
             clean: tests_clean,
         },
-        moved_owned_pct_of(&mdoc),
+        moved_owned_pct_of(&a.migrated.point).or_else(|| moved_owned_pct_of(&mdoc)),
         support_tests::elapsed_ns(judge_start),
     );
     Ok((summary, judge, passed))
@@ -2137,12 +2201,110 @@ mod tests {
 
     #[test]
     fn judge_is_met_requires_moved_over_90_and_build_link_tests_clean() {
-        assert!(is_met(Some(90.1), true, true, true));
-        assert!(!is_met(Some(90.0), true, true, true));
-        assert!(!is_met(Some(95.0), false, true, true));
-        assert!(!is_met(Some(95.0), true, false, true));
-        assert!(!is_met(Some(95.0), true, true, false));
-        assert!(!is_met(None, true, true, true));
+        assert!(is_met(Some(90.1), BuildStatus::Ok, BuildStatus::Ok, true));
+        assert!(!is_met(Some(90.0), BuildStatus::Ok, BuildStatus::Ok, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Fail, BuildStatus::Ok, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Ok, BuildStatus::Fail, true));
+        assert!(!is_met(Some(95.0), BuildStatus::NotBuilt, BuildStatus::NotBuilt, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Ok, BuildStatus::Ok, false));
+        assert!(!is_met(None, BuildStatus::Ok, BuildStatus::Ok, true));
+    }
+
+    #[test]
+    fn judge_nothing_built_reports_not_built() {
+        let v = JudgeVerdict::from_builds(
+            &[],
+            JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
+            Some(95.0),
+            0,
+        );
+        assert_eq!(v.build, BuildStatus::NotBuilt);
+        assert_eq!(v.link, BuildStatus::NotBuilt);
+        assert!(!v.met);
+        let j = v.json();
+        assert_eq!(j.get("build").and_then(Value::as_str), Some("not_built"));
+        assert_eq!(j.get("link").and_then(Value::as_str), Some("not_built"));
+    }
+
+    #[test]
+    fn judge_moved_pct_reads_point_and_result_shapes() {
+        let point = json::parse(br#"{"movers":95,"stayers":5}"#).unwrap();
+        assert_eq!(moved_owned_pct_of(&point), Some(95.0));
+
+        let result_doc = json::parse(
+            br#"{"target":"t","status":"ok","moved_pct":95.0,
+                 "rounds":[{"movers":95,"stayers":5}],"totals":{"total":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(moved_owned_pct_of(&result_doc), Some(95.0));
+
+        let pct_only = json::parse(br#"{"target":"t","moved_pct":92.5}"#).unwrap();
+        assert_eq!(moved_owned_pct_of(&pct_only), Some(92.5));
+    }
+
+    #[test]
+    fn judge_link_only_failure_is_build_ok_link_fail() {
+        let link_fail = (
+            support_tests::BuildFailure {
+                target: "bin/app".to_owned(),
+                first_error: Some("undefined reference".to_owned()),
+                is_link: true,
+                undefined_symbols: vec!["acme::f()".to_owned()],
+            },
+            None,
+        );
+        let compile_fail = (
+            support_tests::BuildFailure {
+                target: "lib/x.o".to_owned(),
+                first_error: Some("error: undeclared".to_owned()),
+                is_link: false,
+                undefined_symbols: Vec::new(),
+            },
+            None,
+        );
+        let link_only = Built { ok: false, failures: vec![link_fail.clone()], ..Built::default() };
+        let v = JudgeVerdict::from_builds(
+            &[("app".to_owned(), &link_only)],
+            JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
+            Some(95.0),
+            0,
+        );
+        assert_eq!(v.build, BuildStatus::Ok, "{v:?}");
+        assert_eq!(v.link, BuildStatus::Fail, "{v:?}");
+        assert!(!v.met);
+        assert_eq!(v.undefined_symbols, vec!["acme::f()".to_owned()]);
+
+        let both = Built { ok: false, failures: vec![compile_fail, link_fail], ..Built::default() };
+        let v = JudgeVerdict::from_builds(
+            &[("app".to_owned(), &both)],
+            JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
+            Some(95.0),
+            0,
+        );
+        assert_eq!(v.build, BuildStatus::Fail, "{v:?}");
+        assert_eq!(v.link, BuildStatus::Fail, "{v:?}");
+        assert!(!v.met);
+    }
+
+    #[test]
+    fn judge_slice_closures_drops_subsumed_target() {
+        let t = |name: &str, deps: &[&str], src: &[&str]| TargetInfo {
+            name: name.to_owned(),
+            dependencies: names(deps),
+            compiled: names(src),
+            artifacts: vec![format!("lib/lib{name}.a")],
+        };
+        let model: BTreeMap<String, TargetInfo> = [
+            ("sup#".to_owned(), t("LLVMSupport", &["dem#"], &["lib/Support/A.cpp"])),
+            ("dem#".to_owned(), t("LLVMDemangle", &[], &["lib/Support/B.cpp"])),
+        ]
+        .into();
+        let src = Path::new("/w/src");
+        let selected: BTreeSet<String> =
+            names(&["lib/Support/A.cpp", "lib/Support/B.cpp"]).into_iter().collect();
+        let slice = closure::slice_closures(&model, src, src, &selected).unwrap();
+        let got: Vec<&str> = slice.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(got, ["LLVMSupport"]);
     }
 
     #[test]
@@ -2284,8 +2446,12 @@ target_link_libraries(myapp PRIVATE mylib)
 +int main() { acme::Partial p; return p.run(); }
 ";
         let bad = run_case("fail-case", bad_patch);
-        assert!(!bad.build_ok, "unrewritten lib.cpp must fail compile: {bad:?}");
-        assert!(!bad.link_ok, "failed compile must also report link fail: {bad:?}");
+        assert_eq!(bad.build, BuildStatus::Fail, "unrewritten lib.cpp must fail compile: {bad:?}");
+        assert_eq!(
+            bad.link,
+            BuildStatus::Fail,
+            "failed compile must also report link fail: {bad:?}"
+        );
         assert!(!bad.met, "failed build must never be met: {bad:?}");
         assert!(!bad.build_errors.is_empty(), "must record first build error: {bad:?}");
         assert_eq!(
@@ -2317,8 +2483,8 @@ target_link_libraries(myapp PRIVATE mylib)
 +int main() { acme::Partial p; return p.run(); }
 ";
         let good = run_case("pass-case", good_patch);
-        assert!(good.build_ok, "passing twin must compile: {good:?}");
-        assert!(good.link_ok, "passing twin must link: {good:?}");
+        assert_eq!(good.build, BuildStatus::Ok, "passing twin must compile: {good:?}");
+        assert_eq!(good.link, BuildStatus::Ok, "passing twin must link: {good:?}");
         assert!(good.met, "passing twin with >90% moved must be met: {good:?}");
         assert!(good.build_errors.is_empty(), "passing twin has no build errors: {good:?}");
         assert_eq!(
