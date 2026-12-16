@@ -543,3 +543,59 @@ int main() {
     assert!(!patch.contains("(::c_fn)"), "must never emit corrupt parenthesized root:\n{patch}");
     wp343_verified("wrapped-extern-c-gluing", &report, &patch);
 }
+
+#[test]
+fn split_session_projection_refusal_pins_moving_declarator_dpu() {
+    // Paired `using namespace legacy;` plus a follower `using namespace sys;`
+    // whose nominee exists on both sides causes `retained::session` to return
+    // `Some(Err(DirectiveNomination))` even though `api.h`'s opening of
+    // `legacy::yaml` is unwrapped (`in_place_openings` is `Some`).
+    // `exact_declarator_spelling` must fail closed with
+    // `declarator_placement_unknown` rather than falling through to Kiln's
+    // in-place query (which ignores the paired directives).
+    const RO_H: &str = "#pragma once
+namespace legacy {
+namespace sys { namespace inner { inline int stays() { return 2; } } }
+namespace yaml { inline int stay_yaml() { return 1; } }
+}
+";
+    const API_H: &str = "#pragma once
+#include \"dep/ro.h\"
+namespace legacy {
+namespace sys { namespace inner {} }
+namespace yaml {
+struct IO { void set(int x); };
+}
+}
+";
+    const CPP: &str = "#include \"api.h\"
+using namespace legacy;
+using namespace sys::inner;
+void yaml::IO::set(int x) { (void)x; }
+int main() {
+  yaml::IO io;
+  io.set(1);
+  return (stays() == 2 && yaml::stay_yaml() == 1) ? 0 : 1;
+}
+";
+    const OTHER_CPP: &str = "#include \"dep/ro.h\"
+namespace legacy { int unrelated_mover() { return 9; } }
+int use_unrelated() { return legacy::unrelated_mover(); }
+";
+    let (patch, report, summary) = run_with_policy_and_verify(
+        "split-projection-refusal-dpu",
+        &[("dep/ro.h", RO_H), ("api.h", API_H), ("main.cpp", CPP), ("other.cpp", OTHER_CPP)],
+        &["main.cpp", "other.cpp"],
+        "",
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    assert!(rounds.len() >= 2, "round 1 must pin IO via DPU: {summary:?}");
+    let r1_sites = get_field(&rounds[0], "sites_by_reason").unwrap();
+    assert!(
+        get_u64(r1_sites, "declarator_placement_unknown").is_some_and(|n| n >= 1),
+        "expected round-1 declarator_placement_unknown refusal: {summary:?}"
+    );
+    assert!(patch.contains("acme::unrelated_mover()"), "unrelated TU still moves:\n{patch}");
+    wp343_verified("split-projection-refusal-dpu", &report, &patch);
+}
