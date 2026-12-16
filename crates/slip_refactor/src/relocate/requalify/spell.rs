@@ -594,8 +594,10 @@ fn pieces_of(
         return macro_split_spelling(ask, anchor, components.len() - 1);
     }
     let unqualified = components.len() == 1 && !global;
-    let needs_declarator_proof =
-        side == Side::M && !global && function_or_variable_declarator(ast, ask.terminal);
+    let needs_declarator_proof = side == Side::M
+        && !global
+        && (function_or_variable_declarator(ast, ask.terminal)
+            || (ask.retained.is_some() && split_declarator(ast, ask.anchor, ask.terminal)));
     let exact_spelling =
         |anchor| exact_spelling(ask, view, &components, anchor, needs_declarator_proof);
     // WP-404: when the in-place fallback does not apply, preserve the
@@ -837,7 +839,7 @@ fn exact_spelling(
 ) -> Result<Spelled, Why> {
     // The split session is supplied for movers only when the owner's
     // wrapped opening rules out a whole-opening certificate.
-    if needs_declarator_proof && let Some(path) = projected_function_path(ask, view) {
+    if needs_declarator_proof && let Some(path) = projected_declarator_path(ask, view) {
         return Ok(Spelled::Replace(spelled(false, path, anchor, 1)));
     }
     if needs_declarator_proof && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::Nns {
@@ -852,30 +854,43 @@ fn exact_spelling(
     )
 }
 
-/// Only plain namespace functions and members of non-template classes.
-pub(super) fn split_function(ast: &Ast, anchor: WrittenRefId, terminal: WrittenRefId) -> bool {
+/// WP-454 and WP-461. This only selects declarations to submit to Kiln.
+/// In particular, a specialization's owner and primary must still project
+/// together, and the template-id and body must keep their bindings.
+pub(super) fn split_declarator(ast: &Ast, anchor: WrittenRefId, terminal: WrittenRefId) -> bool {
     let refs = &ast.written_refs;
     let Some(id) = refs.declared(terminal) else { return false };
     let decl = ast.decls.get(id);
     let Some(owner) = decl.ctx() else { return false };
-    if !decl.kind().is_function() || ast.described_template(id).is_some() {
+    if ast.described_template(id).is_some() {
         return false;
+    }
+    // A specialization can be represented by a CXXRecord. Use the
+    // semantic specialization record to select the query in either case.
+    if ast.spec_info(owner).is_some() || ast.partial_spec_info(owner).is_some() {
+        return refs.get(anchor).role == RefRole::Nns
+            && (decl.kind().is_function()
+                || matches!(decl.kind(), DeclKind::Var | DeclKind::CXXRecord));
     }
     match ast.decls.get(owner).kind() {
         DeclKind::Namespace => {
-            anchor == terminal && refs.get(anchor).qualifier.link() != QualLink::None
+            decl.kind().is_function()
+                && anchor == terminal
+                && refs.get(anchor).qualifier.link() != QualLink::None
         }
         DeclKind::CXXRecord => {
-            refs.get(anchor).role == RefRole::Nns && ast.described_template(owner).is_none()
+            decl.kind().is_function()
+                && refs.get(anchor).role == RefRole::Nns
+                && ast.described_template(owner).is_none()
         }
         _ => false,
     }
 }
 
-/// WP-454. The whole-opening query cannot represent a split owner.
+/// WP-454 and WP-461. The whole-opening query cannot represent a split owner.
 /// Ask Kiln for the unrooted spelling at this declarator, using the same
 /// checked projection and directive obligations as retained declarators.
-fn projected_function_path(ask: &Ask<'_>, view: DeclId) -> Option<Vec<Vec<u8>>> {
+fn projected_declarator_path(ask: &Ask<'_>, view: DeclId) -> Option<Vec<Vec<u8>>> {
     let session = ask.retained?.ok()?;
     let ast = ask.unit.ast();
     // R4 applies even when the nominal image lookup failed before image_spelling.
@@ -906,7 +921,7 @@ fn projected_function_path(ask: &Ask<'_>, view: DeclId) -> Option<Vec<Vec<u8>>> 
     let prefix = if ask.anchor == ask.terminal {
         respell_admissible_projected(session, ask.terminal, replaced, false).ok()?
     } else {
-        // The class is the namespace member. Its method is the terminal
+        // The class anchors the edit. Its member is the terminal
         // that Kiln must certify, including the unchanged suffix and body.
         let target = session.projected_ref_owner(ask.anchor).ok()?;
         let edit = respell_member_declarator_admissible(

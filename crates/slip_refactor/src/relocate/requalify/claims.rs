@@ -712,7 +712,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && !has_refused_openings
                                 && world.has_wrapped_openings()
                                 && world.in_place_openings(view).is_none()
-                                && spell::split_function(ast, row.id, row.terminal);
+                                && spell::split_declarator(ast, row.id, row.terminal);
                             let retained =
                                 if retained_declarator || split_reference || moving_declarator {
                                     retained_session()?

@@ -2476,6 +2476,8 @@ mod wp218_split_lookup;
 mod wp438_judge;
 #[path = "migrate_run/wp454_moving_declarator.rs"]
 mod wp454_moving_declarator;
+#[path = "migrate_run/wp461_specialization.rs"]
+mod wp461_specialization;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
