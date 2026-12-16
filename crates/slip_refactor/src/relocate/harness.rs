@@ -622,6 +622,83 @@ pub fn lookup_retries(
         .collect()
 }
 
+const DEPENDENT_NOTE: &str = "dependent placement conflicts: ";
+
+pub(super) fn dependent_note(blockers: &BTreeSet<Digest>) -> Vec<u8> {
+    let ids = blockers.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
+    format!("{DEPENDENT_NOTE}{ids}").into_bytes()
+}
+
+/// Physical source range across folds (file table indices can change).
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct DependentSite(Vec<u8>, u64, u64);
+
+/// WP-455. Delay the pins of a refused call for one fresh fold only.
+/// Every refusing reader must identify its conflicts. Each conflict needs
+/// its own fresh, unconditional placement pin outside the call's subjects.
+/// The refusal itself stands until Kiln certifies a new spelling.
+pub fn dependent_retries(
+    set: &EditSet,
+    adopted: &BTreeSet<Digest>,
+    spent: &BTreeSet<DependentSite>,
+) -> BTreeMap<Place, DependentSite> {
+    let mut receipts: BTreeMap<Place, (BTreeSet<Digest>, u64)> = BTreeMap::new();
+    for row in &set.reports {
+        let Some(raw) = row.report.message.strip_prefix(DEPENDENT_NOTE.as_bytes()) else {
+            continue;
+        };
+        let Some(place) = row.report.place else { continue };
+        let Some(ids) = std::str::from_utf8(raw)
+            .ok()
+            .and_then(|s| s.split(',').map(Digest::from_hex).collect::<Option<Vec<_>>>())
+        else {
+            return BTreeMap::new();
+        };
+        let (conflicts, readers) = receipts.entry(place).or_default();
+        conflicts.extend(ids);
+        *readers += row.observers;
+    }
+    if receipts.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut fresh = BTreeSet::new();
+    for r in &set.refusals {
+        let Some(file) = r.file else { continue };
+        let place = Place { file, lo: r.lo, hi: r.hi };
+        if r.cause == Cause::SiteRefused
+            && matches!(r.reason, Reason::MacroBody | Reason::StayNotHonoured)
+            && let Some(keys) = set.pins_of(PinSite::Range(place))
+        {
+            fresh.extend(keys.iter().copied().filter(|k| !adopted.contains(k)));
+        }
+        if r.cause != Cause::SiteRefused
+            || r.reason != Reason::SpellRejected
+            || r.macro_site.is_some()
+        {
+            receipts.remove(&place);
+        }
+    }
+    set.refusals
+        .iter()
+        .filter_map(|r| {
+            let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
+            let (conflicts, readers) = receipts.get(&place)?;
+            let subjects = set.pins_of(PinSite::Range(place))?;
+            if *readers != r.observers
+                || conflicts.is_empty()
+                || !conflicts.is_subset(&fresh)
+                || subjects.is_empty()
+                || subjects.iter().any(|k| conflicts.contains(k))
+            {
+                return None;
+            }
+            let file = set.files.get(usize::try_from(place.file).ok()?)?;
+            let site = DependentSite(file.path.clone(), r.lo, r.hi);
+            (!spent.contains(&site)).then_some((place, site))
+        })
+        .collect()
+}
+
 /// WP-404: the class of a `spell_rejected` site with `codes`,
 /// `spell_rejected:<code>` (codes comma-separated when observers disagree;
 /// `spell_rejected:unnoted` with none).
@@ -878,6 +955,78 @@ mod tests {
 
         set.refusals[0].reason = Reason::MacroBody;
         assert!(lookup_retries(&set, &empty, &empty).is_empty());
+    }
+
+    fn dependent_set() -> EditSet {
+        let mut set = refused();
+        set.refusals[1].reason = Reason::SpellRejected;
+        let place = Place { file: 0, lo: 20, hi: 22 };
+        set.reports.push(Reported {
+            report: Report {
+                place: Some(place),
+                severity: Severity::Note,
+                message: dependent_note(&BTreeSet::from([key(b"a")])),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        });
+        set
+    }
+
+    #[test]
+    fn wp455_requires_independent_fresh_placement_pins_and_spends_once() {
+        let mut set = dependent_set();
+        let retries = |set: &EditSet| dependent_retries(set, &BTreeSet::new(), &BTreeSet::new());
+        let approved = retries(&set);
+        assert_eq!(approved.len(), 1);
+        let spent = approved.into_values().collect();
+        assert!(dependent_retries(&set, &BTreeSet::new(), &spent).is_empty());
+        assert!(dependent_retries(&set, &BTreeSet::from([key(b"a")]), &BTreeSet::new()).is_empty());
+        // b is both a call subject and a macro blocker. The independent pin
+        // on a cannot justify waiting for this call's own pin.
+        set.reports[0].report.message = dependent_note(&BTreeSet::from([key(b"b")]));
+        assert!(retries(&set).is_empty());
+        set.reports[0].report.message = dependent_note(&BTreeSet::from([key(b"a"), key(b"d")]));
+        assert!(retries(&set).is_empty());
+        set.reports[0].report.message = dependent_note(&BTreeSet::from([key(b"a")]));
+        set.refusals[0].reason = Reason::SpellRejected;
+        assert!(retries(&set).is_empty());
+    }
+
+    #[test]
+    fn wp455_requires_every_reader_and_a_plain_refusal() {
+        let mut set = dependent_set();
+        let retries = |set: &EditSet| dependent_retries(set, &BTreeSet::new(), &BTreeSet::new());
+        set.refusals[1].observers = 2;
+        assert!(retries(&set).is_empty());
+        set.reports[0].observers = 2;
+        assert_eq!(retries(&set).len(), 1);
+        // Two observers with distinct receipts: union must still be disjoint
+        // from call subjects and covered by fresh placement pins.
+        set.reports[0].observers = 1;
+        set.reports.push(Reported {
+            report: Report {
+                place: Some(Place { file: 0, lo: 20, hi: 22 }),
+                severity: Severity::Note,
+                message: dependent_note(&BTreeSet::from([key(b"b")])),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        });
+        assert!(retries(&set).is_empty());
+        set.reports.pop();
+        set.reports[0].observers = 2;
+        // Malformed receipt fails closed.
+        set.reports[0].report.message = format!("{DEPENDENT_NOTE}not-hex").into_bytes();
+        assert!(retries(&set).is_empty());
+        set.reports[0].report.message = dependent_note(&BTreeSet::from([key(b"a")]));
+        set.refusals[1].macro_site = in_macro(true);
+        assert!(retries(&set).is_empty());
+        set.refusals[1].macro_site = None;
+        set.refusals[1].cause = Cause::Divergent;
+        assert!(retries(&set).is_empty());
     }
 
     /// A refused set (macro viability §3.5, M-0): `a` is pinned by a macro site

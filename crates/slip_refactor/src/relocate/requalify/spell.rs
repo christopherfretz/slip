@@ -485,7 +485,23 @@ pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str
     Some((parts(&rule.from)?, parts(&rule.to)?))
 }
 
-fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+/// An exact file expression that could ask for a definition-set key on a
+/// fresh split. This authorizes no spelling or binding.
+pub(super) fn retryable_dependent(ask: &Ask<'_>) -> bool {
+    let refs = &ask.unit.ast().written_refs;
+    let row = refs.get(ask.anchor);
+    provisional_site(ask)
+        && ask.partial_move.is_none()
+        && !ask.qualifiers.is_empty()
+        && row.flags & REF_DEPENDENT != 0
+        && row.found.or(row.entity).is_none()
+        && refs
+            .found_at_definition(ask.anchor)
+            .is_some_and(|set| set.is_closed() && !set.is_empty())
+        && exact_expression(ask).is_some()
+}
+
+fn exact_expression(ask: &Ask<'_>) -> Option<()> {
     if ask.terminal != ask.anchor {
         return None;
     }
@@ -494,6 +510,11 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
         return None;
     }
+    Some(())
+}
+
+fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+    exact_expression(ask)?;
     let key = if ask.world.whole_namespace_renamed() {
         let (from, to) = namespace_paths(ask.rule)?;
         definition_set_key(ask.unit, ask.terminal, NamespaceRename { from: &from, to: &to })?
