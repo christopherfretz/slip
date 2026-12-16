@@ -2003,8 +2003,11 @@ fn migrate_run_records_movers_and_enforces_max_pins() {
     assert_eq!(get_field(summary, "overlay"), Some(&Value::Null));
 }
 
-/// WP-407: the stay explanation's one lost reach, `dead` from `P`, and its count in the
-/// summary.
+/// WP-407 + S2 linkage-identity guard: in round 1 `dead(P)` stays via S2
+/// without S4 holding `P`, so `stay-explain.1` records `adl_reach_lost`. Then
+/// the plan-time S2 linkage-identity guard pins `P` so linking against the
+/// unseen provider of `dead` stays intact, leaving `summary.json`'s final
+/// `adl_reach_lost` at 0.
 fn assert_dead_reach_lost(root: &Path, text: &str) {
     let lost: Vec<Vec<&str>> = text
         .lines()
@@ -2016,8 +2019,13 @@ fn assert_dead_reach_lost(root: &Path, text: &str) {
     assert_eq!(lost[0][1], "legacy::dead(legacy::P)", "{text}");
     assert!(lost[0][3].starts_with("from=legacy::P="), "{text}");
     assert!(lost[0][4].starts_with("at=") && lost[0][4].contains("h.h@"), "{text}");
+    let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
+    assert!(
+        pins.lines().any(|l| l.contains("\tlinkage_identity\t") && l.contains("legacy::P")),
+        "expected round-1 linkage_identity pin for legacy::P:\n{pins}"
+    );
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(1));
+    assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(0));
 }
 
 /// The stay explanation (WP-295, `spec/harness.md` §6.6): each round writes
@@ -2128,7 +2136,7 @@ fn migrate_run_writes_stay_explanation() {
         let cols: Vec<&str> = l.split('\t').collect();
         match cols[0] {
             "class" => assert!(cols.len() == 6 && cols[2].starts_with("sites="), "{l}"),
-            "site" => assert!(cols.len() == 10 && cols[7].starts_with("pins="), "{l}"),
+            "site" => assert!(cols.len() == 12 && cols[7].starts_with("pins="), "{l}"),
             "pin" => assert!(cols.len() == 4 && cols[3].starts_with("classes="), "{l}"),
             _ => panic!("{l}"),
         }
@@ -2137,6 +2145,43 @@ fn migrate_run_writes_stay_explanation() {
     let lines: Vec<(usize, &str)> = pins.lines().map(|l| (kind(l), l)).collect();
     assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
     assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
+}
+
+/// WP-407: a defined free function held by policy (`stay legacy::dead(legacy::P)`)
+/// stays without holding `P` (and without triggering S2 linkage-identity pinning),
+/// so `summary.json` reports `adl_reach_lost == 1`.
+#[test]
+fn migrate_run_summary_counts_defined_stayer_adl_reach_lost() {
+    let root = test_root("stay-explain-defined-adl-lost");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let h = "#pragma once\nnamespace legacy {\n\
+             struct P {};\n\
+             inline int dead(P) { return 0; }\n}\n";
+    let a = "#include \"h.h\"\nint u() { return legacy::dead({}); }\n";
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("a.cpp"), a).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let policy = root.join("policy.txt");
+    fs::write(&policy, "stay legacy::dead(legacy::P)\n").unwrap();
+    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
+    args.push(cdb.into());
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.into());
+    for (flag, path) in [
+        ("--policy", policy),
+        ("--store", root.join("store")),
+        ("--summary", root.join("summary.json")),
+    ] {
+        args.push(flag.into());
+        args.push(path.into());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(1), "{summary:?}");
 }
 
 /// WP-329 MF-4, `spec/migrate.md` §11.7. The round that cures a refused
