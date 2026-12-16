@@ -405,6 +405,21 @@ impl<'u> World<'u> {
         !self.refused.is_empty()
     }
 
+    /// The block claim that prevents a split session, when there is exactly
+    /// one refused root and its physical anchor is known.
+    pub(super) fn split_blocker(&self, unit: &Unit<'_>) -> Option<(FileId, u64, u64)> {
+        let root = *self.refused.iter().next()?;
+        if self.refused.len() != 1 || !self.roots.contains_key(&root) {
+            return None;
+        }
+        let extent = self.ast.decl_extents.get(root)?;
+        let (open_file, open_offset) = opening_start(self.sm, extent.full)?;
+        let close = opening_file_span(self.sm, extent.full).map(|(_, _, hi)| hi);
+        let (file, lo, hi, _, _) =
+            opening_anchor(unit, extent.full.lo, open_file, open_offset, close);
+        Some((file, lo, hi))
+    }
+
     /// Every opening the plan renames, along with its W1 runs when it wraps.
     /// A refused opening leaves the planned partition unknown.
     pub(super) fn retained_openings(&self) -> Option<Vec<(DeclId, Option<&RootSegments>)>> {
@@ -809,4 +824,65 @@ pub(super) fn in_own_opening(
         return opening(x) && enclosing_namespace(x) == enclosing_namespace(d);
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::case_scratch::Scratch;
+    use slip_kiln::{ParseOptions, tree::Tree};
+    use slip_model::edits::{Reason, tiers};
+
+    #[test]
+    fn wp218_split_session_requires_a_single_refused_root() {
+        let scratch = Scratch::in_test_root_or_temp("wp218-blockers").unwrap();
+        let tree = Tree::new(
+            &scratch,
+            "roots",
+            &[("a.cpp", b"namespace legacy { int a; }\nnamespace legacy { int b; }\n")],
+        )
+        .unwrap();
+        let observer = tree.observer("a.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, ran) = tree
+            .parse(&observer, &options, |unit| {
+                let file = unit.main_file().unwrap();
+                let input = &unit.inputs()[0];
+                let own = Ownership {
+                    owned: vec![input.path.clone()],
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let mut builder = MigrateClaimBuilder::new();
+                let roots: Vec<_> = unit.ast().namespace_defs().collect();
+                assert_eq!(roots.len(), 2);
+                for (i, root) in roots.into_iter().enumerate() {
+                    let extent = unit.ast().decl_extents.get(root.decl).unwrap();
+                    let (open_file, offset) = opening_start(unit.sm(), extent.full).unwrap();
+                    let close = opening_file_span(unit.sm(), extent.full).map(|(_, _, hi)| hi);
+                    let (at, lo, hi, _, _) =
+                        opening_anchor(unit, extent.full.lo, open_file, offset, close);
+                    assert_eq!(at, file);
+                    builder
+                        .push_refuse(
+                            file,
+                            lo,
+                            hi,
+                            Reason::StayNotHonoured,
+                            vec![],
+                            vec![],
+                            tiers::T0,
+                            None,
+                            &|id| (id == file).then(|| input.clone()),
+                        )
+                        .unwrap();
+                    let world = World::build(unit, &rule, &own, &builder).unwrap();
+                    assert_eq!(world.split_blocker(unit), (i == 0).then_some((file, lo, hi)));
+                }
+            })
+            .unwrap();
+        ran.unwrap();
+    }
 }

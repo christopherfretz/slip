@@ -33,7 +33,10 @@ use crate::lookups::{Driver, Lookups};
 use crate::openings::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
 };
-use kiln_driver::{AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions};
+use kiln_driver::{
+    AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions,
+    PlacementHazardReport, PlacementReason,
+};
 
 /// What the front end of [`parse_observer_with`] keeps beyond what the
 /// parse task needs. Every option is off by default, and the shard does not
@@ -86,7 +89,22 @@ pub struct ParseOptions<'a> {
     pub placement_checks: Option<&'a crate::placement_checks::Policy<'a>>,
     /// Fixed survey policy when the same parse also plans edits for this round.
     pub fact_placement: Option<PlacementPolicy<'a>>,
+    /// Collect full Kiln hazard reports for refused placement queries.
+    pub placement_census: bool,
 }
+
+/// The placement census reports each refused cut once per query kind and observer.
+#[derive(Debug)]
+pub struct PlacementCensusCut {
+    pub query: &'static str,
+    pub file: String,
+    pub offset: u32,
+    pub refusal: PlacementReason,
+    pub kiln_refusal: Option<PlacementReason>,
+    pub report: Option<PlacementHazardReport>,
+}
+
+type PlacementCensus = BTreeMap<(&'static str, FileId, u32), PlacementCensusCut>;
 
 /// The placement options and the receipts for the answers that use them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -460,6 +478,7 @@ pub struct Unit<'r> {
     placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
     fact_placement: Option<PlacementPolicy<'r>>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
+    placement_census: Option<std::sync::Mutex<PlacementCensus>>,
 }
 
 impl<'r> Unit<'r> {
@@ -501,6 +520,7 @@ impl<'r> Unit<'r> {
             placement_checks: None,
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
+            placement_census: None,
         }
     }
 
@@ -689,7 +709,7 @@ impl<'r> Unit<'r> {
         &self,
         file: FileId,
         offset: u32,
-    ) -> Result<crate::openings::Placement, crate::openings::PlacementReason> {
+    ) -> Result<crate::openings::Placement, PlacementReason> {
         self.placement_admissible_with_evidence(file, offset).map(|answer| answer.placement)
     }
 
@@ -701,8 +721,8 @@ impl<'r> Unit<'r> {
         &self,
         file: FileId,
         offset: u32,
-    ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
-        self.placement_at(file, offset, self.placement_options(), self.placement_checks)
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
+        self.placement_at("edit", file, offset, self.placement_options(), self.placement_checks)
     }
 
     /// Survey witnesses must use identical placement policy in the fold and its recheck.
@@ -710,35 +730,71 @@ impl<'r> Unit<'r> {
         &self,
         file: FileId,
         offset: u32,
-    ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
-        match &self.fact_placement {
-            Some(policy) => self.placement_at(file, offset, policy.options, policy.checks.as_ref()),
-            None => self.placement_admissible_with_evidence(file, offset),
-        }
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
+        let (options, checks) = self
+            .fact_placement
+            .as_ref()
+            .map_or((self.placement_options(), self.placement_checks), |policy| {
+                (policy.options, policy.checks.as_ref())
+            });
+        self.placement_at("fact", file, offset, options, checks)
     }
 
     fn placement_at(
         &self,
+        query: &'static str,
         file: FileId,
         offset: u32,
         options: &PlacementOptions,
         checks: Option<&crate::placement_checks::Policy<'_>>,
-    ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
-        let pp = self.pp_record.ok_or(kiln_driver::PlacementReason::NoRecord)?;
-        let answer = kiln_driver::placement_admissible_with_options(
-            self.ast, self.sm, pp, file, offset, options,
-        )?;
-        let key = || crate::placement_checks::direct(self, file, offset).into_iter().collect();
-        if !self.check_placement(
-            options,
-            checks,
-            key,
-            &answer.assumed_external_macros,
-            &answer.assumed_observed_arms,
-        ) {
-            return Err(kiln_driver::PlacementReason::UnknownText);
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
+        let placement = self.pp_record.ok_or(PlacementReason::NoRecord).and_then(|pp| {
+            kiln_driver::placement_admissible_with_options(
+                self.ast, self.sm, pp, file, offset, options,
+            )
+        });
+        let kiln_refusal = placement.as_ref().err().copied();
+        let result = placement.and_then(|answer| {
+            let key = || crate::placement_checks::direct(self, file, offset).into_iter().collect();
+            if !self.check_placement(
+                options,
+                checks,
+                key,
+                &answer.assumed_external_macros,
+                &answer.assumed_observed_arms,
+            ) {
+                return Err(PlacementReason::UnknownText);
+            }
+            Ok(answer)
+        });
+        if let Err(refusal) = result
+            && let Some(census) = &self.placement_census
+        {
+            census
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry((query, file, offset))
+                .or_insert_with(|| PlacementCensusCut {
+                    query,
+                    file: self.sm.file_name(file).to_owned(),
+                    offset,
+                    refusal,
+                    kiln_refusal,
+                    report: self.pp_record.map(|pp| {
+                        kiln_driver::placement_hazards(self.ast, self.sm, pp, file, offset, options)
+                    }),
+                });
         }
-        Ok(answer)
+        result
+    }
+
+    /// Takes the diagnostic-only reports after mapping the observer.
+    pub fn take_placement_census(&self) -> Vec<PlacementCensusCut> {
+        self.placement_census.as_ref().map_or_else(Vec::new, |census| {
+            std::mem::take(&mut *census.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+                .into_values()
+                .collect()
+        })
     }
 
     /// Use the same policy for direct placement and requalification.
@@ -814,6 +870,8 @@ impl<'r> Unit<'r> {
                 ),
                 assumptions: PlacementAssumptions::NONE,
                 assumed_observed_arms: AssumedObservedArms::None,
+                assumed_paste_products: kiln_driver::AssumedPasteProducts::None,
+                unknown_provenance: vec![],
             };
         };
         kiln_driver::external_macro_neutrality_with_options(
@@ -1076,6 +1134,7 @@ fn parse_observer_hooked<R: Send>(
             placement_checks: options.placement_checks,
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
+            placement_census: options.placement_census.then(std::sync::Mutex::default),
         };
         let value = f(&unit);
         let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
@@ -1701,10 +1760,11 @@ mod tests {
     // (331, ADL reach on dependent patterns), WP-5243 (332, template-id
     // recognition), WP-5217 (333, conditional placement checks), and
     // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
-    // (335, selection coverage), and WP-5232 (336, deduction input provenance).
+    // (335, selection coverage), WP-5232 (336, deduction input provenance),
+    // and WP-5268 (337, the transient using-declaration ID in diagnostics).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-336");
+        let base = test_dir("pch-337");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1723,8 +1783,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &336u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x09fb_3048_6859_1294u64.to_le_bytes());
+        assert_eq!(&header[..4], &337u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x7b37_0a08_1dbc_392eu64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }

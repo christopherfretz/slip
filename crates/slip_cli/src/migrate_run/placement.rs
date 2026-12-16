@@ -19,6 +19,7 @@ use crate::commands::Failure;
 #[derive(Clone, Debug)]
 pub(crate) enum Pass {
     Discover,
+    Rediscover(BTreeSet<String>),
     Check(BTreeSet<String>, BTreeSet<Arm>),
     Plan(BTreeSet<String>, Allowlist),
 }
@@ -29,6 +30,8 @@ impl Pass {
             Self::Discover => {
                 PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)
             }
+            Self::Rediscover(names) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
+                .with_a6_observed_configurations(true),
             Self::Check(..) => PlacementOptions::off(),
             Self::Plan(names, cuts) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
                 .with_a6_observed_configurations(!cuts.is_empty()),
@@ -37,10 +40,14 @@ impl Pass {
 
     pub(crate) fn policy(&self) -> Option<Policy<'_>> {
         match self {
-            Self::Discover => Some(Policy::Discover),
+            Self::Discover | Self::Rediscover(_) => Some(Policy::Discover),
             Self::Plan(_, cuts) if !cuts.is_empty() => Some(Policy::Checked(cuts)),
             Self::Check(..) | Self::Plan(..) => None,
         }
+    }
+
+    pub(crate) fn discovering(&self) -> bool {
+        matches!(self, Self::Discover | Self::Rediscover(_))
     }
 
     fn write(&self, dir: &Path) -> Result<(), Failure> {
@@ -48,6 +55,10 @@ impl Pass {
         match self {
             Self::Discover => {
                 enc.u8(0);
+            }
+            Self::Rediscover(names) => {
+                enc.u8(3);
+                encode_names(&mut enc, names);
             }
             Self::Check(names, arms) => {
                 enc.u8(1);
@@ -92,6 +103,7 @@ impl Pass {
                 }
                 Self::Plan(names, cuts)
             }
+            3 => Self::Rediscover(decode_names(&mut dec)?),
             _ => return Err("invalid placement pass".to_owned()),
         };
         dec.finish().map_err(|err| err.to_string())?;
@@ -101,7 +113,7 @@ impl Pass {
     pub(crate) fn evidence(&self, unit: &Unit<'_>) -> Evidence {
         let input = input_digest(unit.inputs());
         match self {
-            Self::Discover => {
+            Self::Discover | Self::Rediscover(_) => {
                 let discovery = unit.take_placement_discovery();
                 Evidence {
                     names: discovery.names,
@@ -282,6 +294,8 @@ fn encode_arms(enc: &mut Encoder, arms: &BTreeSet<Arm>) {
             ArmKind::Explicit => 0,
             ArmKind::ImplicitElse => 1,
             ArmKind::SkippedInclude => 2,
+            ArmKind::SkippedDefine => 3,
+            ArmKind::SkippedUndef => 4,
         });
         enc.str(&arm.text);
     }
@@ -298,6 +312,8 @@ fn decode_arms(dec: &mut Decoder<'_>) -> Result<BTreeSet<Arm>, String> {
             0 => ArmKind::Explicit,
             1 => ArmKind::ImplicitElse,
             2 => ArmKind::SkippedInclude,
+            3 => ArmKind::SkippedDefine,
+            4 => ArmKind::SkippedUndef,
             _ => return Err("invalid placement arm kind".to_owned()),
         };
         let text = decode(dec.str())?.to_owned();
@@ -329,12 +345,30 @@ fn read_evidence(
     Ok(found)
 }
 
+/// A second pass can refine evidence only for the same command and bytes.
+fn matched_evidence(
+    dir: &Path,
+    observer: &Observer,
+    checked: &BTreeMap<Digest, Evidence>,
+) -> Result<Evidence, Failure> {
+    Evidence::read(dir, &observer.id)?
+        .filter(|proof| checked.get(&observer.id).is_some_and(|old| old.input == proof.input))
+        .ok_or_else(|| {
+            Failure::Input(format!(
+                "migrate run: missing or changed placement evidence for {} during rediscovery",
+                observer.id
+            ))
+        })
+}
+
 fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
     use super::{json_obj, json_u64};
     let kind = match arm.kind {
         ArmKind::Explicit => "conditional_arm",
         ArmKind::ImplicitElse => "implicit_else",
         ArmKind::SkippedInclude => "skipped_include",
+        ArmKind::SkippedDefine => "skipped_define",
+        ArmKind::SkippedUndef => "skipped_undef",
     };
     json_obj(vec![
         ("file", Value::Str(arm.file.clone())),
@@ -426,20 +460,20 @@ impl Report {
         round: u64,
         sites: &Path,
         observers: &[Observer],
-        mut run: impl FnMut(u64, &Path) -> Result<(), Failure>,
+        mut run: impl FnMut(u64, &Path, &[Observer]) -> Result<(), Failure>,
     ) -> Result<Prepared, Failure> {
         if !self.enabled {
             return Ok(Prepared::default());
         }
         let probe_round =
-            round.checked_mul(2).filter(|n| *n < 1 << 62).map(|n| n | (1 << 62)).ok_or_else(
+            round.checked_mul(4).filter(|n| *n < 1 << 62).map(|n| n | (1 << 62)).ok_or_else(
                 || Failure::Input("migrate run: placement round limit exceeded".into()),
             )?;
         let discover = sites.join("placement-discover");
         let check = sites.join("placement-check");
         create(&discover, &Pass::Discover)?;
-        run(probe_round, &discover)?;
-        let discovered = read_evidence(&discover, observers)?;
+        run(probe_round, &discover, observers)?;
+        let mut discovered = read_evidence(&discover, observers)?;
         let mut names = BTreeSet::new();
         let mut arms = BTreeSet::new();
         for proof in discovered.values() {
@@ -450,15 +484,53 @@ impl Report {
                 self.incomplete_cuts += u64::from(decision.incomplete);
             }
         }
-        if names.is_empty() && arms.is_empty() {
+        if names.is_empty() && arms.is_empty() && discovered.values().all(|ev| ev.unknown == 0) {
             return Ok(Prepared::default());
         }
-        create(&check, &Pass::Check(names.clone(), arms))?;
-        run(probe_round + 1, &check)?;
+        create(&check, &Pass::Check(names.clone(), arms.clone()))?;
+        run(probe_round + 1, &check, observers)?;
         let mut checked = read_evidence(&check, observers)?;
         checked
             .retain(|id, proof| discovered.get(id).is_some_and(|seen| proof.input == seen.input));
         let names = self.close_names(&checked, observers, &names);
+        // DiscoverAll may have used Unknown A5 where the frozen allowlist
+        // makes Kiln choose an A6 alternative. Only revisit commands whose
+        // original name dependencies did not all close.
+        let retry: Vec<_> = observers
+            .iter()
+            .filter(|ob| {
+                discovered
+                    .get(&ob.id)
+                    .is_some_and(|ev| ev.unknown != 0 || !ev.names.is_subset(&names))
+            })
+            .cloned()
+            .collect();
+        if !retry.is_empty() {
+            let dir = sites.join("placement-rediscover");
+            create(&dir, &Pass::Rediscover(names.clone()))?;
+            run(probe_round + 2, &dir, &retry)?;
+            let mut extra = BTreeSet::new();
+            for observer in &retry {
+                let proof = matched_evidence(&dir, observer, &checked)?;
+                for decision in proof.checks.values() {
+                    extra.extend(decision.arms.difference(&arms).cloned());
+                }
+                // Replace the provisional answers, including missing cuts.
+                // Combining alternatives could certify a cut Kiln now refused.
+                discovered.insert(observer.id, proof);
+            }
+            if !extra.is_empty() {
+                let dir = sites.join("placement-recheck");
+                create(&dir, &Pass::Check(BTreeSet::new(), extra))?;
+                run(probe_round + 3, &dir, observers)?;
+                for observer in observers {
+                    let proof = matched_evidence(&dir, observer, &checked)?;
+                    if let Some(original) = checked.get_mut(&observer.id) {
+                        original.inactive.extend(proof.inactive);
+                    }
+                }
+            }
+        }
         let cuts = self.close_arms(&discovered, &checked, observers, &names);
         if names.is_empty() && cuts.is_empty() {
             return Ok(Prepared::default());
@@ -651,5 +723,153 @@ impl Report {
                 ]),
             ),
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_observer(tag: u8) -> Observer {
+        Observer {
+            id: Digest([tag; 32]),
+            command: slip_model::Command {
+                directory: b"/src".to_vec(),
+                argv: vec![b"clang++".to_vec()],
+                env: Vec::new(),
+            },
+            language: slip_model::Language::Cxx,
+            main: FileRef {
+                path: format!("/src/u{tag}.cpp").into_bytes(),
+                size: 0,
+                content: Digest([tag; 32]),
+            },
+            cost_hint: 0,
+            origins: Vec::new(),
+        }
+    }
+
+    fn dummy_arm() -> Arm {
+        Arm {
+            file: "/src/h.h".to_owned(),
+            content: Digest([1; 32]),
+            chain: 0,
+            arm: 0,
+            lo: 0,
+            hi: 10,
+            kind: ArmKind::Explicit,
+            text: "#ifdef ARM".to_owned(),
+        }
+    }
+
+    /// F2 (i): `close_arms` rejects a waived arm if an active reader's own cut
+    /// check is `incomplete` or relies on an A5 name outside `allowed_names`.
+    #[test]
+    fn close_arms_rejects_incomplete_or_unallowed_reader_check() {
+        let ob1 = dummy_observer(1);
+        let ob2 = dummy_observer(2);
+        let observers = [ob1.clone(), ob2.clone()];
+        let arm = dummy_arm();
+        let cut = Digest([0x42; 32]);
+        let allowed_names = BTreeSet::from(["OK_NAME".to_owned()]);
+
+        // Case 1: ob1 sees the arm inactive and requests it; ob2 reads the arm
+        // (not in `inactive`) and certified the cut only under a refused name.
+        let mut discovered = BTreeMap::new();
+        let mut ev1 = Evidence::default();
+        ev1.checks.insert(
+            cut,
+            Check {
+                names: BTreeSet::new(),
+                arms: BTreeSet::from([arm.clone()]),
+                incomplete: false,
+            },
+        );
+        discovered.insert(ob1.id, ev1);
+        let mut ev2 = Evidence::default();
+        ev2.checks.insert(
+            cut,
+            Check {
+                names: BTreeSet::from(["REFUSED_NAME".to_owned()]),
+                arms: BTreeSet::new(),
+                incomplete: false,
+            },
+        );
+        discovered.insert(ob2.id, ev2);
+
+        let mut checked = BTreeMap::new();
+        let mut chk1 = Evidence::default();
+        chk1.inactive.insert(arm.clone());
+        checked.insert(ob1.id, chk1);
+        checked.insert(ob2.id, Evidence::default());
+
+        let mut report = Report::new(true, true);
+        let closed = report.close_arms(&discovered, &checked, &observers, &allowed_names);
+        assert!(closed.is_empty(), "refused A5 name on active reader must block arm: {closed:?}");
+        assert_eq!(report.refused_arms.get(&arm), Some(&ob2.id));
+        assert!(report.refused_cuts.contains(&cut));
+
+        // Case 2: ob2's own cut check has `incomplete = true` (Unknown deps).
+        discovered.get_mut(&ob2.id).unwrap().checks.insert(
+            cut,
+            Check {
+                names: BTreeSet::from(["OK_NAME".to_owned()]),
+                arms: BTreeSet::new(),
+                incomplete: true,
+            },
+        );
+        let mut report2 = Report::new(true, true);
+        let closed2 = report2.close_arms(&discovered, &checked, &observers, &allowed_names);
+        assert!(
+            closed2.is_empty(),
+            "incomplete check on active reader must block arm: {closed2:?}"
+        );
+        assert_eq!(report2.refused_arms.get(&arm), Some(&ob2.id));
+
+        // Control: ob2 has a complete check whose names are a subset of allowed_names -> closes.
+        discovered.get_mut(&ob2.id).unwrap().checks.insert(
+            cut,
+            Check {
+                names: BTreeSet::from(["OK_NAME".to_owned()]),
+                arms: BTreeSet::new(),
+                incomplete: false,
+            },
+        );
+        let mut report3 = Report::new(true, true);
+        let closed3 = report3.close_arms(&discovered, &checked, &observers, &allowed_names);
+        assert_eq!(closed3.get(&cut), Some(&BTreeSet::from([arm])));
+    }
+
+    /// F2 (iii): `close_names` refuses every requested name with
+    /// `"no complete observer answer"` when any observer's Check shard is
+    /// missing or does not cover the requested name set.
+    #[test]
+    fn close_names_refuses_when_observer_check_shard_is_missing() {
+        let ob1 = dummy_observer(1);
+        let ob2 = dummy_observer(2);
+        let observers = [ob1.clone(), ob2.clone()];
+        let names = BTreeSet::from(["UINT64_MAX".to_owned()]);
+
+        let mut checked = BTreeMap::new();
+        checked.insert(ob1.id, Evidence { names: names.clone(), ..Evidence::default() });
+        // ob2 intentionally omitted (missing Check shard).
+
+        let mut report = Report::new(true, true);
+        let allowed = report.close_names(&checked, &observers, &names);
+        assert!(allowed.is_empty(), "missing Check shard must refuse name: {allowed:?}");
+        assert_eq!(
+            report.refused.get("UINT64_MAX"),
+            Some(&(ob2.id, "no complete observer answer".to_owned()))
+        );
+
+        // Also when ob2's shard exists but checked a different name set -> refused.
+        checked.insert(ob2.id, Evidence::default());
+        let mut report2 = Report::new(true, true);
+        let allowed2 = report2.close_names(&checked, &observers, &names);
+        assert!(allowed2.is_empty(), "incomplete Check shard must refuse name: {allowed2:?}");
+        assert_eq!(
+            report2.refused.get("UINT64_MAX"),
+            Some(&(ob2.id, "no complete observer answer".to_owned()))
+        );
     }
 }
