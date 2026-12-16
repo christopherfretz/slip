@@ -182,6 +182,37 @@ pub fn read_closure(
     closure_of(&targets, build, source_dir, root, target)
 }
 
+/// The link closure of one `CMake` target without requiring an executable
+/// artifact (used for extra `closure_targets` libraries as well as test
+/// binaries).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TargetClosure {
+    /// The targets of the closure, sorted.
+    pub targets: Vec<String>,
+    /// Every source they compile, relative to the source root.
+    pub units: BTreeSet<String>,
+}
+
+/// The link closure of `target` in `targets`: every transitive dependency
+/// target name (sorted) and every compiled source unit (relative to `root`).
+pub fn target_closure(
+    targets: &BTreeMap<String, TargetInfo>,
+    source_dir: &Path,
+    root: &Path,
+    target: &str,
+) -> Result<TargetClosure, String> {
+    let members = closure(targets, target)?;
+    let mut units = BTreeSet::new();
+    for t in &members {
+        for s in &t.compiled {
+            units.insert(root_relative(s, source_dir, root)?);
+        }
+    }
+    let mut names: Vec<String> = members.iter().map(|t| t.name.clone()).collect();
+    names.sort();
+    Ok(TargetClosure { targets: names, units })
+}
+
 /// The [`Closure`] of `target` in `targets`, a codemodel of `build`.
 pub fn closure_of(
     targets: &BTreeMap<String, TargetInfo>,
@@ -190,22 +221,14 @@ pub fn closure_of(
     root: &Path,
     target: &str,
 ) -> Result<Closure, String> {
-    let members = closure(targets, target)?;
-    let mut units = BTreeSet::new();
-    for t in &members {
-        for s in &t.compiled {
-            units.insert(root_relative(s, source_dir, root)?);
-        }
-    }
-    let binary = members
-        .iter()
+    let cl = target_closure(targets, source_dir, root, target)?;
+    let binary = targets
+        .values()
         .find(|t| t.name == target)
         .and_then(|t| t.artifacts.first())
         .map(|a| build.join(a))
         .ok_or_else(|| format!("codemodel: `{target}` has no artifact"))?;
-    let mut names: Vec<String> = members.iter().map(|t| t.name.clone()).collect();
-    names.sort();
-    Ok(Closure { targets: names, units, binary })
+    Ok(Closure { targets: cl.targets, units: cl.units, binary })
 }
 
 /// One top-level `CMake` build target covering a test-less slice, with all

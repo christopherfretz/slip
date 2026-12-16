@@ -6378,3 +6378,130 @@ fn judge_run_slice_link_only_failure_fails_the_run() {
         "{transcript}"
     );
 }
+
+/// An extra `closure_targets` entry adds its link closure to the migration
+/// database, is built in both baseline and migrated sides (without running
+/// tests), and survives a cached baseline round-trip.
+#[test]
+fn target_run_with_closure_targets_migrates_builds_and_caches_extra_target() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let extra_reg = "\n[mini-extra]\nbase = \"mini-all\"\ntests = [\"T1\"]\n\
+                     closure_targets = [\"A\", \"B\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                     [[mini-extra.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+    let env = tests_fixture(&fx, "--- a.cpp\n+++ a.cpp\n@@ -1 +1 @@\n-old\n+new\n", extra_reg);
+    fs::write(fx.layout.src.join("a.cpp"), "old\n").unwrap();
+    let opts = target_options(&fx, "mini-extra");
+
+    // Run 1: baseline built and cached, migrated builds T1, A, and B (runs tests only for T1).
+    let (r1, t1) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r1, Ok(true)), "{r1:?}\n{t1}");
+    let doc1 = read_json(&targets::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(get_field(&doc1, "met"), Some(&Value::Bool(true)), "{doc1:?}");
+    let closure1 = get_field(&doc1, "closure").unwrap();
+    let units1: Vec<&str> = get_field(closure1, "units")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(units1.contains(&"ok_tu.cpp"), "{units1:?}");
+    assert!(units1.contains(&"refused_tu.cpp"), "extra closure target unit missing: {units1:?}");
+    assert!(
+        units1.contains(&"verify_rejected_tu.cpp"),
+        "extra closure target unit missing: {units1:?}"
+    );
+    let tdoc1 = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    let extras1 = get_field(&tdoc1, "closure_targets").unwrap().as_array().unwrap();
+    assert_eq!(extras1.len(), 2, "{extras1:?}");
+    assert_eq!(get_field(&extras1[0], "name").and_then(Value::as_str), Some("A"));
+    assert_eq!(get_field(&extras1[0], "status").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(&extras1[0], "closure_units").and_then(Value::as_u64), Some(2));
+    assert_eq!(get_field(&extras1[1], "name").and_then(Value::as_str), Some("B"));
+    assert_eq!(get_field(&extras1[1], "status").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(&extras1[1], "closure_units").and_then(Value::as_u64), Some(3));
+    let bins1 = get_field(&tdoc1, "binaries").unwrap().as_array().unwrap();
+    assert_eq!(bins1.len(), 1, "only T1 runs as a test binary: {bins1:?}");
+    let make_calls1 = fs::read_to_string(fx.stage.join("make-calls")).unwrap();
+    assert_eq!(
+        make_calls1.lines().filter(|l| l.contains(" A ")).count(),
+        2,
+        "expected baseline + migrated builds of extra target A:\n{make_calls1}"
+    );
+    assert_eq!(
+        make_calls1.lines().filter(|l| l.contains(" B ")).count(),
+        2,
+        "expected baseline + migrated builds of extra target B:\n{make_calls1}"
+    );
+
+    // Run 2: cached baseline reused, extra closure target units still selected and built.
+    fs::write(fx.stage.join("make-calls"), "").unwrap();
+    let (r2, t2) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r2, Ok(true)), "{r2:?}\n{t2}");
+    let tdoc2 = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(
+        get_field(get_field(&tdoc2, "baseline").unwrap(), "source").and_then(Value::as_str),
+        Some("cached"),
+        "{tdoc2:?}"
+    );
+    let doc2 = read_json(&targets::result_path(&fx.repo, "mini-extra"));
+    let units2: Vec<&str> = get_field(get_field(&doc2, "closure").unwrap(), "units")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(units2, units1, "cached run must preserve extra closure target units");
+    let make_calls2 = fs::read_to_string(fx.stage.join("make-calls")).unwrap();
+    assert_eq!(
+        make_calls2.lines().filter(|l| l.contains(" A ")).count(),
+        1,
+        "expected only migrated build of extra target A on cached run:\n{make_calls2}"
+    );
+    assert_eq!(
+        make_calls2.lines().filter(|l| l.contains(" B ")).count(),
+        1,
+        "expected only migrated build of extra target B on cached run:\n{make_calls2}"
+    );
+}
+
+/// When a `closure_targets` entry fails to build after migration, the judge
+/// fails the run even when every test binary passes.
+#[test]
+fn target_run_with_failing_closure_target_fails_the_run() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let extra_reg = "\n[mini-extra]\nbase = \"mini-all\"\ntests = [\"T1\"]\n\
+                     closure_targets = [\"A\", \"B\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                     [[mini-extra.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+    let breaking_patch = "\
+--- /dev/null
++++ break_A
+@@ -0,0 +1 @@
++fail
+";
+    let env = tests_fixture(&fx, breaking_patch, extra_reg);
+    let opts = target_options(&fx, "mini-extra");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(
+        matches!(r, Ok(false)),
+        "failing extra closure target must fail the run: {r:?}\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(false)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("fail"), "{judge:?}");
+    let tdoc = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    let tests_summary = get_field(&tdoc, "tests").unwrap();
+    assert_eq!(
+        get_field(tests_summary, "build_failed").and_then(Value::as_u64),
+        Some(1),
+        "{tests_summary:?}"
+    );
+    let extras = get_field(&tdoc, "closure_targets").unwrap().as_array().unwrap();
+    assert_eq!(get_field(&extras[0], "status").and_then(Value::as_str), Some("build_failed"));
+    assert_eq!(get_field(&extras[1], "status").and_then(Value::as_str), Some("ok"));
+}

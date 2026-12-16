@@ -82,6 +82,39 @@ pub fn closures(
         .collect()
 }
 
+/// One extra `CMake` closure target (built, not run as a test binary).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtraClosure {
+    pub name: String,
+    /// The codemodel targets of the closure, sorted.
+    pub targets: Vec<String>,
+    /// Every unit they compile, relative to the corpus's `src/`.
+    pub units: BTreeSet<String>,
+}
+
+/// The closures of `extras`, in their order, from `model`.
+pub fn extra_closures(
+    model: &BTreeMap<String, TargetInfo>,
+    source_dir: &Path,
+    src: &Path,
+    extras: &[String],
+) -> Result<Vec<ExtraClosure>, String> {
+    extras
+        .iter()
+        .map(|name| {
+            let cl = closure::target_closure(model, source_dir, src, name)?;
+            Ok(ExtraClosure { name: name.clone(), targets: cl.targets, units: cl.units })
+        })
+        .collect()
+}
+
+/// The baseline of one extra closure target: its closure and build record.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BaselineExtra {
+    pub closure: ExtraClosure,
+    pub record: Value,
+}
+
 /// The baseline of one binary: its closure, its two runs' outcomes and what
 /// the result file records of its build and runs.
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +148,21 @@ pub fn cache_key(
     compiler: &str,
     tests: &[String],
 ) -> CacheKey {
+    cache_key_with_closure_targets(corpus, stamp, kiln_pin, tools, compiler, tests, &[])
+}
+
+/// Like [`cache_key`], also keying on any extra `closure_targets`. When
+/// `closure_targets` is empty the result is byte-for-byte identical to
+/// [`cache_key`].
+pub fn cache_key_with_closure_targets(
+    corpus: &str,
+    stamp: &str,
+    kiln_pin: &str,
+    tools: &[(&str, String)],
+    compiler: &str,
+    tests: &[String],
+    closure_targets: &[String],
+) -> CacheKey {
     let mut rest = format!("{CACHE_VERSION}\ncorpus {corpus}\nkiln {kiln_pin}\n");
     for line in stamp.lines() {
         let _ = writeln!(rest, "stamp {line}");
@@ -125,10 +173,13 @@ pub fn cache_key(
     for line in compiler.lines() {
         let _ = writeln!(rest, "compiler {line}");
     }
-    let tests_text = tests.iter().fold(String::new(), |mut s, t| {
+    let mut tests_text = tests.iter().fold(String::new(), |mut s, t| {
         let _ = writeln!(s, "tests {t}");
         s
     });
+    for ct in closure_targets {
+        let _ = writeln!(tests_text, "closure_target {ct}");
+    }
     let short = |s: &str| content_digest(s.as_bytes()).to_string()[..16].to_owned();
     CacheKey { dir: format!("{}-{}", short(&rest), short(&tests_text)), text: rest + &tests_text }
 }
@@ -254,6 +305,56 @@ pub fn baseline_from_json(doc: &Value, tests: &[String]) -> Result<Vec<BaselineB
         .collect()
 }
 
+/// The cache's document of extra closure targets.
+fn extras_json(extras: &[BaselineExtra]) -> Value {
+    Value::Array(
+        extras
+            .iter()
+            .map(|e| {
+                obj(vec![
+                    ("name", Value::Str(e.closure.name.clone())),
+                    ("targets", strings(&e.closure.targets)),
+                    (
+                        "units",
+                        Value::Array(e.closure.units.iter().cloned().map(Value::Str).collect()),
+                    ),
+                    ("record", e.record.clone()),
+                ])
+            })
+            .collect(),
+    )
+}
+
+/// Reads [`extras_json`]'s document back; its targets must be `names`, in order.
+fn extras_from_json(doc: &Value, expected: &[String]) -> Result<Vec<BaselineExtra>, String> {
+    let items = doc.as_array().ok_or("not an array")?;
+    let names: Vec<&str> =
+        items.iter().map(|b| b.get("name").and_then(Value::as_str).unwrap_or_default()).collect();
+    if names != expected.iter().map(String::as_str).collect::<Vec<_>>() {
+        return Err(format!("its closure_targets are {names:?}, not {expected:?}"));
+    }
+    items
+        .iter()
+        .map(|b| {
+            let list = |k: &str| -> Result<Vec<String>, String> {
+                b.get(k)
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| format!("no `{k}`"))?
+                    .iter()
+                    .map(|v| v.as_str().map(str::to_owned).ok_or_else(|| format!("`{k}`")))
+                    .collect()
+            };
+            let closure = ExtraClosure {
+                name: b.get("name").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                targets: list("targets")?,
+                units: list("units")?.into_iter().collect(),
+            };
+            let record = b.get("record").cloned().ok_or("no `record`")?;
+            Ok(BaselineExtra { closure, record })
+        })
+        .collect()
+}
+
 /// The cached baseline of `key` under `root`, if its key is `key`'s, whole,
 /// and it reads back as a baseline of `tests`.
 pub fn cache_lookup(
@@ -261,18 +362,50 @@ pub fn cache_lookup(
     key: &CacheKey,
     tests: &[String],
 ) -> Result<Option<Vec<BaselineBin>>, String> {
+    cache_lookup_with_extras(root, key, tests, &[]).map(|o| o.map(|(bins, _)| bins))
+}
+
+/// A cached baseline: its test binaries and any extra closure targets.
+pub type CachedBaseline = (Vec<BaselineBin>, Vec<BaselineExtra>);
+
+/// Like [`cache_lookup`], also reading cached `closure_targets.json` when
+/// `extra_targets` is non-empty.
+pub fn cache_lookup_with_extras(
+    root: &Path,
+    key: &CacheKey,
+    tests: &[String],
+    extra_targets: &[String],
+) -> Result<Option<CachedBaseline>, String> {
     let dir = root.join(&key.dir);
     let Ok(text) = fs::read_to_string(dir.join("key.txt")) else { return Ok(None) };
     if text != key.text {
         return Ok(None);
     }
     let doc = read_json(&dir.join("baseline.json"))?;
-    baseline_from_json(&doc, tests).map(Some).map_err(|e| format!("{}: {e}", dir.display()))
+    let bins = baseline_from_json(&doc, tests).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let extras = if extra_targets.is_empty() {
+        Vec::new()
+    } else {
+        let edoc = read_json(&dir.join("closure_targets.json"))?;
+        extras_from_json(&edoc, extra_targets).map_err(|e| format!("{}: {e}", dir.display()))?
+    };
+    Ok(Some((bins, extras)))
 }
 
 /// Writes the baseline `bins` under `root` as `key`'s entry, read-only, and
 /// removes the entries of the same tests under another key (stale).
 pub fn cache_store(root: &Path, key: &CacheKey, bins: &[BaselineBin]) -> Result<PathBuf, String> {
+    cache_store_with_extras(root, key, bins, &[])
+}
+
+/// Like [`cache_store`], also writing `closure_targets.json` when `extras` is
+/// non-empty.
+pub fn cache_store_with_extras(
+    root: &Path,
+    key: &CacheKey,
+    bins: &[BaselineBin],
+    extras: &[BaselineExtra],
+) -> Result<PathBuf, String> {
     fs::create_dir_all(root).map_err(|e| format!("cannot create {}: {e}", root.display()))?;
     let dir = root.join(&key.dir);
     let partial = root.join(format!("{}.partial", key.dir));
@@ -285,9 +418,16 @@ pub fn cache_store(root: &Path, key: &CacheKey, bins: &[BaselineBin]) -> Result<
         .map_err(|e| format!("cannot create {}: {e}", partial.display()))?;
     let text = json::write_pretty(&baseline_json(bins))
         .map_err(|e| format!("cannot serialize the baseline: {e}"))?;
-    for (name, bytes) in [("key.txt", key.text.as_bytes()), ("baseline.json", text.as_bytes())] {
+    let mut files: Vec<(&str, Vec<u8>)> =
+        vec![("key.txt", key.text.as_bytes().to_vec()), ("baseline.json", text.into_bytes())];
+    if !extras.is_empty() {
+        let etext = json::write_pretty(&extras_json(extras))
+            .map_err(|e| format!("cannot serialize closure_targets baseline: {e}"))?;
+        files.push(("closure_targets.json", etext.into_bytes()));
+    }
+    for (name, bytes) in files {
         let path = partial.join(name);
-        fs::write(&path, bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        fs::write(&path, &bytes).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         let mut perm = fs::metadata(&path).map_err(|e| e.to_string())?.permissions();
         perm.set_readonly(true);
         fs::set_permissions(&path, perm).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -664,14 +804,29 @@ fn cache_root(repo: &Path, o: &RunOptions, env: &Env) -> PathBuf {
     })
 }
 
-/// The baseline of every binary, built: one after another, each run twice
-/// when it built.
+/// The freshly built baseline: test binaries (build + two runs) and extra
+/// closure targets (build only).
+struct BuiltBaseline {
+    bins: Vec<(Built, Vec<TestRun>)>,
+    extras: Vec<Built>,
+}
+
+struct BaselineOutcome {
+    bins: Vec<BaselineBin>,
+    extras: Vec<BaselineExtra>,
+    clean: bool,
+    source: &'static str,
+}
+
+/// The baseline of every binary and extra closure target, built one after
+/// another; each test binary is run twice when it built.
 fn build_baseline(
     run: &Run<'_>,
     side: &Side,
     closures: &[BinClosure],
+    extras: &[ExtraClosure],
     out: &mut dyn Write,
-) -> Result<Vec<(Built, Vec<TestRun>)>, String> {
+) -> Result<BuiltBaseline, String> {
     let mut all = Vec::new();
     for cl in closures {
         say(out, &format!("baseline: building {}", cl.name));
@@ -705,7 +860,22 @@ fn build_baseline(
         }
         all.push((built, runs));
     }
-    Ok(all)
+    let mut built_extras = Vec::new();
+    for ex in extras {
+        say(out, &format!("baseline: building {}", ex.name));
+        let built = run.build(side, &ex.name, &ex.units)?;
+        say(
+            out,
+            &format!(
+                "baseline: {} build {} in {:.0}s",
+                ex.name,
+                if built.ok { "ok" } else { "FAILED" },
+                secs(built.measured.wall_ns)
+            ),
+        );
+        built_extras.push(built);
+    }
+    Ok(BuiltBaseline { bins: all, extras: built_extras })
 }
 
 /// The cache key's corpus part: the fetch stamp (the commit) and the
@@ -743,6 +913,18 @@ fn baseline_bins(closures: &[BinClosure], built: &[(Built, Vec<TestRun>)]) -> Ve
         .collect()
 }
 
+/// The baseline record of each extra closure target.
+fn baseline_extras(extras: &[ExtraClosure], built: &[Built]) -> Vec<BaselineExtra> {
+    extras
+        .iter()
+        .zip(built)
+        .map(|(cl, b)| BaselineExtra {
+            closure: cl.clone(),
+            record: obj(vec![("build", built_json(b))]),
+        })
+        .collect()
+}
+
 /// Stores a baseline under `key` when it is clean: `None` when it is not
 /// (or there is no key), else where it went.
 pub fn store_clean(
@@ -751,8 +933,18 @@ pub fn store_clean(
     clean: bool,
     bins: &[BaselineBin],
 ) -> Option<Result<PathBuf, String>> {
+    store_clean_with_extras(root, key, clean, bins, &[])
+}
+
+fn store_clean_with_extras(
+    root: &Path,
+    key: Option<&CacheKey>,
+    clean: bool,
+    bins: &[BaselineBin],
+    extras: &[BaselineExtra],
+) -> Option<Result<PathBuf, String>> {
     let key = key.filter(|_| clean)?;
-    Some(cache_store(root, key, bins))
+    Some(cache_store_with_extras(root, key, bins, extras))
 }
 
 /// Everything after the migration needs.
@@ -762,6 +954,7 @@ struct After<'a> {
     run: &'a Run<'a>,
     migr: &'a Side,
     bins: &'a [BaselineBin],
+    extras: &'a [BaselineExtra],
     baseline_clean: bool,
     baseline_source: &'static str,
     migrated: &'a migrate::Migrated,
@@ -1208,7 +1401,15 @@ pub fn run(
             }
             let compiler = compiler_identity(&tools.cxx, &path);
             let kiln_pin = migrate::git_kiln_pin(repo);
-            Some(cache_key(&row.name, stamp, &kiln_pin, &ids, &compiler, &t.tests))
+            Some(cache_key_with_closure_targets(
+                &row.name,
+                stamp,
+                &kiln_pin,
+                &ids,
+                &compiler,
+                &t.tests,
+                &t.closure_targets,
+            ))
         }
         None => None,
     };
@@ -1244,7 +1445,7 @@ pub fn run(
             say(&mut main_out, "baseline: --fresh-baseline: not reused");
             None
         }
-        Some(k) => match cache_lookup(&croot, k, &t.tests) {
+        Some(k) => match cache_lookup_with_extras(&croot, k, &t.tests, &t.closure_targets) {
             Ok(found) => found,
             Err(e) => {
                 say(&mut main_out, &format!("baseline: the cache is unreadable ({e}): rebuilt"));
@@ -1252,7 +1453,7 @@ pub fn run(
             }
         },
     };
-    let closures_list = if let Some(bins) = &cached {
+    let (closures_list, extra_list) = if let Some((bins, extras)) = &cached {
         {
             say(
                 &mut main_out,
@@ -1261,7 +1462,10 @@ pub fn run(
                     croot.join(key.as_ref().map(|k| k.dir.clone()).unwrap_or_default()).display()
                 ),
             );
-            bins.iter().map(|b| b.closure.clone()).collect::<Vec<_>>()
+            (
+                bins.iter().map(|b| b.closure.clone()).collect::<Vec<_>>(),
+                extras.iter().map(|e| e.closure.clone()).collect::<Vec<_>>(),
+            )
         }
     } else {
         {
@@ -1270,8 +1474,12 @@ pub fn run(
             run.seal(&base).map_err(Failure::Error)?;
             let model = run.configure(&base).map_err(Failure::Error)?;
             let bl = base.layout();
-            closures(&model, &bl.build, &bl.source_dir(row), &bl.src, &t.tests)
-                .map_err(Failure::Error)?
+            let src_dir = bl.source_dir(row);
+            let bins =
+                closures(&model, &bl.build, &src_dir, &bl.src, &t.tests).map_err(Failure::Error)?;
+            let extras = extra_closures(&model, &src_dir, &bl.src, &t.closure_targets)
+                .map_err(Failure::Error)?;
+            (bins, extras)
         }
     };
 
@@ -1281,6 +1489,10 @@ pub fn run(
     for cl in &closures_list {
         selected.extend(cl.units.iter().cloned());
         ctargets.extend(cl.targets.iter().map(String::as_str));
+    }
+    for ex in &extra_list {
+        selected.extend(ex.units.iter().cloned());
+        ctargets.extend(ex.targets.iter().map(String::as_str));
     }
     let mut excluded = Vec::new();
     for x in &t.excluded {
@@ -1350,7 +1562,7 @@ pub fn run(
         let worker = (cached.is_none()).then(|| {
             s.spawn(|| {
                 let mut o = Lines { out: &out, buf: Vec::new() };
-                build_baseline(&run, &base, &closures_list, &mut o)
+                build_baseline(&run, &base, &closures_list, &extra_list, &mut o)
             })
         });
         let m = migrate::run_recorded(repo, &t.corpus, &mopts, env, &record, &mut main_out);
@@ -1364,42 +1576,45 @@ pub fn run(
     // 4. The baseline's binaries; a clean built baseline is cached. An error
     // here ends the run as the comparison's errors do: with its history line.
     let mut cache = Value::Null;
-    let baseline: Result<(Vec<BaselineBin>, bool, &'static str), String> =
-        match (cached, built_baseline) {
-            (Some(bins), _) => {
-                cache = Value::Str(key.as_ref().map(|k| k.dir.clone()).unwrap_or_default());
-                Ok((bins, true, "cached"))
-            }
-            (None, Some(Err(e))) => Err(format!("the baseline: {e}")),
-            (None, Some(Ok(built))) => {
-                let clean = built.iter().all(|(b, r)| baseline_clean(b, r));
-                let bins = baseline_bins(&closures_list, &built);
-                if let Some(stored) = store_clean(&croot, key.as_ref(), clean, &bins) {
-                    match stored {
-                        Ok(dir) => {
-                            say(&mut main_out, &format!("baseline: cached as {}", dir.display()));
-                            cache =
-                                Value::Str(key.as_ref().map(|k| k.dir.clone()).unwrap_or_default());
-                        }
-                        Err(e) => say(&mut main_out, &format!("baseline: not cached: {e}")),
+    let baseline: Result<BaselineOutcome, String> = match (cached, built_baseline) {
+        (Some((bins, extras)), _) => {
+            cache = Value::Str(key.as_ref().map(|k| k.dir.clone()).unwrap_or_default());
+            Ok(BaselineOutcome { bins, extras, clean: true, source: "cached" })
+        }
+        (None, Some(Err(e))) => Err(format!("the baseline: {e}")),
+        (None, Some(Ok(BuiltBaseline { bins: built, extras: built_extras }))) => {
+            let clean = built.iter().all(|(b, r)| baseline_clean(b, r))
+                && built_extras.iter().all(|b| b.ok);
+            let bins = baseline_bins(&closures_list, &built);
+            let extras = baseline_extras(&extra_list, &built_extras);
+            if let Some(stored) =
+                store_clean_with_extras(&croot, key.as_ref(), clean, &bins, &extras)
+            {
+                match stored {
+                    Ok(dir) => {
+                        say(&mut main_out, &format!("baseline: cached as {}", dir.display()));
+                        cache = Value::Str(key.as_ref().map(|k| k.dir.clone()).unwrap_or_default());
                     }
+                    Err(e) => say(&mut main_out, &format!("baseline: not cached: {e}")),
                 }
-                Ok((bins, clean, "built"))
             }
-            (None, None) => unreachable!("a baseline is built whenever none is cached"),
-        };
-    let baseline_source = baseline.as_ref().map_or("built", |b| b.2);
-    let baseline_clean = baseline.as_ref().is_ok_and(|b| b.1);
+            Ok(BaselineOutcome { bins, extras, clean, source: "built" })
+        }
+        (None, None) => unreachable!("a baseline is built whenever none is cached"),
+    };
+    let baseline_source = baseline.as_ref().map_or("built", |b| b.source);
+    let baseline_clean = baseline.as_ref().is_ok_and(|b| b.clean);
     let ended = match &baseline {
-        Ok((bins, clean, source)) => {
+        Ok(b) => {
             let after = After {
                 repo,
                 t,
                 run: &run,
                 migr: &migr,
-                bins,
-                baseline_clean: *clean,
-                baseline_source: source,
+                bins: &b.bins,
+                extras: &b.extras,
+                baseline_clean: b.clean,
+                baseline_source: b.source,
                 migrated: &migrated,
                 selected: &selected,
                 excluded: &excluded,
@@ -1504,6 +1719,7 @@ fn after_migration(
     let mut readonly_changed = Vec::new();
     let mut migrated_side_same = Value::Null;
     let mut sides: Vec<(Built, Option<TestRun>)> = Vec::new();
+    let mut extra_sides: Vec<Built> = Vec::new();
     if a.baseline_clean && migrated_anything {
         let final_patch = final_patch.as_deref().ok_or("the migration kept no work directory")?;
         say(out, &format!("migrated: copying and applying {}", final_patch.display()));
@@ -1537,9 +1753,11 @@ fn after_migration(
         a.run.seal(a.migr)?;
         let model = a.run.configure(a.migr)?;
         let ml = a.migr.layout();
-        let mclosures =
-            closures(&model, &ml.build, &ml.source_dir(a.run.corpus), &ml.src, &t.tests)?;
-        let same = mclosures.iter().zip(a.bins).all(|(m, b)| *m == b.closure);
+        let msrc_dir = ml.source_dir(a.run.corpus);
+        let mclosures = closures(&model, &ml.build, &msrc_dir, &ml.src, &t.tests)?;
+        let mextras = extra_closures(&model, &msrc_dir, &ml.src, &t.closure_targets)?;
+        let same = mclosures.iter().zip(a.bins).all(|(m, b)| *m == b.closure)
+            && mextras.iter().zip(a.extras).all(|(m, e)| *m == e.closure);
         migrated_side_same = Value::Bool(same);
         for b in a.bins {
             let cl = &b.closure;
@@ -1572,6 +1790,22 @@ fn after_migration(
                 None
             };
             sides.push((built, ran));
+        }
+        for ex in a.extras {
+            let cl = &ex.closure;
+            say(out, &format!("migrated: building {}", cl.name));
+            let built = a.run.build(a.migr, &cl.name, &cl.units)?;
+            say(
+                out,
+                &format!(
+                    "migrated: {} build {} in {:.0}s, {} failed recipe(s)",
+                    cl.name,
+                    if built.ok { "ok" } else { "FAILED" },
+                    secs(built.measured.wall_ns),
+                    built.failures.len()
+                ),
+            );
+            extra_sides.push(built);
         }
     }
 
@@ -1610,8 +1844,12 @@ fn after_migration(
             )
         })
         .collect();
-    let status =
+    let extra_build_failed = extra_sides.iter().filter(|b| !b.ok).count();
+    let mut status =
         tests_status(a.baseline_clean, migrated_anything, &results, !readonly_changed.is_empty());
+    if compared && extra_build_failed > 0 && matches!(status, "same" | "declared") {
+        status = "differ";
+    }
     let frozen_unlisted = unlisted_frozen(&units, &t.frozen);
     let used: BTreeSet<String> = results
         .iter()
@@ -1632,8 +1870,10 @@ fn after_migration(
         declared: results.iter().map(|b| b.declared.len()).sum(),
         wrong: results.iter().map(|b| b.wrong.len()).sum(),
         flaky: results.iter().map(|b| b.flakes.len()).sum(),
-        build_failed: results.iter().filter(|b| b.status == "build_failed").count(),
-        not_compiled: sides.iter().map(|(b, _)| b.not_compiled.len()).sum(),
+        build_failed: results.iter().filter(|b| b.status == "build_failed").count()
+            + extra_build_failed,
+        not_compiled: sides.iter().map(|(b, _)| b.not_compiled.len()).sum::<usize>()
+            + extra_sides.iter().map(|b| b.not_compiled.len()).sum::<usize>(),
         readonly_edited: readonly_changed.len(),
         frozen_unlisted: frozen_unlisted.len(),
         error: None,
@@ -1651,6 +1891,33 @@ fn after_migration(
         line.push_str("; ");
         line.push_str(&binary_line(b));
     }
+    for (i, ex) in a.extras.iter().enumerate() {
+        let ex_status = match extra_sides.get(i) {
+            None => "not_compared",
+            Some(b) if b.ok => "ok",
+            Some(_) => "build_failed",
+        };
+        let _ = write!(line, "; {} {}", ex.closure.name, ex_status);
+    }
+
+    let extras_json_rows: Vec<Value> = a
+        .extras
+        .iter()
+        .enumerate()
+        .map(|(i, ex)| {
+            let (ex_status, built) = match extra_sides.get(i) {
+                None => ("not_compared", Value::Null),
+                Some(b) => (if b.ok { "ok" } else { "build_failed" }, built_json(b)),
+            };
+            obj(vec![
+                ("name", Value::Str(ex.closure.name.clone())),
+                ("status", Value::Str(ex_status.to_owned())),
+                ("closure_units", u64_val(ex.closure.units.len() as u64)),
+                ("baseline", ex.record.clone()),
+                ("build", built),
+            ])
+        })
+        .collect();
 
     let bins_json: Vec<Value> = results
         .iter()
@@ -1741,6 +2008,7 @@ fn after_migration(
         ),
         ("expected_unused", strings(&expected_unused)),
         ("binaries", Value::Array(bins_json)),
+        ("closure_targets", Value::Array(extras_json_rows)),
         ("wall_s", Value::Float(secs(support_tests::elapsed_ns(a.total)))),
     ]);
     let res = result_path(a.repo, &t.name);
@@ -1758,7 +2026,7 @@ fn after_migration(
     for e in &expected_unused {
         say(out, &format!("expected difference that did not differ: {e}"));
     }
-    let passed = status_passes(status) && frozen_unlisted.is_empty();
+    let passed = status_passes(status) && frozen_unlisted.is_empty() && extra_build_failed == 0;
     let mut tests_passed_n = 0usize;
     let mut tests_total_n = 0usize;
     let mut tests_skipped_n = 0usize;
@@ -1794,8 +2062,11 @@ fn after_migration(
             }
         }
     }
-    let build_refs: Vec<(String, &Built)> =
+    let mut build_refs: Vec<(String, &Built)> =
         a.bins.iter().zip(&sides).map(|(b, (built, _))| (b.closure.name.clone(), built)).collect();
+    build_refs.extend(
+        a.extras.iter().zip(&extra_sides).map(|(ex, built)| (ex.closure.name.clone(), built)),
+    );
     let tests_clean = compared
         && summary.wrong == 0
         && summary.differ == 0

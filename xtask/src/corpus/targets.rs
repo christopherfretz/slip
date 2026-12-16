@@ -61,6 +61,7 @@ const KEYS: &[&str] = &[
     "from",
     "to",
     "tests",
+    "closure_targets",
     "only",
     "owned",
     "readonly",
@@ -110,6 +111,9 @@ pub struct Target {
     pub to: String,
     /// Test binaries: the selection is the union of their link closures.
     pub tests: Vec<String>,
+    /// Extra `CMake` targets whose link closures join the selection and are
+    /// built by the judge without running as test binaries.
+    pub closure_targets: Vec<String>,
     /// Substrings of a unit's path: the selection without tests.
     pub only: Vec<String>,
     pub owned: Vec<String>,
@@ -374,8 +378,9 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             })
         })
     };
-    let (tests, only, owned, readonly, rebuilt, moved, stayed) = (
+    let (tests, closure_targets, only, owned, readonly, rebuilt, moved, stayed) = (
         list("tests"),
+        list("closure_targets"),
         list("only"),
         list("owned"),
         list("readonly"),
@@ -421,6 +426,33 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             line_of("only"),
             format!("`{name}` has both `tests` and `only`: a selection is one or the other"),
         ));
+    }
+    if !closure_targets.is_empty() {
+        if !only.is_empty() {
+            problems.push(Problem::new(
+                line_of("closure_targets"),
+                format!("`{name}` has both `closure_targets` and `only`"),
+            ));
+        } else if tests.is_empty() {
+            problems.push(Problem::new(
+                line_of("closure_targets"),
+                format!("`{name}.closure_targets` extends a closure, and `{name}` has no `tests`"),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for target in &closure_targets {
+            if !seen.insert(target.as_str()) {
+                problems.push(Problem::new(
+                    line_of("closure_targets"),
+                    format!("`{name}`: `closure_targets` names `{target}` more than once"),
+                ));
+            } else if tests.iter().any(|t| t == target) {
+                problems.push(Problem::new(
+                    line_of("closure_targets"),
+                    format!("`{name}`: `{target}` is in both `tests` and `closure_targets`"),
+                ));
+            }
+        }
     }
     for (key, n) in [("max_rounds", max_rounds), ("jobs", jobs)] {
         if n == Some(0) {
@@ -485,6 +517,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         from,
         to,
         tests,
+        closure_targets,
         only,
         owned,
         readonly,
@@ -796,7 +829,11 @@ pub fn render_list(targets: &[Target]) -> String {
     );
     for t in targets {
         let selection = if !t.tests.is_empty() {
-            format!("tests {}", t.tests.join(" "))
+            if t.closure_targets.is_empty() {
+                format!("tests {}", t.tests.join(" "))
+            } else {
+                format!("tests {} + closure {}", t.tests.join(" "), t.closure_targets.join(" "))
+            }
         } else if !t.only.is_empty() {
             format!("only {}", t.only.join(" "))
         } else {
@@ -996,6 +1033,11 @@ fn select(
         targets.extend(cl.targets);
         units.extend(cl.units);
     }
+    for extra in &t.closure_targets {
+        let cl = closure::target_closure(model, source_dir, src, extra)?;
+        targets.extend(cl.targets);
+        units.extend(cl.units);
+    }
     for x in &t.excluded {
         if !units.remove(&x.subject) {
             return Err(format!(
@@ -1066,6 +1108,12 @@ pub fn selection_fields(t: &Target, closure_units: usize) -> Vec<(&'static str, 
             ),
         ),
     ];
+    if !t.closure_targets.is_empty() {
+        fields.push((
+            "closure_targets",
+            Value::Array(t.closure_targets.iter().cloned().map(Value::Str).collect()),
+        ));
+    }
     if !t.tests.is_empty() {
         fields.push(("closure_units", Value::Int(i128::try_from(closure_units).unwrap_or(0))));
     }
@@ -2102,9 +2150,120 @@ mod tests {
         // The registry row is `corpus support-tests`'s (WP-364) selection,
         // which is now its alias.
         let support = target(&targets, "support");
-        assert_eq!(support.owned, ["src/llvm", "src/third-party/unittest"]);
+        assert_eq!(support.tests, ["SupportTests"]);
+        assert_eq!(support.closure_targets, ["LLVMCore"]);
+        assert!(support.owned.iter().any(|o| o == "src/llvm/lib/IR"));
+        assert!(support.owned.iter().any(|o| o == "src/llvm/lib/Support"));
+        assert!(support.owned.iter().any(|o| o == "src/third-party/unittest"));
         assert!(support.excluded.is_empty(), "Kiln WP-5109 covers gtest-all.cc");
         assert_eq!(super::super::support_tests::TARGET, support.name);
+        // Non-support targets must not inherit `support`'s LLVMCore closure.
+        assert!(target(&targets, "adt").closure_targets.is_empty());
+        assert!(target(&targets, "tp.dependency-stays").closure_targets.is_empty());
+    }
+
+    #[test]
+    fn closure_targets_validation_and_selection() {
+        // Rejected with `only`, without `tests`, on duplicate, or overlapping `tests`.
+        let with_only = "[s]\ncorpus = \"tiny\"\nfrom = \"a\"\nto = \"b\"\nonly = [\"lib/\"]\n\
+                         closure_targets = [\"Extra\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+        assert!(
+            problems(with_only).iter().any(|p| p.contains("both `closure_targets` and `only`"))
+        );
+
+        let no_tests = "[s]\ncorpus = \"tiny\"\nfrom = \"a\"\nto = \"b\"\n\
+                        closure_targets = [\"Extra\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+        assert!(problems(no_tests).iter().any(|p| p.contains("has no `tests`")));
+
+        let dup = "[s]\ncorpus = \"tiny\"\nfrom = \"a\"\nto = \"b\"\ntests = [\"T1\"]\n\
+                   closure_targets = [\"Extra\", \"Extra\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+        assert!(problems(dup).iter().any(|p| p.contains("more than once")));
+
+        let overlap = "[s]\ncorpus = \"tiny\"\nfrom = \"a\"\nto = \"b\"\ntests = [\"T1\"]\n\
+                       closure_targets = [\"T1\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+        assert!(problems(overlap).iter().any(|p| p.contains("both `tests` and `closure_targets`")));
+
+        // Valid target inherits and overrides `closure_targets`, and `select`
+        // unions `tests` and `closure_targets` link closures.
+        let text = "\
+[root]
+corpus = \"tiny\"
+from = \"legacy\"
+to = \"acme\"
+tests = [\"T1\"]
+closure_targets = [\"ExtraLib\"]
+tier = \"landing\"
+state = \"planned\"
+
+[child]
+base = \"root\"
+closure_targets = []
+tier = \"daily\"
+state = \"planned\"
+";
+        assert_eq!(problems(text), Vec::<String>::new());
+        let parsed = parse(text).unwrap();
+        let root = target(&parsed, "root");
+        assert_eq!(root.closure_targets, ["ExtraLib"]);
+        assert!(target(&parsed, "child").closure_targets.is_empty());
+
+        let mut model = BTreeMap::new();
+        model.insert(
+            "t1".to_owned(),
+            closure::TargetInfo {
+                name: "T1".to_owned(),
+                dependencies: vec!["sup".to_owned()],
+                compiled: vec!["unittests/t1.cpp".to_owned()],
+                artifacts: vec!["bin/T1".to_owned()],
+            },
+        );
+        model.insert(
+            "sup".to_owned(),
+            closure::TargetInfo {
+                name: "Support".to_owned(),
+                dependencies: vec![],
+                compiled: vec!["lib/s.cpp".to_owned()],
+                artifacts: vec!["lib/libSupport.a".to_owned()],
+            },
+        );
+        model.insert(
+            "extra".to_owned(),
+            closure::TargetInfo {
+                name: "ExtraLib".to_owned(),
+                dependencies: vec!["extra_dep".to_owned()],
+                compiled: vec!["lib/ir.cpp".to_owned()],
+                artifacts: vec!["lib/libExtraLib.a".to_owned()],
+            },
+        );
+        model.insert(
+            "extra_dep".to_owned(),
+            closure::TargetInfo {
+                name: "ExtraDep".to_owned(),
+                dependencies: vec![],
+                compiled: vec!["lib/rem.cpp".to_owned()],
+                artifacts: vec![],
+            },
+        );
+        let src = Path::new("/c/tiny/src");
+        let build = Path::new("/c/tiny/build");
+        let db = br#"[
+          {"directory":"/c/tiny/build","command":"cc -c ../src/unittests/t1.cpp","file":"../src/unittests/t1.cpp"},
+          {"directory":"/c/tiny/build","command":"cc -c ../src/lib/s.cpp","file":"../src/lib/s.cpp"},
+          {"directory":"/c/tiny/build","command":"cc -c ../src/lib/ir.cpp","file":"../src/lib/ir.cpp"},
+          {"directory":"/c/tiny/build","command":"cc -c ../src/lib/rem.cpp","file":"../src/lib/rem.cpp"}
+        ]"#;
+        let sel = select(root, &model, build, src, src, db).unwrap();
+        assert_eq!(sel.targets, ["ExtraDep", "ExtraLib", "Support", "T1"]);
+        assert_eq!(
+            sel.units,
+            BTreeSet::from([
+                "lib/ir.cpp".to_owned(),
+                "lib/rem.cpp".to_owned(),
+                "lib/s.cpp".to_owned(),
+                "unittests/t1.cpp".to_owned(),
+            ])
+        );
+        assert!(sel.missing.is_empty());
     }
 
     /// WP-432, spec/harness.md §6.6.1 and spec/edits.md §2.1.
