@@ -2992,6 +2992,9 @@ mod wp406_paired_routes;
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
 
+#[path = "migrate_run/s2_linkage_identity.rs"]
+mod s2_linkage_identity;
+
 /// M-4 writes one keyed body edit. Overlay verification must observe the
 /// operator at both expansions of that edit.
 #[test]

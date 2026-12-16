@@ -397,6 +397,65 @@ impl<'u> World<'u> {
         DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).ok()
     }
 
+    /// Non-specialization entities under `--from` that move unambiguously in
+    /// this unit, paired with all staying specializations under `--from`.
+    /// Every subset of the returned movers is valid input to
+    /// `DeclIdentityMove::new` (no specialization lacks its primary template).
+    pub(super) fn mover_selections(&self) -> (Vec<DeclId>, Vec<DeclId>) {
+        let ast = self.ast;
+        let mut placements = HashMap::new();
+        let mut conflicts = HashSet::new();
+        for decl in ast.decls.ids() {
+            if is_synthetic_or_invalid(ast, decl)
+                || ast.decl_extents.get(decl).is_none()
+                || !ast
+                    .semantic_parent(decl)
+                    .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
+                || ast.in_anonymous_namespace(decl)
+                || matches!(
+                    ast.decls.get(decl).kind(),
+                    DeclKind::Namespace
+                        | DeclKind::UsingDirective
+                        | DeclKind::StaticAssert
+                        | DeclKind::Empty
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                )
+                || ast
+                    .spec_info(decl)
+                    .is_some_and(|(_, spec)| spec.kind != SpecKind::ExplicitSpecialization)
+                || self.root_of(decl).is_none()
+            {
+                continue;
+            }
+            let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
+            let side = self.compute_side(decl);
+            if side == Side::Out {
+                conflicts.insert(entity);
+                continue;
+            }
+            if placements.insert(entity, side).is_some_and(|old| old != side) {
+                conflicts.insert(entity);
+            }
+        }
+        let mut movers = Vec::new();
+        let mut retained = Vec::new();
+        for (entity, side) in placements {
+            let is_spec =
+                ast.partial_spec_info(entity).is_some() || ast.spec_info(entity).is_some();
+            if side == Side::M && !conflicts.contains(&entity) {
+                if !is_spec {
+                    movers.push(entity);
+                }
+            } else if is_spec {
+                retained.push(entity);
+            }
+        }
+        movers.sort_unstable();
+        retained.sort_unstable();
+        (movers, retained)
+    }
+
     pub(super) fn has_wrapped_openings(&self) -> bool {
         !self.wrapped.is_empty()
     }

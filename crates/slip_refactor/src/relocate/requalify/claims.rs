@@ -502,7 +502,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 })
                 .as_ref()
                 .map_err(|defect| format!("requalify: {defect}"))
-                .map(|proof| proof.as_ref().and_then(|projection| projection.for_spelling(checked_using)))
+                .map(|proof| {
+                    proof.as_ref().and_then(|projection| projection.for_spelling(checked_using))
+                })
         };
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
@@ -706,14 +708,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             } else {
                                 Vec::new()
                             };
-                            let retained = if retained_declarator
-                                || split_reference
-                                || checked_using
-                            {
-                                retained_session(checked_using)?
-                            } else {
-                                None
-                            };
+                            let retained =
+                                if retained_declarator || split_reference || checked_using {
+                                    retained_session(checked_using)?
+                                } else {
+                                    None
+                                };
                             // Refused openings must cure before the exact-site query.
                             // Pinning a pair now could stop an unrelated mover in
                             // every subsequent round.
@@ -913,11 +913,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Proposal::Reroot if row.head.is_some() => Some((Side::S, ast.tu)),
                             _ => found_views.get(&row.id).copied(),
                         };
-                        let retained = if checked_using {
-                            retained_session(true)?
-                        } else {
-                            None
-                        };
+                        let retained = if checked_using { retained_session(true)? } else { None };
                         Some(match target {
                             Some((target_side, view)) => {
                                 let ask = Ask {
@@ -1514,6 +1510,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
     write_directive_edits(image, (&rooted_via, &fallen_unseen), builder, files, &mut counters)?;
+    super::s2_linkage::check(
+        unit,
+        rule,
+        &mut world,
+        basis,
+        keys,
+        &mut file_cache,
+        files,
+        builder,
+        &mut counters,
+    )?;
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }
