@@ -1529,12 +1529,10 @@ fn execute_run(
         let detail = u.cause.as_deref().unwrap_or("");
         say(out, &format!("  BROKEN {}: {detail}", u.main));
     }
-    let closure_gap_text =
-        summary.closure_gap_count.map_or_else(String::new, |n| format!(" closure_gaps={n}"));
     say(
         out,
         &format!(
-            "outcomes (total={}): moved={}{closure_gap_text} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
+            "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
              refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
              clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} {}",
             totals.total,
@@ -1652,8 +1650,6 @@ fn execute_run(
         ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
         ("moved_pct", summary.pins.moved_pct().map_or(Value::Null, Value::Float)),
-        ("closure_gap_count", summary.closure_gap_count.map_or(Value::Null, u64_val)),
-        ("closure_gaps", relative_json(&summary.closure_gaps, &prefixes)),
         ("stayer_census", summary.pins.stayer_census.clone()),
         (
             "excluded_entries",
@@ -1787,9 +1783,6 @@ fn execute_run(
         ("peak_rss_max", u64_val(rss.max)),
         ("peak_rss_sum", u64_val(rss.sum)),
     ];
-    if let Some(n) = summary.closure_gap_count {
-        history.push(("closure_gap_count", u64_val(n)));
-    }
     history.extend(residue_fields);
     history.extend(summary.pins.fields());
     history.extend(asked_fields(
@@ -2626,8 +2619,6 @@ struct MigrateSummary {
     /// The ordinary routes the paired-route rule judged alive (WP-406); `None` from a
     /// slip that does not report them.
     paired_routes: Option<u64>,
-    closure_gap_count: Option<u64>,
-    closure_gaps: Value,
     rounds_raw: Value,
     survey: PhaseMetrics,
     plan: PhaseMetrics,
@@ -2943,7 +2934,6 @@ fn summary_records(v: &Value, field: &str) -> Result<Value, String> {
     )
 }
 
-#[allow(clippy::too_many_lines, reason = "validates each field of the migrate summary JSON")]
 fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummary, String> {
     for field in ["tool_slip", "tool_kiln", "from", "to"] {
         summary_string(v, field)?;
@@ -2985,12 +2975,6 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         .transpose()?;
     let paired_routes =
         get_field(v, "paired_routes").map(|_| summary_number(v, "paired_routes")).transpose()?;
-    let closure_gap_count = match get_field(v, "closure_gap_count") {
-        None | Some(Value::Null) => None,
-        Some(_) => Some(summary_number(v, "closure_gap_count")?),
-    };
-    let closure_gaps =
-        get_field(v, "closure_gaps").cloned().unwrap_or_else(|| Value::Array(Vec::new()));
     let rounds_raw = summary_records(v, "rounds")?;
     if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
@@ -3040,8 +3024,6 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         line_shifting_edits,
         certified_sites,
         paired_routes,
-        closure_gap_count,
-        closure_gaps,
         rounds_raw,
         survey: phase("survey")?,
         plan: phase("plan")?,

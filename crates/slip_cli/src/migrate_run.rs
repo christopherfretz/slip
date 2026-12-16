@@ -123,7 +123,6 @@ struct RoundSummary {
     /// The stay set's entries by their first rule (`S2`, `S7`, ...; WP-295, D-C).
     stay_seeds_by_rule: BTreeMap<String, u64>,
     t2_entities: Vec<slip_reduce::fold::T2Entity>,
-    closure_gaps: Vec<slip_reduce::fold::ClosureGap>,
     /// The round's blocking refused sites by class (a site refusal's reason, any
     /// other refusal's cause), those of them with `pin none`, and the files of the
     /// latter (WP-295, conv-plan-2 §2: the last round's are the floor).
@@ -348,6 +347,28 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         tracks.push(track);
     }
 
+    // Fail closed on owned C/C++ source files the run never compiles (neither
+    // as a selected main file nor as an included survey input). An uncompiled
+    // owned defining file would go out of sync with moved headers; the target
+    // states its closure by compiling the file, narrowing `--owned`, or marking
+    // non-compiled directories `--readonly`.
+    let uncompiled = uncompiled_owned_sources(&ownership, &tracks)?;
+    if !uncompiled.is_empty() {
+        let shown = uncompiled.len().min(50);
+        let _ = writeln!(
+            err,
+            "slip: migrate run: closure_gap: {} owned source file(s) not compiled by the run:",
+            uncompiled.len(),
+        );
+        for path in &uncompiled[..shown] {
+            let _ = writeln!(err, "  {}", path.display());
+        }
+        if uncompiled.len() > shown {
+            let _ = writeln!(err, "  ... and {} more", uncompiled.len() - shown);
+        }
+        return Ok(status::USAGE);
+    }
+
     // Synthetic transform request shared across rounds (all rounds share rule & ownership).
     let transform = Transform {
         kind: TransformKind::Script,
@@ -466,7 +487,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     physical_friend_links: 0,
                     stay_seeds_by_rule: BTreeMap::new(),
                     t2_entities: Vec::new(),
-                    closure_gaps: Vec::new(),
                     sites_by_reason: BTreeMap::new(),
                     pin_none_by_reason: BTreeMap::new(),
                     pin_none_files: 0,
@@ -526,11 +546,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &store,
             &format!("stay-explain.{round}"),
             stay_explain_text(&fold_out).as_bytes(),
-        )?;
-        write_store_file_atomic(
-            &store,
-            &format!("closure-gaps.{round}"),
-            closure_gaps_text(&fold_out.closure_gaps).as_bytes(),
         )?;
         write_store_file_atomic(
             &store,
@@ -946,7 +961,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             physical_friend_links: fold_out.physical_friend_links,
             stay_seeds_by_rule: stay_seeds_by_rule(&fold_out.stay_set),
             t2_entities: fold_out.t2_entities.clone(),
-            closure_gaps: fold_out.closure_gaps.clone(),
             // WP-404: the `spell_rejected` sites by code beside the class's total.
             sites_by_reason: by_class
                 .classes
@@ -1453,13 +1467,19 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
             .iter()
             .map(|(k, n)| if n.is_empty() { k.to_string() } else { format!("{n}={k}") })
             .collect();
-        let at =
-            w.at.as_ref()
-                .map(|(f, o)| format!("{}@{o}", String::from_utf8_lossy(f)))
-                .unwrap_or_default();
+        let loc = if w.rule == Some(slip_model::migrate::StayReason::S2DeclaredOnly) {
+            let decl = w.at.as_ref().map(|(f, _)| String::from_utf8_lossy(f)).unwrap_or_default();
+            format!("decl={decl}")
+        } else {
+            let at =
+                w.at.as_ref()
+                    .map(|(f, o)| format!("{}@{o}", String::from_utf8_lossy(f)))
+                    .unwrap_or_default();
+            format!("at={at}")
+        };
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\t{}\tvia={}:{}\tat={at}",
+            "{}\t{}\t{}\t{}\tvia={}:{}\t{loc}",
             w.rule.map_or("-", stay_rule_name),
             w.arm,
             w.name,
@@ -1471,30 +1491,79 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
     out
 }
 
-fn closure_gaps_text(gaps: &[slip_reduce::fold::ClosureGap]) -> String {
-    let mut out = String::new();
-    for g in gaps {
-        out.push_str(&g.report_line());
-        out.push('\n');
-    }
-    out
+fn is_c_or_cxx_source(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("c" | "cc" | "cpp" | "cxx" | "c++" | "C")
+    )
 }
 
-fn closure_gaps_json(gaps: &[slip_reduce::fold::ClosureGap]) -> Value {
-    Value::Array(
-        gaps.iter()
-            .map(|g| {
-                json_obj(vec![
-                    ("key", Value::Str(g.key.to_string())),
-                    ("name", Value::Str(g.name.clone())),
-                    ("file", Value::Str(String::from_utf8_lossy(&g.file).into_owned())),
-                    ("used", json_u64(g.used)),
-                    ("declared_only_members", json_u64(g.declared_only_members)),
-                    ("line", Value::Str(g.report_line())),
-                ])
-            })
-            .collect(),
-    )
+fn collect_uncompiled_owned_sources(
+    path: &Path,
+    ownership: &Ownership,
+    compiled: &BTreeSet<Vec<u8>>,
+    out: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
+    };
+    if meta.file_type().is_dir() {
+        if path.file_name().is_some_and(|n| n == ".git") {
+            return Ok(());
+        }
+        let entries =
+            fs::read_dir(path).map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+            collect_uncompiled_owned_sources(&entry.path(), ownership, compiled, out)?;
+        }
+        return Ok(());
+    }
+    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.file_type().is_symlink() {
+        // Avoid walking symlinked directories; check only symlinks resolving to regular files.
+        let Ok(target_meta) = fs::metadata(path) else {
+            return Ok(());
+        };
+        if !target_meta.is_file() {
+            return Ok(());
+        }
+    }
+    if !is_c_or_cxx_source(path) {
+        return Ok(());
+    }
+    let canon = slip_spelling::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+    let canon_bytes = canon.as_os_str().as_bytes();
+    if !ownership.is_owned(canon_bytes) {
+        return Ok(());
+    }
+    if !compiled.contains(canon_bytes) && !compiled.contains(path.as_os_str().as_bytes()) {
+        out.insert(canon);
+    }
+    Ok(())
+}
+
+fn uncompiled_owned_sources(ownership: &Ownership, tracks: &[UnitTrack]) -> Result<Vec<PathBuf>> {
+    let mut compiled: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for track in tracks {
+        for raw in &track.inputs {
+            compiled.insert(raw.clone());
+            if let Ok(canon) = slip_spelling::real_path(Path::new(std::ffi::OsStr::from_bytes(raw)))
+            {
+                compiled.insert(canon.as_os_str().as_bytes().to_vec());
+            }
+        }
+    }
+    let mut uncompiled = BTreeSet::new();
+    for root in &ownership.owned {
+        let root_path = Path::new(std::ffi::OsStr::from_bytes(root));
+        collect_uncompiled_owned_sources(root_path, ownership, &compiled, &mut uncompiled)?;
+    }
+    Ok(uncompiled.into_iter().collect())
 }
 
 /// The pin explanation of one round, `pins-explain.<round>` in the store
@@ -2068,8 +2137,6 @@ fn round_to_json(rs: &RoundSummary) -> Value {
                     .collect(),
             ),
         ),
-        ("closure_gap_count", json_u64(rs.closure_gaps.len() as u64)),
-        ("closure_gaps", closure_gaps_json(&rs.closure_gaps)),
         ("sites_by_reason", map_to_json(&rs.sites_by_reason)),
         ("pin_none_by_reason", map_to_json(&rs.pin_none_by_reason)),
         ("pin_none_files", json_u64(rs.pin_none_files)),
@@ -2219,14 +2286,6 @@ fn render_summary_json(
         (
             "adl_reach_lost",
             final_fold.map_or(Value::Null, |f| json_u64(f.adl_reach_lost.len() as u64)),
-        ),
-        (
-            "closure_gap_count",
-            final_fold.map_or(Value::Null, |f| json_u64(f.closure_gaps.len() as u64)),
-        ),
-        (
-            "closure_gaps",
-            final_fold.map_or(Value::Array(Vec::new()), |f| closure_gaps_json(&f.closure_gaps)),
         ),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
