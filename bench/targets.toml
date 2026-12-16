@@ -69,13 +69,17 @@ from = "llvm"
 to = "mason"
 tests = ["SupportTests"]
 owned = ["src/llvm", "src/third-party/unittest"]
-# Closure gap: SupportTests does not compile lib/IR, so include/llvm/IR stays read-only.
-readonly = ["src/llvm/include/llvm/IR"]
+readonly = []
 rebuilt = ["build"]
 tier = "landing"
 state = "planned"
 # Deferred declarators add a round per refused-opening layer.
 max_rounds = 12
+
+[[support.excluded]]
+unit = "llvm/unittests/Support/Casting.cpp"
+why = "diagnostic probe: the only SupportTests unit that includes llvm/IR"
+until = "probe measured"
 
 [adt]                             # A1
 base = "support"
