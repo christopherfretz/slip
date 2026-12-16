@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use kiln_driver::{AssumedObservedArms, WaivedArmTarget};
+use kiln_driver::{AssumedObservedArms, SkippedDefinitionKind, WaivedArmTarget};
 use kiln_pp::{CondKind, CondOutcome, IncOutcome, PpRecord, PpRecordScope};
 use kiln_source::{FileId, Loc};
 use slip_model::Digest;
@@ -28,6 +28,8 @@ pub enum ArmKind {
     Explicit,
     ImplicitElse,
     SkippedInclude,
+    SkippedDefine,
+    SkippedUndef,
 }
 
 /// Translates Kiln's buffer names to stable input paths. An unknown set or
@@ -47,50 +49,98 @@ pub fn canonical(unit: &Unit<'_>, arms: &AssumedObservedArms) -> Option<BTreeSet
             *entry = None;
         }
     }
-    arms.iter()
-        .map(|target| {
-            let (file, chain, arm, (lo, hi), kind, text) = match target {
-                WaivedArmTarget::ConditionalArm {
-                    file,
-                    chain_id,
-                    arm_index,
-                    byte_range,
-                    condition_text,
-                } => (
-                    file,
-                    *chain_id,
-                    *arm_index,
-                    *byte_range,
-                    if condition_text == "implicit #else" {
-                        ArmKind::ImplicitElse
-                    } else {
-                        ArmKind::Explicit
-                    },
-                    condition_text,
-                ),
-                WaivedArmTarget::SkippedInclude {
-                    file,
-                    chain_id,
-                    arm_index,
-                    byte_range,
-                    include_text,
-                } => (
-                    file,
-                    *chain_id,
-                    *arm_index,
-                    *byte_range,
-                    ArmKind::SkippedInclude,
-                    include_text,
-                ),
-            };
-            if lo >= hi {
-                return None;
+    let mut cond_arms = HashSet::new();
+    let mut skipped_incs = HashSet::new();
+    for target in arms {
+        match target {
+            WaivedArmTarget::ConditionalArm { file, chain_id, arm_index, .. } => {
+                cond_arms.insert((file.as_str(), *chain_id, *arm_index));
             }
-            let input = (*paths.get(file.as_str())?)?;
-            let file = std::str::from_utf8(&input.path).ok()?.to_owned();
-            Some(Arm { file, content: input.content, chain, arm, lo, hi, kind, text: text.clone() })
-        })
-        .collect()
+            WaivedArmTarget::SkippedInclude { file, chain_id, arm_index, .. } => {
+                skipped_incs.insert((file.as_str(), *chain_id, *arm_index));
+            }
+            WaivedArmTarget::SkippedDefinition { .. } => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    for target in arms {
+        if let Some(arm) = canonical_target(target, &paths, &cond_arms, &skipped_incs).ok()? {
+            out.insert(arm);
+        }
+    }
+    Some(out)
+}
+
+fn canonical_target(
+    target: &WaivedArmTarget,
+    paths: &BTreeMap<&str, Option<&slip_model::FileRef>>,
+    cond_arms: &HashSet<(&str, u32, u32)>,
+    skipped_incs: &HashSet<(&str, u32, u32)>,
+) -> Result<Option<Arm>, ()> {
+    let (file, chain, arm, (lo, hi), kind, text) = match target {
+        WaivedArmTarget::ConditionalArm {
+            file,
+            chain_id,
+            arm_index,
+            byte_range,
+            condition_text,
+        } => (
+            file,
+            *chain_id,
+            *arm_index,
+            *byte_range,
+            if condition_text == "implicit #else" {
+                ArmKind::ImplicitElse
+            } else {
+                ArmKind::Explicit
+            },
+            condition_text,
+        ),
+        WaivedArmTarget::SkippedInclude { file, chain_id, arm_index, byte_range, include_text } => {
+            (file, *chain_id, *arm_index, *byte_range, ArmKind::SkippedInclude, include_text)
+        }
+        WaivedArmTarget::SkippedDefinition {
+            arm_file,
+            chain_id,
+            arm_index,
+            file,
+            byte_range: (lo, hi),
+            macro_name,
+            kind,
+        } => {
+            if *lo >= *hi || macro_name.is_empty() || file.is_empty() || arm_file.is_empty() {
+                return Err(());
+            }
+            // Kiln spec/ast.md §4.3.1 (WP-5319): every SkippedDefinition
+            // must have its enclosing non-live ConditionalArm in the same set.
+            if !cond_arms.contains(&(arm_file.as_str(), *chain_id, *arm_index)) {
+                return Err(());
+            }
+            // The enclosing arm's buffer must resolve unambiguously.
+            (*paths.get(arm_file.as_str()).ok_or(())?).ok_or(())?;
+            if file != arm_file {
+                // Directive supplied by a skipped header (not in unit.sm()).
+                // Require the matching SkippedInclude in the same arm; the
+                // enclosing ConditionalArm + SkippedInclude in `out` prove
+                // the header is never entered through this arm in any command.
+                if !skipped_incs.contains(&(arm_file.as_str(), *chain_id, *arm_index)) {
+                    return Err(());
+                }
+                return Ok(None);
+            }
+            let arm_kind = match kind {
+                SkippedDefinitionKind::Define => ArmKind::SkippedDefine,
+                SkippedDefinitionKind::Undef => ArmKind::SkippedUndef,
+            };
+            (file, *chain_id, *arm_index, (*lo, *hi), arm_kind, macro_name)
+        }
+    };
+    if lo >= hi {
+        return Err(());
+    }
+    let input = (*paths.get(file.as_str()).ok_or(())?).ok_or(())?;
+    let file = std::str::from_utf8(&input.path).map_err(|_| ())?.to_owned();
+    Ok(Some(Arm { file, content: input.content, chain, arm, lo, hi, kind, text: text.clone() }))
 }
 
 /// Returns the targets inactive in every entered instance of this command.
@@ -140,11 +190,7 @@ pub fn inactive(unit: &Unit<'_>, targets: &BTreeSet<Arm>) -> BTreeSet<Arm> {
             return BTreeSet::new();
         }
     }
-    let conds: HashMap<_, _> =
-        pp.conds().iter().enumerate().map(|(index, row)| (row.hash, index)).collect();
-    let live_includes: HashSet<_> = pp.incs().iter().map(|row| row.hash).collect();
-    let skipped_includes: HashMap<_, _> =
-        pp.skipped_inclusions().iter().map(|row| (row.hash, row)).collect();
+    let index = InactiveIndex::build(pp);
     targets
         .iter()
         .filter(|target| {
@@ -159,40 +205,92 @@ pub fn inactive(unit: &Unit<'_>, targets: &BTreeSet<Arm>) -> BTreeSet<Arm> {
             {
                 return false;
             }
-            bases.iter().all(|base| {
-                let Some(at) = sm.loc_in_range_of(*base, target.lo) else { return false };
-                let Some(end) = sm.loc_in_range_of(*base, target.hi) else { return false };
-                if at >= end {
-                    return false;
-                }
-                match target.kind {
-                    ArmKind::Explicit => conds.get(&at).is_some_and(|&index| {
-                        let row = &pp.conds()[index];
-                        row.kind() != CondKind::Endif
-                            && row.opener().is_some()
-                            && row.end >= end
-                            && skipped(row.outcome())
-                    }),
-                    ArmKind::ImplicitElse => conds.get(&at).is_some_and(|&index| {
-                        pp.conds()[index].end >= end && implicit_else_dead(pp, index)
-                    }),
-                    ArmKind::SkippedInclude => {
-                        !live_includes.contains(&at)
-                            && skipped_includes.get(&at).is_some_and(|row| {
-                                row.end >= end
-                                    && row.cond().is_some_and(|cond| {
-                                        skipped(pp.cond(cond).outcome())
-                                            && pp.group(sm, cond).is_some_and(|group| {
-                                                group.lo <= at && at < group.hi
-                                            })
-                                    })
-                            })
-                    }
-                }
-            })
+            bases.iter().all(|&base| index.inactive_at(sm, pp, base, target))
         })
         .cloned()
         .collect()
+}
+
+struct InactiveIndex<'a> {
+    conds: HashMap<Loc, usize>,
+    live_includes: HashSet<Loc>,
+    skipped_includes: HashMap<Loc, &'a kiln_pp::SkippedInclusion>,
+    live_macros: HashSet<Loc>,
+    skipped_macros: HashMap<Loc, &'a kiln_pp::SkippedMacro>,
+}
+
+impl<'a> InactiveIndex<'a> {
+    fn build(pp: &'a PpRecord) -> Self {
+        Self {
+            conds: pp.conds().iter().enumerate().map(|(index, row)| (row.hash, index)).collect(),
+            live_includes: pp.incs().iter().map(|row| row.hash).collect(),
+            skipped_includes: pp.skipped_inclusions().iter().map(|row| (row.hash, row)).collect(),
+            live_macros: pp
+                .defs()
+                .iter()
+                .map(|row| row.hash)
+                .chain(pp.undefs().iter().map(|row| row.hash))
+                .collect(),
+            skipped_macros: pp.skipped_macros().iter().map(|row| (row.hash, row)).collect(),
+        }
+    }
+
+    fn inactive_at(
+        &self,
+        sm: &kiln_source::SourceManager,
+        pp: &PpRecord,
+        base: Loc,
+        target: &Arm,
+    ) -> bool {
+        let Some(at) = sm.loc_in_range_of(base, target.lo) else { return false };
+        let Some(end) = sm.loc_in_range_of(base, target.hi) else { return false };
+        if at >= end {
+            return false;
+        }
+        match target.kind {
+            ArmKind::Explicit => self.conds.get(&at).is_some_and(|&index| {
+                let row = &pp.conds()[index];
+                row.kind() != CondKind::Endif
+                    && row.opener().is_some()
+                    && row.end >= end
+                    && skipped(row.outcome())
+            }),
+            ArmKind::ImplicitElse => self.conds.get(&at).is_some_and(|&index| {
+                pp.conds()[index].end >= end && implicit_else_dead(pp, index)
+            }),
+            ArmKind::SkippedInclude => {
+                !self.live_includes.contains(&at)
+                    && self.skipped_includes.get(&at).is_some_and(|row| {
+                        row.end >= end
+                            && row.cond().is_some_and(|cond| {
+                                skipped(pp.cond(cond).outcome())
+                                    && pp
+                                        .group(sm, cond)
+                                        .is_some_and(|group| group.lo <= at && at < group.hi)
+                            })
+                    })
+            }
+            ArmKind::SkippedDefine | ArmKind::SkippedUndef => {
+                !self.live_macros.contains(&at)
+                    && self.skipped_macros.get(&at).is_some_and(|row| {
+                        let kind_ok = match target.kind {
+                            ArmKind::SkippedDefine => row.is_define(),
+                            ArmKind::SkippedUndef => row.is_undef(),
+                            _ => false,
+                        };
+                        kind_ok
+                            && row.end >= end
+                            && row.name() == Some(target.text.as_str())
+                            && row.cond().is_some_and(|cond| {
+                                skipped(pp.cond(cond).outcome())
+                                    && pp
+                                        .group(sm, cond)
+                                        .is_some_and(|group| group.lo <= at && at < group.hi)
+                            })
+                    })
+            }
+        }
+    }
 }
 
 fn skipped(outcome: CondOutcome) -> bool {
