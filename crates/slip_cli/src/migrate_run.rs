@@ -48,7 +48,8 @@ use slip_reduce::fold::{
 use slip_reduce::{ResidueOptions, ResidueRange};
 use slip_refactor::relocate::harness::{
     PinSplit, RefusalPins, collect_refusal_pins_deferring, count_edit_set_refusals,
-    directive_contests, macro_edits_by_tier, pins_by_class_deferring, require_harness_gate,
+    directive_contests, lookup_retries, macro_edits_by_tier, pins_by_class_deferring,
+    require_harness_gate,
 };
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 
@@ -103,6 +104,7 @@ struct RoundSummary {
     basis_verified: bool,
     stay_set_size: u64,
     pins_added: u64,
+    lookup_retries: u64,
     /// The pins in force after this round (WP-295, D-C).
     pins_total: u64,
     /// Observers added to the frozen set after this round, and its resulting size.
@@ -505,6 +507,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     basis_verified: false,
                     stay_set_size: 0,
                     pins_added: 0,
+                    lookup_retries: 0,
                     pins_total: pins.adopted.len() as u64,
                     frozen_added: 0,
                     frozen_total: frozen.len() as u64,
@@ -910,9 +913,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut contests = directive_contests(&edit_set)
             .new_only(&fallback.iter().chain(judge_driver.pair_origins()).cloned().collect());
         contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
-        let deferred = judge::places(&edit_set, &judge_counts.deferred);
+        let retries = lookup_retries(&edit_set, &pins.adopted, &pins.retried_openings);
+        let mut deferred = judge::places(&edit_set, &judge_counts.deferred);
+        deferred.extend(retries.keys().copied());
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
+        let stringized_blocked =
+            final_judged.is_none() && judge_counts.pin_unchecked_stringized(&edit_set)?;
+        if stringized_blocked {
+            refusal_pins.has_blocking_refusal = true;
+            refusal_pins.pin_keys.extend(&judge_counts.stringized_pins);
+        }
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
         let split = if refusal_pins.fallback_grows {
@@ -926,6 +937,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pins_explain_text(&edit_set, &by_class).as_bytes(),
         )?;
         let mut pins_added = 0u64;
+        let mut lookup_retries = 0;
         let mut macro_held = 0u64;
         let mut macro_block_new_pins = BTreeMap::new();
         let mut frozen_added = 0u64;
@@ -941,7 +953,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let stop_reason = match step {
             Step::Stop("pin_none")
                 if a.residue_budget != 0
-                    && judge_counts.deferred.is_empty()
+                    && deferred.is_empty()
                     && let Some(proposals) = &residue_proposals =>
             {
                 let readers = residue_readers(&edit_set, &tracks);
@@ -982,6 +994,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 for k in &new_pins {
                     pinned_by.entry(*k).or_insert_with(|| {
                         let mut classes = by_class.key_classes(k);
+                        if judge_counts.stringized_pins.contains(k) {
+                            classes.insert("stringized_argument_mismatch".to_owned());
+                        }
                         if pins.pairs.contains(k) {
                             classes.insert("directive_visibility_unknown".to_owned());
                         }
@@ -991,6 +1006,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 pins.adopted.extend(new_pins);
                 if !refusal_pins.fallback_grows {
                     pins.pairs.clear();
+                    lookup_retries = retries.len() as u64;
+                    pins.retried_openings.extend(retries.into_values());
                 }
                 let before = fallback.len();
                 fallback.extend(contests.sites);
@@ -1019,6 +1036,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             basis_verified: true,
             stay_set_size: fold_out.stay_set.entries.len() as u64,
             pins_added,
+            lookup_retries,
             pins_total: pins.adopted.len() as u64,
             frozen_added,
             frozen_total: frozen.len() as u64,
@@ -1075,11 +1093,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_round_record(a.rounds_dir.as_deref(), &rs)?;
         rounds.push(rs);
 
-        // Pair pins must be adopted and re-folded before this image may be
-        // applied. On a pin or round limit report the stop with an empty image.
-        final_edit_set = if pair_blocked && stop_reason != "continue" {
+        // Re-fold guard pins before applying the image. On a pin or round
+        // limit, report the stop with an empty image.
+        final_edit_set = if (pair_blocked || stringized_blocked) && stop_reason != "continue" {
+            let cause = if stringized_blocked {
+                "stringized_argument_unverified"
+            } else {
+                "directive_visibility_unknown"
+            };
             for track in &mut tracks {
-                track.mark_withheld_edits("directive_visibility_unknown");
+                track.mark_withheld_edits(cause);
             }
             None
         } else {
@@ -1356,6 +1379,7 @@ fn next_step(
 #[derive(Default)]
 struct RunPins {
     adopted: BTreeSet<Digest>,
+    retried_openings: BTreeSet<Digest>,
     pairs: BTreeSet<Digest>,
     pair_pin_none: bool,
 }
@@ -2092,6 +2116,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("basis_verified", Value::Bool(rs.basis_verified)),
         ("stay_set_size", json_u64(rs.stay_set_size)),
         ("pins_added", json_u64(rs.pins_added)),
+        ("lookup_retries", json_u64(rs.lookup_retries)),
         ("pins_total", json_u64(rs.pins_total)),
         ("frozen_added", json_u64(rs.frozen_added)),
         ("frozen_total", json_u64(rs.frozen_total)),
@@ -2171,6 +2196,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
     let passes = judge.passes.iter().map(|pass| {
         json_obj(vec![
             ("verify_round", json_u64(pass.verify_round)),
+            ("verify_cpu_ns", json_u64(pass.verify_cpu_ns)),
             ("overlay", Value::Str(pass.overlay.to_string())),
             ("preview", Value::Bool(pass.preview)),
             ("sites_by_class", map_to_json(&pass.classes)),

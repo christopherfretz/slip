@@ -2056,6 +2056,24 @@ void check() {
 }
 
 #[test]
+fn wp218_stringized_diagnostic_only_change_stays_strict() {
+    let src = "\
+namespace legacy { int f(); }
+int check(int, const char *);
+#define EXPECT_IMPL(expr, diagnostic) check((expr), diagnostic)
+#define EXPECT(expr) EXPECT_IMPL(expr, #expr \" before\")
+int run() { return EXPECT(legacy::f()); }
+";
+    let shard = run_apply_pair(
+        "wp218-stringized-macro-body",
+        src,
+        &["legacy::f()"],
+        vec![("\" before\"", 0, lit("\" after\""))],
+    );
+    assert_mismatch_changed("wp218-stringized-macro-body", &shard);
+}
+
+#[test]
 fn gstr_rejects_a_different_selection_from_a_stringized_array_bound() {
     let src = "\
 namespace legacy { int f(); }

@@ -173,10 +173,10 @@ int main() { return (legacy::S{} << 2) - 2; }
     );
 }
 
-/// The in-place query bypasses the guarded read-only reopening for the
-/// two declarators. The ordinary uses still lack a namespace-view proof.
+/// WP-450 certifies the ordinary uses in the concrete split while the
+/// in-place query still certifies the two declarators.
 #[test]
-fn wp306_conditional_reopening_refuses_the_shared_view_path() {
+fn wp306_conditional_reopening_certifies_the_concrete_split() {
     let source = r#"
 #include "dep/lookup.h"
 namespace legacy::detail {
@@ -201,28 +201,14 @@ int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
     let guarded = format!(
         "namespace legacy::detail {{\n#if 1\ninline int fixed() {{ return 0; }}\n#endif\n}}\n{LOOKUP_DIRECTIVES}"
     );
-    let done = rq_case(
+    let done = verified_run(
         "wp306_conditional_reopening",
         &[("m.cpp", source), ("dep/lookup.h", &guarded)],
-        &["m.cpp"],
     );
-    let e = engine(&done);
-    assert!(!e.accepted && !e.edited, "{}", done.summary());
-    // The return type, local type and hash_value use still refuse.
-    assert_eq!(
-        e.refusals,
-        [
-            "spell_rejected m.cpp+140..146",
-            "spell_rejected m.cpp+277..283",
-            "spell_rejected m.cpp+297..315",
-        ]
-    );
-    assert_eq!(e.refusal_codes, ["admit_image_lookup_failed"; 3], "WP-404 codes");
-    let root = done.fx.tree.root();
-    assert_eq!(
-        clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
-        Some(0)
-    );
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("::acme::detail::operator+="), "{image}");
+    assert!(image.contains("::acme::detail::hash_value(a += 3L)"), "{image}");
+    assert!(image.contains("::acme::detail::Number a{1}"), "{image}");
 }
 
 #[test]

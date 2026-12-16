@@ -95,12 +95,13 @@ pub mod kiln {
 
     pub mod requal {
         pub use kiln_driver::{
-            AddedUsingDirective, BoundarySide, DependentSiteRefusal, MemberDeclaratorForm,
-            NoEvidenceReason, OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal,
-            SplitSide, TemplateIdObserver, UnchangedDeclarator, UnplacedMember,
-            dependent_site_admissible, respell_admissible, respell_admissible_projected,
-            respell_member_declarator_admissible, respell_member_declarator_in_place,
-            respell_namespace_declarator_admissible, respell_out_of_line_in_place,
+            AddedUsingDirective, BoundarySide, DependentSiteRefusal, LandingReason,
+            MemberDeclaratorForm, NoEvidenceReason, OpeningWrapSegment, RequalReason,
+            RequalSession, SplitSegmentRefusal, SplitSide, TemplateIdObserver, UnchangedDeclarator,
+            UnplacedMember, dependent_site_admissible, projected_respell_target,
+            respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
+            respell_member_declarator_in_place, respell_namespace_declarator_admissible,
+            respell_out_of_line_in_place, respell_stringized_argument_admissible,
         };
     }
 }
