@@ -664,37 +664,47 @@ int main() { return vfs::f().v - 7 + vfs::M{}.n - 3 + Z{}.n + stays(); }
     assert!(!done.dispositions("m.cpp").contains(&BlockDisposition::Mixed), "{}", done.summary());
 }
 
+fn assert_moving_declarator_moves(tag: &str, body: &str, expected: &str) {
+    let source = format!("{HEADER}#include \"lookup.h\"\n{body}");
+    let files = [("m.cpp", source.as_str()), ("dep/lookup.h", "using namespace legacy;\n")];
+    let done = converge(tag, &files, &one("m.cpp"), "stay legacy::stays");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains(expected), "missing {expected}:\n{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
+}
+
 #[test]
-fn wp323_moving_namespace_function_needs_exact_declarator_placement() {
-    assert_declarator_refusal(
+fn wp323_moving_namespace_function_uses_split_declarator_certification() {
+    assert_moving_declarator_moves(
         "wp323_moving_namespace_function",
         "namespace legacy { namespace detail { StringRef f(); } }
 StringRef detail::f() { return 7; }
 int main() { return detail::f() - 7 + stays(); }
 ",
-        "stay legacy::stays",
-        true,
-        &[("detail::f() {", 9)],
+        "StringRef acme::detail::f() { return 7; }",
     );
 }
 
 #[test]
-fn wp323_moving_namespace_variable_needs_exact_declarator_placement() {
-    assert_declarator_refusal(
+fn wp323_moving_namespace_variable_uses_split_declarator_certification() {
+    assert_moving_declarator_moves(
         "wp323_moving_namespace_variable",
         "namespace legacy { namespace detail { extern StringRef v; } }
 StringRef detail::v = 7;
 int main() { return detail::v - 7 + stays(); }
 ",
-        "stay legacy::stays",
-        true,
-        &[("detail::v =", 9)],
+        "StringRef acme::detail::v = 7;",
     );
 }
 
 #[test]
-fn wp323_named_type_specifiers_need_declarator_evidence() {
-    for (tag, body, declarator) in [
+fn wp323_named_type_specifiers_use_split_declarator_certification() {
+    for (tag, body, expected) in [
         (
             "wp323_qualified_result_type",
             "namespace result { using Value = int; }
@@ -702,7 +712,7 @@ namespace legacy { namespace detail { result::Value f(); } }
 result::Value detail::f() { return 7; }
 int main() { return detail::f() - 7 + stays(); }
 ",
-            ("detail::f() {", 9),
+            "result::Value acme::detail::f() { return 7; }",
         ),
         (
             "wp323_const_named_type",
@@ -710,7 +720,7 @@ int main() { return detail::f() - 7 + stays(); }
 const StringRef detail::v = 7;
 int main() { return detail::v - 7 + stays(); }
 ",
-            ("detail::v =", 9),
+            "const StringRef acme::detail::v = 7;",
         ),
         (
             "wp323_variable_template_declarator",
@@ -718,10 +728,10 @@ int main() { return detail::v - 7 + stays(); }
 template <class T> StringRef detail::v = 7;
 int main() { return detail::v<int> - 7 + stays(); }
 ",
-            ("detail::v =", 9),
+            "template <class T> StringRef acme::detail::v = 7;",
         ),
     ] {
-        assert_declarator_refusal(tag, body, "stay legacy::stays", true, &[declarator]);
+        assert_moving_declarator_moves(tag, body, expected);
     }
 }
 

@@ -458,7 +458,7 @@ fn wp317_instantiation_adl_keeps_the_later_declarator() {
     );
 }
 
-fn wp317_assert_wrapped_declarator_refused(tag: &str, source: &str, stay: &str) {
+fn wp317_assert_wrapped_declarator_moves(tag: &str, source: &str, stay: &str) {
     let done = converge(
         tag,
         &[("m.cpp", source), ("dep/lookup.h", WP317_GUARDED_DEPENDENCY)],
@@ -466,30 +466,23 @@ fn wp317_assert_wrapped_declarator_refused(tag: &str, source: &str, stay: &str) 
         stay,
     );
     let e = engine(&done);
-    assert!(!e.accepted && !e.edited, "{}", done.summary());
-    let name = "detail::hash_value";
-    let lo = source.find(name).unwrap();
-    assert_eq!(
-        e.refusals,
-        [format!("declarator_placement_unknown m.cpp+{lo}..{}", lo + name.len())],
-        "{}",
-        done.summary()
-    );
-    let root = done.fx.tree.root();
-    assert_eq!(
-        clang_image_exit(&root.join("zz_epre"), &root.join("pre-objects"), &one("m.cpp")),
-        Some(0)
-    );
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "m.cpp");
+    assert!(image.contains("int ::acme::detail::hash_value(int a)"), "{image}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{}", done.summary());
+    }
 }
 
 #[test]
-fn wp317_wrapped_root_refuses_in_place_declarator() {
+fn wp317_wrapped_root_certifies_moving_declarator() {
     let source = r#"#include "dep/lookup.h"
 namespace legacy { namespace detail { int hash_value(int); } inline int keep() { return 0; } }
 int detail::hash_value(int a) { return a + legacy::keep(); }
 int main() { return legacy::detail::hash_value(0); }
 "#;
-    wp317_assert_wrapped_declarator_refused(
+    wp317_assert_wrapped_declarator_moves(
         "wp317_wrapped_root_declarator",
         source,
         "stay legacy::keep\n",
@@ -497,14 +490,14 @@ int main() { return legacy::detail::hash_value(0); }
 }
 
 #[test]
-fn wp317_wrapped_owner_reopening_refuses_in_place_declarator() {
+fn wp317_wrapped_owner_reopening_certifies_moving_declarator() {
     let source = r#"#include "dep/lookup.h"
 namespace legacy::detail { int hash_value(int); }
 namespace legacy { namespace detail { inline int keep() { return 0; } } inline int other() { return 0; } }
 int detail::hash_value(int a) { return a + legacy::detail::keep(); }
 int main() { return legacy::detail::hash_value(0) + legacy::other(); }
 "#;
-    wp317_assert_wrapped_declarator_refused(
+    wp317_assert_wrapped_declarator_moves(
         "wp317_wrapped_owner_opening_declarator",
         source,
         "stay legacy::detail::keep\n",

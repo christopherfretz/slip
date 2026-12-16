@@ -532,7 +532,11 @@ pub fn pins_by_class_deferring(
 }
 
 fn can_defer(cause: Cause, reason: Reason) -> bool {
-    matches!((cause, reason), (Cause::SiteRefused, Reason::SpellRejected) | (Cause::Divergent, _))
+    matches!(
+        (cause, reason),
+        (Cause::SiteRefused, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
+            | (Cause::Divergent, _)
+    )
 }
 
 /// WP-404: the `spell_rejected` codes of a reduced [`EditSet`]'s refused sites, from
@@ -563,19 +567,25 @@ pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
     slip_model::hash::content_digest(&encoder.into_bytes())
 }
 
-/// File-text lookup refusals to revisit after this round adopts a pin for
-/// their refused opening. Every refusing reader must record the same exact
-/// blocker. The refusal still prevents publishing the current image.
+/// File-text lookup and declarator-placement refusals to revisit after this
+/// round adopts a pin for their refused opening(s). Every refusing reader must
+/// record the same exact blocker set, and every blocker opening must adopt at
+/// least one fresh pin and not have been retried already. The refusal still
+/// prevents publishing the current image.
 pub fn lookup_retries(
     edit_set: &EditSet,
     adopted: &BTreeSet<Digest>,
     retried: &BTreeSet<Digest>,
-) -> BTreeMap<Place, Digest> {
+) -> BTreeMap<Place, Vec<Digest>> {
     let opening_ids: BTreeSet<_> = edit_set
         .refusals
         .iter()
         .filter_map(|r| {
-            if r.cause != Cause::SiteRefused || r.reason != Reason::StayNotHonoured {
+            let is_opening_refusal = r.cause == Cause::SiteRefused
+                && (r.reason == Reason::StayNotHonoured
+                    || (matches!(r.reason, Reason::MacroBody | Reason::Crossing)
+                        && r.macro_site.is_some()));
+            if !is_opening_refusal {
                 return None;
             }
             let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
@@ -588,36 +598,47 @@ pub fn lookup_retries(
     if opening_ids.is_empty() {
         return BTreeMap::new();
     }
-    let mut receipts: BTreeMap<Place, (Option<Digest>, u64)> = BTreeMap::new();
+    let mut receipts: BTreeMap<Place, (Option<Vec<Digest>>, u64)> = BTreeMap::new();
     for report in &edit_set.reports {
         let Some(place) = report.report.place else { continue };
         let Some(raw) = report.report.message.strip_prefix(LOOKUP_BLOCKER_NOTE.as_bytes()) else {
             continue;
         };
-        let opening = std::str::from_utf8(raw).ok().and_then(Digest::from_hex);
+        let openings = std::str::from_utf8(raw).ok().and_then(|s| {
+            let mut ids = s.split(',').map(Digest::from_hex).collect::<Option<Vec<_>>>()?;
+            if ids.is_empty() {
+                return None;
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            Some(ids)
+        });
         receipts
             .entry(place)
-            .and_modify(|(id, readers)| {
-                if *id != opening {
-                    *id = None;
+            .and_modify(|(ids, readers)| {
+                if *ids != openings {
+                    *ids = None;
                 }
                 *readers += report.observers;
             })
-            .or_insert((opening, report.observers));
+            .or_insert((openings, report.observers));
     }
     edit_set
         .refusals
         .iter()
         .filter_map(|r| {
             if r.cause != Cause::SiteRefused
-                || r.reason != Reason::SpellRejected
+                || !matches!(r.reason, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
                 || r.macro_site.is_some()
             {
                 return None;
             }
             let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
-            let &(Some(opening), readers) = receipts.get(&place)? else { return None };
-            (readers == r.observers && opening_ids.contains(&opening)).then_some((place, opening))
+            let (Some(openings), readers) = receipts.get(&place)? else { return None };
+            (*readers == r.observers
+                && !openings.is_empty()
+                && openings.iter().all(|id| opening_ids.contains(id)))
+            .then(|| (place, openings.clone()))
         })
         .collect()
 }
@@ -831,7 +852,7 @@ mod tests {
             first: vec![],
         });
         let empty = BTreeSet::new();
-        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, blocker)]));
+        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, vec![blocker])]));
         assert!(lookup_retries(&set, &empty, &BTreeSet::from([blocker])).is_empty());
 
         let opening_pins = BTreeSet::from([key(b"a"), key(b"b")]);
@@ -854,7 +875,7 @@ mod tests {
         let lookup = Place { file: 0, lo: 20, hi: 22 };
         let opening = lookup_blocker_id(b"/a.h", 10, 12);
         let other = lookup_blocker_id(b"/a.h", 40, 42);
-        let report = |blocker| Reported {
+        let report = |blocker: &str| Reported {
             report: Report {
                 place: Some(lookup),
                 severity: Severity::Note,
@@ -867,16 +888,91 @@ mod tests {
         set.refusals[0].reason = Reason::StayNotHonoured;
         set.refusals[1].reason = Reason::SpellRejected;
         let empty = BTreeSet::new();
-        set.reports = vec![report(other)];
+        set.reports = vec![report(&other.to_string())];
         assert!(lookup_retries(&set, &empty, &empty).is_empty());
-        set.reports = vec![report(opening)];
-        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, opening)]));
+        set.reports = vec![report(&opening.to_string())];
+        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, vec![opening])]));
 
         set.refusals[1].macro_site = in_macro(true);
         assert!(lookup_retries(&set, &empty, &empty).is_empty());
         set.refusals[1].macro_site = None;
 
+        // A non-opening refusal is never a blocker.
+        set.refusals[0].reason = Reason::NotOwned;
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+
+        // A macro-body opening refusal requires a macro site.
         set.refusals[0].reason = Reason::MacroBody;
+        set.refusals[0].macro_site = None;
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+
+        set.refusals[0].macro_site = in_macro(true);
+        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, vec![opening])]));
+
+        // DeclaratorPlacementUnknown also defers behind a macro-body opening
+        // refusal, while keeping the EditSet refused.
+        set.refusals[1].reason = Reason::DeclaratorPlacementUnknown;
+        let retries = lookup_retries(&set, &empty, &empty);
+        assert_eq!(retries, BTreeMap::from([(lookup, vec![opening])]));
+        let deferred: BTreeSet<Place> = retries.keys().copied().collect();
+        let cured = DirectiveContests::default();
+        let pins = collect_refusal_pins_deferring(&set, &cured, &deferred);
+        assert!(pins.has_blocking_refusal, "deferred refusal still blocks publication");
+        assert!(pins.pin_keys.contains(&key(b"a")));
+        let by_class = pins_by_class_deferring(&set, &cured, &deferred);
+        assert!(!by_class.classes.contains_key(Reason::DeclaratorPlacementUnknown.name()));
+    }
+
+    #[test]
+    fn lookup_retry_requires_every_blocker_in_multi_opening_list() {
+        let mut set = refused();
+        // Give refusal[2] (lo=30) a fresh pin and make both [0] and [2] MacroBody openings.
+        let d_key = key(b"d");
+        set.refusals[0].reason = Reason::MacroBody;
+        set.refusals[0].macro_site = in_macro(true);
+        set.refusals[1].reason = Reason::DeclaratorPlacementUnknown;
+        set.refusals[1].macro_site = None;
+        set.refusals[2].reason = Reason::MacroBody;
+        set.refusals[2].macro_site = in_macro(true);
+        set.pins[2].pins = vec![d_key];
+
+        let lookup = Place { file: 0, lo: 20, hi: 22 };
+        let o1 = lookup_blocker_id(b"/a.h", 10, 12);
+        let o2 = lookup_blocker_id(b"/a.h", 30, 32);
+        let mut sorted = vec![o1, o2];
+        sorted.sort_unstable();
+        set.reports = vec![Reported {
+            report: Report {
+                place: Some(lookup),
+                severity: Severity::Note,
+                message: format!("{LOOKUP_BLOCKER_NOTE}{o2},{o1}").into_bytes(),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        }];
+        let empty = BTreeSet::new();
+        assert_eq!(
+            lookup_retries(&set, &empty, &empty),
+            BTreeMap::from([(lookup, sorted.clone())])
+        );
+        // If either opening was already retried, the site is no longer deferred.
+        assert!(lookup_retries(&set, &empty, &BTreeSet::from([o1])).is_empty());
+        assert!(lookup_retries(&set, &empty, &BTreeSet::from([o2])).is_empty());
+        // If either opening adds no fresh pin, the site is no longer deferred.
+        assert!(lookup_retries(&set, &BTreeSet::from([d_key]), &empty).is_empty());
+        // If observers disagree on the blocker list, fail closed.
+        set.refusals[1].observers = 2;
+        set.reports.push(Reported {
+            report: Report {
+                place: Some(lookup),
+                severity: Severity::Note,
+                message: format!("{LOOKUP_BLOCKER_NOTE}{o1}").into_bytes(),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        });
         assert!(lookup_retries(&set, &empty, &empty).is_empty());
     }
 
