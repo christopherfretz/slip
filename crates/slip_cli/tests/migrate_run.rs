@@ -3136,3 +3136,9 @@ int use() { return marker() + keep(); }
     assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
     wp343_verified(tag, &report, &patch);
 }
+
+#[path = "migrate_run/zz_review_243.rs"]
+mod zz_review_243;
+
+#[path = "migrate_run/zz_review_243r2.rs"]
+mod zz_review_243r2;
