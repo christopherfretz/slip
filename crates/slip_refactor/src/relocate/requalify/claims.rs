@@ -334,9 +334,28 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     } else {
         None
     };
-    let partial_move = partial_paths
-        .as_ref()
-        .and_then(|(from, to)| world.identity_move(NamespaceRename { from, to }));
+    let projection =
+        partial_paths.as_ref().map(|(from, to)| world.identity_move(NamespaceRename { from, to }));
+    let (partial_move, conflicts) = match projection {
+        Some(Ok(projection)) => (Some(projection), None),
+        Some(Err(blockers)) if !blockers.is_empty() => {
+            let units = blockers
+                .entities
+                .into_iter()
+                .map(|d| keys.unit_id(d).ok())
+                .collect::<Option<BTreeSet<_>>>();
+            let openings = blockers
+                .openings
+                .into_iter()
+                .map(|opening| {
+                    let (file, lo, hi) = world.opening_anchor_range(unit, opening)?;
+                    Some(lookup_blocker_id(&files(file)?.path, lo, hi))
+                })
+                .collect::<Option<BTreeSet<_>>>();
+            (None, units.zip(openings))
+        }
+        _ => (None, None),
+    };
     let mut ns_cache = NsCache::new(rule);
     // The units each paired nominee holds ([`nominee_units_of`]), built on first use.
     let mut nominee_units: HashMap<(DeclId, bool), Vec<DeclId>> = HashMap::new();
@@ -365,6 +384,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         rooted_via,
         fallen_unseen,
         mut judge_offers,
+        mut dependent_sites,
     ) = loop {
         let (
             classifier,
@@ -403,6 +423,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         let mut bodies_at: HashMap<Site, BodySite> = HashMap::new();
         let mut body_edits: HashSet<Site> = HashSet::new();
         let mut judge_offers = HashMap::new();
+        let mut dependent_sites = HashSet::new();
         for row in &rows {
             if let Some(site) = row.landing
                 && !matches!(row.proposal, Proposal::Prefix | Proposal::Tail)
@@ -743,6 +764,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             ) && spell::split_lookup_site(&ask)
                             {
                                 lookup_blocker = split_blocker;
+                            }
+                            if collect
+                                && conflicts.is_some()
+                                && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
+                                && spell::retryable_dependent(&ask)
+                            {
+                                dependent_sites.insert(row.id);
                             }
                             if collect {
                                 offer = if matches!(
@@ -1195,6 +1223,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             kept_rooted.into_iter().flat_map(|(_, via)| via).collect::<HashSet<DeclId>>(),
             fallen_unseen.into_iter().collect::<HashMap<DeclId, Vec<Vec<u8>>>>(),
             judge_offers,
+            dependent_sites,
         );
     };
     for (file, lo, hi, note) in notes {
@@ -1254,9 +1283,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
     for (k, group) in groups {
-        if !judge_offers.is_empty() && group.len() != 1 {
+        if group.len() != 1 {
             for claim in &group {
                 judge_offers.remove(&claim.anchor);
+                dependent_sites.remove(&claim.anchor);
             }
         }
         if let Some(c) = settle(group, &mut counters)? {
@@ -1465,6 +1495,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 )?;
                 if let Some(cause) = none_cause {
                     builder.push_note(file, lo, hi, format!("{PIN_NONE_NOTE}{cause}").into_bytes());
+                }
+                // WP-455: delay evidence only for the sole plain claim.
+                if !taken
+                    && votes == 1
+                    && tier == tiers::T0
+                    && offer.is_none()
+                    && matches!(why, Why::Spell(SpellRejected::AnchorUnnamed))
+                    && dependent_sites.contains(&c.anchor)
+                    && let Some((entities, openings)) = &conflicts
+                {
+                    builder.push_note(
+                        file,
+                        lo,
+                        hi,
+                        super::super::harness::dependent_note(entities, openings),
+                    );
                 }
                 // WP-404: the `spell_rejected` code, noted at the site for the run's
                 // explanation (diagnostic only).

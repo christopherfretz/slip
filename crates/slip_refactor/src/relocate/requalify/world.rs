@@ -30,7 +30,10 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
-use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::ast::types::Nns;
+use slip_kiln::kiln::definition_lookup::{
+    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename,
+};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Stance, tiers};
@@ -105,6 +108,23 @@ pub struct HViolation {
     pub pi: Side,
     /// σ of its unit.
     pub sigma: Side,
+}
+
+/// Transient placement blockers that prevented [`World::identity_move`] from
+/// constructing a selective [`DeclIdentityMove`] for this round.
+#[derive(Debug, Default)]
+pub(super) struct IdentityMoveBlockers {
+    /// Entities with written declarations on both `S` and `M`.
+    pub(super) entities: HashSet<DeclId>,
+    /// Refused openings holding a primary/originating template whose
+    /// specialization moved (`SpecializationWithoutTemplate`).
+    pub(super) openings: HashSet<DeclId>,
+}
+
+impl IdentityMoveBlockers {
+    pub(super) fn is_empty(&self) -> bool {
+        self.entities.is_empty() && self.openings.is_empty()
+    }
 }
 
 /// The placement world of one unit under one plan.
@@ -278,28 +298,33 @@ impl<'u> World<'u> {
         (roots, nested)
     }
 
-    /// Whether `d` lies under an opening the plan refuses (WP-253, §11.3
-    /// `contested_refused`, coordinator's ruling 3): any opening on the lexical
-    /// chain from the one that holds `d` up to its root, the root included. The
-    /// chain runs through linkage and `export` blocks between openings, as
-    /// [`World::root_of`] does (WP-253 F2).
-    pub(in crate::relocate) fn in_refused(&self, d: DeclId) -> bool {
+    /// The refused opening that holds `d`, if any (WP-253, §11.3
+    /// `contested_refused`, coordinator's ruling 3): the first refused opening
+    /// on the lexical chain from the one that holds `d` up to its root, the
+    /// root included. The chain runs through linkage and `export` blocks
+    /// between openings, as [`World::root_of`] does (WP-253 F2).
+    pub(super) fn refused_opening_of(&self, d: DeclId) -> Option<DeclId> {
         if self.refused.is_empty() {
-            return false;
+            return None;
         }
         let ast = self.ast;
         let mut cur = self.opening_of(d);
         for _ in 0..MAX_CTX {
-            let Some(x) = cur else { return false };
+            let x = cur?;
             if self.refused.contains(&x) {
-                return true;
+                return Some(x);
             }
             if self.roots.contains_key(&x) || ast.decls.get(x).kind() == DeclKind::TranslationUnit {
-                return false;
+                return None;
             }
             cur = ast.decls.lexical_ctx(x);
         }
-        false
+        None
+    }
+
+    /// Whether `d` lies under an opening the plan refuses (WP-253).
+    pub(in crate::relocate) fn in_refused(&self, d: DeclId) -> bool {
+        self.refused_opening_of(d).is_some()
     }
 
     /// π of the root opening `d` (`None` if `d` is no root opening).
@@ -340,17 +365,20 @@ impl<'u> World<'u> {
             && !self.has_refused_openings()
     }
 
-    /// Encode the planned sides of written entities. Selecting a namespace
-    /// would select its entire subtree, including members in retained segments.
+    /// Encode the planned sides of written entities. A nonempty error
+    /// identifies all entities placed on both sides and any refused openings
+    /// holding a primary template whose specialization moves. No other failure
+    /// justifies delaying a pin.
     pub(super) fn identity_move<'a>(
-        &self,
+        &mut self,
         rename: NamespaceRename<'a>,
-    ) -> Option<DeclIdentityMove<'a>>
+    ) -> Result<DeclIdentityMove<'a>, IdentityMoveBlockers>
     where
         'u: 'a,
     {
         let ast = self.ast;
         let mut placements = HashMap::new();
+        let mut conflicts = HashSet::new();
         for decl in ast.decls.ids() {
             if is_synthetic_or_invalid(ast, decl)
                 || ast.decl_extents.get(decl).is_none()
@@ -376,25 +404,129 @@ impl<'u> World<'u> {
             }
             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
             let side = self.compute_side(decl);
-            if side == Side::Out || placements.insert(entity, side).is_some_and(|old| old != side) {
-                return None;
+            if side == Side::Out {
+                return Err(IdentityMoveBlockers::default());
             }
+            if placements.insert(entity, side).is_some_and(|old| old != side) {
+                conflicts.insert(entity);
+            }
+        }
+        if !conflicts.is_empty() {
+            let Some(openings) = self.missing_template_openings(&placements, &conflicts) else {
+                return Err(IdentityMoveBlockers::default());
+            };
+            return Err(IdentityMoveBlockers { entities: conflicts, openings });
         }
         let mut moved = Vec::new();
         let mut retained = Vec::new();
-        for (entity, side) in placements {
+        let mut using_scopes = HashSet::new();
+        for (&entity, &side) in &placements {
             if side == Side::M {
                 moved.push(entity);
+                if ast.decls.get(entity).kind() == DeclKind::Using
+                    && let Some(q) = ast.using_qualifier(entity)
+                    && let Nns::Namespace { ns, .. } = ast.types.nns_view(q)
+                {
+                    using_scopes.insert(ast.primary_context(ns));
+                }
             } else if ast.partial_spec_info(entity).is_some() || ast.spec_info(entity).is_some() {
                 retained.push(entity);
             }
         }
         if moved.is_empty() {
-            return None;
+            return Err(IdentityMoveBlockers::default());
+        }
+        // A shadow's identity includes the namespace of its written
+        // qualifier. Selecting it selects the entire subtree, so require
+        // a nested namespace with every opening and segment moving.
+        for ns in using_scopes {
+            if self.root_of(ns).is_some_and(|root| root != ns)
+                && ast
+                    .redecls_of(ns)
+                    .all(|d| !self.in_refused(d) && self.opening_sides(d) == (false, true))
+            {
+                moved.push(ns);
+            }
         }
         moved.sort_unstable();
         retained.sort_unstable();
-        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).ok()
+        match DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained) {
+            Ok(plan) => Ok(plan),
+            Err(DeclIdentityMoveError::SpecializationWithoutTemplate(_)) => {
+                match self.missing_template_openings(&placements, &conflicts) {
+                    Some(openings) if !openings.is_empty() => {
+                        Err(IdentityMoveBlockers { entities: HashSet::new(), openings })
+                    }
+                    _ => Err(IdentityMoveBlockers::default()),
+                }
+            }
+            Err(_) => Err(IdentityMoveBlockers::default()),
+        }
+    }
+
+    /// For every moving specialization whose primary/originating template is
+    /// not moving (and not already in `conflicts`), require that every written
+    /// declaration of that template in the source namespace sits in a refused
+    /// opening, and return those refused openings. Returns `None` if any such
+    /// template is stayed outside a refused opening.
+    fn missing_template_openings(
+        &self,
+        placements: &HashMap<DeclId, Side>,
+        conflicts: &HashSet<DeclId>,
+    ) -> Option<HashSet<DeclId>> {
+        let ast = self.ast;
+        let mut openings = HashSet::new();
+        for (&entity, &side) in placements {
+            if side != Side::M
+                || conflicts.contains(&entity)
+                || (ast.partial_spec_info(entity).is_none() && ast.spec_info(entity).is_none())
+            {
+                continue;
+            }
+            let mut cur = entity;
+            for _ in 0..MAX_CTX {
+                let next = if let Some((_, p)) = ast.partial_spec_info(cur) {
+                    p.template
+                } else if let Some((_, s)) = ast.spec_info(cur) {
+                    if ast.partial_spec_info(s.from).is_some() { s.from } else { s.template }
+                } else {
+                    break;
+                };
+                let owner = ast.entity_key(ast.described_template(next).unwrap_or(next));
+                if conflicts.contains(&owner) || placements.get(&owner) == Some(&Side::M) {
+                    cur = owner;
+                    continue;
+                }
+                let mut saw_redecl = false;
+                for redecl in ast.redecls_of(owner) {
+                    if is_synthetic_or_invalid(ast, redecl) || self.root_of(redecl).is_none() {
+                        continue;
+                    }
+                    saw_redecl = true;
+                    openings.insert(self.refused_opening_of(redecl)?);
+                }
+                if !saw_redecl {
+                    return None;
+                }
+                break;
+            }
+        }
+        Some(openings)
+    }
+
+    /// The physical anchor range of a refused opening (same anchor `plan_blocks`
+    /// writes its refusal at).
+    pub(super) fn opening_anchor_range(
+        &self,
+        unit: &Unit<'_>,
+        opening: DeclId,
+    ) -> Option<(FileId, u64, u64)> {
+        let extent = self.ast.decl_extents.get(opening)?;
+        let (open_file, open_offset) = opening_start(self.sm, extent.full)?;
+        let close = opening_file_span(self.sm, extent.full).map(|(_, _, hi)| hi);
+        let (file, lo, hi, _, _) =
+            opening_anchor(unit, extent.full.lo, open_file, open_offset, close);
+        Some((file, lo, hi))
     }
 
     pub(super) fn has_wrapped_openings(&self) -> bool {
@@ -412,12 +544,7 @@ impl<'u> World<'u> {
         if self.refused.len() != 1 || !self.roots.contains_key(&root) {
             return None;
         }
-        let extent = self.ast.decl_extents.get(root)?;
-        let (open_file, open_offset) = opening_start(self.sm, extent.full)?;
-        let close = opening_file_span(self.sm, extent.full).map(|(_, _, hi)| hi);
-        let (file, lo, hi, _, _) =
-            opening_anchor(unit, extent.full.lo, open_file, open_offset, close);
-        Some((file, lo, hi))
+        self.opening_anchor_range(unit, root)
     }
 
     /// Every opening the plan renames, along with its W1 runs when it wraps.
@@ -844,6 +971,7 @@ mod tests {
         .unwrap();
         let observer = tree.observer("a.cpp", "c++20", &[]);
         let mut options = ParseOptions::default();
+        options.pp_record = true;
         options.written = true;
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
         let (_, ran) = tree
@@ -884,5 +1012,271 @@ mod tests {
             })
             .unwrap();
         ran.unwrap();
+    }
+
+    /// WP-455 (F2 MA/MB): a moving explicit specialization whose staying
+    /// primary template sits outside any refused opening must return an empty
+    /// blocker set (no retry), both on the `SpecializationWithoutTemplate`
+    /// path (even when another staying primary sits in a refused opening) and
+    /// on the placement-conflict path.
+    #[test]
+    fn wp455_missing_template_outside_refused_opening_rejects_blocker_set() {
+        let scratch = Scratch::in_test_root_or_temp("wp455-missing-template").unwrap();
+        let ro = b"#pragma once\nnamespace legacy { template <class T> struct B; int shared(); }\n";
+        let main_a = b"#include \"dep/ro.h\"\n\
+            namespace legacy { template <class T> struct A; }\n\
+            namespace legacy {\n\
+              template <> struct A<int> { static int v() { return 1; } };\n\
+              template <> struct B<int> { static int v() { return 2; } };\n\
+            }\n";
+        let main_b = b"#include \"dep/ro.h\"\n\
+            namespace legacy {\n\
+              int shared() { return 1; }\n\
+              template <> struct B<int> { static int v() { return 2; } };\n\
+            }\n";
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
+
+        for (tag, source, refuse_first_in_main) in
+            [("ma", main_a.as_slice(), true), ("mb", main_b.as_slice(), false)]
+        {
+            let tree = Tree::new(&scratch, tag, &[("dep/ro.h", ro), ("a.cpp", source)]).unwrap();
+            let observer = tree.observer("a.cpp", "c++20", &[]);
+            let mut options = ParseOptions::default();
+            options.pp_record = true;
+            options.written = true;
+            let (_, ran) = tree
+                .parse(&observer, &options, |unit| {
+                    let main_file = unit.main_file().unwrap();
+                    let inputs = unit.inputs();
+                    let main_ref = inputs.iter().find(|f| f.path.ends_with(b"a.cpp")).unwrap();
+                    let ro_ref = inputs.iter().find(|f| f.path.ends_with(b"dep/ro.h")).unwrap();
+                    let own = Ownership {
+                        owned: vec![main_ref.path.clone()],
+                        readonly: vec![ro_ref.path.clone()],
+                        rebuilt: vec![],
+                    };
+                    let mut builder = MigrateClaimBuilder::new();
+                    let main_roots: Vec<_> = unit
+                        .ast()
+                        .namespace_defs()
+                        .filter(|d| {
+                            unit.ast()
+                                .decl_extents
+                                .get(d.decl)
+                                .and_then(|e| opening_start(unit.sm(), e.full))
+                                .is_some_and(|(f, _)| f == main_file)
+                        })
+                        .collect();
+                    let rename_idx = usize::from(refuse_first_in_main);
+                    if refuse_first_in_main {
+                        let ext = unit.ast().decl_extents.get(main_roots[0].decl).unwrap();
+                        let (of, off) = opening_start(unit.sm(), ext.full).unwrap();
+                        let close = opening_file_span(unit.sm(), ext.full).map(|(_, _, hi)| hi);
+                        let (at, lo, hi, _, _) = opening_anchor(unit, ext.full.lo, of, off, close);
+                        builder
+                            .push_refuse(
+                                at,
+                                lo,
+                                hi,
+                                Reason::StayNotHonoured,
+                                vec![],
+                                vec![],
+                                tiers::T0,
+                                None,
+                                &|id| (id == main_file).then(|| main_ref.clone()),
+                            )
+                            .unwrap();
+                    }
+                    let rename_ext =
+                        unit.ast().decl_extents.get(main_roots[rename_idx].decl).unwrap();
+                    let (rf, rlo) = unit.sm().offset_of(rename_ext.name.lo).unwrap();
+                    let (_, rhi) = unit.sm().offset_of(rename_ext.name.hi).unwrap();
+                    builder
+                        .push_replace(
+                            rf,
+                            u64::from(rlo),
+                            u64::from(rhi),
+                            vec![slip_model::Piece::Literal(b"acme".to_vec())],
+                            vec![],
+                            tiers::T0,
+                            None,
+                            &|id| (id == main_file).then(|| main_ref.clone()),
+                        )
+                        .unwrap();
+                    let mut world = World::build(unit, &rule, &own, &builder).unwrap();
+                    let blockers = world.identity_move(rename).unwrap_err();
+                    assert!(
+                        blockers.is_empty(),
+                        "{tag}: primary outside refused opening must yield empty blockers: {blockers:?}"
+                    );
+                })
+                .unwrap();
+            ran.unwrap();
+        }
+    }
+
+    /// WP-455 (F2 ME/MG): `using_scopes` in `World::identity_move` must never
+    /// move a nested namespace with a refused opening (ME) and must never move
+    /// the root namespace itself even when a wrapped root has a moving header
+    /// (MG).
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exercises both refused nested opening (ME) and wrapped root (MG) using-qualifiers"
+    )]
+    fn wp455_using_qualifier_never_selects_refused_or_root_namespace() {
+        use super::super::super::blocks::{RootSegment, RootSegments};
+
+        let scratch = Scratch::in_test_root_or_temp("wp455-using-scopes").unwrap();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
+
+        // ME: nested `detail` opening inside a renamed root is refused; its
+        // `using detail::g;` must not add `detail` to `moved`.
+        let tree_e = Tree::new(
+            &scratch,
+            "me",
+            &[(
+                "e.cpp",
+                b"namespace legacy {\n  namespace detail { int g(int x) { return x; } }\n  using detail::g;\n}\n",
+            )],
+        )
+        .unwrap();
+        let obs_e = tree_e.observer("e.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        let (_, ran_e) = tree_e
+            .parse(&obs_e, &options, |unit| {
+                let file = unit.main_file().unwrap();
+                let input = &unit.inputs()[0];
+                let own = Ownership {
+                    owned: vec![input.path.clone()],
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let mut builder = MigrateClaimBuilder::new();
+                let defs: Vec<_> = unit.ast().namespace_defs().collect();
+                let root = defs[0].decl;
+                let detail = defs[1].decl;
+                let root_ext = unit.ast().decl_extents.get(root).unwrap();
+                let (rf, rlo) = unit.sm().offset_of(root_ext.name.lo).unwrap();
+                let (_, rhi) = unit.sm().offset_of(root_ext.name.hi).unwrap();
+                builder
+                    .push_replace(
+                        rf,
+                        u64::from(rlo),
+                        u64::from(rhi),
+                        vec![slip_model::Piece::Literal(b"acme".to_vec())],
+                        vec![],
+                        tiers::T0,
+                        None,
+                        &|id| (id == file).then(|| input.clone()),
+                    )
+                    .unwrap();
+                let detail_ext = unit.ast().decl_extents.get(detail).unwrap();
+                let (df, doff) = opening_start(unit.sm(), detail_ext.full).unwrap();
+                let dclose = opening_file_span(unit.sm(), detail_ext.full).map(|(_, _, hi)| hi);
+                let (dat, dlo, dhi, _, _) =
+                    opening_anchor(unit, detail_ext.full.lo, df, doff, dclose);
+                builder
+                    .push_refuse(
+                        dat,
+                        dlo,
+                        dhi,
+                        Reason::MacroBody,
+                        vec![],
+                        vec![],
+                        tiers::T0,
+                        None,
+                        &|id| (id == file).then(|| input.clone()),
+                    )
+                    .unwrap();
+                let mut world = World::build(unit, &rule, &own, &builder).unwrap();
+                let plan = world.identity_move(rename).unwrap();
+                let unmoved =
+                    DeclIdentityMove::new(unit.ast(), unit.sm(), rename, &[], &[]).unwrap();
+                assert_eq!(
+                    plan.entity_key(detail).unwrap(),
+                    unmoved.entity_key(detail).unwrap(),
+                    "refused nested namespace must not be added to moved"
+                );
+            })
+            .unwrap();
+        ran_e.unwrap();
+
+        // MG: wrapped root opening has `opening_sides(root) == (false, true)`
+        // and contains a staying member alongside `using legacy::moved_fn;`.
+        // Selecting the root namespace itself would illegally move `stayed`.
+        let tree_g = Tree::new(
+            &scratch,
+            "mg",
+            &[(
+                "g.cpp",
+                b"namespace legacy {\n  int stayed() { return 1; }\n  int moved_fn() { return 2; }\n  namespace sub { using legacy::moved_fn; }\n}\n",
+            )],
+        )
+        .unwrap();
+        let obs_g = tree_g.observer("g.cpp", "c++20", &[]);
+        let (_, ran_g) = tree_g
+            .parse(&obs_g, &options, |unit| {
+                let file = unit.main_file().unwrap();
+                let input = &unit.inputs()[0];
+                let own = Ownership {
+                    owned: vec![input.path.clone()],
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let mut builder = MigrateClaimBuilder::new();
+                let ast = unit.ast();
+                let root = ast.namespace_defs().next().unwrap().decl;
+                let root_ext = ast.decl_extents.get(root).unwrap();
+                let (rf, rlo) = unit.sm().offset_of(root_ext.name.lo).unwrap();
+                let (_, rhi) = unit.sm().offset_of(root_ext.name.hi).unwrap();
+                builder
+                    .push_replace(
+                        rf,
+                        u64::from(rlo),
+                        u64::from(rhi),
+                        vec![slip_model::Piece::Literal(b"acme".to_vec())],
+                        vec![],
+                        tiers::T0,
+                        None,
+                        &|id| (id == file).then(|| input.clone()),
+                    )
+                    .unwrap();
+                let stayed = ast.decls.members(root).next().unwrap();
+                let stayed_ext = ast.decl_extents.get(stayed).unwrap().full;
+                let (_, body_lo, body_hi) = opening_file_span(unit.sm(), root_ext.full).unwrap();
+                let (_, slo) = unit.sm().offset_of(stayed_ext.lo).unwrap();
+                let (_, shi) = unit.sm().offset_of(stayed_ext.hi).unwrap();
+                let (slo, shi) = (u64::from(slo), u64::from(shi));
+                builder.set_root_segments(
+                    root,
+                    RootSegments {
+                        file,
+                        body_lo,
+                        body_hi,
+                        segments: vec![
+                            RootSegment { lo: body_lo, hi: slo, side: Side::M },
+                            RootSegment { lo: slo, hi: shi, side: Side::S },
+                            RootSegment { lo: shi, hi: body_hi, side: Side::M },
+                        ],
+                        wraps: vec![],
+                        first_cut: None,
+                    },
+                );
+                let mut world = World::build(unit, &rule, &own, &builder).unwrap();
+                let plan = world.identity_move(rename).unwrap();
+                let unmoved = DeclIdentityMove::new(ast, unit.sm(), rename, &[], &[]).unwrap();
+                assert_eq!(
+                    plan.entity_key(stayed).unwrap(),
+                    unmoved.entity_key(stayed).unwrap(),
+                    "root namespace must never enter moved and sweep staying members"
+                );
+            })
+            .unwrap();
+        ran_g.unwrap();
     }
 }

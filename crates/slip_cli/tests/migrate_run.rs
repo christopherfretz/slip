@@ -2475,6 +2475,9 @@ mod wp218_split_lookup;
 #[path = "migrate_run/wp438_judge.rs"]
 mod wp438_judge;
 
+#[path = "migrate_run/wp455_dependent.rs"]
+mod wp455_dependent;
+
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
 
