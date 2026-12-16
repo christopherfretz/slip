@@ -552,6 +552,76 @@ pub fn spell_rejected_codes(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<Stri
     out
 }
 
+/// A replacement at this exact argument site relies on the split stringization certificate.
+pub const STRINGIZED_SPLIT_NOTE: &[u8] = b"stringized split certificate";
+
+pub(super) const LOOKUP_BLOCKER_NOTE: &str = "lookup waits for opening: ";
+
+pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
+    let mut encoder = slip_model::wire::Encoder::new();
+    encoder.bytes(path).uv(lo).uv(hi);
+    slip_model::hash::content_digest(&encoder.into_bytes())
+}
+
+/// File-text lookup refusals to revisit after this round adopts a pin for
+/// their refused opening. Every refusing reader must record the same exact
+/// blocker. The refusal still prevents publishing the current image.
+pub fn lookup_retries(
+    edit_set: &EditSet,
+    adopted: &BTreeSet<Digest>,
+    retried: &BTreeSet<Digest>,
+) -> BTreeMap<Place, Digest> {
+    let opening_ids: BTreeSet<_> = edit_set
+        .refusals
+        .iter()
+        .filter_map(|r| {
+            if r.cause != Cause::SiteRefused || r.reason != Reason::StayNotHonoured {
+                return None;
+            }
+            let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
+            let pins = edit_set.pins_of(PinSite::Range(place))?;
+            let file = edit_set.files.get(usize::try_from(place.file).ok()?)?;
+            let id = lookup_blocker_id(&file.path, r.lo, r.hi);
+            (pins.iter().any(|pin| !adopted.contains(pin)) && !retried.contains(&id)).then_some(id)
+        })
+        .collect();
+    if opening_ids.is_empty() {
+        return BTreeMap::new();
+    }
+    let mut receipts: BTreeMap<Place, (Option<Digest>, u64)> = BTreeMap::new();
+    for report in &edit_set.reports {
+        let Some(place) = report.report.place else { continue };
+        let Some(raw) = report.report.message.strip_prefix(LOOKUP_BLOCKER_NOTE.as_bytes()) else {
+            continue;
+        };
+        let opening = std::str::from_utf8(raw).ok().and_then(Digest::from_hex);
+        receipts
+            .entry(place)
+            .and_modify(|(id, readers)| {
+                if *id != opening {
+                    *id = None;
+                }
+                *readers += report.observers;
+            })
+            .or_insert((opening, report.observers));
+    }
+    edit_set
+        .refusals
+        .iter()
+        .filter_map(|r| {
+            if r.cause != Cause::SiteRefused
+                || r.reason != Reason::SpellRejected
+                || r.macro_site.is_some()
+            {
+                return None;
+            }
+            let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
+            let &(Some(opening), readers) = receipts.get(&place)? else { return None };
+            (readers == r.observers && opening_ids.contains(&opening)).then_some((place, opening))
+        })
+        .collect()
+}
+
 /// WP-404: the class of a `spell_rejected` site with `codes`,
 /// `spell_rejected:<code>` (codes comma-separated when observers disagree;
 /// `spell_rejected:unnoted` with none).
@@ -703,8 +773,8 @@ pub fn count_edit_set_refusals(edit_set: &EditSet) -> RoundRefusalCounts {
 mod tests {
     use super::*;
     use slip_model::FileRef;
-    use slip_model::edits::{MacroSite, PinEntry, Side};
-    use slip_model::editset::{Edit, InsertRefusal, Refusal, SCHEME, SetInsertions};
+    use slip_model::edits::{MacroSite, PinEntry, Report, Severity, Side};
+    use slip_model::editset::{Edit, InsertRefusal, Refusal, Reported, SCHEME, SetInsertions};
 
     fn key(name: &[u8]) -> Digest {
         slip_model::hash::content_digest(name)
@@ -741,6 +811,73 @@ mod tests {
 
     fn in_macro(yes: bool) -> Option<MacroSite> {
         yes.then(|| MacroSite { name_start: 0, name: b"M".to_vec() })
+    }
+
+    #[test]
+    fn lookup_retry_requires_a_new_pin_for_the_named_opening() {
+        let mut set = refused();
+        set.refusals[0].reason = Reason::StayNotHonoured;
+        set.refusals[1].reason = Reason::SpellRejected;
+        let lookup = Place { file: 0, lo: 20, hi: 22 };
+        let blocker = lookup_blocker_id(b"/a.h", 10, 12);
+        set.reports.push(Reported {
+            report: Report {
+                place: Some(lookup),
+                severity: Severity::Note,
+                message: format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes(),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        });
+        let empty = BTreeSet::new();
+        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, blocker)]));
+        assert!(lookup_retries(&set, &empty, &BTreeSet::from([blocker])).is_empty());
+
+        let opening_pins = BTreeSet::from([key(b"a"), key(b"b")]);
+        assert!(lookup_retries(&set, &opening_pins, &empty).is_empty());
+        assert!(
+            pins_by_class(&set).spell_keys.contains_key(&key(b"b")),
+            "the lookup refusal keeps its ordinary pin",
+        );
+
+        set.refusals[1].observers = 2;
+        assert!(
+            lookup_retries(&set, &empty, &empty).is_empty(),
+            "an uncovered reader blocks retry"
+        );
+    }
+
+    #[test]
+    fn wp218_lookup_retry_rejects_foreign_openings_macro_sites_and_other_refusals() {
+        let mut set = refused();
+        let lookup = Place { file: 0, lo: 20, hi: 22 };
+        let opening = lookup_blocker_id(b"/a.h", 10, 12);
+        let other = lookup_blocker_id(b"/a.h", 40, 42);
+        let report = |blocker| Reported {
+            report: Report {
+                place: Some(lookup),
+                severity: Severity::Note,
+                message: format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes(),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        };
+        set.refusals[0].reason = Reason::StayNotHonoured;
+        set.refusals[1].reason = Reason::SpellRejected;
+        let empty = BTreeSet::new();
+        set.reports = vec![report(other)];
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        set.reports = vec![report(opening)];
+        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, opening)]));
+
+        set.refusals[1].macro_site = in_macro(true);
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        set.refusals[1].macro_site = None;
+
+        set.refusals[0].reason = Reason::MacroBody;
+        assert!(lookup_retries(&set, &empty, &empty).is_empty());
     }
 
     /// A refused set (macro viability §3.5, M-0): `a` is pinned by a macro site
