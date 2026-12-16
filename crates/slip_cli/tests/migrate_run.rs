@@ -2994,3 +2994,9 @@ mod wp190_old_directive;
 
 #[path = "migrate_run/wp217_placement.rs"]
 mod wp217_placement;
+
+#[path = "migrate_run/zz_wp217_probes.rs"]
+mod zz_wp217_probes;
+
+#[path = "migrate_run/zz_wp217_r2_probes.rs"]
+mod zz_wp217_r2_probes;
