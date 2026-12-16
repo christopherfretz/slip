@@ -347,6 +347,28 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         tracks.push(track);
     }
 
+    // Fail closed on owned C/C++ source files the run never compiles (neither
+    // as a selected main file nor as an included survey input). An uncompiled
+    // owned defining file would go out of sync with moved headers; the target
+    // states its closure by compiling the file, narrowing `--owned`, or marking
+    // non-compiled directories `--readonly`.
+    let uncompiled = uncompiled_owned_sources(&ownership, &tracks)?;
+    if !uncompiled.is_empty() {
+        let shown = uncompiled.len().min(50);
+        let _ = writeln!(
+            err,
+            "slip: migrate run: closure_gap: {} owned source file(s) not compiled by the run:",
+            uncompiled.len(),
+        );
+        for path in &uncompiled[..shown] {
+            let _ = writeln!(err, "  {}", path.display());
+        }
+        if uncompiled.len() > shown {
+            let _ = writeln!(err, "  ... and {} more", uncompiled.len() - shown);
+        }
+        return Ok(status::USAGE);
+    }
+
     // Synthetic transform request shared across rounds (all rounds share rule & ownership).
     let transform = Transform {
         kind: TransformKind::Script,
@@ -1445,13 +1467,19 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
             .iter()
             .map(|(k, n)| if n.is_empty() { k.to_string() } else { format!("{n}={k}") })
             .collect();
-        let at =
-            w.at.as_ref()
-                .map(|(f, o)| format!("{}@{o}", String::from_utf8_lossy(f)))
-                .unwrap_or_default();
+        let loc = if w.rule == Some(slip_model::migrate::StayReason::S2DeclaredOnly) {
+            let decl = w.at.as_ref().map(|(f, _)| String::from_utf8_lossy(f)).unwrap_or_default();
+            format!("decl={decl}")
+        } else {
+            let at =
+                w.at.as_ref()
+                    .map(|(f, o)| format!("{}@{o}", String::from_utf8_lossy(f)))
+                    .unwrap_or_default();
+            format!("at={at}")
+        };
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\t{}\tvia={}:{}\tat={at}",
+            "{}\t{}\t{}\t{}\tvia={}:{}\t{loc}",
             w.rule.map_or("-", stay_rule_name),
             w.arm,
             w.name,
@@ -1461,6 +1489,81 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
         );
     }
     out
+}
+
+fn is_c_or_cxx_source(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("c" | "cc" | "cpp" | "cxx" | "c++" | "C")
+    )
+}
+
+fn collect_uncompiled_owned_sources(
+    path: &Path,
+    ownership: &Ownership,
+    compiled: &BTreeSet<Vec<u8>>,
+    out: &mut BTreeSet<PathBuf>,
+) -> Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
+    };
+    if meta.file_type().is_dir() {
+        if path.file_name().is_some_and(|n| n == ".git") {
+            return Ok(());
+        }
+        let entries =
+            fs::read_dir(path).map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+            collect_uncompiled_owned_sources(&entry.path(), ownership, compiled, out)?;
+        }
+        return Ok(());
+    }
+    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.file_type().is_symlink() {
+        // Avoid walking symlinked directories; check only symlinks resolving to regular files.
+        let Ok(target_meta) = fs::metadata(path) else {
+            return Ok(());
+        };
+        if !target_meta.is_file() {
+            return Ok(());
+        }
+    }
+    if !is_c_or_cxx_source(path) {
+        return Ok(());
+    }
+    let canon = slip_spelling::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+    let canon_bytes = canon.as_os_str().as_bytes();
+    if !ownership.is_owned(canon_bytes) {
+        return Ok(());
+    }
+    if !compiled.contains(canon_bytes) && !compiled.contains(path.as_os_str().as_bytes()) {
+        out.insert(canon);
+    }
+    Ok(())
+}
+
+fn uncompiled_owned_sources(ownership: &Ownership, tracks: &[UnitTrack]) -> Result<Vec<PathBuf>> {
+    let mut compiled: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for track in tracks {
+        for raw in &track.inputs {
+            compiled.insert(raw.clone());
+            if let Ok(canon) = slip_spelling::real_path(Path::new(std::ffi::OsStr::from_bytes(raw)))
+            {
+                compiled.insert(canon.as_os_str().as_bytes().to_vec());
+            }
+        }
+    }
+    let mut uncompiled = BTreeSet::new();
+    for root in &ownership.owned {
+        let root_path = Path::new(std::ffi::OsStr::from_bytes(root));
+        collect_uncompiled_owned_sources(root_path, ownership, &compiled, &mut uncompiled)?;
+    }
+    Ok(uncompiled.into_iter().collect())
 }
 
 /// The pin explanation of one round, `pins-explain.<round>` in the store

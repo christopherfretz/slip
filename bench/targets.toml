@@ -44,12 +44,23 @@
 # ---------------------------------------------------------------------------
 # Lines without tests: `corpus migrate`'s selections
 
-[lib-support-slice]               # the curve: llvm/lib/Support
+[lib-support-slice]               # the curve: llvm/lib/Support + link closure (lib/Demangle)
 corpus = "llvm"
 from = "llvm"
 to = "mason"
-only = ["llvm/lib/Support/"]
-owned = ["src/llvm"]
+only = ["llvm/lib/Support/", "llvm/lib/Demangle/"]
+owned = [
+    "src/llvm/include/llvm/ADT",
+    "src/llvm/include/llvm/Config",
+    "src/llvm/include/llvm/Demangle",
+    "src/llvm/include/llvm/Support",
+    "src/llvm/lib/Demangle",
+    "src/llvm/lib/Support",
+]
+readonly = [
+    "src/llvm/lib/Support/BLAKE3",
+    "src/llvm/lib/Support/rpmalloc",
+]
 rebuilt = ["build"]
 tier = "manual"
 state = "planned"
@@ -57,6 +68,11 @@ state = "planned"
 [lib-ir-slice]                    # the diagnostic lib/IR slice
 base = "lib-support-slice"
 only = ["llvm/lib/IR/"]
+owned = [
+    "src/llvm/include/llvm/IR",
+    "src/llvm/lib/IR",
+]
+readonly = []
 tier = "manual"
 state = "planned"
 
@@ -69,7 +85,6 @@ from = "llvm"
 to = "mason"
 tests = ["SupportTests"]
 owned = ["src/llvm", "src/third-party/unittest"]
-readonly = []
 rebuilt = ["build"]
 tier = "landing"
 state = "planned"
@@ -85,6 +100,7 @@ state = "planned"
 [ir-small]                        # A3
 base = "support"
 tests = ["AsmParserTests", "SandboxIRTests", "RemarksTests"]
+readonly = []
 tier = "daily"
 state = "planned"
 
@@ -113,6 +129,7 @@ state = "planned"
 
 [object]                          # A4
 base = "support"
+readonly = []
 tests = [
     "ObjectTests",
     "ObjectYAMLTests",
@@ -126,6 +143,7 @@ state = "planned"
 
 [debuginfo]                       # A5
 base = "support"
+readonly = []
 tests = [
     "DebugInfoGSYMTests",
     "DebugInfoPDBTests",
@@ -139,12 +157,14 @@ state = "planned"
 
 [analysis]                        # A6
 base = "support"
+readonly = []
 tests = ["BitcodeTests", "LinkerTests", "VectorizeTests", "FuzzMutateTests", "IPOTests"]
 tier = "weekly"
 state = "planned"
 
 [passes]                          # A7
 base = "support"
+readonly = []
 tests = [
     "IRTests",
     "AnalysisTests",
@@ -160,6 +180,7 @@ state = "planned"
 
 [codegen]                         # A8
 base = "support"
+readonly = []
 tests = [
     "CodeGenTests",
     "GlobalISelTests",
