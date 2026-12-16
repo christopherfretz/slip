@@ -8196,8 +8196,8 @@ fn w1_wrap_pins_empty_is_map_error() {
     assert!(err.contains("wrap_pins_empty"), "{err}");
 }
 
-/// Design 194r §2.6 (M12, M14): observer A refuses the root (a macro named
-/// `namespace`, defined under `-DA` only), observer B wraps it. A's refusal
+/// Design 194r §2.6 (M12, M14): observer A refuses the shared root (a macro
+/// named `namespace` defined in A's source), and observer B wraps it. A's refusal
 /// pins kind 41's movers, every observer's (`ma` and `mb`), not A's own; and A
 /// writes nothing of the root: no rename, no half (RA).
 #[test]
@@ -8205,13 +8205,18 @@ fn w1_refusal_pins_from_basis_and_withholds_rename() {
     use slip_model::edits::{Reason, Stance};
     let fx = Fixture::build(
         "w1_pins_equal",
-        &[(
-            "a.cpp",
-            "namespace legacy {\nint s() { return 0; }\n#ifdef A\nint ma() { return 1; }\n\
-             #endif\n#ifdef B\nint mb() { return 2; }\n#endif\n}\n\
-             #ifdef A\n#define namespace namespace\n#endif\n",
-        )],
-        &[("a.cpp", &["-DA"]), ("a.cpp", &["-DB"])],
+        &[
+            (
+                "scope.h",
+                "namespace legacy {\nint s() { return 0; }\n#ifdef A\nint ma() { return 1; }\n\
+                 #endif\n#ifdef B\nint mb() { return 2; }\n#endif\n}\n",
+            ),
+            // Put the macro in A's source so B has no unread macro arm at
+            // the shared root for the WP-5217 strict placement check.
+            ("a.cpp", "#include \"scope.h\"\n#define namespace namespace\n"),
+            ("b.cpp", "#include \"scope.h\"\n"),
+        ],
+        &[("a.cpp", &["-DA"]), ("b.cpp", &["-DB"])],
     );
     let mut opts = fx.opts();
     opts.policy = Policy::parse("stay legacy::s()\n").unwrap();
@@ -8230,7 +8235,7 @@ fn w1_refusal_pins_from_basis_and_withholds_rename() {
     assert!(a.edits.claims.iter().all(|c| c.stance != Stance::Replace), "{:?}", a.edits.claims);
     assert!(a.edits.insertions.is_empty(), "{:?}", a.edits.insertions);
 
-    let b = fx.plan_observer("a.cpp", &["-DB"], &out.basis, &out.parts_bytes).expect("plan B");
+    let b = fx.plan_observer("b.cpp", &["-DB"], &out.basis, &out.parts_bytes).expect("plan B");
     assert!(b.edits.claims.iter().all(|c| c.stance != Stance::Refuse), "{:?}", b.edits.claims);
     assert_eq!(b.edits.insertions.len(), 2);
     for half in &b.edits.insertions {

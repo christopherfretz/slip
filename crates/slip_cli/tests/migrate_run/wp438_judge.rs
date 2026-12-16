@@ -10,13 +10,21 @@ int hash_value(Number);
 Number &detail::operator+=(Number &a, long b) { a.n += int(b); return a; }
 int detail::hash_value(Number a) { return a.n; }
 int main() { Number a{1}; return detail::hash_value(a += 3L) - 4; }
+// Concrete split lookup certifies the ordinary references. The dependent
+// overload set still requires a post-image parse.
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+int instantiate() { return call(42); }
 "#;
 
 fn run(root: &Path, limit: &str, source: &str, policy: &str, additional: &[(&str, &str)]) -> Value {
     run_with_options(root, limit, source, policy, additional, &[])
 }
 
-fn run_with_options(
+pub(super) fn run_with_options(
     root: &Path,
     limit: &str,
     source: &str,
@@ -86,13 +94,16 @@ fn count(summary: &Value, name: &str) -> u64 {
 }
 
 #[test]
-fn wp438_post_parse_certifies_the_conditional_namespace_view() {
+fn wp438_judges_a_dependent_call_after_static_conditional_lookup() {
     let disabled = test_root("wp438-judge-disabled");
     let summary = run(&disabled, "0", SOURCE, "", &[]);
     assert_eq!(count(&summary, "m4.rq.judge.passes"), 0, "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.cert.post"), 0, "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("refused"), "{summary:?}");
-
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(get_u64(&summary, "pins_added").is_some_and(|count| count > 0), "{summary:?}");
+    let patch = fs::read_to_string(disabled.join("final.patch")).unwrap();
+    assert!(!patch.contains("acme::pick") && !patch.contains("namespace acme {"), "{patch}");
     let enabled = test_root("wp438-judge-enabled");
     let summary = run(&enabled, "4", SOURCE, "", &[]);
     let passes = count(&summary, "m4.rq.judge.passes");
@@ -243,7 +254,7 @@ inline int user() { return legacy::Registry<legacy::GCS>::Head ? 1 : 0; }
             .is_some_and(|n| n > 0),
         "{summary:?}"
     );
-    assert!(rounds.iter().skip(1).any(|r| get_u64(r, "m4.rq.cert.post") == Some(3)), "{summary:?}");
+    assert!(rounds.iter().skip(1).any(|r| get_u64(r, "m4.rq.cert.post") == Some(1)), "{summary:?}");
     assert_eq!(count(&summary, "m4.rq.judge.blinded"), 0, "{summary:?}");
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     let patch = fs::read_to_string(enabled.join("final.patch")).unwrap();

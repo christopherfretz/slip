@@ -373,6 +373,20 @@ impl MigrationReport {
 }
 
 impl Report {
+    /// Readers bound to this file in the recorded post-image.
+    pub fn migration_file_readers(&self, path: &[u8]) -> impl Iterator<Item = Digest> + '_ {
+        let file = self.overlay.as_ref().and_then(|overlay| {
+            overlay.overlay.files.binary_search_by(|file| file.path.as_slice().cmp(path)).ok()
+        });
+        file.into_iter().flat_map(|file| {
+            self.migration_observers
+                .iter()
+                .flat_map(|rows| rows.values())
+                .filter(move |row| row.post_files.contains(&file))
+                .map(|row| row.id)
+        })
+    }
+
     /// Collect the validated states needed for D-1, before adding observers.
     ///
     /// # Panics

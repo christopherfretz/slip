@@ -397,7 +397,8 @@ fn wp194_a_p21_ifndef_member_first() {
     );
 }
 
-// crates/slip_refactor/tests/zz_review194.rs:420
+// WP-5217 R1: MAYBE contributes a member only under -DA. No one
+// arm can be waived across both views, so the run holds m0 and m.
 #[test]
 fn wp194_a_p24b_mixed_runs_by_observer() {
     pin(

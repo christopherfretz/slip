@@ -1283,6 +1283,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         no_builtin_names: _,
         dump_written_refs,
         dump_written_ref_census,
+        dump_selection_coverage,
+        dump_deduction_inputs,
         decl_extents,
         clause_extents,
         dump_decl_extents,
@@ -1321,8 +1323,6 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses,
         dump_odr_uses,
         odr_uses_off,
-        dump_deduction_inputs,
-        dump_selection_coverage,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1411,6 +1411,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // option (`Args::parse_as` leaves them at their defaults).
         dump_written_refs,
         dump_written_ref_census,
+        dump_selection_coverage,
+        dump_deduction_inputs,
         decl_extents,
         dump_decl_extents,
         pp_record,
@@ -1896,6 +1898,8 @@ mod tests {
             ("-fkiln-discard-trials-log=trials.log", "discard_check"),
             ("-fkiln-discard-trials-skip=trials.log", "discard_check"),
             ("-fkiln-odr-uses", "odr_uses"),
+            ("-fkiln-dump-selection-coverage", "dump_selection_coverage"),
+            ("-fkiln-dump-deduction-inputs", "dump_deduction_inputs"),
             ("-fkiln-dump-odr-uses", "odr_uses"),
         ] {
             let actual = Args::parse_as("kiln", &[arg.to_owned()]);

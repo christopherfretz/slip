@@ -406,6 +406,14 @@ impl MigrateClaimBuilder {
         self.claims.iter().filter(|c| c.stance == Stance::Replace).map(|c| (c.file, c.lo, c.hi))
     }
 
+    /// The movers carried by the replacement at this root opening's name.
+    pub(super) fn replace_subjects_at(&self, file: FileId, lo: u64, hi: u64) -> Option<&[Digest]> {
+        self.claims
+            .iter()
+            .find(|c| c.file == file && c.lo == lo && c.hi == hi && c.stance == Stance::Replace)
+            .map(|c| c.subjects.as_slice())
+    }
+
     /// The sites `(file, lo, hi)` of every `refuse` claim recorded so far, in the
     /// order they were recorded (WP-253: the requalification world tells a refused
     /// opening from a kept one, and the census labels a round with its refusals,
@@ -959,6 +967,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
             }
             let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
             let root = WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+            let mut assumptions = openings::PlacementAssumptions::default();
             let planned = plan_root_wraps(
                 unit,
                 at,
@@ -966,7 +975,12 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 (old_ident, &new_tail[0]),
                 macro_cut.as_ref(),
                 basis,
+                &mut assumptions,
             )?;
+            for tag in assumptions.tags() {
+                let name = tag.to_ascii_lowercase().replace(['/', '-'], "_").replace('\'', "");
+                builder.add_counter(&format!("m4.w1.placement_assumption.{name}"), 1);
+            }
             let (note, pins) = match planned {
                 WrapPlan::Refuse { note, pins } => (note, pins),
                 WrapPlan::Wrap { halves, runs, pins, first_cut } => {
