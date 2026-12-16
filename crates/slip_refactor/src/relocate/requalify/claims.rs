@@ -778,13 +778,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             let lookup_deferred = matches!(
                                 planned,
                                 Err(Why::Spell(SpellRejected::AdmitImageLookupFailed))
-                            ) && (spell::split_lookup_site(&ask)
-                                || moving_declarator);
+                            ) && spell::split_lookup_site(&ask);
                             let declarator_deferred = matches!(
                                 planned,
                                 Err(Why::Other(Reason::DeclaratorPlacementUnknown))
-                            ) && (moving_declarator
-                                || retained_declarator)
+                            ) && moving_declarator
                                 && tier == Tier::File
                                 && row.head.is_none()
                                 && has_refused_openings;

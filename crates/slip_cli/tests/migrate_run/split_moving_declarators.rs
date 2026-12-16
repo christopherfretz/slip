@@ -408,3 +408,138 @@ int main() {
     );
     wp343_verified("member-spec-fail-closed", &report, &patch);
 }
+
+#[test]
+fn retained_declarator_behind_refused_opening_certifies_cleanly() {
+    // A retained (Side::S) declarator behind a refused macro opening takes the
+    // ordinary `image_spelling` path rather than `DeclaratorPlacementUnknown`
+    // (`world.retained_openings()` is `None` and `refuse_wrapped_retained` is
+    // `false` whenever `has_refused_openings`), so it needs no DPU deferral and
+    // certifies cleanly under Clang and strict Verify once the opening settles.
+    const RO: &str = "#pragma once
+namespace legacy {
+namespace yaml {
+struct Fixed { int run(); };
+}
+}
+";
+    const MACRO_H: &str = "#pragma once
+#include \"dep/ro.h\"
+namespace legacy {
+namespace yaml {
+template <class T> struct Seq {};
+int ok() { return 1; }
+}
+}
+#define REOPEN_SEQ(T) \\
+  namespace legacy { namespace yaml { \\
+    template <> struct Seq<T> { static int tag() { return 1; } }; \\
+  } }
+REOPEN_SEQ(int)
+";
+    const CPP: &str = "#include \"macro.h\"
+using namespace legacy;
+int yaml::Fixed::run() { return 5; }
+int main() { ::legacy::yaml::Fixed f; return (f.run() == 5 && ::legacy::yaml::ok() == 1 && ::legacy::yaml::Seq<int>::tag() == 1) ? 0 : 1; }
+";
+    let (patch, report, summary) = run_with_policy_and_verify(
+        "retained-behind-refused-opening",
+        &[("dep/ro.h", RO), ("macro.h", MACRO_H), ("main.cpp", CPP)],
+        &["main.cpp"],
+        "",
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(0), "{summary:?}");
+    assert!(patch.contains("+int ::legacy::yaml::Fixed::run()"), "{patch}");
+    assert!(!patch.contains("acme::yaml::Fixed"), "{patch}");
+    wp343_verified("retained-behind-refused-opening", &report, &patch);
+}
+
+#[test]
+fn paired_using_directive_certifies_moving_declarators_via_split_session() {
+    // `dep/ro.h` keeps a read-only `legacy::yaml::stay_yaml()`, so:
+    //  - `using namespace legacy;` is paired with `using namespace ::acme;`;
+    //  - `yaml::` becomes ambiguous under the paired directives and MUST be
+    //    requalified;
+    //  - `api.h` has no wrapped or refused openings (`world.in_place_openings`
+    //    is `Some`), so only `|| !after_image.is_empty()` in `claims.rs`
+    //    builds the split session carrying the paired directives;
+    //  - `split_declarator` certifies rooted `::acme::yaml::IO::set` (and
+    //    `::acme::yaml::free_fn`), whereas `in_place_member_path` would emit
+    //    unrooted `acme::yaml::IO::set`.
+    const RO_H: &str = "#pragma once
+namespace legacy {
+namespace yaml {
+int stay_yaml();
+}
+}
+";
+    const API_H: &str = "#pragma once
+#include \"dep/ro.h\"
+namespace legacy {
+namespace yaml {
+struct IO { void set(int x); };
+int free_fn();
+}
+}
+";
+    const CPP: &str = "#include \"api.h\"
+using namespace legacy;
+void yaml::IO::set(int x) { (void)x; }
+int yaml::free_fn() { return 7; }
+int main() {
+  yaml::IO io;
+  io.set(1);
+  return yaml::free_fn() == 7 ? 0 : 1;
+}
+";
+    let (patch, report, summary) = run_with_policy_and_verify(
+        "paired-directive-moving-decl",
+        &[("dep/ro.h", RO_H), ("api.h", API_H), ("main.cpp", CPP)],
+        &["main.cpp"],
+        "",
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(patch.contains("+void ::acme::yaml::IO::set(int x)"), "{patch}");
+    assert!(patch.contains("+int ::acme::yaml::free_fn()"), "{patch}");
+    assert!(!patch.contains("+void acme::yaml::IO::set"), "{patch}");
+    wp343_verified("paired-directive-moving-decl", &report, &patch);
+}
+
+#[test]
+fn wrapped_extern_c_declarators_certify_and_verify() {
+    // A wrapped header with a sibling stayer and an `extern "C"` function
+    // defined out-of-line with a named return type that glues with a leading
+    // `::` (so `Unrooted` / `ParenthesizedRooted` are exercised).
+    const HEADER: &str = "#pragma once
+#include \"dep/base.h\"
+struct Ret { int v; };
+namespace legacy {
+namespace yaml {
+struct StaySibling { int k; };
+extern \"C\" Ret c_fn();
+int other_mover();
+}
+}
+";
+    const CPP: &str = "#include \"c_api.h\"
+using namespace legacy;
+Ret yaml::c_fn() { return Ret{3}; }
+int yaml::other_mover() { return 4; }
+int main() {
+  yaml::StaySibling s{1};
+  return (yaml::c_fn().v == 3 && yaml::other_mover() == 4 && s.k == 1) ? 0 : 1;
+}
+";
+    let (patch, report, summary) = run_with_policy_and_verify(
+        "wrapped-extern-c-gluing",
+        &[("dep/base.h", BASE_RO), ("c_api.h", HEADER), ("main.cpp", CPP)],
+        &["main.cpp"],
+        "stay legacy::yaml::StaySibling\n",
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(patch.contains("+int ::acme::yaml::other_mover()"), "{patch}");
+    assert!(!patch.contains("(::c_fn)"), "must never emit corrupt parenthesized root:\n{patch}");
+    wp343_verified("wrapped-extern-c-gluing", &report, &patch);
+}

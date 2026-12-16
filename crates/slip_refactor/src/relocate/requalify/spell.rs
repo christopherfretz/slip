@@ -698,9 +698,9 @@ fn image_spelling(
     Ok((lead, names.into_iter().skip(dropped).collect()))
 }
 
-/// Certifies a moving declarator via Kiln's in-place query first, falling back
-/// to the concrete split session when the opening is wrapped or directives are
-/// paired.
+/// Certifies a moving declarator via the concrete split session when the
+/// opening is wrapped or directives are paired, and otherwise via Kiln's
+/// in-place query.
 fn exact_declarator_spelling(
     ask: &Ask<'_>,
     view: DeclId,
@@ -709,24 +709,20 @@ fn exact_declarator_spelling(
     is_moving_declarator: bool,
     needs_declarator_proof: bool,
 ) -> Result<Spelled, Why> {
+    if is_moving_declarator && let Some(retained) = ask.retained {
+        let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
+        return split_declarator(ask, session, Side::M, view, components.len() - 1, anchor)
+            .map_err(Why::from);
+    }
     let ast = ask.unit.ast();
     if needs_declarator_proof && ast.written_refs.get(ask.anchor).role == RefRole::Nns {
-        if let Ok(path) = in_place_member_path(ask, view, components, anchor.lo) {
-            return Ok(Spelled::Replace(spelled(false, path, anchor, 1)));
-        }
-        if let Some(Ok(session)) = ask.retained {
-            return split_declarator(ask, session, Side::M, view, components.len() - 1, anchor)
-                .map_err(Why::from);
-        }
-        return Err(Reason::DeclaratorPlacementUnknown.into());
+        return in_place_member_path(ask, view, components, anchor.lo)
+            .map(|path| Spelled::Replace(spelled(false, path, anchor, 1)))
+            .map_err(Why::from);
     }
     match in_place_path(ask, view) {
         Ok(path) => Ok(Spelled::Replace(spelled(true, path, anchor, 3))),
         Err(why) => {
-            if is_moving_declarator && let Some(Ok(session)) = ask.retained {
-                return split_declarator(ask, session, Side::M, view, components.len() - 1, anchor)
-                    .map_err(Why::from);
-            }
             if needs_declarator_proof {
                 Err(Reason::DeclaratorPlacementUnknown.into())
             } else {
@@ -2320,6 +2316,126 @@ int cl::flag = 1;
                 assert_eq!(seen.get("stay"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
                 assert_eq!(seen.get("stayer"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
                 assert_eq!(seen.get("output"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
+            })
+            .unwrap();
+        res.unwrap();
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "sets up split session and checks both C-linkage forms under Side::M"
+    )]
+    fn split_declarator_refuses_side_m_unchanged_c_linkage_on_both_forms() {
+        use slip_kiln::kiln::requal::{OpeningWrapSegment, SplitSide};
+        use slip_model::transform::Ownership;
+
+        const HEADER: &[u8] = b"#pragma once\nnamespace legacy {\nint stay_sibling();\nnamespace a { extern \"C\" int c_fn(); }\n}\n";
+        const MAIN: &[u8] =
+            b"#include \"h.h\"\nnamespace legacy {\nnamespace a { extern \"C\" int c_fn() { return 1; } }\n}\n";
+        let scratch = Scratch::in_test_root_or_temp("split-moving-c-linkage-unit").unwrap();
+        let tree = Tree::new(&scratch, "u", &[("h.h", HEADER), ("m.cpp", MAIN)]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, res) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let (ast, sm, pp) = (unit.ast(), unit.sm(), unit.pp_record().unwrap());
+                let acme = ast.symbols().intern("acme");
+                let mut defs = ast.namespace_defs();
+                let (h_root, ns_a, m_root, m_ns_a) = (
+                    defs.next().unwrap().decl,
+                    defs.next().unwrap().decl,
+                    defs.next().unwrap().decl,
+                    defs.next().unwrap().decl,
+                );
+                let stayer = ast.decls.members(h_root).next().unwrap();
+                let ext = ast.decl_extents.get(stayer).unwrap().full;
+                let seg =
+                    |opening, start, end, side| OpeningWrapSegment { opening, start, end, side };
+                let segments = vec![
+                    seg(h_root, None, Some(ext.lo), SplitSide::Moved),
+                    seg(h_root, Some(ext.lo), Some(ext.hi), SplitSide::Retained),
+                    seg(h_root, Some(ext.hi), None, SplitSide::Moved),
+                    seg(ns_a, None, None, SplitSide::Moved),
+                    seg(m_root, None, None, SplitSide::Moved),
+                    seg(m_ns_a, None, None, SplitSide::Moved),
+                ];
+                let session = RequalSession::with_split_segments(
+                    ast,
+                    sm,
+                    pp,
+                    &[h_root, ns_a, m_root, m_ns_a],
+                    &segments,
+                    acme,
+                    &[],
+                )
+                .unwrap();
+                let own = Ownership {
+                    owned: unit.inputs().iter().map(|f| f.path.clone()).collect(),
+                    readonly: vec![],
+                    rebuilt: vec![],
+                };
+                let (sites, builder) = (Sites::new(unit, &own), MigrateClaimBuilder::new());
+                let world = World::build(unit, &rule, &own, &builder).unwrap();
+                let main_file = unit.main_file().unwrap();
+                let mut tested = false;
+                for (id, row) in ast.written_refs.iter() {
+                    if row.role != RefRole::Redecl {
+                        continue;
+                    }
+                    let Some(decl) = ast.written_refs.declared(id) else {
+                        continue;
+                    };
+                    if ast.decls.get(decl).kind() != DeclKind::Function {
+                        continue;
+                    }
+                    let (Some((file, lo)), Some((f2, hi))) =
+                        (sm.offset_of(row.range.lo), sm.offset_of(row.range.hi))
+                    else {
+                        continue;
+                    };
+                    if file != main_file || f2 != main_file {
+                        continue;
+                    }
+                    let target = projected_respell_target(&session, id, 0).unwrap();
+                    for form in
+                        [MemberDeclaratorForm::Unrooted, MemberDeclaratorForm::ParenthesizedRooted]
+                    {
+                        let edit =
+                            respell_namespace_declarator_admissible(&session, id, 0, target, form)
+                                .unwrap();
+                        assert!(edit.is_unchanged(), "{form:?}: {edit:?}");
+                    }
+                    let ask = Ask {
+                        unit,
+                        rule: &rule,
+                        sites: &sites,
+                        world: &world,
+                        partial_move: None,
+                        requal: None,
+                        retained: Some(Ok(&session)),
+                        refuse_wrapped_retained: false,
+                        split_reference: false,
+                        anchor: id,
+                        terminal: id,
+                        site: (file, lo, hi),
+                        tier: Tier::File,
+                        qualifiers: vec![],
+                        head: false,
+                    };
+                    let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
+                    let piece = AnchorPiece { piece: Piece::Identifier { text, key: None }, lo };
+                    assert_eq!(
+                        split_declarator(&ask, &session, Side::M, ns_a, 0, piece).err(),
+                        Some(Reason::DeclaratorPlacementUnknown)
+                    );
+                    tested = true;
+                }
+                assert!(tested, "expected unqualified extern \"C\" redeclaration in m.cpp");
             })
             .unwrap();
         res.unwrap();
