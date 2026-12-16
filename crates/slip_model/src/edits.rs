@@ -232,6 +232,11 @@ pub enum Reason {
     /// bytes is right for every use of the argument (`migrate.md` §11.8, design
     /// macro-sites §1.3 rule 4). Added by WP-366.
     UsesDisagree = 51,
+    /// A staying declared-only (`S2:declared_only`) external-linkage entity's
+    /// mangled linkage identity would change under the plan because a type or
+    /// template argument in its signature moves, breaking linkage against an
+    /// unseen provider. Pins the moving entities that change its identity.
+    LinkageIdentity = 52,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.
