@@ -14,6 +14,7 @@
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
+mod abi;
 pub mod args;
 pub mod commands;
 pub mod declare;

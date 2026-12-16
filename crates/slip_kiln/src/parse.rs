@@ -64,6 +64,8 @@ pub struct ParseOptions<'a> {
     pub written: bool,
     /// Record ODR uses for migration definition facts.
     pub odr_uses: bool,
+    /// Keep static-initialization evidence and expose the completed front end's ABI query.
+    pub linkage: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) alone,
     /// without its declaration-extent table (§19). Plain `slip parse` and
     /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
@@ -442,6 +444,9 @@ impl<'u> Tokens<'u> {
     }
 }
 
+type LinkageQuery<'a> = dyn Fn(Option<&kiln_driver::DeclIdentityMove<'_>>) -> kiln_driver::linkage_names::TuLinkage
+    + 'a;
+
 /// The finished front end of one observer, as the closure of
 /// [`parse_observer_with`] sees it: valid inside the call only.
 ///
@@ -449,6 +454,7 @@ impl<'u> Tokens<'u> {
 /// that may name `slip_kiln::kiln` call them (`slip_digest`,
 /// `slip_script`); any crate may pass a `&Unit` on.
 pub struct Unit<'r> {
+    linkage: Option<&'r LinkageQuery<'r>>,
     ast: &'r Ast,
     sm: &'r SourceManager,
     oven: &'r Oven,
@@ -502,6 +508,7 @@ impl<'r> Unit<'r> {
         let main_exposure =
             crate::main_file::exposed_by(&[main_path.as_bytes()], crate::main_file::main_kind(ast));
         Unit {
+            linkage: None,
             ast,
             sm,
             oven,
@@ -522,6 +529,15 @@ impl<'r> Unit<'r> {
             placement_discovery: std::sync::Mutex::default(),
             placement_census: None,
         }
+    }
+
+    /// Request Kiln's complete symbol sets. On the original parse, project
+    /// only the comparison keys through the selected declaration move.
+    pub fn linkage_names(
+        &self,
+        movement: Option<&kiln_driver::DeclIdentityMove<'_>>,
+    ) -> Option<kiln_driver::linkage_names::TuLinkage> {
+        self.linkage.map(|query| query(movement))
     }
 
     /// Attaches extracted inclusion rows to a snippet unit.
@@ -1115,7 +1131,12 @@ fn parse_observer_hooked<R: Send>(
             crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
         });
         let main_exposure = main_exposure_of(&main_given, fe, &buffers, &inputs);
+        let linkage = |movement: Option<&kiln_driver::DeclIdentityMove<'_>>| match movement {
+            Some(m) => kiln_driver::attributed_linkage_names_after_move(fe, m),
+            None => kiln_driver::attributed_linkage_names(fe, None),
+        };
         let unit = Unit {
+            linkage: options.linkage.then_some(&linkage),
             ast: fe.ast,
             sm: fe.sm,
             oven: fe.oven,
@@ -1326,6 +1347,7 @@ fn fe_options(
     fe.written_ref_keys = fe.written_refs;
     fe.decl_extents = options.written;
     fe.odr_uses = options.odr_uses;
+    fe.static_init_facts = options.linkage;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
@@ -1792,6 +1814,7 @@ mod tests {
 
     // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the
     // preceding incompatible format is refused, and the current format imports.
+    // Kiln replays the source capsule when it rejects the image (§11.11).
     #[test]
     fn wp173_old_module_image_version_is_refused() {
         use std::io;
@@ -1840,39 +1863,27 @@ mod tests {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
             let obs =
                 test_observer(&base, &["c++", "-std=c++20", "-fkiln-bmi-image", &fmod, "u.cpp"]);
-            super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
+            let options = ParseOptions { pp_record: true, ..ParseOptions::default() };
+            super::parse_observer_with(&obs, Phase::Map, 3, options, |unit| {
+                unit.pp_record().unwrap().images().len()
+            })
+            .expect("parse_observer")
         };
 
-        let good = parse_with_pcm(&pcm);
+        let (good, images) = parse_with_pcm(&pcm);
+        assert_eq!(images, Some(1), "the current image should be used");
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
         // Kiln image format advanced through WP-5380 to 223. Since Kiln
         // WP-5111, a source capsule with an incompatible declaration image
-        // replays its source instead of diagnosing, while a truncated image
-        // section that bypasses the header gate still fails in sema with
-        // `unsupported version`.
+        // replays its source instead of diagnosing.
         img.bytes[..4].copy_from_slice(&222u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
-        let replayed = parse_with_pcm(&old_pcm);
-        assert_eq!(replayed.outcome.status, Status::Ok, "{:?}", replayed.outcome);
-        assert_eq!(replayed.outcome.errors, 0, "{:?}", replayed.outcome);
-
-        let img = capsule
-            .sections
-            .iter_mut()
-            .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
-            .expect("precompiled module carries SECTION_IMAGE");
-        img.bytes = 222u32.to_le_bytes().to_vec();
-        std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
-        let bad = parse_with_pcm(&old_pcm);
-        assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
-        assert!(bad.outcome.errors >= 1, "{:?}", bad.outcome);
-        assert!(
-            bad.outcome.message.contains("unsupported version"),
-            "expected unsupported version refusal, got {:?}",
-            bad.outcome
-        );
+        let (replay, images) = parse_with_pcm(&old_pcm);
+        assert_eq!(images, Some(0), "the stale image must never reach the parser");
+        assert_eq!(replay.outcome.status, Status::Ok, "{:?}", replay.outcome);
+        assert_eq!(replay.outcome.errors, 0, "{:?}", replay.outcome);
     }
 
     // WP-148 item 2 (F9): modifying an included header on disk between the

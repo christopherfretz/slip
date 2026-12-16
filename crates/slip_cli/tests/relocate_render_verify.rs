@@ -480,6 +480,8 @@ fn wp304_split_friend_changes_instantiated_access() {
     assert_eq!(
         rejection.lines,
         sig(&[
+            "abi missing post-image ABI variant 314ede13c745c4d9c4c06c508172497a845c566a47e36ac8a5a1c648c27f93a8 Ordinary",
+            "abi missing pre-image ABI variant 5d5a1cc4806aa3c0493d27b558c829406f07f9333adf3efa1dff7144528b0a8c Ordinary",
             "finding derived_changed 1 legacy::f<legacy::C>()",
             "finding derived_changed 1 legacy::f<legacy::C>()::<definition>",
             "finding indeterminate 1 template <class> bool legacy::f()",
@@ -685,6 +687,7 @@ fn kl(name: &str, g_moves: bool) -> (case_scratch::Scratch, Rejection) {
 
 /// The class I pin of the right image of [`kl`] (as `fr10_kl_alone`'s).
 const KL_PIN: &str = "verdict not_verified | observers mismatch=1 indeterminate_only=1 | \
+                      abi unavailable ABI set Mangling for legacy::rf | \
                       finding derived_indeterminate 1 bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int> | \
                       finding derived_indeterminate 1 legacy::rf<int>(int) | \
                       finding derived_indeterminate 1 legacy::rf<int>(int)::<definition> | \
@@ -771,6 +774,25 @@ fn report(extra_top: &str, findings: &str, agreement: &str) -> json::Value {
 
 const FINDINGS: &str = r#"{"total":1,"listed":1,"groups":[{"kind":"changed","key":"aa","name":"legacy::f()","observers":1,"first":"/r/a.cpp","file":"/r/a.cpp","pre":null,"post":null,"where":null}]}"#;
 const AGREEMENT: &str = r#"{"rules":1,"stale":[{"rule":0,"observer":"0b","main":"/r/a.cpp","direct":1,"kept_via":0,"entities":[{"how":"direct","key":"0123456789abcdef0123","keyed":true,"name":"legacy::g()"}],"entities_more":0}],"unused":[]}"#;
+
+/// WP-453. Retain exact ABI variant identities, repeated causes and all
+/// other findings. Only the temporary command ID of a missing set varies.
+#[test]
+fn signature_keeps_abi_refusals() {
+    let key = "ab".repeat(32);
+    let extra = format!(
+        r#","abi_findings":["{key} unavailable ABI set Identity for f","{key} Ordinary: missing","{key} unavailable ABI set Identity for f"]"#
+    );
+    let lines = verify_cli::signature(&report(&extra, FINDINGS, AGREEMENT), "/r").unwrap();
+    assert_eq!(lines[0], format!("abi {key} Ordinary: missing"));
+    assert_eq!(lines[1], "abi unavailable ABI set Identity for f");
+    assert_eq!(lines[1], lines[2]);
+    assert_eq!(lines[3..], verify_cli::signature(&report("", FINDINGS, AGREEMENT), "/r").unwrap());
+    for bad in [r#","abi_findings":{}"#, r#","abi_findings":[0]"#] {
+        let error = verify_cli::signature(&report(bad, FINDINGS, AGREEMENT), "/r").unwrap_err();
+        assert!(error.contains("abi_findings"), "{error}");
+    }
+}
 
 /// Re-check b MF2's class (design-220r §4, "consumed, not sampled"; "exact or
 /// nothing"): the signature reads every member of the report. A member it does not

@@ -284,17 +284,7 @@ fn verify(
             };
         }
     };
-    let header = Header {
-        plan: input.plan_id,
-        round: input.round,
-        declared: declared.0,
-        rules: declared.1.rules_id(),
-        image: Vec::new(),
-        limit: input.findings,
-        locate: input.locate,
-        plan_observers: input.plan.observers.len() as u64,
-        run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
-    };
+    let header = report_header(input, declared, &summary.run_path);
     let mut report = Report::new(header, declared.1);
     report.set_pattern_premise(input.plan.closed_world, false, false);
     report.overlay(overlay.0, overlay.1);
@@ -341,12 +331,57 @@ fn verify(
     if report.has_rules() {
         report.set_ownership_counters(peak.counters());
     }
+    record_linkage(input, overlay, declared.1, &chosen, &mut report)?;
     record.steps.push(clock.end(run_id(&summary.run_path)));
     let _ = err.write_all(report.error_lines().as_bytes());
     if let Some(path) = input.report {
         verify_cmd::write_report(path, &report.to_json()).map_err(command_error)?;
     }
     Ok(Some(report))
+}
+
+fn report_header(input: &CheckInput<'_>, declared: (Digest, &Declared), run: &Path) -> Header {
+    Header {
+        plan: input.plan_id,
+        round: input.round,
+        declared: declared.0,
+        rules: declared.1.rules_id(),
+        image: Vec::new(),
+        limit: input.findings,
+        locate: input.locate,
+        plan_observers: input.plan.observers.len() as u64,
+        run: args::os_bytes(run.as_os_str()).into_owned(),
+    }
+}
+
+fn record_linkage(
+    input: &CheckInput<'_>,
+    overlay: (Digest, &Overlay),
+    declared: &Declared,
+    chosen: &[usize],
+    report: &mut Report,
+) -> Result<(), CommandError> {
+    let store = input.store;
+    if slip_digest::abi::migration(declared) {
+        let image = crate::image::Image::overlay(overlay.0, std::sync::Arc::new(overlay.1.clone()));
+        let findings = crate::abi::Check {
+            store,
+            plan: input.plan_id,
+            round: input.round,
+            mode: crate::abi::Mode::Verify(input.round, &observers_at(input.plan, chosen)),
+            complete: input
+                .plan
+                .excluded
+                .iter()
+                .all(|x| x.reason == slip_model::Reason::NotACompile),
+            declared,
+            image: &image,
+        }
+        .run(&input.plan.observers, input.worker.clone(), input.pool, input.tokens)
+        .map_err(command_error)?;
+        report.record_abi(findings);
+    }
+    Ok(())
 }
 
 /// The threads the jobserver gives without waiting, at least one (as

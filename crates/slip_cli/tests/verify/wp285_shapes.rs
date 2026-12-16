@@ -549,7 +549,7 @@ fn wp285_first_declaration_and_valid_index() {
         ),
         (
             "valid-index",
-            "template<class T> struct X { __attribute__((pointer_with_type_tag(mpi,2,3))) int a(void*, int); };",
+            "template<class T> struct X { __attribute__((pointer_with_type_tag(mpi,2,3))) int a(void*, int) { return 0; } };",
             "return NS::X<int>().a(nullptr, 0);",
             None,
         ),

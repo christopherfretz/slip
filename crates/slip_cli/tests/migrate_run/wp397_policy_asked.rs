@@ -6,13 +6,14 @@ use super::*;
 
 /// One run over a header that gives each entry its fate:
 /// - `stay legacy::s()` and `moves legacy::only()` are honoured (`only` is
-///   declared only, so S2 would keep it, and `moves` overrides S2);
+///   declared only, so S2 would keep it, and `moves` overrides S2).
+///   Its C linkage keeps the symbol name unchanged under WP-453.
 /// - `moves legacy::t<char>(char)` is held by S7: the odr-used, declared-only
 ///   `t<int>` stays under S2, and the primary and other specialization stay with it;
 /// - `moves legacy::formatv()` is held by a pin: one macro invocation delivers
 ///   the whole namespace, so round 1 pins it (S6) and round 2 keeps it.
 const HEADER: &str = "#pragma once\nnamespace legacy {\n\
-     int only();\n\
+     extern \"C\" int only();\n\
      template <class T> int t(T);\n\
      template <> inline int t<char>(char) { return 1; }\n\
      inline int s() { return 0; }\n\

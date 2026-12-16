@@ -213,6 +213,7 @@ use slip_model::digests::{GroupClass, GroupSum};
 #[rustfmt::skip]
 pub(crate) mod tables;
 
+pub mod abi;
 mod attempts;
 mod attrs;
 mod decl;

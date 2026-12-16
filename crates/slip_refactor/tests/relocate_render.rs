@@ -2167,6 +2167,10 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_reached_deduction_lookup" => {
             (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
         }
+        // WP-453. The fold fixture stops before the migration's ABI pin loop.
+        // Verify must still reject its unguarded image when the old provider
+        // cannot satisfy the edited declaration.
+        "external_abi_provider" => (P1, "P1: changed linkage without a rebuilt provider"),
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
@@ -8321,10 +8325,12 @@ fn one_text(pn: &str, r: &Done, whole: &str, units: &[&str]) {
 /// disposition under every policy; the images compile.
 #[test]
 fn render_wp221_macro_writes_two_specialisations() {
-    let x = "template <class T> struct IsB { static const bool v = false; };\n\
-             template <class T> struct Big { static const int value = 0; };\n\
-             #define DECLARE_BITMASK(E, L) template <> struct IsB<E> { static const bool v = true; }; \\\n\
-             \x20 template <> struct Big<E> { static const int value = L; }\n\
+    // These macros exercise spelling. Give their constants inline storage
+    // so moving the class also moves every definition (WP-453).
+    let x = "template <class T> struct IsB { inline static const bool v = false; };\n\
+             template <class T> struct Big { inline static const int value = 0; };\n\
+             #define DECLARE_BITMASK(E, L) template <> struct IsB<E> { inline static const bool v = true; }; \\\n\
+             \x20 template <> struct Big<E> { inline static const int value = L; }\n\
              enum class E : unsigned { a = 1, b = 2 };\nDECLARE_BITMASK($(E|legacy::E), 2);\nstruct K { int v; };\n";
     let use_ = "$(legacy::IsB)<$(legacy::E)>::v && $(legacy::Big)<$(legacy::E)>::value == 2 \
                 && $(legacy::K){}.v == 0";
@@ -8638,8 +8644,10 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
 /// `true_type` and `void_t` are tier 2 references (`09` §9.2), marked.
 #[test]
 fn render_wp221_libcxx_class_traits_has_xxx() {
-    let body = "struct false_type { static const bool value = false; };\n\
-                struct true_type { static const bool value = true; };\n\
+    // These macros exercise spelling. Give their constants inline storage
+    // so moving the class also moves every definition (WP-453).
+    let body = "struct false_type { inline static const bool value = false; };\n\
+                struct true_type { inline static const bool value = true; };\n\
                 template <class...> using void_t = void;\n\
                 // clang-format off\n\
                 #define CLASS_TRAITS_HAS_XXX(NAME, PROPERTY) \\\n\
@@ -15323,7 +15331,10 @@ fn wp291_render_qualified_anonymous_union_member_is_not_parsed() {
         let Some((verify_cli::Outcome::Rejected(rejection), work)) = &shared.outcome else {
             panic!("expected one verify rejection: {:?}", shared.outcome);
         };
-        assert_eq!(rejection.lines, ["observers not_parsed=1", "verdict not_verified"]);
+        assert_eq!(
+            rejection.lines,
+            ["abi post-image ABI parse failed", "observers not_parsed=1", "verdict not_verified"]
+        );
         let report =
             slip_model::json::parse(&std::fs::read(work.join("rep.json")).unwrap()).unwrap();
         let [row] = report.get("not_verified").and_then(slip_model::json::Value::as_array).unwrap()
@@ -17676,6 +17687,24 @@ fn wp398_written_call_kept_adl_route_from_bringers() {
     }
 }
 
+/// Ordinary lookup still agrees in both commands. A specialization of
+/// the read-only template now has a different linkage name. The raw
+/// renderer bypasses the migration loop that would pin its mover.
+fn wp398_readonly_patterns(done: &Done, keys: &[&str]) {
+    if verify_target() {
+        let outcome = engine(done).shared.as_ref().and_then(|s| s.outcome.as_ref());
+        let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+            panic!("expected a read-only pattern refusal: {outcome:?}");
+        };
+        let mut lines: Vec<_> = keys
+            .iter()
+            .map(|key| format!("abi {key} Ordinary: definition outside the rebuilt world"))
+            .collect();
+        lines.extend(["observers verified=2".to_owned(), "verdict not_verified".to_owned()]);
+        assert_eq!(rejection.lines, lines);
+    }
+}
+
 /// WP-398, the bringer that moves away: `f(r, 0)` selects the template
 /// `f(T &, int)` of a read-only header (it stays), found by ordinary lookup through
 /// `using namespace legacy;` and by argument-dependent lookup through `R`, which
@@ -17703,9 +17732,10 @@ int g() { R r; return f(r, 0); }
     let text = engine_text(&done, "a.cpp");
     assert!(text.contains("return ::legacy::f(r, 0);"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
-    if verify_target() {
-        assert_eq!(run.verified, Some(true), "{}", done.summary());
-    }
+    wp398_readonly_patterns(
+        &done,
+        &["3013425de907328c8a0ebbf2e6b11f57183800706738cb29d12ddad0d1fd89b2"],
+    );
 }
 
 /// WP-398: every entity that brings the namespace must hold. `f(r, s)` and
@@ -17731,9 +17761,13 @@ int g() { R r; S s; return f(r, s) + f(s, r); }
     let text = engine_text(&done, "a.cpp");
     assert!(text.contains("return ::legacy::f(r, s) + ::legacy::f(s, r);"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
-    if verify_target() {
-        assert_eq!(run.verified, Some(true), "{}", done.summary());
-    }
+    wp398_readonly_patterns(
+        &done,
+        &[
+            "510c23a2d43a95437cb8d63abd0b872e6c45b54438868be3e546dae140422752",
+            "c871760fc735163e017123571e767ae5ae8fbb7f42f8a53dad530721d8a84fd3",
+        ],
+    );
 }
 
 /// WP-398, a bringer with no namespace-scope text: a lambda's closure type
@@ -17986,7 +18020,9 @@ int k() { return support::endian::other(); }
 int user() { char c = 0; return h<char>(&c) + k(); }
 ";
     let m = "int user();\nint main() { return user(); }\n";
-    let files = [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c), ("main.cpp", m)];
+    // This pair omits WP398_C, the usual provider of Reader::read.
+    let reader = WP398_R.replace("int read();", "int read() { return 0; }");
+    let files = [("e.h", e.as_str()), ("r.h", reader.as_str()), ("r.cpp", c), ("main.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
     let stay = "stay legacy::support::endian::read";
     let done = converge("wp398_root_pair", &files, &obs, stay);
@@ -18047,7 +18083,9 @@ int k() { return support::endian::other(); }
 int user() { char c = 0; return h<char>(&c) + k(); }
 ";
     let m = "int user();\nint main() { return user(); }\n";
-    let files = [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c), ("main.cpp", m)];
+    // This pair omits WP398_C, the usual provider of Reader::read.
+    let reader = WP398_R.replace("int read();", "int read() { return 0; }");
+    let files = [("e.h", e.as_str()), ("r.h", reader.as_str()), ("r.cpp", c), ("main.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
     let stay = "stay legacy::support::endian::read";
     let done = converge("wp398_root_own", &files, &obs, stay);
@@ -18214,9 +18252,10 @@ namespace legacy { struct S {}; int g() { R r; S s; return fun(r, s); } }
     let text = engine_text(&done, "a.cpp");
     assert!(text.contains("return ::legacy::fun(r, s);"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
-    if verify_target() {
-        assert_eq!(run.verified, Some(true), "{}", done.summary());
-    }
+    wp398_readonly_patterns(
+        &done,
+        &["8033dbadfd012c6d47280a2c9ac08f01a4023dcc405bdc3680619676659d4ded"],
+    );
 }
 
 /// WP-398, a closure type written at namespace scope (an alias's `decltype` and a
