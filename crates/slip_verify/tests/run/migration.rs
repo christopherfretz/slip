@@ -208,6 +208,21 @@ fn unattributed_rejections_are_counted_per_reader() {
 }
 
 #[test]
+fn migration_file_readers_preserve_indeterminate_outcomes() {
+    let mut report = report(false, false);
+    add_parse(
+        &mut report,
+        0,
+        mismatch(1, vec![finding(FindingKind::Indeterminate, 3, "/s/shared.h", "unknown")]),
+    );
+    add_bound(&mut report, 1, verified(2));
+    let judged = report.migration_verdicts(input(&[])).unwrap();
+    assert!(judged.unattributed.is_empty());
+    assert!(judged.reparsed_file(FILE, [d(1)].into_iter()));
+    assert_eq!(report.migration_file_readers(FILE).collect::<Vec<_>>(), [d(1)]);
+}
+
+#[test]
 fn every_reader_is_vetoed_when_a_shared_site_is_blinded_or_refuted() {
     let mut report = report(false, false);
     add_parse(&mut report, 0, verified(2));
