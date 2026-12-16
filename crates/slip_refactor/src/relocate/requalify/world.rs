@@ -411,17 +411,11 @@ impl<'u> World<'u> {
                 conflicts.insert(entity);
             }
         }
-        if !conflicts.is_empty() {
-            let Some(openings) = self.missing_template_openings(&placements, &conflicts) else {
-                return Err(IdentityMoveBlockers::default());
-            };
-            return Err(IdentityMoveBlockers { entities: conflicts, openings });
-        }
         let mut moved = Vec::new();
         let mut retained = Vec::new();
         let mut using_scopes = HashSet::new();
         for (&entity, &side) in &placements {
-            if side == Side::M {
+            if side == Side::M && !conflicts.contains(&entity) {
                 moved.push(entity);
                 if ast.decls.get(entity).kind() == DeclKind::Using
                     && let Some(q) = ast.using_qualifier(entity)
@@ -432,9 +426,6 @@ impl<'u> World<'u> {
             } else if ast.partial_spec_info(entity).is_some() || ast.spec_info(entity).is_some() {
                 retained.push(entity);
             }
-        }
-        if moved.is_empty() {
-            return Err(IdentityMoveBlockers::default());
         }
         // A shadow's identity includes the namespace of its written
         // qualifier. Selecting it selects the entire subtree, so require
@@ -450,10 +441,19 @@ impl<'u> World<'u> {
         }
         moved.sort_unstable();
         retained.sort_unstable();
+        if !conflicts.is_empty() {
+            let Some(openings) = self.missing_template_openings(rename, &moved, &retained) else {
+                return Err(IdentityMoveBlockers::default());
+            };
+            return Err(IdentityMoveBlockers { entities: conflicts, openings });
+        }
+        if moved.is_empty() {
+            return Err(IdentityMoveBlockers::default());
+        }
         match DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained) {
             Ok(plan) => Ok(plan),
             Err(DeclIdentityMoveError::SpecializationWithoutTemplate(_)) => {
-                match self.missing_template_openings(&placements, &conflicts) {
+                match self.missing_template_openings(rename, &moved, &retained) {
                     Some(openings) if !openings.is_empty() => {
                         Err(IdentityMoveBlockers { entities: HashSet::new(), openings })
                     }
@@ -464,51 +464,36 @@ impl<'u> World<'u> {
         }
     }
 
-    /// For every moving specialization whose primary/originating template is
-    /// not moving (and not already in `conflicts`), require that every written
-    /// declaration of that template in the source namespace sits in a refused
-    /// opening, and return those refused openings. Returns `None` if any such
-    /// template is stayed outside a refused opening.
+    /// Ask Kiln for every moving specialization whose placement owner stays
+    /// behind, require that every written declaration of each named owner in
+    /// the source namespace sits in a refused opening, and return those
+    /// refused openings. Returns `None` if Kiln refuses the query or any named
+    /// owner is stayed outside a refused opening.
     fn missing_template_openings(
         &self,
-        placements: &HashMap<DeclId, Side>,
-        conflicts: &HashSet<DeclId>,
+        rename: NamespaceRename<'_>,
+        moved: &[DeclId],
+        retained: &[DeclId],
     ) -> Option<HashSet<DeclId>> {
+        if moved.is_empty() {
+            return Some(HashSet::new());
+        }
         let ast = self.ast;
+        let missing =
+            DeclIdentityMove::specializations_without_template(ast, rename, moved, retained)
+                .ok()?;
         let mut openings = HashSet::new();
-        for (&entity, &side) in placements {
-            if side != Side::M
-                || conflicts.contains(&entity)
-                || (ast.partial_spec_info(entity).is_none() && ast.spec_info(entity).is_none())
-            {
-                continue;
-            }
-            let mut cur = entity;
-            for _ in 0..MAX_CTX {
-                let next = if let Some((_, p)) = ast.partial_spec_info(cur) {
-                    p.template
-                } else if let Some((_, s)) = ast.spec_info(cur) {
-                    if ast.partial_spec_info(s.from).is_some() { s.from } else { s.template }
-                } else {
-                    break;
-                };
-                let owner = ast.entity_key(ast.described_template(next).unwrap_or(next));
-                if conflicts.contains(&owner) || placements.get(&owner) == Some(&Side::M) {
-                    cur = owner;
+        for (_spec, owner) in missing {
+            let mut saw_redecl = false;
+            for redecl in ast.redecls_of(owner) {
+                if is_synthetic_or_invalid(ast, redecl) || self.root_of(redecl).is_none() {
                     continue;
                 }
-                let mut saw_redecl = false;
-                for redecl in ast.redecls_of(owner) {
-                    if is_synthetic_or_invalid(ast, redecl) || self.root_of(redecl).is_none() {
-                        continue;
-                    }
-                    saw_redecl = true;
-                    openings.insert(self.refused_opening_of(redecl)?);
-                }
-                if !saw_redecl {
-                    return None;
-                }
-                break;
+                saw_redecl = true;
+                openings.insert(self.refused_opening_of(redecl)?);
+            }
+            if !saw_redecl {
+                return None;
             }
         }
         Some(openings)
@@ -1110,6 +1095,104 @@ mod tests {
                         blockers.is_empty(),
                         "{tag}: primary outside refused opening must yield empty blockers: {blockers:?}"
                     );
+                })
+                .unwrap();
+            ran.unwrap();
+        }
+    }
+
+    /// WP-455 (F1): `World::identity_move` asks Kiln's
+    /// `DeclIdentityMove::specializations_without_template` for every moving
+    /// specialization's staying owner, maps all named owners to their refused
+    /// openings (both on the `SpecializationWithoutTemplate` arm and on the
+    /// conflict branch), and returns empty blockers when any named owner sits
+    /// outside a refused opening.
+    #[test]
+    fn wp455_specializations_without_template_reports_all_refused_owner_openings() {
+        let scratch = Scratch::in_test_root_or_temp("wp455-two-owners").unwrap();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
+        let src = b"\
+namespace legacy { template<class T> struct A {}; }
+namespace legacy { template<class T> struct B {}; }
+namespace legacy { int shared(); }
+namespace legacy { template<> struct A<int> {}; template<> struct B<int> {}; int shared() { return 1; } }
+";
+        let tree = Tree::new(&scratch, "two", &[("m.cpp", src)]).unwrap();
+        let obs = tree.observer("m.cpp", "c++20", &[]);
+        let mut options = ParseOptions::default();
+        options.pp_record = true;
+        options.written = true;
+        for (refuse_b, keep_shared) in [(true, false), (false, false), (true, true)] {
+            let (_, ran) = tree
+                .parse(&obs, &options, |unit| {
+                    let file = unit.main_file().unwrap();
+                    let input = &unit.inputs()[0];
+                    let own = Ownership {
+                        owned: vec![input.path.clone()],
+                        readonly: vec![],
+                        rebuilt: vec![],
+                    };
+                    let mut builder = MigrateClaimBuilder::new();
+                    let roots: Vec<_> = unit
+                        .ast()
+                        .namespace_defs()
+                        .filter(|op| op.parent == unit.ast().tu)
+                        .collect();
+                    assert_eq!(roots.len(), 4);
+                    let refuse = |builder: &mut MigrateClaimBuilder, decl| {
+                        let ext = unit.ast().decl_extents.get(decl).unwrap();
+                        let (of, off) = opening_start(unit.sm(), ext.full).unwrap();
+                        let close = opening_file_span(unit.sm(), ext.full).map(|(_, _, hi)| hi);
+                        let (at, lo, hi, _, _) = opening_anchor(unit, ext.full.lo, of, off, close);
+                        builder
+                            .push_refuse(
+                                at,
+                                lo,
+                                hi,
+                                Reason::StayNotHonoured,
+                                vec![],
+                                vec![],
+                                tiers::T0,
+                                None,
+                                &|id| (id == file).then(|| input.clone()),
+                            )
+                            .unwrap();
+                    };
+                    let rename_opening = |builder: &mut MigrateClaimBuilder, decl| {
+                        let ext = unit.ast().decl_extents.get(decl).unwrap();
+                        let (rf, rlo) = unit.sm().offset_of(ext.name.lo).unwrap();
+                        let (_, rhi) = unit.sm().offset_of(ext.name.hi).unwrap();
+                        builder
+                            .push_replace(
+                                rf,
+                                u64::from(rlo),
+                                u64::from(rhi),
+                                vec![slip_model::Piece::Literal(b"acme".to_vec())],
+                                vec![],
+                                tiers::T0,
+                                None,
+                                &|id| (id == file).then(|| input.clone()),
+                            )
+                            .unwrap();
+                    };
+                    refuse(&mut builder, roots[0].decl);
+                    if refuse_b {
+                        refuse(&mut builder, roots[1].decl);
+                    }
+                    if !keep_shared {
+                        rename_opening(&mut builder, roots[2].decl);
+                    }
+                    rename_opening(&mut builder, roots[3].decl);
+                    let mut world = World::build(unit, &rule, &own, &builder).unwrap();
+                    let blockers = world.identity_move(rename).unwrap_err();
+                    if refuse_b {
+                        let want: HashSet<_> = [roots[0].decl, roots[1].decl].into_iter().collect();
+                        assert_eq!(blockers.openings, want);
+                        assert_eq!(!blockers.entities.is_empty(), keep_shared);
+                    } else {
+                        assert!(blockers.is_empty(), "owner outside refused opening: {blockers:?}");
+                    }
                 })
                 .unwrap();
             ran.unwrap();

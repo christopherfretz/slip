@@ -1321,6 +1321,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses,
         dump_odr_uses,
         odr_uses_off,
+        dump_selection_coverage,
+        dump_deduction_inputs,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1482,6 +1484,9 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses,
         dump_odr_uses,
         odr_uses_off,
+        // Kiln dump flags are tooling output, not language flags.
+        dump_selection_coverage,
+        dump_deduction_inputs,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
