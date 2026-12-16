@@ -32,7 +32,7 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 pub use kiln_driver::{
     AssumedObservedArms, Placement, PlacementAssumptions, PlacementHazard, PlacementReason,
-    WaivedArmTarget,
+    SkippedDefinitionKind, WaivedArmTarget,
 };
 
 use crate::Unit;
