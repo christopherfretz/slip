@@ -131,3 +131,25 @@ namespace stays {
     assert_eq!(engine_text(&done, "operators.h"), header);
     assert!(e.refusals.iter().any(|r| r.starts_with("contested ")), "{:?}", e.refusals);
 }
+
+#[test]
+fn m4_operator_using_stringized_second_landing_refuses_macro_body() {
+    let src = format!(
+        "{BITMASK_OPERATORS}\
+         #define STR(x) #x\n\
+         #define XSTR(x) STR(x)\n\
+         #define ENABLE() using ::legacy::detail::operator~;\n\
+         namespace legacy::first {{ ENABLE() }}\n\
+         const char *text = XSTR(ENABLE());\n"
+    );
+    let done = converge("m4-operator-using-stringized", &[("m.cpp", &src)], &one("m.cpp"), "");
+    let e = engine(&done);
+    let image = engine_text(&done, "m.cpp");
+    assert!(!e.accepted, "{image}");
+    assert_eq!(image, src);
+    assert!(
+        e.refusals.iter().any(|r| r.starts_with("macro_body ")),
+        "expected macro_body refusal from stringized second landing: {:?}",
+        e.refusals
+    );
+}

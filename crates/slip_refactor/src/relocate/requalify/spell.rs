@@ -1063,8 +1063,9 @@ fn checked_using_spelling(
     Ok(Spelled::Replace(spelled(true, path, anchor, 3)))
 }
 
-/// Require the recorded body bytes and a proof for every expansion, including
-/// the written-reference row that supplied this claim.
+/// Require the placement certificate's recorded body site to match the edit
+/// site. Per-landing admissibility (including `row` itself) is enforced by
+/// `respell_admissible` via Kiln's `landing::certify`.
 fn check_using_body(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
@@ -1076,11 +1077,10 @@ fn check_using_body(
         .map_err(|_| Reason::MacroBody)?;
     if (cert.site.file, cert.site.lo, cert.site.hi) != site
         || !matches!(cert.site.place, Place::Body { .. })
-        || !cert.landings.iter().any(|landing| landing.row == Some(row))
     {
         return Err(Reason::MacroBody);
     }
-    cert.admissible().map_err(|_| Reason::MacroBody)
+    Ok(())
 }
 
 /// An identifier or a recorded namespace operator redeclaration or

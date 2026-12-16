@@ -757,6 +757,85 @@ namespace sys { int moves(); }
         });
     }
 
+    #[test]
+    fn m4_retarget_session_is_scoped_to_checked_using() {
+        use crate::relocate::requalify::rows::RowClass;
+
+        const SOURCE: &[u8] = b"namespace legacy {
+namespace keep { int stays(); }
+}
+namespace legacy {
+namespace detail {
+enum class E { One = 1 };
+constexpr E operator~(E value) { return value; }
+}
+namespace moving { int marker() { return 0; } }
+}
+using namespace legacy::moving;
+namespace api { using ::legacy::detail::operator~; }
+";
+        with_renamed_second_root("m4-retarget-using-only", SOURCE, |unit, rule, world, _root| {
+            let ast = unit.ast();
+            let sm = unit.sm();
+            let file = unit.main_file().unwrap();
+            let offset = |at| u64::from(sm.offset_of(at).unwrap().1);
+            let dir_ref = ast
+                .written_refs
+                .iter()
+                .find_map(|(id, row)| (row.role == RefRole::UsingDirective).then_some(id))
+                .unwrap();
+            let dir_decl = ast.written_refs.get(dir_ref).enclosing.unwrap();
+            let QualLink::Entry(leader) = ast.written_refs.get(dir_ref).qualifier.link() else {
+                panic!("expected qualified directive legacy::moving");
+            };
+            let leader_range = ast.written_refs.get(leader).range;
+            let retarget = Applied {
+                after: DirectiveAfter::Retarget,
+                edit: UdirEdit::Retarget {
+                    file,
+                    lo: offset(leader_range.lo),
+                    hi: offset(leader_range.hi),
+                    pieces: vec![Piece::Identifier { text: b"mason".to_vec(), key: None }],
+                    pair: None,
+                },
+            };
+            let image = AfterImage::from([(dir_decl, retarget)]);
+
+            // Without a checked using-declarator row, a retarget-bearing image
+            // supplies no retained session.
+            assert!(session(unit, rule, world, &[], (&image, &[]), true).unwrap().is_none());
+
+            let using_id = ast
+                .written_refs
+                .iter()
+                .find_map(|(id, row)| (row.role == RefRole::UsingDecl).then_some(id))
+                .unwrap();
+            let using_row = Row {
+                id: using_id,
+                terminal: using_id,
+                class: RowClass::D,
+                proposal: Proposal::Prefix,
+                at: None,
+                site: None,
+                landing: None,
+                body: None,
+                head: None,
+                demanded: vec![],
+                unseen: None,
+                through: vec![],
+                route_decls: vec![],
+                bringers: vec![],
+            };
+            let plan =
+                session(unit, rule, world, &[using_row], (&image, &[]), true).unwrap().unwrap();
+            assert!(plan.for_spelling(true).unwrap().is_ok());
+            assert!(
+                plan.for_spelling(false).is_none(),
+                "retarget-built projection must serve only checked using-declarators"
+            );
+        });
+    }
+
     /// Use the same projection and directive conversion as the renderer.
     /// Both the lead's insertion order and the edited-opening set matter.
     #[test]
