@@ -772,4 +772,88 @@ mod tests {
         let mut choice = choice;
         assert!(!choice.review(SiteAnswer::Unobserved));
     }
+
+    #[test]
+    fn wp455_ready_dependent_offers_requires_every_candidate_to_be_definition_candidates() {
+        use slip_model::editset::{SCHEME, SetInsertions, SetState};
+
+        let [obs, old, key] = [1, 2, 3].map(|id| Digest([id; 32]));
+        let file = FileRef { path: b"/src/shared.h".to_vec(), size: 9, content: old };
+        let site = Site { file: file.clone(), lo: 1, hi: 2 };
+        let set = EditSet {
+            scheme: SCHEME,
+            plan: Digest([1; 32]),
+            round: 1,
+            transform: Digest([2; 32]),
+            basis: Digest([3; 32]),
+            state: SetState::Refused,
+            files: vec![file],
+            subjects: vec![],
+            rules: vec![],
+            edits: vec![],
+            groups: vec![],
+            changed: vec![],
+            kept: vec![],
+            unresolved: vec![],
+            refusals: vec![],
+            reports: vec![],
+            failures: vec![],
+            unparsed: vec![],
+            counters: vec![],
+            instances: vec![],
+            unresolved_reasons: vec![],
+            insertions: SetInsertions::default(),
+            pins: vec![],
+            residue: vec![],
+        };
+        let mixed = Offer {
+            site: site.clone(),
+            original: Stance::Refuse,
+            start: JudgeRung::Reroot,
+            candidates: vec![
+                Candidate {
+                    rung: JudgeRung::Reroot,
+                    action: JudgeAction::Replace(b"acme::f".to_vec()),
+                    expected: ExpectedBinding {
+                        key,
+                        requirement: Requirement::DefinitionCandidates,
+                    },
+                    certified: false,
+                },
+                Candidate {
+                    rung: JudgeRung::Rooted,
+                    action: JudgeAction::Replace(b"::acme::f".to_vec()),
+                    expected: ExpectedBinding {
+                        key,
+                        requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                    },
+                    certified: false,
+                },
+            ],
+        };
+        let offers = Offers {
+            by_site: BTreeMap::from([(site.clone(), BTreeMap::from([(obs, mixed)]))]),
+            readers: BTreeMap::new(),
+            shards: BTreeMap::from([(obs, old)]),
+        };
+        assert!(offers.ready_dependent_offers(&set).is_empty());
+
+        let pure_dep = Offer {
+            site: site.clone(),
+            original: Stance::Refuse,
+            start: JudgeRung::Reroot,
+            candidates: vec![Candidate {
+                rung: JudgeRung::Reroot,
+                action: JudgeAction::Replace(b"acme::f".to_vec()),
+                expected: ExpectedBinding { key, requirement: Requirement::DefinitionCandidates },
+                certified: false,
+            }],
+        };
+        let valid = Offers {
+            by_site: BTreeMap::from([(site, BTreeMap::from([(obs, pure_dep)]))]),
+            readers: BTreeMap::new(),
+            shards: BTreeMap::from([(obs, old)]),
+        };
+        assert_eq!(valid.ready_dependent_offers(&set).len(), 1);
+    }
 }
