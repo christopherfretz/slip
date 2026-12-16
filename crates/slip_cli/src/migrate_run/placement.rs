@@ -19,6 +19,7 @@ use crate::commands::Failure;
 #[derive(Clone, Debug)]
 pub(crate) enum Pass {
     Discover,
+    Rediscover(BTreeSet<String>),
     Check(BTreeSet<String>, BTreeSet<Arm>),
     Plan(BTreeSet<String>, Allowlist),
 }
@@ -29,6 +30,8 @@ impl Pass {
             Self::Discover => {
                 PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)
             }
+            Self::Rediscover(names) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
+                .with_a6_observed_configurations(true),
             Self::Check(..) => PlacementOptions::off(),
             Self::Plan(names, cuts) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
                 .with_a6_observed_configurations(!cuts.is_empty()),
@@ -37,10 +40,14 @@ impl Pass {
 
     pub(crate) fn policy(&self) -> Option<Policy<'_>> {
         match self {
-            Self::Discover => Some(Policy::Discover),
+            Self::Discover | Self::Rediscover(_) => Some(Policy::Discover),
             Self::Plan(_, cuts) if !cuts.is_empty() => Some(Policy::Checked(cuts)),
             Self::Check(..) | Self::Plan(..) => None,
         }
+    }
+
+    pub(crate) fn discovering(&self) -> bool {
+        matches!(self, Self::Discover | Self::Rediscover(_))
     }
 
     fn write(&self, dir: &Path) -> Result<(), Failure> {
@@ -48,6 +55,10 @@ impl Pass {
         match self {
             Self::Discover => {
                 enc.u8(0);
+            }
+            Self::Rediscover(names) => {
+                enc.u8(3);
+                encode_names(&mut enc, names);
             }
             Self::Check(names, arms) => {
                 enc.u8(1);
@@ -92,6 +103,7 @@ impl Pass {
                 }
                 Self::Plan(names, cuts)
             }
+            3 => Self::Rediscover(decode_names(&mut dec)?),
             _ => return Err("invalid placement pass".to_owned()),
         };
         dec.finish().map_err(|err| err.to_string())?;
@@ -101,7 +113,7 @@ impl Pass {
     pub(crate) fn evidence(&self, unit: &Unit<'_>) -> Evidence {
         let input = input_digest(unit.inputs());
         match self {
-            Self::Discover => {
+            Self::Discover | Self::Rediscover(_) => {
                 let discovery = unit.take_placement_discovery();
                 Evidence {
                     names: discovery.names,
@@ -329,6 +341,22 @@ fn read_evidence(
     Ok(found)
 }
 
+/// A second pass can refine evidence only for the same command and bytes.
+fn matched_evidence(
+    dir: &Path,
+    observer: &Observer,
+    checked: &BTreeMap<Digest, Evidence>,
+) -> Result<Evidence, Failure> {
+    Evidence::read(dir, &observer.id)?
+        .filter(|proof| checked.get(&observer.id).is_some_and(|old| old.input == proof.input))
+        .ok_or_else(|| {
+            Failure::Input(format!(
+                "migrate run: missing or changed placement evidence for {} during rediscovery",
+                observer.id
+            ))
+        })
+}
+
 fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
     use super::{json_obj, json_u64};
     let kind = match arm.kind {
@@ -426,20 +454,20 @@ impl Report {
         round: u64,
         sites: &Path,
         observers: &[Observer],
-        mut run: impl FnMut(u64, &Path) -> Result<(), Failure>,
+        mut run: impl FnMut(u64, &Path, &[Observer]) -> Result<(), Failure>,
     ) -> Result<Prepared, Failure> {
         if !self.enabled {
             return Ok(Prepared::default());
         }
         let probe_round =
-            round.checked_mul(2).filter(|n| *n < 1 << 62).map(|n| n | (1 << 62)).ok_or_else(
+            round.checked_mul(4).filter(|n| *n < 1 << 62).map(|n| n | (1 << 62)).ok_or_else(
                 || Failure::Input("migrate run: placement round limit exceeded".into()),
             )?;
         let discover = sites.join("placement-discover");
         let check = sites.join("placement-check");
         create(&discover, &Pass::Discover)?;
-        run(probe_round, &discover)?;
-        let discovered = read_evidence(&discover, observers)?;
+        run(probe_round, &discover, observers)?;
+        let mut discovered = read_evidence(&discover, observers)?;
         let mut names = BTreeSet::new();
         let mut arms = BTreeSet::new();
         for proof in discovered.values() {
@@ -450,15 +478,53 @@ impl Report {
                 self.incomplete_cuts += u64::from(decision.incomplete);
             }
         }
-        if names.is_empty() && arms.is_empty() {
+        if names.is_empty() && arms.is_empty() && discovered.values().all(|ev| ev.unknown == 0) {
             return Ok(Prepared::default());
         }
-        create(&check, &Pass::Check(names.clone(), arms))?;
-        run(probe_round + 1, &check)?;
+        create(&check, &Pass::Check(names.clone(), arms.clone()))?;
+        run(probe_round + 1, &check, observers)?;
         let mut checked = read_evidence(&check, observers)?;
         checked
             .retain(|id, proof| discovered.get(id).is_some_and(|seen| proof.input == seen.input));
         let names = self.close_names(&checked, observers, &names);
+        // DiscoverAll may have used Unknown A5 where the frozen allowlist
+        // makes Kiln choose an A6 alternative. Only revisit commands whose
+        // original name dependencies did not all close.
+        let retry: Vec<_> = observers
+            .iter()
+            .filter(|ob| {
+                discovered
+                    .get(&ob.id)
+                    .is_some_and(|ev| ev.unknown != 0 || !ev.names.is_subset(&names))
+            })
+            .cloned()
+            .collect();
+        if !retry.is_empty() {
+            let dir = sites.join("placement-rediscover");
+            create(&dir, &Pass::Rediscover(names.clone()))?;
+            run(probe_round + 2, &dir, &retry)?;
+            let mut extra = BTreeSet::new();
+            for observer in &retry {
+                let proof = matched_evidence(&dir, observer, &checked)?;
+                for decision in proof.checks.values() {
+                    extra.extend(decision.arms.difference(&arms).cloned());
+                }
+                // Replace the provisional answers, including missing cuts.
+                // Combining alternatives could certify a cut Kiln now refused.
+                discovered.insert(observer.id, proof);
+            }
+            if !extra.is_empty() {
+                let dir = sites.join("placement-recheck");
+                create(&dir, &Pass::Check(BTreeSet::new(), extra))?;
+                run(probe_round + 3, &dir, observers)?;
+                for observer in observers {
+                    let proof = matched_evidence(&dir, observer, &checked)?;
+                    if let Some(original) = checked.get_mut(&observer.id) {
+                        original.inactive.extend(proof.inactive);
+                    }
+                }
+            }
+        }
         let cuts = self.close_arms(&discovered, &checked, observers, &names);
         if names.is_empty() && cuts.is_empty() {
             return Ok(Prepared::default());

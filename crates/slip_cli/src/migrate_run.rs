@@ -367,19 +367,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let sites = scratch.join("migrate-fact-placements");
         fs::create_dir(&sites).map_err(|e| Failure::Input(format!("{}: {e}", sites.display())))?;
         let result = (|| {
-            let mut survey = |round, sites: &Path| {
+            let mut survey = |round, sites: &Path, readers: &[Observer]| {
                 let (shards, peaks) =
-                    run_survey_map(&store, &key, &selected, round, Some(sites), &a.run, err)?;
+                    run_survey_map(&store, &key, readers, round, Some(sites), &a.run, err)?;
                 survey_peaks.max = survey_peaks.max.max(peaks.max);
                 survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
                 Ok::<_, Failure>(shards)
             };
-            fact_placement = placement_report
-                .prepare(0, &sites, &selected, |round, dir| survey(round, dir).map(drop))?;
+            fact_placement =
+                placement_report.prepare(0, &sites, &selected, |round, dir, readers| {
+                    survey(round, dir, readers).map(drop)
+                })?;
             if fact_placement.uses_assumptions() {
-                // The two preliminary passes use the reserved discovery lane.
+                // Preliminary passes use the reserved discovery lane.
                 survey_round = 1 << 61;
-                let expected = survey(survey_round, &sites)?;
+                let expected = survey(survey_round, &sites, &selected)?;
                 placement_report.validate_plan(&sites, &selected, &fact_placement)?;
                 if expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
@@ -604,11 +606,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             false
         };
 
-        let mut map = |round, dir: &Path, judge| {
+        let mut map = |round, dir: &Path, judge, readers: &[Observer]| {
             run_plan_map(
                 &store,
                 &plan_id,
-                &selected,
+                readers,
                 round,
                 &rule,
                 files_id,
@@ -622,13 +624,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         };
         let planned = (|| {
             let allowed =
-                placement_report.prepare(round, &sites_dir, &selected, |probe, dir| {
-                    map(probe, dir, false).map(drop)
+                placement_report.prepare(round, &sites_dir, &selected, |probe, dir, readers| {
+                    map(probe, dir, false, readers).map(drop)
                 })?;
             if placement_report.enabled() {
                 fact_placement.write_for_map(&sites_dir)?;
             }
-            let summary = map(round, &sites_dir, a.judge_rounds > 0)?;
+            let summary = map(round, &sites_dir, a.judge_rounds > 0, &selected)?;
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
             Ok(summary)
         })();
