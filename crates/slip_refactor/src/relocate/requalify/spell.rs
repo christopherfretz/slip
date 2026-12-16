@@ -627,13 +627,17 @@ fn pieces_of(
                 Err(reason) => return Err(reason),
             };
             let post = match (image.lookup, expected) {
-                (Err(ImageLookupError::Lookup(reason)), Some(expected)) => {
-                    Some((expected, PostReason::LookupRefused(reason.into())))
+                (Err(error), binding) => {
+                    let Some(binding) = binding
+                        .filter(|b| error.can_defer(ask, side, form, needs_declarator_proof, *b))
+                    else {
+                        if side == Side::M {
+                            return in_place_or_image_error(anchor, error.reason());
+                        }
+                        return Err(error.reason().into());
+                    };
+                    Some((binding, PostReason::LookupRefused(error.reason().into())))
                 }
-                (Err(image), _) if side == Side::M => {
-                    return in_place_or_image_error(anchor, image.reason());
-                }
-                (Err(reason), _) => return Err(reason.reason().into()),
                 (Ok(()), expected) if form == Form::FullUnrooted => {
                     Some((expected.ok_or(R::JudgeBindingUnkeyed)?, PostReason::UnrootedFull))
                 }
@@ -1112,6 +1116,9 @@ struct ImagePath {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ImageLookupError {
     Lookup(R),
+    /// PP2/PP3 rejected pasting a child under a hypothetical destination.
+    /// No actual cut, placement, or token rewrite has been certified.
+    ChildPaste,
     Structure(R),
 }
 
@@ -1126,9 +1133,33 @@ impl ImageLookupError {
         }
     }
 
+    /// A file replacement performs no child paste. Only the post-image
+    /// can certify its binding, after the actual placement gates pass.
+    fn can_defer(
+        self,
+        ask: &Ask<'_>,
+        side: Side,
+        form: Form,
+        needs_declarator_proof: bool,
+        binding: ExpectedBinding,
+    ) -> bool {
+        match self {
+            Self::Lookup(_) => true,
+            Self::ChildPaste => {
+                side == Side::M
+                    && form == Form::FullRooted
+                    && !needs_declarator_proof
+                    && provisional_site(ask)
+                    && matches!(binding.requirement, Requirement::Role(_))
+            }
+            Self::Structure(_) => false,
+        }
+    }
+
     fn reason(self) -> R {
         match self {
             Self::Lookup(reason) | Self::Structure(reason) => reason,
+            Self::ChildPaste => R::AdmitImageLookupFailed,
         }
     }
 }
@@ -1249,6 +1280,11 @@ fn admit_moved(
         && ast.primary_context(opening) == ast.primary_context(*child)
     {
         return Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
+    }
+    if !rehome.is_empty()
+        && matches!(result, Err(NsViewError::PositionBuiltin | NsViewError::MacroStateDiffers(_)))
+    {
+        return Err(ImageLookupError::ChildPaste);
     }
     admit_verdict(result, expected)
 }
@@ -1691,6 +1727,80 @@ mod judge_tests {
                 assert!(matches!(
                     &rungs[..],
                     [(JudgeRung::Rooted, Err(Why::Other(Reason::DeclaratorPlacementUnknown)))]
+                ));
+            },
+        );
+    }
+
+    #[test]
+    fn wp456_child_paste_deferral_boundaries() {
+        with_name(
+            "#define V 1\nnamespace n { namespace d { int f() { return V; } } }\n#undef V\n#define V 2\nint x = V;\nusing namespace n;\nint g() { return d::f(); }",
+            "d::f",
+            "n",
+            "acme",
+            |ask, keys, view| {
+                let expected = judge_binding(ask, keys).expect("plain file call has binding");
+                assert!(matches!(expected.requirement, Requirement::Role(_)));
+
+                // P0 remains unchanged; only Rooted defers under ChildPaste.
+                assert_eq!(
+                    spell(ask, keys, Rung::Written, Side::M, view).err(),
+                    Some(Why::from(R::AdmitImageLookupFailed))
+                );
+                let rungs = judge_spellings(ask, keys, Rung::Written, Some((Side::M, view)));
+                let [
+                    (JudgeRung::Relative, Err(rel)),
+                    (JudgeRung::Full, Err(unrooted)),
+                    (JudgeRung::Rooted, Ok(rooted)),
+                ] = &rungs[..]
+                else {
+                    panic!(
+                        "expected refused relative/full and post-checked rooted: {:?}",
+                        rungs.iter().map(|(r, c)| (*r, c.as_ref().err())).collect::<Vec<_>>()
+                    );
+                };
+                assert_eq!(*rel, Why::from(R::AdmitImageLookupFailed));
+                assert_eq!(*unrooted, Why::from(R::AdmitImageLookupFailed));
+                assert_eq!(replacement(&rooted.spelling).bytes().unwrap(), b"::acme::d::f");
+                assert!(matches!(
+                    rooted.check,
+                    SpellingCheck::Post {
+                        expected: got,
+                        reason: PostReason::LookupRefused(Why::Spell(R::AdmitImageLookupFailed)),
+                    } if got == expected
+                ));
+
+                // Direct guard matrix for ImageLookupError::can_defer.
+                let cp = ImageLookupError::ChildPaste;
+                let def = ExpectedBinding {
+                    key: expected.key,
+                    requirement: Requirement::DefinitionCandidates,
+                };
+                assert!(cp.can_defer(ask, Side::M, Form::FullRooted, false, expected));
+                assert!(!cp.can_defer(ask, Side::S, Form::FullRooted, false, expected));
+                assert!(!cp.can_defer(ask, Side::Out, Form::FullRooted, false, expected));
+                for form in [Form::Reroot, Form::Written, Form::FullUnrooted] {
+                    assert!(!cp.can_defer(ask, Side::M, form, false, expected));
+                }
+                assert!(!cp.can_defer(ask, Side::M, Form::FullRooted, true, expected));
+                assert!(!cp.can_defer(ask, Side::M, Form::FullRooted, false, def));
+                ask.head = true;
+                assert!(!cp.can_defer(ask, Side::M, Form::FullRooted, false, expected));
+                ask.head = false;
+                assert!(ImageLookupError::Lookup(R::AdmitImageLookupFailed).can_defer(
+                    ask,
+                    Side::S,
+                    Form::FullUnrooted,
+                    true,
+                    def
+                ));
+                assert!(!ImageLookupError::Structure(R::AdmitImageLookupFailed).can_defer(
+                    ask,
+                    Side::M,
+                    Form::FullRooted,
+                    false,
+                    expected
                 ));
             },
         );

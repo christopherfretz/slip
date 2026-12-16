@@ -9,7 +9,7 @@ use super::*;
 /// `slip migrate run` (`legacy` to `acme`) over `files` (the first the one
 /// translation unit), then `slip verify --overlay` over its overlay:
 /// the summary, the post image of every file, the overlay and the report.
-fn run_and_verify(
+pub(super) fn run_and_verify(
     tag: &str,
     files: &[(&str, &str)],
     policy: &str,
