@@ -975,6 +975,7 @@ fn map_shard_migrate_plan(
                     &part_loader,
                     &classify_path,
                     mp.judge_sites,
+                    facts.as_ref().map(|(_, facts)| facts),
                 )?;
                 Ok::<_, String>(
                     facts.map(|(digest_out, obs_facts)| (digest_out, obs_facts, plan, rq)),

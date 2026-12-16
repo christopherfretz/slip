@@ -125,8 +125,7 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
     fold_opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
 
     let blob_store = StoreFactBlobs(&store);
-    let file_source = DiskFileSource;
-    let fold_out = fold(&shards, &blob_store, &file_source, &mut fold_opts)
+    let fold_out = fold(&shards, &blob_store, &DiskFileSource, &mut fold_opts)
         .map_err(|e| Failure::Input(e.to_string()))?;
 
     // Publish all basis part blobs and write `<store>/basis.0` atomically.

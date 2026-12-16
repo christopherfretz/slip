@@ -72,10 +72,13 @@ pub fn plan_unit_for_harness<L: BasisPartLoader>(
         part_loader,
         subject_path,
         false,
+        None,
     )
 }
 
 /// As [`plan_unit_for_harness`], with optional D-1 offers from the claim writer.
+/// For a witnessed plan, supply the observer facts from this exact parse.
+/// Discovery makes no releases and passes `None` (WP-425).
 ///
 /// # Errors
 ///
@@ -90,6 +93,7 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
     part_loader: &L,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
     judge_sites: bool,
+    facts: Option<&super::ObserverFacts>,
 ) -> Result<(MigratePlan, Survey), String> {
     require_harness_gate()?;
     let input = unit_plan_input(unit, subject_path);
@@ -106,6 +110,20 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
     // WP-351: the survey walks the directives the claims leave unpaired, so it
     // runs after them.
     let mut block_plan = builder.clone();
+    if let Some(facts) = facts {
+        use slip_model::migrate::UnitRef;
+        let mut moving = |endpoint| match endpoint {
+            UnitRef::Keyed(key) => Ok((!basis.is_stay(&key)?).then_some(key)),
+            UnitRef::Fixed | UnitRef::Pinned => Ok::<_, String>(None),
+        };
+        for check in &facts.dependent_checks {
+            // An intact pair did not rely on the relaxation. If the
+            // endpoints split, only the moving endpoint can restore it.
+            if let Some(key) = moving(check.holder)?.xor(moving(check.candidate)?) {
+                builder.dependent_checks.entry(check.site).or_default().insert(key);
+            }
+        }
+    }
     if judge_sites {
         builder.enable_judge_sites();
     }

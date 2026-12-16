@@ -80,6 +80,7 @@ pub(super) struct LookupFacts {
     holds: BTreeMap<Vec<u8>, LookupHoldsFact>,
     ordinary: BTreeMap<Vec<u8>, LookupHoldsFact>,
     ordinary_evidence: OrdinaryEvidence,
+    pub(super) checks: Vec<DependentCheck>,
     /// The paired-route rule (`spec/landed/migrate/WP-406.md`): each directive of a route that is
     /// alive on both sides, with the unit the route reaches (`None`: a unit with no
     /// key, which U1 reads as a reached stayer). The directives survey credits them
@@ -163,6 +164,7 @@ fn collect_from_refs(
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
     let mut ordinary_evidence = BTreeMap::new();
+    let mut checks = Vec::new();
     let selections = admitted.map(|admitted| Selections::new(ast, sm, refs, admitted));
     let mut paired_reach = PairedReach {
         writable_nominees: writable_nominees(ast, sm, refs, file_cache),
@@ -187,7 +189,7 @@ fn collect_from_refs(
             &mut ordinary,
             &mut per_file,
             &mut paired_reach,
-            selections.as_ref().map(|selection| (selection, &mut ordinary_evidence)),
+            selections.as_ref().map(|selection| (selection, &mut ordinary_evidence, &mut checks)),
         )?;
         let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
@@ -368,6 +370,7 @@ fn collect_from_refs(
         holds: finish(per_file, "lookup_unknown")?,
         ordinary,
         ordinary_evidence,
+        checks,
         paired_reach,
     })
 }
@@ -733,6 +736,15 @@ impl<'a> Selections<'a> {
     }
 }
 
+/// Same-parse handle for a potentially relaxed kind-35 contribution.
+/// Never persist a `WrittenRefId` or carry one across observers.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct DependentCheck {
+    pub site: WrittenRefId,
+    pub holder: UnitRef,
+    pub candidate: UnitRef,
+}
+
 type OrdinaryEvidence = BTreeMap<Vec<u8>, Vec<OrdinaryLookupObservation>>;
 
 fn ordinary_class(
@@ -802,7 +814,7 @@ fn collect_ordinary_definition(
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     holds: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     paired_reach: &mut PairedReach,
-    mut selection: Option<(&Selections<'_>, &mut OrdinaryEvidence)>,
+    mut selection: Option<(&Selections<'_>, &mut OrdinaryEvidence, &mut Vec<DependentCheck>)>,
 ) -> Result<(), String> {
     if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
     {
@@ -850,7 +862,7 @@ fn collect_ordinary_definition(
     if candidates.is_empty() {
         return Ok(());
     }
-    let selected = selection.as_ref().and_then(|(selections, _)| {
+    let selected = selection.as_ref().and_then(|(selections, _, _)| {
         selections.at_site(ast, refs, id).filter(|selected| {
             // Raw found origins distinguish using-shadows from direct candidates.
             // An ordinary selection that cannot be joined conservatively keeps the baseline.
@@ -940,7 +952,7 @@ fn collect_ordinary_definition(
                 continue;
             }
             if others.is_empty() {
-                if let Some((selections, evidence)) = &mut selection {
+                if let Some((selections, evidence, checks)) = &mut selection {
                     let admitted = selections.admitted.contains(&id)
                         && row.range.lo.is_file()
                         && row.range.hi.is_file()
@@ -960,6 +972,9 @@ fn collect_ordinary_definition(
                         template_id,
                         row.role,
                     );
+                    if !class.keeps_tie() {
+                        checks.push(DependentCheck { site: id, holder, candidate: found });
+                    }
                     evidence.entry(file.clone()).or_default().push(OrdinaryLookupObservation {
                         site,
                         holder,
@@ -2294,8 +2309,12 @@ template<class T> bool compare(T x) { return x == x; }
                 let subject_path = |file| {
                     if file == parsed.main_file { path.to_vec() } else { Vec::new() }
                 };
-                let input =
-                    slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+                let input = slip_digest::Input {
+                    ast,
+                    sm,
+                    subject_path: &subject_path,
+                    inclusions: Some(parsed.inclusions()),
+                };
                 let rule = MigrateRule::parse("legacy", "acme").unwrap();
                 let ownership =
                     Ownership { owned: vec![path.to_vec()], readonly: vec![], rebuilt: vec![] };
@@ -2325,7 +2344,12 @@ template<class T> bool compare(T x) { return x == x; }
                 let removed = facts.ordinary_evidence.get(path.as_slice()).map_or(0, |rows| {
                     rows.iter().filter(|row| row.class == OrdinaryLookupClass::Witnessed).count()
                 });
-                assert_eq!(removed, expected, "{label}");
+                assert_eq!(removed, expected, "{label}: {:?}", facts.ordinary_evidence);
+                assert_eq!(
+                    facts.checks.len(),
+                    if label == "unwitnessed" { 2 } else { expected },
+                    "{label}"
+                );
             })
             .unwrap();
         }

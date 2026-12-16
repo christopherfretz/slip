@@ -115,6 +115,7 @@ impl ExtractWork {
 /// All raw facts extracted from one translation unit.
 #[derive(Clone, Debug)]
 pub struct ObserverFacts {
+    dependent_checks: Vec<holds::DependentCheck>,
     pub rule: MigrateRule,
     /// `true` iff preprocessing completed without error.
     pub pp_complete: bool,
@@ -305,6 +306,7 @@ pub fn extract_facts_from_digest_with_selection(
         by_file.entry(file).or_default().push(fact.into_row());
     }
     let paired_reach = std::mem::take(&mut hold_rows.paired_reach);
+    let dependent_checks = std::mem::take(&mut hold_rows.checks);
     for (file, row) in hold_rows.into_rows() {
         by_file.entry(file).or_default().push(row);
     }
@@ -345,6 +347,7 @@ pub fn extract_facts_from_digest_with_selection(
         lookup_steps: ns_cache.steps().saturating_add(file_cache.steps()).saturating_add(blob_rows),
     };
     Ok(ObserverFacts {
+        dependent_checks,
         rule: rule.clone(),
         pp_complete,
         blobs,

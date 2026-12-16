@@ -72,6 +72,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::pp::{NoWritten, Place, SpelledIn};
+use slip_kiln::kiln::requal::{RequalSession, SplitSegmentRefusal};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -369,13 +370,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             &unpaired,
         )?;
         let requal = unit.pp_record().map(|pp| {
-            slip_kiln::kiln::requal::RequalSession::new(
-                ast,
-                unit.sm(),
-                pp,
-                &slip_kiln::kiln::ast::NsCounterfactual::NONE,
-            )
-            .with_placement_options(unit.placement_options().clone())
+            RequalSession::new(ast, unit.sm(), pp, &slip_kiln::kiln::ast::NsCounterfactual::NONE)
+                .with_placement_options(unit.placement_options().clone())
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
@@ -478,6 +474,23 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
             }
         }
+        let retained_session = || -> Result<_, String> {
+            Ok(retained_requal
+                .get_or_init(|| {
+                    retained::session(
+                        unit,
+                        rule,
+                        &world,
+                        &rows,
+                        (after_image, &kept_rooted),
+                        allow_covered_nominations,
+                    )
+                })
+                .as_ref()
+                .map_err(|defect| format!("requalify: {defect}"))?
+                .as_ref()
+                .map(Result::as_ref))
+        };
         for row in &rows {
             if matches!(row.proposal, Proposal::Prefix | Proposal::Tail) {
                 continue;
@@ -662,21 +675,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 Vec::new()
                             };
                             let retained = if retained_declarator || split_reference {
-                                retained_requal
-                                    .get_or_init(|| {
-                                        retained::session(
-                                            unit,
-                                            rule,
-                                            &world,
-                                            &rows,
-                                            (after_image, &kept_rooted),
-                                            allow_covered_nominations,
-                                        )
-                                    })
-                                    .as_ref()
-                                    .map_err(|defect| format!("requalify: {defect}"))?
-                                    .as_ref()
-                                    .map(Result::as_ref)
+                                retained_session()?
                             } else {
                                 None
                             };
@@ -1121,6 +1120,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             unpaired.extend(unpair);
             continue;
         }
+        // The split proof depends on exactly the directive edits we will
+        // emit. Construct it before the nomination check and discard it if
+        // that check forces a new pass.
+        let dependent_session =
+            if builder.dependent_checks.is_empty() { None } else { retained_session()? };
         if let Some(Ok(Some(Ok(session)))) = retained_requal.get()
             && !session.respelled_directives().into_iter().all(|id| {
                 // A-applied can later withdraw a claim that relied on a using-shadow.
@@ -1136,6 +1140,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             allow_covered_nominations = false;
             continue;
         }
+        check_dependent_sites(unit, dependent_session, files, builder)?;
         break (
             classifier,
             rows,
@@ -3155,6 +3160,74 @@ fn a_applied(
             }
         }
     }
+}
+
+/// C-6. Kiln decides whether the written call keeps its meaning in the
+/// projected split. Withhold the release if the projection is incomplete.
+fn check_dependent_sites(
+    unit: &Unit<'_>,
+    session: Option<Result<&RequalSession<'_, '_>, &SplitSegmentRefusal>>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    builder: &mut MigrateClaimBuilder,
+) -> Result<(), String> {
+    use slip_kiln::kiln::requal::{
+        DependentSiteRefusal as Refusal, NoEvidenceReason, RequalReason, TemplateIdObserver,
+        dependent_site_admissible,
+    };
+    let observer = TemplateIdObserver { std: unit.tokens().lex_options().std };
+    for (site, pins) in std::mem::take(&mut builder.dependent_checks) {
+        let code = match session {
+            Some(Ok(projection)) => match dependent_site_admissible(projection, site, observer) {
+                Ok(_) => continue,
+                Err(Refusal::GainedExisting { .. }) => SpellRejected::DependentGainedExisting,
+                Err(Refusal::Gained { .. }) => SpellRejected::DependentGained,
+                Err(Refusal::AdlGained { .. }) => SpellRejected::DependentAdlGained,
+                Err(Refusal::SelectedLost { .. }) => SpellRejected::DependentSelectedLost,
+                Err(Refusal::ShapeChanged { .. }) => SpellRejected::DependentShapeChanged,
+                Err(Refusal::RewriteTargetChanged { .. }) => {
+                    SpellRejected::DependentRewriteTargetChanged
+                }
+                Err(Refusal::TemplateIdBasis(_)) => SpellRejected::DependentTemplateIdBasis,
+                Err(Refusal::NoEvidence(NoEvidenceReason::Coverage(_))) => {
+                    SpellRejected::DependentCoverage
+                }
+                Err(Refusal::NoEvidence(_)) => SpellRejected::DependentNoEvidence,
+            },
+            Some(Err(r)) if r.reason == RequalReason::QualifierUnstable => {
+                SpellRejected::DependentProjectionQualifierUnstable
+            }
+            Some(Err(_)) => SpellRejected::DependentProjectionRefused,
+            None => SpellRejected::DependentNoProjection,
+        };
+        let span = unit.ast().written_refs.get(site).range;
+        let sm = unit.sm();
+        let (Some((file, lo)), Some((end_file, hi))) =
+            (sm.offset_of(span.lo), sm.offset_of(span.hi))
+        else {
+            return Err("dependent site has no written location".to_owned());
+        };
+        if file != end_file || hi <= lo {
+            return Err("dependent site has an invalid written range".to_owned());
+        }
+        let (lo, hi) = (u64::from(lo), u64::from(hi));
+        let pins: Vec<_> = pins.into_iter().collect();
+        for &key in &pins {
+            builder.ensure_subject(key, key.to_string());
+        }
+        builder.push_refuse(
+            file,
+            lo,
+            hi,
+            Why::Spell(code).reason(),
+            pins.clone(),
+            pins,
+            tiers::T0,
+            None,
+            files,
+        )?;
+        builder.push_note(file, lo, hi, format!("{SPELL_NOTE}{}", code.name()).into_bytes());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

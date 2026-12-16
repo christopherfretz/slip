@@ -171,6 +171,9 @@ struct RawInsertClaim {
 /// normalises into `(Edits, Option<Vec<PinEntry>>, Vec<Counter>)`.
 #[derive(Clone, Debug)]
 pub struct MigrateClaimBuilder {
+    /// Split kind-35 endpoints by the Kiln site that justified their release.
+    pub(super) dependent_checks:
+        BTreeMap<slip_kiln::kiln::ast::written_refs::WrittenRefId, BTreeSet<Digest>>,
     files: BTreeMap<FileId, FileRef>,
     subjects: BTreeMap<Digest, Subject>,
     claims: Vec<RawClaim>,
@@ -198,6 +201,7 @@ impl MigrateClaimBuilder {
     /// Creates an empty builder.
     pub fn new() -> Self {
         MigrateClaimBuilder {
+            dependent_checks: BTreeMap::new(),
             files: BTreeMap::new(),
             subjects: BTreeMap::new(),
             claims: Vec::new(),

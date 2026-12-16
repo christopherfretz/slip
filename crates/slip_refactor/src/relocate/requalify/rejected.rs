@@ -167,6 +167,31 @@ codes! {
     RerootChainBrokenBelow = "reroot_chain_broken_below",
     /// A component below the root has an empty path.
     RerootEmptyPath = "reroot_empty_path",
+    // WP-425 projected dependent lookup
+    /// Lookup gained a candidate in a resident destination namespace.
+    DependentGainedExisting = "dependent_gained_existing",
+    /// Definition lookup gained a candidate.
+    DependentGained = "dependent_gained",
+    /// Argument-dependent lookup gained a candidate.
+    DependentAdlGained = "dependent_adl_gained",
+    /// A recorded selection lost its route.
+    DependentSelectedLost = "dependent_selected_lost",
+    /// The lookup shape changed.
+    DependentShapeChanged = "dependent_shape_changed",
+    /// The operator rewrite target changed.
+    DependentRewriteTargetChanged = "dependent_rewrite_target_changed",
+    /// Kiln refused the template-id parse basis.
+    DependentTemplateIdBasis = "dependent_template_id_basis",
+    /// Selection coverage is incomplete.
+    DependentCoverage = "dependent_coverage",
+    /// Kiln lacks another required site record.
+    DependentNoEvidence = "dependent_no_evidence",
+    /// A qualifier is unstable in the planned split.
+    DependentProjectionQualifierUnstable = "dependent_projection_qualifier_unstable",
+    /// Kiln refused the split projection.
+    DependentProjectionRefused = "dependent_projection_refused",
+    /// The plan has no complete projection for this site.
+    DependentNoProjection = "dependent_no_projection",
     // claims.rs
     /// A test declined the claim by hand (`write_claims_declining`; no product path).
     DeclinedByHand = "declined_by_hand",
