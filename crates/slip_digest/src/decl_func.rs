@@ -218,6 +218,8 @@ fn rebuild_fn_spec(spec: FnSpec) -> FnSpec {
         .with_not_selected(spec.not_selected())
         .with_return_deduced(spec.return_deduced())
         .with_exc_spec_computed(spec.exc_spec_computed())
+        .with_written_attrs(spec.has_written_attrs())
+        .with_other_written_attrs(spec.has_other_written_attrs())
 }
 
 /// `VarData` (§5.4), then the language linkage (§5.6).
@@ -784,7 +786,9 @@ pub(crate) mod tests {
             .with_storage_inherited(true)
             .with_not_selected(true)
             .with_return_deduced(true)
-            .with_exc_spec_computed(true);
+            .with_exc_spec_computed(true)
+            .with_written_attrs(true)
+            .with_other_written_attrs(true);
         assert_eq!(super::rebuild_fn_spec(f).bits(), f.bits());
         let v = VarSpec::new()
             .with_storage(VarStorage::Register)

@@ -2311,11 +2311,13 @@ int cl::flag = 1;
                 assert_eq!(seen.get("count"), Some(&Ok("::acme::yaml::IO".to_owned())));
                 assert_eq!(seen.get("mover"), Some(&Ok("::acme::cl::mover".to_owned())));
                 assert_eq!(seen.get("flag"), Some(&Ok("::acme::cl::flag".to_owned())));
-                // Stayers and MemberSpecialization fail closed under Side::M.
+                // Kiln WP-5273 certifies out-of-line member spellings of explicit
+                // specializations (`ScalarTraits<int>::output`).
+                assert_eq!(seen.get("output"), Some(&Ok("::acme::yaml::ScalarTraits".to_owned())));
+                // Stayers still fail closed under Side::M.
                 assert_eq!(seen.get("Stayer"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
                 assert_eq!(seen.get("stay"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
                 assert_eq!(seen.get("stayer"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
-                assert_eq!(seen.get("output"), Some(&Err(Reason::DeclaratorPlacementUnknown)));
             })
             .unwrap();
         res.unwrap();
