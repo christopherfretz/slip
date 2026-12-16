@@ -7,7 +7,7 @@
 //! rows. S6 also reads each direct ordinary route in Kiln's dependent
 //! definition-time found set. The two facts keep their own requirements.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
@@ -18,13 +18,15 @@ use slip_kiln::kiln::ast::ids::{DeclId, ListId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, QualLink, REF_BUILTIN, REF_GROUP, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
-    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
+    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, SelectionCoverage,
+    SelectionCoverageIndex, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
 use slip_model::Digest;
 use slip_model::keys::Parent;
 use slip_model::migrate::{
-    FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule,
+    FactRow, HoldClass, HoldRoute, HoldRow, LookupHoldsFact, MigrateRule, ORD_OBS_OPERATOR,
+    ORD_OBS_WITNESSED, OrdinaryLookupClass, OrdinaryLookupEvidence, OrdinaryLookupObservation,
     RouteKind as ModelRouteKind, UnitRef,
 };
 use slip_model::transform::FileClass;
@@ -73,10 +75,13 @@ enum ResolvedUnit {
     Text,
 }
 
+type OrdinaryEvidence = BTreeMap<Vec<u8>, Vec<OrdinaryLookupObservation>>;
+
 #[derive(Debug)]
 pub(super) struct LookupFacts {
     holds: BTreeMap<Vec<u8>, LookupHoldsFact>,
     ordinary: BTreeMap<Vec<u8>, LookupHoldsFact>,
+    ordinary_evidence: OrdinaryEvidence,
     /// The paired-route rule (`spec/landed/migrate/WP-406.md`): each directive of a route that is
     /// alive on both sides, with the unit the route reaches (`None`: a unit with no
     /// key, which U1 reads as a reached stayer). The directives survey credits them
@@ -86,9 +91,20 @@ pub(super) struct LookupFacts {
 
 impl LookupFacts {
     pub(super) fn into_rows(self) -> impl Iterator<Item = (Vec<u8>, FactRow)> {
-        self.holds.into_iter().map(|(file, fact)| (file, fact.into_row())).chain(
-            self.ordinary.into_iter().map(|(file, fact)| (file, fact.into_ordinary_lookup_row())),
-        )
+        self.holds
+            .into_iter()
+            .map(|(file, fact)| (file, fact.into_row()))
+            .chain(
+                self.ordinary
+                    .into_iter()
+                    .map(|(file, fact)| (file, fact.into_ordinary_lookup_row())),
+            )
+            .chain(
+                self.ordinary_evidence
+                    .into_iter()
+                    .filter(|(_, rows)| !rows.is_empty())
+                    .map(|(file, rows)| (file, OrdinaryLookupEvidence { rows }.into_row())),
+            )
     }
 }
 
@@ -110,6 +126,7 @@ pub(super) fn collect(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
+    admitted: Option<&BTreeSet<WrittenRefId>>,
 ) -> Result<LookupFacts, String> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -124,6 +141,7 @@ pub(super) fn collect(
         ns_cache,
         file_cache,
         ties,
+        admitted,
     )
 }
 
@@ -142,10 +160,13 @@ fn collect_from_refs(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
+    admitted: Option<&BTreeSet<WrittenRefId>>,
 ) -> Result<LookupFacts, String> {
     let mut params: Option<HashMap<DeclId, DeclId>> = None;
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
+    let mut ordinary_evidence = OrdinaryEvidence::new();
+    let selections = admitted.map(|admitted| Selections::new(ast, sm, refs, admitted));
     let mut paired_reach = PairedReach {
         writable_nominees: writable_nominees(ast, sm, refs, file_cache),
         ..PairedReach::default()
@@ -169,6 +190,7 @@ fn collect_from_refs(
             &mut ordinary,
             &mut per_file,
             &mut paired_reach,
+            selections.as_ref().map(|sel| (sel, &mut ordinary_evidence)),
         )?;
         let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
         let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
@@ -347,6 +369,7 @@ fn collect_from_refs(
     Ok(LookupFacts {
         holds: finish(per_file, "lookup_unknown")?,
         ordinary: finish(ordinary, "ordinary_lookup_unknown")?,
+        ordinary_evidence,
         paired_reach,
     })
 }
@@ -585,6 +608,59 @@ fn finish(
     Ok(out)
 }
 
+/// One observer's extraction-time selection coverage and Verify set-admission index.
+struct Selections<'a> {
+    coverage: SelectionCoverageIndex,
+    witnessed_entries: HashSet<WrittenRefId>,
+    admitted: &'a BTreeSet<WrittenRefId>,
+}
+
+impl<'a> Selections<'a> {
+    fn new(
+        ast: &Ast,
+        sm: &SourceManager,
+        refs: &'a WrittenRefs,
+        admitted: &'a BTreeSet<WrittenRefId>,
+    ) -> Self {
+        let mut witnessed_entries = HashSet::new();
+        for (_, row) in refs.specs() {
+            witnessed_entries.insert(row.entry);
+        }
+        for (key, _) in refs.subst_keys() {
+            for row in refs.subst_rows(key) {
+                witnessed_entries.insert(row.entry);
+            }
+        }
+        Self { coverage: refs.selection_coverage_index(ast, sm), witnessed_entries, admitted }
+    }
+
+    fn classify(
+        &self,
+        ast: &Ast,
+        refs: &WrittenRefs,
+        id: WrittenRefId,
+        role: RefRole,
+    ) -> (OrdinaryLookupClass, u8) {
+        let mut flags = if role == RefRole::Operator { ORD_OBS_OPERATOR } else { 0 };
+        if refs.selection_coverage(ast, &self.coverage, id) != SelectionCoverage::Complete {
+            return (OrdinaryLookupClass::Incomplete, flags);
+        }
+        let Ok(group) = refs.selection_group(ast, &self.coverage, id) else {
+            return (OrdinaryLookupClass::Incomplete, flags);
+        };
+        let witnessed = std::iter::once(id)
+            .chain(group.twins)
+            .any(|entry| self.witnessed_entries.contains(&entry));
+        if witnessed {
+            flags |= ORD_OBS_WITNESSED;
+        }
+        if !self.admitted.contains(&id) {
+            return (OrdinaryLookupClass::NotAdmitted, flags);
+        }
+        (OrdinaryLookupClass::Releasable, flags)
+    }
+}
+
 /// Preserves each ordinary candidate supplied by the template definition.
 /// The ADL bit allows additional candidates at instantiation and leaves this
 /// early set intact. A candidate found in the enclosing namespaces is a pair
@@ -612,6 +688,7 @@ fn collect_ordinary_definition(
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     holds: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     paired_reach: &mut PairedReach,
+    mut evidence: Option<(&Selections<'_>, &mut OrdinaryEvidence)>,
 ) -> Result<(), String> {
     if !matches!(row.role, RefRole::Expr | RefRole::Operator) || row.qualifier != RefQualifier::NONE
     {
@@ -739,6 +816,16 @@ fn collect_ordinary_definition(
                 continue;
             }
             if others.is_empty() {
+                if let Some((sel, ord_ev)) = &mut evidence {
+                    let (class, flags) = sel.classify(ast, refs, id, row.role);
+                    ord_ev.entry(file.clone()).or_default().push(OrdinaryLookupObservation {
+                        site,
+                        holder,
+                        candidate: found,
+                        class,
+                        flags,
+                    });
+                }
                 out.entry(file.clone()).or_default().push(HoldRow {
                     class: HoldClass::HDep,
                     site,
@@ -1813,6 +1900,7 @@ mod tests {
             &mut ns_cache,
             &mut file_cache,
             &mut ties,
+            None,
         )
     }
 
@@ -1971,6 +2059,7 @@ mod tests {
                 &mut ns_cache,
                 &mut file_cache,
                 &mut ties,
+                None,
             )
         };
 
@@ -2081,6 +2170,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                     &mut out,
                     &mut BTreeMap::new(),
                     &mut PairedReach::default(),
+                    None,
                 );
                 let err = got.expect_err("an unowned prototype must refuse");
                 let cause = "definition lookup endpoint has no canonical namespace unit";
@@ -2252,6 +2342,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
             &mut ns_cache,
             &mut file_cache,
             &mut ties,
+            None,
         )
         .expect("MR2 unit test must succeed");
         let fact =

@@ -232,6 +232,9 @@ pub enum Reason {
     /// bytes is right for every use of the argument (`migrate.md` §11.8, design
     /// macro-sites §1.3 rule 4). Added by WP-366.
     UsesDisagree = 51,
+    /// Kiln's `dependent_site_admissible` refused a split dependent call or
+    /// operator site under the round's projection.
+    DependentSiteRefused = 53,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

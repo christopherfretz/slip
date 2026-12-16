@@ -36,6 +36,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 
 /// Keeps internal judge map and verify shards outside ordinary rounds.
 const FIRST_JUDGE_ROUND: u64 = 1 << 63;
+pub(super) const FIRST_JUDGE_ROUND_PUB: u64 = FIRST_JUDGE_ROUND;
 
 pub(super) struct Driver {
     next_round: u64,
@@ -77,6 +78,14 @@ impl Driver {
 
     pub fn accept_pairs(&mut self) -> impl Iterator<Item = judge_pairs::Origin> {
         std::mem::take(&mut self.pending_pairs).into_keys()
+    }
+
+    pub fn next_verify_round(&mut self) -> Result<u64> {
+        let round = self.next_round;
+        self.next_round = round
+            .checked_add(1)
+            .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+        Ok(round)
     }
 
     /// No image was authorized this round. Carry the trial's subjects into
@@ -188,6 +197,7 @@ pub(super) struct Basis<'a> {
     pub tracks: &'a [UnitTrack],
     pub retained: &'a RetainedSpellings,
     pub heads: &'a HeadObligations,
+    pub strict_patterns: bool,
 }
 
 impl Basis<'_> {
@@ -309,7 +319,7 @@ impl Basis<'_> {
                 report: None,
                 strict_names: false,
                 strict_strings: false,
-                strict_patterns: true,
+                strict_patterns: self.strict_patterns,
                 harness_selection: None,
                 run: self.args.run.clone(),
             };
@@ -538,6 +548,54 @@ impl Basis<'_> {
         }
         Ok(true)
     }
+}
+
+pub(super) fn ready_pre_image_for(
+    store: &Store,
+    plan_id: Digest,
+    selected: &[Observer],
+    args: &MigrateRunArgs,
+    _driver: &mut Driver,
+    err: &mut dyn Write,
+) -> Result<bool> {
+    let mut missing = Vec::new();
+    for obs in selected {
+        let present = store
+            .read_shard(&plan_id, Phase::Map, FIRST_JUDGE_ROUND, &obs.id)
+            .map_err(|e| commands::store_failure(store.root(), &e))?
+            .is_some();
+        if !present {
+            missing.push(obs.clone());
+        }
+    }
+    if !missing.is_empty() {
+        let run = &args.run;
+        let tokens = commands::token_pool(run.jobs);
+        let options = commands::pool_options(run, tokens.jobs(), err);
+        let worker = commands::worker_command(run)?;
+        let summary = pool::run_with(
+            store,
+            &plan_id,
+            &missing,
+            Phase::Map,
+            FIRST_JUDGE_ROUND,
+            &JobExtra::default(),
+            &worker,
+            &options,
+            &tokens,
+            &ProcSampler,
+        )
+        .map_err(|error| match error {
+            pool::PoolError::Cancelled => Failure::Interrupted,
+            pool::PoolError::Store(e) => commands::store_failure(store.root(), &e),
+            other => Failure::Input(format!("migration judge pre-image: {other}")),
+        })?;
+        let published = crate::verify_cmd::last_shards(&summary.run);
+        if !missing.iter().all(|o| published.get(&o.id).is_some_and(Option::is_some)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Join the planner's receipt to the replacement that actually survived reduce.
@@ -895,6 +953,7 @@ mod tests {
             tracks: &[],
             retained: &RetainedSpellings::new(),
             heads: &HeadObligations::new(),
+            strict_patterns: true,
         };
         let path = b"/s/a.cc".to_vec();
         let mut driver = Driver::default();

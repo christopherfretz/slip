@@ -376,6 +376,8 @@ pub struct Options<'a> {
 /// What a walk produces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
+    /// Written entries admitted as relaxed pattern sets, collected only for migration surveys.
+    pub admitted_sets: std::collections::BTreeSet<kiln::ast::written_refs::WrittenRefId>,
     pub digests: slip_model::digests::Digests,
     /// digest §12, sorted by name; plus `digest.indeterminate.<cause>`.
     pub counters: Vec<slip_model::Counter>,

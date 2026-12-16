@@ -15,22 +15,23 @@ use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BASIS_EXT_DESTINATION, BASIS_EXT_DIRECTIVE_FALLBACK, BASIS_FILE_EXT_MACRO_ROOT_CUTS,
-    BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition,
-    BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, DestinationExtension, DestinationFact,
-    DestinationKind, DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact,
-    FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS,
-    FACT_KIND_MEMBERS, FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS,
+    BASIS_EXT_DEPENDENT_SITES, BASIS_EXT_DESTINATION, BASIS_EXT_DIRECTIVE_FALLBACK,
+    BASIS_FILE_EXT_MACRO_ROOT_CUTS, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
+    BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
+    DependentSiteLift, DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix,
+    DirectiveFallback, ExistingEntry, ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION,
+    FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ODR_USES,
+    FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_ORDINARY_LOOKUP_EVIDENCE, FACT_KIND_OWNED_REFS,
     FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
     FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
     LocalResident, LookupHoldsFact, MacroRootCut, MacroRootCuts, MemberBarrier, MemberUnit,
-    MembersFact, MigrateRule, NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact,
-    ResidentsPart, RoleGap, RootMoverSet, RootMovers, RouteKind, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, is_wildcard_target,
-    local_unit_key, normalise_signature, parse_namespace_path,
+    MembersFact, MigrateRule, NamespaceOpening, OdrUsesFact, OpeningRole, OrdinaryLookupEvidence,
+    OrdinaryLookupObservation, OwnedRefsFact, OwnershipFact, PinsPart, Policy, PolicyEntry,
+    PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet, RootMovers,
+    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::migrate::{FACT_KIND_MACRO_OPENINGS, MacroOpeningUse};
 use slip_model::transform::{FileClass, Ownership};
@@ -258,6 +259,10 @@ pub struct FoldOptions {
     /// `true` (`--unlisted-readonly`) restores the old read-only default and records
     /// those files in [`FoldOutput::unlisted_root_files`].
     pub unlisted_readonly: bool,
+    /// When `Some`, activates Unit 2 selected-route ties: releases `Releasable`
+    /// kind-35 sites not in `reinstated`, keeps narrow `SelectedLost` ties, and
+    /// publishes `BASIS_EXT_DEPENDENT_SITES` into the basis.
+    pub dependent_site_lift: Option<DependentSiteLift>,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -275,6 +280,7 @@ impl fmt::Debug for FoldOptions {
             .field("wraps", &self.wraps)
             .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
+            .field("dependent_site_lift", &self.dependent_site_lift)
             .finish()
     }
 }
@@ -297,6 +303,7 @@ impl FoldOptions {
             wraps,
             derived,
             unlisted_readonly: false,
+            dependent_site_lift: None,
         }
     }
 }
@@ -793,6 +800,9 @@ pub struct FoldOutput {
     pub t2_entities: Vec<T2Entity>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
     pub frozen_explain: FrozenExplain,
+    /// Unit 2: true when at least one kind-35 ordinary hold is releasable under
+    /// all observers' kind-40 evidence and touches a stayer of this fold.
+    pub has_releasable_ordinary_holds: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -1170,6 +1180,82 @@ fn validate_options(options: &FoldOptions) -> Result<(), FoldError> {
     Ok(())
 }
 
+type OrdinaryPair = (UnitRef, UnitRef);
+
+#[derive(Default)]
+struct OrdinaryLookupFold {
+    kept_sites: BTreeSet<(Vec<u8>, u64)>,
+    pending: Vec<(Vec<u8>, HoldRow, Option<Vec<u64>>)>,
+}
+
+impl OrdinaryLookupFold {
+    fn with_reinstated(reinstated: &[(Vec<u8>, u64)]) -> Self {
+        Self { kept_sites: reinstated.iter().cloned().collect(), pending: Vec::new() }
+    }
+
+    fn collect(
+        &mut self,
+        file: &[u8],
+        hold: HoldRow,
+        observations: Option<&[OrdinaryLookupObservation]>,
+    ) {
+        let mut covering_sites = None;
+        if let Some(observations) = observations
+            && observations.iter().any(|row| row.site == hold.site)
+        {
+            for row in observations {
+                if row.class.keeps_tie() {
+                    self.kept_sites.insert((file.to_vec(), row.site));
+                }
+            }
+            if observations.iter().all(|row| !row.class.keeps_tie()) {
+                covering_sites = Some(observations.iter().map(|row| row.site).collect());
+            }
+        }
+        self.pending.push((file.to_vec(), hold, covering_sites));
+    }
+
+    fn partition(self) -> (Vec<(Vec<u8>, HoldRow)>, Vec<HoldRow>) {
+        let kept_sites = self.kept_sites;
+        let mut kept = Vec::new();
+        let mut released = Vec::new();
+        for (file, hold, covering) in self.pending {
+            let is_released = covering.is_some_and(|sites| {
+                sites.iter().all(|&s| !kept_sites.contains(&(file.clone(), s)))
+            });
+            if is_released {
+                released.push(hold);
+            } else {
+                kept.push((file, hold));
+            }
+        }
+        (kept, released)
+    }
+}
+
+fn record_ordinary_hold(
+    file: Vec<u8>,
+    hold: HoldRow,
+    ordinary_edges: &mut BTreeMap<Digest, BTreeSet<Digest>>,
+    ordinary_seeds: &mut BTreeMap<Digest, (Vec<u8>, u64)>,
+    holds: &mut Vec<(Vec<u8>, HoldRow)>,
+) {
+    let holder = hold.holder.expect("ordinary route has a holder");
+    let found = hold.routes[0].found;
+    match (holder, found) {
+        (UnitRef::Keyed(a), UnitRef::Keyed(b)) if a != b => {
+            ordinary_edges.entry(a).or_default().insert(b);
+            ordinary_edges.entry(b).or_default().insert(a);
+        }
+        (UnitRef::Keyed(key), UnitRef::Pinned | UnitRef::Fixed)
+        | (UnitRef::Pinned | UnitRef::Fixed, UnitRef::Keyed(key)) => {
+            ordinary_seeds.entry(key).or_insert((file.clone(), hold.site));
+        }
+        _ => {}
+    }
+    holds.push((file, hold));
+}
+
 #[allow(
     clippy::too_many_lines,
     reason = "streaming fold passes over blobs, fixed-point stay set, nested blocks and basis parts"
@@ -1195,6 +1281,9 @@ fn fold_from_summary(
             "frozen observer {observer} is absent from the round-zero facts"
         )));
     }
+    let lift_active = options.dependent_site_lift.is_some()
+        && options.frozen.is_empty()
+        && incomplete_observers.is_empty();
     let unvouched = unvouched_files(&observer_ids, &owned_inputs, &options.frozen);
     let mut frozen_blobs = HashMap::new();
 
@@ -1251,6 +1340,9 @@ fn fold_from_summary(
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
     let mut ordinary_edges = BTreeMap::<Digest, BTreeSet<Digest>>::new();
     let mut ordinary_seeds = BTreeMap::new();
+    let mut ordinary_lookup = OrdinaryLookupFold::with_reinstated(
+        options.dependent_site_lift.as_ref().map_or(&[], |l| l.reinstated.as_slice()),
+    );
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
     // least declaration at a prefix of `--to` that is not a namespace.
@@ -1293,6 +1385,20 @@ fn fold_from_summary(
         blob_decodes += 1;
         let blob = FactBlob::from_bytes(&bytes)
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
+        let mut ordinary_evidence = BTreeMap::<OrdinaryPair, Vec<OrdinaryLookupObservation>>::new();
+        if let Some(row) =
+            blob.rows.iter().find(|row| row.kind == FACT_KIND_ORDINARY_LOOKUP_EVIDENCE)
+        {
+            let evidence = OrdinaryLookupEvidence::from_bytes(&row.payload).map_err(|e| {
+                FoldError::BadBlob {
+                    blob: blob_id,
+                    detail: format!("ordinary lookup evidence: {e}"),
+                }
+            })?;
+            for row in evidence.rows {
+                ordinary_evidence.entry((row.holder, row.candidate)).or_default().push(row);
+            }
+        }
         let mut frozen_blob = unvouched
             .get(blob.file.as_slice())
             .map(|&file| BlobSeeds { file, ..BlobSeeds::default() });
@@ -1780,19 +1886,21 @@ fn fold_from_summary(
                         })?;
                     for hold in fact.rows {
                         let holder = hold.holder.expect("ordinary route has a holder");
-                        let found = hold.routes[0].found;
-                        match (holder, found) {
-                            (UnitRef::Keyed(a), UnitRef::Keyed(b)) if a != b => {
-                                ordinary_edges.entry(a).or_default().insert(b);
-                                ordinary_edges.entry(b).or_default().insert(a);
-                            }
-                            (UnitRef::Keyed(key), UnitRef::Pinned | UnitRef::Fixed)
-                            | (UnitRef::Pinned | UnitRef::Fixed, UnitRef::Keyed(key)) => {
-                                ordinary_seeds.entry(key).or_insert((blob.file.clone(), hold.site));
-                            }
-                            _ => {}
+                        let candidate = hold.routes[0].found;
+                        ordinary_lookup.collect(
+                            &blob.file,
+                            hold.clone(),
+                            ordinary_evidence.get(&(holder, candidate)).map(Vec::as_slice),
+                        );
+                        if !lift_active {
+                            record_ordinary_hold(
+                                blob.file.clone(),
+                                hold,
+                                &mut ordinary_edges,
+                                &mut ordinary_seeds,
+                                &mut all_lookup_holds,
+                            );
                         }
-                        all_lookup_holds.push((blob.file.clone(), hold));
                     }
                 }
                 FACT_KIND_DESTINATION => {
@@ -1881,6 +1989,26 @@ fn fold_from_summary(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+    let (kept_ordinary, released_ordinary) = ordinary_lookup.partition();
+    if lift_active {
+        for (file, hold) in kept_ordinary {
+            record_ordinary_hold(
+                file,
+                hold,
+                &mut ordinary_edges,
+                &mut ordinary_seeds,
+                &mut all_lookup_holds,
+            );
+        }
+        if let Some(lift) = &options.dependent_site_lift {
+            for &(a, b) in &lift.ties {
+                if a != b {
+                    ordinary_edges.entry(a).or_default().insert(b);
+                    ordinary_edges.entry(b).or_default().insert(a);
                 }
             }
         }
@@ -3410,6 +3538,9 @@ fn fold_from_summary(
     if !options.directive_fallback.sites.is_empty() {
         root_ext_map.insert(BASIS_EXT_DIRECTIVE_FALLBACK, options.directive_fallback.to_bytes());
     }
+    if lift_active && let Some(lift) = &options.dependent_site_lift {
+        root_ext_map.insert(BASIS_EXT_DEPENDENT_SITES, lift.to_bytes());
+    }
     for rule in &mut options.rules {
         let rows = rule
             .finish_root(&ctx)
@@ -3518,6 +3649,12 @@ fn fold_from_summary(
     // `spec/migrate.md` §4.3: every unit an `only` entry binds that stays has a line in
     // the report, with the rule and arm that keep it.
     only_stayer_notes(&bindings, &stay_why, &mut notes);
+    let has_releasable_ordinary_holds = released_ordinary.iter().any(|h| {
+        matches!(h.holder, Some(UnitRef::Keyed(k)) if stayer_units.contains(&k))
+            || matches!(h.routes[0].found, UnitRef::Keyed(k) if stayer_units.contains(&k))
+            || matches!(h.holder, Some(UnitRef::Pinned | UnitRef::Fixed))
+            || matches!(h.routes[0].found, UnitRef::Pinned | UnitRef::Fixed)
+    });
     let physical_friend_links = physical_friends.len() as u64;
     Ok(FoldOutput {
         basis,
@@ -3546,6 +3683,7 @@ fn fold_from_summary(
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         t2_entities,
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
+        has_releasable_ordinary_holds,
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
@@ -5433,4 +5571,86 @@ fn load_file_part(loader: &dyn BasisPartLoader, digest: &Digest) -> Result<FileB
         return Err(format!("file basis part {digest} hash mismatch"));
     }
     FileBasisPart::from_bytes(&bytes).map_err(|e| format!("file basis part: {e}"))
+}
+
+#[cfg(test)]
+mod ordinary_lookup_fold_tests {
+    use slip_model::migrate::OrdinaryLookupClass;
+
+    use super::*;
+
+    fn mk_hold(site: u64, holder: u8, cand: u8) -> HoldRow {
+        HoldRow {
+            site,
+            class: HoldClass::HDep,
+            holder: Some(UnitRef::Keyed(Digest([holder; 32]))),
+            routes: vec![HoldRoute {
+                kind: RouteKind::OrdNs,
+                found: UnitRef::Keyed(Digest([cand; 32])),
+            }],
+        }
+    }
+
+    fn mk_obs(
+        site: u64,
+        holder: u8,
+        cand: u8,
+        class: OrdinaryLookupClass,
+    ) -> OrdinaryLookupObservation {
+        OrdinaryLookupObservation {
+            site,
+            holder: UnitRef::Keyed(Digest([holder; 32])),
+            candidate: UnitRef::Keyed(Digest([cand; 32])),
+            class,
+            flags: 0,
+        }
+    }
+
+    #[test]
+    fn releases_only_when_every_observer_is_releasable_and_not_reinstated() {
+        let mut f = OrdinaryLookupFold::with_reinstated(&[(b"a.h".to_vec(), 200)]);
+        // Site 100: both observers agree Releasable -> released.
+        f.collect(
+            b"a.h",
+            mk_hold(100, 1, 2),
+            Some(&[mk_obs(100, 1, 2, OrdinaryLookupClass::Releasable)]),
+        );
+        f.collect(
+            b"a.h",
+            mk_hold(100, 1, 2),
+            Some(&[mk_obs(100, 1, 2, OrdinaryLookupClass::Releasable)]),
+        );
+        // Site 200: Releasable, but reinstated -> kept.
+        f.collect(
+            b"a.h",
+            mk_hold(200, 1, 3),
+            Some(&[mk_obs(200, 1, 3, OrdinaryLookupClass::Releasable)]),
+        );
+        // Site 300: observer 1 says Releasable, observer 2 says NotAdmitted -> both kept.
+        f.collect(
+            b"a.h",
+            mk_hold(300, 1, 4),
+            Some(&[mk_obs(300, 1, 4, OrdinaryLookupClass::Releasable)]),
+        );
+        f.collect(
+            b"a.h",
+            mk_hold(300, 1, 4),
+            Some(&[mk_obs(300, 1, 4, OrdinaryLookupClass::NotAdmitted)]),
+        );
+        // Site 400: pair has a second site 401 with Incomplete -> kept.
+        f.collect(
+            b"a.h",
+            mk_hold(400, 1, 5),
+            Some(&[
+                mk_obs(400, 1, 5, OrdinaryLookupClass::Releasable),
+                mk_obs(401, 1, 5, OrdinaryLookupClass::Incomplete),
+            ]),
+        );
+
+        let (kept, released) = f.partition();
+        let kept_sites: Vec<u64> = kept.iter().map(|(_, h)| h.site).collect();
+        let released_sites: Vec<u64> = released.iter().map(|h| h.site).collect();
+        assert_eq!(released_sites, vec![100, 100]);
+        assert_eq!(kept_sites, vec![200, 300, 300, 400]);
+    }
 }

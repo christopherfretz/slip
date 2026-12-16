@@ -557,8 +557,10 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | spell_rejected = 44 | inline_view = 45 | unnamed_view = 46 | shadow_declined = 47
         | comment_in_name = 48 | directive_visibility_unknown = 49
         | declarator_placement_unknown = 50 | uses_disagree = 51
+        | dependent_site_refused = 53
           29 is reserved (inline_unknown, WP-193 K1 to WP-298), never reused
           30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
+          52 is reserved (linkage_identity)
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -652,6 +654,10 @@ another edits, or their rooted spellings differ (WP-366,
 in that observer is a landing too, and a name in a file read twice as code
 whose two readings need different text is refused the same way (WP-375,
 `migrate.md` §11.8).
+Code 53, `dependent_site_refused`, refuses a split dependent lookup site
+whose Kiln admissibility certificate rejects the split (new candidate
+gained, ADL candidate gained, site shape or rewrite target changed, or
+template-id argument basis changed); its holder is pinned.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 

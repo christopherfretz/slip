@@ -65,6 +65,7 @@ use crate::transform::apply::write_patch;
 use crate::transform::reduce::{reduce_round, reduce_round_with_residue};
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
+mod dep_lift;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
@@ -463,6 +464,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // number of directives in the plan's files.
     let mut growth_rounds = 0u64;
     let mut round = 0u64;
+    let mut lift_state = dep_lift::LiftState::new(a.judge_rounds.max(3));
     let census_requested = std::env::var_os("SLIP_PLACEMENT_HAZARD_CENSUS").as_deref()
         == Some(std::ffi::OsStr::new("1"));
     while round < a.max_rounds + growth_rounds {
@@ -477,6 +479,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fold_opts.policy = policy.clone();
         fold_opts.pins = pins.adopted.iter().copied().collect();
         fold_opts.frozen.clone_from(&frozen);
+        fold_opts.dependent_site_lift = lift_state.active.then(|| lift_state.lift.clone());
         fold_opts.directive_fallback = DirectiveFallback {
             sites: fallback
                 .iter()
@@ -764,6 +767,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 {
                     // A tier-2 site refused by its fates or a guard (WP-373).
                     *requalify_refusals.entry(c.name.clone()).or_insert(0) += c.value;
+                } else if c.name.starts_with("m4.rq.dep_site.") && c.value > 0 {
+                    *requalify_refusals.entry(c.name.clone()).or_insert(0) += c.value;
                 }
             }
             if let Some(edits) = &shard.edits {
@@ -858,6 +863,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 tracks: &tracks,
                 retained: &retained,
                 heads: &heads,
+                strict_patterns: !lift_state.active,
             };
             let (winner, metrics) = basis.run(
                 &offers,
@@ -918,7 +924,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let retries = lookup_retries(&edit_set, &pins.adopted, &pins.retried_openings);
         let mut deferred = judge::places(&edit_set, &judge_counts.deferred);
         deferred.extend(retries.keys().copied());
+        let dep_fb = if lift_state.active {
+            dep_lift::parse_feedback(&edit_set)
+        } else {
+            dep_lift::Feedback::default()
+        };
+        let dep_lift_grew = lift_state.active && lift_state.absorb_feedback(&dep_fb);
+        if dep_lift_grew {
+            deferred.extend(dep_fb.deferred_places.iter().copied());
+            growth_rounds += 1;
+        }
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
+        if dep_lift_grew {
+            refusal_pins.fallback_grows = true;
+        }
         let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
         let stringized_blocked =
             final_judged.is_none() && judge_counts.pin_unchecked_stringized(&edit_set)?;
@@ -1116,6 +1135,103 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         final_stop_reason = stop_reason;
 
         if final_stop_reason != "continue" {
+            let cur_movers = final_fold.as_ref().map_or(0, |f| {
+                f.counters.iter().find(|c| c.name == "m4.fold.movers").map_or(0, |c| c.value)
+            });
+            let cur_stayers = final_fold.as_ref().map_or(0, |f| {
+                f.counters.iter().find(|c| c.name == "m4.fold.stayers").map_or(0, |c| c.value)
+            });
+            if !lift_state.active {
+                let has_releasable =
+                    final_fold.as_ref().is_some_and(|f| f.has_releasable_ordinary_holds);
+                let can_lift = plan.closed_world
+                    && final_stop_reason == "refusal_free"
+                    && final_edit_set.is_some()
+                    && cur_stayers > 0
+                    && has_releasable
+                    && frozen.is_empty()
+                    && selected.len() == plan.observers.len()
+                    && tracks.iter().all(|t| t.round0_status == Status::Ok);
+                if can_lift && let Some(fold_out) = final_fold.take() {
+                    lift_state.floor = Some(dep_lift::FloorSnapshot {
+                        movers: cur_movers,
+                        edit_set: final_edit_set.take(),
+                        fold: fold_out,
+                        retained: std::mem::take(&mut final_retained),
+                        heads: std::mem::take(&mut final_heads),
+                        stop_reason: final_stop_reason.clone(),
+                        final_judged: final_judged.take(),
+                        tracks: tracks.clone(),
+                        pins_adopted: pins.adopted.clone(),
+                    });
+                    lift_state.active = true;
+                    pins.adopted.clear();
+                    pins.retried_openings.clear();
+                    pins.pairs.clear();
+                    growth_rounds += a.max_rounds;
+                    continue;
+                }
+                break;
+            }
+            // Lift phase stopped: verify released sites through the judge channel,
+            // reinstating any site whose observer fails verification or post-parse.
+            let mut reinstated_more = false;
+            let mut lift_verified = dep_fb.released.is_empty();
+            if final_stop_reason == "refusal_free"
+                && let (Some((set_id, set)), Some(fold_out)) = (&final_edit_set, &final_fold)
+                && !dep_fb.released.is_empty()
+                && lift_state.judge_passes < lift_state.max_judge_passes
+            {
+                let decl = build_declared(&rule, &ownership, fold_out, &store, &strict_surveys)?;
+                let bad_sites = dep_lift::verify_released(
+                    &store,
+                    &plan,
+                    plan_id,
+                    &selected,
+                    &tracks,
+                    a,
+                    (*set_id, set),
+                    &final_retained,
+                    &final_heads,
+                    &dep_fb.released,
+                    &decl,
+                    &mut judge_driver,
+                    err,
+                )?;
+                lift_state.judge_passes += 1;
+                if bad_sites.is_empty() {
+                    lift_verified = true;
+                } else {
+                    let fb = dep_lift::Feedback { reinstates: bad_sites, ..Default::default() };
+                    if lift_state.absorb_feedback(&fb) {
+                        reinstated_more = true;
+                        pins.adopted.clear();
+                        pins.retried_openings.clear();
+                        pins.pairs.clear();
+                        growth_rounds += 2;
+                    }
+                }
+            }
+            if reinstated_more {
+                continue;
+            }
+            let floor_movers = lift_state.floor.as_ref().map_or(0, |f| f.movers);
+            let lift_accepted = final_stop_reason == "refusal_free"
+                && lift_verified
+                && final_edit_set.is_some()
+                && cur_movers > floor_movers;
+            if lift_accepted {
+                lift_state.released = dep_fb.released;
+            } else if let Some(floor) = lift_state.floor.take() {
+                final_edit_set = floor.edit_set;
+                final_fold = Some(floor.fold);
+                final_retained = floor.retained;
+                final_heads = floor.heads;
+                final_stop_reason = floor.stop_reason;
+                final_judged = floor.final_judged;
+                tracks = floor.tracks;
+                pins.adopted = floor.pins_adopted;
+            }
             break;
         }
     }
@@ -1267,6 +1383,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_fold.as_ref(),
             &pinned_by,
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
+            &lift_state.released,
         );
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
@@ -2229,7 +2346,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
     ]
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn render_summary_json(
     plan_id: &Digest,
     closed_world: bool,
@@ -2252,6 +2369,7 @@ fn render_summary_json(
     final_fold: Option<&FoldOutput>,
     pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
     residue: &[ResidueSite],
+    released_sites: &[dep_lift::ReleasedSite],
 ) -> Value {
     let frozen_explain = final_fold.map(|fold| &fold.frozen_explain);
     let changed_json: Vec<Value> =
@@ -2303,6 +2421,27 @@ fn render_summary_json(
         (
             "adl_reach_lost",
             final_fold.map_or(Value::Null, |f| json_u64(f.adl_reach_lost.len() as u64)),
+        ),
+        (
+            "dependent_sites_released",
+            Value::Array(
+                released_sites
+                    .iter()
+                    .map(|r| {
+                        json_obj(vec![
+                            ("file", Value::Str(String::from_utf8_lossy(&r.file).into_owned())),
+                            ("site", json_u64(r.lo)),
+                            ("status", Value::Str(r.status.clone())),
+                            (
+                                "lost_candidates",
+                                Value::Array(
+                                    r.lost_names.iter().cloned().map(Value::Str).collect(),
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
         ),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),

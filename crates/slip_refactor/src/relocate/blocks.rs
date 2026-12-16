@@ -456,6 +456,20 @@ impl MigrateClaimBuilder {
         self.reports.push((file, lo, hi, message));
     }
 
+    /// Registers `file` if needed and records a `note` report at `[lo, hi)`.
+    pub fn push_file_note(
+        &mut self,
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        message: Vec<u8>,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.ensure_file(file, files)?;
+        self.reports.push((file, lo, hi, message));
+        Ok(())
+    }
+
     /// Records the segments of root opening `root`, which the plan renames with
     /// wraps (WP-300): the world reads them.
     pub fn set_root_segments(&mut self, root: DeclId, segs: RootSegments) {

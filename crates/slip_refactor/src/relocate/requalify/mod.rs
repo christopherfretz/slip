@@ -8,6 +8,7 @@
 
 mod bodies;
 pub mod claims;
+pub mod dependent_sites;
 mod judge;
 mod landings;
 pub mod propose;

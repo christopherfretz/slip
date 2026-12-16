@@ -372,6 +372,7 @@ pub struct Relax<'a> {
     /// in production; lowered only by tests
     /// ([`Relax::with_c_linkage_redecl_limit`], WP-189 FR6).
     c_linkage_redecl_limit: usize,
+    record_set_admission: bool,
 }
 
 impl std::fmt::Debug for Relax<'_> {
@@ -389,6 +390,13 @@ impl std::fmt::Debug for Relax<'_> {
 }
 
 impl<'a> Relax<'a> {
+    /// Return the written-entry IDs which pass the ordinary relaxed set admission.
+    #[must_use]
+    pub const fn with_set_admission(mut self) -> Self {
+        self.record_set_admission = true;
+        self
+    }
+
     /// Whether any relaxed site kind (G-dep, G-pat, or G-str) is switched on in
     /// production `slip verify` (`docs/wp/WP-187.md`, `docs/wp/WP-189.md`).
     ///
@@ -423,6 +431,7 @@ impl<'a> Relax<'a> {
             scope: None,
             main_file: None,
             c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
+            record_set_admission: false,
         }
     }
 
@@ -443,6 +452,7 @@ impl<'a> Relax<'a> {
             scope: None,
             main_file: None,
             c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
+            record_set_admission: false,
         }
     }
 
@@ -462,6 +472,7 @@ impl<'a> Relax<'a> {
             scope: Some(scope),
             main_file: None,
             c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
+            record_set_admission: false,
         }
     }
 
@@ -481,6 +492,7 @@ impl<'a> Relax<'a> {
             scope: None,
             main_file: None,
             c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
+            record_set_admission: false,
         }
     }
 }
@@ -538,6 +550,7 @@ pub(crate) struct RelaxState<'a> {
     pub no_tables: u64,
     pub no_tables_by_cause: [u64; 4],
     pub missing: BTreeSet<RelaxMissing>,
+    pub admitted_sets: BTreeSet<WrittenRefId>,
 }
 
 impl<'a> RelaxState<'a> {
@@ -559,6 +572,7 @@ impl<'a> RelaxState<'a> {
             no_tables: 0,
             no_tables_by_cause: [0; 4],
             missing,
+            admitted_sets: BTreeSet::new(),
         }
     }
 
@@ -1269,11 +1283,12 @@ pub(crate) fn collect_relaxed(
         .filter_map(|(i, u)| {
             (u.cause().is_none()
                 && u.relaxed().is_some()
-                && digests
-                    .groups
-                    .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
-                    .ok()
-                    .is_some_and(|gi| digests.groups[gi].units.is_some()))
+                && (cfg.record_set_admission
+                    || digests
+                        .groups
+                        .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
+                        .ok()
+                        .is_some_and(|gi| digests.groups[gi].units.is_some())))
             .then_some(i)
         })
         .collect();
@@ -1310,6 +1325,10 @@ pub(crate) fn collect_relaxed(
     w.op_refs = saved_op_refs;
     w.bytes = saved_bytes;
     w.unit = saved_unit;
+
+    if cfg.record_set_admission {
+        return (Vec::new(), Vec::new(), None);
+    }
 
     let shown: Vec<(Digest, String)> = if finalized.is_empty() {
         Vec::new()
@@ -1564,6 +1583,11 @@ fn finalize_set_site(
                 rule_scope.chain_on_lexical_chain(w.ast, w.sm, w.rules, id, *site_name)
             });
             let (hider, clear, hider_refs) = site_chain(w, chain, *site_name);
+            if let Some(state) = &mut w.relax
+                && state.config.record_set_admission
+            {
+                state.admitted_sets.extend(entries.iter().map(|&(_, id)| id));
+            }
             Some((
                 RelaxedSite {
                     kind: SiteKind::Set,

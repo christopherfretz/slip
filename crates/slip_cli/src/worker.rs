@@ -561,6 +561,18 @@ fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
     .map(|(name, value)| Counter { name: name.to_owned(), value })
 }
 
+fn migration_digest(
+    input: &slip_digest::Input<'_>,
+    rules: &RuleTable,
+    files: &ReadOnlyFiles,
+    unit: &slip_kiln::Unit<'_>,
+) -> slip_digest::Output {
+    let options = slip_refactor::relocate::digest_options(rules, files);
+    let relax = slip_digest::Relax::production(slip_digest::RelaxTables::from_unit(unit))
+        .with_set_admission();
+    slip_digest::digest_relaxed(input, &options, &[], relax)
+}
+
 /// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
 /// with `lookups`, `written`, and `pp_record`, runs the semantic digest walk
 /// once under `rule` and `ownership`, extracts all raw facts (`1..=6`,
@@ -619,14 +631,14 @@ fn map_shard_survey(
                     Vec::new()
                 };
                 let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
-                let options = slip_refactor::relocate::digest_options(&rules, &ro);
-                let digest_out = slip_digest::digest(input, &options);
-                let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
+                let digest_out = migration_digest(input, &rules, &ro, unit);
+                let obs_facts = slip_refactor::relocate::extract_facts_from_digest_with_selection(
                     unit,
                     &digest_out,
                     rule,
                     ownership,
                     &classify_path,
+                    true,
                 )?;
                 let records = if cover_records {
                     let records = slip_digest::records::cover_records(input)?;
@@ -922,15 +934,16 @@ fn map_shard_migrate_plan(
                 let facts = (!discovering)
                     .then(|| {
                         let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
-                        let options = slip_refactor::relocate::digest_options(&rules, &ro);
-                        let digest_out = slip_digest::digest(input, &options);
-                        let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
-                            unit,
-                            &digest_out,
-                            rule,
-                            ownership,
-                            &classify_path,
-                        )?;
+                        let digest_out = migration_digest(input, &rules, &ro, unit);
+                        let obs_facts =
+                            slip_refactor::relocate::extract_facts_from_digest_with_selection(
+                                unit,
+                                &digest_out,
+                                rule,
+                                ownership,
+                                &classify_path,
+                                true,
+                            )?;
                         Ok::<_, String>((digest_out, obs_facts))
                     })
                     .transpose()?;

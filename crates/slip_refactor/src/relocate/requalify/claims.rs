@@ -1512,6 +1512,19 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         builder,
         files,
     )?;
+    super::dependent_sites::check(
+        unit,
+        rule,
+        &mut world,
+        basis,
+        keys,
+        &rows,
+        &after_image,
+        allow_covered_nominations,
+        files,
+        builder,
+        &mut counters,
+    )?;
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
     }

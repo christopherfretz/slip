@@ -555,6 +555,11 @@ impl<'r> Unit<'r> {
         self.interner
     }
 
+    /// The observer's C++ language standard (`LexOptions::std`).
+    pub const fn lang_std(&self) -> kiln_lex::Std {
+        self.lex.std
+    }
+
     /// The constant evaluator's state.
     pub fn oven(&self) -> &'r Oven {
         self.oven
@@ -1783,8 +1788,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &337u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x7b37_0a08_1dbc_392eu64.to_le_bytes());
+        assert_eq!(&header[..4], &345u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xe3a7_898f_14d4_490du64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1833,7 +1838,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &215u32.to_le_bytes(), "expected current image format 215");
+        assert_eq!(&img.bytes[..4], &223u32.to_le_bytes(), "expected current image format 223");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1847,7 +1852,7 @@ mod tests {
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
         // Kiln WP-5232 adds function-template deduction-input provenance.
-        img.bytes[..4].copy_from_slice(&214u32.to_le_bytes());
+        img.bytes[..4].copy_from_slice(&222u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

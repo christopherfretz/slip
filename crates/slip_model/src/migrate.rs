@@ -79,12 +79,17 @@ pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 pub const FACT_KIND_MACRO_OPENINGS: u64 = 36;
 /// Kiln ODR-use evidence for the declared-only entities in this file.
 pub const FACT_KIND_ODR_USES: u64 = 37;
+/// Per-site evidence about this observer's definition-time ordinary lookup edges.
+pub const FACT_KIND_ORDINARY_LOOKUP_EVIDENCE: u64 = 40;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
 /// Root-level basis extension row kind 33 (WP-361): the plan's directive fallback
 /// set, a [`DirectiveFallback`]. Absent while the set is empty.
 pub const BASIS_EXT_DIRECTIVE_FALLBACK: u64 = 33;
+/// Root-level basis extension row kind 34: selected-route lift state
+/// (reinstated dependent sites and narrow `SelectedLost` ties). Absent in floor mode.
+pub const BASIS_EXT_DEPENDENT_SITES: u64 = 34;
 /// Per-file basis extension row kind 41 (design 194r §2.3, §2.6; WP-300, carried
 /// from WP-194 fix round 6): for each root opening of the file that the fold leaves
 /// to the map's wraps (`Mixed`, not refused, every stayer of its subtree covered by
@@ -1015,6 +1020,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_ORDINARY_LOOKUP => {
             LookupHoldsFact::from_ordinary_lookup_bytes(payload)?;
         }
+        FACT_KIND_ORDINARY_LOOKUP_EVIDENCE => {
+            OrdinaryLookupEvidence::from_bytes(payload)?;
+        }
         FACT_KIND_SIGNATURES..=FACT_KIND_OWNED_REFS => {
             crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
         }
@@ -1032,6 +1040,169 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         _ => {}
     }
     Ok(())
+}
+
+/// An observer's extraction-time disposition for one ordinary-lookup site.
+///
+/// Only the two extraction-time keep classes (`Incomplete`, `NotAdmitted`) stay
+/// on the blanket kind-35 rule; every other site is `Releasable` and discharged
+/// at plan time by Kiln's `dependent_site_admissible` certificate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OrdinaryLookupClass {
+    /// Selection coverage or group evidence is incomplete for this site.
+    Incomplete = 0,
+    /// Verify's step 2r relaxed-set walk does not admit this site.
+    NotAdmitted = 1,
+    /// Coverage is complete and verify admits the site for plan-time certification.
+    Releasable = 2,
+}
+
+impl OrdinaryLookupClass {
+    const ALL: [Self; 3] = [Self::Incomplete, Self::NotAdmitted, Self::Releasable];
+
+    /// Whether this extraction-time class forces the blanket kind-35 tie to stay.
+    pub const fn keeps_tie(self) -> bool {
+        !matches!(self, Self::Releasable)
+    }
+}
+
+/// Flag bits on [`OrdinaryLookupObservation::flags`].
+pub const ORD_OBS_WITNESSED: u8 = 1 << 0;
+pub const ORD_OBS_OPERATOR: u8 = 1 << 1;
+const ORD_OBS_KNOWN_FLAGS: u8 = ORD_OBS_WITNESSED | ORD_OBS_OPERATOR;
+
+/// One observer's per-site ordinary-lookup evidence row before kind 35
+/// deduplicates pairs across sites.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OrdinaryLookupObservation {
+    pub site: u64,
+    pub holder: UnitRef,
+    pub candidate: UnitRef,
+    pub class: OrdinaryLookupClass,
+    pub flags: u8,
+}
+
+impl OrdinaryLookupObservation {
+    pub const fn witnessed(self) -> bool {
+        self.flags & ORD_OBS_WITNESSED != 0
+    }
+
+    pub const fn is_operator(self) -> bool {
+        self.flags & ORD_OBS_OPERATOR != 0
+    }
+}
+
+/// Kind 40 (`FACT_KIND_ORDINARY_LOOKUP_EVIDENCE`). Absent evidence keeps kind 35 unchanged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrdinaryLookupEvidence {
+    pub rows: Vec<OrdinaryLookupObservation>,
+}
+
+impl OrdinaryLookupEvidence {
+    pub fn into_row(mut self) -> FactRow {
+        self.rows.sort_unstable();
+        self.rows.dedup();
+        let mut e = Encoder::new();
+        e.count(self.rows.len());
+        for row in self.rows {
+            e.uv(row.site);
+            row.holder.encode(&mut e);
+            row.candidate.encode(&mut e);
+            e.u8(row.class as u8).u8(row.flags);
+        }
+        FactRow { kind: FACT_KIND_ORDINARY_LOOKUP_EVIDENCE, payload: e.into_bytes() }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let count = d.count()?;
+        if count == 0 {
+            return Err(malformed(d.offset(), "ordinary lookup evidence is empty"));
+        }
+        let mut rows = Vec::with_capacity(count.min(64));
+        for _ in 0..count {
+            let at = d.offset();
+            let site = d.uv()?;
+            let holder = UnitRef::decode(&mut d)?;
+            let candidate = UnitRef::decode(&mut d)?;
+            let class = *OrdinaryLookupClass::ALL
+                .get(usize::from(d.u8()?))
+                .ok_or_else(|| malformed(at, "unknown ordinary lookup evidence class"))?;
+            let flags = d.u8()?;
+            if flags & !ORD_OBS_KNOWN_FLAGS != 0 {
+                return Err(malformed(at, "unknown ordinary lookup evidence flags"));
+            }
+            let row = OrdinaryLookupObservation { site, holder, candidate, class, flags };
+            if rows.last().is_some_and(|last| last >= &row) {
+                return Err(malformed(at, "ordinary lookup evidence is not strictly sorted"));
+            }
+            rows.push(row);
+        }
+        d.finish()?;
+        Ok(Self { rows })
+    }
+}
+
+/// Root-level basis extension (`BASIS_EXT_DEPENDENT_SITES`): carries the lift
+/// state (reinstated `(file, site)` keys and narrow `SelectedLost` ties) into
+/// plan workers so workers know which dependent sites require certification.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DependentSiteLift {
+    /// Reinstated `(file, site)` sites whose blanket kind-35 ties remain active.
+    pub reinstated: Vec<(Vec<u8>, u64)>,
+    /// Narrow `(holder, selected)` ties from `SelectedLost` refusals (canonical order).
+    pub ties: Vec<(Digest, Digest)>,
+}
+
+impl DependentSiteLift {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut reinstated = self.reinstated.clone();
+        reinstated.sort_unstable();
+        reinstated.dedup();
+        let mut ties = self.ties.clone();
+        ties.sort_unstable();
+        ties.dedup();
+        let mut e = Encoder::new();
+        e.count(reinstated.len());
+        for (file, site) in &reinstated {
+            e.bytes(file).uv(*site);
+        }
+        e.count(ties.len());
+        for (a, b) in &ties {
+            e.digest(a).digest(b);
+        }
+        e.into_bytes()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let rc = d.count()?;
+        let mut reinstated = Vec::with_capacity(rc.min(64));
+        for _ in 0..rc {
+            let at = d.offset();
+            let file = d.bytes()?.to_vec();
+            let site = d.uv()?;
+            let entry = (file, site);
+            if reinstated.last().is_some_and(|last| last >= &entry) {
+                return Err(malformed(at, "reinstated dependent sites not strictly sorted"));
+            }
+            reinstated.push(entry);
+        }
+        let tc = d.count()?;
+        let mut ties = Vec::with_capacity(tc.min(64));
+        for _ in 0..tc {
+            let at = d.offset();
+            let a = d.digest()?;
+            let b = d.digest()?;
+            let entry = (a, b);
+            if ties.last().is_some_and(|last| last >= &entry) {
+                return Err(malformed(at, "selected-lost ties not strictly sorted"));
+            }
+            ties.push(entry);
+        }
+        d.finish()?;
+        Ok(Self { reinstated, ties })
+    }
 }
 
 // ---------------------------------------------------------------------------
