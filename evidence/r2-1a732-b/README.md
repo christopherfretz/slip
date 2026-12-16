@@ -1,0 +1,2 @@
+lib-support-slice on Kiln 1a732aeca, run B (paired with A, same round-2 counts; voided after round 4). Includes placement-hazards census per round.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
