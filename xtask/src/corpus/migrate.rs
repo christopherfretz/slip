@@ -1015,7 +1015,7 @@ fn execute_run(
         layout.src.clone().into(),
     ];
     if opts.closed_world {
-        m_args.push("--closed-world".into());
+        m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
     }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);
@@ -1651,6 +1651,10 @@ fn execute_run(
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
         ("moved_pct", summary.pins.moved_pct().map_or(Value::Null, Value::Float)),
         ("stayer_census", summary.pins.stayer_census.clone()),
+        (
+            "assumptions",
+            summary.assumptions.as_ref().map_or(Value::Null, |a| relative_json(a, &prefixes)),
+        ),
         (
             "excluded_entries",
             obj(excluded_entries.into_iter().map(|(cause, n)| (cause, u64_val(n))).collect()),
@@ -2619,6 +2623,9 @@ struct MigrateSummary {
     /// The ordinary routes the paired-route rule judged alive (WP-406); `None` from a
     /// slip that does not report them.
     paired_routes: Option<u64>,
+    /// Placement A5/A6 assumptions summary emitted by `slip migrate run` (WP-449);
+    /// `None` from a slip that does not report them.
+    assumptions: Option<Value>,
     rounds_raw: Value,
     survey: PhaseMetrics,
     plan: PhaseMetrics,
@@ -2934,6 +2941,7 @@ fn summary_records(v: &Value, field: &str) -> Result<Value, String> {
     )
 }
 
+#[allow(clippy::too_many_lines, reason = "validates each field of the migrate summary JSON")]
 fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummary, String> {
     for field in ["tool_slip", "tool_kiln", "from", "to"] {
         summary_string(v, field)?;
@@ -2975,6 +2983,11 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         .transpose()?;
     let paired_routes =
         get_field(v, "paired_routes").map(|_| summary_number(v, "paired_routes")).transpose()?;
+    let assumptions = match get_field(v, "assumptions") {
+        None | Some(Value::Null) => None,
+        Some(obj @ Value::Object(_)) => Some(obj.clone()),
+        Some(_) => return required(None, "assumptions", "an object or null"),
+    };
     let rounds_raw = summary_records(v, "rounds")?;
     if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
@@ -3024,6 +3037,7 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         line_shifting_edits,
         certified_sites,
         paired_routes,
+        assumptions,
         rounds_raw,
         survey: phase("survey")?,
         plan: phase("plan")?,

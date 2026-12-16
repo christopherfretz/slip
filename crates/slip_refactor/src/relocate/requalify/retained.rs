@@ -17,7 +17,6 @@ use slip_kiln::kiln::requal::{
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
-use slip_kiln::openings::probe_placement_options;
 use slip_kiln::ranges::{FileRange, Tier, token_range_or_why};
 use slip_model::migrate::MigrateRule;
 
@@ -162,7 +161,7 @@ pub(in crate::relocate) fn check_root_cut(
     let projection = Projection::from_openings(unit, &[(root, Some(segments))])
         .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
     check_coverage(&projection.edited, &projection.segments)?;
-    RequalSession::with_split_segments_options(
+    let session = RequalSession::with_split_segments_options(
         ast,
         unit.sm(),
         pp,
@@ -170,10 +169,15 @@ pub(in crate::relocate) fn check_root_cut(
         &projection.segments,
         ast.symbols().intern(name),
         &[],
-        &probe_placement_options(),
+        unit.placement_options(),
     )
-    .and_then(|session| require_placed_members(session.unplaced_members()))
-    .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))
+    .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
+    require_placed_members(session.unplaced_members())
+        .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
+    if !certify_session(unit, &session, &projection.segments, &[]) {
+        return Err("split_projection:NoEvidence".to_owned());
+    }
+    Ok(())
 }
 
 /// Certifies the placement of all runs of a root with an anonymous wrap.
@@ -209,9 +213,13 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
         &projection.segments,
         ast.symbols().intern(path),
         &[],
-        &probe_placement_options(),
+        unit.placement_options(),
     )?;
-    require_placed_members(session.unplaced_members())
+    require_placed_members(session.unplaced_members())?;
+    if !certify_session(unit, &session, &projection.segments, &[]) {
+        return Err(missing());
+    }
+    Ok(())
 }
 
 fn require_placed_members(unplaced: &[UnplacedMember]) -> Result<(), SplitSegmentRefusal> {
@@ -366,8 +374,8 @@ pub(super) fn session<'u>(
     // Same insertion order as `claims::write_directive_edits` at one position.
     additions.sort_unstable_by_key(|(decl, _)| *decl);
     let additions: Vec<_> = additions.into_iter().map(|(_, directive)| directive).collect();
-    let options = probe_placement_options();
-    let result = if let Some(projection) = projection {
+    let options = unit.placement_options();
+    let result = if let Some(projection) = &projection {
         RequalSession::with_split_segments_options(
             ast,
             sm,
@@ -376,13 +384,13 @@ pub(super) fn session<'u>(
             &projection.segments,
             new_root,
             &additions,
-            &options,
+            options,
         )
     } else {
         let mut roots: Vec<_> = openings.into_iter().map(|(root, _)| root).collect();
         roots.sort_unstable();
         RequalSession::with_retained_openings_options(
-            ast, sm, pp, &roots, new_root, &additions, &options,
+            ast, sm, pp, &roots, new_root, &additions, options,
         )
         .map_err(|reason| SplitSegmentRefusal {
             segment: None,
@@ -410,7 +418,103 @@ pub(super) fn session<'u>(
             reason: RequalReason::DirectiveNomination,
         })));
     }
+    if let Ok(session) = &result {
+        let segments = projection.as_ref().map_or(&[][..], |p| p.segments.as_slice());
+        if !certify_session(unit, session, segments, &additions) {
+            return Ok(Some(Err(SplitSegmentRefusal {
+                segment: None,
+                opening: None,
+                boundary: None,
+                decl: None,
+                reason: RequalReason::NoEvidence,
+            })));
+        }
+    }
     Ok(Some(result))
+}
+
+fn certify_session(
+    unit: &Unit<'_>,
+    session: &RequalSession<'_, '_>,
+    segments: &[OpeningWrapSegment],
+    additions: &[AddedUsingDirective<'_>],
+) -> bool {
+    let split_closed = unit.certify_placement(
+        || {
+            segments
+                .iter()
+                .map(|segment| split_cut_keys(unit, segment))
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default()
+                .into_iter()
+                .flatten()
+                .collect()
+        },
+        session.split_cut_assumed_external_macros(),
+        session.split_cut_assumed_observed_arms(),
+    );
+    let directives_closed = unit.certify_placement(
+        || {
+            additions
+                .iter()
+                .map(|directive| directive_key(unit, directive))
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default()
+        },
+        session.directive_assumed_external_macros(),
+        session.directive_assumed_observed_arms(),
+    );
+    split_closed && directives_closed
+}
+
+fn split_cut_keys(
+    unit: &Unit<'_>,
+    segment: &OpeningWrapSegment,
+) -> Option<Vec<slip_model::Digest>> {
+    use slip_kiln::placement_checks::location;
+    use slip_model::{hash::content_digest, wire::Encoder};
+
+    let open = unit.ast().decl_extents.get(segment.opening)?.full.lo;
+    [segment.start, segment.end]
+        .into_iter()
+        .enumerate()
+        .filter_map(|(edge, at)| {
+            at.map(|at| {
+                let mut enc = Encoder::new();
+                enc.u8(1);
+                location(unit, &mut enc, open)?;
+                location(unit, &mut enc, at)?;
+                enc.bool(edge == 0);
+                enc.bool(segment.side == SplitSide::Moved);
+                Some(content_digest(&enc.into_bytes()))
+            })
+        })
+        .collect()
+}
+
+fn directive_key(
+    unit: &Unit<'_>,
+    directive: &AddedUsingDirective<'_>,
+) -> Option<slip_model::Digest> {
+    use slip_kiln::placement_checks::location;
+    use slip_model::{hash::content_digest, wire::Encoder};
+
+    let mut enc = Encoder::new();
+    enc.u8(2);
+    location(unit, &mut enc, directive.at)?;
+    enc.bool(directive.rooted);
+    enc.u8(match directive.at_boundary {
+        None => 0,
+        Some(BoundarySide::EndsSegment) => 1,
+        Some(BoundarySide::StartsSegment) => 2,
+    });
+    for path in [directive.written, directive.target] {
+        enc.count(path.len());
+        for &name in path {
+            enc.str(unit.ast().symbols().as_str(name));
+        }
+    }
+    Some(content_digest(&enc.into_bytes()))
 }
 
 /// The exact tier-zero edit the plan must emit to cover a Kiln assumption.

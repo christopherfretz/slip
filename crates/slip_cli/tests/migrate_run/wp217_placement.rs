@@ -1,0 +1,532 @@
+//! `spec/migrate.md` §9.2. The placement allowlist closes over the database, including commands that
+//! never see the edited file. A waived conditional arm must also close across all readers.
+use std::path::Path;
+
+use slip_model::Shard;
+
+use super::{
+    Access, BasisRoot, Digest, Phase, Store, Value, fs, get_field, get_str, json, oracle, os,
+    run_slip_env, test_root,
+};
+
+#[test]
+fn placement_a5_requires_neutrality_in_every_command() {
+    let root = test_root("placement-a5");
+    let source = root.join("edit.cpp");
+    let other = root.join("other.cpp");
+    let policy = root.join("policy");
+    let db = root.join("compile_commands.json");
+    fs::write(
+        &source,
+        "#ifndef UINT64_MAX\n#define UINT64_MAX 0xffffffffffffffffULL\n#endif\n\
+         unsigned long long capacity = UINT64_MAX;\n\
+         namespace legacy {\nint move() { return 1; }\nnamespace {\n\
+         int stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
+         int main() { return legacy::move() + legacy::stay() + legacy::other() - 6; }\n",
+    )
+    .unwrap();
+    fs::write(
+        &other,
+        "#define WP217_READ_ON_REPEAT\n#include \"repeat.h\"\n#undef WP217_READ_ON_REPEAT\n\
+         #include \"repeat.h\"\n\
+         #ifdef WP217_READ_CONFIG\n#include \"external-config.h\"\n#endif\nint unrelated();\n",
+    )
+    .unwrap();
+    // The same literal include is live in one entry and skipped in another.
+    // Its resolved target was already read, so it needs no A6 waiver.
+    fs::write(
+        root.join("repeat.h"),
+        "#ifdef WP217_READ_ON_REPEAT\n#include \"neutral.h\"\n#endif\n",
+    )
+    .unwrap();
+    fs::write(root.join("neutral.h"), "#define WP217_UNUSED 1\n").unwrap();
+    fs::write(root.join("external-config.h"), "#undef UINT64_MAX\n#define UINT64_MAX namespace\n")
+        .unwrap();
+    fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
+
+    for (label, closed, requested, only, definition, expected) in [
+        ("allowed", true, true, false, "-DUINT64_MAX=99", true),
+        ("foreign-definition", true, true, false, "-DUINT64_MAX=namespace", false),
+        ("active-include", true, true, false, "-DUINT64_MAX=99", false),
+        ("open", false, true, false, "-DUINT64_MAX=99", false),
+        ("partial", true, true, true, "-DUINT64_MAX=99", false),
+        ("default-off", true, false, false, "-DUINT64_MAX=99", false),
+    ] {
+        let commands =
+            [(source.as_path(), None), (other.as_path(), Some(definition))].into_iter().chain(
+                (label == "active-include")
+                    .then_some((other.as_path(), Some("-DWP217_READ_CONFIG"))),
+            );
+        write_commands(&root, &db, commands);
+
+        let store = root.join(format!("{label}-store"));
+        let summary = root.join(format!("{label}-summary.json"));
+        let patch = root.join(format!("{label}.patch"));
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (flag, path) in [
+            ("--db", db.as_path()),
+            ("--owned", root.as_ref()),
+            ("--policy", policy.as_path()),
+            ("--store", store.as_path()),
+            ("--summary", summary.as_path()),
+            ("--patch", patch.as_path()),
+        ] {
+            args.extend([flag.into(), path.as_os_str().to_owned()]);
+        }
+        if closed {
+            args.push("--closed-world".into());
+        }
+        if requested {
+            args.push("--placement-assumptions".into());
+        }
+        if only {
+            args.extend(os(&["--only", "edit.cpp"]));
+        }
+        let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+        assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
+        let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+        let assumptions = get_field(&report, "assumptions").unwrap();
+        let a5 = get_field(assumptions, "a5").unwrap();
+        assert_eq!(get_field(a5, "enabled"), Some(&Value::Bool(closed && requested && !only)));
+        let Some(Value::Array(allowed)) = get_field(a5, "allowed") else {
+            panic!("{label}: {a5:?}");
+        };
+        let name = Value::Str("UINT64_MAX".to_owned());
+        assert_eq!(allowed.contains(&name), expected, "{label}: {a5:?}");
+        if matches!(label, "foreign-definition" | "active-include") {
+            let Some(Value::Array(refused)) = get_field(a5, "refused") else {
+                panic!("{a5:?}");
+            };
+            assert!(refused.iter().any(|row| get_str(row, "name") == Some("UINT64_MAX")
+                && get_str(row, "reason").unwrap().starts_with("non-neutral:")));
+        }
+        assert_skipped_include_waivers(assumptions, label, expected);
+        let patch = fs::read_to_string(patch).unwrap_or_default();
+        assert_eq!(patch.contains("acme::move()"), expected, "{label}: {patch}");
+        // The anonymous run requires a second certificate from RequalSession.
+        assert_eq!(patch.contains("namespace legacy { namespace {"), expected, "{label}: {patch}");
+    }
+}
+
+fn assert_skipped_include_waivers(assumptions: &Value, label: &str, expected: bool) {
+    let a6 = get_field(assumptions, "a6").unwrap();
+    let waivers = get_field(a6, "macro_neutrality").unwrap().as_array().unwrap();
+    let waived_include = waivers.iter().any(|row| {
+        get_str(row, "name") == Some("UINT64_MAX")
+            && get_field(row, "waived_sites").unwrap().as_array().unwrap().iter().any(|site| {
+                get_str(site, "kind") == Some("skipped_include")
+                    && get_str(site, "file").is_some_and(|file| file.ends_with("other.cpp"))
+                    && get_str(site, "condition_text")
+                        .is_some_and(|text| text.contains("external-config.h"))
+                    && get_str(site, "observer").is_some()
+            })
+    });
+    assert_eq!(waived_include, expected, "{label}: {a6:?}");
+    assert!(
+        waivers.iter().all(|row| {
+            get_field(row, "waived_sites").unwrap().as_array().unwrap().iter().all(|site| {
+                get_str(site, "condition_text").is_none_or(|text| !text.contains("neutral.h"))
+            })
+        }),
+        "{label}: the reread does not need an include waiver: {a6:?}",
+    );
+}
+
+#[test]
+fn placement_a6_refuses_an_arm_read_by_a_command_that_refuses_the_cut() {
+    assert_a6_arm_closure(true, true, false, "");
+}
+
+#[test]
+fn placement_a6_closes_an_arm_read_by_no_command() {
+    assert_a6_arm_closure(false, true, true, "");
+    assert_a6_arm_closure(false, false, false, "");
+}
+
+#[test]
+fn placement_a6_rechecks_the_qualified_member_facts() {
+    // Unlike an ordinary member cut, the envelope around a conditional is itself
+    // a survey fact. The closed A6 waiver exposes that envelope to the fold.
+    let conditional = "#if 1\ninline int together() { return 4; }\n\
+        inline int guarded() { return 5; }\n#endif\ninline int later_hold() { return 6; }\n";
+    assert_a6_arm_closure(false, true, true, conditional);
+}
+
+/// Both commands read the same header and cut. The active command executes the
+/// scope-changing macro redefinition, which Kiln refuses even with A6 enabled.
+fn assert_a6_arm_closure(
+    second_reads_arm: bool,
+    opt_in: bool,
+    expected_move: bool,
+    conditional: &str,
+) {
+    let root = test_root("placement-a6");
+    let header = root.join("placement.h");
+    let first = root.join("first.cpp");
+    let second = root.join("second.cpp");
+    let policy = root.join("policy");
+    let db = root.join("compile_commands.json");
+    let store = root.join("store");
+    let summary = root.join("summary.json");
+    let patch = root.join("change.patch");
+    let vfs = root.join("vfs.json");
+    let arm = "#ifdef A6_SCOPE";
+    fs::write(
+        &header,
+        format!(
+            "{arm}\n#define WRAP namespace hidden {{\nWRAP\n#undef WRAP\n#define WRAP }}\nWRAP\n#endif\n\
+             namespace legacy {{\ninline int move() {{ return 1; }}\n{conditional}namespace {{\n\
+             int stay() {{ return 2; }}\nint other() {{ return 3; }}\n}}\n}}\n"
+        ),
+    )
+    .unwrap();
+    for (name, source) in [("first", &first), ("second", &second)] {
+        fs::write(
+            source,
+            format!(
+                "#include \"placement.h\"\nint {name}() {{ return legacy::move() + legacy::stay() + legacy::other(); }}\n"
+            ),
+        )
+        .unwrap();
+    }
+    let mut stays = "stay legacy::(anonymous namespace)::stay()\n".to_owned();
+    if !conditional.is_empty() {
+        stays.push_str("stay legacy::guarded()\nstay legacy::later_hold()\n");
+    }
+    fs::write(&policy, stays).unwrap();
+
+    let second_flag = if second_reads_arm { "-DA6_SCOPE" } else { "-UA6_SCOPE" };
+    let configurations = [(&first, "-UA6_SCOPE"), (&second, second_flag)];
+    write_commands(&root, &db, configurations.map(|(file, flag)| (file.as_path(), Some(flag))));
+
+    let mut args =
+        os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1", "--closed-world"]);
+    for (flag, path) in [
+        ("--db", db.as_path()),
+        ("--owned", root.as_ref()),
+        ("--policy", policy.as_path()),
+        ("--store", store.as_path()),
+        ("--summary", summary.as_path()),
+        ("--patch", patch.as_path()),
+        ("--vfs", vfs.as_path()),
+    ] {
+        args.extend([flag.into(), path.as_os_str().to_owned()]);
+    }
+    if opt_in {
+        args.push("--placement-assumptions".into());
+    }
+    let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(status, 0, "{stdout}\n{stderr}");
+    let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+    let a6 = get_field(get_field(&report, "assumptions").unwrap(), "a6").unwrap();
+    let has_arm = |decisions| {
+        let Some(Value::Array(rows)) = get_field(a6, decisions) else { panic!("{a6:?}") };
+        rows.iter().any(|row| {
+            get_str(row, "file").is_some_and(|file| file.ends_with("placement.h"))
+                && get_str(row, "condition_text") == Some(arm)
+        })
+    };
+    assert_eq!(has_arm("closed"), opt_in && !second_reads_arm, "{a6:?}");
+    assert_eq!(has_arm("refused"), opt_in && second_reads_arm, "{a6:?}");
+
+    let assumptions = get_field(&report, "rounds").unwrap().as_array().unwrap();
+    let used = assumptions.iter().any(|round| {
+        get_field(round, "placement_assumptions")
+            .is_some_and(|used| get_field(used, "A6-observed-configurations").is_some())
+    });
+    assert_eq!(used, expected_move, "{assumptions:?}");
+    if !conditional.is_empty() {
+        assert_same_qualified_facts(&store, &report);
+    }
+
+    let patch = fs::read_to_string(patch).unwrap_or_default();
+    assert_eq!(patch.contains("+namespace acme {"), expected_move, "{patch}");
+    assert_eq!(patch.matches("acme::move()").count(), if expected_move { 2 } else { 0 }, "{patch}");
+    for (file, flag) in configurations {
+        let out = oracle::oracle()
+            .compile()
+            .args(["-std=c++17", "-fsyntax-only", flag, "-ivfsoverlay"])
+            .arg(&vfs)
+            .arg(file)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}: {}",
+            file.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+fn write_commands<'a>(
+    root: &Path,
+    db: &Path,
+    configurations: impl IntoIterator<Item = (&'a Path, Option<&'a str>)>,
+) {
+    let compiler = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+    let commands = configurations.into_iter().map(|(file, flag)| {
+        let file = file.to_string_lossy().into_owned();
+        let arguments = [compiler.clone(), "-std=c++17".to_owned(), "-c".to_owned()]
+            .into_iter()
+            .chain(flag.map(str::to_owned))
+            .chain([file.clone()])
+            .map(Value::Str)
+            .collect();
+        Value::Object(vec![
+            ("directory".into(), Value::Str(root.to_string_lossy().into_owned())),
+            ("file".into(), Value::Str(file)),
+            ("arguments".into(), Value::Array(arguments)),
+        ])
+    });
+    fs::write(db, json::write_pretty(&Value::Array(commands.collect())).unwrap()).unwrap();
+}
+
+fn assert_same_qualified_facts(store: &Path, report: &Value) {
+    let plan = Digest::from_hex(get_str(report, "plan").unwrap()).unwrap();
+    let basis = BasisRoot::from_bytes(&fs::read(store.join("basis.1")).unwrap()).unwrap();
+    let store = Store::open(store, Access::Shared).unwrap();
+    assert_eq!(basis.observers.len(), 2);
+    for observer in basis.observers {
+        let facts = |round| {
+            let bytes = store.read_shard(&plan, Phase::Map, round, &observer).unwrap().unwrap();
+            Shard::from_bytes(&bytes).unwrap().facts.unwrap()
+        };
+        let qualified = facts(1 << 61);
+        assert_ne!(facts(0), qualified, "the member envelope needs a closed assumption");
+        assert_eq!(facts(1), qualified, "every member fact must recheck byte for byte");
+    }
+    let rounds = get_field(report, "rounds").unwrap().as_array().unwrap();
+    assert!(
+        rounds.iter().all(|round| get_field(round, "basis_verified") == Some(&Value::Bool(true)))
+    );
+}
+
+#[test]
+fn placement_a6_rediscovery_closes_the_fallback_after_a5_is_checked() {
+    check_rediscovered_arm(false);
+}
+
+#[test]
+fn placement_a6_rediscovery_rejects_the_fallback_read_by_another_command() {
+    check_rediscovered_arm(true);
+}
+
+/// `DiscoverAll` admits the mention of `F` through Unknown A5, without an arm.
+/// With only `WP217_SEED` allowed, Kiln instead needs the inactive `#else`.
+/// The second command reads that header *after* its own cut, so it cannot
+/// supply a placement answer for `edit.cpp`. It can still veto the new arm.
+fn check_rediscovered_arm(active: bool) {
+    let root = test_root("placement-a6-rediscovery");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let edit = src.join("edit.cpp");
+    let other = src.join("other.cpp");
+    fs::write(
+        src.join("fallback.h"),
+        "#define BASE 10\n#ifndef F\n#define F BASE\n#endif\n\
+         static int fallback() {\n#ifndef LIVE\n  return 1;\n#else\n  return F;\n#endif\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        &edit,
+        "#include \"fallback.h\"\nnamespace legacy {\nint move() { return 1; }\n\
+         int stay() { return 2; }\n}\nint main() { return legacy::move() + legacy::stay() - 3; }\n",
+    )
+    .unwrap();
+    // Ensure a nonempty A5 allowlist AND an independently closed A6 cut.
+    // The old checked pass therefore asked Kiln with A6 enabled, but
+    // rejected the new arm because its receipt covered only WP217_SCOPE.
+    fs::write(
+        &other,
+        "#ifndef WP217_SEED\n#define WP217_SEED 11\n#endif\nint count = WP217_SEED;\n\
+         #ifdef WP217_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+         #define WRAP }\nWRAP\n#endif\nnamespace legacy {\nint seed() { return 4; }\n\
+         int fixed() { return 5; }\n}\n#include \"fallback.h\"\n\
+         int other() { return legacy::seed() + legacy::fixed(); }\n",
+    )
+    .unwrap();
+    let policy = root.join("policy");
+    fs::write(&policy, "stay legacy::stay()\nstay legacy::fixed()\n").unwrap();
+    let db = root.join("compile_commands.json");
+    let flag = if active { "-DLIVE" } else { "-ULIVE" };
+    write_commands(&src, &db, [(edit.as_path(), None), (other.as_path(), Some(flag))]);
+
+    let summary = root.join("summary.json");
+    let patch = root.join("change.patch");
+    let vfs = root.join("vfs.json");
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--closed-world",
+        "--placement-assumptions",
+    ]);
+    for (name, path) in [
+        ("--db", &db),
+        ("--owned", &src),
+        ("--policy", &policy),
+        ("--store", &root.join("store")),
+        ("--summary", &summary),
+        ("--patch", &patch),
+        ("--vfs", &vfs),
+    ] {
+        args.extend([name.into(), path.as_os_str().to_owned()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+    assert_eq!(get_str(&report, "plan_state"), Some("complete"));
+    assert_rediscovery_receipts(&report, active);
+    assert_eq!(super::get_u64(&report, "pins_added"), Some(u64::from(active)));
+
+    let patch = fs::read_to_string(patch).unwrap();
+    assert!(patch.contains("acme::seed() + legacy::fixed()"), "{patch}");
+    assert_eq!(patch.contains("acme::move() + legacy::stay()"), !active, "{patch}");
+    assert_eq!(super::clang_runs_fixture(&edit, &root.join("post"), Some(&vfs)), 0);
+    let result = oracle::oracle()
+        .compile()
+        .args(["-std=c++17", "-fsyntax-only", flag, "-ivfsoverlay"])
+        .arg(&vfs)
+        .arg(&other)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+}
+
+fn assert_rediscovery_receipts(report: &Value, active: bool) {
+    let assumptions = get_field(report, "assumptions").unwrap();
+    let a5 = get_field(assumptions, "a5").unwrap();
+    assert_eq!(
+        get_field(a5, "allowed").unwrap().as_array().unwrap(),
+        &[Value::Str("WP217_SEED".into())]
+    );
+    assert!(super::get_u64(a5, "unknown_dependencies").unwrap() > 0, "{a5:?}");
+    let a6 = get_field(assumptions, "a6").unwrap();
+    let closed = get_field(a6, "closed").unwrap().as_array().unwrap();
+    assert!(closed.iter().any(|row| get_str(row, "condition_text") == Some("#ifdef WP217_SCOPE")));
+    let fallback = |row: &Value| {
+        get_str(row, "file").is_some_and(|file| file.ends_with("fallback.h"))
+            && get_str(row, "condition_text") == Some("#else")
+    };
+    assert_eq!(closed.iter().any(fallback), !active, "{a6:?}");
+    let refused = get_field(a6, "refused").unwrap().as_array().unwrap();
+    let blocker = refused.iter().find(|row| fallback(row));
+    assert_eq!(blocker.is_some(), active, "{a6:?}");
+    if let Some(blocker) = blocker {
+        let units = get_field(report, "units").unwrap().as_array().unwrap();
+        let other = units
+            .iter()
+            .find(|unit| get_str(unit, "main_path").is_some_and(|file| file.ends_with("other.cpp")))
+            .unwrap();
+        assert_eq!(get_str(blocker, "observer").unwrap(), get_str(other, "observer").unwrap());
+    }
+}
+
+/// F1: prove A5 allowlists reach every `RequalSession` constructor in
+/// `retained.rs`:
+/// - (a) `check_root_cut` (`with_split_segments_options` on a macro-opened split)
+/// - (b) `session()` split branch (`with_split_segments_options` with an added
+///   `using namespace` pair on a wrapped opening)
+/// - (c) `session()` retained-openings branch (`with_retained_openings_options`
+///   with an added `using namespace` pair when openings are unsplit)
+#[test]
+fn placement_a5_reaches_all_requal_session_constructors() {
+    let prelude = "#ifndef UINT64_MAX\n#define UINT64_MAX 0xffffffffffffffffULL\n#endif\n\
+                   unsigned long long capacity = UINT64_MAX;\n";
+    let cases = [
+        (
+            "check-root-cut",
+            format!(
+                "{prelude}#define OPEN_LEGACY namespace legacy {{\n#define CLOSE_LEGACY }}\n\
+                 OPEN_LEGACY\nint stay() {{ return 2; }}\nint move() {{ return 1; }}\nCLOSE_LEGACY\n\
+                 int main() {{ return legacy::move() + legacy::stay() - 3; }}\n"
+            ),
+            "acme::move()",
+        ),
+        (
+            "session-split-segments",
+            format!(
+                "{prelude}namespace legacy {{\nnamespace sys {{\nvoid run();\n\
+                 int moving() {{ return 1; }}\n}}\n}}\nusing namespace legacy;\n\
+                 void sys::run() {{}}\n\
+                 int main() {{ sys::run(); return legacy::sys::moving() - 1; }}\n"
+            ),
+            "void ::legacy::sys::run()",
+        ),
+        (
+            "session-retained-openings",
+            format!(
+                "{prelude}namespace legacy {{ namespace sys {{ void run(); }} }}\n\
+                 namespace legacy {{ namespace sys {{ int moving() {{ return 1; }} }} }}\n\
+                 using namespace legacy;\n\
+                 void sys::run() {{}}\n\
+                 int main() {{ sys::run(); return legacy::sys::moving() - 1; }}\n"
+            ),
+            "void ::legacy::sys::run()",
+        ),
+    ];
+
+    for (label, code, expected_edit) in cases {
+        let root = test_root(&format!("wp217-f1-{label}"));
+        let source = root.join("edit.cpp");
+        let policy = root.join("policy");
+        let db = root.join("compile_commands.json");
+        let summary = root.join("summary.json");
+        let patch = root.join("change.patch");
+        let vfs = root.join("vfs.json");
+        fs::write(&source, &code).unwrap();
+        let stay_name = if label == "check-root-cut" {
+            "stay legacy::stay()\n"
+        } else {
+            "stay legacy::sys::run\n"
+        };
+        fs::write(&policy, stay_name).unwrap();
+        write_commands(&root, &db, [(source.as_path(), None)]);
+
+        let mut args = os(&[
+            "migrate",
+            "run",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "-j",
+            "1",
+            "--closed-world",
+            "--placement-assumptions",
+        ]);
+        for (flag, path) in [
+            ("--db", db.as_path()),
+            ("--owned", root.as_ref()),
+            ("--policy", policy.as_path()),
+            ("--store", &root.join("store")),
+            ("--summary", summary.as_path()),
+            ("--patch", patch.as_path()),
+            ("--vfs", vfs.as_path()),
+        ] {
+            args.extend([flag.into(), path.as_os_str().to_owned()]);
+        }
+        let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+        assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
+        let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
+        assert_eq!(get_str(&report, "plan_state"), Some("complete"), "{label}: {report:?}");
+        let a5 = get_field(get_field(&report, "assumptions").unwrap(), "a5").unwrap();
+        let allowed = get_field(a5, "allowed").unwrap().as_array().unwrap();
+        assert!(
+            allowed.contains(&Value::Str("UINT64_MAX".to_owned())),
+            "{label}: expected UINT64_MAX allowed: {a5:?}"
+        );
+        let patch_text = fs::read_to_string(&patch).unwrap_or_default();
+        assert!(
+            patch_text.contains(expected_edit),
+            "{label}: expected `{expected_edit}` in patch:\n{patch_text}"
+        );
+        assert_eq!(super::clang_runs_fixture(&source, &root.join("post"), Some(&vfs)), 0);
+    }
+}

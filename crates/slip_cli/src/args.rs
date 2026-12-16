@@ -474,6 +474,7 @@ pub struct MigrateSurveyArgs {
 pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
+    pub placement_assumptions: bool,
     pub from: OsString,
     pub to: OsString,
     pub owned: Vec<PathBuf>,
@@ -611,6 +612,7 @@ const FLAGS: &[&str] = &[
     "--strict-strings",
     "--strict-patterns",
     "--closed-world",
+    "--placement-assumptions",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1466,6 +1468,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
         "--plan",
         "--closed-world",
+        "--placement-assumptions",
         "--db",
         "--from",
         "--to",
@@ -1525,6 +1528,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
+        placement_assumptions: values.flag("--placement-assumptions"),
         from,
         to,
         owned,
