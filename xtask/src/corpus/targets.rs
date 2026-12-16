@@ -1219,6 +1219,9 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     // WP-404: completeness, the last round's movers over its movers and stayers.
     let (movers, stayers) = (num(point, "movers"), num(point, "stayers"));
     put("moved_owned", movers.zip(stayers).map(|(m, s)| migrate::moved_text(m, s)));
+    if let Some(gaps) = num(point, "closure_gap_count") {
+        put("closure_gaps", Some(gaps.to_string()));
+    }
     if let Some(count) = num(point, "residue_count") {
         put("residue_sites", Some(count.to_string()));
     }
