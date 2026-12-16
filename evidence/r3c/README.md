@@ -1,0 +1,2 @@
+Slip control 791fd37bf (= 2c2a042dc + kiln gitlink) on Kiln next-cand-1863 R3 8b3b70bf0, lib-support-slice store: 714/2837 moved, wrong 0, 6 rounds refusal_free. Placement hazards in migrate-store/placement-hazards.N.*; pins in pins-explain.N.
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
