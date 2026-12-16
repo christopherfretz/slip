@@ -453,6 +453,17 @@ fn record(
             .is_some_and(|files| files.class(&(input.subject_path)(f)) != FileClass::ReadOnly);
         rebuilt_sources.entry(input.sm.file_name(f)).and_modify(|ok| *ok &= owned).or_insert(owned);
     }
+    let mut class_typeinfo: BTreeMap<DeclId, BTreeSet<String>> = BTreeMap::new();
+    for row in &tu.entities {
+        let Ok(symbols) = &row.symbols else { continue };
+        let canonical =
+            input.ast.entity_key(input.ast.described_template(row.decl).unwrap_or(row.decl));
+        for symbol in symbols {
+            if symbol.variant == slip_kiln::kiln::linkage::LinkageVariant::TypeInfo {
+                class_typeinfo.entry(canonical).or_default().insert(symbol.name.to_string());
+            }
+        }
+    }
     for (e, row) in tu.entities.iter().enumerate() {
         let symbols = match &row.symbols {
             Ok(symbols) => symbols,
@@ -500,6 +511,8 @@ fn record(
         } else {
             None
         };
+        let (base_deps, base_subjects) =
+            base_content_deps(input.ast, input.sm, row.decl, &class_typeinfo, &selection, pre);
         for (s, symbol) in symbols.iter().enumerate() {
             let member = symbol.member_key.as_deref().map(member_identity);
             let group =
@@ -510,6 +523,18 @@ fn record(
             group.original = original;
             group.c_linkage |= row.language == LanguageLinkage::C;
             group.names.insert(symbol.name.to_string());
+            if matches!(
+                symbol.variant,
+                slip_kiln::kiln::linkage::LinkageVariant::TypeInfo
+                    | slip_kiln::kiln::linkage::LinkageVariant::VTable
+                    | slip_kiln::kiln::linkage::LinkageVariant::Vtt
+                    | slip_kiln::kiln::linkage::LinkageVariant::ConstructionVTable
+            ) {
+                group.content_deps.extend(base_deps.iter().cloned());
+                if pre {
+                    group.subjects.extend(base_subjects.iter().copied());
+                }
+            }
             record_provider(input.ast, tu, &rebuilt_sources, row.decl, symbol, group);
             if let Some(subjects) = pins.remove(&(e, s)) {
                 group.subjects.extend(subjects);
@@ -521,6 +546,50 @@ fn record(
     }
     image.movers = selection.local;
     Ok(image)
+}
+
+/// Collect the ABI identities of transitive base classes referenced by a
+/// derived class's emitted `TypeInfo`/`VTable`/`Vtt` objects, plus their
+/// pre-image fold subjects so an unseen derived provider pins the moving base.
+fn base_content_deps(
+    ast: &slip_kiln::kiln::ast::Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    decl: DeclId,
+    class_typeinfo: &BTreeMap<DeclId, BTreeSet<String>>,
+    selection: &Selection,
+    pre: bool,
+) -> (BTreeSet<String>, BTreeSet<Digest>) {
+    let mut deps = BTreeSet::new();
+    let mut subjects = BTreeSet::new();
+    let Some(root_def) = ast.definition(decl) else {
+        return (deps, subjects);
+    };
+    let mut visited = BTreeSet::new();
+    let mut stack = vec![root_def];
+    while let Some(cur) = stack.pop() {
+        for base in ast.decls.bases(cur, &ast.lists) {
+            let Some(base_decl) = ast.types.as_record(base.ty) else { continue };
+            let canonical = ast.entity_key(ast.described_template(base_decl).unwrap_or(base_decl));
+            if !visited.insert(canonical) {
+                continue;
+            }
+            if let Some(names) = class_typeinfo.get(&canonical) {
+                deps.extend(names.iter().cloned());
+            } else if let Some(key) = decl_identity_key(ast, sm, canonical, None) {
+                deps.insert(format!("base:{}", identity(&key)));
+            }
+            if pre
+                && let Some(key) = decl_identity_key(ast, sm, canonical, None)
+                && let Some(subs) = selection.subjects.get(&key)
+            {
+                subjects.extend(subs.iter().copied());
+            }
+            if let Some(base_def) = ast.definition(base_decl) {
+                stack.push(base_def);
+            }
+        }
+    }
+    (deps, subjects)
 }
 
 #[cfg(test)]

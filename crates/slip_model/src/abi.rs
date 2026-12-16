@@ -19,6 +19,11 @@ pub struct Group {
     pub names: BTreeSet<String>,
     /// A symbol may require a definition in a different object.
     pub provided: BTreeSet<String>,
+    /// External ABI identities referenced inside the emitted object data of
+    /// this symbol (e.g. base-class `TypeInfo` symbols referenced by a derived
+    /// class's `TypeInfo`/`VTable`). A change here requires this symbol's own
+    /// provider to be rebuilt in the closed world even if its own name stayed.
+    pub content_deps: BTreeSet<String>,
     pub emission: Emission,
     pub c_linkage: bool,
     /// Post-image unit identity explicitly listed in DECL.created.

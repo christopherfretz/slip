@@ -107,7 +107,8 @@ impl Ledger {
                 continue;
             };
             let row = self.rows.entry((original, key.1, key.2)).or_default();
-            let changed = before.names != after.names;
+            let name_changed = before.names != after.names;
+            let changed = name_changed || before.content_deps != after.content_deps;
             if row.before.is_empty() {
                 row.before.clone_from(&before.names);
                 row.after.clone_from(&after.names);
@@ -117,7 +118,7 @@ impl Ledger {
             if changed {
                 row.changed = true;
                 row.subjects.extend(subjects);
-                if before.c_linkage || after.c_linkage {
+                if (before.c_linkage || after.c_linkage) && name_changed {
                     row.invalid = Some("changed C linkage");
                 } else if before.emission.uncertain || after.emission.uncertain {
                     row.invalid = Some("unresolved provider emission");
@@ -479,5 +480,37 @@ mod tests {
         let found = ledger.finish();
         assert!(found.reasons.iter().any(|r| r.contains("no definition")), "{found:?}");
         assert!(found.reasons.iter().all(|r| !r.contains("inconsistent provider")), "{found:?}");
+    }
+
+    #[test]
+    fn wp453_changed_content_dep_requires_rebuilt_provider_and_pins_subject() {
+        let base_subject = Digest([7; 32]);
+        let shape = Digest([8; 32]);
+        let orig = Digest([9; 32]);
+        let make = |dep: &str, provided: bool| {
+            let mut img = Image::default();
+            img.movers.insert(base_subject);
+            let mut g = Group { original: Some(orig), ..Group::default() };
+            g.names.insert("_ZTIN6legacy5ShapeE".into());
+            g.content_deps.insert(dep.into());
+            g.subjects.insert(base_subject);
+            if provided {
+                g.provided.insert("_ZTIN6legacy5ShapeE".into());
+            }
+            img.groups.insert((shape, None, "TypeInfo".into()), g);
+            img
+        };
+
+        // Without an in-world rebuilt provider for Shape's TypeInfo, moving Base pins Base.
+        let mut unseen = Ledger::default();
+        unseen.observe(make("_ZTIN6legacy4BaseE", false), make("_ZTIN4acme4BaseE", false));
+        let found = unseen.finish();
+        assert!(!found.reasons.is_empty(), "unseen derived TypeInfo must refuse");
+        assert_eq!(found.pins, BTreeSet::from([base_subject]));
+
+        // With an in-world rebuilt provider for Shape's TypeInfo, Base may move cleanly.
+        let mut rebuilt = Ledger::default();
+        rebuilt.observe(make("_ZTIN6legacy4BaseE", true), make("_ZTIN4acme4BaseE", true));
+        assert!(rebuilt.finish().reasons.is_empty());
     }
 }
