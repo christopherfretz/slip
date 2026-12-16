@@ -1,0 +1,2 @@
+Pin move alone: control 5ed236da2 on Kiln d004f488f, lib/Support, rounds 1-4 (2834/1646/735/526 movers).
+store-noblobs.tgz = migrate-store without blobs/shards/tmp + verify-store + verify-observers + verify-report.json + summary.json + rounds + final.patch + vfs.json. preview-verify-shards.tgz = preview pass shards. unverified.json = not-verified observers. Paths: $CORPUS corpus root, $WORKSPACE checkout root, $BUILD build root.
