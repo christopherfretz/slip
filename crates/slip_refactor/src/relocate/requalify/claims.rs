@@ -311,6 +311,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let ast = unit.ast();
     // π from `plan_blocks`' claims, before any claim of ours is added (§11.2).
     let mut world = World::build(unit, rule, ownership, builder)?;
+    // Consult the union, including its absence, for claim-cache replay.
+    let macro_covered = basis
+        .root_extension(slip_model::migrate::BASIS_EXT_NS_MACRO_PINS)
+        .map(slip_model::migrate::PinsPart::from_bytes)
+        .transpose()
+        .map_err(|e| format!("basis extension 34: {e}"))?
+        .is_some();
+    let macro_projection = OnceCell::new();
     let has_refused_openings = world.has_refused_openings();
     let split_blocker = if rule.from.len() == 1 && rule.to.len() == 1 && unit.pp_record().is_some()
     {
@@ -506,6 +514,21 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 .map(|proof| proof.as_ref().map(Result::as_ref))
         };
         let judge_enabled = builder.judge_sites.is_some();
+        let lookup = |anchor: WrittenRefId, image: &[Symbol], primary: DeclId| {
+            let projection = macro_projection.get_or_init(|| {
+                let ([_], [to]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+                    return None;
+                };
+                let new_root = ast.symbols().intern(std::str::from_utf8(to).ok()?);
+                retained::namespace_projection(unit, &world, new_root)
+            });
+            let Some(view) = projection else { return false };
+            let Some(expected) = view.split_moved_namespace(primary) else { return false };
+            let row = ast.written_refs.get(anchor);
+            view.lookup_namespace_at(row.range.lo, row.enclosing.unwrap_or(ast.tu), image, true)
+                == Ok(Some(expected))
+        };
+        let macro_lookup = macro_covered.then_some(&lookup as &spell::MacroLookup<'_>);
         let spell_reference =
             |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view, notes: &mut Vec<_>| {
                 let planned = spell::spell(ask, keys, rung, side, view);
@@ -648,6 +671,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
+                                    macro_lookup,
                                     partial_move: partial_move.as_ref(),
                                     requal: requal.as_ref(),
                                     retained: None,
@@ -723,6 +747,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 rule,
                                 sites: &sites,
                                 world: &world,
+                                macro_lookup,
                                 partial_move: partial_move.as_ref(),
                                 requal: requal.as_ref(),
                                 retained: if wrapped_fallback { None } else { retained },
@@ -915,6 +940,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     rule,
                                     sites: &sites,
                                     world: &world,
+                                    macro_lookup,
                                     partial_move: None,
                                     requal: requal.as_ref(),
                                     retained: None,

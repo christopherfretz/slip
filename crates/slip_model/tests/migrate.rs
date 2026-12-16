@@ -192,6 +192,21 @@ stay legacy::KeepMe
 // FactBlob and built-in fact kinds 1..=5 + future extensibility (spec/migrate.md §2)
 
 #[test]
+fn wp461_rejects_duplicate_keys_in_a_namespace_macro_report() {
+    let mut payload = Encoder::new();
+    payload.uv(BASIS_PART_FORMAT).count(2).digest(&d(1)).digest(&d(1));
+    let mut blob = Encoder::new();
+    blob.uv(FACT_BLOB_FORMAT)
+        .bytes(b"/src/main.cpp")
+        .count(1)
+        .uv(slip_model::migrate::FACT_KIND_NS_MACRO_PINS)
+        .bytes(&payload.into_bytes());
+    let error = FactBlob::from_bytes(&blob.into_bytes()).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Malformed);
+    assert_eq!(error.what, "PinsPart pins is not strictly ascending");
+}
+
+#[test]
 #[allow(clippy::too_many_lines, reason = "one blob holding every fact kind, round-tripped")]
 fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
     let own = OwnershipFact {

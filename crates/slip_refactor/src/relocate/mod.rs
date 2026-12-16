@@ -316,6 +316,17 @@ pub fn extract_facts_from_digest(
         owned_refs_bytes = owned_refs_bytes.saturating_add(row.payload.len() as u64);
         by_file.entry(file).or_default().push(row);
     }
+    // A report belongs to an observer, even if its pins came from a
+    // shared header. Missing evidence must not look like zero expansions.
+    if pp_complete
+        && let Some(main) = unit.main_file()
+        && let Some(report) = macro_openings::pin_report(unit, &mut ns_cache, &mut keys)
+    {
+        by_file.entry(subject_path(main)).or_default().push(FactRow {
+            kind: slip_model::migrate::FACT_KIND_NS_MACRO_PINS,
+            payload: report.to_bytes(),
+        });
+    }
     let (blobs, blob_rows) = build_fact_blobs(by_file)?;
 
     let work = ExtractWork {

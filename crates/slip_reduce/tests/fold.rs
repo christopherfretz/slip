@@ -9432,3 +9432,83 @@ fn wp407_two_keyless_functions_each_listed() {
         vec![(UnitRef::Pinned, k_b, 5), (UnitRef::Pinned, k_b, 81), (UnitRef::Pinned, k_c, 81)]
     );
 }
+
+/// WP-461. A report with no expansions is a positive observation. It cannot
+/// cancel a primary pinned in another translation unit or stand in for it.
+#[test]
+fn wp461_macro_opening_pins_require_the_complete_observer_union() {
+    use slip_model::migrate::{BASIS_EXT_NS_MACRO_PINS, FACT_KIND_NS_MACRO_PINS, PinsPart};
+    let mut store = BTreeMap::new();
+    let primary = d(1);
+    let dependent = d(2);
+    let other = d(3);
+    let shared = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/shared.h".to_vec(),
+            vec![
+                members_row(&[primary, dependent, other]),
+                PrimariesFact { links: vec![PrimaryLink { dependent, primary }] }.into_row(),
+            ],
+        ),
+    );
+    let mut report = |file: &[u8], pins: Vec<Digest>| {
+        put_blob(
+            &mut store,
+            &FactBlob::new(
+                file.to_vec(),
+                vec![FactRow {
+                    kind: FACT_KIND_NS_MACRO_PINS,
+                    payload: PinsPart { pins }.to_bytes(),
+                }],
+            ),
+        )
+    };
+    let empty = report(b"/src/a.cpp", vec![]);
+    let first = report(b"/src/b.cpp", vec![primary]);
+    let second = report(b"/src/c.cpp", vec![primary, other]);
+    let shards = |reports: &[Option<Digest>]| VecShards {
+        items: reports
+            .iter()
+            .enumerate()
+            .map(|(index, report)| {
+                let obs = d_u64(index as u64 + 1);
+                let blobs = std::iter::once(shared).chain(report.iter().copied()).collect();
+                (obs, Some(make_shard(obs, true, blobs)))
+            })
+            .collect(),
+    };
+    let mut opts = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+    let pair = shards(&[Some(empty), Some(first)]);
+    let open = fold(&pair, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(open.basis.extension(BASIS_EXT_NS_MACRO_PINS), None);
+    assert!(open.stay_set.get(&primary).is_none());
+
+    opts.complete_macro_population = true;
+    let missing = shards(&[Some(empty), None]);
+    assert!(matches!(
+        fold(&missing, &store, &NoFiles, &mut opts),
+        Err(FoldError::MissingObserver { observer, detail })
+            if observer == d_u64(2) && detail.contains("macro pin report")
+    ));
+    let duplicate =
+        VecShards { items: vec![(d(9), Some(make_shard(d(9), true, vec![shared, empty, first])))] };
+    assert!(matches!(
+        fold(&duplicate, &store, &NoFiles, &mut opts),
+        Err(FoldError::MissingObserver { observer, .. }) if observer == d(9)
+    ));
+    let union = |out: &FoldOutput| {
+        PinsPart::from_bytes(out.basis.extension(BASIS_EXT_NS_MACRO_PINS).unwrap()).unwrap().pins
+    };
+    let observed = fold(&pair, &store, &NoFiles, &mut opts).unwrap();
+    assert_eq!(union(&observed), vec![primary]);
+    assert_eq!(observed.stay_set.get(&primary), Some(&[StayReason::S6Pin][..]));
+    assert_eq!(observed.stay_set.get(&dependent), Some(&[StayReason::S7Primary][..]));
+    assert!(observed.stay_set.get(&other).is_none());
+    let repeated = shards(&[Some(first), Some(second), Some(first)]);
+    assert_eq!(union(&fold(&repeated, &store, &NoFiles, &mut opts).unwrap()), vec![primary, other]);
+    let none = shards(&[Some(empty), Some(empty)]);
+    let no_pins = fold(&none, &store, &NoFiles, &mut opts).unwrap();
+    assert!(union(&no_pins).is_empty());
+    assert!(no_pins.stay_set.get(&primary).is_none());
+}

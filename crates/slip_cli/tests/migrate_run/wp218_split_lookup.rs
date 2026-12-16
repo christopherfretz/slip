@@ -150,7 +150,7 @@ fn assert_length_sensitive_argument(tag: &str, prelude: &str) {
     wp343_verified(tag, &report, &patch);
 }
 
-const MIXED: &str = "struct Opaque;
+pub(super) const MIXED: &str = "struct Opaque;
 #define CONVERSIONS(T) \\
   inline T *unwrap(Opaque *p) { return reinterpret_cast<T *>(p); } \\
   inline Opaque *wrap(const T *p) { return reinterpret_cast<Opaque *>(const_cast<T *>(p)); }

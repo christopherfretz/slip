@@ -32,7 +32,9 @@ use slip_model::migrate::{
     consult_resident_local_key, consult_root_ext_key, consult_stay_key, is_wildcard_target,
     local_unit_key, normalise_signature, parse_namespace_path,
 };
-use slip_model::migrate::{FACT_KIND_MACRO_OPENINGS, MacroOpeningUse};
+use slip_model::migrate::{
+    BASIS_EXT_NS_MACRO_PINS, FACT_KIND_MACRO_OPENINGS, FACT_KIND_NS_MACRO_PINS, MacroOpeningUse,
+};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::unit_ref::{self, Resolution};
 use slip_model::{Counter, Phase, Shard, Status};
@@ -233,6 +235,9 @@ pub struct FoldOptions {
     pub policy: Policy,
     /// Pinned entity keys from refusals of earlier rounds (S6).
     pub pins: Vec<Digest>,
+    /// WP-461: the caller supplied every compile in a declared closed world.
+    /// Require a pin report from every observer before projecting a split.
+    pub complete_macro_population: bool,
     /// Sticky map failures of selected observers, supplied by the caller (S8).
     pub frozen: BTreeMap<Digest, FrozenMapFailure>,
     /// WP-361: the run's directive fallback set from earlier rounds, written as root
@@ -267,6 +272,7 @@ impl fmt::Debug for FoldOptions {
             .field("rule", &self.rule)
             .field("policy", &self.policy)
             .field("pins", &self.pins)
+            .field("complete_macro_population", &self.complete_macro_population)
             .field("frozen", &self.frozen)
             .field("directive_fallback", &self.directive_fallback)
             .field("rules", &names)
@@ -289,6 +295,7 @@ impl FoldOptions {
             rule,
             policy: Policy::empty(),
             pins: Vec::new(),
+            complete_macro_population: false,
             frozen: BTreeMap::new(),
             directive_fallback: DirectiveFallback::default(),
             rules: vec![Box::new(S4Adl::new()), Box::new(U1Directives::new())],
@@ -1267,6 +1274,8 @@ fn fold_from_summary(
     // blob that carries it, and the file of every blob that carries one.
     let mut file_readings: BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>> = BTreeMap::new();
     let mut macro_opening_facts = macro_openings::Facts::default();
+    let mut macro_reports = HashSet::new();
+    let mut macro_pins = BTreeSet::new();
     let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
     // WP-254 (OWN-G2): canonical paths of files in none of `--owned`, `--readonly` or
     // `--rebuilt` that carry an ownership row declaring an entity under `--from`.
@@ -1678,6 +1687,15 @@ fn fold_from_summary(
                     });
                     macro_opening_facts.reading(&blob.file, blob_idx, group);
                 }
+                FACT_KIND_NS_MACRO_PINS => {
+                    let report =
+                        PinsPart::from_bytes(&row.payload).map_err(|e| FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("namespace macro pins: {e}"),
+                        })?;
+                    macro_reports.insert(blob_idx);
+                    macro_pins.extend(report.pins);
+                }
                 FACT_KIND_MACRO_OPENINGS => {
                     let uses = MacroOpeningUse::read_row(&row.payload).map_err(|e| {
                         FoldError::BadBlob {
@@ -1918,6 +1936,25 @@ fn fold_from_summary(
             frozen_observers.push(entry);
         }
     }
+    // WP-461. Count reports by observer, including repeated references to
+    // one deduplicated blob. Zero expansions still require an empty report.
+    let macro_union = if options.complete_macro_population
+        && incomplete_observers.is_empty()
+        && options.frozen.is_empty()
+        && !observer_ids.is_empty()
+    {
+        for (&observer, blobs) in observer_ids.iter().zip(&observer_blobs) {
+            if blobs.iter().filter(|id| macro_reports.contains(*id)).count() != 1 {
+                return Err(FoldError::MissingObserver {
+                    observer,
+                    detail: "expected one complete namespace macro pin report".to_owned(),
+                });
+            }
+        }
+        Some(PinsPart { pins: macro_pins.into_iter().collect() })
+    } else {
+        None
+    };
     drop(frozen_blobs);
     drop(observer_blobs);
     drop(reading_blob_file);
@@ -2168,6 +2205,13 @@ fn fold_from_summary(
         prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("pin"));
     }
 
+    if let Some(report) = &macro_union {
+        for &key in &report.pins {
+            if stay_set.entry(key).or_default().insert(StayReason::S6Pin) {
+                prov.insert((key, StayReason::S6Pin), Prov::arm("namespace_macro"));
+            }
+        }
+    }
     for (key, at) in ordinary_seeds {
         if stay_set.entry(key).or_default().insert(StayReason::S6Pin) {
             prov.insert(
@@ -3391,6 +3435,9 @@ fn fold_from_summary(
 
     // Root-level basis extensions (SF4).
     let mut root_ext_map: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+    if let Some(report) = macro_union {
+        root_ext_map.insert(BASIS_EXT_NS_MACRO_PINS, report.to_bytes());
+    }
     // WP-193 FR2: the built-in destination row (kind 32), before any pluggable rule's,
     // so a rule that emits kind 32 is a duplicate.
     if !dest_prefixes.is_empty() {

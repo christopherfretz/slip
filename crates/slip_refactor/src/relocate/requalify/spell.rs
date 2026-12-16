@@ -282,12 +282,16 @@ fn chain(ast: &Ast, anchor: WrittenRefId) -> Result<(Vec<WrittenRefId>, bool), W
     Err(R::QualifierTooDeep.into())
 }
 
+/// Both namespace identities must come from the same projected view.
+pub(super) type MacroLookup<'a> = dyn Fn(WrittenRefId, &[Symbol], DeclId) -> bool + 'a;
+
 /// The inputs of one spelling.
 pub(super) struct Ask<'a> {
     pub(super) unit: &'a Unit<'a>,
     pub(super) rule: &'a MigrateRule,
     pub(super) sites: &'a Sites<'a, 'a>,
     pub(super) world: &'a World<'a>,
+    pub(super) macro_lookup: Option<&'a MacroLookup<'a>>,
     pub(super) partial_move: Option<&'a DeclIdentityMove<'a>>,
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
@@ -1184,7 +1188,7 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
                     if got.is_some() {
                         Ok(())
                     } else {
-                        admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)
+                        admit_moved(ask, &path, from.len(), &syms[..to.len()], &syms, target)
                     }
                 });
             // `--to`'s components are never inline here: the root keeps its own
@@ -1208,13 +1212,14 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
 /// `--to` and gives it the root's child on the view's path (or, for the root
 /// itself, the new `--to`), the path must name the view (or `--to`).
 fn admit_moved(
-    ast: &Ast,
+    ask: &Ask<'_>,
     path: &[Component],
     root_len: usize,
     to: &[Symbol],
     image: &[Symbol],
     target: NsRef,
 ) -> Result<(), ImageLookupError> {
+    let ast = ask.unit.ast();
     let tu = NsRef::Real(ast.tu);
     // The longest prefix of `--to` that exists.
     let mut parent = tu;
@@ -1240,6 +1245,27 @@ fn admit_moved(
     let expected = if path.len() == root_len { to_ref } else { target };
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
     let result = resolve_ns_path(ast, &cf, tu, image);
+    // WP-461. Only this typed layout failure can use the split answer.
+    // Keep a missing or adverse answer structural, so a different retry
+    // or the post-parse judge cannot substitute for the report or view.
+    if let Err(NsViewError::MacroProducedOpening { opening, .. }) = result {
+        if let [(child, _)] = rehome.as_slice()
+            && ast.primary_context(opening) == ast.primary_context(*child)
+            && let NsRef::Real(primary) = target
+            && let Some(lookup) = ask.macro_lookup
+        {
+            // A refused opening prevents building the projection. Keep the
+            // structural refusal, but let WP-450 record the exact blocker
+            // and re-ask once if its independent pin changes the next fold.
+            if ask.world.has_refused_openings() {
+                return Err(ImageLookupError::Structure(R::AdmitImageLookupFailed));
+            }
+            if lookup(ask.anchor, image, primary) {
+                return Ok(());
+            }
+        }
+        return Err(ImageLookupError::Structure(R::MacroSplitKilnRefused));
+    }
     // This lookup models a physical re-home of every opening of the child.
     // An actual migration edits the individually planned openings in place.
     // A refusal to cut a whole child opening supplies no lookup answer for
@@ -1466,6 +1492,7 @@ mod judge_tests {
                     rule: &rule,
                     sites: &sites,
                     world: &world,
+                    macro_lookup: None,
                     partial_move: None,
                     requal: None,
                     retained: None,
@@ -1494,6 +1521,41 @@ mod judge_tests {
     fn replacement(spelling: &Spelled) -> &Replacement {
         let Spelled::Replace(replacement) = spelling else { panic!("expected a replacement") };
         replacement
+    }
+
+    #[test]
+    fn wp461_macro_reopening_requires_coverage_and_a_positive_split_answer() {
+        with_name(
+            "namespace legacy { namespace yaml { int v; } }\n\
+             #define REOPEN namespace legacy { namespace yaml { int other; } }\n\
+             REOPEN\nint f() { return legacy::yaml::v; }",
+            "legacy::yaml::v",
+            "legacy",
+            "acme",
+            |ask, _, view| {
+                let refused = Err(ImageLookupError::Structure(R::MacroSplitKilnRefused));
+                assert_eq!(image_path(ask, Side::M, view).unwrap().lookup, refused);
+                ask.macro_lookup = Some(&|_, _, _| false);
+                assert_eq!(image_path(ask, Side::M, view).unwrap().lookup, refused);
+            },
+        );
+    }
+
+    #[test]
+    fn wp461_plain_layout_refusal_does_not_ask_the_macro_projection() {
+        with_name(
+            "namespace legacy { namespace yaml {\n#if 1\nint v;\n#endif\n} }\nint f() { return legacy::yaml::v; }",
+            "legacy::yaml::v",
+            "legacy",
+            "acme",
+            |ask, _, view| {
+                ask.macro_lookup = Some(&|_, _, _| panic!("unexpected macro fallback"));
+                assert_eq!(
+                    image_path(ask, Side::M, view).unwrap().lookup,
+                    Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed))
+                );
+            },
+        );
     }
 
     #[test]
@@ -1788,6 +1850,7 @@ mod wp404_tests {
             rule,
             sites: &sites,
             world: &world,
+            macro_lookup: None,
             partial_move: None,
             requal: Some(&session),
             retained: None,

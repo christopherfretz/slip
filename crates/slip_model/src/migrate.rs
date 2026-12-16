@@ -79,6 +79,12 @@ pub const FACT_KIND_ORDINARY_LOOKUP: u64 = 35;
 pub const FACT_KIND_MACRO_OPENINGS: u64 = 36;
 /// Kiln ODR-use evidence for the declared-only entities in this file.
 pub const FACT_KIND_ODR_USES: u64 = 37;
+/// WP-461: one complete namespace macro pin report per observer, encoded as
+/// a [`PinsPart`]. An empty report is evidence; a missing one is not.
+pub const FACT_KIND_NS_MACRO_PINS: u64 = 38;
+/// WP-461: the canonical union of all observer reports in a complete,
+/// closed-world plan. Absent when the split-image check is unavailable.
+pub const BASIS_EXT_NS_MACRO_PINS: u64 = 34;
 /// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
 /// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
 pub const BASIS_EXT_DESTINATION: u64 = 32;
@@ -1027,7 +1033,10 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_MACRO_OPENINGS => {
             MacroOpeningUse::read_row(payload)?;
         }
-        // Unknown future fact kinds (`8..=15`, `30..=31`, `37..`) are admitted without error
+        FACT_KIND_NS_MACRO_PINS => {
+            PinsPart::from_bytes(payload)?;
+        }
+        // Unknown future fact kinds (`8..=15`, `30..=31`, `39..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }

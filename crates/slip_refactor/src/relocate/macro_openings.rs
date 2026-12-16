@@ -13,6 +13,38 @@ use slip_model::transform::FileClass;
 use super::blocks::{opening_file_span, opening_start};
 use super::{FileCache, NsCache};
 
+/// WP-461. Query each direct child once. Kiln includes the nested
+/// reopenings and is the sole authority for the affected declarations.
+/// One unkeyable pin invalidates this reader's entire report.
+pub(super) fn pin_report(
+    unit: &Unit<'_>,
+    namespaces: &mut NsCache<'_>,
+    keys: &mut slip_digest::query::Keys<'_>,
+) -> Option<slip_model::migrate::PinsPart> {
+    unit.pp_record()?;
+    let ast = unit.ast();
+    let mut visited = HashSet::new();
+    let mut pins = BTreeSet::new();
+    for def in ast.namespace_defs() {
+        let child = ast.primary_context(def.decl);
+        if !visited.insert(child) || ast.is_anonymous_namespace(child) {
+            continue;
+        }
+        let path = namespaces.path_with_anon(ast, child);
+        let from = &namespaces.rule.from;
+        if path.len() != from.len() + 1 || !path.starts_with(from) {
+            continue;
+        }
+        for opening in slip_kiln::kiln::ast::ns_macro_openings(ast, child).ok()? {
+            for pin in opening.pins {
+                let owner = super::namespace_scope_unit(ast, keys, pin.decl);
+                pins.insert(keys.unit_id(owner).ok()?);
+            }
+        }
+    }
+    Some(slip_model::migrate::PinsPart { pins: pins.into_iter().collect() })
+}
+
 pub(super) fn collect(
     unit: &Unit<'_>,
     root_name: &[u8],

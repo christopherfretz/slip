@@ -2989,6 +2989,9 @@ mod residue_budget;
 #[path = "migrate_run/wp406_paired_routes.rs"]
 mod wp406_paired_routes;
 
+#[path = "migrate_run/wp461_macro_openings.rs"]
+mod wp461_macro_openings;
+
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
 
