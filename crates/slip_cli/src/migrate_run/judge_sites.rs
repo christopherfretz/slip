@@ -730,6 +730,7 @@ mod tests {
         assert_eq!(checked.observers[1].reasons, BTreeSet::from([MigrationReason::SiteUnobserved]));
 
         let mut pass = Pass {
+            verify_cpu_ns: 0,
             verify_round: 1,
             overlay: image,
             preview: false,
