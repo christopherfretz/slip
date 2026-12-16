@@ -8509,3 +8509,6 @@ fn wp429_instantiated_noexcept_counts_as_use() {
     assert_eq!(out.stay_set.get(&key), Some(&[StayReason::S2DeclaredOnly][..]));
     assert!(out.t2_entities.iter().any(|entity| entity.name.contains("Hook::external_only")));
 }
+
+#[path = "zz_review194r2/mod.rs"]
+mod zz_review194r2;
