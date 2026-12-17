@@ -1334,6 +1334,28 @@ fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 6] {
     ]
 }
 
+/// The counters of §7.2 that `finish` writes whatever their value: the
+/// verdict's totals, the differing groups and the reparsed units.
+fn verdict_counters(
+    v: &Verdict,
+    differing: u64,
+    reparsed: u64,
+    by_kind: &[u64; 8],
+) -> Vec<Counter> {
+    let by_name = [
+        ("verify.groups.differing", differing),
+        ("verify.findings", v.total),
+        ("verify.derived.only_pre", v.only_pre),
+        ("verify.derived.only_post", v.only_post),
+        // WP-155: the one-sided derived keys step 3 found emitted.
+        ("verify.derived.only_pre.emitted", by_kind[kind_index(FindingKind::DerivedOnlyPre)]),
+        ("verify.derived.only_post.emitted", by_kind[kind_index(FindingKind::DerivedOnlyPost)]),
+        ("verify.exemptions.used", v.used.len() as u64),
+        ("verify.reparsed", reparsed),
+    ];
+    by_name.iter().map(|&(n, value)| Counter { name: n.to_owned(), value }).collect()
+}
+
 impl Post {
     /// After step 1: the parse's counters (taken from `shard`) and the
     /// walk's, its `digests`, and its rule use. §9.1: `rule_use` in every
@@ -1463,18 +1485,7 @@ impl Post {
             nominees: _,
             outcome,
         } = self;
-        let by_name = [
-            ("verify.groups.differing", differing),
-            ("verify.findings", v.total),
-            ("verify.derived.only_pre", v.only_pre),
-            ("verify.derived.only_post", v.only_post),
-            // WP-155: the one-sided derived keys step 3 found emitted.
-            ("verify.derived.only_pre.emitted", by_kind[kind_index(FindingKind::DerivedOnlyPre)]),
-            ("verify.derived.only_post.emitted", by_kind[kind_index(FindingKind::DerivedOnlyPost)]),
-            ("verify.exemptions.used", v.used.len() as u64),
-            ("verify.reparsed", reparsed),
-        ];
-        counters.extend(by_name.iter().map(|&(n, value)| Counter { name: n.to_owned(), value }));
+        counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
         for (name, value) in [
             ("verify.derived.operands_one_sided", operands_one_sided),
             ("verify.traces.unstable", unstable),
