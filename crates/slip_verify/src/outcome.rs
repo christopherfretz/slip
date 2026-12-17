@@ -17,7 +17,7 @@
 //! and how many pairs step 2r accepted, and fails closed: anything it
 //! cannot read with certainty leaves the observer where §4 put it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::digests::{Group, Unit};
 use slip_model::keys::KeyKind;
@@ -128,21 +128,58 @@ pub fn nominations(
     findings.iter().filter(|f| nomination(f, pre, post).is_some()).count() as u64
 }
 
-/// The keys of the `changed` findings on a using-directive key in both
-/// images (WP-255): the dropped nominations of `spec/verify.md` §2.1 that
-/// Kiln's directive witnesses can clear. A `removed` or `added` directive
-/// (the nominee's key changed) and a namespace alias are not among them.
-pub fn changed_directives<'a>(
-    findings: &'a [Finding],
-    pre: &'a [(Digest, KeyKind)],
-    post: &'a [(Digest, KeyKind)],
-) -> impl Iterator<Item = Digest> + 'a {
-    findings.iter().filter_map(move |f| {
-        (f.kind == FindingKind::Changed
-            && nomination(f, pre, post) == Some(KeyKind::UsingDirective))
-        .then_some(f.key)
-        .flatten()
-    })
+/// The dropped nominations of `findings` that Kiln's directive witnesses can
+/// clear (WP-255), each as its post-image directive key and the number of
+/// findings it stands for. `answered` says which post-image keys have a
+/// reading that is not whole (`slip_digest::Output::nomination_witnesses`).
+///
+/// A dropped nomination is one directive, written in both images, whose
+/// post-image reading names only a part of its namespace (`spec/verify.md`
+/// §2.1): its key changes with its reading, so verify reports it as a
+/// `removed` pre-image directive and an `added` post-image one. They are paired
+/// by scope and nominee (`slip_digest::Output::directive_nominees`, by Kiln's
+/// declarations), one removed directive to one added directive, and the pair
+/// stands for 2 findings. A `changed` finding on a using-directive key in
+/// both images stands for 1. A removed or added directive with no pair (its
+/// nominee changed: `revisit7/s2-using-directive`), an added one whose reading
+/// is whole, and a namespace alias are not among them.
+pub fn dropped_directives(
+    findings: &[Finding],
+    (pre, pre_nominees): (&[(Digest, KeyKind)], &[(Digest, String)]),
+    (post, post_nominees): (&[(Digest, KeyKind)], &[(Digest, String)]),
+    answered: impl Fn(Digest) -> bool,
+) -> Vec<(Digest, u64)> {
+    let directive = |f: &Finding| nomination(f, pre, post) == Some(KeyKind::UsingDirective);
+    let nominees = |list: &[(Digest, String)], key: Digest| -> BTreeSet<String> {
+        let at = list.partition_point(|(k, _)| *k < key);
+        list[at..].iter().take_while(|(k, _)| *k == key).map(|(_, n)| n.clone()).collect()
+    };
+    // Each removed directive's scope and nominee, as many times as removed.
+    let mut removed: BTreeMap<BTreeSet<String>, u64> = BTreeMap::new();
+    for f in findings.iter().filter(|f| f.kind == FindingKind::Removed && directive(f)) {
+        if let Some(key) = f.key {
+            *removed.entry(nominees(pre_nominees, key)).or_default() += 1;
+        }
+    }
+    let mut out = Vec::new();
+    for f in findings.iter().filter(|f| directive(f)) {
+        let Some(key) = f.key.filter(|&k| answered(k)) else { continue };
+        match f.kind {
+            FindingKind::Changed => out.push((key, 1)),
+            FindingKind::Added => {
+                let names = nominees(post_nominees, key);
+                if names.is_empty() {
+                    continue;
+                }
+                if let Some(n) = removed.get_mut(&names).filter(|n| **n > 0) {
+                    *n -= 1;
+                    out.push((key, 2));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Why an observer is not `verified-by-outcome`: the first rule that

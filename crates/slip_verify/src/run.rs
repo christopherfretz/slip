@@ -683,19 +683,19 @@ pub const CMDLINE_ONCE_GUARD_COUNTER: &str = "verify.ownership.cmdline_once_guar
 /// written only when not 0.
 pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
 
-/// §7.2 (WP-255): of the nominations, the `changed` using-directive findings
-/// whose post-image directives Kiln answers with no witness reaching a moved
-/// declaration (a dropped nomination nothing looks up through); written
-/// only when not 0.
+/// §7.2 (WP-255): of the nominations, the findings of dropped nominations
+/// (`outcome::dropped_directives`) whose post-image directives Kiln answers
+/// with no witness reaching a moved declaration (nothing looks a moved
+/// declaration up through them); written only when not 0.
 pub const NOMINATIONS_CLEAR_COUNTER: &str = "verify.findings.nominations_clear";
 
-/// §7.2 (WP-255): of the nominations, the `changed` using-directive findings
+/// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// whose post-image directives have witnesses reaching a moved declaration;
 /// written only when not 0.
 pub const NOMINATIONS_WITNESSED_COUNTER: &str = "verify.findings.nominations_witnessed";
 
-/// §7.2 (WP-255): `verify.findings.nomination_gap.<reason>`, the `changed`
-/// using-directive findings whose directives Kiln cannot answer exactly, by
+/// §7.2 (WP-255): `verify.findings.nomination_gap.<reason>`, the findings
+/// of dropped nominations whose directives Kiln cannot answer exactly, by
 /// each reason of its gaps (Kiln `spec/ast.md` §18.16.7); written only when
 /// not 0.
 pub const NOMINATION_GAP_COUNTER_PREFIX: &str = "verify.findings.nomination_gap.";

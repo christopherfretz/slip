@@ -418,6 +418,10 @@ pub struct Output {
     /// declarations (the owned entities whose key a rule made); sorted by
     /// key. Only under a rule table.
     pub nomination_witnesses: Vec<(Digest, NominationWitnesses)>,
+    /// For each using-directive unit at namespace scope, its scope and the
+    /// namespace it nominates, by display name (WP-255): how verify pairs a
+    /// dropped nomination's removed and added directive. Ascending.
+    pub directive_nominees: Vec<(Digest, String)>,
     /// For every unit, the entity as a person would write it
     /// (`verify.md` §6 `name`); sorted by key; empty unless asked.
     pub names: Vec<(Digest, String)>,

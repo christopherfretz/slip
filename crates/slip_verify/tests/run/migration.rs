@@ -786,3 +786,38 @@ fn unwaived_pattern_residue_vetoes_only_its_observer() {
     let judged = report.migration_verdicts(input(&[])).unwrap();
     assert_observer_tiers(&judged.observers, [Some(MigrationReason::PatternResidue), None]);
 }
+
+/// WP-255: the publication gate admits a mismatch only when every direct finding
+/// is a dropped nomination Kiln clears (`verify.findings.nominations_clear`). A
+/// nomination it does not clear (removed or added, an alias, witnesses reaching a
+/// moved declaration, an inexact answer) is rejected like any other finding.
+#[test]
+fn wp255_the_gate_admits_only_cleared_dropped_nominations() {
+    use slip_model::Counter;
+    use slip_verify::run::{NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_COUNTER};
+    let directive = |k| finding(FindingKind::Changed, k, "/s/main.cpp", "<using_directive legacy>");
+    let gate = |findings: Vec<_>, nominations: u64, clear: u64| {
+        let mut report = report(false, false);
+        let mut shard = mismatch(1, findings);
+        for (name, value) in
+            [(NOMINATIONS_COUNTER, nominations), (NOMINATIONS_CLEAR_COUNTER, clear)]
+        {
+            if value > 0 {
+                shard.counters.push(Counter { name: name.to_owned(), value });
+            }
+        }
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        add_parse(&mut report, 0, shard);
+        let out = report.migration_definite_rejections();
+        (out.rejected.contains(&d(1)), out.nomination_only.contains(&d(1)))
+    };
+    // Every direct finding a cleared dropped nomination: not rejected.
+    assert_eq!(gate(vec![directive(3)], 1, 1), (false, true));
+    assert_eq!(gate(vec![directive(3), directive(4)], 2, 2), (false, true));
+    // A nomination Kiln does not clear: rejected.
+    assert_eq!(gate(vec![directive(3)], 1, 0), (true, false));
+    assert_eq!(gate(vec![directive(3), directive(4)], 2, 1), (true, false));
+    // Another direct finding beside a cleared one: rejected.
+    let other = finding(FindingKind::Changed, 5, "/s/main.cpp", "f");
+    assert_eq!(gate(vec![directive(3), other], 1, 1), (true, false));
+}

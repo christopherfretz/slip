@@ -2104,6 +2104,7 @@ fn run_decided<R>(
     let outcome_keys = outcome_keys(&w, &written, &all_causes);
     let nomination_keys = nomination_keys(&written);
     let nomination_witnesses = nomination_witnesses(&w, &written, &namespace_parts);
+    let directive_nominees = crate::ns_refs::directive_nominees(&w, &written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
     extra_counters(&mut w, &mut counters);
     if let Some(nc) = net_counts {
@@ -2169,6 +2170,7 @@ fn run_decided<R>(
         outcome_keys,
         nomination_keys,
         nomination_witnesses,
+        directive_nominees,
         names,
         rule_use,
         kept,
@@ -2499,7 +2501,8 @@ fn nomination_witnesses(
     for key in keys {
         let mut witnesses = 0u64;
         let mut reasons = std::collections::BTreeSet::new();
-        let mut directive = true;
+        // A key with no written directive has no answer: it fails closed.
+        let mut directive = written.iter().any(|u| u.key == key);
         for u in written.iter().filter(|u| u.key == key) {
             let Some(d) = u.entity.filter(|_| u.kind == KeyKind::UsingDirective) else {
                 directive = false;

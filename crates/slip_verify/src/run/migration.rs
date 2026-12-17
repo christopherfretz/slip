@@ -378,11 +378,13 @@ pub struct DefiniteRejections {
     /// indeterminate findings are evidence, not a rejection.
     pub rejected: BTreeSet<Digest>,
     /// Readers whose only direct findings are dropped nominations Kiln
-    /// clears (WP-255): `changed` using-directive keys whose post-image
-    /// directives have no witness reaching a moved declaration, by Kiln's
-    /// exact answer (`verify.findings.nominations_clear`). Not verified, and
-    /// not rejected: WP-361's directive kept without its pair. A removed or
-    /// added directive, a namespace alias, a directive with witnesses or one
+    /// clears (WP-255): a directive whose post-image reading names a part of
+    /// its namespace (its removed and added keys, paired by scope and
+    /// nominee) and whose post-image directives have no witness reaching a
+    /// moved declaration, by Kiln's exact answer
+    /// (`verify.findings.nominations_clear`). Not verified, and not
+    /// rejected: WP-361's directive kept without its pair. A directive whose
+    /// nominee changed, a namespace alias, a directive with witnesses or one
     /// Kiln cannot answer exactly is rejected (`revisit7/s2`..`s9`).
     pub nomination_only: BTreeSet<Digest>,
 }

@@ -15893,9 +15893,11 @@ fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
 }
 
 /// `DeltaAlgorithm`: the other observer's nested stayer cannot witness this
-/// directive's old view.
+/// directive's old view. WP-255: Kiln's exact witnesses show that the one
+/// lookup through it found `task`, which moves, so it is retargeted (it was
+/// refused before Kiln's witnesses).
 #[test]
-fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
+fn wp319_directive_with_a_nested_stayer_in_another_observer_retargets() {
     let source = "#include \"shared.h\"\nusing namespace legacy;\nstatic_assert(task() == 7);\n";
     let files = [
         ("shared.h", "#pragma once\nnamespace legacy { constexpr int task() { return 7; } }\n"),
@@ -15910,6 +15912,84 @@ fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
     );
     assert!(done.stays("legacy::other::stays"));
     assert!(!done.stays("legacy::task()"));
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("\nusing namespace acme;\n"), "{image}");
+    assert!(!image.contains("using namespace legacy;"), "{image}");
+}
+
+/// WP-255 (`KnownBitsTest.cpp:20`): the samples cannot show the stayers' view
+/// before a translation-unit directive (the nested stayer is another observer's),
+/// but Kiln's exact witnesses show that every lookup through it, the overloaded
+/// operator's and the calls' included, found a declaration that moves: it is
+/// retargeted, and the image compiles and runs as the pre-image does.
+#[test]
+fn wp255_known_bits_directive_retargets_on_exact_moving_witnesses() {
+    let kb = "#pragma once
+namespace legacy {
+struct KnownBits { int v; };
+constexpr KnownBits operator&(KnownBits a, KnownBits b) { return {a.v & b.v}; }
+constexpr int width(KnownBits k) { return k.v; }
+}
+";
+    let header = "#pragma once
+#include \"kb.h\"
+namespace {
+using namespace legacy;
+template <typename F> constexpr int forEach(F f) { return f(KnownBits{3}); }
+}
+";
+    let source = "#include \"kbtest.h\"
+using namespace legacy;
+static_assert((KnownBits{6} & KnownBits{3}).v == 2);
+static_assert(forEach([](KnownBits k) { return width(k); }) == 3);
+int main() { return (KnownBits{6} & KnownBits{3}).v - 2; }
+";
+    let files = [
+        ("kb.h", kb),
+        ("kbtest.h", header),
+        ("use.cpp", source),
+        ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
+    ];
+    let done = converge(
+        "wp255_known_bits",
+        &files,
+        &[("use.cpp", &[]), ("other.cpp", &[])],
+        "stay legacy::other::stays",
+    );
+    assert!(done.stays("legacy::other::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::KnownBits"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("\nusing namespace ::acme;\n"), "{image}");
+    assert!(!image.contains("using namespace legacy;"), "{image}");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+}
+
+/// WP-255 review attack: a candidate the call did not select, a stayer declared
+/// after the directive, is found through it. The directive cannot name the movers'
+/// part alone, and the samples cannot show the stayers' view before it: refused.
+#[test]
+fn wp255_an_unselected_staying_candidate_keeps_the_refusal() {
+    let source = "namespace legacy { constexpr int f(int) { return 7; } }
+using namespace legacy;
+namespace legacy { constexpr int f(long) { return 8; } }
+static_assert(f(1) == 7);
+";
+    let files = [
+        ("use.cpp", source),
+        ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
+    ];
+    let done = converge(
+        "wp255_unselected_stayer",
+        &files,
+        &[("use.cpp", &[]), ("other.cpp", &[])],
+        "stay legacy::other::stays\nstay legacy::f(long)\n",
+    );
+    assert!(done.stays("legacy::f(long)"), "{}", done.summary());
+    assert!(!done.stays("legacy::f(int)"), "{}", done.summary());
     wp319_assert_directive_visibility_refused(&done, source);
 }
 

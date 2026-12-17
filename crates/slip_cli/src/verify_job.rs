@@ -103,7 +103,7 @@ type PreParse = (
     Digests,
     Result<Comparison, CompareError>,
     Option<locate::Side>,
-    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>),
+    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>, Vec<(Digest, String)>),
 );
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
@@ -118,6 +118,8 @@ struct PreImage {
     keys: Vec<outcome::KeyFacts>,
     /// `slip_digest::Output::nomination_keys` of the pre-image (WP-250).
     nominations: Vec<(Digest, KeyKind)>,
+    /// `slip_digest::Output::directive_nominees` of the pre-image (WP-255).
+    nominees: Vec<(Digest, String)>,
 }
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
@@ -344,10 +346,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     }
     // WP-255: Kiln's witnesses of each dropped nomination's directives.
     post.counters.extend(nomination_witness_counters(
-        outcome::changed_directives(
+        &outcome::dropped_directives(
             &comparison.findings,
-            &pre_image.nominations,
-            &post.nominations,
+            (&pre_image.nominations, &pre_image.nominees),
+            (&post.nominations, &post.nominees),
+            |key| post.nomination_witnesses.binary_search_by(|(k, _)| k.cmp(&key)).is_ok(),
         ),
         &post.nomination_witnesses,
     ));
@@ -1147,7 +1150,7 @@ fn pre_image(
                             }
                             _ => None,
                         };
-                        let keys = (key_facts(&out), out.nomination_keys);
+                        let keys = (key_facts(&out), out.nomination_keys, out.directive_nominees);
                         (out.digests, comparison, side, keys)
                     })
                 })
@@ -1186,7 +1189,12 @@ fn pre_image(
     Ok(Ok((
         comparison,
         pre_side,
-        PreImage { digests: pre_parsed, keys: pre_keys.0, nominations: pre_keys.1 },
+        PreImage {
+            digests: pre_parsed,
+            keys: pre_keys.0,
+            nominations: pre_keys.1,
+            nominees: pre_keys.2,
+        },
     )))
 }
 
@@ -1271,38 +1279,42 @@ struct Post {
     nominations: Vec<(Digest, KeyKind)>,
     /// `slip_digest::Output::nomination_witnesses` of the post-image (WP-255).
     nomination_witnesses: Vec<(Digest, NominationWitnesses)>,
+    /// `slip_digest::Output::directive_nominees` of the post-image (WP-255).
+    nominees: Vec<(Digest, String)>,
     /// The tier of §4 step 5 (WP-342): section 49 when the observer is
     /// in it, else the rule that kept it out.
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
 }
 
 /// The counters of WP-255 (`spec/verify.md` §7.2) for the `changed`
-/// using-directive findings `keys`: `nominations_clear` for one whose
-/// post-image directives Kiln answers with no witness reaching a moved
-/// declaration, `nominations_witnessed` for one with witnesses, and
+/// The dropped nominations `dropped` (`outcome::dropped_directives`: each
+/// post-image directive key with the findings it stands for), counted by
+/// Kiln's answer for the key: `nominations_clear` for one whose post-image
+/// directives Kiln answers with no witness reaching a moved declaration,
+/// `nominations_witnessed` for one with witnesses, and
 /// `nomination_gap.<reason>` per reason of an inexact answer. A key the walk
 /// did not answer (its reading is whole) is neither. Each only when not 0.
 fn nomination_witness_counters(
-    keys: impl Iterator<Item = Digest>,
+    dropped: &[(Digest, u64)],
     answers: &[(Digest, NominationWitnesses)],
 ) -> Vec<Counter> {
     use slip_verify::run::{
         NOMINATION_GAP_COUNTER_PREFIX, NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_WITNESSED_COUNTER,
     };
     let mut by_name: BTreeMap<String, u64> = BTreeMap::new();
-    for key in keys {
+    for &(key, findings) in dropped {
         let Ok(at) = answers.binary_search_by(|(k, _)| k.cmp(&key)) else { continue };
         match &answers[at].1 {
             NominationWitnesses::Clear => {
-                *by_name.entry(NOMINATIONS_CLEAR_COUNTER.to_owned()).or_default() += 1;
+                *by_name.entry(NOMINATIONS_CLEAR_COUNTER.to_owned()).or_default() += findings;
             }
             NominationWitnesses::Witnessed(_) => {
-                *by_name.entry(NOMINATIONS_WITNESSED_COUNTER.to_owned()).or_default() += 1;
+                *by_name.entry(NOMINATIONS_WITNESSED_COUNTER.to_owned()).or_default() += findings;
             }
             NominationWitnesses::Unknown(reasons) => {
                 for reason in reasons {
                     let name = format!("{NOMINATION_GAP_COUNTER_PREFIX}{}", reason.name());
-                    *by_name.entry(name).or_default() += 1;
+                    *by_name.entry(name).or_default() += findings;
                 }
             }
         }
@@ -1334,6 +1346,7 @@ impl Post {
         let outcome_keys = key_facts(&output);
         let nominations = output.nomination_keys.clone();
         let nomination_witnesses = output.nomination_witnesses.clone();
+        let nominees = output.directive_nominees.clone();
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         let ownership_pending =
@@ -1392,6 +1405,7 @@ impl Post {
             outcome_keys,
             nominations,
             nomination_witnesses,
+            nominees,
             outcome: None,
         }
     }
@@ -1446,6 +1460,7 @@ impl Post {
             outcome_keys: _,
             nominations: _,
             nomination_witnesses: _,
+            nominees: _,
             outcome,
         } = self;
         let by_name = [
@@ -2934,5 +2949,40 @@ mod tests {
             assert_eq!(tier_counters(None, &mismatch(2), &mut counters), None);
             assert!(counters.is_empty(), "{counters:?}");
         }
+    }
+
+    /// WP-255: a dropped nomination's findings are cleared only when Kiln's
+    /// answer for its post-image directives is exact with no witness; witnesses
+    /// and an inexact answer (counted by reason) are not, and a key the walk did
+    /// not answer counts nowhere.
+    #[test]
+    fn wp255_nomination_witness_counters() {
+        use slip_model::migrate::DirectiveWitnessGap;
+        let answers = [
+            (Digest([1; 32]), NominationWitnesses::Clear),
+            (Digest([2; 32]), NominationWitnesses::Witnessed(3)),
+            (
+                Digest([3; 32]),
+                NominationWitnesses::Unknown(vec![
+                    DirectiveWitnessGap::DependentName,
+                    DirectiveWitnessGap::UnrecordedCandidates,
+                ]),
+            ),
+        ];
+        // A removed and added pair counts both findings; key 4 has no answer.
+        let dropped = [(1u8, 2), (1, 1), (2, 2), (3, 1), (4, 2)].map(|(n, f)| (Digest([n; 32]), f));
+        let got: Vec<(String, u64)> = nomination_witness_counters(&dropped, &answers)
+            .into_iter()
+            .map(|c| (c.name, c.value))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("verify.findings.nomination_gap.dependent_name".to_owned(), 1),
+                ("verify.findings.nomination_gap.unrecorded_candidates".to_owned(), 1),
+                ("verify.findings.nominations_clear".to_owned(), 3),
+                ("verify.findings.nominations_witnessed".to_owned(), 2),
+            ]
+        );
     }
 }

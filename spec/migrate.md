@@ -759,10 +759,27 @@ keyless name. `09` §7:
   depend on the existence of a nested stayer, or a nested mover may be
   reached without any recorded prior direct member. The nested sample has
   its own eight-key cap. A truncated sample without a recorded stayer
-  supplies no opening witness and fails closed. The per-file decision is
-  `refuse_visibility` (code 3), with the reached moving units as subjects.
-  P0 records `directive_visibility_unknown` at the directive and pins
-  those units.
+  supplies no opening witness and fails closed. WP-255: before refusing,
+  U1 reads Kiln's witnesses of the directive (kind 21 `witnesses`, Kiln
+  `spec/ast.md` §18.16.7). When the movers' view precedes the directive
+  and, in every observer, Kiln's list is exact and every declaration it
+  found through the directive is on the movers' side under the converged
+  stay set (a key that moves; a namespace with a mover and no stayer in
+  it or below it), the directive is retargeted: every lookup through it
+  used the movers' part, and the image directive names that part. An
+  unkeyed witness is never shown to move. Otherwise the per-file decision
+  is `refuse_visibility` (code 3), with the reached moving units and the
+  moving keys of the exact witnesses as subjects: a list Kiln cannot give
+  exactly (`unknown`) refuses as before, and a stayer found through the
+  directive (an unselected candidate included) keeps it from naming the
+  movers' part alone. The witness list does not show which openings
+  precede the directive, so the nested sample still decides whether the
+  old directive can stay (`pair`, `pair_guarded`). P0 records
+  `directive_visibility_unknown` at the directive and pins those units.
+  A retargeted directive whose translation unit also declares a stayers'
+  part of the nominee names only the movers' part: verify reports it
+  (`(the part the rule moves)`), and the publication gate reads its
+  post-image witnesses as below.
 
 The U1 basis decision marks a pair shared when more than one survey
 reading contributes at the directive's physical offset. Identical fact
@@ -2842,13 +2859,23 @@ indeterminate findings, ownership and residue are evidence: they are reported,
 not gated. A difference on a nomination (a using-directive or a namespace
 alias, by Kiln's key kind) is never waived by verify: what a nomination brings
 into lookup reaches readers the comparison does not see
-(`revisit7/s2-using-directive`). A reader whose only direct findings are
-nominations is not verified, but it is not rejected either: the gate cannot
-yet tell the planner's designed dropped nomination (WP-361's directive kept
-without its pair) from one that changes a lookup. It is published unverified,
-as before this gate, and counted as `nomination_only` (`verify.md` §7.1
-`nominations`), until Kiln's exact directive-witness query separates the two.
-For each rejected reader, in order:
+(`revisit7/s2-using-directive`). WP-255: Kiln's directive witnesses
+separate the planner's designed dropped nomination (WP-361's directive kept
+without its pair) from one that changes a lookup. A dropped nomination is
+one using-directive whose post-image reading names only a part of its
+namespace (`verify.md` §2.1): its removed pre-image key and added
+post-image key, paired by scope and nominee (`verify.md` §4 step 5 R1).
+Its findings are *cleared* when Kiln's answer for every post-image
+directive of the key is exact and has no witness reaching a moved
+declaration (an owned entity whose key a declared rule made): nothing in
+the reader looks a moved declaration up through it.
+A reader whose only direct findings are cleared nominations is not verified,
+but it is not rejected: it is published unverified, and counted as
+`nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
+nomination is rejected like any other finding: a directive whose nominee
+changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses
+reaching a moved declaration, and one Kiln cannot answer exactly
+(`revisit7/s2`..`s9`). For each rejected reader, in order:
 
 1. The edits whose applied spans hold one of its primary error points name the
    subjects to pin, except those already pinned or staying.
