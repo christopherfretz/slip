@@ -5,8 +5,8 @@ mod common;
 use std::collections::BTreeSet;
 
 use kiln_driver::{AssumedObservedArms, SkippedDefinitionKind, WaivedArmTarget};
-use slip_kiln::observed_arms::{Arm, ArmKind, canonical, inactive};
-use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions};
+use slip_kiln::observed_arms::{Arm, ArmKind, absent_files, canonical, inactive};
+use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions, PlacementOptions};
 use slip_kiln::tree::Tree;
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::Phase;
@@ -300,7 +300,10 @@ fn kiln_skipped_definition_credit_canonicalizes_and_checks_across_commands() {
     options.pp_record = true;
     let ok_obs = tree.observer("ok.cpp", "c++20", &[]);
     let (shard, arms) = parse_observer_with(&ok_obs, Phase::Map, 0, options, |unit| {
-        let answer = unit.external_macro_neutrality_with_a6("MY_EXPORT");
+        let answer = unit.external_macro_neutrality_with_options(
+            "MY_EXPORT",
+            &PlacementOptions::off().with_a6_observed_configurations(true),
+        );
         assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{answer:?}");
         assert!(
             answer.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),
@@ -342,4 +345,48 @@ fn kiln_skipped_definition_credit_canonicalizes_and_checks_across_commands() {
         got_alt.unwrap().is_empty(),
         "alt.cpp takes the waived arm and executes #define MY_EXPORT, so none are inactive"
     );
+}
+
+#[test]
+fn absent_files_proves_unread_files_and_fails_closed_on_incomplete_pp() {
+    let parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(
+        &parent,
+        "a6-absent-files",
+        &[
+            ("read.h", b"int read_val = 1;\n"),
+            ("unread.h", b"int unread_val = 2;\n"),
+            ("ok.cpp", b"#include \"read.h\"\nint ok() { return read_val; }\n"),
+            ("broken.cpp", b"int broken( {\n"),
+            ("missing_inc.cpp", b"#include \"does_not_exist_wp248.h\"\nint x;\n"),
+        ],
+    )
+    .unwrap();
+    let read_path = tree.root().join("read.h").to_str().unwrap().to_owned();
+    let unread_path = tree.root().join("unread.h").to_str().unwrap().to_owned();
+    let targets = BTreeSet::from([read_path.clone(), unread_path.clone()]);
+    let mut options = ParseOptions::default();
+    options.pp_record = true;
+
+    let ok_obs = tree.observer("ok.cpp", "c++20", &[]);
+    let (shard, got_ok) =
+        parse_observer_with(&ok_obs, Phase::Map, 0, options, |unit| absent_files(unit, &targets))
+            .unwrap();
+    assert_eq!(shard.outcome.errors, 0, "{}", shard.outcome.message);
+    assert_eq!(got_ok.unwrap(), BTreeSet::from([unread_path]));
+
+    let broken_obs = tree.observer("broken.cpp", "c++20", &[]);
+    let (shard, got_broken) = parse_observer_with(&broken_obs, Phase::Map, 0, options, |unit| {
+        absent_files(unit, &targets)
+    })
+    .unwrap();
+    assert!(shard.outcome.errors > 0, "expected parse error in broken.cpp");
+    assert!(got_broken.unwrap().is_empty(), "parse error must fail closed");
+
+    let missing_obs = tree.observer("missing_inc.cpp", "c++20", &[]);
+    let (_, got_missing) = parse_observer_with(&missing_obs, Phase::Map, 0, options, |unit| {
+        absent_files(unit, &targets)
+    })
+    .unwrap();
+    assert!(got_missing.unwrap().is_empty(), "unresolved #include must fail closed");
 }

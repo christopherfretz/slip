@@ -143,14 +143,16 @@ fn canonical_target(
     Ok(Some(Arm { file, content: input.content, chain, arm, lo, hi, kind, text: text.clone() }))
 }
 
-/// Returns the targets inactive in every entered instance of this command.
-/// A complete record also proves inactivity when the command did not read
-/// the target file. A recorded input with missing instance evidence is unknown.
-pub fn inactive(unit: &Unit<'_>, targets: &BTreeSet<Arm>) -> BTreeSet<Arm> {
-    if targets.is_empty() || unit.errors() != 0 {
-        return BTreeSet::new();
+type EnteredFiles<'a> = BTreeMap<&'a [u8], BTreeSet<Loc>>;
+
+/// Returns the complete preprocessing record and all entered physical paths
+/// when this command parsed cleanly with no gaps, images, or unresolved includes.
+/// Any incompleteness returns `None` so callers fail closed.
+fn complete_entries<'a>(unit: &'a Unit<'_>) -> Option<(&'a PpRecord, EnteredFiles<'a>)> {
+    if unit.errors() != 0 {
+        return None;
     }
-    let Some(pp) = unit.pp_record() else { return BTreeSet::new() };
+    let pp = unit.pp_record()?;
     if pp.scope() != PpRecordScope::Full
         || !pp.gaps().is_empty()
         || !pp.images().is_empty()
@@ -165,9 +167,9 @@ pub fn inactive(unit: &Unit<'_>, targets: &BTreeSet<Arm>) -> BTreeSet<Arm> {
             )
         })
     {
-        return BTreeSet::new();
+        return None;
     }
-    let Some(main) = pp.main_file() else { return BTreeSet::new() };
+    let main = pp.main_file()?;
     let sm = unit.sm();
     let mut entries = BTreeMap::<&[u8], BTreeSet<Loc>>::new();
     let mut enter = |file: FileId, base: Loc| {
@@ -179,17 +181,47 @@ pub fn inactive(unit: &Unit<'_>, targets: &BTreeSet<Arm>) -> BTreeSet<Arm> {
         Some(())
     };
     for file in std::iter::once(main).chain(pp.prefix_main_files().iter().copied()) {
-        if enter(file, sm.file_span(file).lo).is_none() {
-            return BTreeSet::new();
-        }
+        enter(file, sm.file_span(file).lo)?;
     }
     for inc in pp.incs() {
-        if let IncOutcome::Entered { base } = inc.outcome
-            && inc.file.and_then(|file| enter(file, base)).is_none()
-        {
-            return BTreeSet::new();
+        if let IncOutcome::Entered { base } = inc.outcome {
+            inc.file.and_then(|file| enter(file, base))?;
         }
     }
+    Some((pp, entries))
+}
+
+/// Returns the target physical file paths provably never read by this command.
+/// Uses Kiln's complete, gap-free preprocessing record plus the shard's recorded
+/// inputs; any incomplete record fails closed (returns empty).
+pub fn absent_files(unit: &Unit<'_>, targets: &BTreeSet<String>) -> BTreeSet<String> {
+    if targets.is_empty() {
+        return BTreeSet::new();
+    }
+    let Some((_, entries)) = complete_entries(unit) else {
+        return BTreeSet::new();
+    };
+    targets
+        .iter()
+        .filter(|target| {
+            let path = target.as_bytes();
+            !entries.contains_key(path) && !unit.inputs().iter().any(|input| input.path == path)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Returns the targets inactive in every entered instance of this command.
+/// A complete record also proves inactivity when the command did not read
+/// the target file. A recorded input with missing instance evidence is unknown.
+pub fn inactive(unit: &Unit<'_>, targets: &BTreeSet<Arm>) -> BTreeSet<Arm> {
+    if targets.is_empty() {
+        return BTreeSet::new();
+    }
+    let Some((pp, entries)) = complete_entries(unit) else {
+        return BTreeSet::new();
+    };
+    let sm = unit.sm();
     let index = InactiveIndex::build(pp);
     targets
         .iter()

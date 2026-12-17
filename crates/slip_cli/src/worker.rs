@@ -585,7 +585,7 @@ fn map_shard_survey(
     store: &Store,
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
-    if let Some((dir, pass @ placement::Pass::Check(..))) = placement {
+    if let Some((dir, pass @ placement::Pass::Check { .. })) = placement {
         return map_placement_check(observer, round, Some(dir), pass);
     }
     let identity = |path: &[u8]| path.to_vec();
@@ -866,7 +866,7 @@ fn map_shard_migrate_plan(
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
     slip_refactor::relocate::harness::require_harness_gate()?;
-    if let Some(pass @ placement::Pass::Check(..)) = &mp.placement {
+    if let Some(pass @ placement::Pass::Check { .. }) = &mp.placement {
         return map_placement_check(observer, round, mp.sites_dir.as_deref(), pass);
     }
     let basis_bytes = store
