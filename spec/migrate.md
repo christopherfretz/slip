@@ -4164,9 +4164,13 @@ All its outstanding spelling obligations are judged together. First apply
 the ordinary pins and directive fallbacks for refusals without a common
 candidate. Re-fold before parsing a provisional image so the edits use
 the post-pin dispositions. Defer the candidate sites' pins during this
-step. A preview still preserves the explicit edit groups and overlap
-checks. It cannot become the final patch unless the exact judged image
-also satisfies the ordinary indivisible reduction.
+step. A candidate site waits only for pins that re-fold its basis: when
+the round's other refusals add no new pin (the run would stop `pin_none` or
+`stuck`), the deferred sites take their ordinary pins in that round, so no
+site ends the run neither judged nor pinned. A preview still preserves the
+explicit edit groups and overlap checks. It cannot become the final patch
+unless the exact judged image also satisfies the ordinary indivisible
+reduction.
 
 A refuted or unobserved site advances at most once per pass. If diagnosed
 readers account for all missing answers at a site, that site is blinded
@@ -4226,6 +4230,23 @@ because its using-declarator's edit would be written is
 `refuse(shadow_declined)` when that declarator's claim is a refusal; a refused
 name that is itself a using-declarator declines in turn, to a fixed point, in
 the same round.
+
+A declarator refused for editability alone (`macro_body`, `rebuilt`,
+`pasted` or `crossing`: its name cannot be written where it stands) pins its
+own target, and that pin cures it: with the target staying, the next round
+keeps the declarator as written. Its using-declaration pins only when the
+target already stays (§11.9 (1)): a relative declarator whose holder moves
+away from the target refuses again, and then pins its using-declaration. A
+name refused `shadow_declined` whose declined declarators are all of that
+kind carries their claim sites as its lookup blockers (the note
+`lookup waits for opening: `). `migrate run` retries it once in the next
+round instead of pinning it, when every blocker's refusal adopts a fresh pin
+this round and was not retried before.
+The refusal still blocks this round's image. If the name refuses again after
+the retry, it pins by §11.9 as before. A declarator declined in turn (by
+`shadow_declined`) and a declarator refused for any other reason give no
+retry. Nothing is admitted by the retry: the next round re-plans every name
+through the shadow, under Kiln's proof or the judge as any other.
 
 **The harness's link check** (WP-249 item 6). This is test code in
 `relocate_render`, not a judge of the product. The harness treats a
@@ -4477,7 +4498,10 @@ Reasons 40 to 50 (`spec/edits.md` §4.2): `route_unseen`, `found_split`,
 Pins are movers only (a unit inside the root, π not `Out`, the basis does not
 keep), in this order until non-empty: (1) the unit holding the name and the
 units of its found declarations (for a name rooted by its spelling in a macro
-body, the found units only, 195-Ka §4; for `shadow_dead`, `step_disagree`
+body, the found units only, 195-Ka §4; for a using-declarator refused
+`macro_body`, `rebuilt`, `pasted` or `crossing`, the found units, then its
+using-declaration's unit only when they give no mover, §11.4 A-applied; for
+`shadow_dead`, `step_disagree`
 and `inline_view`, the units of every declaration on the routes read, and
 the holder, 253r2 §2.6; for a name P0 would edit that cannot be edited where it
 is written, `crossing` or `pasted`, also the units of the carriers of its

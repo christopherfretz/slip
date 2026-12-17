@@ -1299,7 +1299,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
 
     let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
-    a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
+    let blocker = |at: &At| Some(lookup_blocker_id(&files(at.file)?.path, at.lo, at.hi));
+    a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main, &blocker);
 
     // WP-249 FR1 (review N, mutant `nospellcheck`): the "every `replace` sits at
     // an edited row's site" check is gone. It recomputed the guard of the D/N
@@ -1891,7 +1892,8 @@ fn retry_split_lookup(
 
 fn lookup_blocker_note(why: Why, blockers: &[Digest], taken: bool) -> Option<Vec<u8>> {
     let deferrable = why.spell() == Some(SpellRejected::AdmitImageLookupFailed)
-        || why == Why::Other(Reason::DeclaratorPlacementUnknown);
+        || why == Why::Other(Reason::DeclaratorPlacementUnknown)
+        || why == Why::Other(Reason::ShadowDeclined);
     if !deferrable || taken || blockers.is_empty() {
         return None;
     }
@@ -3185,10 +3187,91 @@ fn claim_at(landings: &[Landing]) -> Option<At> {
     Some(at)
 }
 
+/// Whether a declarator's refusal is for editability alone: its name cannot
+/// be written where it stands (`macro_body`, `rebuilt`, `pasted`,
+/// `crossing`), which its own pins cure (`spec/migrate.md` §11.4, A-applied).
+fn editability_refusal(why: Why) -> bool {
+    matches!(
+        why,
+        Why::Other(Reason::MacroBody | Reason::Rebuilt | Reason::Pasted | Reason::Crossing)
+    )
+}
+
+/// The declined using-declarations of [`a_applied`], each with its
+/// declarators' pins (what cures the declarator cures the names through its
+/// shadows), and the claim sites of those only editability refuses (`None`
+/// once any declarator of it refuses otherwise, or its site has no file).
+///
+/// A declarator refused for editability pins its target first: kept, the
+/// declarator is kept as written. Its using-declaration pins only when the
+/// target gives no mover (`spec/migrate.md` §11.9 (1)).
+#[allow(clippy::type_complexity)]
+fn declined_declarators(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    declarator_of: &HashMap<WrittenRefId, DeclId>,
+    index: &HashMap<WrittenRefId, usize>,
+    claims: &mut [Claim],
+    blocker: &dyn Fn(&At) -> Option<Digest>,
+) -> (HashMap<DeclId, Pins>, HashMap<DeclId, Option<BTreeSet<Digest>>>) {
+    let mut declined: HashMap<DeclId, Pins> = HashMap::new();
+    let mut curable: HashMap<DeclId, Option<BTreeSet<Digest>>> = HashMap::new();
+    for (anchor, &u) in declarator_of {
+        let Some(&i) = index.get(anchor) else { continue };
+        let at = claims[i].at.clone();
+        let Stance::Refuse { reason, pins } = &mut claims[i].stance else { continue };
+        let site = if editability_refusal(*reason) {
+            let own = namespace_scope_unit(ast, keys, u);
+            if pins.units.contains(&own) {
+                pins.units.retain(|&d| d != own);
+                pins.holders.push(own);
+            }
+            blocker(&at)
+        } else {
+            None
+        };
+        let e = declined.entry(u).or_default();
+        e.units.extend(pins.units.iter().copied());
+        e.names.extend(pins.names.iter().copied());
+        let entry = curable.entry(u).or_insert_with(|| Some(BTreeSet::new()));
+        match (entry.as_mut(), site) {
+            (Some(ids), Some(id)) => {
+                ids.insert(id);
+            }
+            _ => *entry = None,
+        }
+    }
+    (declined, curable)
+}
+
+/// The lookup blockers of a name [`a_applied`] refuses `shadow_declined`: the
+/// claim sites of the declined declarators it trusted, when every one of them
+/// refuses for editability alone (it is retried after their own pins), else
+/// none.
+fn shadow_blockers(
+    row: &Row,
+    declined: &HashMap<DeclId, Pins>,
+    curable: &HashMap<DeclId, Option<BTreeSet<Digest>>>,
+) -> Vec<Digest> {
+    row.through
+        .iter()
+        .filter(|u| declined.contains_key(*u))
+        .map(|u| curable.get(u).cloned().flatten())
+        .collect::<Option<Vec<_>>>()
+        .map(|sets| sets.into_iter().flatten().collect::<BTreeSet<_>>().into_iter().collect())
+        .unwrap_or_default()
+}
+
 /// A-applied (253r3 §4, RQ-24; WP-249 item 9): every name that trusted a
 /// using-shadow because its using-declarator's edit would be written is
 /// refused `shadow_declined` when that declarator's claim refuses; a refused
 /// name that is itself a using-declarator declines in turn, to a fixed point.
+///
+/// A declarator refused for editability alone ([`editability_refusal`]) pins
+/// its own target, which cures it: the next round keeps it as written. A name
+/// that trusted only such declarators names each declarator's claim site
+/// (`blocker`) as a lookup blocker, so that the run retries it after that pin
+/// rather than pinning the name's own holder (`spec/migrate.md` §11.4).
 #[allow(clippy::too_many_arguments)]
 fn a_applied(
     unit: &Unit<'_>,
@@ -3199,6 +3282,7 @@ fn a_applied(
     rows: &[Row],
     claims: &mut Vec<Claim>,
     main: FileId,
+    blocker: &dyn Fn(&At) -> Option<Digest>,
 ) {
     let ast = unit.ast();
     let wr = &ast.written_refs;
@@ -3234,18 +3318,8 @@ fn a_applied(
     }
     let mut index: HashMap<WrittenRefId, usize> =
         claims.iter().enumerate().map(|(i, c)| (c.anchor, i)).collect();
-    // The declined using-declarations, each with its declarator's pins (what
-    // cures the declarator cures the names through its shadows).
-    let mut declined: HashMap<DeclId, Pins> = HashMap::new();
-    for (anchor, &u) in &declarator_of {
-        if let Some(&i) = index.get(anchor)
-            && let Stance::Refuse { pins, .. } = &claims[i].stance
-        {
-            let e = declined.entry(u).or_default();
-            e.units.extend(pins.units.iter().copied());
-            e.names.extend(pins.names.iter().copied());
-        }
-    }
+    let (mut declined, mut curable) =
+        declined_declarators(ast, keys, &declarator_of, &index, claims, blocker);
     let mut changed = !declined.is_empty();
     while changed {
         changed = false;
@@ -3271,8 +3345,10 @@ fn a_applied(
             }
             let own = pins.clone();
             let stance = Stance::Refuse { reason: Reason::ShadowDeclined.into(), pins };
+            let blockers = shadow_blockers(row, &declined, &curable);
             if let Some(&i) = index.get(&row.id) {
                 claims[i].stance = stance;
+                claims[i].lookup_blockers = blockers;
             } else {
                 let at = if let Some(site) = row.site {
                     match row.body.filter(|_| row.landing == Some(site)) {
@@ -3287,12 +3363,17 @@ fn a_applied(
                     at
                 };
                 index.insert(row.id, claims.len());
-                claims.push(Claim::one(row.id, at, stance, false));
+                let mut claim = Claim::one(row.id, at, stance, false);
+                claim.lookup_blockers = blockers;
+                claims.push(claim);
             }
             if let Some(&u) = declarator_of.get(&row.id)
                 && !declined.contains_key(&u)
             {
+                // A declarator declined in turn pins as before: its own
+                // claim is no editability refusal.
                 declined.insert(u, own);
+                curable.insert(u, None);
                 changed = true;
             }
         }
