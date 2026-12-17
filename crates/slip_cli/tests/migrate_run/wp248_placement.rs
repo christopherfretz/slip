@@ -216,6 +216,10 @@ fn wp248_a6_skipped_include_in_unrelated_tu_does_not_veto() {
 /// `HAVE_STAT_LIKE` so the `#include` is active — AND TU2 directly certifies
 /// `fs_like.h`'s cut under its own active configuration. Both TUs wrap and
 /// compile cleanly.
+///
+/// Regression guard: direct certification (condition 3) predates this PR and
+/// the test passes on main. It pins that the cut-file scoping of condition 2
+/// leaves condition 3 in force for a command that does read the cut file.
 #[test]
 fn wp248_a6_direct_certifier_with_active_include_does_not_veto() {
     let root = test_root("wp248-sys-stat");
@@ -536,26 +540,50 @@ const COMPILER_VISIBILITY_H: &str = "#ifndef COMPILER_H\n\
 #endif\n\
 #endif\n";
 
-/// Reduced from `include/llvm/ADT/EpochTracker.h` + `llvm/Config/abi-breaking.h`:
-/// `abi-breaking.h` defines `LLVM_HIDDEN_VISIBILITY` using `visibility` inside a
-/// platform `#if`/`#else` and expands it under `#if LLVM_ENABLE_ABI_BREAKING_CHECKS`
-/// (`0` in every command). Without `--placement-assumptions`, Kiln refuses the
-/// cut in `epoch_tracker.h` with `placement:conditional_arm_changes_scope`
-/// (`A5ExternalMacro` on `visibility`). With `--placement-assumptions`, A5 closes
-/// `visibility` across the C++ unittest TU and an unrelated C TU, so
-/// `epoch_tracker.h` wraps `DebugEpochBase` and moves `epoch_mover`.
+/// `sys/cdefs.h`-like system-header stand-in shared by C and C++ commands: a
+/// C++ command takes `#ifdef __cplusplus`, a C command takes the `#else` arm.
+const CDEFS_LIKE_H: &str = "#pragma once\n\
+#ifdef __cplusplus\n\
+#define CDEFS_BEGIN\n\
+#else\n\
+#define CDEFS_BEGIN struct c_only_tag {\n\
+#define CDEFS_END };\n\
+CDEFS_BEGIN int x; CDEFS_END\n\
+#endif\n";
+
+/// Reduced from `include/llvm/ADT/EpochTracker.h` (`abi-breaking.h` and
+/// `<cstdint>`, which reaches `sys/cdefs.h`) in a database that also holds a C
+/// translation unit (`regcomp.c`) reading `sys/cdefs.h` but never
+/// `EpochTracker.h`.
+///
+/// Pins, in order:
+/// - Without `--placement-assumptions` the cut in `epoch_tracker.h` is refused
+///   `placement:conditional_arm_changes_scope` (`visibility` in
+///   `abi_breaking.h` is not head-neutral without A5). This is the only mode
+///   before `--placement-assumptions` existed, so the shape refuses on main's
+///   base before the A5/A6 placement work.
+/// - With `--placement-assumptions`, A5 allows `visibility` and A6 closes the
+///   untaken `#else` arm of `cdefs_like.h`. The C command takes that arm, so
+///   `observed_arms::inactive` cannot close it; this PR's cut-file-scoped
+///   closure (`observed_arms::absent_files`: the C command's complete record
+///   never reads `epoch_tracker.h`) is what keeps it from vetoing the cut.
+///   Without that closure (main before this PR) the arm is refused and the cut
+///   pinned, so this assertion fails there.
 #[test]
-fn wp248_epoch_tracker_abi_breaking_checks_closes_under_a5_and_a6() {
+fn wp248_epoch_tracker_closes_when_c_tu_takes_cdefs_else_arm() {
     let root = test_root("wp248-epoch-tracker");
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
     fs::write(src.join("abi_breaking.h"), ABI_BREAKING_VISIBILITY_H).unwrap();
+    fs::write(src.join("cdefs_like.h"), CDEFS_LIKE_H).unwrap();
+    fs::write(src.join("cstdint_like.h"), "#pragma once\n#include \"cdefs_like.h\"\n").unwrap();
     let epoch = src.join("epoch_tracker.h");
     fs::write(
         &epoch,
         "#ifndef EPOCH_TRACKER_H\n\
          #define EPOCH_TRACKER_H\n\
          #include \"abi_breaking.h\"\n\
+         #include \"cstdint_like.h\"\n\
          namespace legacy {\n\
          #if LLVM_ENABLE_ABI_BREAKING_CHECKS\n\
          class DebugEpochBase {\n\
@@ -587,7 +615,7 @@ fn wp248_epoch_tracker_abi_breaking_checks_closes_under_a5_and_a6() {
          }\n",
     )
     .unwrap();
-    fs::write(&c_tu, "int regcomp_stub(void) { return 0; }\n").unwrap();
+    fs::write(&c_tu, "#include \"cdefs_like.h\"\nint regcomp_stub(void) { return 0; }\n").unwrap();
     let policy = root.join("policy");
     fs::write(
         &policy,
@@ -602,7 +630,7 @@ fn wp248_epoch_tracker_abi_breaking_checks_closes_under_a5_and_a6() {
     );
     let owned = [epoch.as_path(), test_tu.as_path(), c_tu.as_path()];
 
-    let (ctrl_report, _) =
+    let (ctrl_report, ctrl_patch) =
         run_migrate_unlisted_readonly(&root, "ctrl-", &db, &owned, &policy, false);
     let rounds = get_field(&ctrl_report, "rounds").unwrap().as_array().unwrap();
     assert_eq!(
@@ -613,6 +641,7 @@ fn wp248_epoch_tracker_abi_breaking_checks_closes_under_a5_and_a6() {
         Some(1),
         "expected conditional_arm_changes_scope without placement assumptions: {ctrl_report:?}"
     );
+    assert!(!ctrl_patch.contains("acme::epoch_mover()"), "{ctrl_patch}");
 
     let (report, patch) = run_migrate_unlisted_readonly(&root, "", &db, &owned, &policy, true);
     let a5 = get_field(get_field(&report, "assumptions").unwrap(), "a5").unwrap();
@@ -626,6 +655,14 @@ fn wp248_epoch_tracker_abi_breaking_checks_closes_under_a5_and_a6() {
             .any(|v| v == &Value::Str("visibility".into())),
         "expected visibility in a5.allowed: {a5:?}"
     );
+    assert!(
+        get_field(a6, "closed").unwrap().as_array().unwrap().iter().any(|arm| {
+            get_str(arm, "file").is_some_and(|f| f.ends_with("cdefs_like.h"))
+                && get_str(arm, "condition_text") == Some("#else")
+        }),
+        "expected the C-taken cdefs_like.h `#else` arm in a6.closed: {a6:?}"
+    );
+    assert!(get_field(a6, "refused").unwrap().as_array().unwrap().is_empty(), "{a6:?}");
     assert_eq!(get_u64(a6, "refused_cuts"), Some(0), "{a6:?}");
     assert_eq!(get_u64(a6, "incomplete_cuts"), Some(0), "{a6:?}");
     assert_eq!(get_u64(&report, "pins_added"), Some(0), "{report:?}");
@@ -636,14 +673,23 @@ fn wp248_epoch_tracker_abi_breaking_checks_closes_under_a5_and_a6() {
     );
 }
 
-/// Reduced from `include/llvm/Support/MemAlloc.h` + `abi-breaking.h` + `Compiler.h`:
-/// `MemAlloc.h` has no internal `#if` inside `namespace llvm`; its placement
-/// hazard (`A5ExternalMacro ConditionalArmChangesScope` on `visibility`) came
-/// from the transitively included `abi-breaking.h` combined with `Compiler.h`
-/// attributes. With `--placement-assumptions`, A5 closes `visibility`,
-/// `safe_malloc` moves, and `allocate_buffer` stays wrapped.
+/// Reduced from `include/llvm/Support/MemAlloc.h` (with `abi-breaking.h` and
+/// `Compiler.h`): `allocate_buffer` stays (policy) and `safe_malloc` would move.
+///
+/// Pins the A5 closure main gained with its A5/A6 placement work, not this
+/// PR's code (it passes on main):
+/// - without `--placement-assumptions`, the only mode on main's base before
+///   that work (where this test fails), the root that must wrap the staying
+///   `allocate_buffer` is refused `stay_not_honoured` and `safe_malloc` is
+///   pinned in place;
+/// - with them, A5 allows `visibility`, nothing is pinned, `safe_malloc`
+///   moves and `allocate_buffer` is wrapped in place.
+///
+/// What holds the real header today (`admit_image_lookup_failed` on
+/// `safe_malloc`, `safe_calloc` and `safe_realloc`; `stay_not_honoured` on
+/// `allocate_buffer`) is not reproduced here.
 #[test]
-fn wp248_mem_alloc_visibility_and_compiler_attrs_close_with_unrelated_tu() {
+fn wp248_mem_alloc_a5_visibility_lifts_stay_not_honoured_pin() {
     let root = test_root("wp248-mem-alloc");
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -686,6 +732,24 @@ fn wp248_mem_alloc_visibility_and_compiler_attrs_close_with_unrelated_tu() {
     );
     let owned = [mem_alloc.as_path(), test_tu.as_path(), c_tu.as_path()];
 
+    let (ctrl_report, ctrl_patch) =
+        run_migrate_unlisted_readonly(&root, "ctrl-", &db, &owned, &policy, false);
+    assert_eq!(get_u64(&ctrl_report, "pins_added"), Some(1), "{ctrl_report:?}");
+    let rounds = get_field(&ctrl_report, "rounds").unwrap().as_array().unwrap();
+    assert_eq!(
+        get_u64(get_field(&rounds[0], "block_refusals").unwrap(), "stay_not_honoured"),
+        Some(1),
+        "{ctrl_report:?}"
+    );
+    let pins = fs::read_to_string(root.join("ctrl-store").join("pins-explain.1")).unwrap();
+    assert!(
+        pins.lines().any(|l| l.starts_with("site\tsite_refused\tstay_not_honoured\t")
+            && l.contains("mem_alloc.h")
+            && l.contains("\tlegacy::safe_malloc(int *)\t")),
+        "expected safe_malloc pinned stay_not_honoured without placement assumptions:\n{pins}"
+    );
+    assert!(!ctrl_patch.contains("acme::safe_malloc"), "{ctrl_patch}");
+
     let (report, patch) = run_migrate_unlisted_readonly(&root, "", &db, &owned, &policy, true);
     let a5 = get_field(get_field(&report, "assumptions").unwrap(), "a5").unwrap();
     let a6 = get_field(get_field(&report, "assumptions").unwrap(), "a6").unwrap();
@@ -709,13 +773,28 @@ fn wp248_mem_alloc_visibility_and_compiler_attrs_close_with_unrelated_tu() {
     );
 }
 
-/// Reduced from `include/llvm/Support/Alignment.h` (`#ifndef NDEBUG` not-taken
-/// arm behind the 'Kiln admitted, Slip `UnknownText`' rows): with `-DNDEBUG` in
-/// the C++ unittest TU and an unrelated C TU that never reads `alignment.h`,
-/// A6 closes the `#ifndef NDEBUG` arm via `absent_files` + `inactive`, `Align`
-/// stays wrapped, and `assume_aligned` moves.
+/// Reduced from `include/llvm/Support/Alignment.h`: `Align` stays (policy),
+/// `Log2(Align)` is called unqualified, an `#ifndef NDEBUG` arm sits inside
+/// the namespace, every command defines `NDEBUG`, and the C command never
+/// reads `alignment.h`.
+///
+/// Regression guard: this reduction fails on no base. It does not reproduce a
+/// placement refusal; the cut is admitted with and without
+/// `--placement-assumptions`, on main's base before the A5/A6 placement work
+/// as since. It pins:
+/// - without placement assumptions, `assume_aligned` and `MaybeAlign` move,
+///   `Log2` stays by S4 (`adl:h_reach`, reached through the staying `Align`),
+///   and nothing is pinned;
+/// - with them, A6 closes the `#ifndef NDEBUG` arm through
+///   `observed_arms::inactive` (the arm is inactive in the C++ command, and
+///   the C command's complete record never reads the file), refuses no cut,
+///   and the edit is the same.
+///
+/// The S4 stay of `Log2` is one of the reasons that hold the real header
+/// today; its other holds (`admit_image_lookup_failed` on `MinAlign`,
+/// `stay_not_honoured` on `assumeAligned`) are not reproduced here.
 #[test]
-fn wp248_alignment_ifndef_ndebug_closes_with_unrelated_tu() {
+fn wp248_alignment_ndebug_arm_and_adl_stay_regression_guard() {
     let root = test_root("wp248-alignment-ndebug");
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -731,19 +810,23 @@ fn wp248_alignment_ifndef_ndebug_closes_with_unrelated_tu() {
          #endif\n",
     )
     .unwrap();
+    let alignment = src.join("alignment.h");
     fs::write(
-        src.join("alignment.h"),
+        &alignment,
         "#ifndef ALIGNMENT_H\n\
          #define ALIGNMENT_H\n\
          #include \"compiler.h\"\n\
          namespace legacy {\n\
+         struct Align { int v; };\n\
+         struct MaybeAlign { int v; };\n\
+         inline int Log2(Align a) { return a.v; }\n\
+         inline bool operator==(MaybeAlign l, Align r) { return l.v == r.v; }\n\
          ATTR_NODISCARD inline int assume_aligned(int v) { return v; }\n\
          #ifndef NDEBUG\n\
          inline const char *debug_str() {\n\
            return \"None\";\n\
          }\n\
          #endif\n\
-         struct Align { int v; };\n\
          }\n\
          #endif\n",
     )
@@ -755,7 +838,8 @@ fn wp248_alignment_ifndef_ndebug_closes_with_unrelated_tu() {
         "#include \"alignment.h\"\n\
          int main() {\n\
            legacy::Align a{1};\n\
-           return legacy::assume_aligned(a.v) - 1;\n\
+           legacy::MaybeAlign m{1};\n\
+           return Log2(a) + (m == a ? 0 : 1) + legacy::assume_aligned(a.v) - 2;\n\
          }\n",
     )
     .unwrap();
@@ -768,23 +852,39 @@ fn wp248_alignment_ifndef_ndebug_closes_with_unrelated_tu() {
         &db,
         [(test_tu.as_path(), &["-DNDEBUG"][..]), (c_tu.as_path(), &["-DNDEBUG"][..])],
     );
+    let owned = [alignment.as_path(), test_tu.as_path(), c_tu.as_path()];
+    let moved = "return Log2(a) + (m == a ? 0 : 1) + acme::assume_aligned(a.v) - 2;";
+    let log2_stays = "namespace legacy { inline int Log2(Align a) { return a.v; } }";
 
-    let (report, patch) = run_migrate_assumptions(&root, &src, &db, &policy);
-    let a6 = get_field(get_field(&report, "assumptions").unwrap(), "a6").unwrap();
-    let closed = get_field(a6, "closed").unwrap().as_array().unwrap();
-    assert!(
-        closed.iter().any(|arm| {
-            get_str(arm, "file").is_some_and(|f| f.ends_with("alignment.h"))
-                && get_str(arm, "condition_text") == Some("#ifndef NDEBUG")
-        }),
-        "expected alignment.h `#ifndef NDEBUG` in a6.closed: {a6:?}"
-    );
-    assert_eq!(get_u64(a6, "refused_cuts"), Some(0), "{a6:?}");
-    assert_eq!(get_u64(a6, "incomplete_cuts"), Some(0), "{a6:?}");
-    assert_eq!(get_u64(&report, "pins_added"), Some(0), "{report:?}");
-    assert!(patch.contains("acme::assume_aligned"), "{patch}");
-    assert_eq!(
-        super::clang_runs_fixture(&test_tu, &root.join("post"), Some(&root.join("vfs.json"))),
-        0
-    );
+    for (prefix, assumptions) in [("ctrl-", false), ("", true)] {
+        let (report, patch) =
+            run_migrate_unlisted_readonly(&root, prefix, &db, &owned, &policy, assumptions);
+        assert_eq!(get_u64(&report, "pins_added"), Some(0), "{report:?}");
+        assert!(patch.contains(moved), "{patch}");
+        assert!(patch.contains("acme::MaybeAlign m{1};"), "{patch}");
+        assert!(patch.contains(log2_stays), "{patch}");
+        let by_rule = get_field(get_field(&report, "stayer_census").unwrap(), "by_rule").unwrap();
+        assert_eq!(get_u64(by_rule, "S4:adl:h_reach"), Some(1), "{report:?}");
+        assert_eq!(get_u64(by_rule, "S3:policy"), Some(1), "{report:?}");
+        let a6 = get_field(get_field(&report, "assumptions").unwrap(), "a6").unwrap();
+        let closed = get_field(a6, "closed").unwrap().as_array().unwrap();
+        if assumptions {
+            assert!(
+                closed.iter().any(|arm| {
+                    get_str(arm, "file").is_some_and(|f| f.ends_with("alignment.h"))
+                        && get_str(arm, "condition_text") == Some("#ifndef NDEBUG")
+                }),
+                "expected alignment.h `#ifndef NDEBUG` in a6.closed: {a6:?}"
+            );
+            assert_eq!(get_u64(a6, "refused_cuts"), Some(0), "{a6:?}");
+            assert_eq!(get_u64(a6, "incomplete_cuts"), Some(0), "{a6:?}");
+        } else {
+            assert!(closed.is_empty(), "{a6:?}");
+        }
+        let vfs = root.join(format!("{prefix}vfs.json"));
+        assert_eq!(
+            super::clang_runs_fixture(&test_tu, &root.join(format!("{prefix}post")), Some(&vfs)),
+            0
+        );
+    }
 }
