@@ -3019,6 +3019,8 @@ mod wp190_old_directive;
 mod wp217_placement;
 #[path = "migrate_run/wp248_placement.rs"]
 mod wp248_placement;
+#[path = "migrate_run/zz_review_279r2.rs"]
+mod zz_review_279r2;
 
 #[path = "migrate_run/split_moving_declarators.rs"]
 mod split_moving_declarators;
