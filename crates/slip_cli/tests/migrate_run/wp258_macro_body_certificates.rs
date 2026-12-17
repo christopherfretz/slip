@@ -237,11 +237,11 @@ fn wp258_init_pass_declarator_qualifier_is_respelled_in_the_body() {
 fn wp258_a_redefined_init_pass_stays_refused() {
     let def = INIT_PASS.lines().last().unwrap();
     let header = format!("{INIT_PASS}{def}\n");
-    let (patch, summary, _) =
-        run("wp258-initpass-redefined", &[("pass.h", &header), ("a.cpp", INIT_PASS_USE)], &[(
-            "a.cpp",
-            &[],
-        )]);
+    let (patch, summary, _) = run(
+        "wp258-initpass-redefined",
+        &[("pass.h", &header), ("a.cpp", INIT_PASS_USE)],
+        &[("a.cpp", &[])],
+    );
     let rounds = rounds(&summary);
     let first = rounds.first().unwrap_or_else(|| panic!("{summary:?}"));
     let rq = get_field(first, "requalify_refusals").map(|v| format!("{v:?}")).unwrap_or_default();
