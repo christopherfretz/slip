@@ -6135,6 +6135,62 @@ fn target_tests_a_companion_patch_applies_after_the_read_only_check() {
     assert_reaped(&fx);
 }
 
+/// F6: `bench/results/targets/<t>.json` carries `summary.json`'s `assumptions`
+/// record with relative paths even when `--keep` is off.
+#[test]
+fn wp449_corpus_result_carries_assumptions_record() {
+    let fx = MigrateFixture::new(false);
+    let summary_path = fx.stage.join("summary.json");
+    let mut summary = read_json(&summary_path);
+    let abs_header = fx.layout.src.join("include/h.h").display().to_string();
+    let assumptions = json::parse(
+        format!(
+            r##"{{
+              "a5": {{
+                "requested": true,
+                "enabled": true,
+                "allowed": ["UINT64_MAX"],
+                "refused": [{{"name": "BAD", "observer": "{}", "reason": "non-neutral: -DBAD"}}],
+                "unknown_dependencies": 0
+              }},
+              "a6": {{
+                "requested": true,
+                "enabled": true,
+                "macro_neutrality": [],
+                "closed": [{{"file": "{}", "condition_text": "#ifdef X", "kind": "explicit"}}],
+                "refused": [],
+                "waived_arms": 1,
+                "closed_cuts": 2,
+                "refused_cuts": 0,
+                "incomplete_cuts": 0
+              }}
+            }}"##,
+            "0".repeat(64),
+            abs_header
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    if let Value::Object(fields) = &mut summary {
+        fields.retain(|(k, _)| k != "assumptions");
+        fields.push(("assumptions".to_owned(), assumptions));
+    }
+    fs::write(&summary_path, json::write_pretty(&summary).unwrap()).unwrap();
+
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    let result = fixture_result(&fx);
+    let got = get_field(&result, "assumptions").expect("assumptions in result JSON");
+    let a5 = get_field(got, "a5").expect("assumptions.a5");
+    assert_eq!(
+        get_field(a5, "allowed"),
+        Some(&Value::Array(vec![Value::Str("UINT64_MAX".into())]))
+    );
+    let a6 = get_field(got, "a6").expect("assumptions.a6");
+    let closed = get_field(a6, "closed").and_then(Value::as_array).unwrap();
+    assert_eq!(get_field(&closed[0], "file").and_then(Value::as_str), Some("include/h.h"));
+}
+
 fn set_fixture_moved_above_90(fx: &MigrateFixture) {
     let summary_path = fx.stage.join("summary.json");
     let text = fs::read_to_string(&summary_path).unwrap();

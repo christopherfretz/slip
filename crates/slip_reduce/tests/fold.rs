@@ -743,7 +743,7 @@ fn wp334_failed_map_falls_back_to_survey_but_success_still_needs_consulted() {
             &basis.basis,
             &basis.parts_bytes,
             planned,
-            FailedMapSurveys { shards: &surveys, failed: &failed },
+            FailedMapSurveys { shards: &surveys, round: 0, failed: &failed },
             &blobs,
             opts,
         )
