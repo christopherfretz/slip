@@ -791,6 +791,9 @@ const C_VARIANTS: &[Variant] = &[
     },
     // k7 (own): a mover in one view only; the other view's root parses nothing that
     // moves, a hidden group too.
+    // Kiln WP-5350 (`DeclarationBraces`): view B skips `#ifdef A` holding braced
+    // `inline int m() { return 0; }` with no parsed AST body edge, so H2 refuses
+    // the cut after `#endif` without A6 (Kiln repro sent).
     Variant {
         class: "C",
         name: "k7-mover-in-one-view-hidden-group",

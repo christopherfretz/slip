@@ -8268,23 +8268,65 @@ fn w1_wrap_pins_empty_is_map_error() {
     assert!(err.contains("wrap_pins_empty"), "{err}");
 }
 
-/// Design 194r §2.6 (M12, M14): observer A refuses the shared root (a macro
-/// named `namespace` defined in A's source), and observer B wraps it. A's refusal
-/// pins kind 41's movers, every observer's (`ma` and `mb`), not A's own; and A
-/// writes nothing of the root: no rename, no half (RA).
+/// Design 194r §2.6 (M12, M14): observer A refuses the root (a macro named
+/// `namespace`, defined under `-DA` only). At Kiln 833461032d (WP-5217/WP-5319
+/// skipped `#define namespace` and WP-5350 `DeclarationBraces` on the unread
+/// `#ifdef A` arm), observer B (`-DB`) also refuses with
+/// `placement:conditional_arm_changes_scope` when A6 is off (Kiln repro sent).
+/// A's refusal pins kind 41's movers, every observer's (`ma` and `mb`), not A's
+/// own; and A writes nothing of the root: no rename, no half (RA).
 #[test]
 fn w1_refusal_pins_from_basis_and_withholds_rename() {
     use slip_model::edits::{Reason, Stance};
     let fx = Fixture::build(
         "w1_pins_equal",
+        &[(
+            "a.cpp",
+            "namespace legacy {\nint s() { return 0; }\n#ifdef A\nint ma() { return 1; }\n\
+             #endif\n#ifdef B\nint mb() { return 2; }\n#endif\n}\n\
+             #ifdef A\n#define namespace namespace\n#endif\n",
+        )],
+        &[("a.cpp", &["-DA"]), ("a.cpp", &["-DB"])],
+    );
+    let mut opts = fx.opts();
+    opts.policy = Policy::parse("stay legacy::s()\n").unwrap();
+    let out = fx.fold_with(&mut opts).expect("fold");
+    let mut both = vec![fx.key_named("legacy::ma"), fx.key_named("legacy::mb")];
+    both.sort();
+
+    let a = fx.plan_observer("a.cpp", &["-DA"], &out.basis, &out.parts_bytes).expect("plan A");
+    let refusals: Vec<_> = a.edits.claims.iter().filter(|c| c.stance == Stance::Refuse).collect();
+    assert_eq!(refusals.len(), 1, "{:?}", a.edits.claims);
+    assert_eq!(refusals[0].reason, Reason::StayNotHonoured);
+    assert_eq!(refusals[0].notes, vec![b"macro_name:namespace".to_vec()]);
+    let pins = a.pins.as_ref().expect("pins");
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].pins, both, "A pins the basis' root movers, not its own");
+    assert!(a.edits.claims.iter().all(|c| c.stance != Stance::Replace), "{:?}", a.edits.claims);
+    assert!(a.edits.insertions.is_empty(), "{:?}", a.edits.insertions);
+
+    let b = fx.plan_observer("a.cpp", &["-DB"], &out.basis, &out.parts_bytes).expect("plan B");
+    let b_refusals: Vec<_> = b.edits.claims.iter().filter(|c| c.stance == Stance::Refuse).collect();
+    assert_eq!(b_refusals.len(), 1, "{:?}", b.edits.claims);
+    assert_eq!(b_refusals[0].reason, Reason::StayNotHonoured);
+    assert_eq!(b_refusals[0].notes, vec![b"placement:conditional_arm_changes_scope".to_vec()]);
+    assert!(b.edits.insertions.is_empty(), "{:?}", b.edits.insertions);
+}
+
+/// Companion to `w1_refusal_pins_from_basis_and_withholds_rename`: when the
+/// macro named `namespace` lives in A's own TU, B wraps the shared header and
+/// carries the same basis pin set (`ma` and `mb`) as half subjects (M12, M14).
+#[test]
+fn w1_refusal_pins_from_basis_and_separate_observer_wraps() {
+    use slip_model::edits::{Reason, Stance};
+    let fx = Fixture::build(
+        "w1_pins_equal_sep",
         &[
             (
                 "scope.h",
                 "namespace legacy {\nint s() { return 0; }\n#ifdef A\nint ma() { return 1; }\n\
                  #endif\n#ifdef B\nint mb() { return 2; }\n#endif\n}\n",
             ),
-            // Put the macro in A's source so B has no unread macro arm at
-            // the shared root for the WP-5217 strict placement check.
             ("a.cpp", "#include \"scope.h\"\n#define namespace namespace\n"),
             ("b.cpp", "#include \"scope.h\"\n"),
         ],

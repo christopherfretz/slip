@@ -11,6 +11,10 @@ use crate::common::migrate_driver::{cases_for_package, migrate_fixtures_dir};
 use crate::wraps_driver::{Variant, Views, observe, observe_with_declare_failure, rule};
 
 // Each row pins the planner rounds, image bytes, and available compiler and verifier outcomes.
+// `move-two-observers-agree` flips from `wrap` to `refuse-cure` at Kiln 833461032d
+// (WP-5350 `DeclarationBraces`: view `[]` skips `#ifdef HAVE_STAYER` holding braced
+// `constexpr int s() { return 2; }` with no parsed AST body edge, so H2 refuses the
+// cut after `#endif` without A6; Kiln repro sent).
 const EXPECTED: &str = include_str!("disk.tsv");
 
 fn assert_observation(name: &str, observed: &str) {

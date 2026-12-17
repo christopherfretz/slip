@@ -509,7 +509,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
             }
         }
-        let retained_session = || {
+        let retained_session = |checked_using| {
             retained_requal
                 .get_or_init(|| {
                     retained::session(
@@ -523,7 +523,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 })
                 .as_ref()
                 .map_err(|defect| format!("requalify: {defect}"))
-                .map(|proof| proof.as_ref().map(Result::as_ref))
+                .map(|proof| {
+                    proof.as_ref().and_then(|projection| projection.for_spelling(checked_using))
+                })
         };
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
@@ -531,7 +533,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 let planned = spell::spell(ask, keys, rung, side, view);
                 retry_split_lookup(planned, ask.site, notes, || {
                     if spell::split_lookup_site(ask)
-                        && let Some(Ok(session)) = retained_session()?
+                        && let Some(Ok(session)) = retained_session(false)?
                     {
                         return Ok(
                             spell::split_lookup_spelling(ask, keys, session, judge_enabled).ok()
@@ -568,6 +570,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let (file, lo, hi) = site;
                     let body = row.body.filter(|_| row.landing == Some(site));
                     let argument = row.landing == Some(site) && body.is_none();
+                    let checked_using = !argument
+                        && row.id == row.terminal
+                        && spell::checked_using(ast, r, body.is_some());
                     let tier = match (body, argument) {
                         (Some(_), _) => Tier::MacroBody,
                         (None, true) => Tier::MacroArgument,
@@ -610,7 +615,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         // the site is written (`combine_landings`); a declarative
                         // name in a replacement list needs Kiln's placement
                         // certificates per landing (KM-3).
-                        guard = (row.class == RowClass::D)
+                        guard = (row.class == RowClass::D && !checked_using)
                             .then_some(Guard { reason: Reason::MacroBody, cause: "declarative" });
                     }
                     if argument || body.is_some() {
@@ -727,11 +732,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             };
                             let retained = if retained_declarator
                                 || split_reference
+                                || checked_using
                                 || (moving_declarator
                                     && (world.in_place_openings(view).is_none()
                                         || !after_image.is_empty()))
                             {
-                                retained_session()?
+                                retained_session(checked_using)?
                             } else {
                                 None
                             };
@@ -771,7 +777,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     planned,
                                     Err(Why::Other(Reason::DeclaratorPlacementUnknown))
                                 )
-                                && let Some(session) = retained_session()?
+                                && let Some(session) = retained_session(false)?
                             {
                                 ask.retained = Some(session);
                                 planned =
@@ -954,6 +960,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Proposal::Reroot if row.head.is_some() => Some((Side::S, ast.tu)),
                             _ => found_views.get(&row.id).copied(),
                         };
+                        let retained = if checked_using { retained_session(true)? } else { None };
                         Some(match target {
                             Some((target_side, view)) => {
                                 let ask = Ask {
@@ -963,7 +970,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     world: &world,
                                     partial_move: None,
                                     requal: requal.as_ref(),
-                                    retained: None,
+                                    retained,
                                     split_reference: false,
                                     refuse_wrapped_retained: false,
                                     anchor: row.id,
@@ -1215,20 +1222,28 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             unpaired.extend(unpair);
             continue;
         }
-        if let Some(Ok(Some(Ok(session)))) = retained_requal.get()
-            && !session.respelled_directives().into_iter().all(|id| {
+        if let Some(Ok(Some(projection))) = retained_requal.get()
+            && let Some(Ok(session)) = projection.for_spelling(true)
+        {
+            let guarded_delivered =
+                projection.guarded_pair.as_ref().is_none_or(|(id, site, spelling)| {
+                    independent_nomination(&rows, *id)
+                        && delivers_nomination(*id, *site, spelling, &claims, builder)
+                });
+            let respelled_delivered = projection.retained_nominations.iter().copied().all(|id| {
                 // A-applied can later withdraw a claim that relied on a using-shadow.
                 independent_nomination(&rows, id)
                     && retained::required_nomination(unit, session, after_image, &kept_rooted, id)
                         .is_some_and(|(site, spelling)| {
                             delivers_nomination(id, site, &spelling, &claims, builder)
                         })
-            })
-        {
-            // Regenerate the claims without assuming undeclared edits. In
-            // particular, a candidate that failed to spell does not count.
-            allow_covered_nominations = false;
-            continue;
+            });
+            if !guarded_delivered || !respelled_delivered {
+                // Regenerate the claims without assuming undeclared edits. In
+                // particular, a candidate that failed to spell does not count.
+                allow_covered_nominations = false;
+                continue;
+            }
         }
         break (
             classifier,
@@ -1557,6 +1572,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         &sites,
         builder,
         files,
+    )?;
+    super::s2_linkage::check(
+        unit,
+        rule,
+        &mut world,
+        basis,
+        keys,
+        &mut file_cache,
+        files,
+        builder,
+        &mut counters,
     )?;
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;
@@ -2183,6 +2209,10 @@ fn nominee_units_of(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache, ns: Decl
     units
 }
 
+/// Defence in depth: every `UsingDirective` target row is `RowClass::D` with
+/// empty `through` (using-declarations cannot name a namespace) unless
+/// pre-empted by `X`/`L`/`A`/`O`, which cannot deliver a `T0` non-macro
+/// `Replace` claim at the directive's span.
 fn independent_nomination(rows: &[Row], id: WrittenRefId) -> bool {
     rows.binary_search_by_key(&id, |row| row.id)
         .is_ok_and(|index| rows[index].class == RowClass::D && rows[index].through.is_empty())
@@ -3672,5 +3702,215 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// When a guarded-pair directive's retained-leg nomination (`::legacy::detail`)
+    /// is declined (undelivered), `claims` must not accept the guarded session's
+    /// certificate for `int detail::stays()`: it regenerates without covered
+    /// nominations so neither `::legacy::detail::stays` nor the unpaired root
+    /// directive edit `using namespace ::acme;` is emitted.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "in-process fold and declined-nomination check")]
+    fn wp448_declined_guarded_pair_nomination_regenerates_without_guarded_session() {
+        use slip_kiln::ParseOptions;
+        use slip_kiln::tree::Tree;
+        use slip_reduce::Shards;
+        use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
+
+        use crate::case_scratch::Scratch;
+        use crate::relocate::blocks::plan_blocks;
+        use crate::relocate::{BlobSink, extract_facts, publish_facts};
+
+        #[derive(Default)]
+        struct MemBlobs(BTreeMap<Digest, Vec<u8>>);
+        impl BlobSink for MemBlobs {
+            fn has_blob(&self, id: &Digest) -> Result<bool, String> {
+                Ok(self.0.contains_key(id))
+            }
+            fn put_blob(&mut self, id: &Digest, bytes: &[u8]) -> Result<(), String> {
+                self.0.insert(*id, bytes.to_vec());
+                Ok(())
+            }
+        }
+        impl BlobStore for MemBlobs {
+            fn get(&self, id: &Digest) -> Result<Option<Vec<u8>>, String> {
+                Ok(self.0.get(id).cloned())
+            }
+        }
+        struct MemFiles(BTreeMap<Vec<u8>, Vec<u8>>);
+        impl FileSource for MemFiles {
+            fn read_file(&self, path: &[u8]) -> Result<Option<Vec<u8>>, String> {
+                Ok(self.0.get(path).cloned())
+            }
+        }
+        struct MemShards(Vec<(Digest, Vec<u8>)>);
+        impl Shards for MemShards {
+            fn open(&self, i: usize) -> Result<Option<Vec<u8>>, String> {
+                Ok(Some(self.0[i].1.clone()))
+            }
+            fn len(&self) -> usize {
+                self.0.len()
+            }
+            fn observer(&self, i: usize) -> Digest {
+                self.0[i].0
+            }
+        }
+        struct MemParts(BTreeMap<Digest, Vec<u8>>);
+        impl BasisPartLoader for MemParts {
+            fn load_part(&self, id: &Digest) -> Result<Vec<u8>, String> {
+                self.0.get(id).cloned().ok_or_else(|| "missing part".to_owned())
+            }
+        }
+
+        let dep = "namespace legacy { namespace detail { int stays(); } }\n";
+        let m_cpp = "#include \"dep/h.h\"\n\
+                     namespace legacy { int mover() { return 1; } }\n\
+                     using namespace legacy;\n\
+                     using namespace detail;\n\
+                     int detail::stays() { return mover(); }\n";
+        let other = "namespace legacy { namespace detail { int other_mover() { return 2; } } }\n";
+        let files_map = [("dep/h.h", dep), ("m.cpp", m_cpp), ("other.cpp", other)];
+        let scratch = Scratch::in_test_root_or_temp("wp448-declined-guarded").unwrap();
+        let pairs: Vec<(&str, &[u8])> = files_map.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
+        let tree = Tree::new(&scratch, "case", &pairs).unwrap();
+        let root = tree.root().to_string_lossy().into_owned();
+        let ownership = Ownership {
+            owned: vec![root.as_bytes().to_vec()],
+            readonly: vec![format!("{root}/dep").into_bytes()],
+            rebuilt: vec![],
+        };
+        let rule = MigrateRule { from: vec![b"legacy".to_vec()], to: vec![b"acme".to_vec()] };
+        let inc = format!("-I{root}");
+        let m_obs = tree.observer("m.cpp", "c++20", &[&inc]);
+        let other_obs = tree.observer("other.cpp", "c++20", &[&inc]);
+        let mut opts = ParseOptions::default();
+        opts.written = true;
+        opts.pp_record = true;
+        let mut store = MemBlobs::default();
+        let mut shards = Vec::new();
+        for obs in [&m_obs, &other_obs] {
+            let (mut shard, facts) = tree
+                .parse(obs, &opts, |unit| {
+                    let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                    extract_facts(unit, &rule, &ownership, &sp)
+                })
+                .unwrap();
+            let facts = facts.unwrap().unwrap();
+            shard.facts = Some(publish_facts(&facts, &mut store).unwrap());
+            shards.push((obs.id, shard.to_bytes()));
+        }
+        let mem_files = MemFiles(
+            files_map
+                .iter()
+                .map(|&(k, v)| (format!("{root}/{k}").into_bytes(), v.as_bytes().to_vec()))
+                .collect(),
+        );
+        let mut fopts =
+            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+        let folded = fold(&MemShards(shards), &store, &mem_files, &mut fopts).unwrap();
+
+        let run_claims = |decline_detail_udir: bool| -> Vec<String> {
+            let parts = MemParts(folded.parts_bytes.clone());
+            let (_, texts) = tree
+                .parse(&m_obs, &opts, |unit| {
+                    let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                    let sites = Sites::new(unit, &ownership);
+                    let fref = |f: FileId| sites.file_ref(f);
+                    let input = slip_digest::Input {
+                        ast: unit.ast(),
+                        sm: unit.sm(),
+                        subject_path: &sp,
+                        inclusions: unit.inclusions(),
+                    };
+                    let mut keys = Keys::new(&input);
+                    let mut basis = BasisLookup::new(&folded.basis, &parts);
+                    let mut builder = MigrateClaimBuilder::new();
+                    plan_blocks(
+                        unit,
+                        &rule,
+                        &ownership,
+                        &mut keys,
+                        &mut basis,
+                        &fref,
+                        &sp,
+                        &mut builder,
+                    )
+                    .unwrap();
+                    let ast = unit.ast();
+                    let detail_udir = ast
+                        .written_refs
+                        .iter()
+                        .filter_map(|(id, r)| (r.role == RefRole::UsingDirective).then_some(id))
+                        .nth(1)
+                        .unwrap();
+                    write_claims_declining(
+                        unit,
+                        &rule,
+                        &ownership,
+                        &mut keys,
+                        &mut basis,
+                        &fref,
+                        &sp,
+                        &mut builder,
+                        Judge::Deferred,
+                        &|id| decline_detail_udir && id == detail_udir,
+                    )
+                    .unwrap();
+                    let (edits, _, _) = builder.finish(Digest([0; 32]));
+                    let render = |pieces: &[Piece]| -> String {
+                        pieces
+                            .iter()
+                            .filter_map(|p| match p {
+                                Piece::Literal(b)
+                                | Piece::Identifier { text: b, .. }
+                                | Piece::Spelled { text: b, .. } => {
+                                    Some(String::from_utf8_lossy(b).into_owned())
+                                }
+                                _ => None,
+                            })
+                            .collect()
+                    };
+                    edits
+                        .claims
+                        .iter()
+                        .filter(|c| c.stance == slip_model::edits::Stance::Replace)
+                        .map(|r| render(&r.pieces))
+                        .chain(
+                            edits
+                                .insertions
+                                .iter()
+                                .filter(|i| i.stance == InsertStance::Insert)
+                                .map(|i| render(&i.pieces)),
+                        )
+                        .collect::<Vec<_>>()
+                })
+                .unwrap();
+            texts.unwrap()
+        };
+
+        // Control: delivered nomination uses the guarded session and emits both
+        // `::legacy::detail` and `::legacy::detail::` (on `detail::stays`).
+        let delivered = run_claims(false);
+        assert!(
+            delivered.iter().any(|t| t == "::legacy::detail"),
+            "control must deliver ::legacy::detail: {delivered:?}"
+        );
+        assert!(
+            delivered.iter().any(|t| t.contains("::legacy::detail::stays")),
+            "control must certify ::legacy::detail::stays via guarded session: {delivered:?}"
+        );
+
+        // Declined nomination: guarded session MUST NOT be accepted; claims
+        // regenerate without covered nominations so `::legacy::detail::stays`
+        // is NOT emitted and the root pair `using namespace ::acme;` is unpaired.
+        let declined = run_claims(true);
+        assert!(
+            !declined.iter().any(|t| t.contains("::legacy::detail::stays")),
+            "undelivered guarded nomination must not emit guarded-session declarator edit: {declined:?}"
+        );
+        assert!(
+            !declined.iter().any(|t| t.contains("using namespace ::acme;")),
+            "undelivered guarded nomination must regenerate and unpair root directive: {declined:?}"
+        );
     }
 }

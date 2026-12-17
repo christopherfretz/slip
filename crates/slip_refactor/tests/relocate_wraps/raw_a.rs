@@ -100,6 +100,11 @@ fn wp194_a_p03b_deprecated() {
 }
 
 // crates/slip_refactor/tests/zz_review194.rs:267
+// Kiln WP-5350 (`DeclarationBraces`): each view skips one `#ifdef A`/`#else`
+// arm holding a braced inline function with no parsed AST body edge. Survey
+// `wrap_directives::checked_cuts` hits H2 at `#endif` without A6 and records
+// a plain conditional barrier, so `stay_not_honoured` fires without a direct
+// placement note (Kiln repro sent).
 #[test]
 fn wp194_a_p09_two_d() {
     pin(
