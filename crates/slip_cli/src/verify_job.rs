@@ -98,8 +98,12 @@ struct Pre {
 /// What the closure of step 4's parse gives back: the pre-image's
 /// digests, the comparison, and the pre side of localisation when the
 /// comparison has a finding to name.
-type PreParse =
-    (Digests, Result<Comparison, CompareError>, Option<locate::Side>, Vec<outcome::KeyFacts>);
+type PreParse = (
+    Digests,
+    Result<Comparison, CompareError>,
+    Option<locate::Side>,
+    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>),
+);
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
 /// side of step 6.
@@ -111,6 +115,8 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImag
 struct PreImage {
     digests: Digests,
     keys: Vec<outcome::KeyFacts>,
+    /// `slip_digest::Output::nomination_keys` of the pre-image (WP-250).
+    nominations: Vec<(Digest, KeyKind)>,
 }
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
@@ -328,6 +334,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`.
     post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
+    // WP-250: differences on a nomination are counted, never waived.
+    let nominated =
+        outcome::nominations(&comparison.findings, &pre_image.nominations, &post.nominations);
+    if nominated > 0 {
+        let name = slip_verify::run::NOMINATIONS_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: nominated });
+    }
     drop(pre_image);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
@@ -1124,7 +1137,7 @@ fn pre_image(
                             }
                             _ => None,
                         };
-                        let keys = key_facts(&out);
+                        let keys = (key_facts(&out), out.nomination_keys);
                         (out.digests, comparison, side, keys)
                     })
                 })
@@ -1160,7 +1173,11 @@ fn pre_image(
     if stored.as_ref() != Some(&without_units(&pre_parsed)) {
         return Ok(Err("pre-image: its digests are not those of the map shard".to_owned()));
     }
-    Ok(Ok((comparison, pre_side, PreImage { digests: pre_parsed, keys: pre_keys })))
+    Ok(Ok((
+        comparison,
+        pre_side,
+        PreImage { digests: pre_parsed, keys: pre_keys.0, nominations: pre_keys.1 },
+    )))
 }
 
 /// What the post shard is made of, gathered along the steps.
@@ -1240,6 +1257,8 @@ struct Post {
     /// What step 1's walk says of each indeterminate key, for the tier of
     /// §4 step 5 (WP-342).
     outcome_keys: Vec<outcome::KeyFacts>,
+    /// `slip_digest::Output::nomination_keys` of the post-image (WP-250).
+    nominations: Vec<(Digest, KeyKind)>,
     /// The tier of §4 step 5 (WP-342): section 49 when the observer is
     /// in it, else the rule that kept it out.
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
@@ -1267,6 +1286,7 @@ impl Post {
         let mut counters = std::mem::take(&mut shard.counters);
         counters.extend(walk_counters(&output));
         let outcome_keys = key_facts(&output);
+        let nominations = output.nomination_keys.clone();
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         let ownership_pending =
@@ -1323,6 +1343,7 @@ impl Post {
             cmdline_once_guard_count,
             read_only_cuts: None,
             outcome_keys,
+            nominations,
             outcome: None,
         }
     }
@@ -1375,6 +1396,7 @@ impl Post {
             cmdline_once_guard_count,
             read_only_cuts,
             outcome_keys: _,
+            nominations: _,
             outcome,
         } = self;
         let by_name = [
