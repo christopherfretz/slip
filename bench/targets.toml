@@ -119,6 +119,8 @@ owned = [
 readonly = [
     "src/llvm/lib/Support/BLAKE3",
     "src/llvm/lib/Support/rpmalloc",
+    "src/llvm/unittests/Support/CommandLineInit",
+    "src/llvm/unittests/Support/DynamicLibrary",
     "src/third-party/unittest/googlemock/src/gmock_main.cc",
     "src/third-party/unittest/googletest/src/gtest_main.cc",
 ]
