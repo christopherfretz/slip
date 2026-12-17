@@ -224,7 +224,7 @@ int use() { return mover() + hash_value(floorDiv(Slow{4}, Slow{2})); }
     );
 }
 
-/// The PR's SlowDynamicAPInt shape, but another sub-namespace (`sys`, not
+/// The PR's `SlowDynamicAPInt` shape, but another sub-namespace (`sys`, not
 /// nominated in m.cpp) also has movers elsewhere.
 #[test]
 fn zz_slow_apint_with_other_moving_subnamespace() {
