@@ -2844,9 +2844,15 @@ crash or timeout, or its map is not `ok`, as for a unit that never parses, or
 it read other inputs than the round's map) cannot be read. Before any other
 reader is checked, it is frozen with cause `pre_image_unavailable`, so it
 claims nothing and its own unvouched files keep their text, and it is listed
-under `no_pre_image`. Every other reader is checked as above. A reader that
-cannot be frozen (no main file) leaves no repair. The gate never publishes a
-reader it did not check, and one such reader does not withhold the rest.
+under `no_pre_image`. This holds too for a reader frozen earlier for a failed
+round map: that freeze keeps its unvouched files, but it is mapped every round
+and a recovered map contributes claims, so only a gate cause (`verify_rejected`,
+`pre_image_unavailable`) withholds it. Verify reads the image only when every
+reader without a pre-image is withheld, and the image publishes only when
+verify read it and rejected no reader; one decision is made before verify and
+again after it. Every other reader is checked as above. A reader that cannot be
+frozen (no main file) leaves no repair. The gate never publishes a reader it
+did not check, and one such reader does not withhold the rest.
 
 Each such round extends the round bound by one. Pins and freezes only grow, so
 the loop ends. When no repair is left, the run stops `verify_rejected` and

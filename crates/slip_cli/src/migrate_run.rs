@@ -1122,12 +1122,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 edit_set_id,
                 &edit_set,
                 || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
-                &frozen.keys().copied().collect(),
                 &mut judge_driver,
                 err,
             )?;
             let verdict = &checked.verdict;
-            if verdict.checked && verdict.rejected.is_empty() {
+            let decision = publication::decide(
+                &verdict.no_pre_image,
+                &withheld,
+                verdict.checked.then_some(verdict),
+            );
+            if decision == publication::Decision::Publish {
                 gate = Some(gate_record(verdict, &mut tracks));
                 final_judged = Some(checked.image);
             } else {
