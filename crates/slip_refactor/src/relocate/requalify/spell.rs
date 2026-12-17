@@ -666,29 +666,12 @@ fn pieces_of(
     if lead && needs_declarator_proof {
         return exact_spelling(anchor).map(BuiltSpelling::declarator);
     }
-    if lead && !global {
-        if is_declarator && let Some(session) = ask.keep_verdict {
-            return projected_keep(ask, session, view, components.len() - 1, &anchor)
-                .map(BuiltSpelling::declarator)
-                .map_err(Why::from);
-        }
-        if ask.refuse_wrapped_retained {
-            return Err(Reason::DeclaratorPlacementUnknown.into());
-        }
-        if let Some(retained) = ask.retained {
-            let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
-            return split_declarator(ask, session, side, view, components.len() - 1, anchor)
-                .map(BuiltSpelling::declarator)
-                .map_err(Why::from);
-        }
-        // A new leading `::` before a declarator-id can continue the type
-        // specifier's nested-name (`Expected<T> ::ns::f()`), on either side.
-        // Only Kiln's exact-site proof admits it, or Kiln's verdict keeps the
-        // declarator as written.
-        if is_declarator {
-            return exact_declarator_spelling(ask, view, &components, anchor, false, true)
-                .map(BuiltSpelling::declarator);
-        }
+    if lead
+        && !global
+        && let Some(rooted) =
+            new_root_spelling(ask, side, view, &components, &anchor, is_declarator)
+    {
+        return rooted;
     }
     let rung_n = match (form, lead && !global) {
         (Form::Reroot, _) | (Form::Written, false) => 1,
@@ -702,6 +685,47 @@ fn pieces_of(
     };
     let spelling = Spelled::Replace(spelled(lead, path, anchor, rung_n));
     Ok(BuiltSpelling { rung, candidate: JudgeSpelling { spelling, check } })
+}
+
+/// A spelling that would add a leading `::` the site does not write: the
+/// retained side's proofs, or `None` when the row 111 spelling may add it
+/// (not a function or variable declarator, and no projection).
+fn new_root_spelling(
+    ask: &Ask<'_>,
+    side: Side,
+    view: DeclId,
+    components: &[WrittenRefId],
+    anchor: &AnchorPiece,
+    is_declarator: bool,
+) -> Option<Result<BuiltSpelling, Why>> {
+    if is_declarator && let Some(session) = ask.keep_verdict {
+        return Some(
+            projected_keep(ask, session, view, components.len() - 1, anchor)
+                .map(BuiltSpelling::declarator)
+                .map_err(Why::from),
+        );
+    }
+    if ask.refuse_wrapped_retained {
+        return Some(Err(Reason::DeclaratorPlacementUnknown.into()));
+    }
+    if let Some(retained) = ask.retained {
+        let Ok(session) = retained else {
+            return Some(Err(Reason::DeclaratorPlacementUnknown.into()));
+        };
+        return Some(
+            split_declarator(ask, session, side, view, components.len() - 1, anchor.clone())
+                .map(BuiltSpelling::declarator)
+                .map_err(Why::from),
+        );
+    }
+    // A new leading `::` before a declarator-id can continue the type
+    // specifier's nested-name (`Expected<T> ::ns::f()`), on either side. Only
+    // Kiln's exact-site proof admits it, or Kiln's verdict keeps the
+    // declarator as written.
+    is_declarator.then(|| {
+        exact_declarator_spelling(ask, view, components, anchor.clone(), false, true)
+            .map(BuiltSpelling::declarator)
+    })
 }
 
 fn image_spelling(
