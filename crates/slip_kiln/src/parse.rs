@@ -812,6 +812,8 @@ impl<'r> Unit<'r> {
             if report.verdict.as_ref().ok() != Some(&answer)
                 || report.blocking_hazards().next().is_some()
             {
+                // Not checked: the next query of the key asks again.
+                evidence.hazard_keys.remove(&key);
                 return None;
             }
             for hazard in report.waived_hazards() {
@@ -847,6 +849,84 @@ impl<'r> Unit<'r> {
             cuts,
             used_observed,
         )
+    }
+
+    /// The options of a requalification session on Kiln's observed-unit
+    /// claim (A8), when this command's placement policy can close one:
+    /// discovery, or a checked plan whose database closed some A8 cut.
+    /// `true` with them in discovery. A session built on them is certified
+    /// only by [`Self::certify_observed_session`], never by its assumption
+    /// sets, which are empty under A8.
+    pub fn observed_session_options(&self) -> Option<(PlacementOptions, bool)> {
+        use crate::placement_checks::Policy;
+        let discover = match self.placement_checks {
+            Some(Policy::Discover) => true,
+            Some(Policy::Checked(closed)) if !closed.observed.is_empty() => false,
+            _ => return None,
+        };
+        Some((self.placement_options().clone().with_observed_unit_scope(), discover))
+    }
+
+    /// Certifies a requalification session built on
+    /// [`Self::observed_session_options`] by its observations
+    /// (`RequalSession::observed_placements`), as one edit: discovery
+    /// records every position's witness and the positions as one group; a
+    /// checked plan admits the session only when the database closed every
+    /// position with the session's witness and closed the group (rules C4
+    /// and C5). A position whose file this command did not read from exactly
+    /// one input, or a session without observations, is refused.
+    pub fn certify_observed_session(&self, session: &kiln_driver::RequalSession<'_, '_>) -> bool {
+        use crate::placement_checks::{Cut, Policy, Witness};
+        let observed = session.observed_placements();
+        let sm = self.sm;
+        let mut cuts = Vec::new();
+        let mut answers = Vec::new();
+        for placement in &observed {
+            let name = placement.witness.file.as_str();
+            let mut files = sm.file_ids().filter(|&f| sm.file_name(f) == name);
+            let (Some(file), None) = (files.next(), files.next()) else { return false };
+            let offset = placement.witness.offset;
+            let Some(cut) = Cut::of(self, file, offset) else { return false };
+            answers.push((file, offset, cut.key(), Witness::of(placement)));
+            cuts.push(cut);
+        }
+        if cuts.is_empty() {
+            return false;
+        }
+        let policy = self.placement_checks;
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if policy == Some(&Policy::Discover) {
+            for (cut, (.., witness)) in cuts.iter().zip(&answers) {
+                crate::placement_checks::record_observed(
+                    &mut evidence.checks,
+                    cut.clone(),
+                    witness.clone(),
+                );
+            }
+        } else {
+            for (file, offset, key, witness) in &answers {
+                if !crate::placement_checks::admit_observed(policy, key, witness) {
+                    return false;
+                }
+                if evidence.hazard_keys.insert(*key) {
+                    let report = session.placement_hazards(*file, *offset);
+                    if report.verdict.is_err() || report.blocking_hazards().next().is_some() {
+                        evidence.hazard_keys.remove(key);
+                        return false;
+                    }
+                    for hazard in report.waived_hazards() {
+                        evidence
+                            .hazards
+                            .entry(crate::placement_checks::hazard_record(self, hazard))
+                            .or_default()
+                            .insert(*key);
+                    }
+                }
+            }
+        }
+        let PlacementDiscovery { checks, groups, .. } = &mut *evidence;
+        crate::placement_checks::admit_group(policy, checks, groups, cuts, true)
     }
 
     /// Use the same policy for direct placement and requalification.

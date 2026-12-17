@@ -431,4 +431,72 @@ mod tests {
         assert_eq!(shard.outcome.errors, 0, "{}", shard.outcome.message);
         ran.unwrap();
     }
+
+    fn observed_witness(name: &str) -> Witness {
+        Witness {
+            len: 10,
+            hash: 1,
+            offset: 4,
+            openings: vec![WitnessOpening {
+                head: 0,
+                brace: 2,
+                name: Some(name.to_owned()),
+                inline: false,
+            }],
+        }
+    }
+
+    fn observed_cut(offset: u32) -> Cut {
+        Cut { path: b"/src/h.h".to_vec(), content: Digest([1; 32]), offset }
+    }
+
+    /// A checked plan admits an A8 answer only with the witness the database
+    /// closed for that cut (rule C4); without a policy, never.
+    #[test]
+    fn admit_observed_requires_the_closed_witness() {
+        let key = observed_cut(4).key();
+        let closed = Closed {
+            observed: BTreeMap::from([(key, observed_witness("legacy"))]),
+            ..Closed::default()
+        };
+        let checked = Policy::Checked(&closed);
+        assert!(admit_observed(Some(&checked), &key, &observed_witness("legacy")));
+        assert!(!admit_observed(Some(&checked), &key, &observed_witness("other")));
+        assert!(!admit_observed(
+            Some(&checked),
+            &observed_cut(5).key(),
+            &observed_witness("legacy")
+        ));
+        assert!(!admit_observed(None, &key, &observed_witness("legacy")));
+        assert!(admit_observed(Some(&Policy::Discover), &key, &observed_witness("other")));
+    }
+
+    /// A checked plan admits an edit that used an A8 answer only when the
+    /// database closed exactly its cuts as one group (rule C5).
+    #[test]
+    fn admit_group_requires_the_closed_group_for_an_observed_edit() {
+        let (lo, hi) = (observed_cut(4), observed_cut(9));
+        let mut checks = Checks::new();
+        let mut groups = BTreeSet::new();
+        assert!(admit_group(
+            Some(&Policy::Discover),
+            &mut checks,
+            &mut groups,
+            vec![lo.clone(), hi.clone()],
+            true
+        ));
+        let group = Group::from([lo.key(), hi.key()]);
+        assert_eq!(groups, BTreeSet::from([group.clone()]));
+        assert_eq!(checks.get(&hi.key()).and_then(|check| check.cut.as_ref()), Some(&hi));
+
+        let closed = Closed { groups: BTreeSet::from([group]), ..Closed::default() };
+        let checked = Policy::Checked(&closed);
+        let mut groups = BTreeSet::new();
+        let both = vec![lo.clone(), hi.clone()];
+        assert!(admit_group(Some(&checked), &mut checks, &mut groups, both, true));
+        let one = vec![lo.clone()];
+        assert!(!admit_group(Some(&checked), &mut checks, &mut groups, one.clone(), true));
+        assert!(admit_group(Some(&checked), &mut checks, &mut groups, one.clone(), false));
+        assert!(!admit_group(None, &mut checks, &mut groups, one, true));
+    }
 }

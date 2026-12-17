@@ -310,3 +310,50 @@ fn a8_closes_a_wrap_as_one_edit() {
     assert!(array(a8, "refused_groups").is_empty(), "{a8:?}");
     assert_eq!(out.patch.matches("} namespace legacy {").count(), 2, "{}", out.patch);
 }
+
+/// The A6 fixtures' namespace (`wp217_placement.rs`): the stayer sits in an
+/// anonymous namespace, so the wrap is certified by a requalification
+/// session over its split segments, not by direct cuts alone.
+const LEGACY_ANONYMOUS: &str = "namespace legacy {\ninline int move() { return 1; }\nnamespace {\n\
+                                int stay() { return 2; }\nint other() { return 3; }\n}\n}\n";
+
+fn anonymous_stays() -> &'static str {
+    "stay legacy::(anonymous namespace)::stay()\n"
+}
+
+/// The session path. `second.cpp` executes the scope-changing arm, so the
+/// fleet session over the anonymous wrap's split segments is refused there
+/// (before A8 nothing moved: `wp217_placement.rs`). Both commands certify
+/// the session on A8 with the same witnesses, and the wrap closes.
+#[test]
+fn a8_admits_an_anonymous_wrap_through_its_session() {
+    let header = format!("{SCOPE_ARM}{LEGACY_ANONYMOUS}");
+    let units = [
+        ("first", format!("#include \"h.h\"\nint first() {USES}"), "-UA6_SCOPE"),
+        ("second", format!("#include \"h.h\"\nint second() {USES}"), "-DA6_SCOPE"),
+    ];
+    let out = run("session", &header, &units, anonymous_stays());
+    let a8 = a8(&out.report);
+    assert!(moved(&out.patch), "{}", out.patch);
+    assert!(used_a8(&out.report));
+    assert!(array(a8, "refused").is_empty(), "{a8:?}");
+    assert!(out.patch.contains("namespace legacy { namespace { int stay()"), "{}", out.patch);
+    assert_eq!(out.patch.matches("acme::move()").count(), 2, "{}", out.patch);
+}
+
+/// The session path with the main gain's shape: `second.cpp` reads the
+/// header but skips the namespace, so the session's positions are dead
+/// there and only `first.cpp` carries the obligation (C3).
+#[test]
+fn a8_admits_a_session_whose_refusing_command_has_it_dead() {
+    let header = format!("{SCOPE_ARM}#ifndef A6_SCOPE\n{LEGACY_ANONYMOUS}#endif\n");
+    let units = [
+        ("first", format!("#include \"h.h\"\nint first() {USES}"), "-UA6_SCOPE"),
+        ("second", "#include \"h.h\"\nint second() { return 0; }\n".to_owned(), "-DA6_SCOPE"),
+    ];
+    let out = run("session-dead", &header, &units, anonymous_stays());
+    let a8 = a8(&out.report);
+    assert!(moved(&out.patch), "{}", out.patch);
+    assert!(used_a8(&out.report));
+    assert!(array(a8, "refused").is_empty(), "{a8:?}");
+}

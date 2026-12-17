@@ -263,24 +263,7 @@ impl Evidence {
         enc.count(self.liveness.len());
         for (cut, live) in &self.liveness {
             encode_cut(&mut enc, cut);
-            match live {
-                Liveness::Unread => {
-                    enc.u8(0);
-                }
-                Liveness::Read { len, hash, live } => {
-                    enc.u8(1);
-                    enc.uv(u64::from(*len));
-                    enc.uv(*hash);
-                    enc.count(live.len());
-                    for &instance in live {
-                        enc.u8(u8::from(instance));
-                    }
-                }
-                Liveness::Unknown(why) => {
-                    enc.u8(2);
-                    enc.str(why);
-                }
-            }
+            encode_liveness(&mut enc, live);
         }
         enc.count(self.hazards.len());
         for (record, keys) in &self.hazards {
@@ -355,22 +338,7 @@ impl Evidence {
             let mut liveness = BTreeMap::new();
             for _ in 0..decode(dec.count())? {
                 let cut = decode_cut(&mut dec)?;
-                let live = match decode(dec.u8())? {
-                    0 => Liveness::Unread,
-                    1 => Liveness::Read {
-                        len: decode(u32::try_from(decode(dec.uv())?))?,
-                        hash: decode(dec.uv())?,
-                        live: (0..decode(dec.count())?)
-                            .map(|_| match decode(dec.u8())? {
-                                0 => Ok(false),
-                                1 => Ok(true),
-                                _ => Err("invalid placement instance liveness".to_owned()),
-                            })
-                            .collect::<Result<_, _>>()?,
-                    },
-                    2 => Liveness::Unknown(decode(dec.str())?.to_owned()),
-                    _ => return Err("invalid placement liveness".to_owned()),
-                };
+                let live = decode_liveness(&mut dec)?;
                 if liveness.insert(cut, live).is_some() {
                     return Err("duplicate placement liveness".to_owned());
                 }
@@ -475,6 +443,46 @@ fn encode_cut(enc: &mut Encoder, cut: &Cut) {
     enc.bytes(&cut.path);
     enc.digest(&cut.content);
     enc.uv(u64::from(cut.offset));
+}
+
+fn encode_liveness(enc: &mut Encoder, live: &Liveness) {
+    match live {
+        Liveness::Unread => {
+            enc.u8(0);
+        }
+        Liveness::Read { len, hash, live } => {
+            enc.u8(1);
+            enc.uv(u64::from(*len));
+            enc.uv(*hash);
+            enc.count(live.len());
+            for &instance in live {
+                enc.u8(u8::from(instance));
+            }
+        }
+        Liveness::Unknown(why) => {
+            enc.u8(2);
+            enc.str(why);
+        }
+    }
+}
+
+fn decode_liveness(dec: &mut Decoder<'_>) -> Result<Liveness, String> {
+    Ok(match decode(dec.u8())? {
+        0 => Liveness::Unread,
+        1 => Liveness::Read {
+            len: decode(u32::try_from(decode(dec.uv())?))?,
+            hash: decode(dec.uv())?,
+            live: (0..decode(dec.count())?)
+                .map(|_| match decode(dec.u8())? {
+                    0 => Ok(false),
+                    1 => Ok(true),
+                    _ => Err("invalid placement instance liveness".to_owned()),
+                })
+                .collect::<Result<_, _>>()?,
+        },
+        2 => Liveness::Unknown(decode(dec.str())?.to_owned()),
+        _ => return Err("invalid placement liveness".to_owned()),
+    })
 }
 
 fn decode_cut(dec: &mut Decoder<'_>) -> Result<Cut, String> {
@@ -860,9 +868,10 @@ impl Report {
     /// answers (`placement-hazards.N`): one line per finding, with the number
     /// of cuts and commands that carry it.
     pub(super) fn plan_hazards_text(&self) -> String {
+        use std::fmt::Write as _;
         let mut out = String::new();
         for (record, (keys, observers)) in &self.plan_hazards {
-            out.push_str(&format!("cuts={} commands={} {record}\n", keys.len(), observers.len()));
+            let _ = writeln!(out, "cuts={} commands={} {record}", keys.len(), observers.len());
         }
         out
     }
@@ -1134,64 +1143,61 @@ impl Report {
                     ("incomplete_cuts", json_u64(self.incomplete_cuts)),
                 ]),
             ),
+            ("a8", self.a8_json()),
+        ])
+    }
+
+    /// The summary's `assumptions.a8`: the closure of Kiln's observed-unit
+    /// scope over the database.
+    fn a8_json(&self) -> Value {
+        use super::{json_obj, json_u64};
+        json_obj(vec![
+            ("requested", Value::Bool(self.requested)),
+            ("enabled", Value::Bool(self.enabled)),
+            ("closed_cuts", json_u64(self.observed_closed.len() as u64)),
             (
-                "a8",
-                json_obj(vec![
-                    ("requested", Value::Bool(self.requested)),
-                    ("enabled", Value::Bool(self.enabled)),
-                    ("closed_cuts", json_u64(self.observed_closed.len() as u64)),
-                    (
-                        "refused",
-                        Value::Array(
-                            self.observed_refused
-                                .iter()
-                                .map(|(cut, (observer, reason))| {
-                                    json_obj(vec![
-                                        (
-                                            "file",
-                                            Value::Str(
-                                                String::from_utf8_lossy(&cut.path).into_owned(),
-                                            ),
-                                        ),
-                                        ("offset", json_u64(u64::from(cut.offset))),
-                                        (
-                                            "observer",
-                                            observer.map_or(Value::Null, |id| {
-                                                Value::Str(id.to_string())
-                                            }),
-                                        ),
-                                        ("reason", Value::Str(reason.clone())),
-                                    ])
-                                })
-                                .collect(),
-                        ),
-                    ),
-                    ("closed_groups", json_u64(self.groups_closed.len() as u64)),
-                    (
-                        "refused_groups",
-                        Value::Array(
-                            self.groups_refused
-                                .values()
-                                .map(|reason| Value::Str(reason.clone()))
-                                .collect(),
-                        ),
-                    ),
-                    (
-                        "hazards",
-                        Value::Array(
-                            self.hazards
-                                .iter()
-                                .map(|(record, (keys, observers))| {
-                                    json_obj(vec![
-                                        ("record", Value::Str(record.clone())),
-                                        ("cuts", json_u64(keys.len() as u64)),
-                                        ("commands", json_u64(observers.len() as u64)),
-                                    ])
-                                })
-                                .collect(),
-                        ),
-                    ),
-                ]),
+                "refused",
+                Value::Array(
+                    self.observed_refused
+                        .iter()
+                        .map(|(cut, (observer, reason))| {
+                            json_obj(vec![
+                                (
+                                    "file",
+                                    Value::Str(String::from_utf8_lossy(&cut.path).into_owned()),
+                                ),
+                                ("offset", json_u64(u64::from(cut.offset))),
+                                (
+                                    "observer",
+                                    observer.map_or(Value::Null, |id| Value::Str(id.to_string())),
+                                ),
+                                ("reason", Value::Str(reason.clone())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            ("closed_groups", json_u64(self.groups_closed.len() as u64)),
+            (
+                "refused_groups",
+                Value::Array(
+                    self.groups_refused.values().map(|reason| Value::Str(reason.clone())).collect(),
+                ),
+            ),
+            (
+                "hazards",
+                Value::Array(
+                    self.hazards
+                        .iter()
+                        .map(|(record, (keys, observers))| {
+                            json_obj(vec![
+                                ("record", Value::Str(record.clone())),
+                                ("cuts", json_u64(keys.len() as u64)),
+                                ("commands", json_u64(observers.len() as u64)),
+                            ])
+                        })
+                        .collect(),
+                ),
             ),
         ])
     }
