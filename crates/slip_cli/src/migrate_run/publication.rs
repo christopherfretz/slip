@@ -2,8 +2,10 @@
 //! verify has read it. A reader whose post-image does not parse, or with a
 //! changed, removed or added unit, is not converged: the edits under its
 //! error points are pinned by their subjects, or the reader is frozen, and
-//! the run plans again. Derived, indeterminate, ownership and residue
-//! findings are evidence, reported and not gated.
+//! the run plans again. A reader with no usable pre-image cannot be read:
+//! it is frozen before the others are checked, never published unchecked.
+//! Derived, indeterminate, ownership and residue findings are evidence,
+//! reported and not gated.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -31,16 +33,31 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 /// The cause recorded for a reader the gate freezes.
 pub(super) const FROZEN_CAUSE: &str = "verify_rejected";
 
+/// The cause recorded for a reader frozen because verify has no pre-image to
+/// compare it with.
+pub(super) const NO_PRE_IMAGE_CAUSE: &str = "pre_image_unavailable";
+
+/// Whether a reader frozen with `cause` was frozen by the gate, so the round
+/// reads it as a failed map: it claims nothing.
+pub(super) fn withholds(cause: &str) -> bool {
+    cause == FROZEN_CAUSE || cause == NO_PRE_IMAGE_CAUSE
+}
+
 /// The image a stop would publish, and verify's reading of it.
 pub(super) struct Publication {
     pub image: (Digest, Arc<Overlay>, LineCounts),
-    /// `None` when the pre-image could not be bound, so verify did not run.
-    pub verdict: Option<Verdict>,
+    pub verdict: Verdict,
 }
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Verdict {
+    /// Whether verify read the image. It does not while a reader without a
+    /// usable pre-image is still to be frozen.
+    pub checked: bool,
     pub verify_round: u64,
+    /// Readers with no usable pre-image. Not checked: frozen, never
+    /// published, and left out of every other field.
+    pub no_pre_image: BTreeSet<Digest>,
     /// Readers with a definite rejection: a post-image that did not parse,
     /// or a changed, removed or added unit.
     pub rejected: BTreeMap<Digest, Rejection>,
@@ -60,12 +77,15 @@ pub(super) struct Rejection {
 }
 
 impl Basis<'_> {
-    /// Build `set`'s image and verify it against the pre-image.
+    /// Build `set`'s image and verify it against the pre-image. A reader with
+    /// no usable pre-image that is not `frozen` yet stops the check: it is
+    /// frozen first, and the next gate reads the others.
     pub fn publication(
         &self,
         set_id: Digest,
         set: &EditSet,
         make_declared: impl FnOnce() -> Result<Declared>,
+        frozen: &BTreeSet<Digest>,
         driver: &mut Driver,
         err: &mut dyn Write,
     ) -> Result<Publication> {
@@ -84,8 +104,12 @@ impl Basis<'_> {
             .map_err(store_failure)?;
         let overlay = Arc::new(overlay);
         let image = (overlay_id, Arc::clone(&overlay), counts);
-        if !self.ready_pre_image(driver, err)? {
-            return Ok(Publication { image, verdict: None });
+        let no_pre_image = self.pre_image_gaps(driver, err)?;
+        if !no_pre_image.is_subset(frozen) {
+            return Ok(Publication {
+                image,
+                verdict: Verdict { no_pre_image, ..Verdict::default() },
+            });
         }
         let declared = make_declared()?;
         let declared_id =
@@ -126,15 +150,23 @@ impl Basis<'_> {
                 sites: &[],
             })
             .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
-        Ok(Publication { image, verdict: Some(verdict_of(&report, &checked, round)) })
+        Ok(Publication { image, verdict: verdict_of(&report, &checked, round, no_pre_image) })
     }
 }
 
 /// The gate's reading of a verify `report` of an image, whose migration
-/// tiers are `checked`, made in verify round `round`. The judge reads its
-/// accepted images with it too.
-pub(super) fn verdict_of(report: &Report, checked: &MigrationReport, round: u64) -> Verdict {
-    let definite = report.migration_definite_rejections();
+/// tiers are `checked`, made in verify round `round`. The readers in
+/// `no_pre_image` (all frozen) are left out. The judge reads its accepted
+/// images with it too.
+pub(super) fn verdict_of(
+    report: &Report,
+    checked: &MigrationReport,
+    round: u64,
+    no_pre_image: BTreeSet<Digest>,
+) -> Verdict {
+    let mut definite = report.migration_definite_rejections();
+    definite.rejected.retain(|observer| !no_pre_image.contains(observer));
+    definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
     let mut points = report.migration_error_points();
     let mut files = report.migration_post_files();
     let rejected: BTreeMap<_, _> = definite
@@ -151,8 +183,16 @@ pub(super) fn verdict_of(report: &Report, checked: &MigrationReport, round: u64)
         .iter()
         .filter(|row| row.tier == MigrationTier::Unverified)
         .filter(|row| !rejected.contains_key(&row.observer))
+        .filter(|row| !no_pre_image.contains(&row.observer))
         .count() as u64;
-    Verdict { verify_round: round, rejected, nomination_only: definite.nomination_only, unverified }
+    Verdict {
+        checked: true,
+        verify_round: round,
+        no_pre_image,
+        rejected,
+        nomination_only: definite.nomination_only,
+        unverified,
+    }
 }
 
 /// What one gate does about its rejected readers.
@@ -175,7 +215,8 @@ impl Repairs {
 /// is frozen and still rejected was broken through a file it shares: the
 /// subjects of every edit in the files it read are pinned. In the last round
 /// a reader not yet frozen is frozen: one more fold is certain to drop its
-/// edits, a pin is not. Empty when no repair is left: the caller withholds.
+/// edits, a pin is not. A reader with no usable pre-image is frozen first.
+/// Empty when no repair is left: the caller withholds.
 pub(super) fn repairs(
     set: &EditSet,
     overlay: &Overlay,
@@ -193,6 +234,13 @@ pub(super) fn repairs(
             .collect()
     };
     let mut out = Repairs::default();
+    for observer in verdict.no_pre_image.iter().filter(|o| !frozen.contains_key(o)) {
+        if let Some(main) = mains.get(observer) {
+            let cause = NO_PRE_IMAGE_CAUSE.to_owned();
+            out.frozen
+                .insert(*observer, FrozenMapFailure { main_file: main.clone(), round, cause });
+        }
+    }
     for (observer, rejection) in &verdict.rejected {
         let main = mains.get(observer).filter(|_| !frozen.contains_key(observer));
         let under = open(&mut edits_at(set, overlay, &rejection.points));
@@ -364,6 +412,46 @@ mod tests {
         );
         assert!(out.pins.is_empty());
         assert_eq!(out.frozen.keys().copied().collect::<Vec<_>>(), [READER]);
+    }
+
+    #[test]
+    fn wp250_a_reader_without_a_pre_image_is_frozen_unless_it_is_already() {
+        let set = golden_set();
+        let other = Digest([8; 32]);
+        let no_pre =
+            Verdict { no_pre_image: BTreeSet::from([READER, other]), ..Verdict::default() };
+        let stay = StaySetPart::default();
+        let failed = FrozenMapFailure {
+            main_file: b"/src/other.cpp".to_vec(),
+            round: 0,
+            cause: "map_failed".to_owned(),
+        };
+        let out = repairs(
+            &set,
+            &image(&set),
+            &no_pre,
+            (&BTreeSet::new(), &stay),
+            &BTreeMap::from([(other, failed)]),
+            &mains(),
+            (3, false),
+        );
+        assert!(out.pins.is_empty());
+        assert_eq!(out.frozen.keys().copied().collect::<Vec<_>>(), [READER]);
+        let frozen = &out.frozen[&READER];
+        assert_eq!((frozen.round, frozen.cause.as_str()), (3, NO_PRE_IMAGE_CAUSE));
+        assert!(withholds(&frozen.cause));
+        // With no main file to freeze it by, nothing is left: the caller
+        // withholds the whole set.
+        let out = repairs(
+            &set,
+            &image(&set),
+            &no_pre,
+            (&BTreeSet::new(), &stay),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            (3, false),
+        );
+        assert!(out.is_empty());
     }
 
     #[test]

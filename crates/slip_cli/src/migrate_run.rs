@@ -180,6 +180,9 @@ struct GateRecord {
     verify_round: u64,
     /// Rejected readers, by observer, with their main files.
     rejected: BTreeMap<Digest, Vec<u8>>,
+    /// Readers with no usable pre-image, by observer, with their main files:
+    /// frozen, not checked.
+    no_pre_image: BTreeMap<Digest, Vec<u8>>,
     /// Readers whose only direct findings are using-directives or namespace
     /// aliases: published unverified.
     nomination_only: u64,
@@ -858,7 +861,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // claims nothing (WP-250).
         let withheld: BTreeSet<Digest> = frozen
             .iter()
-            .filter(|(_, f)| f.cause == publication::FROZEN_CAUSE)
+            .filter(|(_, f)| publication::withholds(&f.cause))
             .map(|(id, _)| *id)
             .collect();
         let threads = a.run.jobs.unwrap_or(1).max(1);
@@ -1119,28 +1122,28 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 edit_set_id,
                 &edit_set,
                 || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
+                &frozen.keys().copied().collect(),
                 &mut judge_driver,
                 err,
             )?;
-            match &checked.verdict {
-                Some(verdict) if !verdict.rejected.is_empty() => {
-                    let last_round = round == a.max_rounds + growth_rounds + gate_rounds;
-                    let repairs = publication::repairs(
-                        &edit_set,
-                        &checked.image.1,
-                        verdict,
-                        (&pins.adopted, &fold_out.stay_set),
-                        &frozen,
-                        &mains_of(&tracks),
-                        (round, last_round),
-                    );
-                    pending = Some((gate_record(verdict, &mut tracks), repairs, true));
-                }
-                verdict => {
-                    let record = verdict.as_ref().map(|v| gate_record(v, &mut tracks));
-                    gate = Some(record.unwrap_or_default());
-                    final_judged = Some(checked.image);
-                }
+            let verdict = &checked.verdict;
+            if verdict.checked && verdict.rejected.is_empty() {
+                gate = Some(gate_record(verdict, &mut tracks));
+                final_judged = Some(checked.image);
+            } else {
+                // A rejected reader, or one with no pre-image to read it by:
+                // nothing publishes unchecked.
+                let last_round = round == a.max_rounds + growth_rounds + gate_rounds;
+                let repairs = publication::repairs(
+                    &edit_set,
+                    &checked.image.1,
+                    verdict,
+                    (&pins.adopted, &fold_out.stay_set),
+                    &frozen,
+                    &mains_of(&tracks),
+                    (round, last_round),
+                );
+                pending = Some((gate_record(verdict, &mut tracks), repairs, true));
             }
         }
         if let Some((mut record, repairs, stops)) = pending {
@@ -1533,7 +1536,7 @@ fn mains_of(tracks: &[UnitTrack]) -> BTreeMap<Digest, Vec<u8>> {
 /// refused under [`publication::FROZEN_CAUSE`].
 fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> GateRecord {
     let mut record = GateRecord {
-        checked: true,
+        checked: verdict.checked,
         verify_round: verdict.verify_round,
         unverified: verdict.unverified,
         nomination_only: verdict.nomination_only.len() as u64,
@@ -1543,6 +1546,11 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
         if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
             record.rejected.insert(*observer, track.main_path.clone());
             track.refuse(publication::FROZEN_CAUSE.to_owned());
+        }
+    }
+    for observer in &verdict.no_pre_image {
+        if let Some(track) = tracks.iter().find(|t| t.observer == *observer) {
+            record.no_pre_image.insert(*observer, track.main_path.clone());
         }
     }
     record
@@ -2605,20 +2613,20 @@ fn round_to_json(rs: &RoundSummary) -> Value {
 }
 
 fn publication_json(gate: &GateRecord) -> Value {
-    let rejected = gate
-        .rejected
-        .iter()
-        .map(|(observer, main)| {
+    let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
+        let rows = rows.iter().map(|(observer, main)| {
             json_obj(vec![
                 ("observer", Value::Str(observer.to_string())),
                 ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
             ])
-        })
-        .collect();
+        });
+        Value::Array(rows.collect())
+    };
     json_obj(vec![
         ("checked", Value::Bool(gate.checked)),
         ("verify_round", json_u64(gate.verify_round)),
-        ("rejected", Value::Array(rejected)),
+        ("rejected", readers(&gate.rejected)),
+        ("no_pre_image", readers(&gate.no_pre_image)),
         ("nomination_only", json_u64(gate.nomination_only)),
         ("unverified", json_u64(gate.unverified)),
         ("pins_added", json_u64(gate.pins_added)),

@@ -2838,11 +2838,21 @@ For each rejected reader, in order:
    shares: the subjects of every edit in the files it read are pinned.
 4. In the last round, a reader not yet frozen is frozen instead of pinned.
 
+Verify reads a reader against its unruled pre-image map. A reader with no
+usable pre-image (its pre-image map job published no shard, as on a failure,
+crash or timeout, or its map is not `ok`, as for a unit that never parses, or
+it read other inputs than the round's map) cannot be read. Before any other
+reader is checked, it is frozen with cause `pre_image_unavailable`, so it
+claims nothing and its own unvouched files keep their text, and it is listed
+under `no_pre_image`. Every other reader is checked as above. A reader that
+cannot be frozen (no main file) leaves no repair. The gate never publishes a
+reader it did not check, and one such reader does not withhold the rest.
+
 Each such round extends the round bound by one. Pins and freezes only grow, so
 the loop ends. When no repair is left, the run stops `verify_rejected` and
 withholds the whole edit set; this is the last resort. The round's
-`publication` object reports `checked`, `verify_round`, `rejected` (observer
-and main file), `nomination_only`, `unverified`, `pins_added` and
+`publication` object reports `checked`, `verify_round`, `rejected` and
+`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added` and
 `frozen_added`. The judge's accepted image (WP-438) is read the same way
 before it is published. One with a rejected reader is repaired by the same
 steps, and its judged sites are deferred, not pinned, so the next judge pass
