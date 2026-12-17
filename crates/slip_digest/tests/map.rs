@@ -330,6 +330,7 @@ fn s8_5_cause_counters() {
             (k(6), vec![Cause::Collision]),
         ],
         outcome_keys: Vec::new(),
+        nomination_keys: Vec::new(),
         names: Vec::new(),
         rule_use: Vec::new(),
         kept: Vec::new(),

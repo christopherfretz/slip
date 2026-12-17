@@ -90,6 +90,10 @@ struct Case {
     post_counters: Vec<Counter>,
     /// Pairs step 2r accepted.
     relaxed: usize,
+    /// Each image's keys whose every unit is a using-directive or a
+    /// namespace alias (WP-250).
+    pre_nominations: Vec<(Digest, KeyKind)>,
+    post_nominations: Vec<(Digest, KeyKind)>,
 }
 
 impl Case {
@@ -107,6 +111,8 @@ impl Case {
             pre_counters: counters(0),
             post_counters: counters(0),
             relaxed: 0,
+            pre_nominations: Vec::new(),
+            post_nominations: Vec::new(),
         }
     }
 
@@ -123,8 +129,18 @@ impl Case {
     fn run(&self) -> Result<slip_model::verdict::ByOutcome, Refused> {
         let pre_groups = [&self.pre_group];
         let post_groups = [&self.post_group];
-        let pre = Image { keys: &self.pre, groups: &pre_groups, counters: &self.pre_counters };
-        let post = Image { keys: &self.post, groups: &post_groups, counters: &self.post_counters };
+        let pre = Image {
+            keys: &self.pre,
+            groups: &pre_groups,
+            counters: &self.pre_counters,
+            nominations: &self.pre_nominations,
+        };
+        let post = Image {
+            keys: &self.post,
+            groups: &post_groups,
+            counters: &self.post_counters,
+            nominations: &self.post_nominations,
+        };
         by_outcome(&self.findings, &pre, &post, self.relaxed)
     }
 }
@@ -464,4 +480,65 @@ fn s4_step5_stage2_no_miss_is_waived_beside_a_relaxed_pair() {
     let mut c = Case::good();
     c.relaxed = 1;
     assert!(c.run().is_ok());
+}
+
+/// WP-250: a using-directive replaced by another (removed on one side,
+/// added on the other) beside waivable keys is waived as a nomination: the
+/// census row `nomination using_directive` counts both, and `keys` is every
+/// finding.
+#[test]
+fn wp250_a_directive_difference_beside_waivable_keys_is_waived_as_a_nomination() {
+    let mut c = Case::good();
+    c.findings.push(finding(FindingKind::Removed, 7));
+    c.findings.push(finding(FindingKind::Added, 8));
+    c.pre_nominations = vec![(d(7), KeyKind::UsingDirective)];
+    c.post_nominations = vec![(d(8), KeyKind::UsingDirective)];
+    let b = c.run().unwrap();
+    assert_eq!(b.keys, 4);
+    let row = b.waived.iter().find(|w| w.cause == outcome::NOMINATION).unwrap();
+    assert_eq!((row.kind.as_str(), row.keys), ("using_directive", 2));
+    assert_eq!(outcome::nominations(&c.findings, &c.pre_nominations, &c.post_nominations), 2);
+}
+
+/// WP-250: a namespace alias that names another namespace (changed, an
+/// alias in both images) is a nomination; with no other finding the census
+/// is that row alone and no template is named.
+#[test]
+fn wp250_a_changed_alias_alone_is_waived_without_a_template() {
+    let mut c = Case::good();
+    c.findings = vec![finding(FindingKind::Changed, 9)];
+    c.pre = Vec::new();
+    c.post = Vec::new();
+    c.pre_nominations = vec![(d(9), KeyKind::NamespaceAlias)];
+    c.post_nominations = vec![(d(9), KeyKind::NamespaceAlias)];
+    let b = c.run().unwrap();
+    assert_eq!(b.keys, 1);
+    assert!(b.templates.is_empty(), "{b:?}");
+    assert_eq!(b.waived.len(), 1);
+    assert_eq!(b.waived[0].kind, "namespace_alias");
+}
+
+/// WP-250: a nomination is waived only on its own key. A `changed` finding
+/// on a key that is a nomination in one image only, a removed key that is
+/// no nomination, or a nomination beside a determinate change is refused
+/// by R1 as before.
+#[test]
+fn wp250_r1_refuses_a_difference_that_is_not_a_nomination_alone() {
+    // Changed, a nomination before and something else after.
+    let mut c = Case::good();
+    c.findings.push(finding(FindingKind::Changed, 9));
+    c.pre_nominations = vec![(d(9), KeyKind::NamespaceAlias)];
+    assert_eq!(c.run(), Err(Refused::Finding(FindingKind::Changed)));
+    assert_eq!(outcome::nominations(&c.findings, &c.pre_nominations, &c.post_nominations), 0);
+    // Removed, but the key is no nomination.
+    let mut c = Case::good();
+    c.findings.push(finding(FindingKind::Removed, 7));
+    assert_eq!(c.run(), Err(Refused::Finding(FindingKind::Removed)));
+    // A nomination beside a changed outcome: the change still refuses.
+    let mut c = Case::good();
+    c.findings.push(finding(FindingKind::Removed, 7));
+    c.findings.push(finding(FindingKind::Changed, 3));
+    c.pre_nominations = vec![(d(7), KeyKind::UsingDirective)];
+    assert_eq!(c.run(), Err(Refused::Finding(FindingKind::Changed)));
+    assert_eq!(outcome::nominations(&c.findings, &c.pre_nominations, &c.post_nominations), 1);
 }

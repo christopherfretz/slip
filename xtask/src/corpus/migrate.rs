@@ -2558,9 +2558,13 @@ fn parse_not_verified(item: &Value) -> Option<(VerifyVerdict, bool)> {
             .is_some_and(|v| matches!(v.state.as_str(), "mismatch" | "not_parsed"));
         return Some((VerifyVerdict::UnverifiedResidue { independent }, rejects_run));
     }
+    // A difference on a nomination alone (a using-directive or a namespace
+    // alias) is no outcome: beside indeterminate findings only, the row is
+    // indeterminate (WP-250).
+    let nominations = get_u64(item, "nominations").unwrap_or(0);
     let cause = if message.is_empty() { state.to_owned() } else { format!("{state}:{message}") };
     match state {
-        "mismatch" if findings > 0 && findings == indeterminate => {
+        "mismatch" if findings > 0 && findings == indeterminate + nominations => {
             Some((VerifyVerdict::Indeterminate { cause }, true))
         }
         "mismatch" | "not_parsed" => Some((VerifyVerdict::Rejected { cause }, true)),
@@ -3591,4 +3595,27 @@ mod store_lock_tests {
         slip_run::remove_tree(&parent, &work).unwrap();
         assert!(!work.exists());
     }
+}
+
+/// WP-250: a `mismatch` row whose findings are indeterminate or differences
+/// on a nomination alone is indeterminate, not `verify_rejected`; one more
+/// determinate finding rejects it.
+#[cfg(test)]
+#[test]
+fn wp250_nomination_findings_beside_indeterminate_ones_are_not_a_rejection() {
+    let row = |findings: u64, nominations: Option<u64>| {
+        let mut text = format!(
+            r#"{{"state":"mismatch","message":"","findings":{findings},"indeterminate":29"#
+        );
+        if let Some(n) = nominations {
+            text.push_str(&format!(r#","nominations":{n}"#));
+        }
+        text.push('}');
+        json::parse(text.as_bytes()).unwrap()
+    };
+    let class = |v: &Value| parse_not_verified(v).map(|(verdict, _)| verdict);
+    assert!(matches!(class(&row(31, Some(2))), Some(VerifyVerdict::Indeterminate { .. })));
+    assert!(matches!(class(&row(32, Some(2))), Some(VerifyVerdict::Rejected { .. })));
+    assert!(matches!(class(&row(31, None)), Some(VerifyVerdict::Rejected { .. })));
+    assert!(matches!(class(&row(29, None)), Some(VerifyVerdict::Indeterminate { .. })));
 }

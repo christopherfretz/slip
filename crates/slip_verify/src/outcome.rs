@@ -91,6 +91,47 @@ pub struct Image<'a> {
     pub groups: &'a [&'a Group],
     /// The image's shard's counters.
     pub counters: &'a [Counter],
+    /// The keys of the image whose every unit is a using-directive or a
+    /// namespace alias, with that kind, ascending by key
+    /// (`slip_digest::Output::nomination_keys`, WP-250).
+    pub nominations: &'a [(Digest, KeyKind)],
+}
+
+/// The census cause of a waived nomination (R1, WP-250).
+pub const NOMINATION: &str = ByOutcome::NOMINATION;
+
+/// R1 (WP-250): the kind of the nomination `f` is a difference on, if it
+/// is one: a `removed`, `added` or `changed` finding whose key is, in each
+/// image that holds it, a key whose every unit is a using-directive or a
+/// namespace alias (Kiln's key kinds 22 and 19). What a nomination brings
+/// into lookup is read where lookup happens: every name it reaches is a
+/// unit of its own, compared on its own.
+fn nomination(
+    f: &Finding,
+    pre: &[(Digest, KeyKind)],
+    post: &[(Digest, KeyKind)],
+) -> Option<KeyKind> {
+    let key = f.key?;
+    let kind = |image: &[(Digest, KeyKind)]| {
+        image.binary_search_by(|(k, _)| k.cmp(&key)).ok().map(|i| image[i].1)
+    };
+    match f.kind {
+        FindingKind::Removed => kind(pre),
+        FindingKind::Added => kind(post),
+        FindingKind::Changed => kind(pre).filter(|k| kind(post) == Some(*k)),
+        _ => None,
+    }
+}
+
+/// How many of `findings` are differences on a nomination alone (R1,
+/// WP-250), given each image's [`Image::nominations`]: the counter
+/// `verify.findings.nominations`.
+pub fn nominations(
+    findings: &[Finding],
+    pre: &[(Digest, KeyKind)],
+    post: &[(Digest, KeyKind)],
+) -> u64 {
+    findings.iter().filter(|f| nomination(f, pre, post).is_some()).count() as u64
 }
 
 /// Why an observer is not `verified-by-outcome`: the first rule that
@@ -196,9 +237,15 @@ pub fn by_outcome(
             }
         }
     }
-    // R1: every finding is `derived_indeterminate`, with a key.
+    // R1: every finding is `derived_indeterminate`, with a key, or a
+    // difference on a nomination alone (WP-250).
     let mut keys: Vec<Digest> = Vec::with_capacity(findings.len());
+    let mut nominated: BTreeMap<&'static str, u64> = BTreeMap::new();
     for f in findings {
+        if let Some(kind) = nomination(f, pre.nominations, post.nominations) {
+            *nominated.entry(kind.name()).or_insert(0) += 1;
+            continue;
+        }
         if f.kind != FindingKind::DerivedIndeterminate {
             return Err(Refused::Finding(f.kind));
         }
@@ -266,6 +313,9 @@ pub fn by_outcome(
             *census.entry((c.to_owned(), shown.subst_kind.clone())).or_insert(0) += 1;
         }
         *templates.entry(clip(&shown.template)).or_insert(0) += 1;
+    }
+    for (kind, keys) in nominated {
+        *census.entry((NOMINATION.to_owned(), kind.to_owned())).or_insert(0) += keys;
     }
     let waived = census.into_iter().map(|((cause, kind), keys)| Waived { cause, kind, keys });
     let mut top: Vec<WaivedTemplate> =

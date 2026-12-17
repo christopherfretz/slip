@@ -396,7 +396,7 @@ impl Report {
                 State::NotParsed => {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch if entry.direct > entry.direct_nominations => {
+                State::Mismatch if entry.direct > entry.nominations => {
                     out.rejected.insert(entry.observer);
                 }
                 State::Mismatch if entry.direct > 0 => {

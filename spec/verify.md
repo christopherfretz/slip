@@ -2149,7 +2149,18 @@ The observer is **verified** when there is no finding.
    the order R5, R1, R2, R3, R4, each failing closed:
    - **R1. Findings.** Every finding is `derived_indeterminate` and has a
      key; no other kind (so none of the emitted rule's `derived_only_pre`
-     and `derived_only_post`).
+     and `derived_only_post`), except a difference on a **nomination**
+     alone (WP-250): a `removed`, `added` or `changed` finding whose key
+     is, in each image that holds it (the pre-image for `removed`, the
+     post-image for `added`, both and of one kind for `changed`), a key
+     every unit of which is a using-directive (key kind 22) or a namespace
+     alias (19), from Kiln's walk (`slip_digest` `Output::nomination_keys`),
+     never from a finding's report location. A nomination is no outcome:
+     every name it brings into lookup is a unit of its own, compared on its
+     own. It is waived under cause `nomination` with its key kind's name,
+     has no template, and is counted in `verify.findings.nominations`
+     whether or not the observer is in the tier. R2 to R4 read the other
+     findings.
    - **R2. Kind.** In each image whose walk has the key indeterminate, every
      unit of the key is of key kind 34 (`substitution`), or (stage 2,
      WP-350) every unit of the key is of key kind 35 (an operand unit) and
@@ -3860,7 +3871,8 @@ only when it applies.
                  "indeterminate_only": <n>, "verified_by_outcome": <n> },
   "findings": { "total": <n>, "listed": <n>, "groups": [ <FindingGroup>, … ] },
   "not_verified": [ { "observer": <id>, "main": <path>, "state": <state>, "message": <str>,
-                      "findings": <n>, "indeterminate": <n>, "listed": <n> }, … ],
+                      "findings": <n>, "indeterminate": <n>, "listed": <n>,
+                      "nominations": <n> /* only when not 0; WP-250 */ }, … ],
   "exemptions": [ { "list": "changed" | "created" | "removed", "key": <id>, "observers": <n> }, … ],
   "names_changed": { "total": <n>, "listed": [ <NameNote>, … ] },     only with a note
   "strings": { "changed": <n>, "markers": <n>, "listed": [ <StringNote>, … ] },   only with a string note (WP-188)
@@ -3906,15 +3918,20 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   empty string (`mismatch`);
   and for a `mismatch` the verdict's `total`, how many of them are
   `indeterminate` or `derived_indeterminate` (from the counters of §7.2)
-  and how many the verdict lists; three zeros otherwise. An observer is
-  `indeterminate_only` when `findings` equals `indeterminate`.
+  and how many the verdict lists; three zeros otherwise; and, only when
+  not 0, `nominations`: how many are differences on a nomination alone
+  (§4 step 5 R1, counter `verify.findings.nominations`). An observer is
+  `indeterminate_only` when `findings` equals `indeterminate` plus
+  `nominations` (WP-250: a nomination is no outcome).
 - `verified_by_outcome` (WP-342, §4 step 5): `observers.verified_by_outcome`
   counts the `mismatch` observers whose shard has a `by_outcome` section;
   the member lists them in plan order with the section. They stay in
   `mismatch`, in `indeterminate_only` and in `not_verified`, and are never
   in `verified`: the two counts are apart and never summed. A shard whose
   section waives findings its counters say are not all
-  `derived_indeterminate`, or whose `verify.outcome.waived` is not the
+  `derived_indeterminate` or nominations (whose census rows of cause
+  `nomination` must sum to `verify.findings.nominations`), or whose
+  `verify.outcome.waived` is not the
   section's `keys`, or that has the counter without the section, is not
   believed: the observer is `failed` (§7).
 - `exemptions` has one entry for every key of every list of `Declared`,
@@ -4021,6 +4038,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.ownership.predefine_skipped_includes` | read-only skipped conditional groups that hold a skipped inclusion directive (directly or in a nested group) and whose only configuration input is a compiler predefine (`DefSource::Predefined`, read directly or through an earlier branch; no command-line `-D`/`-U` or macro derived under one), not refused by rule (2) (§2.1 limit (iii), WP-216 round 4, operator option B): they do **not** make `<order>` indeterminate; a **lower bound** of the shape's effect (a predefine read through a definition or `#undef` made in a group it governs, a name the observer's flags leave unbound, and `__has_include`/`__has_feature` conditions, are not counted) pending Kiln WP-3865, which resolves the file a skipped inclusion would find (ledger row 86). Predefines that flags bind are counted too (`-O`, `-fexceptions`, `-frtti`, `-fPIC`, `-pthread`, `-m*`), not only another standard's or compiler's. "No command-line macro" is what the record shows: a `-D` that reaches the group only through absence (L1, a skipped `#define` or `#undef`) is not seen, so such a group is counted here where it should be indeterminate; and a `-D` that only repeats a predefine (`-D_GNU_SOURCE` in C++ on Linux) is a command-line read, so its groups are indeterminate, not counted (§2.1 limit (iii)). Forced includes (`-include`, as CMake's precompiled header uses) are not yet command-line input: a forced definition that repeats a predefine hides the group from this count, and a forced `#undef` that decides a group is silent, until Kiln WP-3971; emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
+| `verify.findings.nominations` | findings that are differences on a nomination alone (§4 step 5 R1, WP-250); in a `mismatch` shard, only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |

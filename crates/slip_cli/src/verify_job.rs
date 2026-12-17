@@ -98,8 +98,12 @@ struct Pre {
 /// What the closure of step 4's parse gives back: the pre-image's
 /// digests, the comparison, and the pre side of localisation when the
 /// comparison has a finding to name.
-type PreParse =
-    (Digests, Result<Comparison, CompareError>, Option<locate::Side>, Vec<outcome::KeyFacts>);
+type PreParse = (
+    Digests,
+    Result<Comparison, CompareError>,
+    Option<locate::Side>,
+    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>),
+);
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
 /// side of step 6.
@@ -111,6 +115,8 @@ type Compared = (Result<Comparison, CompareError>, Option<locate::Side>, PreImag
 struct PreImage {
     digests: Digests,
     keys: Vec<outcome::KeyFacts>,
+    /// `slip_digest::Output::nomination_keys` of the pre-image (WP-250).
+    nominations: Vec<(Digest, KeyKind)>,
 }
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
@@ -328,6 +334,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`.
     post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
+    post.nominated =
+        outcome::nominations(&comparison.findings, &pre_image.nominations, &post.nominations);
     drop(pre_image);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
@@ -1124,7 +1132,7 @@ fn pre_image(
                             }
                             _ => None,
                         };
-                        let keys = key_facts(&out);
+                        let keys = (key_facts(&out), out.nomination_keys);
                         (out.digests, comparison, side, keys)
                     })
                 })
@@ -1160,7 +1168,11 @@ fn pre_image(
     if stored.as_ref() != Some(&without_units(&pre_parsed)) {
         return Ok(Err("pre-image: its digests are not those of the map shard".to_owned()));
     }
-    Ok(Ok((comparison, pre_side, PreImage { digests: pre_parsed, keys: pre_keys })))
+    Ok(Ok((
+        comparison,
+        pre_side,
+        PreImage { digests: pre_parsed, keys: pre_keys.0, nominations: pre_keys.1 },
+    )))
 }
 
 /// What the post shard is made of, gathered along the steps.
@@ -1240,6 +1252,11 @@ struct Post {
     /// What step 1's walk says of each indeterminate key, for the tier of
     /// §4 step 5 (WP-342).
     outcome_keys: Vec<outcome::KeyFacts>,
+    /// `slip_digest::Output::nomination_keys` of the post-image (WP-250).
+    nominations: Vec<(Digest, KeyKind)>,
+    /// How many findings are differences on a nomination alone: counter
+    /// `verify.findings.nominations` (WP-250).
+    nominated: u64,
     /// The tier of §4 step 5 (WP-342): section 49 when the observer is
     /// in it, else the rule that kept it out.
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
@@ -1267,6 +1284,7 @@ impl Post {
         let mut counters = std::mem::take(&mut shard.counters);
         counters.extend(walk_counters(&output));
         let outcome_keys = key_facts(&output);
+        let nominations = output.nomination_keys.clone();
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         let ownership_pending =
@@ -1323,6 +1341,8 @@ impl Post {
             cmdline_once_guard_count,
             read_only_cuts: None,
             outcome_keys,
+            nominations,
+            nominated: 0,
             outcome: None,
         }
     }
@@ -1375,6 +1395,8 @@ impl Post {
             cmdline_once_guard_count,
             read_only_cuts,
             outcome_keys: _,
+            nominations: _,
+            nominated,
             outcome,
         } = self;
         let by_name = [
@@ -1397,6 +1419,7 @@ impl Post {
             (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
             (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
             (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
+            (slip_verify::run::NOMINATIONS_COUNTER, nominated),
         ]
         .into_iter()
         .chain(relaxed_counters(&relaxed_stats))
@@ -1514,8 +1537,18 @@ fn tier(
     tier_of(
         findings,
         g,
-        TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
-        TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
+        TierSide {
+            digests: &pre.digests,
+            keys: &pre.keys,
+            counters: pre_counters,
+            nominations: &pre.nominations,
+        },
+        TierSide {
+            digests: &post.digests,
+            keys: &post.outcome_keys,
+            counters: &post.counters,
+            nominations: &post.nominations,
+        },
         post.relaxed.len(),
     )
 }
@@ -1527,6 +1560,7 @@ struct TierSide<'a> {
     digests: &'a Digests,
     keys: &'a [outcome::KeyFacts],
     counters: &'a [Counter],
+    nominations: &'a [(Digest, KeyKind)],
 }
 
 /// [`tier`] over each image's [`TierSide`]: R4 reads every group of `g`
@@ -1547,8 +1581,18 @@ fn tier_of(
     };
     let pre_g: Vec<&Group> = pre.digests.groups.iter().filter(in_g).collect();
     let post_g: Vec<&Group> = post.digests.groups.iter().filter(in_g).collect();
-    let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
-    let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
+    let pre = outcome::Image {
+        keys: pre.keys,
+        groups: &pre_g,
+        counters: pre.counters,
+        nominations: pre.nominations,
+    };
+    let post = outcome::Image {
+        keys: post.keys,
+        groups: &post_g,
+        counters: post.counters,
+        nominations: post.nominations,
+    };
     Some(outcome::by_outcome(findings, &pre, &post, relaxed))
 }
 
@@ -2739,8 +2783,8 @@ mod tests {
             tier_of(
                 &[finding(1), finding(2)],
                 &g(),
-                TierSide { digests: &pre_d, keys: &pre_facts, counters: &c },
-                TierSide { digests: &post_d, keys: &post_facts, counters: &c },
+                TierSide { digests: &pre_d, keys: &pre_facts, counters: &c, nominations: &[] },
+                TierSide { digests: &post_d, keys: &post_facts, counters: &c, nominations: &[] },
                 0,
             )
         }
@@ -2775,7 +2819,7 @@ mod tests {
             let (all, keys) = walk(0, &[]);
             let facts = key_facts_of(&all, &keys);
             let (dg, c) = (digests(same()), preconditions());
-            let side = || TierSide { digests: &dg, keys: &facts, counters: &c };
+            let side = || TierSide { digests: &dg, keys: &facts, counters: &c, nominations: &[] };
             assert!(tier_of(&[], &g(), side(), side(), 0).is_none());
         }
 

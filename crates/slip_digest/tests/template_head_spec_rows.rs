@@ -1653,8 +1653,18 @@ fn tier_of_with(
     let (mut pre_keys, mut post_keys) = (key_facts(&pre), key_facts(&post));
     edit(&mut pre_keys);
     edit(&mut post_keys);
-    let pre_image = Image { keys: &pre_keys, groups: &pre_groups, counters: &pre.counters };
-    let post_image = Image { keys: &post_keys, groups: &post_groups, counters: &post.counters };
+    let pre_image = Image {
+        keys: &pre_keys,
+        groups: &pre_groups,
+        counters: &pre.counters,
+        nominations: &pre.nomination_keys,
+    };
+    let post_image = Image {
+        keys: &post_keys,
+        groups: &post_groups,
+        counters: &post.counters,
+        nominations: &post.nomination_keys,
+    };
     by_outcome(&cmp.findings, &pre_image, &post_image, cmp.accepted.len())
 }
 

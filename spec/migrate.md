@@ -2817,13 +2817,16 @@ in an unvouched file when all of its readers still fail to map.
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
 is *rejected* when its post-image does not parse, or when it has a `changed`,
-`removed` or `added` finding outside the outcome tier other than on a
-using-directive or a namespace alias. Derived and indeterminate findings,
+`removed` or `added` finding outside the outcome tier that is not a difference
+on a nomination alone (`verify.md` §4 step 5 R1: a using-directive or a
+namespace alias, by Kiln's key kind). Derived and indeterminate findings,
 ownership and residue are evidence: they are reported, not gated. A reader
-whose only direct findings are using-directives or namespace aliases (each
-nominates a namespace the rule splits) is counted as `nomination_only` and not
-gated: its cure is the planner's pairing, and a use the change would break
-has a finding of its own. For each rejected reader, in order:
+whose only direct findings are nominations is counted as `nomination_only`
+and not gated: a nomination is no outcome, and a use the change would break
+has a finding of its own. Verify agrees: such a reader is in the outcome tier
+when its other findings are waivable, and is classed with the
+indeterminate-only readers otherwise (`verify.md` §7.1 `nominations`). For
+each rejected reader, in order:
 
 1. The edits whose applied spans hold one of its primary error points name the
    subjects to pin, except those already pinned or staying.

@@ -194,3 +194,52 @@ fn wp250_last_round_rejection_freezes_and_never_publishes_it() {
     assert_eq!(get_u64(&summary, "max_rounds"), Some(1), "{summary:?}");
     assert!(get_u64(&summary, "rounds_run").unwrap() > 1, "{summary:?}");
 }
+
+/// The judge publishes only an image with no definitely rejected reader.
+/// `m.cpp` is the WP-438 judged offer; `reader.cpp` is the reduction above,
+/// whose rooted declarator does not parse in the judged image as in the
+/// ordinary one. The judged image is not published, the gate reads the
+/// ordinary one, and `reader.cpp`'s broken edit never reaches the patch.
+#[test]
+fn wp250_judged_image_with_an_unparsable_reader_is_not_published() {
+    let api = "#pragma once
+namespace legacy {
+namespace only_movers {
+inline int mover() { return 2; }
+}
+namespace remarks {
+inline int moved_remark() { return 4; }
+}
+}
+";
+    let reader = format!(
+        "#include \"dep/ro.h\"
+#include \"api.h\"
+using namespace legacy;
+using namespace legacy::only_movers;
+using namespace legacy::remarks;
+{DEFINITION}int reader() {{ return (::legacy::remarks::make().value.v == 3 && mover() == 2) ? 0 : 1; }}
+int other() {{ return legacy::remarks::moved_remark(); }}
+"
+    );
+    let root = test_root("wp250-judged");
+    let summary = wp438_judge::run_with_options(
+        &root,
+        "4",
+        wp438_judge::SOURCE,
+        "",
+        &[("dep/ro.h", RO_H), ("api.h", api), ("reader.cpp", &reader)],
+        &[],
+    );
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
+    let passes: u64 = rounds.iter().filter_map(|r| get_u64(r, "m4.rq.judge.passes")).sum();
+    assert!(passes > 0, "the judge ran: {summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("> ::"), "{patch}");
+    assert!(!patch.contains(&format!("-{}", DEFINITION.trim_end())), "{patch}");
+    let named = gates(&summary)
+        .into_iter()
+        .any(|gate| rejected_mains(gate).iter().any(|main| main.ends_with("reader.cpp")));
+    assert!(named, "a publication record names reader.cpp: {summary:?}");
+    assert_ne!(get_str(&summary, "stop_reason"), Some("verify_rejected"), "{summary:?}");
+}

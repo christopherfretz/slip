@@ -391,6 +391,12 @@ pub struct Output {
     /// beside its causes (`spec/verify.md` §4 step 5, WP-342): one per
     /// key of `all_causes`, in its order.
     pub outcome_keys: Vec<OutcomeKey>,
+    /// The keys whose every unit nominates a namespace for lookup and
+    /// declares nothing (a using-directive, key kind 22, or a namespace
+    /// alias, 19), with that kind; sorted by key, one entry per key. The
+    /// verified-by-outcome tier reads a difference on them as a nomination
+    /// (`spec/verify.md` §4 step 5 R1, WP-250).
+    pub nomination_keys: Vec<(Digest, slip_model::keys::KeyKind)>,
     /// For every unit, the entity as a person would write it
     /// (`verify.md` §6 `name`); sorted by key; empty unless asked.
     pub names: Vec<(Digest, String)>,
