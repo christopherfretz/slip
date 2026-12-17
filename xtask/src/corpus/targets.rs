@@ -61,6 +61,7 @@ const KEYS: &[&str] = &[
     "from",
     "to",
     "tests",
+    "closure_targets",
     "only",
     "owned",
     "readonly",
@@ -111,6 +112,9 @@ pub struct Target {
     pub to: String,
     /// Test binaries: the selection is the union of their link closures.
     pub tests: Vec<String>,
+    /// Extra `CMake` targets whose link closures join the selection and are
+    /// built by the judge without running as test binaries.
+    pub closure_targets: Vec<String>,
     /// Substrings of a unit's path: the selection without tests.
     pub only: Vec<String>,
     pub owned: Vec<String>,
@@ -376,8 +380,9 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             })
         })
     };
-    let (tests, only, owned, readonly, rebuilt, unobserved, moved, stayed) = (
+    let (tests, closure_targets, only, owned, readonly, rebuilt, unobserved, moved, stayed) = (
         list("tests"),
+        list("closure_targets"),
         list("only"),
         list("owned"),
         list("readonly"),
@@ -424,6 +429,33 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             line_of("only"),
             format!("`{name}` has both `tests` and `only`: a selection is one or the other"),
         ));
+    }
+    if !closure_targets.is_empty() {
+        if !only.is_empty() {
+            problems.push(Problem::new(
+                line_of("closure_targets"),
+                format!("`{name}` has both `closure_targets` and `only`"),
+            ));
+        } else if tests.is_empty() {
+            problems.push(Problem::new(
+                line_of("closure_targets"),
+                format!("`{name}.closure_targets` extends a closure, and `{name}` has no `tests`"),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for target in &closure_targets {
+            if !seen.insert(target.as_str()) {
+                problems.push(Problem::new(
+                    line_of("closure_targets"),
+                    format!("`{name}`: `closure_targets` names `{target}` more than once"),
+                ));
+            } else if tests.iter().any(|t| t == target) {
+                problems.push(Problem::new(
+                    line_of("closure_targets"),
+                    format!("`{name}`: `{target}` is in both `tests` and `closure_targets`"),
+                ));
+            }
+        }
     }
     for (key, n) in [("max_rounds", max_rounds), ("jobs", jobs)] {
         if n == Some(0) {
@@ -488,6 +520,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         from,
         to,
         tests,
+        closure_targets,
         only,
         owned,
         readonly,
@@ -800,7 +833,11 @@ pub fn render_list(targets: &[Target]) -> String {
     );
     for t in targets {
         let selection = if !t.tests.is_empty() {
-            format!("tests {}", t.tests.join(" "))
+            if t.closure_targets.is_empty() {
+                format!("tests {}", t.tests.join(" "))
+            } else {
+                format!("tests {} + closure {}", t.tests.join(" "), t.closure_targets.join(" "))
+            }
         } else if !t.only.is_empty() {
             format!("only {}", t.only.join(" "))
         } else {
@@ -1000,6 +1037,11 @@ fn select(
         targets.extend(cl.targets);
         units.extend(cl.units);
     }
+    for extra in &t.closure_targets {
+        let cl = closure::target_closure(model, source_dir, src, extra)?;
+        targets.extend(cl.targets);
+        units.extend(cl.units);
+    }
     for x in &t.excluded {
         if !units.remove(&x.subject) {
             return Err(format!(
@@ -1071,6 +1113,12 @@ pub fn selection_fields(t: &Target, closure_units: usize) -> Vec<(&'static str, 
             ),
         ),
     ];
+    if !t.closure_targets.is_empty() {
+        fields.push((
+            "closure_targets",
+            Value::Array(t.closure_targets.iter().cloned().map(Value::Str).collect()),
+        ));
+    }
     if !t.tests.is_empty() {
         fields.push(("closure_units", Value::Int(i128::try_from(closure_units).unwrap_or(0))));
     }
@@ -2084,24 +2132,44 @@ mod tests {
         let targets = parse(&text).unwrap();
         for name in [
             "support",
+            "tp.dependency-stays",
+            "support.stay-sys",
+            "support.stay-vocab",
+            "support.rename-sys",
+            "lib-support-slice",
+            "lib-ir-slice",
+        ] {
+            assert_eq!(target(&targets, name).state, "planned", "{name}");
+        }
+        // A-series children, B1, and B7 keep broad ownership and stay parked
+        // until narrowed at fan-out.
+        for name in [
             "adt",
             "ir-small",
             "leaves",
             "object",
+            "object.rename-yaml",
             "debuginfo",
             "analysis",
             "passes",
             "codegen",
             "support.dependents-stay",
-            "tp.dependency-stays",
-            "support.stay-sys",
-            "support.stay-vocab",
-            "support.rename-sys",
-            "object.rename-yaml",
-            "lib-support-slice",
-            "lib-ir-slice",
         ] {
-            assert_eq!(target(&targets, name).state, "planned", "{name}");
+            let t = target(&targets, name);
+            assert_eq!(t.state, "parked", "{name}");
+            assert_eq!(t.why.as_deref(), Some("narrowed at fan-out"), "{name}");
+            assert_eq!(t.until.as_deref(), Some("narrowed at fan-out"), "{name}");
+        }
+        // Every target inheriting broad `src/llvm` ownership must be parked
+        // so it cannot trip the run-level closure check on uncompiled subtrees.
+        for t in &targets {
+            if t.owned.iter().any(|o| o == "src/llvm") {
+                assert_eq!(
+                    t.state, "parked",
+                    "{} carries broad src/llvm ownership and must be parked",
+                    t.name
+                );
+            }
         }
         // B5 waits for the `only` directive: no run may record support's
         // migration under its name.
@@ -2113,9 +2181,334 @@ mod tests {
         // The registry row is `corpus support-tests`'s (WP-364) selection,
         // which is now its alias.
         let support = target(&targets, "support");
-        assert_eq!(support.owned, ["src/llvm", "src/third-party/unittest"]);
+        assert_eq!(support.tests, ["SupportTests"]);
+        assert_eq!(support.closure_targets, ["LLVMCore"]);
+        assert!(support.owned.iter().any(|o| o == "src/llvm/lib/IR"));
+        assert!(support.owned.iter().any(|o| o == "src/llvm/lib/Support"));
+        assert!(support.owned.iter().any(|o| o == "src/third-party/unittest"));
         assert!(support.excluded.is_empty(), "Kiln WP-5109 covers gtest-all.cc");
         assert_eq!(super::super::support_tests::TARGET, support.name);
+        // Non-support targets must not inherit `support`'s LLVMCore closure.
+        for name in [
+            "adt",
+            "ir-small",
+            "leaves",
+            "object",
+            "debuginfo",
+            "analysis",
+            "passes",
+            "codegen",
+            "tp.dependency-stays",
+        ] {
+            assert!(target(&targets, name).closure_targets.is_empty(), "{name}");
+        }
+        // B3-B6 are shapes on the [support] closure and intentionally inherit
+        // its LLVMCore closure and narrowed ownership.
+        for name in
+            ["support.stay-sys", "support.stay-vocab", "support.only-sys", "support.rename-sys"]
+        {
+            let child = target(&targets, name);
+            assert_eq!(child.closure_targets, support.closure_targets, "{name}");
+            assert_eq!(child.owned, support.owned, "{name}");
+            assert_eq!(child.readonly, support.readonly, "{name}");
+            assert_eq!(child.unobserved, support.unobserved, "{name}");
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "recorded LLVM SupportTests + LLVMCore codemodel fixture"
+    )]
+    fn recorded_support_codemodel() -> BTreeMap<String, closure::TargetInfo> {
+        let mk = |name: &str, deps: &[&str], compiled: &[&str]| closure::TargetInfo {
+            name: name.to_owned(),
+            dependencies: deps.iter().map(|s| (*s).to_owned()).collect(),
+            compiled: compiled.iter().map(|s| (*s).to_owned()).collect(),
+            artifacts: vec![format!("bin/{name}")],
+            ..Default::default()
+        };
+        [
+            (
+                "st#",
+                mk(
+                    "SupportTests",
+                    &["sup#", "tsup#", "gtest#", "gmain#"],
+                    &["unittests/Support/Casting.cpp", "unittests/Support/Path.cpp"],
+                ),
+            ),
+            ("tsup#", mk("LLVMTestingSupport", &["sup#"], &["lib/Testing/Support/Error.cpp"])),
+            (
+                "sup#",
+                mk(
+                    "LLVMSupport",
+                    &["dem#"],
+                    &["lib/Support/Path.cpp", "lib/Support/BLAKE3/blake3.c"],
+                ),
+            ),
+            ("dem#", mk("LLVMDemangle", &[], &["lib/Demangle/Demangle.cpp"])),
+            (
+                "gtest#",
+                mk(
+                    "llvm_gtest",
+                    &["sup#"],
+                    &[
+                        "/c/llvm/src/third-party/unittest/googletest/src/gtest-all.cc",
+                        "/c/llvm/src/third-party/unittest/googlemock/src/gmock-all.cc",
+                    ],
+                ),
+            ),
+            (
+                "gmain#",
+                mk(
+                    "llvm_gtest_main",
+                    &["gtest#"],
+                    &["/c/llvm/src/third-party/unittest/UnitTestMain/TestMain.cpp"],
+                ),
+            ),
+            (
+                "core#",
+                mk(
+                    "LLVMCore",
+                    &["bf#", "dem#", "rem#", "sup#", "tp#", "igen#"],
+                    &["lib/IR/Value.cpp"],
+                ),
+            ),
+            ("bf#", mk("LLVMBinaryFormat", &["sup#"], &["lib/BinaryFormat/Dwarf.cpp"])),
+            ("rem#", mk("LLVMRemarks", &["bsr#", "sup#"], &["lib/Remarks/RemarkLinker.cpp"])),
+            (
+                "bsr#",
+                mk("LLVMBitstreamReader", &["sup#"], &["lib/Bitstream/Reader/BitstreamReader.cpp"]),
+            ),
+            ("tp#", mk("LLVMTargetParser", &["sup#"], &["lib/TargetParser/Host.cpp"])),
+            ("igen#", mk("intrinsics_gen", &["mtbl#"], &[])),
+            (
+                "mtbl#",
+                mk(
+                    "llvm-min-tblgen",
+                    &["tbl#", "tblb#", "sup#"],
+                    &[
+                        "utils/TableGen/ARMTargetDefEmitter.cpp",
+                        "utils/TableGen/Attributes.cpp",
+                        "utils/TableGen/DirectiveEmitter.cpp",
+                        "utils/TableGen/IntrinsicEmitter.cpp",
+                        "utils/TableGen/RISCVTargetDefEmitter.cpp",
+                        "utils/TableGen/TableGen.cpp",
+                        "utils/TableGen/VTEmitter.cpp",
+                    ],
+                ),
+            ),
+            ("tbl#", mk("LLVMTableGen", &["sup#"], &["lib/TableGen/Record.cpp"])),
+            (
+                "tblb#",
+                mk("LLVMTableGenBasic", &["tbl#"], &["utils/TableGen/Basic/CodeGenIntrinsics.cpp"]),
+            ),
+            // Sibling targets outside SupportTests + LLVMCore:
+            (
+                "cli#",
+                mk(
+                    "CommandLineInitTests",
+                    &["sup#", "gtest#"],
+                    &["unittests/Support/CommandLineInit/CommandLineInitTest.cpp"],
+                ),
+            ),
+            (
+                "dl#",
+                mk(
+                    "DynamicLibraryTests",
+                    &["sup#", "gtest#", "gmain#"],
+                    &[
+                        "unittests/Support/DynamicLibrary/DynamicLibraryTest.cpp",
+                        "unittests/Support/DynamicLibrary/ExportedFuncs.cpp",
+                        "unittests/Support/DynamicLibrary/PipSqueak.cpp",
+                    ],
+                ),
+            ),
+        ]
+        .into_iter()
+        .map(|(id, t)| (id.to_owned(), t))
+        .collect()
+    }
+
+    /// Registry guard for `[support]`: every compiled unit of the recorded
+    /// `SupportTests` + `LLVMCore` closure lies under `owned`, and sibling
+    /// uncompiled C/C++ sources under `owned` (separate test binaries in
+    /// `unittests/Support`, unused upstream gtest mains, non-host platform
+    /// files) are accounted for in `unobserved` (and `readonly` where
+    /// applicable) so the run-level closure check passes.
+    #[test]
+    fn support_owned_closure_covers_uncompiled_subtrees_as_unobserved_and_readonly() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let targets = parse(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+        let support = target(&targets, "support");
+
+        let covered = |path: &str, entries: &[String]| {
+            entries.iter().any(|e| path == e || path.starts_with(&format!("{e}/")))
+        };
+        let model = recorded_support_codemodel();
+
+        let src = Path::new("/c/llvm/src");
+        let source_dir = Path::new("/c/llvm/src/llvm");
+        let build = Path::new("/c/llvm/build");
+        let sel = select(support, &model, build, source_dir, src, b"[]").unwrap();
+
+        // 1. Every compiled unit in SupportTests + LLVMCore is covered by `owned`.
+        for unit in &sel.units {
+            let corpus_rel = format!("src/{unit}");
+            assert!(
+                covered(&corpus_rel, &support.owned),
+                "compiled closure unit `{corpus_rel}` is outside [support].owned"
+            );
+            if !unit.contains("/BLAKE3/") {
+                assert!(
+                    !covered(&corpus_rel, &support.readonly),
+                    "compiled closure unit `{corpus_rel}` is unexpectedly in [support].readonly"
+                );
+                assert!(
+                    !covered(&corpus_rel, &support.unobserved),
+                    "compiled closure unit `{corpus_rel}` is unexpectedly in [support].unobserved"
+                );
+            }
+        }
+
+        // 2. Sibling uncompiled sources under [support].owned are accounted for
+        //    in `unobserved` (and in `readonly` for non-Windows C/C++ files).
+        let uncompiled_sources = [
+            ("src/llvm/unittests/Support/CommandLineInit/CommandLineInitTest.cpp", true),
+            ("src/llvm/unittests/Support/DynamicLibrary/DynamicLibraryTest.cpp", true),
+            ("src/llvm/unittests/Support/DynamicLibrary/ExportedFuncs.cpp", true),
+            ("src/llvm/unittests/Support/DynamicLibrary/PipSqueak.cpp", true),
+            ("src/third-party/unittest/googlemock/src/gmock_main.cc", true),
+            ("src/third-party/unittest/googletest/src/gtest_main.cc", true),
+            ("src/llvm/lib/Support/BLAKE3/blake3_avx2.c", true),
+            ("src/llvm/lib/Support/rpmalloc/rpmalloc.c", true),
+            ("src/llvm/lib/Support/Windows/Path.inc", false),
+            ("src/llvm/lib/TargetParser/Windows/Host.inc", false),
+        ];
+        for (path, must_be_readonly) in uncompiled_sources {
+            assert!(covered(path, &support.owned), "expected `{path}` under [support].owned");
+            assert!(
+                !sel.units.contains(path.strip_prefix("src/").unwrap()),
+                "unexpectedly in closure: `{path}`"
+            );
+            assert!(
+                covered(path, &support.unobserved),
+                "uncompiled owned source `{path}` must be covered by [support].unobserved"
+            );
+            if must_be_readonly {
+                assert!(
+                    covered(path, &support.readonly),
+                    "uncompiled owned source `{path}` must be covered by [support].readonly"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn closure_targets_validation_and_selection() {
+        // Rejected with `only`, without `tests`, on duplicate, or overlapping `tests`.
+        let with_only = "[s]\ncorpus = \"tiny\"\nfrom = \"a\"\nto = \"b\"\nonly = [\"lib/\"]\n\
+                         closure_targets = [\"Extra\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+        assert!(
+            problems(with_only).iter().any(|p| p.contains("both `closure_targets` and `only`"))
+        );
+
+        let no_tests = "[s]\ncorpus = \"tiny\"\nfrom = \"a\"\nto = \"b\"\n\
+                        closure_targets = [\"Extra\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+        assert!(problems(no_tests).iter().any(|p| p.contains("has no `tests`")));
+
+        let dup = "[s]\ncorpus = \"tiny\"\nfrom = \"a\"\nto = \"b\"\ntests = [\"T1\"]\n\
+                   closure_targets = [\"Extra\", \"Extra\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+        assert!(problems(dup).iter().any(|p| p.contains("more than once")));
+
+        let overlap = "[s]\ncorpus = \"tiny\"\nfrom = \"a\"\nto = \"b\"\ntests = [\"T1\"]\n\
+                       closure_targets = [\"T1\"]\ntier = \"manual\"\nstate = \"planned\"\n";
+        assert!(problems(overlap).iter().any(|p| p.contains("both `tests` and `closure_targets`")));
+
+        // Valid target inherits and overrides `closure_targets`, and `select`
+        // unions `tests` and `closure_targets` link closures.
+        let text = "\
+[root]
+corpus = \"tiny\"
+from = \"legacy\"
+to = \"acme\"
+tests = [\"T1\"]
+closure_targets = [\"ExtraLib\"]
+tier = \"landing\"
+state = \"planned\"
+
+[child]
+base = \"root\"
+closure_targets = []
+tier = \"daily\"
+state = \"planned\"
+";
+        assert_eq!(problems(text), Vec::<String>::new());
+        let parsed = parse(text).unwrap();
+        let root = target(&parsed, "root");
+        assert_eq!(root.closure_targets, ["ExtraLib"]);
+        assert!(target(&parsed, "child").closure_targets.is_empty());
+
+        let mut model = BTreeMap::new();
+        model.insert(
+            "t1".to_owned(),
+            closure::TargetInfo {
+                name: "T1".to_owned(),
+                dependencies: vec!["sup".to_owned()],
+                compiled: vec!["unittests/t1.cpp".to_owned()],
+                artifacts: vec!["bin/T1".to_owned()],
+                ..Default::default()
+            },
+        );
+        model.insert(
+            "sup".to_owned(),
+            closure::TargetInfo {
+                name: "Support".to_owned(),
+                dependencies: vec![],
+                compiled: vec!["lib/s.cpp".to_owned()],
+                artifacts: vec!["lib/libSupport.a".to_owned()],
+                ..Default::default()
+            },
+        );
+        model.insert(
+            "extra".to_owned(),
+            closure::TargetInfo {
+                name: "ExtraLib".to_owned(),
+                dependencies: vec!["extra_dep".to_owned()],
+                compiled: vec!["lib/ir.cpp".to_owned()],
+                artifacts: vec!["lib/libExtraLib.a".to_owned()],
+                ..Default::default()
+            },
+        );
+        model.insert(
+            "extra_dep".to_owned(),
+            closure::TargetInfo {
+                name: "ExtraDep".to_owned(),
+                dependencies: vec![],
+                compiled: vec!["lib/rem.cpp".to_owned()],
+                artifacts: vec![],
+                ..Default::default()
+            },
+        );
+        let src = Path::new("/c/tiny/src");
+        let build = Path::new("/c/tiny/build");
+        let db = br#"[
+          {"directory":"/c/tiny/build","command":"cc -c ../src/unittests/t1.cpp","file":"../src/unittests/t1.cpp"},
+          {"directory":"/c/tiny/build","command":"cc -c ../src/lib/s.cpp","file":"../src/lib/s.cpp"},
+          {"directory":"/c/tiny/build","command":"cc -c ../src/lib/ir.cpp","file":"../src/lib/ir.cpp"},
+          {"directory":"/c/tiny/build","command":"cc -c ../src/lib/rem.cpp","file":"../src/lib/rem.cpp"}
+        ]"#;
+        let sel = select(root, &model, build, src, src, db).unwrap();
+        assert_eq!(sel.targets, ["ExtraDep", "ExtraLib", "Support", "T1"]);
+        assert_eq!(
+            sel.units,
+            BTreeSet::from([
+                "lib/ir.cpp".to_owned(),
+                "lib/rem.cpp".to_owned(),
+                "lib/s.cpp".to_owned(),
+                "unittests/t1.cpp".to_owned(),
+            ])
+        );
+        assert!(sel.missing.is_empty());
     }
 
     /// WP-432, spec/harness.md §6.6.1 and spec/edits.md §2.1.
