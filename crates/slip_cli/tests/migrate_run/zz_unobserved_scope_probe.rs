@@ -123,3 +123,87 @@ fn zz_unobserved_prefix_does_not_cover_name_sibling() {
     assert!(se.contains("closure_gap:") && se.contains("winx/impl.inc"), "{se}");
     assert!(!root.join("final.patch").exists());
 }
+
+/// Round 5: `def.cpp` is an entry of the compile database, but one the plan
+/// excludes (built by `clang-cl`, an unsupported compiler: `plan.excluded`,
+/// not `plan.observers`). Like a deselected entry, it is a configuration the
+/// database observes, so `--unobserved` must not waive it. Without
+/// `--unobserved` the run refuses (unread owned file). Expected with it: rc 2
+/// naming def.cpp. On failure the probe prints the patch.
+#[test]
+fn zz_unobserved_excluded_database_entry_does_not_escape_closure_check() {
+    let root = test_root("zz-unobs-excluded-entry");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("h.h"), H).unwrap();
+    fs::write(src.join("user.cpp"), USER).unwrap();
+    fs::write(src.join("def.cpp"), DEF).unwrap();
+    let dir_s = src.to_string_lossy();
+    let cc = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+    let cdb = src.join("compile_commands.json");
+    fs::write(
+        &cdb,
+        format!(
+            "[\n  {{\"directory\": \"{dir_s}\", \"file\": \"{dir_s}/user.cpp\", \"arguments\": \
+             [\"{cc}\", \"-std=c++20\", \"-I{dir_s}\", \"-c\", \"{dir_s}/user.cpp\"]}},\n  \
+             {{\"directory\": \"{dir_s}\", \"file\": \"{dir_s}/def.cpp\", \"arguments\": \
+             [\"clang-cl\", \"/std:c++20\", \"/c\", \"{dir_s}/def.cpp\"]}}\n]\n"
+        ),
+    )
+    .unwrap();
+    let run = |label: &str, unobserved: bool| {
+        let mut args = os(&["migrate", "run", "--db"]);
+        args.push(cdb.as_os_str().into());
+        args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+        args.push(src.as_os_str().into());
+        if unobserved {
+            args.push("--unobserved".into());
+            args.push(src.join("def.cpp").into_os_string());
+        }
+        for (flag, name) in [
+            ("--store", "store"),
+            ("--rounds-dir", "rounds"),
+            ("--summary", "summary.json"),
+            ("--vfs", "vfs.json"),
+            ("--patch", "final.patch"),
+        ] {
+            args.push(flag.into());
+            args.push(root.join(format!("{label}-{name}")).into_os_string());
+        }
+        args.extend(os(&["-j", "1"]));
+        run_slip_env(&args, Some("1"))
+    };
+    // Control: without --unobserved the excluded entry is an unread owned file.
+    let (rc0, so0, se0) = run("plain", false);
+    assert_eq!(rc0, 2, "control: stdout={so0}\nstderr={se0}");
+    assert!(se0.contains("closure_gap:") && se0.contains("def.cpp"), "control: {se0}");
+    let (rc, so, se) = run("unobs", true);
+    if rc == 0 {
+        let patch = fs::read_to_string(root.join("unobs-final.patch")).unwrap_or_default();
+        let summary = fs::read_to_string(root.join("unobs-summary.json")).unwrap_or_default();
+        let unobs = json::parse(summary.as_bytes())
+            .ok()
+            .map(|s| strs(&s, "unobserved_files"))
+            .unwrap_or_default();
+        let out = oracle::oracle()
+            .link()
+            .arg("-std=c++20")
+            .arg(format!("-I{}", src.display()))
+            .arg("-ivfsoverlay")
+            .arg(root.join("unobs-vfs.json"))
+            .arg(src.join("user.cpp"))
+            .arg(src.join("def.cpp"))
+            .arg("-o")
+            .arg(root.join("prog-db"))
+            .output()
+            .unwrap();
+        panic!(
+            "excluded database entry def.cpp declared --unobserved: run did not refuse (rc 0); \
+             unobserved_files={unobs:?}; link of the database's units {:?}:\n{}\npatch:\n{patch}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("def.cpp"), "{se}");
+}
