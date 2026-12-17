@@ -77,22 +77,7 @@ pub(super) fn collect(
             let mut fates: Vec<MacroOpeningFate> = answer
                 .map(|(_, fate)| match fate {
                     Fate::Delivered { at } => {
-                        if let Some(&decl) = named.get(&at) {
-                            if namespaces.path_with_anon(ast, decl) != namespaces.rule.from {
-                                return MacroOpeningFate::OtherRole;
-                            }
-                            if let Some(extent) = ast.decl_extents.get(decl)
-                                && let Some((file, offset)) = opening_start(sm, extent.full)
-                                && files.is_owned(file)
-                                && let Some(path) = files.path(file)
-                            {
-                                roots.push(decl);
-                                return MacroOpeningFate::Root { file: path.to_vec(), offset };
-                            }
-                            MacroOpeningFate::Unrecorded
-                        } else {
-                            MacroOpeningFate::OtherRole
-                        }
+                        delivered(unit, named.get(&at).copied(), namespaces, files, &mut roots)
                     }
                     Fate::Pasted { .. } => MacroOpeningFate::Pasted,
                     Fate::Stringized { .. } => MacroOpeningFate::Stringized,
@@ -106,15 +91,7 @@ pub(super) fn collect(
                 && let Some(witness) =
                     certify_header(unit, &namespaces.rule.to, &roots, token.span.lo, &path)
             {
-                for fate in &mut fates {
-                    if let MacroOpeningFate::Root { file, offset } = fate {
-                        *fate = MacroOpeningFate::CertifiedRoot {
-                            file: std::mem::take(file),
-                            offset: *offset,
-                            witness: witness.clone(),
-                        };
-                    }
-                }
+                certify_roots(&mut fates, &witness);
             }
             let uses = by_file.entry(path).or_default();
             let (lo, hi) = (u64::from(lo), u64::from(hi));
@@ -136,6 +113,45 @@ pub(super) fn collect(
         }
     }
     by_file
+}
+
+/// The fate of a body token delivered as the name of the namespace definition
+/// `decl` (`None`: no definition's name): a root opening of an owned file, whose
+/// declaration joins `roots`, or another role.
+fn delivered(
+    unit: &Unit<'_>,
+    decl: Option<DeclId>,
+    namespaces: &mut NsCache<'_>,
+    files: &mut FileCache<'_>,
+    roots: &mut Vec<DeclId>,
+) -> MacroOpeningFate {
+    let (ast, sm) = (unit.ast(), unit.sm());
+    let Some(decl) = decl else { return MacroOpeningFate::OtherRole };
+    if namespaces.path_with_anon(ast, decl) != namespaces.rule.from {
+        return MacroOpeningFate::OtherRole;
+    }
+    if let Some(extent) = ast.decl_extents.get(decl)
+        && let Some((file, offset)) = opening_start(sm, extent.full)
+        && files.is_owned(file)
+        && let Some(path) = files.path(file)
+    {
+        roots.push(decl);
+        return MacroOpeningFate::Root { file: path.to_vec(), offset };
+    }
+    MacroOpeningFate::Unrecorded
+}
+
+/// Marks every root delivery in `fates` certified under `witness` (WP-258).
+fn certify_roots(fates: &mut [MacroOpeningFate], witness: &MacroWitness) {
+    for fate in fates {
+        if let MacroOpeningFate::Root { file, offset } = fate {
+            *fate = MacroOpeningFate::CertifiedRoot {
+                file: std::mem::take(file),
+                offset: *offset,
+                witness: witness.clone(),
+            };
+        }
+    }
 }
 
 /// Kiln's answer for renaming the replacement-list token at `site`, written in the
