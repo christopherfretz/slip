@@ -33,6 +33,7 @@ use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
 use crate::args::WorkerArgs;
 use crate::image::Image;
+use crate::migrate_run::placement;
 use crate::verify_job::{Params, verify_caching_diagnostics};
 
 pub mod post;
@@ -63,6 +64,8 @@ pub struct MigratePlanWorker {
     pub transform_id: Digest,
     pub sites_dir: Option<std::path::PathBuf>,
     pub judge_sites: bool,
+    placement: Option<placement::Pass>,
+    fact_placement: Option<placement::Pass>,
 }
 
 /// The map task (`spec/model.md` §8.5): one observer through Kiln's front
@@ -87,6 +90,7 @@ pub struct MapTask {
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
     survey_cover_records: bool,
+    survey_placement: Option<(std::path::PathBuf, placement::Pass)>,
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
     /// under the stored basis (`docs/wp/WP-272.md`, N-D2).
     migrate_plan: Option<MigratePlanWorker>,
@@ -299,6 +303,7 @@ impl Task for MapTask {
                 self.survey_cover_records,
                 rule,
                 (*files_id, ownership),
+                self.survey_placement.as_ref().map(|(dir, pass)| (dir.as_path(), pass)),
                 store,
                 &mut self.published,
             );
@@ -565,17 +570,31 @@ fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
 /// this process's own image and the job's `Ownership` blob `files_id` (design 254r2
 /// §1.2; no `made_by` when the image cannot be read, and such a shard is never reused).
 /// A DECL request reuses this parse for the additional unruled cover records walk.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "writes survey facts, digests, and placement evidence after one parse"
+)]
 fn map_shard_survey(
     observer: &Observer,
     round: u64,
     cover_records: bool,
     rule: &MigrateRule,
     (files_id, ownership): (Digest, &Ownership),
+    placement: Option<(&std::path::Path, &placement::Pass)>,
     store: &Store,
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
+    if let Some((dir, pass @ placement::Pass::Check(..))) = placement {
+        return map_placement_check(observer, round, Some(dir), pass);
+    }
     let identity = |path: &[u8]| path.to_vec();
     let mut parse = ParseOptions::default();
+    let options = placement.map(|(_, pass)| pass.options());
+    let checks = placement.and_then(|(_, pass)| pass.policy());
+    parse.placement = options.as_ref();
+    parse.resolve_skipped_includes = options.is_some();
+    parse.placement_checks = checks.as_ref();
     parse.lookups = true;
     parse.written = true;
     parse.pp_record = true;
@@ -618,14 +637,23 @@ fn map_shard_survey(
                 Ok::<_, String>((digest_out, obs_facts, records))
             })?
         });
-        (walked, places)
+        let evidence = placement.map(|(_, pass)| pass.evidence(unit));
+        (walked, places, evidence)
     })?;
-    let (walked, places) = ran.map_or((None, None), |(w, p)| (w, p));
+    let (walked, places, evidence) = ran.unwrap_or((None, None, None));
     if let Some(inputs) = &shard.inputs
         && let Some((missed, found)) = places
     {
         shard.found = Some(crate::negatives::record(found, inputs)?);
         shard.negatives = Some(missed);
+    }
+    if shard.outcome.status == Status::Ok
+        && let Some(((dir, pass), evidence)) = placement.zip(evidence)
+    {
+        evidence.publish(dir, &observer.id)?;
+        if pass.discovering() {
+            return Ok(shard);
+        }
     }
     let (output, obs_facts, cover_records) = match walked {
         Some(Ok(pair)) => pair,
@@ -804,6 +832,25 @@ pub(crate) fn decode_site_proposals(
     Ok(out)
 }
 
+fn map_placement_check(
+    observer: &Observer,
+    round: u64,
+    dir: Option<&std::path::Path>,
+    pass: &placement::Pass,
+) -> Result<Shard, String> {
+    let mut parse = ParseOptions::default();
+    parse.pp_record = true;
+    parse.resolve_skipped_includes = true;
+    let (shard, evidence) =
+        parse_observer_with(observer, Phase::Map, round, parse, |unit| pass.evidence(unit))?;
+    if shard.outcome.status == Status::Ok
+        && let Some((dir, evidence)) = dir.zip(evidence)
+    {
+        evidence.publish(dir, &observer.id)?;
+    }
+    Ok(shard)
+}
+
 /// Harness-only round >= 1 migration map job (`docs/wp/WP-272.md`, N-D2): extracts
 /// raw facts and runs product `plan_unit_for_harness` (`plan_blocks` + `requalify::survey`)
 /// under the stored basis.
@@ -819,6 +866,9 @@ fn map_shard_migrate_plan(
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
     slip_refactor::relocate::harness::require_harness_gate()?;
+    if let Some(pass @ placement::Pass::Check(..)) = &mp.placement {
+        return map_placement_check(observer, round, mp.sites_dir.as_deref(), pass);
+    }
     let basis_bytes = store
         .read_blob(&mp.basis_id)
         .map_err(|e| format!("cannot read basis {}: {e}", mp.basis_id))?
@@ -828,28 +878,29 @@ fn map_shard_migrate_plan(
     let part_loader = StoreBasisLoader(store);
 
     let identity = |path: &[u8]| path.to_vec();
+    let placement_options = mp.placement.as_ref().map(placement::Pass::options);
+    let placement_checks = mp.placement.as_ref().and_then(placement::Pass::policy);
+    let fact_options = mp.fact_placement.as_ref().map(placement::Pass::options);
     let mut parse = ParseOptions::default();
+    parse.placement = placement_options.as_ref();
+    parse.resolve_skipped_includes = placement_options.is_some() || fact_options.is_some();
+    parse.placement_checks = placement_checks.as_ref();
+    parse.fact_placement = fact_options.as_ref().map(|options| slip_kiln::PlacementPolicy {
+        options,
+        checks: mp.fact_placement.as_ref().and_then(placement::Pass::policy),
+    });
     parse.lookups = negatives;
     parse.written = true;
     parse.pp_record = true;
     parse.odr_uses = true;
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
+    let discovering = mp.placement.as_ref().is_some_and(placement::Pass::discovering);
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
         });
-        let walked: Option<
-            Result<
-                (
-                    slip_digest::Output,
-                    ObserverFacts,
-                    slip_refactor::relocate::MigratePlan,
-                    slip_refactor::relocate::requalify::Survey,
-                ),
-                String,
-            >,
-        > = (unit.errors() == 0).then(|| {
+        let walked = (unit.errors() == 0).then(|| {
             with_input(unit, &identity, |input| {
                 let rules = RuleTable::new(vec![rule.to_key_rule()])
                     .map_err(|e| format!("rule table: {e}"))?;
@@ -863,16 +914,21 @@ fn map_shard_migrate_plan(
                     }
                     Vec::new()
                 };
-                let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
-                let options = slip_refactor::relocate::digest_options(&rules, &ro);
-                let digest_out = slip_digest::digest(input, &options);
-                let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
-                    unit,
-                    &digest_out,
-                    rule,
-                    ownership,
-                    &classify_path,
-                )?;
+                let facts = (!discovering)
+                    .then(|| {
+                        let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
+                        let options = slip_refactor::relocate::digest_options(&rules, &ro);
+                        let digest_out = slip_digest::digest(input, &options);
+                        let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
+                            unit,
+                            &digest_out,
+                            rule,
+                            ownership,
+                            &classify_path,
+                        )?;
+                        Ok::<_, String>((digest_out, obs_facts))
+                    })
+                    .transpose()?;
                 let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_judge_sites(
                     unit,
                     rule,
@@ -883,12 +939,15 @@ fn map_shard_migrate_plan(
                     &classify_path,
                     mp.judge_sites,
                 )?;
-                Ok((digest_out, obs_facts, plan, rq))
+                Ok::<_, String>(
+                    facts.map(|(digest_out, obs_facts)| (digest_out, obs_facts, plan, rq)),
+                )
             })?
         });
-        (walked, places)
+        let evidence = mp.placement.as_ref().map(|pass| pass.evidence(unit));
+        (walked, places, evidence)
     })?;
-    let (walked, places) = ran.map_or((None, None), |(w, p)| (w, p));
+    let (walked, places, placement_evidence) = ran.unwrap_or_default();
     if negatives
         && let Some(inputs) = &shard.inputs
         && let Some((missed, found)) = places
@@ -896,12 +955,14 @@ fn map_shard_migrate_plan(
         shard.found = Some(crate::negatives::record(found, inputs)?);
         shard.negatives = Some(missed);
     }
-    let (output, obs_facts, plan, rq) = match walked {
-        Some(Ok(quad)) => quad,
-        Some(Err(e)) => return Err(e),
-        None => return Ok(shard),
-    };
+    let walked = walked.transpose()?.flatten();
     if shard.outcome.status == Status::Ok {
+        if let Some((dir, evidence)) = mp.sites_dir.as_deref().zip(placement_evidence) {
+            evidence.publish(dir, &observer.id)?;
+        }
+        let Some((output, obs_facts, plan, rq)) = walked else {
+            return Ok(shard);
+        };
         let mut by_name: BTreeMap<String, u64> = BTreeMap::new();
         for c in shard.counters.drain(..) {
             by_name.insert(c.name, c.value);
@@ -1168,14 +1229,30 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let migrate_plan = match (args.migrate_basis, args.migrate_transform) {
-        (Some(basis_id), Some(transform_id)) => Some(MigratePlanWorker {
-            basis_id,
-            transform_id,
-            sites_dir: args.migrate_sites_dir.clone(),
-            judge_sites: args.migrate_judge_sites,
-        }),
-        _ => None,
+    let placement = |dir| match args.migrate_sites_dir.as_deref() {
+        Some(sites) => placement::Pass::read(&sites.join(dir)),
+        None => Ok(None),
+    };
+    let (placement, fact_placement) = match (placement(""), placement("placement-facts")) {
+        (Ok(placement), Ok(facts)) => (placement, facts),
+        (Err(err), _) | (_, Err(err)) => {
+            let _ = writeln!(std::io::stderr(), "slip __worker: placement request: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (migrate_plan, survey_placement) = match (args.migrate_basis, args.migrate_transform) {
+        (Some(basis_id), Some(transform_id)) => (
+            Some(MigratePlanWorker {
+                basis_id,
+                transform_id,
+                sites_dir: args.migrate_sites_dir.clone(),
+                judge_sites: args.migrate_judge_sites,
+                placement,
+                fact_placement,
+            }),
+            None,
+        ),
+        _ => (None, args.migrate_sites_dir.clone().zip(placement)),
     };
     if survey_rule.is_some() {
         // Design 254r2 §1.2: the image is read once, at process start.
@@ -1183,6 +1260,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     }
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
+    task.map.survey_placement = survey_placement;
     task.verify.abi.clone_from(&args.abi);
     task.verify.closed_world = args.closed_world;
     task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
