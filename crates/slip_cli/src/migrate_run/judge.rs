@@ -35,7 +35,7 @@ use crate::transform::reduce::{JudgeClaims, reduce_round_with_claims};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
 /// Keeps internal judge map and verify shards outside ordinary rounds.
-const FIRST_JUDGE_ROUND: u64 = 1 << 63;
+pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 
 pub(super) struct Driver {
     next_round: u64,
@@ -73,6 +73,16 @@ impl Driver {
         let rechecked = self.rechecked(report, tracks);
         repairs.limit_fallback(pass_number < budget && rechecked, committed, &self.pending_pairs);
         rechecked
+    }
+
+    /// The next internal verify round, shared by judge passes and the
+    /// publication gate.
+    pub fn take_round(&mut self) -> Result<u64> {
+        let round = self.next_round;
+        self.next_round = round
+            .checked_add(1)
+            .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+        Ok(round)
     }
 
     pub fn accept_pairs(&mut self) -> impl Iterator<Item = judge_pairs::Origin> {
@@ -180,6 +190,8 @@ pub(super) struct Basis<'a> {
     pub plan_id: Digest,
     pub selected: &'a [Observer],
     pub selection: &'a [usize],
+    /// Readers the publication gate froze, read as failed maps.
+    pub withheld: &'a BTreeSet<Digest>,
     pub request: (Digest, &'a Transform),
     pub round: u64,
     pub args: &'a MigrateRunArgs,
@@ -294,10 +306,7 @@ impl Basis<'_> {
                 declared = Some((id, decl));
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
-            let round = driver.next_round;
-            driver.next_round = round
-                .checked_add(1)
-                .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+            let round = driver.take_round()?;
             let args = VerifyArgs {
                 plan: OsString::from(self.plan_id.to_string()),
                 round,
@@ -399,7 +408,8 @@ impl Basis<'_> {
             {
                 return Ok((None, counts));
             }
-            if accepted && !preview {
+            // A reader rejected outright is never published (WP-250).
+            if accepted && !preview && report.migration_definite_rejections().rejected.is_empty() {
                 self.publish(&set, set_id)?;
                 let pass = counts.passes.last().expect("just recorded");
                 counts.plan = pass.plan;
@@ -470,6 +480,7 @@ impl Basis<'_> {
             self.args.run.jobs.unwrap_or(1).max(1),
             None,
             Some(&JudgeClaims { alternatives: &alternatives, preview }),
+            Some(self.withheld),
         )
         .map_err(crate::transform::failure)?;
         Ok((id, set))
@@ -484,7 +495,7 @@ impl Basis<'_> {
         Ok(())
     }
 
-    fn ready_pre_image(&self, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
+    pub(super) fn ready_pre_image(&self, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
         // The survey has the forward namespace rule. Verify compares the
         // post-image under its inverse rule against an ordinary unruled map.
         if driver.pre_ready.is_none() {
@@ -887,6 +898,7 @@ mod tests {
             plan_id: ordinary.plan,
             selected: &[],
             selection: &[],
+            withheld: &BTreeSet::new(),
             request: (ordinary.transform, &transform),
             round: ordinary.round,
             args: &args,

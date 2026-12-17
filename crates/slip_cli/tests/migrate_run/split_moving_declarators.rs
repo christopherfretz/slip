@@ -406,11 +406,11 @@ int main() {
 
 #[test]
 fn retained_declarator_behind_refused_opening_certifies_cleanly() {
-    // A retained (Side::S) declarator behind a refused macro opening takes the
-    // ordinary `image_spelling` path rather than `DeclaratorPlacementUnknown`
-    // (`world.retained_openings()` is `None` and `refuse_wrapped_retained` is
-    // `false` whenever `has_refused_openings`), so it needs no DPU deferral and
-    // certifies cleanly under Clang and strict Verify once the opening settles.
+    // A retained (Side::S) declarator behind a refused macro opening has no
+    // exact-site proof in the first round, and a new leading `::` before its
+    // declarator-id could continue the type's nested-name (WP-250). It is
+    // deferred as `DeclaratorPlacementUnknown`, then certified by Kiln once
+    // the opening settles, cleanly under Clang and strict Verify.
     const RO: &str = "#pragma once
 namespace legacy {
 namespace yaml {
@@ -445,7 +445,10 @@ int main() { ::legacy::yaml::Fixed f; return (f.run() == 5 && ::legacy::yaml::ok
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(0), "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(1), "{summary:?}");
+    let deferred = get_field(&rounds[0], "block_refusals").unwrap();
+    assert_eq!(get_u64(deferred, "declarator_placement_unknown"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
     assert!(patch.contains("+int ::legacy::yaml::Fixed::run()"), "{patch}");
     assert!(!patch.contains("acme::yaml::Fixed"), "{patch}");
     wp343_verified("retained-behind-refused-opening", &report, &patch);

@@ -2,7 +2,7 @@
 //! (`spec/edits.md` §5.7, §7.4, §10.4), and the round a stage command
 //! works on: its request and the observers its map phase selected.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -28,6 +28,9 @@ pub struct StoreShards<'a> {
     files: Vec<String>,
     alternatives: Option<&'a BTreeMap<Digest, Vec<ClaimAlternative>>>,
     judge_preview: bool,
+    /// Observers read as unparsed whatever their shard holds (WP-250: a
+    /// reader the publication gate froze).
+    withheld: Option<&'a BTreeSet<Digest>>,
 }
 
 impl<'a> StoreShards<'a> {
@@ -55,7 +58,14 @@ impl<'a> StoreShards<'a> {
             files,
             alternatives: None,
             judge_preview: false,
+            withheld: None,
         }
+    }
+
+    /// Read the shards of `withheld` observers as unparsed.
+    pub(crate) fn withholding(mut self, withheld: Option<&'a BTreeSet<Digest>>) -> Self {
+        self.withheld = withheld;
+        self
     }
 
     pub(crate) fn with_alternatives(
@@ -76,6 +86,9 @@ impl<'a> StoreShards<'a> {
 
 impl slip_reduce::Shards for StoreShards<'_> {
     fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
+        if self.withheld.is_some_and(|w| w.contains(&self.observers[index])) {
+            return Ok(None);
+        }
         self.store
             .read_shard(&self.plan, Phase::Map, self.round, &self.observers[index])
             .map_err(|e| e.to_string())

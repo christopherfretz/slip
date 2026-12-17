@@ -1,0 +1,194 @@
+//! WP-250: a stop publishes only an image verify has read. A unit whose
+//! post-image does not parse never reaches `final.patch`: its edits are
+//! pinned or the unit is frozen, and the other units still publish.
+use super::*;
+
+/// Reduced from `lib/Remarks/YAMLRemarkParser.cpp`: an out-of-line
+/// definition whose return type ends in a template argument list, reached
+/// through `using namespace` directives that one of the moves retargets.
+const RO_H: &str = "#pragma once
+namespace legacy {
+template <class T> struct Expected { T value; };
+namespace remarks {
+struct P { int v; };
+Expected<P> make();
+}
+}
+";
+
+const DEFINITION: &str = "Expected<P> remarks::make() { return Expected<P>{P{3}}; }\n";
+
+fn run(tag: &str, files: &[(&str, &str)], tus: &[&str], options: &[&str]) -> (String, Value) {
+    let root = test_root(&format!("wp250-{tag}"));
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    for (path, text) in files {
+        fs::write(src.join(path), text).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), tus);
+    let policy = root.join("policy.txt");
+    fs::write(&policy, "").unwrap();
+    let (patch, vfs, summary) =
+        (root.join("final.patch"), root.join("vfs.json"), root.join("summary.json"));
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    args.extend(os(options));
+    for (flag, path) in [
+        ("--db", cdb.as_path()),
+        ("--owned", &src),
+        ("--readonly", &dep),
+        ("--policy", &policy),
+        ("--store", &root.join("store")),
+        ("--patch", &patch),
+        ("--vfs", &vfs),
+        ("--declared", &root.join("declared.decl")),
+        ("--summary", &summary),
+        ("--relative-to", &src),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{tag}: migrate run: {out}\n{err}");
+    let patch_text = fs::read_to_string(&patch).unwrap();
+    wp343_compile_image(tag, &src, &vfs, tus, &patch_text);
+    (patch_text, json::parse(&fs::read(&summary).unwrap()).unwrap())
+}
+
+fn gates(summary: &Value) -> Vec<&Value> {
+    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!("{summary:?}") };
+    rounds.iter().filter_map(|round| get_field(round, "publication")).collect()
+}
+
+fn rejected_mains(gate: &Value) -> Vec<String> {
+    let Some(Value::Array(rows)) = get_field(gate, "rejected") else { panic!("{gate:?}") };
+    rows.iter().map(|row| get_str(row, "main").unwrap().to_owned()).collect()
+}
+
+#[test]
+fn wp250_rooted_declarator_after_a_template_argument_list_is_not_emitted() {
+    // `using namespace legacy::only_movers` is retargeted. A new leading
+    // `::` on `remarks::make` would read `Expected<P> ::legacy::...`, which
+    // continues the return type's nested-name and does not parse.
+    let api = "#pragma once
+namespace legacy {
+namespace only_movers {
+inline int mover() { return 2; }
+}
+namespace remarks {
+inline int moved_remark() { return 4; }
+}
+}
+";
+    let main = format!(
+        "#include \"dep/ro.h\"
+#include \"api.h\"
+using namespace legacy;
+using namespace legacy::only_movers;
+using namespace legacy::remarks;
+{DEFINITION}int main() {{ return (::legacy::remarks::make().value.v == 3 && mover() == 2) ? 0 : 1; }}
+"
+    );
+    let other = "#include \"api.h\"
+int z() { return legacy::only_movers::mover() + legacy::remarks::moved_remark(); }
+";
+    let (patch, summary) = run(
+        "declarator",
+        &[("dep/ro.h", RO_H), ("api.h", api), ("main.cpp", &main), ("other.cpp", other)],
+        &["main.cpp", "other.cpp"],
+        &[],
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(!patch.contains("> ::"), "{patch}");
+    // The definition keeps its spelling: no line of it is removed.
+    assert!(!patch.contains(&format!("-{}", DEFINITION.trim_end())), "{patch}");
+    assert!(patch.contains("acme::remarks::moved_remark()"), "{patch}");
+    // Every gate read the image and rejected nothing: no freeze was needed.
+    let gates = gates(&summary);
+    assert!(!gates.is_empty(), "{summary:?}");
+    for gate in gates {
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)), "{gate:?}");
+        assert!(rejected_mains(gate).is_empty(), "{gate:?}");
+    }
+}
+
+/// `main.cpp` reads `moved_remark` through a read-only header no edit can
+/// requalify, so its post-image does not parse while the function moves.
+/// `other.cpp` also moves `tools::tool`, which `main.cpp` never reads.
+fn unparsable_reader() -> Vec<(&'static str, String)> {
+    vec![
+        ("dep/ro.h", RO_H.to_owned()),
+        ("dep/use.h", "#pragma once\ninline int use_it() { return remarks::moved_remark(); }\n".to_owned()),
+        (
+            "api.h",
+            "#pragma once\nnamespace legacy {\nnamespace remarks {\ninline int moved_remark() { return 4; }\n}\n}\n"
+                .to_owned(),
+        ),
+        (
+            "tools.h",
+            "#pragma once\nnamespace legacy {\nnamespace tools {\ninline int tool() { return 2; }\n}\n}\n"
+                .to_owned(),
+        ),
+        (
+            "main.cpp",
+            format!(
+                "#include \"dep/ro.h\"
+#include \"api.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+#include \"dep/use.h\"
+{DEFINITION}int main() {{ return (::legacy::remarks::make().value.v == 3 && use_it() == 4) ? 0 : 1; }}
+"
+            ),
+        ),
+        (
+            "other.cpp",
+            "#include \"api.h\"
+#include \"tools.h\"
+int z() { return legacy::tools::tool() + legacy::remarks::moved_remark(); }
+"
+            .to_owned(),
+        ),
+    ]
+}
+
+fn assert_frozen_and_the_rest_published(tag: &str, options: &[&str]) -> Value {
+    let files = unparsable_reader();
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let (patch, summary) = run(tag, &files, &["main.cpp", "other.cpp"], options);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    // The rejected unit's edits never reach the patch, and the move it
+    // broke through the shared header is pinned; the rest publishes.
+    assert!(!patch.contains("main.cpp"), "{patch}");
+    assert!(!patch.contains("acme::remarks"), "{patch}");
+    assert!(patch.contains("+int z() { return acme::tools::tool()"), "{patch}");
+    let gates = gates(&summary);
+    let first = gates.first().expect("a gate ran");
+    assert!(rejected_mains(first).iter().any(|m| m.ends_with("main.cpp")), "{first:?}");
+    assert_eq!(get_u64(first, "frozen_added"), Some(1), "{first:?}");
+    let last = gates.last().unwrap();
+    assert!(rejected_mains(last).is_empty(), "{last:?}");
+    let Some(Value::Array(frozen)) = get_field(&summary, "frozen_observers") else {
+        panic!("{summary:?}")
+    };
+    assert_eq!(frozen.len(), 1, "{summary:?}");
+    assert_eq!(get_str(&frozen[0], "cause"), Some("verify_rejected"), "{summary:?}");
+    summary
+}
+
+#[test]
+fn wp250_unparsable_reader_is_frozen_and_the_rest_publishes() {
+    let summary = assert_frozen_and_the_rest_published("frozen", &[]);
+    let gates = gates(&summary);
+    // Frozen first; still rejected through the shared header, so the
+    // entities edited in the files it reads are pinned.
+    assert!(gates.iter().any(|g| get_u64(g, "pins_added").unwrap_or(0) > 0), "{summary:?}");
+}
+
+#[test]
+fn wp250_last_round_rejection_freezes_and_never_publishes_it() {
+    // One round: the gate's first rejection is in the last planned round.
+    // It freezes the unit and plans again rather than publish it.
+    let summary = assert_frozen_and_the_rest_published("last-round", &["--max-rounds", "1"]);
+    assert_eq!(get_u64(&summary, "max_rounds"), Some(1), "{summary:?}");
+    assert!(get_u64(&summary, "rounds_run").unwrap() > 1, "{summary:?}");
+}

@@ -585,6 +585,11 @@ fn pieces_of(
         return Err(R::QualifierCountMismatch.into());
     }
     if ask.head {
+        // A head's replacement is always led by `::`, and no exact-site
+        // declarator proof exists for a head site.
+        if !global && function_or_variable_declarator(ast, ask.terminal) {
+            return Err(Reason::DeclaratorPlacementUnknown.into());
+        }
         let rung = if form == Form::Reroot { JudgeRung::Reroot } else { JudgeRung::Rooted };
         return head_pieces(ask, &components[..components.len() - 1], global, form, side, view)
             .map(|spelling| BuiltSpelling::certified(spelling, rung));
@@ -603,8 +608,8 @@ fn pieces_of(
         return macro_split_spelling(ask, anchor, components.len() - 1);
     }
     let unqualified = components.len() == 1 && !global;
-    let is_moving_declarator =
-        side == Side::M && function_or_variable_declarator(ast, ask.terminal);
+    let is_declarator = function_or_variable_declarator(ast, ask.terminal);
+    let is_moving_declarator = side == Side::M && is_declarator;
     let needs_declarator_proof = is_moving_declarator && !global;
     let exact_spelling = |anchor: AnchorPiece| {
         exact_declarator_spelling(
@@ -665,6 +670,12 @@ fn pieces_of(
             return split_declarator(ask, session, side, view, components.len() - 1, anchor)
                 .map(BuiltSpelling::declarator)
                 .map_err(Why::from);
+        }
+        // A new leading `::` before a declarator-id can continue the type
+        // specifier's nested-name (`Expected<T> ::ns::f()`), on either side.
+        // Only Kiln's exact-site proof admits it.
+        if is_declarator {
+            return Err(Reason::DeclaratorPlacementUnknown.into());
         }
     }
     let rung_n = match (form, lead && !global) {

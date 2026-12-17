@@ -243,6 +243,28 @@ fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 8], String> 
     Ok(counts)
 }
 
+/// The `changed`, `removed` and `added` findings of a verdict, and of them
+/// the listed ones on a namespace nomination: a using-directive or a
+/// namespace alias (WP-250's publication gate).
+fn direct_findings(verdict: &Verdict, counts: &[u64; 8]) -> (u64, u64) {
+    const DIRECT: [FindingKind; 3] =
+        [FindingKind::Changed, FindingKind::Removed, FindingKind::Added];
+    let direct = DIRECT.into_iter().map(|kind| counts[kind_index(kind)]).sum();
+    let directives = verdict
+        .findings
+        .iter()
+        .filter(|f| DIRECT.contains(&f.kind))
+        .filter(|f| {
+            f.location.as_ref().is_some_and(|w| {
+                [&w.pre, &w.post]
+                    .iter()
+                    .any(|site| matches!(site.node.as_str(), "using_directive" | "namespace_alias"))
+            })
+        })
+        .count() as u64;
+    (direct, directives)
+}
+
 /// §7.1, §7.2 (WP-342): a shard's section 49 agrees with its verdict and
 /// counters: every finding is `derived_indeterminate` and waived, and
 /// `verify.outcome.waived` is the section's `keys`; a shard without the
@@ -539,6 +561,12 @@ struct NotVerified {
     findings: u64,
     indeterminate: u64,
     listed: u64,
+    /// Of `findings`, the `changed`, `removed` and `added` ones: a unit of
+    /// the program itself, not derived and not indeterminate (WP-250).
+    direct: u64,
+    /// Of `direct`, the listed ones whose unit is a using-directive or a
+    /// namespace alias.
+    direct_nominations: u64,
     /// The underlying verifier result when residue supplies the observer's grade.
     independent: Option<(State, String)>,
 }
@@ -1380,6 +1408,8 @@ impl Report {
                 findings: 0,
                 indeterminate: 0,
                 listed: 0,
+                direct: 0,
+                direct_nominations: 0,
                 independent: None,
             },
             None,
@@ -1914,6 +1944,7 @@ impl Report {
             self.fold_read_only_cuts_affected(cuts);
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
+        let (mut direct, mut direct_nominations) = (0, 0);
         if let Some((verdict, counts)) = judged.verdict {
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {
@@ -1927,6 +1958,7 @@ impl Report {
                 indeterminate = counts[kind_index(FindingKind::Indeterminate)]
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
                 listed = verdict.findings.len() as u64 + strict;
+                (direct, direct_nominations) = direct_findings(&verdict, &counts);
                 if !self.has_residue(observer) {
                     if findings == indeterminate {
                         self.indeterminate_only += 1;
@@ -1959,6 +1991,8 @@ impl Report {
                 findings,
                 indeterminate,
                 listed,
+                direct,
+                direct_nominations,
                 independent: None,
             },
             ours,
@@ -2018,6 +2052,8 @@ impl Report {
                 findings: 0,
                 indeterminate: 0,
                 listed: 0,
+                direct: 0,
+                direct_nominations: 0,
                 independent: None,
             },
             None,

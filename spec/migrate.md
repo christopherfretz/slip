@@ -2814,6 +2814,35 @@ set of its basis. A last round with a newly failed map stops
 `map_incomplete`. The final edit set must have no replacement or insertion
 in an unvouched file when all of its readers still fail to map.
 
+**Publication gate (WP-250).** A stop that would publish an accepted edit
+set first verifies its image against the pre-image (`verify.md` §4). A reader
+is *rejected* when its post-image does not parse, or when it has a `changed`,
+`removed` or `added` finding outside the outcome tier other than on a
+using-directive or a namespace alias. Derived and indeterminate findings,
+ownership and residue are evidence: they are reported, not gated. A reader
+whose only direct findings are using-directives or namespace aliases (each
+nominates a namespace the rule splits) is counted as `nomination_only` and not
+gated: its cure is the planner's pairing, and a use the change would break
+has a finding of its own. For each rejected reader, in order:
+
+1. The edits whose applied spans hold one of its primary error points name the
+   subjects to pin, except those already pinned or staying.
+2. With no such subject, the reader is frozen with cause `verify_rejected`:
+   its shards are read as unparsed, so its own unvouched files keep their text.
+3. A reader that is frozen and still rejected was broken through a file it
+   shares: the subjects of every edit in the files it read are pinned.
+4. In the last round, a reader not yet frozen is frozen instead of pinned.
+
+Each such round extends the round bound by one. Pins and freezes only grow, so
+the loop ends. When no repair is left, the run stops `verify_rejected` and
+withholds the whole edit set; this is the last resort. The round's
+`publication` object reports `checked`, `verify_round`, `rejected` (observer
+and main file), `nomination_only`, `unverified`, `pins_added` and
+`frozen_added`. A rooted (`::`-led) respelling of a function or variable
+declarator-id needs Kiln's exact-site proof on either side, because a new
+leading `::` can continue the nested-name of a type before it
+(`Expected<T> ::ns::f()`).
+
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
 Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_blocks`

@@ -790,7 +790,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             let declarator_deferred = matches!(
                                 planned,
                                 Err(Why::Other(Reason::DeclaratorPlacementUnknown))
-                            ) && moving_declarator
+                            ) && is_declarator
                                 && tier == Tier::File
                                 && row.head.is_none()
                                 && has_refused_openings;
