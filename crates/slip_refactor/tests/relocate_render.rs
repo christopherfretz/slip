@@ -17109,6 +17109,7 @@ fn rq_t1_raised_keep_declarative_refuses_crossing() {
     let cpp = raised_cpp("", "int n();", "legacy::local_mover() - 1");
     let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
     let done = converge("rq_t1_raised_decl", &files, &one("m.cpp"), "stay legacy::dep_anchor\n");
+    eprintln!("DBG {:?} {:?}", engine(&done).refusals, engine(&done).counters);
     assert_t1_refused("rq_t1_raised_decl", &done, "crossing");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
     assert_eq!(t1_count(&done, "m4.rq.t1.declarative"), 1);

@@ -2849,9 +2849,11 @@ steps, and its judged sites are deferred, not pinned, so the next judge pass
 offers them again over the repaired basis; when no repair is left, the
 judged image is dropped and its sites are pinned as before. The gate's
 verify passes share the judge's internal round numbers but are not spent
-from `--judge-rounds`. A rooted (`::`-led) respelling of a retained declarator-id
-written without Kiln's exact-site proof can continue the nested-name of the
-type before it (`Expected<T> ::ns::f()`) and not parse: the gate contains it.
+from `--judge-rounds`. A rooted (`::`-led) respelling of a function or
+variable declarator-id is written only with Kiln's exact-site proof (§11.5,
+WP-252), since a new leading `::` can continue the nested-name of the type
+before it (`Expected<T> ::ns::f()`); the gate contains any other image that
+does not parse.
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
@@ -3652,9 +3654,8 @@ round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
 (`void [f]() {}` after `void f();`). P0 reads such a row like any other
 (RQ-3). When its found declaration moves with it, P0 keeps it, and so the
 claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). A
-proposed spelling that adds leading `::` to a moving function or variable
-requires the exact-site certificate in §11.5. A retained declaration
-still uses the row 111 spelling. Clang 19 and verify reject the image of
+proposed spelling that adds leading `::` to a function or variable, moving
+or retained, requires the exact-site certificate in §11.5 (WP-252). Clang 19 and verify reject the image of
 a moved `inline int cf(int)` that redeclares a dependency's retained
 `extern "C"` `legacy::cf`. The image is `inline int ::legacy::cf(int)`
 inside `namespace acme` (`rq_c1b_clinkage_unqualified_redecl_rejected`).
@@ -4397,9 +4398,11 @@ The returned path admits only the written declarator-id at that site.
 Verification still compares the applied image's bindings, including calls
 through ADL and qualifications through the old path.
 
-Adding a leading `::` to a moving function or variable redeclaration or
-specialization target requires an exact-site placement certificate. A
-type specifier and the new qualifier can parse as one qualified name.
+Adding a leading `::` to a function or variable redeclaration or
+specialization target requires an exact-site placement certificate, on
+either side (WP-252). A type specifier and the new qualifier can parse as
+one qualified name (`Expected<T> ::ns::f()` continues the type's
+nested-name). The row 111 spelling never adds that `::` by itself.
 A moving namespace declarator uses the path that WP-4645 certifies for
 the selected openings at their written positions. Without an applicable
 certificate, the spelling refuses `declarator_placement_unknown`
@@ -4423,9 +4426,10 @@ form whose edit fits the recorded claim.
 
 When a wrapped plan cannot supply a projection, the renderer refuses and pins
 the movers of a paired directive on the declarator's recorded route when that
-pair can be removed by a stay. Without those pins it uses row 111 and leaves
-the image to verification. A refused opening defers the declarator's projection
-and its paired-mover pins until the opening's own refusal is cured. When
+pair can be removed by a stay. Without those pins it asks Kiln's in-place
+query as below, and refuses `declarator_placement_unknown` when that gives no
+certificate. A refused opening defers the declarator's projection, or that
+refusal, and its paired-mover pins until the opening's own refusal is cured. When
 another site in the observer can already cure the round, defer paired-mover
 pins and keep any independent pins at the declarator. A namespace-alias
 respelling still prevents the projection.
@@ -4445,6 +4449,35 @@ declarator-id exactly matches the claim and the identifier has an original
 binding key. `migrate run` counts it as `rq_retained` and carries that key
 as a spelling obligation at the identifier's post-image range. The keep
 emits no replacement.
+
+Without a projection (a multi-component rule, a directive retarget, a
+namespace-alias respelling, or a wrapped plan that cannot supply one), a
+retained function or variable declarator that would acquire a leading `::`
+asks Kiln's `respell_out_of_line_in_place` at its written position, with the
+planned whole renames of the moved root openings of its namespace, as a moving
+one does (WP-252). The returned path is written after `::`; any refusal,
+including a declaration that is no member of that namespace, refuses
+`declarator_placement_unknown`. Kiln WP-5408's verdict
+`RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage)`, from that
+query or from the projection's rooted `respell_admissible`, is not a
+refusal. When that refusal stands and the plan has directive retargets, the
+plan's projection with its certified retargets (the one a using-declarator
+uses above) is asked the rooted `respell_admissible` for this verdict alone:
+it certifies no declarator spelling, so any other answer keeps the refusal.
+The verdict says that an unqualified C-language-linkage definition outside
+the renamed openings names the same entity as written (`[dcl.link]/6-7`), and
+that a rooted declarator-id would remove its own binding.
+`extern "C" { int c_var = 1; }` at global scope, with `legacy::c_var` declared
+in the namespace, keeps its spelling: `int ::legacy::c_var = 1;` compiles but
+drops the global binding `::c_var`. The keep is written as for WP-4731's
+certificate when the claim site is exactly the identifier and the identifier
+has an original binding key; otherwise the site refuses
+`declarator_placement_unknown`. Slip reads no language linkage itself.
+
+A head site's replacement is always led by `::` (H2), and Kiln has no
+exact-site certificate for a head: the head of a function or variable
+declarator that is not written rooted refuses `declarator_placement_unknown`
+(WP-252).
 
 ### 11.8 Claims, votes and subjects
 

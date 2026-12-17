@@ -66,10 +66,14 @@ fn rejected_mains(gate: &Value) -> Vec<String> {
 
 #[test]
 fn wp250_rooted_declarator_that_does_not_parse_never_reaches_the_patch() {
-    // `using namespace legacy::only_movers` is retargeted, and the requalifier
-    // roots `remarks::make` without an exact-site proof: `Expected<P>
-    // ::legacy::remarks::make()` continues the return type's nested-name and
-    // does not parse. The gate rejects `main.cpp` before anything publishes;
+    // `using namespace legacy::only_movers` is retargeted, so the retained
+    // declarator `remarks::make` has no projection. Rooting it would write
+    // `Expected<P> ::legacy::remarks::make()`, which continues the return
+    // type's nested-name and does not parse. WP-252: the rooted spelling is
+    // written only with Kiln's exact-site proof, which Kiln refuses here, so
+    // the site refuses `declarator_placement_unknown` and the image the gate
+    // reads already parses: no gate has to reject or repair anything (the
+    // gate's own repairs are the `wp250_unparsable_reader_*` cases).
     // `other.cpp` still moves.
     let api = "#pragma once
 namespace legacy {
@@ -103,14 +107,21 @@ int z() { return legacy::only_movers::mover() + legacy::remarks::moved_remark();
     assert!(!patch.contains("> ::"), "{patch}");
     assert!(!patch.contains(&format!("-{}", DEFINITION.trim_end())), "{patch}");
     assert!(patch.contains("acme::remarks::moved_remark()"), "{patch}");
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    let refused: u64 = rounds
+        .iter()
+        .filter_map(|round| get_field(round, "block_refusals"))
+        .filter_map(|counts| get_u64(counts, "declarator_placement_unknown"))
+        .sum();
+    assert!(refused > 0, "{summary:?}");
     let gates = gates(&summary);
-    let first = gates.first().expect("a gate ran");
-    assert_eq!(rejected_mains(first).len(), 1, "{first:?}");
-    assert!(rejected_mains(first)[0].ends_with("main.cpp"), "{first:?}");
-    let repaired = get_u64(first, "pins_added").unwrap() + get_u64(first, "frozen_added").unwrap();
-    assert!(repaired > 0, "{first:?}");
-    let last = gates.last().unwrap();
-    assert!(rejected_mains(last).is_empty(), "{last:?}");
+    assert!(!gates.is_empty(), "{summary:?}");
+    for gate in gates {
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)), "{gate:?}");
+        assert!(rejected_mains(gate).is_empty(), "{gate:?}");
+        assert_eq!(get_u64(gate, "pins_added"), Some(0), "{gate:?}");
+        assert_eq!(get_u64(gate, "frozen_added"), Some(0), "{gate:?}");
+    }
 }
 
 /// `main.cpp` reads `moved_remark` through a read-only header no edit can

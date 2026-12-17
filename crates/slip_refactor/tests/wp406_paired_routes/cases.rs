@@ -339,10 +339,10 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 
 /// A paired route can leave its directive's namespace with nothing staying, so
 /// U1 retargets the directive, and a C-linkage redefinition after it is asked
-/// again: the requalifier may root it (`int ::legacy::c_var = 1;`). The image
-/// compiles and runs as before, and either keeps the definition's spelling or
-/// is not verified; never a wrong image. (WP-329's case keeps its literal
-/// with a policy line to test the kept spelling.)
+/// again. A rooted respelling (`int ::legacy::c_var = 1;`) compiles but drops
+/// the global binding `::c_var` (`[dcl.link]`): a different program. Kiln's
+/// in-place query gives the keep-as-written verdict (WP-5408), so the
+/// definition keeps its spelling with no edit, and the image verifies (WP-252).
 #[test]
 fn wp406_c_linkage_redefinition_after_a_retargeted_directive_is_safe() {
     let main = r#"#include "dep/dep.h"
@@ -373,9 +373,10 @@ int main() { return k() - 1; }
     assert!(image.contains("using namespace acme::literals;"), "{tag}:\n{image}");
     let (pre, post) = case_exits(&done, &["a.cpp"]);
     assert!(pre.is_some() && post == pre, "{tag}: exits {pre:?} -> {post:?}\n{image}");
+    assert!(image.contains("\nextern \"C\" { int c_var = 1; }\n"), "{tag}:\n{image}");
+    assert!(!image.contains("::c_var = 1"), "{tag}:\n{image}");
     if verify_target() {
-        let kept = image.contains("extern \"C\" { int c_var = 1; }");
-        assert!(kept || e.verified == Some(false), "{tag}: {:?}\n{image}", e.verified);
+        assert_eq!(e.verified, Some(true), "{tag}: verify does not accept the image:\n{image}");
     }
 }
 
