@@ -44,7 +44,7 @@ use slip_model::migrate::{
 use super::blocks::{MacroRootCut, opening_start};
 use super::is_synthetic_or_invalid;
 use super::requalify::retained::certify_anonymous_wraps;
-use super::wrap_directives::{checked_cuts, directives};
+use super::wrap_directives::{CutPurpose, checked_cuts, directives};
 
 /// Bound on a walk along one conditional's chain of directives.
 const MAX_COND_CHAIN: usize = 4096;
@@ -464,7 +464,9 @@ fn certify_directive_run(
         if raw_lo < lo || raw_lo - lo > 1 {
             continue;
         }
-        let Some((extent, evidence)) = checked_cuts(unit, file, inner, wrap.directive) else {
+        let Some((extent, evidence)) =
+            checked_cuts(unit, file, inner, wrap.directive, CutPurpose::Edit)
+        else {
             continue;
         };
         if offset(extent.lo) != Some(lo) || offset(extent.hi) != Some(hi) {

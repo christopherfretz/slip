@@ -703,12 +703,19 @@ fn relocation(f: &Fixture, plan: &str, name: &str, to: &str) -> Declared {
 #[test]
 fn s2_relocation_through_the_whole_path() {
     let f = two_units("relocation");
+    // WP-453: the second command supplies the definition used by the first.
+    let provider = format!("{U1}namespace old {{ int g(S *s) {{ return s->v; }} }}\n");
+    f.write("s/u1.cpp", &provider);
     let plan = f.parse();
     relocate_in_post(&f);
+    f.write("post/u1.cpp", &provider.replace("old", "fresh"));
     let mut s = Vec::new();
     let img = image(&f, &mut s);
     let declared = relocation(&f, &plan, "d.decl", "fresh");
-    let observers = f.observers(&plan);
+    // The added definition can change scheduling order. Identify the
+    // observer whose callee changes below by its main path.
+    let mut observers = f.observers(&plan);
+    observers.sort_by(|a, b| a.1.cmp(&b.1));
 
     // With the rule.
     let mut with = img.clone();
@@ -2775,7 +2782,8 @@ fn wp173_old_kiln_pin_plan_and_map_run_are_refused() {
 // writes a DECL v4 container and prints `existing` / `existing_local`
 // counts; `slip verify` across all observers reports `verified` with every
 // entry matched (`observers 1`), and `slip verify --only s/b.cpp` reports
-// the unmatched entries with `observers 0` while still `verified`.
+// the unmatched entries with `observers 0`. WP-453 also requires proof
+// for a.cpp, whose edited input was omitted from the semantic selection.
 #[test]
 fn wp144_declare_existing_and_verify_end_to_end() {
     let f = Fixture::new("wp144-declare-existing");
@@ -2841,11 +2849,14 @@ fn wp144_declare_existing_and_verify_end_to_end() {
     assert!(!out.stdout.contains("observers 0"), "{out:?}");
 
     // Selecting only `b.cpp` leaves `a.cpp`'s existing entries unmatched
-    // (`observers 0`), reported in text & JSON without changing `verified`.
+    // (`observers 0`). The selected observer is semantically clean, while
+    // the unchecked edit in a.cpp prevents run-wide acceptance (WP-453).
     let mut only_b = with.clone();
     only_b.extend(["--only", "b.cpp"]);
     let (out, report) = f.verify_report(&plan, &only_b);
-    assert_verdict(&out, &report, "verified");
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(states(&report), [1, 0, 0, 0, 0, 0, 0]);
+    assert!(out.stdout.contains("unverified observer reads a changed input"), "{out:?}");
     let ex = report.get("exemptions").unwrap().as_array().unwrap();
     assert_eq!(ex.len(), 4, "{ex:?}");
     for row in ex {
@@ -3837,20 +3848,20 @@ fn wp251_real_split_namespace_still_rejects() {
 fn wp251_implicit_std_extended_by_written_std_still_splits() {
     let dep = "namespace std { int abs2(int); int f(long); }\n";
     let pre = "int *p = new int;\n#include \"d.h\"\n\
-               namespace std { int mine(); int f(int); }\n\
+               namespace std { int mine() { return 1; } int f(int) { return 1; } }\n\
                using namespace std;\n\
                int u() { return mine() + abs2(1) + f(1); }\n";
     let post_wrong = "int *p = new int;\n#include \"d.h\"\n\
-                      namespace acme { int mine(); int f(int); }\n\
+                      namespace acme { int mine() { return 1; } int f(int) { return 1; } }\n\
                       using namespace std;\n\
                       int u() { return acme::mine() + abs2(1) + acme::f(1); }\n";
     let post_right = "int *p = new int;\n#include \"d.h\"\n\
-                      namespace acme { int mine(); int f(int); }\n\
+                      namespace acme { int mine() { return 1; } int f(int) { return 1; } }\n\
                       using namespace std;\n\
                       using namespace acme;\n\
                       int u() { return mine() + abs2(1) + f(1); }\n";
     let post_hijack = "int *p = new int;\n#include \"d.h\"\n\
-                       namespace acme { int mine(); int f(int); }\n\
+                       namespace acme { int mine() { return 1; } int f(int) { return 1; } }\n\
                        using namespace std;\n\
                        int u() { return acme::mine() + abs2(1) + f(1); }\n";
 
@@ -3895,19 +3906,19 @@ fn wp251_implicit_std_other_triggers_still_split() {
     for (tag, lead) in triggers {
         let pre = format!(
             "{lead}#include \"d.h\"\n\
-             namespace std {{ int mine(); }}\n\
+             namespace std {{ int mine() {{ return 1; }} }}\n\
              using namespace std;\n\
              int u() {{ return mine() + abs2(1); }}\n"
         );
         let post_wrong = format!(
             "{lead}#include \"d.h\"\n\
-             namespace acme {{ int mine(); }}\n\
+             namespace acme {{ int mine() {{ return 1; }} }}\n\
              using namespace std;\n\
              int u() {{ return acme::mine() + abs2(1); }}\n"
         );
         let post_right = format!(
             "{lead}#include \"d.h\"\n\
-             namespace acme {{ int mine(); }}\n\
+             namespace acme {{ int mine() {{ return 1; }} }}\n\
              using namespace std;\n\
              using namespace acme;\n\
              int u() {{ return mine() + abs2(1); }}\n"
@@ -3950,15 +3961,15 @@ fn wp251_implicit_std_nested_and_alias_variants() {
     // 1. Nested namespace inside implicit-then-written `std` (`relocate std::inner => :: acme`).
     {
         let pre = "int *p = new int;\n#include \"d.h\"\n\
-                   namespace std { namespace inner { int mine(); } }\n\
+                   namespace std { namespace inner { int mine() { return 1; } } }\n\
                    using namespace std::inner;\n\
                    int u() { return mine() + old(); }\n";
         let post_wrong = "int *p = new int;\n#include \"d.h\"\n\
-                          namespace acme { int mine(); }\n\
+                          namespace acme { int mine() { return 1; } }\n\
                           using namespace std::inner;\n\
                           int u() { return acme::mine() + old(); }\n";
         let post_right = "int *p = new int;\n#include \"d.h\"\n\
-                          namespace acme { int mine(); }\n\
+                          namespace acme { int mine() { return 1; } }\n\
                           using namespace std::inner;\n\
                           using namespace acme;\n\
                           int u() { return mine() + old(); }\n";
@@ -3988,10 +3999,10 @@ fn wp251_implicit_std_nested_and_alias_variants() {
 
     // 2. Reversed order (written `std` first, then `new int`) + `namespace s = std;`.
     {
-        let pre = "#include \"d.h\"\nnamespace std { int mine(); int f(int); }\n\
+        let pre = "#include \"d.h\"\nnamespace std { int mine() { return 1; } int f(int) { return 1; } }\n\
                    int *p = new int;\nusing namespace std;\nnamespace s = std;\n\
                    int u() { return mine() + s::abs2(1) + f(1); }\n";
-        let post_wrong = "#include \"d.h\"\nnamespace acme { int mine(); int f(int); }\n\
+        let post_wrong = "#include \"d.h\"\nnamespace acme { int mine() { return 1; } int f(int) { return 1; } }\n\
                           int *p = new int;\nusing namespace std;\nnamespace s = std;\n\
                           int u() { return acme::mine() + s::abs2(1) + acme::f(1); }\n";
         let (out, report) = wp251_run(
@@ -4014,9 +4025,9 @@ fn wp251_implicit_std_nested_and_alias_variants() {
 
     // 3. Implicit `new int` before written `std` with `namespace s = std;` alias alone (kills M3 for aliases).
     {
-        let pre = "int *p = new int;\n#include \"d.h\"\nnamespace std { int mine(); }\n\
+        let pre = "int *p = new int;\n#include \"d.h\"\nnamespace std { int mine() { return 1; } }\n\
                    namespace s = std;\nint u() { return s::mine() + s::abs2(1); }\n";
-        let post_wrong = "int *p = new int;\n#include \"d.h\"\nnamespace acme { int mine(); }\n\
+        let post_wrong = "int *p = new int;\n#include \"d.h\"\nnamespace acme { int mine() { return 1; } }\n\
                           namespace s = std;\nint u() { return acme::mine() + s::abs2(1); }\n";
         let (out, report) =
             wp251_run("wp251-f1-alias-w", pre, post_wrong, "relocate std => :: acme", Some(dep));
@@ -4202,9 +4213,9 @@ const WP261_DEP_VIS: &str =
 /// (the view unit held every opening's attributes); killed by mutant M1.
 #[test]
 fn wp261_r5_readonly_opening_visibility() {
-    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine() { return 1; } }\nusing namespace legacy;\n\
                int u() { return mine() + abs2(1); }\n";
-    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+    let post = "#include \"d.h\"\nnamespace acme { int mine() { return 1; } }\nusing namespace legacy;\n\
                 using namespace acme;\nint u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp261-r5", pre, post, Some(WP261_DEP_VIS));
 }
@@ -4214,9 +4225,9 @@ fn wp261_r5_readonly_opening_visibility() {
 #[test]
 fn wp261_r6_both_openings_visibility() {
     let pre = "#include \"d.h\"\nnamespace legacy __attribute__((__visibility__(\"default\"))) \
-               { int mine(); }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+               { int mine() { return 1; } }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
     let post = "#include \"d.h\"\nnamespace acme __attribute__((__visibility__(\"default\"))) \
-                { int mine(); }\nusing namespace legacy;\nusing namespace acme;\n\
+                { int mine() { return 1; } }\nusing namespace legacy;\nusing namespace acme;\n\
                 int u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp261-r6", pre, post, Some(WP261_DEP_VIS));
 }
@@ -4312,9 +4323,9 @@ fn wp261_libstdcxx_relocate_std_compare() {
 #[test]
 fn wp261_deprecated_both_parts_kept() {
     let dep = "namespace [[deprecated(\"old\")]] legacy { int abs2(int); }\n";
-    let pre = "#include \"d.h\"\nnamespace [[deprecated(\"old\")]] legacy { int mine(); }\n\
+    let pre = "#include \"d.h\"\nnamespace [[deprecated(\"old\")]] legacy { int mine() { return 1; } }\n\
                int u() { return legacy::mine(); }\n";
-    let post = "#include \"d.h\"\nnamespace [[deprecated(\"old\")]] acme { int mine(); }\n\
+    let post = "#include \"d.h\"\nnamespace [[deprecated(\"old\")]] acme { int mine() { return 1; } }\n\
                 int u() { return acme::mine(); }\n";
     wp261_verifies("wp261-t05", pre, post, Some(dep));
 }
@@ -4337,10 +4348,10 @@ fn wp261_abi_tag_on_moved_first_opening() {
 #[test]
 fn wp261_inline_kept() {
     let dep = "namespace legacy { inline namespace v1 { int dep(); } }\n";
-    let pre = "#include \"d.h\"\nnamespace legacy { namespace v1 { int mine(int); } int \
-               mine(long); }\nint u() { return legacy::mine(1); }\n";
-    let post = "#include \"d.h\"\nnamespace acme { inline namespace v1 { int mine(int); } int \
-                mine(long); }\nint u() { return acme::mine(1); }\n";
+    let pre = "#include \"d.h\"\nnamespace legacy { namespace v1 { int mine(int) { return 1; } } int \
+               mine(long) { return 2; } }\nint u() { return legacy::mine(1); }\n";
+    let post = "#include \"d.h\"\nnamespace acme { inline namespace v1 { int mine(int) { return 1; } } int \
+                mine(long) { return 2; } }\nint u() { return acme::mine(1); }\n";
     wp261_verifies("wp261-t06", pre, post, Some(dep));
 }
 
@@ -4383,9 +4394,9 @@ fn wp261_k3_ignored_namespace_attributes_verify() {
                namespace [[vendor::thing]] legacy { int abs3(int); }\n\
                namespace legacy __attribute__((unused)) { int abs4(int); }\n\
                namespace legacy __attribute__((some_unknown_thing)) { int abs5(int); }\n";
-    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine() { return 1; } }\nusing namespace legacy;\n\
                int u() { return mine() + abs2(1); }\n";
-    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+    let post = "#include \"d.h\"\nnamespace acme { int mine() { return 1; } }\nusing namespace legacy;\n\
                 using namespace acme;\nint u() { return mine() + abs2(1); }\n";
     let (out, report) = wp261_one("wp261-k01", pre, post, Some(dep));
     assert_verdict(&out, &report, "verified");
@@ -4398,10 +4409,10 @@ fn wp261_k3_ignored_namespace_attributes_verify() {
 /// Kiln record (K-export is not needed): `changed legacy`. The right image verifies.
 #[test]
 fn wp261_v3_export_of_namespace_lost() {
-    let pre =
-        "export module m;\nexport namespace legacy { }\nnamespace legacy { int internal(); }\n";
-    let wrong = "export module m;\nnamespace acme { }\nnamespace acme { int internal(); }\n";
-    let right = "export module m;\nexport namespace acme { }\nnamespace acme { int internal(); }\n";
+    let pre = "export module m;\nexport namespace legacy { }\nnamespace legacy { int internal() { return 1; } }\n";
+    let wrong =
+        "export module m;\nnamespace acme { }\nnamespace acme { int internal() { return 1; } }\n";
+    let right = "export module m;\nexport namespace acme { }\nnamespace acme { int internal() { return 1; } }\n";
     let rule = "relocate legacy => :: acme";
     let (out, report) =
         wp261_run("wp261-v3-wrong", &[("m.cppm", pre, wrong)], &[("m.cppm", "")], rule, None);
@@ -4418,9 +4429,9 @@ fn wp261_v3_export_of_namespace_lost() {
 /// Code before WP-251 rejected it falsely.
 #[test]
 fn wp261_n2_q02a_aarch64_new_then_owned_only_std_verifies() {
-    let pre = "int *p = new int;\nnamespace std { int mine(); }\nusing namespace std;\n\
+    let pre = "int *p = new int;\nnamespace std { int mine() { return 1; } }\nusing namespace std;\n\
                int u() { return mine(); }\n";
-    let post = "int *p = new int;\nnamespace acme { int mine(); }\nusing namespace acme;\n\
+    let post = "int *p = new int;\nnamespace acme { int mine() { return 1; } }\nusing namespace acme;\n\
                 int u() { return mine(); }\n";
     let (out, report) = wp261_run(
         "wp261-q02a",
@@ -4459,7 +4470,11 @@ fn wp261_n2_q01w_cross_tu_wrong_post_rejected() {
             &[
                 ("a.cpp", a_pre, a_post),
                 ("b.cpp", b_pre, b_post),
-                ("o.h", "namespace std { int mine(); }\n", "namespace acme { int mine(); }\n"),
+                (
+                    "o.h",
+                    "namespace std { inline int mine() { return 1; } }\n",
+                    "namespace acme { inline int mine() { return 1; } }\n",
+                ),
             ],
             &[
                 ("a.cpp", "--target=aarch64-unknown-linux-gnu"),
@@ -4486,9 +4501,9 @@ fn wp261_n2_q01w_cross_tu_wrong_post_rejected() {
 fn wp261_r5_type_visibility_readonly_opening() {
     let dep =
         "namespace legacy __attribute__((__type_visibility__(\"default\"))) { int abs2(int); }\n";
-    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine() { return 1; } }\nusing namespace legacy;\n\
                int u() { return mine() + abs2(1); }\n";
-    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+    let post = "#include \"d.h\"\nnamespace acme { int mine() { return 1; } }\nusing namespace legacy;\n\
                 using namespace acme;\nint u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp268-p11-r5-tv", pre, post, Some(dep));
 }
@@ -4500,9 +4515,9 @@ fn wp261_r5_type_visibility_readonly_opening() {
 fn wp261_type_visibility_kept_on_move() {
     let dep = "namespace legacy { int abs2(int); }\n";
     let pre = "#include \"d.h\"\nnamespace legacy __attribute__((type_visibility(\"default\"))) \
-               { int mine(); }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+               { int mine() { return 1; } }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
     let post = "#include \"d.h\"\nnamespace acme __attribute__((type_visibility(\"default\"))) \
-                { int mine(); }\nusing namespace legacy;\nusing namespace acme;\n\
+                { int mine() { return 1; } }\nusing namespace legacy;\nusing namespace acme;\n\
                 int u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp268-p12-tv-kept", pre, post, Some(dep));
 }
@@ -4568,9 +4583,9 @@ fn wp268_p5_unavailable_reordered_not_parsed() {
 #[test]
 fn wp268_r5_readonly_opening_visibility_hidden() {
     let dep = "namespace legacy __attribute__((visibility(\"hidden\"))) { int abs2(int); }\n";
-    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine() { return 1; } }\nusing namespace legacy;\n\
                int u() { return mine() + abs2(1); }\n";
-    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+    let post = "#include \"d.h\"\nnamespace acme { int mine() { return 1; } }\nusing namespace legacy;\n\
                 using namespace acme;\nint u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp268-v-p11-vis-hidden", pre, post, Some(dep));
 }
@@ -4580,9 +4595,9 @@ fn wp268_r5_readonly_opening_visibility_hidden() {
 #[test]
 fn wp268_r5_readonly_opening_type_visibility_hidden() {
     let dep = "namespace legacy __attribute__((type_visibility(\"hidden\"))) { int abs2(int); }\n";
-    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine() { return 1; } }\nusing namespace legacy;\n\
                int u() { return mine() + abs2(1); }\n";
-    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+    let post = "#include \"d.h\"\nnamespace acme { int mine() { return 1; } }\nusing namespace legacy;\n\
                 using namespace acme;\nint u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp268-v-p11-tv-hidden", pre, post, Some(dep));
 }
@@ -4607,9 +4622,9 @@ fn wp268_visibility_hidden_kept_on_move_plain_dep() {
 fn wp268_type_visibility_hidden_kept_on_move() {
     let dep = "namespace legacy { int abs2(int); }\n";
     let pre = "#include \"d.h\"\nnamespace legacy __attribute__((type_visibility(\"hidden\"))) \
-               { int mine(); }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
+               { int mine() { return 1; } }\nusing namespace legacy;\nint u() { return mine() + abs2(1); }\n";
     let post = "#include \"d.h\"\nnamespace acme __attribute__((type_visibility(\"hidden\"))) \
-                { int mine(); }\nusing namespace legacy;\nusing namespace acme;\n\
+                { int mine() { return 1; } }\nusing namespace legacy;\nusing namespace acme;\n\
                 int u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp268-v-p12-tv-hidden", pre, post, Some(dep));
 }
@@ -4620,9 +4635,9 @@ fn wp268_type_visibility_hidden_kept_on_move() {
 fn wp268_r5_type_visibility_via_macro() {
     let dep = "#define LIBCPP_TYPE_VIS __attribute__((__type_visibility__(\"default\")))\n\
                namespace LIBCPP_TYPE_VIS legacy { int abs2(int); }\n";
-    let pre = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+    let pre = "#include \"d.h\"\nnamespace legacy { int mine() { return 1; } }\nusing namespace legacy;\n\
                int u() { return mine() + abs2(1); }\n";
-    let post = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+    let post = "#include \"d.h\"\nnamespace acme { int mine() { return 1; } }\nusing namespace legacy;\n\
                 using namespace acme;\nint u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp268-v-p11-tv-macro", pre, post, Some(dep));
 }
@@ -4634,11 +4649,11 @@ fn wp268_type_visibility_kept_on_move_via_macro() {
     let dep = "namespace legacy { int abs2(int); }\n";
     let pre = "#include \"d.h\"\n\
                #define TYPE_VIS __attribute__((type_visibility(\"default\")))\n\
-               namespace TYPE_VIS legacy { int mine(); }\nusing namespace legacy;\n\
+               namespace TYPE_VIS legacy { int mine() { return 1; } }\nusing namespace legacy;\n\
                int u() { return mine() + abs2(1); }\n";
     let post = "#include \"d.h\"\n\
                 #define TYPE_VIS __attribute__((type_visibility(\"default\")))\n\
-                namespace TYPE_VIS acme { int mine(); }\nusing namespace legacy;\n\
+                namespace TYPE_VIS acme { int mine() { return 1; } }\nusing namespace legacy;\n\
                 using namespace acme;\nint u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp268-v-p12-tv-macro", pre, post, Some(dep));
 }
@@ -4649,9 +4664,9 @@ fn wp268_type_visibility_kept_on_move_via_macro() {
 fn wp268_visibility_hidden_via_macro() {
     let dep_p11 = "#define VIS_HIDDEN __attribute__((visibility(\"hidden\")))\n\
                    namespace VIS_HIDDEN legacy { int abs2(int); }\n";
-    let pre_p11 = "#include \"d.h\"\nnamespace legacy { int mine(); }\nusing namespace legacy;\n\
+    let pre_p11 = "#include \"d.h\"\nnamespace legacy { int mine() { return 1; } }\nusing namespace legacy;\n\
                    int u() { return mine() + abs2(1); }\n";
-    let post_p11 = "#include \"d.h\"\nnamespace acme { int mine(); }\nusing namespace legacy;\n\
+    let post_p11 = "#include \"d.h\"\nnamespace acme { int mine() { return 1; } }\nusing namespace legacy;\n\
                     using namespace acme;\nint u() { return mine() + abs2(1); }\n";
     wp261_verifies("wp268-v-p11-vis-hidden-macro", pre_p11, post_p11, Some(dep_p11));
 
@@ -5428,9 +5443,9 @@ fn wp268_fr2_kr24_vecreturn_on_class_verifies() {
 
 // ----- WP-279 (WP-270 SF-1): `dependent_libraries` end to end --------------------
 
-const WP279_PRE: &str = "#include \"d.h\"\nnamespace legacy { int mine(); }\n\
+const WP279_PRE: &str = "#include \"d.h\"\nnamespace legacy { int mine() { return 1; } }\n\
                          using namespace legacy;\nint u() { return mine() + abs2(1); }\n";
-const WP279_POST: &str = "#include \"d.h\"\nnamespace acme { int mine(); }\n\
+const WP279_POST: &str = "#include \"d.h\"\nnamespace acme { int mine() { return 1; } }\n\
                           using namespace legacy;\nusing namespace acme;\n\
                           int u() { return mine() + abs2(1); }\n";
 const WP279_DEP: &str = "namespace legacy { int abs2(int); }\n";

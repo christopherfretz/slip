@@ -1500,7 +1500,9 @@ fn cli_verify_only_selection_and_apply_write_refusal() {
         "small run sizes dynamically to 1 part, not 64"
     );
 
-    // Selection `--only`: folding over only u0.cpp reports 1 observer and 0 conflicts -> exit 0.
+    // Selection `--only`: folding over only u0.cpp reports 1 observer and 0
+    // ownership conflicts, while WP-453's closed-world ABI ledger refuses to
+    // verify because unselected `u1.cpp` reads a changed input.
     let u0_path = tree.subject.join("u0.cpp");
     let u0_s = u0_path.to_str().unwrap();
     let out = run_slip(
@@ -1527,11 +1529,12 @@ fn cli_verify_only_selection_and_apply_write_refusal() {
             "report-only.json",
         ],
     );
-    assert_eq!(out.code(), Some(0), "{out:#?}");
+    assert_eq!(out.code(), Some(1), "{out:#?}");
     assert!(out.stdout.contains("ownership observers 1 of 1 conflicts 0"), "{out:#?}");
-    assert!(out.stdout.contains("verdict verified"), "{out:#?}");
-    let rep_only =
-        json::parse(&std::fs::read(tree.base.join("report-only.json")).unwrap()).unwrap();
+    assert!(out.stdout.contains("verdict not verified"), "{out:#?}");
+    let rep_only_text = std::fs::read_to_string(tree.base.join("report-only.json")).unwrap();
+    assert!(rep_only_text.contains("unverified observer reads a changed input"), "{rep_only_text}");
+    let rep_only = json::parse(rep_only_text.as_bytes()).unwrap();
     assert_eq!(
         rep_only.get("ownership").and_then(|o| o.get("observers")).and_then(Value::as_u64),
         Some(1)

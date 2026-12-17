@@ -33,5 +33,6 @@ bad-5:  mismatch changed caller() @ main.cpp:7
 # entity: removed (and added), not changed; with ::limit (4) the constraint
 # fails and caller() takes the fallback take(...).
 good-6: verified
+xfail good-6: WP-453: Kiln decl_identity_key returns None (LinkageUnknown::Identity) on a constrained function template with a requires-clause; Kiln repro sent
 bad-6:  mismatch removed template <class> requires (limit > 5) int legacy::take(type-parameter-0-0) @ main.cpp:5
 bad-6:  mismatch changed caller() @ main.cpp:8

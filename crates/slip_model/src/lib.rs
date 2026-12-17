@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod abi;
 pub mod agreement;
 pub mod container;
 pub mod declared;

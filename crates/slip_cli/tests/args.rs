@@ -217,6 +217,7 @@ fn s8_4_worker_options() {
             migrate_sites_dir: None,
             migrate_judge_sites: false,
             verify_diagnostics_dir: None,
+            abi: None,
         }))
     );
     assert_eq!(
@@ -235,6 +236,7 @@ fn s8_4_worker_options() {
             migrate_sites_dir: None,
             migrate_judge_sites: false,
             verify_diagnostics_dir: None,
+            abi: None,
         }))
     );
     assert_eq!(
@@ -253,6 +255,7 @@ fn s8_4_worker_options() {
             migrate_sites_dir: None,
             migrate_judge_sites: false,
             verify_diagnostics_dir: None,
+            abi: None,
         }))
     );
     assert_eq!(
@@ -271,12 +274,15 @@ fn s8_4_worker_options() {
             migrate_sites_dir: None,
             migrate_judge_sites: false,
             verify_diagnostics_dir: None,
+            abi: None,
         }))
     );
     for words in [
         &["__worker", "--declared", "d.decl"][..],
         &["__worker", "--root", "/s"],
         &["__worker", "--post", "/p"],
+        &["__worker", "--abi-source", "/store"],
+        &["__worker", "--abi-request", &"0".repeat(64)],
         &["__worker", "--findings", "x"],
         &["__worker", "--locate", "-1"],
         &["__worker", "--findings", "1", "--findings", "2"],

@@ -205,24 +205,39 @@ pub(crate) fn round0_shards(
         let _ = err.write_all(&o.main.path);
         let _ = writeln!(err, ": {why}; round 0 is mapped again");
     }
-    let summary = run_round0_map(store, key, selected, run, err)?;
+    run_survey_map(store, key, selected, 0, None, run, err)
+}
+
+/// Reads back the exact shards produced by a survey pool. Placement closure uses
+/// separate rounds so it never replaces the reusable, assumption-free survey.
+pub(crate) fn run_survey_map(
+    store: &Store,
+    key: &Key,
+    selected: &[Observer],
+    round: u64,
+    sites: Option<&Path>,
+    run_args: &crate::args::RunArgs,
+    err: &mut dyn Write,
+) -> Result<(Vec<Option<Digest>>, WorkerPeaks)> {
+    let summary = run_survey_pool(store, key, selected, round, sites, run_args, err)?;
     let peaks = WorkerPeaks::from_run(&summary.run);
-    let expected = survey_key::expected_after_map(store, key, selected, &summary.run).map_err(
-        |e| match e {
+    let expected = survey_key::expected_after_map(store, key, selected, &summary.run, round)
+        .map_err(|e| match e {
             MapGateError::OtherTool { observer } => Failure::Input(format!(
                 "migrate survey: workers ran another slip binary (the shard of observer {observer} \
              was made by another image)"
             )),
-        },
-    )?;
+        })?;
     Ok((expected, peaks))
 }
 
-/// Runs the round-0 map pool for `slip migrate survey` over all selected observers.
-fn run_round0_map(
+/// Runs the survey map pool over all selected observers.
+fn run_survey_pool(
     store: &Store,
     key: &Key,
     selected: &[Observer],
+    round: u64,
+    sites: Option<&Path>,
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
@@ -233,8 +248,13 @@ fn run_round0_map(
     worker.args.push(MigrateRule::format_path(&key.rule.from).into());
     worker.args.push("--survey-to".into());
     worker.args.push(MigrateRule::format_path(&key.rule.to).into());
-    if key.cover_records {
+    // Cover records attest the unchanged source and live in the round-zero shard.
+    if key.cover_records && sites.is_none() {
         worker.args.push("--survey-cover-records".into());
+    }
+    if let Some(sites) = sites {
+        worker.args.push("--migrate-sites-dir".into());
+        worker.args.push(sites.as_os_str().to_owned());
     }
     let extra = JobExtra { transform: None, post: None, files: Some(key.files) };
     let run = pool::run_with(
@@ -242,7 +262,7 @@ fn run_round0_map(
         &key.plan,
         selected,
         Phase::Map,
-        0,
+        round,
         &extra,
         &worker,
         &options,

@@ -272,39 +272,21 @@ pub(crate) fn verify_pass(
     };
 
     // The report (§7.1), observer by observer in plan order.
-    let header = Header {
-        plan: plan_id,
-        round: a.round,
-        declared: declared_id,
-        rules: declared.rules_id(),
-        image: image.maps().iter().map(|m| (m.subject.clone(), m.post.clone())).collect(),
-        limit: a.findings,
-        locate: a.locate,
-        plan_observers: plan.observers.len() as u64,
-        run: args::os_bytes(summary.run_path.as_os_str()).into_owned(),
-    };
-    let mut report = Report::new(header, declared);
-    report.pre_round(pre_round);
-    if migration {
-        report.enable_migration_verdicts();
-    }
-    report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
-    if let Some((ov_id, ov)) = image.overlay_of() {
-        report.overlay(ov_id, ov);
-    }
-    if a.strict_names {
-        // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
-        report.strict_names();
-    }
-    if a.strict_strings {
-        // `--strict-strings` (`spec/verify.md` §7.1, WP-188): before the first `add`.
-        report.strict_strings();
-    }
+    let mut report = configured_report(
+        a,
+        (plan, plan_id),
+        (declared, declared_id),
+        image,
+        pre_round,
+        (migration, closed_world),
+        &summary.run_path,
+    );
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
     let diagnostic_jobs = diagnostics.as_ref().map(|_| single_completed_jobs(&summary.run.jobs));
     let mut ownership_fold = OwnershipFolder::new(store);
+    let mut all_selected_ok = true;
     for o in selected {
         let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
         // The comparison needs a map for parsed or diagnosed post-images.
@@ -317,6 +299,8 @@ pub(crate) fn verify_pass(
         } else {
             None
         };
+        all_selected_ok &= verify.as_ref().is_some_and(|s| s.outcome.status == Status::Ok)
+            && matches!(map, Some(MapShard::Read { status: Status::Ok, .. }));
         let position = positions[&o.id];
         ownership_fold
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
@@ -339,7 +323,61 @@ pub(crate) fn verify_pass(
         report.set_ownership_counters(peak.counters());
     }
 
+    if all_selected_ok {
+        let complete = plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+        let check = crate::abi::Check {
+            store,
+            plan: plan_id,
+            round: pre_round,
+            mode: crate::abi::Mode::Verify(a.round, selected),
+            complete,
+            declared,
+            image,
+        };
+        let worker = commands::worker_command(&a.run)?;
+        report.record_abi(check.run(&plan.observers, worker, &options, &tokens)?);
+    }
     Ok((summary, report))
+}
+
+fn configured_report(
+    a: &VerifyArgs,
+    (plan, plan_id): (&slip_model::Plan, Digest),
+    (declared, declared_id): (&Declared, Digest),
+    image: &Image,
+    pre_round: u64,
+    (migration, closed_world): (bool, bool),
+    run: &Path,
+) -> Report {
+    let header = Header {
+        plan: plan_id,
+        round: a.round,
+        declared: declared_id,
+        rules: declared.rules_id(),
+        image: image.maps().iter().map(|m| (m.subject.clone(), m.post.clone())).collect(),
+        limit: a.findings,
+        locate: a.locate,
+        plan_observers: plan.observers.len() as u64,
+        run: args::os_bytes(run.as_os_str()).into_owned(),
+    };
+    let mut report = Report::new(header, declared);
+    report.pre_round(pre_round);
+    if migration {
+        report.enable_migration_verdicts();
+    }
+    report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
+    if let Some((ov_id, ov)) = image.overlay_of() {
+        report.overlay(ov_id, ov);
+    }
+    if a.strict_names {
+        // `--strict-names` (`spec/verify.md` §7.1): before the first `add`.
+        report.strict_names();
+    }
+    if a.strict_strings {
+        // `--strict-strings` (`spec/verify.md` §7.1, WP-188): before the first `add`.
+        report.strict_strings();
+    }
+    report
 }
 
 // An unchanged candidate outside the overlay needs the exact pre-shard

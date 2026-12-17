@@ -15,6 +15,7 @@ bad:  not_parsed
 # while good was xfail: Box(T x) : v(x) {} was indeterminate until WP-214
 # digested a pattern's mem-initializers).
 good-2: verified
+xfail good-2: WP-453: declared-only constructor Crate(T x) is renamed and called with no closed-world definition (defined twin good verifies)
 # WP-231 (design 231r G1) marked both good trees xfail (`<order>` indeterminate:
 # caller() deduces through the alias template Alias) until its merge round
 # deleted G1 at the earlier Kiln pin after WP-4189 added the deducibility row.

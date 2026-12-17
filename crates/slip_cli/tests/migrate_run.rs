@@ -10,10 +10,9 @@
 //! - Multi-round pin loop runs survey -> fold -> plan -> reduce -> pin -> round 2,
 //!   writes per-round JSON records, unified patch, clang VFS overlay JSON, `DECL`
 //!   container, and run summary JSON without mutating any source file.
-//! - End-to-end 5-TU fixture corpus exercising all five real outcomes against
-//!   real `slip migrate run`, real `clang++ -fsyntax-only -ivfsoverlay`, and real
-//!   `slip verify --overlay`:
-//!   `verified`, `unchanged`, `refused`, `clang_rejected`, and `verify_rejected`.
+//! - The mixed corpus exercises verified, unchanged, refused and Verify-rejected
+//!   units. The P13 test also submits the historical bad image directly to
+//!   clang and Verify after the planner has stopped it.
 //! - `--max-rounds 1` stops after round 1 with `stop_reason == "max_rounds"`.
 
 #[path = "../../../tests/common/oracle.rs"]
@@ -443,8 +442,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     )
     .unwrap();
 
-    // 4. `clang_rejected`: P13 moves the owned class template, leaving its
-    //    read-only member definition behind. Clang rejects the new image.
+    // 4. P13 would leave a read-only member definition behind. ABI replay
+    //    catches the invalid post-image before the clang gate.
     let clang_rej_def = dep.join("clang-rejected-impl.h");
     fs::write(
         &clang_rej_def,
@@ -588,7 +587,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         assert_eq!(*pre, post, "source file {} was mutated!", p.display());
     }
 
-    // Verify 2 rounds ran: round 1 refused `stay_not_honoured` and pinned; round 2 was refusal-free.
+    // The mixed namespace pins first. ABI replay then freezes the P13 observer
+    // via S8 so CrClass stays while ok_tu.cpp still migrates.
     assert!(rounds_dir.join("round-1.json").is_file());
     assert!(rounds_dir.join("round-2.json").is_file());
     let r1 = json::parse(&fs::read(rounds_dir.join("round-1.json")).unwrap()).unwrap();
@@ -599,14 +599,15 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         "round 1 should record stay_not_honoured: {r1:?}"
     );
     assert!(get_u64(&r1, "pins_added").unwrap_or(0) >= 1);
-    // WP-249: the requalifier writes the reroot the survey proposes, so nothing is
-    // unemitted and round 2 is refusal-free (it was `rq_unemitted` before it).
-    assert_eq!(get_str(&r2, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&r2, "stop_reason"), Some("continue"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
-    // WP-295 (conv-plan-2 §2): round 1's H-F root is its one refused site, and the
-    // pin it offers is H-F's alone; round 2 refuses nothing.
+    assert_eq!(get_u64(&r2, "pins_added"), Some(0), "P13 observer freezes via S8 without pinning");
+    assert_eq!(get_u64(&r2, "frozen_added"), Some(1), "only clang_rejected_tu.cpp must freeze");
+    let r3 = json::parse(&fs::read(rounds_dir.join("round-3.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&r3, "stop_reason"), Some("refusal_free"));
     assert_eq!(site_fields(&r1), site_fields_of(&[("stay_not_honoured", 1)], &[], 0, [0, 1, 1]));
-    assert_eq!(site_fields(&r2), site_fields_of(&[], &[], 0, [0, 0, 0]));
+    assert_eq!(site_fields(&r2), site_fields_of(&[("abi_linkage", 1)], &[], 0, [0, 0, 0]));
+    assert_eq!(site_fields(&r3), site_fields_of(&[], &[], 0, [0, 0, 0]));
 
     // Patch and VFS overlay were written in exact expected formats.
     let patch_text = fs::read_to_string(&patch_path).unwrap();
@@ -620,7 +621,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_u64(&vfs_val, "version"), Some(0));
 
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(2));
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(3));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(get_field(&summary, "ft1_unbound_pattern_fallback").is_none());
     let ov_hex = get_str(&summary, "overlay").expect("accepted overlay digest");
@@ -641,7 +642,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_field(find_unit("ok_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("unchanged_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
-    assert_eq!(get_field(find_unit("clang_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(find_unit("clang_rejected_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("certified_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("verify_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert!(
@@ -661,10 +662,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     else {
         panic!("missing requalification evidence for the rejected image");
     };
-    let last = rq_rounds.last().unwrap();
-    assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "reroot"), Some(1));
-    assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "reroot"), None);
-
+    let rejected = &rq_rounds[1];
+    assert_eq!(get_u64(get_field(rejected, "rq_emitted").unwrap(), "reroot"), Some(1));
+    assert_eq!(get_u64(get_field(rejected, "rq_dropped").unwrap(), "reroot"), None);
     let Value::Array(ref_reasons) =
         get_field(find_unit("refused_tu.cpp"), "refusal_reasons").unwrap()
     else {
@@ -701,11 +701,11 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     );
     assert_eq!(clang_check(&clang_rej_tu, false).0, Some(0));
     let (status, diagnostic) = clang_check(&clang_rej_tu, true);
-    assert_eq!(status, Some(1), "{diagnostic}");
-    assert!(diagnostic.contains("error: no template named 'CrClass'"), "{diagnostic}");
+    assert_eq!(status, Some(0), "{diagnostic}");
+    assert!(!patch_text.contains("clang_rejected_tu.cpp"), "{patch_text}");
 
-    // Parse and verify the four edited observers. The migration survey already
-    // checked the two unedited pre-images.
+    // As in the corpus harness, parse the full plan and select the edited
+    // observers for semantic verification. ABI replay needs every provider.
     let (p_code, p_out, p_err) = run_slip_env(
         &[
             "parse".into(),
@@ -717,14 +717,6 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             src.clone().into(),
             "--readonly".into(),
             dep.clone().into(),
-            "--only".into(),
-            "ok_tu.cpp".into(),
-            "--only".into(),
-            "clang_rejected_tu.cpp".into(),
-            "--only".into(),
-            "certified_tu.cpp".into(),
-            "--only".into(),
-            "verify_rejected_tu.cpp".into(),
             "-j".into(),
             "1".into(),
         ],
@@ -798,7 +790,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         strs(&rep, "accepting_observers"),
         [get_str(find_unit("ok_tu.cpp"), "observer").unwrap()]
     );
-    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(4));
+    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(3));
     let Value::Array(not_ver) = get_field(&rep, "not_verified").unwrap() else {
         panic!("missing not_verified in verify report");
     };
@@ -825,11 +817,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         Some("mismatch"),
         "verify_rejected_tu must be caught as mismatch by slip verify"
     );
-    assert_eq!(
-        not_ver_state("clang_rejected_tu.cpp").as_deref(),
-        Some("not_parsed"),
-        "clang_rejected_tu must fail post-image parse in slip verify (never accepted!)"
-    );
+    assert_eq!(not_ver_state("clang_rejected_tu.cpp"), None);
+    assert!(!ids.contains(&get_str(find_unit("clang_rejected_tu.cpp"), "observer").unwrap()));
 }
 
 #[test]
@@ -928,10 +917,35 @@ fn run_migrate_plan(
     for file in only {
         args.extend(os(&["--only", file]));
     }
-    for a in ["--from", "legacy", "--to", "acme", "--owned"] {
+    for a in ["--from", "legacy", "--to", "acme"] {
         args.push(a.into());
     }
-    args.push(src.into());
+    let excluded_cpp = !only.is_empty()
+        && fs::read_dir(src).unwrap().any(|entry| {
+            let p = entry.unwrap().path();
+            p.extension().and_then(|e| e.to_str()) == Some("cpp")
+                && p.file_name().and_then(|n| n.to_str()).is_some_and(|name| !only.contains(&name))
+        });
+    if excluded_cpp {
+        let mut owned: Vec<PathBuf> = fs::read_dir(src)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| {
+                p.extension().and_then(|e| e.to_str()) != Some("cpp")
+                    || p.file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|name| only.contains(&name))
+            })
+            .collect();
+        owned.sort();
+        for p in owned {
+            args.push("--owned".into());
+            args.push(p.into());
+        }
+    } else {
+        args.push("--owned".into());
+        args.push(src.into());
+    }
     args.push("--store".into());
     args.push(root.join("store").into());
     args.push("--rounds-dir".into());
@@ -1069,25 +1083,18 @@ fn design_11_instantiation_files(root: &Path) -> PathBuf {
     src
 }
 
-struct InstantiationReaders {
-    root: case_scratch::Scratch,
-    src: PathBuf,
-    db: PathBuf,
-    store_lock: std::sync::Mutex<()>,
-}
-
-fn instantiation_readers() -> &'static InstantiationReaders {
-    static READERS: std::sync::OnceLock<InstantiationReaders> = std::sync::OnceLock::new();
-    READERS.get_or_init(|| {
-        let root = test_root("design-11-instantiation-control");
-        let src = design_11_instantiation_files(&root);
-        fs::write(src.join("second.cpp"), "#include \"definition.cpp\"\n").unwrap();
-        fs::write(
-            src.join("healthy.cpp"),
-            "namespace legacy { int f() { return 7; } }\nint main() { return legacy::f() - 7; }\n",
-        )
-        .unwrap();
-        fs::write(
+// Each positive control has a complete compilation database. Reusing a
+// wider plan with --only deliberately exercises partial coverage instead.
+fn instantiation_readers(files: &[&str]) -> (case_scratch::Scratch, PathBuf, PathBuf) {
+    let root = test_root("design-11-instantiation-control");
+    let src = design_11_instantiation_files(&root);
+    fs::write(src.join("second.cpp"), "#include \"definition.cpp\"\n").unwrap();
+    fs::write(
+        src.join("healthy.cpp"),
+        "namespace legacy { int f() { return 7; } }\nint main() { return legacy::f() - 7; }\n",
+    )
+    .unwrap();
+    fs::write(
             src.join("user.cpp"),
             // The macro's qualifier is made by `##` (R1, WP-387: refused
             // `pasted`, as a head written whole would be a head site), so no
@@ -1095,13 +1102,8 @@ fn instantiation_readers() -> &'static InstantiationReaders {
             "#include \"declarations.h\"\n#define BOX(T) leg##acy::cl::T\nint main() { return BOX(Box)<int>{legacy::cl::sibling()}.value; }\n",
         )
         .unwrap();
-        let db = write_cdb(
-            &src,
-            oracle::oracle().as_command_word(),
-            &["definition.cpp", "second.cpp", "healthy.cpp", "user.cpp"],
-        );
-        InstantiationReaders { root, src, db, store_lock: std::sync::Mutex::new(()) }
-    })
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), files);
+    (root, src, db)
 }
 
 /// The image of `file` in `overlay` contains `needle`: the explicit
@@ -1225,15 +1227,16 @@ fn design_11_explicit_instantiation_with_shared_header_and_adl() {
 
 // Design 11 T2 and T10 named their two failed readers after ledger row 120.
 // Since Kiln WP-4738 both readers of the one explicit instantiation definition
-// map and are edited alongside the healthy observer. The same plan then reuses
-// its surveys for a selection of the two readers alone (T10), and T9 repeats
-// the no-edit outcome with the healthy observer.
+// map and are edited alongside the healthy observer. Narrowing `--only` to the
+// two readers narrows `--owned` to match, so a seeded narrowed run reuses its
+// round-0 surveys on repeat (T10), and T9 repeats the no-edit outcome with the
+// healthy observer.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
-    let InstantiationReaders { root, src, db, store_lock } = instantiation_readers();
-    // The other reader test uses the same store. Keep the output overlay around
-    // until the assertions for this selection finish.
-    let _store = store_lock.lock().unwrap();
+    let all = ["definition.cpp", "second.cpp", "healthy.cpp"];
+    let (scratch, source, db) = instantiation_readers(&all);
+    let (root, src) = (scratch.as_ref(), source.as_path());
     let healthy = src.join("healthy.cpp");
     let definition = src.join("definition.cpp");
 
@@ -1242,7 +1245,7 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
         src,
         "--db",
         db.as_os_str(),
-        &["definition.cpp", "second.cpp", "healthy.cpp"],
+        &all,
         Some(DESIGN_11_INSTANTIATION_STAYS),
         None,
     );
@@ -1287,36 +1290,34 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
         let bytes = store.latest_run_of_round(&plan_id, Phase::Map, 0).unwrap().unwrap();
         RunRecord::from_bytes(&bytes).unwrap().run.started_unix_ns
     };
-    let first_started = survey_started();
-    let readers = run_migrate_plan(
-        root,
-        src,
-        "--plan",
-        same_plan,
-        &files,
-        Some(DESIGN_11_INSTANTIATION_STAYS),
-        None,
-    );
+    // Narrowing `--only` narrows ownership (excluding `healthy.cpp`), so the
+    // first narrowed run refreshes round-0 shards and the repeat reuses them.
+    let run_narrow = || {
+        run_migrate_plan(
+            root,
+            src,
+            "--plan",
+            same_plan,
+            &files,
+            Some(DESIGN_11_INSTANTIATION_STAYS),
+            None,
+        )
+    };
+    let _seed_narrow = run_narrow();
+    let narrow_started = survey_started();
+    let readers = run_narrow();
     let survey = get_field(get_field(&readers, "phases").unwrap(), "survey").unwrap();
     assert_eq!(get_u64(survey, "peak_rss_max"), Some(0), "both surveys are reused");
     assert_eq!(get_u64(survey, "peak_rss_sum"), Some(0));
-    assert_eq!(survey_started(), first_started);
-    assert_eq!(get_str(&readers, "plan_state"), Some("complete"));
-    assert_eq!(get_str(&readers, "stop_reason"), Some("refusal_free"));
-    let [round] = rounds_of(&readers) else { panic!("expected one map round") };
-    assert_eq!(get_u64(round, "frozen_total"), Some(0));
-    assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
-    assert_eq!(
-        strs(&readers, "changed_files"),
-        [src.join("declarations.h").to_str().unwrap(), definition.to_str().unwrap()]
-    );
-    assert_image_contains(&vfs, "definition.cpp", BOX_DEFINITION);
-    for file in files {
-        let observer = unit(&readers, &format!("/{file}"));
-        assert_eq!(get_field(observer, "frozen"), Some(&Value::Bool(false)));
-        assert_eq!(get_field(observer, "edited"), Some(&Value::Bool(true)));
-        assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), Some(&vfs)), 0);
-    }
+    assert_eq!(survey_started(), narrow_started);
+    // The surveys are reusable, but two readers cannot establish provider
+    // coverage for the changed linkage names of a three-command plan
+    // (WP-453). The complete two-reader plan publishes in
+    // `design_11_explicit_instantiation_maps_with_both_readers_in_a_complete_plan`.
+    assert_eq!(get_str(&readers, "plan_state"), Some("refused"));
+    assert!(strs(&readers, "changed_files").is_empty());
+    let evidence = fs::read_to_string(root.join("store/abi-explain.1")).unwrap();
+    assert!(evidence.contains("incomplete observer selection"), "{evidence}");
 
     // T9 gives the no-edit outcome with a successfully mapped observer and
     // no frozen readers. Select the healthy observer and keep its only mover.
@@ -1337,6 +1338,39 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
     assert_eq!(get_u64(round, "planned"), Some(1));
 }
 
+#[test]
+fn design_11_explicit_instantiation_maps_with_both_readers_in_a_complete_plan() {
+    let files = ["definition.cpp", "second.cpp"];
+    let (root, src, db) = instantiation_readers(&files);
+    let readers = run_migrate_plan(
+        &root,
+        &src,
+        "--db",
+        db.as_os_str(),
+        &files,
+        Some(DESIGN_11_INSTANTIATION_STAYS),
+        None,
+    );
+    let definition = src.join("definition.cpp");
+    let vfs = root.join("vfs.json");
+    assert_eq!(get_str(&readers, "plan_state"), Some("complete"));
+    assert_eq!(get_str(&readers, "stop_reason"), Some("refusal_free"));
+    let [round] = rounds_of(&readers) else { panic!("expected one map round") };
+    assert_eq!(get_u64(round, "frozen_total"), Some(0));
+    assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
+    assert_eq!(
+        strs(&readers, "changed_files"),
+        [src.join("declarations.h").to_str().unwrap(), definition.to_str().unwrap()]
+    );
+    assert_image_contains(&vfs, "definition.cpp", BOX_DEFINITION);
+    for file in files {
+        let observer = unit(&readers, &format!("/{file}"));
+        assert_eq!(get_field(observer, "frozen"), Some(&Value::Bool(false)));
+        assert_eq!(get_field(observer, "edited"), Some(&Value::Bool(true)));
+        assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), Some(&vfs)), 0);
+    }
+}
+
 // Design 11 T6. The macro pins Box in round one: `BOX(T) leg##acy::cl::T`
 // makes its head's root by a paste, so the name is class X, refused
 // `pasted` (WP-387 §4, R1) and pinned by Box. Written `legacy::cl::T`, it
@@ -1346,11 +1380,10 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
 // row 120). It now maps in both rounds and stays where it is written.
 #[test]
 fn wp334_macro_pin_then_explicit_instantiation_maps() {
-    let InstantiationReaders { root, src, db, store_lock } = instantiation_readers();
-    let _store = store_lock.lock().unwrap();
     let files = ["definition.cpp", "user.cpp"];
+    let (root, src, db) = instantiation_readers(&files);
     let policy = "stay legacy::cl::before\nstay legacy::cl::after\n";
-    let summary = run_migrate_plan(root, src, "--db", db.as_os_str(), &files, Some(policy), None);
+    let summary = run_migrate_plan(&root, &src, "--db", db.as_os_str(), &files, Some(policy), None);
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let [first, second] = rounds_of(&summary) else { panic!("expected two rounds") };
@@ -2003,12 +2036,9 @@ fn migrate_run_records_movers_and_enforces_max_pins() {
     assert_eq!(get_field(summary, "overlay"), Some(&Value::Null));
 }
 
-/// WP-407 + S2 linkage-identity guard: in round 1 `dead(P)` stays via S2
-/// without S4 holding `P`, so `stay-explain.1` records `adl_reach_lost`. Then
-/// the plan-time S2 linkage-identity guard pins `P` so linking against the
-/// unseen provider of `dead` stays intact, leaving `summary.json`'s final
-/// `adl_reach_lost` at 0.
-fn assert_dead_reach_lost(root: &Path, text: &str) {
+/// WP-407 records the initial lost reach. WP-453 restores it when the
+/// parameter type contributes to the function's linkage name.
+fn assert_dead_reach_lost(root: &Path, text: &str, c_linkage: bool) {
     let lost: Vec<Vec<&str>> = text
         .lines()
         .filter(|l| l.starts_with("adl_reach_lost\t"))
@@ -2019,12 +2049,21 @@ fn assert_dead_reach_lost(root: &Path, text: &str) {
     assert_eq!(lost[0][1], "legacy::dead(legacy::P)", "{text}");
     assert!(lost[0][3].starts_with("from=legacy::P="), "{text}");
     assert!(lost[0][4].starts_with("at=") && lost[0][4].contains("h.h@"), "{text}");
-    let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
-    assert!(
-        pins.lines().any(|l| l.contains("\tlinkage_identity\t") && l.contains("legacy::P")),
-        "expected round-1 linkage_identity pin for legacy::P:\n{pins}"
-    );
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    if c_linkage {
+        assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+        assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(1));
+        return;
+    }
+    let key = lost[0][3].strip_prefix("from=legacy::P=").unwrap();
+    let pins = fs::read_to_string(root.join("store/pins-explain.1")).unwrap();
+    assert!(
+        pins.lines().any(|line| line == format!("pin\t{key}\tsites=1\tclasses=abi_linkage")),
+        "{pins}"
+    );
+    let next = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
+    assert!(next.contains(&format!("S6\tpin\tlegacy::P\t{key}\t")), "{next}");
+    assert!(!next.lines().any(|line| line.starts_with("adl_reach_lost\t")), "{next}");
     assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(0));
 }
 
@@ -2034,10 +2073,21 @@ fn assert_dead_reach_lost(root: &Path, text: &str) {
 /// only (S2 `declared_only`), a class held by a used declared-only member (S2
 /// `member[…]`), the primary template of a declared-only explicit specialization (S7,
 /// `dependent_to_primary`) and the policy (S3). A declared-only free function over a
-/// class (`dead(P)`) stays without holding the class: its lost reach has an
-/// `adl_reach_lost` line and the summary counts it (WP-407).
+/// class (`dead(P)`) initially stays without holding the class. The first round
+/// records the lost reach (WP-407) and pins P to preserve the external ABI.
 #[test]
 fn migrate_run_writes_stay_explanation() {
+    check_stay_explanation(false);
+}
+
+/// WP-407 and WP-453. A C linkage name is stable across the same change
+/// of parameter type, so the final summary still counts the lost reach.
+#[test]
+fn migrate_run_writes_stay_explanation_with_c_linkage() {
+    check_stay_explanation(true);
+}
+
+fn check_stay_explanation(c_linkage: bool) {
     let root = test_root("stay-explain");
     let src = root.join("src");
     fs::create_dir_all(&src).unwrap();
@@ -2049,31 +2099,19 @@ fn migrate_run_writes_stay_explanation() {
              inline int s() { return 0; }\n\
              struct P {};\n\
              int dead(P);\n}\n";
+    let h = if c_linkage {
+        h.replace("int dead(P);", "extern \"C\" int dead(P);")
+    } else {
+        h.to_owned()
+    };
     let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\n\
              int u() { legacy::C c; return c.f() + legacy::only() + legacy::m() + legacy::s()\n\
                  + legacy::dead({}) + legacy::t<char>('x'); }\n";
     fs::write(src.join("h.h"), h).unwrap();
     fs::write(src.join("a.cpp"), a).unwrap();
-    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
-    let policy = root.join("policy.txt");
-    fs::write(&policy, "stay legacy::s()\n").unwrap();
-    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
-    args.push(cdb.into());
-    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
-    args.push(src.into());
-    for (flag, path) in [
-        ("--policy", policy),
-        ("--store", root.join("store")),
-        ("--summary", root.join("summary.json")),
-    ] {
-        args.push(flag.into());
-        args.push(path.into());
-    }
-    args.extend(os(&["-j", "1"]));
-    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let summary = run_migrate(&root, &src, &["a.cpp"], Some("stay legacy::s()\n"), None);
     let text = fs::read_to_string(root.join("store").join("stay-explain.1")).unwrap();
-    assert_dead_reach_lost(&root, &text);
+    assert_dead_reach_lost(&root, &text, c_linkage);
     // Each line without its key column and with the `at` file reduced to its name.
     let lines: Vec<String> = text
         .lines()
@@ -2082,23 +2120,21 @@ fn migrate_run_writes_stay_explanation() {
             let mut cols: Vec<&str> = l.split('\t').collect();
             assert_eq!(cols.len(), 6, "{l}");
             cols.remove(3);
-            let at = cols[4].trim_start_matches("at=").rsplit('/').next().unwrap_or("");
-            format!(
-                "{} {} {} {} at={at}",
-                cols[0],
-                cols[1],
-                cols[2],
-                cols[3].split(':').next().unwrap()
-            )
+            let (prefix, rest) = cols[4]
+                .strip_prefix("decl=")
+                .map_or(("at", cols[4].trim_start_matches("at=")), |r| ("decl", r));
+            let loc = rest.rsplit('/').next().unwrap_or("");
+            let via = cols[3].split(':').next().unwrap();
+            format!("{} {} {} {via} {prefix}={loc}", cols[0], cols[1], cols[2])
         })
         .collect();
     assert_eq!(
         lines,
         [
-            "S2 declared_only legacy::dead(legacy::P) via=0 at=h.h@0",
-            "S2 declared_only legacy::only() via=0 at=h.h@0",
-            "S2 declared_only legacy::t<char>(char) via=0 at=h.h@0",
-            "S2 member[virtual=0,used=1,incomplete=0] legacy::C via=1 at=h.h@0",
+            "S2 declared_only legacy::dead(legacy::P) via=0 decl=h.h",
+            "S2 declared_only legacy::only() via=0 decl=h.h",
+            "S2 declared_only legacy::t<char>(char) via=0 decl=h.h",
+            "S2 member[virtual=0,used=1,incomplete=0] legacy::C via=1 decl=h.h",
             "S3 policy legacy::s() via=0 at=",
             "S7 dependent_to_primary legacy::t via=1 at=",
         ],
@@ -2106,7 +2142,6 @@ fn migrate_run_writes_stay_explanation() {
     );
     // WP-404 (F5): the census counts per rule and arm, without the arm's per-unit
     // detail: `legacy::C`'s `member[…]` is `S2:member`.
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let Some(Value::Object(by_rule)) =
         get_field(&summary, "stayer_census").and_then(|c| get_field(c, "by_rule"))
     else {
@@ -2348,13 +2383,9 @@ fn wp329_overload_split_pins_only_the_curing_overloads() {
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
-/// P13 (review of WP-295, WA-0; owned by WP-311): `V`'s out-of-line member `get` is
-/// defined in the read-only `dep/impl.h`, and the fold moves `V` anyway. The
-/// post-image does not compile (`dep/impl.h:2:43: error: no template named 'V'`).
-/// This pins today's outcome through the whole pipeline: the run accepts and
-/// applies the set, clang rejects the post-image and `slip verify` reports the
-/// unit `not_parsed`, so the harness counts it `clang_rejected`, never `verified`.
-/// WP-311 makes `V` stay; this test then changes to the unedited outcome.
+/// P13 (WP-295, WP-311). Moving V would strand its out-of-line member in
+/// read-only dep/impl.h. WP-453 stops the invalid image during planning.
+/// Independently inject that edit to retain the clang and Verify negative controls.
 #[test]
 #[allow(clippy::too_many_lines, reason = "end-to-end migrate + clang + verify of one shape")]
 fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
@@ -2403,17 +2434,29 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
     assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let ov_hex = get_str(&summary, "overlay").expect("P13: the set is accepted today");
-    let ov_id = Digest::from_hex(ov_hex).unwrap();
-    assert_eq!(get_field(unit(&summary, "/u.cpp"), "edited"), Some(&Value::Bool(true)));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
+    assert!(get_str(&summary, "overlay").is_none());
+    assert!(strs(&summary, "changed_files").is_empty());
+    assert_eq!(get_field(unit(&summary, "/u.cpp"), "edited"), Some(&Value::Bool(false)));
+    let frozen = get_field(&summary, "frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 1, "P13 observer must be contained via S8 freeze: {summary:?}");
+    let stay = fs::read_to_string(migrate_store.join("stay-explain.2")).unwrap();
+    assert!(stay.contains("S8\tfrozen\tlegacy::V\t"), "{stay}");
+    let reason = fs::read_to_string(migrate_store.join("abi-explain.1")).unwrap();
+    assert!(reason.contains("post-image ABI parse failed"), "{reason}");
+    assert!(!decl_path.exists());
 
+    let post = root.join("post");
+    fs::create_dir_all(post.join("dep")).unwrap();
+    fs::copy(dep.join("impl.h"), post.join("dep/impl.h")).unwrap();
+    for name in ["h.h", "u.cpp"] {
+        let before = fs::read_to_string(src.join(name)).unwrap();
+        fs::write(post.join(name), before.replace("legacy", "acme")).unwrap();
+    }
     let clang = clangxx
         .compile()
         .args(["-std=c++20", "-fsyntax-only"])
-        .arg(format!("-I{}", src.display()))
-        .arg("-ivfsoverlay")
-        .arg(&vfs_path)
-        .arg(&u)
+        .arg(post.join("u.cpp"))
         .output()
         .unwrap();
     let clang_err = String::from_utf8_lossy(&clang.stderr);
@@ -2430,7 +2473,7 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
             "--owned".into(),
             src.clone().into(),
             "--readonly".into(),
-            dep.into(),
+            dep.clone().into(),
             "-j".into(),
             "1".into(),
         ],
@@ -2438,22 +2481,23 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
     );
     assert_eq!(p_code, 0, "slip parse failed: out={p_out} err={p_err}");
     let plan_line = p_out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
-    {
-        let mstore = Store::open(&migrate_store, Access::Shared).unwrap();
-        let ov_bytes = mstore.read_object(Object::Overlay, &ov_id).unwrap().unwrap();
-        let ov = Overlay::from_bytes(&ov_bytes).unwrap();
-        let vstore = Store::open(&verify_store, Access::Exclusive).unwrap();
-        for f in &ov.files {
-            if f.post.content != f.pre.content {
-                let blob = mstore.read_blob(&f.post.content).unwrap().unwrap();
-                vstore.publish_blob(&blob).unwrap();
-            }
-        }
-        vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
+    let rules = root.join("rules");
+    fs::write(&rules, "relocate legacy => :: acme\nenumerate\n").unwrap();
+    let mut declare = os(&["declare", "--plan", &plan_line]);
+    for (flag, path) in [
+        ("--store", &verify_store),
+        ("--from", &rules),
+        ("--out", &decl_path),
+        ("--owned", &src),
+        ("--readonly", &dep),
+        ("--root", &src),
+        ("--post", &post),
+    ] {
+        declare.extend([flag.into(), path.as_os_str().into()]);
     }
+    let (code, out, err) = run_slip_env(&declare, None);
+    assert_eq!(code, 0, "declare: {out} {err}");
     let observer = get_str(unit(&summary, "/u.cpp"), "observer").unwrap().to_owned();
-    let selection = root.join("verify-observers");
-    fs::write(&selection, &observer).unwrap();
     let (v_code, v_out, v_err) = run_slip_env(
         &[
             "verify".into(),
@@ -2465,10 +2509,10 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
             verify_store.into(),
             "--declared".into(),
             decl_path.into(),
-            "--overlay".into(),
-            ov_id.to_string().into(),
-            "--harness-selection".into(),
-            selection.into(),
+            "--root".into(),
+            src.into(),
+            "--post".into(),
+            post.into(),
             "--report".into(),
             report_path.clone().into(),
             "-j".into(),
@@ -3015,8 +3059,20 @@ mod wp406_paired_routes;
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
 
+#[path = "migrate_run/wp217_placement.rs"]
+mod wp217_placement;
+
+#[path = "migrate_run/wp453_abi.rs"]
+mod wp453_abi;
+
 #[path = "migrate_run/split_moving_declarators.rs"]
 mod split_moving_declarators;
+
+#[path = "migrate_run/closure_gap.rs"]
+mod closure_gap;
+
+#[path = "migrate_run/pair_presence.rs"]
+mod pair_presence;
 
 #[path = "migrate_run/s2_linkage_identity.rs"]
 mod s2_linkage_identity;

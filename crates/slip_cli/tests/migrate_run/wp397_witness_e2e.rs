@@ -39,7 +39,7 @@ fn wp397_real_units_name_binds_as_the_fold_and_lands_in_sides() {
     fs::create_dir_all(&src).unwrap();
     fs::write(
         src.join("h.h"),
-        "#pragma once\nnamespace legacy {\n int only();\n template <class T> int t(T);\n \
+        "#pragma once\nnamespace legacy {\n extern \"C\" int only();\n template <class T> int t(T);\n \
          template <> inline int t<char>(char) { return 1; }\n inline int s() { return 0; }\n \
          inline int m() { return 2; }\n static inline int loc() { return 7; }\n}\n",
     )

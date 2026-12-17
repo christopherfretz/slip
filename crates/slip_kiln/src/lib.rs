@@ -86,10 +86,12 @@ pub mod kiln {
     pub use kiln_snap as snap;
     pub use kiln_source as source;
 
+    pub use kiln_driver::linkage_names as linkage;
+
     pub mod definition_lookup {
         pub use kiln_driver::{
-            DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidate_row,
-            definition_candidates, definition_candidates_after_move,
+            DeclIdentityMove, DefinitionCandidates, NamespaceRename, decl_identity_key,
+            definition_candidate_row, definition_candidates, definition_candidates_after_move,
         };
     }
 
@@ -105,7 +107,10 @@ pub mod kiln {
     }
 }
 
+pub mod observed_arms;
 pub mod openings;
+pub mod placement_checks;
+pub use parse::{PlacementDiscovery, PlacementPolicy};
 pub mod readings;
 pub mod scan;
 pub mod session;

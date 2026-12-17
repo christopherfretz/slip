@@ -1,14 +1,15 @@
-//! S2 linkage-identity guard tests: when an external-linkage mangled entity
-//! stays because its definition is absent from the closed world
-//! (`S2:declared_only`), moving a type or template argument that enters its
-//! linkage identity must refuse with `linkage_identity` and pin the moving
-//! culprits so the post-image still links against the unseen provider.
+//! Closed-world linkage-identity guard tests: when an external-linkage mangled
+//! entity stays because its definition is absent from the closed world, moving
+//! a type or template argument that enters its linkage identity must refuse
+//! with `abi_linkage` and pin the moving culprits so the post-image still links
+//! against the unseen provider.
 use super::*;
 
 struct RunOutcome {
     root: case_scratch::Scratch,
     summary: Value,
     pins: Vec<String>,
+    stays: Vec<String>,
     patch: String,
 }
 
@@ -50,8 +51,11 @@ fn run_s2_case(tag: &str, files: &[(&str, &str)], cdb_units: &[&str]) -> RunOutc
     let pins = (1..=rounds.len())
         .map(|n| fs::read_to_string(root.join(format!("store/pins-explain.{n}"))).unwrap())
         .collect();
+    let stays = (1..=rounds.len())
+        .map(|n| fs::read_to_string(root.join(format!("store/stay-explain.{n}"))).unwrap())
+        .collect();
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-    RunOutcome { root, summary, pins, patch }
+    RunOutcome { root, summary, pins, stays, patch }
 }
 
 /// Compile `unseen_provider` against the pre-image headers, compile `client_tus`
@@ -165,16 +169,20 @@ fn verify_run(tag: &str, outcome: &RunOutcome) {
     wp343_verified(tag, &report, &outcome.patch);
 }
 
-fn has_linkage_pin(pins: &[String], entity_substr: &str) -> bool {
-    pins.iter().any(|p| {
-        let has_site = p.lines().any(|l| {
-            l.starts_with("site\t")
-                && l.contains("\tlinkage_identity\t")
-                && l.contains(entity_substr)
-        });
-        let has_pin = p.lines().any(|l| l.starts_with("pin\t") && l.contains("linkage_identity"));
-        has_site && has_pin
-    })
+fn has_linkage_pin(out: &RunOutcome, entity_substr: &str) -> bool {
+    let has_abi_pin = out
+        .pins
+        .iter()
+        .any(|p| p.lines().any(|l| l.starts_with("pin\t") && l.contains("abi_linkage")));
+    if !has_abi_pin {
+        return false;
+    }
+    if entity_substr.is_empty() {
+        return true;
+    }
+    out.stays
+        .iter()
+        .any(|s| s.lines().any(|l| l.starts_with("S6\tpin\t") && l.contains(entity_substr)))
 }
 
 const BITMASK_HEADER: &str = "\
@@ -289,7 +297,7 @@ fn s2_linkage_bitmask_unseen_provider_pins_enum_and_links() {
         &[("bm.h", BITMASK_HEADER), ("fp.h", FP_HEADER), ("m.cpp", FP_CLIENT)],
         &["m.cpp"],
     );
-    assert!(has_linkage_pin(&out.pins, "legacy::FPClassTest"), "{tag}: {:?}", out.pins);
+    assert!(has_linkage_pin(&out, "legacy::FPClassTest"), "{tag}: {:?}", out.pins);
     assert!(
         out.patch.contains("acme::independent_helper()"),
         "{tag}: unrelated helper should still move:\n{}",
@@ -315,7 +323,7 @@ fn s2_linkage_defined_provider_in_closed_world_moves_both_and_links() {
         ],
         &["m.cpp", "provider.cpp"],
     );
-    assert!(!has_linkage_pin(&out.pins, ""), "{tag}: unexpected pin: {:?}", out.pins);
+    assert!(!has_linkage_pin(&out, ""), "{tag}: unexpected pin: {:?}", out.pins);
     assert!(out.patch.contains("acme::fneg"), "{tag}: fneg should move:\n{}", out.patch);
     assert!(
         out.patch.contains("using ::acme::BitmaskEnumDetail::operator|;"),
@@ -351,7 +359,7 @@ int handle(ModeAlias m) { return m == Mode::A ? 7 : 0; }
 }
 ";
     let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
-    assert!(has_linkage_pin(&out.pins, "legacy::Mode"), "{tag}: {:?}", out.pins);
+    assert!(has_linkage_pin(&out, "legacy::Mode"), "{tag}: {:?}", out.pins);
     assert!(out.patch.contains("acme::moves()"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
     verify_run(tag, &out);
@@ -384,7 +392,7 @@ int Box::put(Tag t) const { return t.v; }
 }
 ";
     let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
-    assert!(has_linkage_pin(&out.pins, "legacy::Tag"), "{tag}: {:?}", out.pins);
+    assert!(has_linkage_pin(&out, "legacy::Tag"), "{tag}: {:?}", out.pins);
     assert!(out.patch.contains("acme::moves()"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
     verify_run(tag, &out);
@@ -415,7 +423,7 @@ template <> int score<Key>(Key k) { return k.v; }
 }
 ";
     let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
-    assert!(has_linkage_pin(&out.pins, "legacy::Key"), "{tag}: {:?}", out.pins);
+    assert!(has_linkage_pin(&out, "legacy::Key"), "{tag}: {:?}", out.pins);
     assert!(out.patch.contains("acme::moves()"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
     verify_run(tag, &out);
@@ -441,7 +449,7 @@ int main() { return legacy::check_code(legacy::Code::Ok); }
 extern \"C\" int check_code(legacy::Code c) { return static_cast<int>(c); }
 ";
     let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
-    assert!(!has_linkage_pin(&out.pins, ""), "{tag}: unexpected pin: {:?}", out.pins);
+    assert!(!has_linkage_pin(&out, ""), "{tag}: unexpected pin: {:?}", out.pins);
     assert!(out.patch.contains("acme::Code::Ok"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
     let report = run_verify_report(tag, &out);
@@ -474,9 +482,216 @@ int unseen_plain(int x) { return x; }
 }
 ";
     let out = run_s2_case(tag, &[("h.h", h), ("m.cpp", m)], &["m.cpp"]);
-    assert!(!has_linkage_pin(&out.pins, ""), "{tag}: unexpected pin: {:?}", out.pins);
+    assert!(!has_linkage_pin(&out, ""), "{tag}: unexpected pin: {:?}", out.pins);
     assert!(out.patch.contains("acme::Movable"), "{tag}:\n{}", out.patch);
     assert!(out.patch.contains("acme::use_m"), "{tag}:\n{}", out.patch);
     link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
     verify_run(tag, &out);
+}
+
+/// Open-world linkage-identity variants: every case keeps an unseen provider
+/// compiled against pre-image headers, migrates `m.cpp`, links and runs the
+/// post-image against the pre-image provider, and checks `slip verify`.
+fn check_open_world_variant(tag: &str, files: &[(&str, &str)], provider: &str) {
+    let out = run_s2_case(tag, files, &["m.cpp"]);
+    if get_field(&out.summary, "overlay") == Some(&Value::Null) {
+        return;
+    }
+    link_and_run_with_provider(tag, &out.root, &["m.cpp"], Some(("provider.cpp", provider)));
+    verify_run(tag, &out);
+}
+
+/// Variant 1: a declared-only function outside `--from` (no stay reason of its
+/// own) takes a moving type; the provider is unseen.
+#[test]
+fn s2_linkage_variant_outside_namespace_declared_only_takes_mover() {
+    let h = "\
+namespace legacy {
+struct Key { int v; };
+inline int moves() { return 3; }
+}
+namespace other {
+int take(legacy::Key k);
+}
+";
+    let m = "\
+#include \"h.h\"
+int main() { return other::take(legacy::Key{3}) - legacy::moves(); }
+";
+    let provider = "\
+#include \"h.h\"
+namespace other {
+int take(legacy::Key k) { return k.v; }
+}
+";
+    check_open_world_variant("s2-var-outside-ns", &[("h.h", h), ("m.cpp", m)], provider);
+}
+
+/// Variant 2: a declared-only function template used by implicit instantiation;
+/// the unseen provider holds the explicit instantiation definition.
+#[test]
+fn s2_linkage_variant_template_explicit_instantiation_in_provider() {
+    let h = "\
+namespace legacy {
+struct Key { int v; };
+template <class T> int score(T t);
+inline int moves() { return 3; }
+}
+";
+    let m = "\
+#include \"h.h\"
+int main() { return legacy::score(legacy::Key{3}) - legacy::moves(); }
+";
+    let provider = "\
+#include \"h.h\"
+namespace legacy {
+template <class T> int score(T t) { return t.v; }
+template int score<Key>(Key);
+}
+";
+    check_open_world_variant("s2-var-explicit-inst", &[("h.h", h), ("m.cpp", m)], provider);
+}
+
+/// Variant 3: a declared-only function whose parameter is a template-id of a
+/// staying template with a moving argument via a function pointer NTTP.
+#[test]
+fn s2_linkage_variant_nttp_function_pointer_mover() {
+    let h = "\
+namespace legacy {
+inline int moves() { return 3; }
+template <int (*F)()> struct Tag { int v; };
+int take(Tag<&moves> t);
+}
+";
+    let m = "\
+#include \"h.h\"
+int main() { return legacy::take(legacy::Tag<&legacy::moves>{3}) - legacy::moves(); }
+";
+    let provider = "\
+#include \"h.h\"
+namespace legacy {
+int take(Tag<&moves> t) { return t.v; }
+}
+";
+    check_open_world_variant("s2-var-nttp", &[("h.h", h), ("m.cpp", m)], provider);
+}
+
+/// Variant 4: a declared-only function template whose return type names a
+/// moving trait template in a dependent context (SFINAE, as in `BitmaskEnum`).
+#[test]
+fn s2_linkage_variant_sfinae_return_type_names_moving_trait() {
+    let h = "\
+namespace legacy {
+template <class T> struct is_ok { static constexpr bool value = true; };
+template <bool B, class T> struct enable { using type = T; };
+template <class T> typename enable<is_ok<T>::value, int>::type pick(T t);
+inline int moves() { return 3; }
+}
+";
+    let m = "\
+#include \"h.h\"
+int main() { return legacy::pick(3) - legacy::moves(); }
+";
+    let provider = "\
+#include \"h.h\"
+namespace legacy {
+template <class T> typename enable<is_ok<T>::value, int>::type pick(T t) { return t; }
+template int pick<int>(int);
+}
+";
+    check_open_world_variant("s2-var-sfinae", &[("h.h", h), ("m.cpp", m)], provider);
+}
+
+/// Variant 5: a staying class whose virtual key function is declared only
+/// (its vtable and typeinfo live in the unseen provider) derives from a
+/// moving base with an inline key-less body.
+#[test]
+fn s2_linkage_variant_vtable_provider_with_moving_base() {
+    let h = "\
+namespace legacy {
+struct Base { virtual int f() const { return 1; } virtual ~Base() = default; };
+struct Shape : Base { int f() const override; };
+inline int moves() { return 3; }
+}
+";
+    let m = "\
+#include \"h.h\"
+int main() {
+  legacy::Shape s;
+  legacy::Base &b = s;
+  return b.f() - legacy::moves() + (dynamic_cast<legacy::Shape *>(&b) ? 0 : 1);
+}
+";
+    let provider = "\
+#include \"h.h\"
+namespace legacy {
+int Shape::f() const { return 3; }
+}
+";
+    check_open_world_variant("s2-var-vtable", &[("h.h", h), ("m.cpp", m)], provider);
+}
+
+/// M-4 macro body whose using-declaration introduces an operator overload set
+/// split by the plan (one overload is declared-only and stays, the other moves).
+#[test]
+fn s2_linkage_variant_m4_using_overload_set_split_by_s2_stayer() {
+    let h = "\
+namespace legacy::detail {
+enum class E { One = 1 };
+enum class F { One = 1 };
+constexpr E operator~(E v) { return v; }
+F operator~(F v);
+}
+#define ENABLE() using ::legacy::detail::operator~;
+namespace legacy::first {
+ENABLE()
+inline int a() {
+  return static_cast<int>(operator~(detail::E::One)) + static_cast<int>(operator~(detail::F::One));
+}
+}
+";
+    let m = "\
+#include \"h.h\"
+int main() { return legacy::first::a() - 2; }
+";
+    let provider = "\
+#include \"h.h\"
+namespace legacy::detail {
+F operator~(F v) { return v; }
+}
+";
+    check_open_world_variant("s2-var-m4-split", &[("h.h", h), ("m.cpp", m)], provider);
+}
+
+/// Variant 6: a staying class whose key function lives in the unseen provider
+/// derives from a moving base whose key function is defined in the closed
+/// world: the provider's `typeinfo for Shape` names `typeinfo for legacy::Base`,
+/// which the post-image emits only under the new name.
+#[test]
+fn s2_linkage_variant_typeinfo_of_moving_base_defined_in_closed_world() {
+    let h = "\
+namespace legacy {
+struct Base { virtual int f() const; virtual ~Base() = default; };
+struct Shape : Base { int f() const override; };
+inline int moves() { return 3; }
+}
+";
+    let m = "\
+#include \"h.h\"
+namespace legacy {
+int Base::f() const { return 1; }
+}
+int main() {
+  legacy::Shape s;
+  legacy::Base &b = s;
+  return b.f() - legacy::moves() + (dynamic_cast<legacy::Shape *>(&b) ? 0 : 1);
+}
+";
+    let provider = "\
+#include \"h.h\"
+namespace legacy {
+int Shape::f() const { return 3; }
+}
+";
+    check_open_world_variant("s2-var-typeinfo", &[("h.h", h), ("m.cpp", m)], provider);
 }

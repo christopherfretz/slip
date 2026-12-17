@@ -474,11 +474,13 @@ pub struct MigrateSurveyArgs {
 pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
+    pub placement_assumptions: bool,
     pub from: OsString,
     pub to: OsString,
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
+    pub unobserved: Vec<PathBuf>,
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub max_rounds: u64,
@@ -522,6 +524,8 @@ pub struct WorkerArgs {
     pub migrate_judge_sites: bool,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
+    /// The original store and content-bound request for a private ABI replay.
+    pub abi: Option<(PathBuf, slip_model::Digest)>,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -611,6 +615,7 @@ const FLAGS: &[&str] = &[
     "--strict-strings",
     "--strict-patterns",
     "--closed-world",
+    "--placement-assumptions",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1466,12 +1471,14 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
         "--plan",
         "--closed-world",
+        "--placement-assumptions",
         "--db",
         "--from",
         "--to",
         "--owned",
         "--readonly",
         "--rebuilt",
+        "--unobserved",
         "--unlisted-readonly",
         "--policy",
         "--max-rounds",
@@ -1489,7 +1496,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only(
         args,
         &with_run_options(&own),
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
+        &["--db", "--only", "--owned", "--readonly", "--rebuilt", "--unobserved"],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
     let closed_world = values.flag("--closed-world");
@@ -1510,6 +1517,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
     let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
     let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
+    let unobserved: Vec<PathBuf> = values.all("--unobserved").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = values.one("--policy").map(PathBuf::from);
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
@@ -1525,11 +1533,13 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
+        placement_assumptions: values.flag("--placement-assumptions"),
         from,
         to,
         owned,
         readonly,
         rebuilt,
+        unobserved,
         unlisted_readonly,
         policy,
         max_rounds,
@@ -1622,6 +1632,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-sites-dir",
             "--migrate-judge-sites",
             "--verify-diagnostics-dir",
+            "--abi-source",
+            "--abi-request",
             "--closed-world",
         ],
         &["--survey-cover-records", "--closed-world", "--migrate-judge-sites"],
@@ -1665,6 +1677,11 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if survey_cover_records && (survey_from.is_none() || migrate_basis.is_some()) {
         return usage("`--survey-cover-records` requires a round-0 survey");
     }
+    let abi = match (values.one("--abi-source"), values.digest_opt("--abi-request")?) {
+        (Some(path), Some(id)) => Some((PathBuf::from(path), id)),
+        (None, None) => None,
+        _ => return usage("`--abi-source` and `--abi-request` must be given together"),
+    };
     Ok(Invocation::Worker(WorkerArgs {
         closed_world: values.flag("--closed-world"),
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
@@ -1678,6 +1695,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_transform,
         migrate_sites_dir,
         migrate_judge_sites,
+        abi,
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }

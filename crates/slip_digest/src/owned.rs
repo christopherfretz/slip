@@ -2610,4 +2610,4 @@ mod tests {
 
 #[cfg(test)]
 #[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
+pub(crate) mod case_scratch;

@@ -3,7 +3,7 @@
 //! (`spec/model.md` §8, §8.4, `spec/exec.md` §5.1). Work packages WP-010,
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,6 +30,12 @@ use crate::kiln::source::{
     DirCache, FileId, FileOrigin, Loc, Overlay, Resolved, SourceManager, Span, WorkDir,
 };
 use crate::lookups::{Driver, Lookups};
+use crate::openings::{
+    A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
+};
+use kiln_driver::{
+    AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions, PlacementReason,
+};
 
 /// What the front end of [`parse_observer_with`] keeps beyond what the
 /// parse task needs. Every option is off by default, and the shard does not
@@ -46,6 +52,8 @@ pub struct ParseOptions<'a> {
     /// Kiln `spec/pp.md` "Preprocessing record"), which the closure reads
     /// as [`Unit::pp_record`].
     pub pp_record: bool,
+    /// Resolve literal skipped include operands in Kiln's preprocessing record.
+    pub resolve_skipped_includes: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) and
     /// its declaration-extent table (§19), which the closure reads through
     /// [`crate::written`]. Passed to Kiln via `FrontEndOptions::written_refs`
@@ -55,6 +63,8 @@ pub struct ParseOptions<'a> {
     pub written: bool,
     /// Record ODR uses for migration definition facts.
     pub odr_uses: bool,
+    /// Keep static-initialization evidence and expose the completed front end's ABI query.
+    pub linkage: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) alone,
     /// without its declaration-extent table (§19). Plain `slip parse` and
     /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
@@ -75,6 +85,26 @@ pub struct ParseOptions<'a> {
     /// digest from these bytes; [`Unit::overlaid`] says which buffers are
     /// the overlay's.
     pub overlay: &'a [(&'a [u8], Arc<[u8]>)],
+    /// Placement policy for this migration planning parse.
+    pub placement: Option<&'a PlacementOptions>,
+    pub placement_checks: Option<&'a crate::placement_checks::Policy<'a>>,
+    /// Fixed survey policy when the same parse also plans edits for this round.
+    pub fact_placement: Option<PlacementPolicy<'a>>,
+}
+
+/// The placement options and the receipts for the answers that use them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlacementPolicy<'a> {
+    pub options: &'a PlacementOptions,
+    pub checks: Option<crate::placement_checks::Policy<'a>>,
+}
+
+/// Complete A5 sets observed during a provisional planning pass.
+#[derive(Debug, Default)]
+pub struct PlacementDiscovery {
+    pub names: BTreeSet<String>,
+    pub unknown: u64,
+    pub checks: crate::placement_checks::Checks,
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -398,6 +428,9 @@ impl<'u> Tokens<'u> {
     }
 }
 
+type LinkageQuery<'a> = dyn Fn(Option<&kiln_driver::DeclIdentityMove<'_>>) -> kiln_driver::linkage_names::TuLinkage
+    + 'a;
+
 /// The finished front end of one observer, as the closure of
 /// [`parse_observer_with`] sees it: valid inside the call only.
 ///
@@ -405,6 +438,7 @@ impl<'u> Tokens<'u> {
 /// that may name `slip_kiln::kiln` call them (`slip_digest`,
 /// `slip_script`); any crate may pass a `&Unit` on.
 pub struct Unit<'r> {
+    linkage: Option<&'r LinkageQuery<'r>>,
     ast: &'r Ast,
     sm: &'r SourceManager,
     oven: &'r Oven,
@@ -430,6 +464,10 @@ pub struct Unit<'r> {
     buffers: &'r [(FileId, usize)],
     inputs: &'r [FileRef],
     errors: u32,
+    placement: Option<&'r PlacementOptions>,
+    placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
+    fact_placement: Option<PlacementPolicy<'r>>,
+    placement_discovery: std::sync::Mutex<PlacementDiscovery>,
 }
 
 impl<'r> Unit<'r> {
@@ -453,6 +491,7 @@ impl<'r> Unit<'r> {
         let main_exposure =
             crate::main_file::exposed_by(&[main_path.as_bytes()], crate::main_file::main_kind(ast));
         Unit {
+            linkage: None,
             ast,
             sm,
             oven,
@@ -467,7 +506,20 @@ impl<'r> Unit<'r> {
             buffers: &[],
             inputs: &[],
             errors,
+            placement: None,
+            placement_checks: None,
+            fact_placement: None,
+            placement_discovery: std::sync::Mutex::default(),
         }
+    }
+
+    /// Request Kiln's complete symbol sets. On the original parse, project
+    /// only the comparison keys through the selected declaration move.
+    pub fn linkage_names(
+        &self,
+        movement: Option<&kiln_driver::DeclIdentityMove<'_>>,
+    ) -> Option<kiln_driver::linkage_names::TuLinkage> {
+        self.linkage.map(|query| query(movement))
     }
 
     /// Attaches extracted inclusion rows to a snippet unit.
@@ -601,8 +653,12 @@ impl<'r> Unit<'r> {
     /// `path` (the real path). `None` for any other buffer (the
     /// predefines, the command line's macros, a lazy buffer never read).
     pub fn real_path(&self, file: FileId) -> Option<&'r [u8]> {
+        self.input_for_file(file).map(|input| input.path.as_slice())
+    }
+
+    pub(crate) fn input_for_file(&self, file: FileId) -> Option<&'r FileRef> {
         let at = self.buffers.binary_search_by_key(&file, |&(f, _)| f).ok()?;
-        Some(&self.inputs[self.buffers[at].1].path)
+        Some(&self.inputs[self.buffers[at].1])
     }
 
     /// The shard's `inputs` (every file read, real path, size, digest),
@@ -651,8 +707,8 @@ impl<'r> Unit<'r> {
         &self,
         file: FileId,
         offset: u32,
-    ) -> Result<crate::openings::Placement, crate::openings::PlacementReason> {
-        crate::openings::placement_admissible(self.ast, self.sm, self.pp_record, file, offset)
+    ) -> Result<crate::openings::Placement, PlacementReason> {
+        self.placement_admissible_with_evidence(file, offset).map(|answer| answer.placement)
     }
 
     /// The paste position and the assumptions Kiln used to certify it.
@@ -663,15 +719,135 @@ impl<'r> Unit<'r> {
         &self,
         file: FileId,
         offset: u32,
-    ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
-        let pp = self.pp_record.ok_or(kiln_driver::PlacementReason::NoRecord)?;
-        kiln_driver::placement_admissible_with_options(
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
+        self.placement_at(file, offset, self.placement_options(), self.placement_checks)
+    }
+
+    /// Survey witnesses must use identical placement policy in the fold and its recheck.
+    pub fn fact_placement_at(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
+        let (options, checks) = self
+            .fact_placement
+            .as_ref()
+            .map_or((self.placement_options(), self.placement_checks), |policy| {
+                (policy.options, policy.checks.as_ref())
+            });
+        self.placement_at(file, offset, options, checks)
+    }
+
+    fn placement_at(
+        &self,
+        file: FileId,
+        offset: u32,
+        options: &PlacementOptions,
+        checks: Option<&crate::placement_checks::Policy<'_>>,
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
+        let placement = self.pp_record.ok_or(PlacementReason::NoRecord).and_then(|pp| {
+            kiln_driver::placement_admissible_with_options(
+                self.ast, self.sm, pp, file, offset, options,
+            )
+        });
+        placement.and_then(|answer| {
+            let key = || crate::placement_checks::direct(self, file, offset).into_iter().collect();
+            if !self.check_placement(
+                options,
+                checks,
+                key,
+                &answer.assumed_external_macros,
+                &answer.assumed_observed_arms,
+            ) {
+                return Err(PlacementReason::UnknownText);
+            }
+            Ok(answer)
+        })
+    }
+
+    /// Use the same policy for direct placement and requalification.
+    pub fn placement_options(&self) -> &PlacementOptions {
+        static OFF: PlacementOptions = PlacementOptions::off();
+        self.placement.unwrap_or(&OFF)
+    }
+
+    /// Records the dependency names relied on by one Kiln answer.
+    pub fn record_placement_macros(&self, macros: &AssumedExternalMacros) {
+        self.record_placement_macros_with(self.placement_options(), macros);
+    }
+
+    fn record_placement_macros_with(
+        &self,
+        options: &PlacementOptions,
+        macros: &AssumedExternalMacros,
+    ) {
+        if !matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll) {
+            return;
+        }
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match macros {
+            AssumedExternalMacros::None => {}
+            AssumedExternalMacros::Known(names) => evidence.names.extend(names.iter().cloned()),
+            AssumedExternalMacros::Unknown => evidence.unknown += 1,
+        }
+    }
+
+    /// Records the provisional certificate or checks its closed arm set.
+    pub fn certify_placement(
+        &self,
+        keys: impl FnOnce() -> Vec<Digest>,
+        macros: &AssumedExternalMacros,
+        arms: &AssumedObservedArms,
+    ) -> bool {
+        self.check_placement(self.placement_options(), self.placement_checks, keys, macros, arms)
+    }
+
+    fn check_placement(
+        &self,
+        options: &PlacementOptions,
+        policy: Option<&crate::placement_checks::Policy<'_>>,
+        keys: impl FnOnce() -> Vec<Digest>,
+        macros: &AssumedExternalMacros,
+        arms: &AssumedObservedArms,
+    ) -> bool {
+        self.record_placement_macros_with(options, macros);
+        if policy.is_none() {
+            return arms.is_none();
+        }
+        let keys = keys();
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        crate::placement_checks::admit(self, policy, &mut evidence.checks, &keys, macros, arms)
+    }
+
+    /// Returns the A5 dependencies gathered by the provisional map.
+    pub fn take_placement_discovery(&self) -> PlacementDiscovery {
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut *evidence)
+    }
+
+    /// Checks one external macro in this command under the observed-configuration
+    /// assumption. The caller closes the evidence over the full database.
+    pub fn external_macro_neutrality_with_a6(&self, name: &str) -> ExternalMacroNeutralityEvidence {
+        let Some(record) = self.pp_record else {
+            return ExternalMacroNeutralityEvidence {
+                verdict: ExternalMacroNeutrality::Unknown(
+                    kiln_driver::UnknownNeutralityReason::IncompleteRecord,
+                ),
+                assumptions: PlacementAssumptions::NONE,
+                assumed_observed_arms: AssumedObservedArms::None,
+                assumed_paste_products: kiln_driver::AssumedPasteProducts::None,
+                unknown_provenance: vec![],
+            };
+        };
+        kiln_driver::external_macro_neutrality_with_options(
             self.ast,
             self.sm,
-            pp,
-            file,
-            offset,
-            &crate::openings::probe_placement_options(),
+            record,
+            name,
+            &PlacementOptions::off().with_a6_observed_configurations(true),
         )
     }
 }
@@ -875,10 +1051,8 @@ fn parse_observer_hooked<R: Send>(
         }
     };
 
-    let (overlay, overlaid_real) = match overlay(options.overlay)? {
-        Some((ovl, real)) => (Some(ovl), real),
-        None => (None, Vec::new()),
-    };
+    let (overlay, overlaid_real) =
+        overlay(options.overlay)?.map_or((None, Vec::new()), |(ovl, real)| (Some(ovl), real));
     let work_dir_path = resolve_work_dir(&observer.command.directory)?;
 
     let line = front_end_line(&rest);
@@ -907,7 +1081,14 @@ fn parse_observer_hooked<R: Send>(
             crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
         });
         let main_exposure = main_exposure_of(&main_given, fe, &buffers, &inputs);
+        let linkage = |m: Option<&kiln_driver::DeclIdentityMove<'_>>| {
+            m.map_or_else(
+                || kiln_driver::attributed_linkage_names(fe, None),
+                |m| kiln_driver::attributed_linkage_names_after_move(fe, m),
+            )
+        };
         let unit = Unit {
+            linkage: options.linkage.then_some(&linkage),
             ast: fe.ast,
             sm: fe.sm,
             oven: fe.oven,
@@ -922,6 +1103,10 @@ fn parse_observer_hooked<R: Send>(
             buffers: &buffers,
             inputs: &inputs,
             errors: fe.diags.error_count(),
+            placement: options.placement,
+            placement_checks: options.placement_checks,
+            fact_placement: options.fact_placement,
+            placement_discovery: std::sync::Mutex::default(),
         };
         let value = f(&unit);
         let diagnostic_inputs = capture.then(|| DiagnosticInputs::collect(fe, buffers)).flatten();
@@ -942,6 +1127,14 @@ fn parse_observer_hooked<R: Send>(
         // worker until it is classified here.
         Err(e) => return Err(e.to_string()),
     };
+    finish_parse_report(report, shard, points)
+}
+
+fn finish_parse_report<R>(
+    report: kiln_driver::front_end::FrontEndReport<Result<Seen<R>, String>>,
+    shard: impl FnOnce(Outcome, Option<(Vec<FileRef>, Tally)>) -> Shard,
+    points: Option<&mut Vec<MigrationDiagnostic>>,
+) -> Result<(Shard, Option<R>), String> {
     // "A run with any is void" (Kiln `FrontEndReport::overlay_failures`):
     // a lazy entry's content failed to load. Slip's entries are bytes, so
     // none is expected; a run with one is never a shard.
@@ -1100,6 +1293,7 @@ fn fe_options(
     let mut fe = FrontEndOptions::default();
     fe.response_files = false;
     fe.pp_record = options.pp_record;
+    fe.pp_record_resolve_skipped = options.resolve_skipped_includes;
     // WP-180's `macro_walk` requires macro definitions, `#undef`s, push/pop
     // events, and condition reads, which `PpRecordScope::Structure` omits
     // (Kiln #976 / WP-3729). Request `-fkiln-pp-record=full` explicitly.
@@ -1112,6 +1306,7 @@ fn fe_options(
     fe.written_ref_keys = fe.written_refs;
     fe.decl_extents = options.written;
     fe.odr_uses = options.odr_uses;
+    fe.static_init_facts = options.linkage;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
@@ -1212,8 +1407,7 @@ fn collect_inputs(
 ) -> Result<(Vec<FileRef>, Buffers, u64), String> {
     let sm = fe.sm;
     let mut found: Vec<Candidate> = Vec::new();
-    let mut respelled_paths: std::collections::BTreeSet<Vec<u8>> =
-        std::collections::BTreeSet::new();
+    let mut respelled_paths = BTreeSet::<Vec<u8>>::new();
     for file in sm.file_ids() {
         let bytes = match sm.file_origin(file) {
             FileOrigin::Virtual | FileOrigin::Identified => continue,
@@ -1579,6 +1773,7 @@ mod tests {
 
     // spec/model.md §8.4 (WP-173 item 4): a module declaration image at the
     // preceding incompatible format is refused, and the current format imports.
+    // Kiln replays the source capsule when it rejects the image (§11.11).
     #[test]
     fn wp173_old_module_image_version_is_refused() {
         use std::io;
@@ -1627,10 +1822,15 @@ mod tests {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
             let obs =
                 test_observer(&base, &["c++", "-std=c++20", "-fkiln-bmi-image", &fmod, "u.cpp"]);
-            super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
+            let options = ParseOptions { pp_record: true, ..ParseOptions::default() };
+            super::parse_observer_with(&obs, Phase::Map, 3, options, |unit| {
+                unit.pp_record().unwrap().images().len()
+            })
+            .expect("parse_observer")
         };
 
-        let good = parse_with_pcm(&pcm);
+        let (good, images) = parse_with_pcm(&pcm);
+        assert_eq!(images, Some(1), "the current image should be used");
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
@@ -1641,9 +1841,10 @@ mod tests {
         // `unsupported version`.
         img.bytes[..4].copy_from_slice(&222u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
-        let replayed = parse_with_pcm(&old_pcm);
-        assert_eq!(replayed.outcome.status, Status::Ok, "{:?}", replayed.outcome);
-        assert_eq!(replayed.outcome.errors, 0, "{:?}", replayed.outcome);
+        let (replay, images) = parse_with_pcm(&old_pcm);
+        assert_eq!(images, Some(0), "the stale image must never reach the parser");
+        assert_eq!(replay.outcome.status, Status::Ok, "{:?}", replay.outcome);
+        assert_eq!(replay.outcome.errors, 0, "{:?}", replay.outcome);
 
         let img = capsule
             .sections
@@ -1652,7 +1853,7 @@ mod tests {
             .expect("precompiled module carries SECTION_IMAGE");
         img.bytes = 222u32.to_le_bytes().to_vec();
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
-        let bad = parse_with_pcm(&old_pcm);
+        let (bad, _) = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
         assert!(bad.outcome.errors >= 1, "{:?}", bad.outcome);
         assert!(

@@ -1112,7 +1112,12 @@ fn t_cli_3a_rename_with_a_rebuilt_inc() {
     let setup = |name: &str| {
         let t = Cli::new(name);
         t.write("src/h.h", H);
-        t.write("src/a.cpp", "#include \"../b/X.inc\"\nint g() { return f(2); }\n");
+        // WP-453: define `f` inside the closed world so renaming its external
+        // linkage name has a rebuilt provider while exercising the rebuilt `.inc`.
+        t.write(
+            "src/a.cpp",
+            "#include \"../b/X.inc\"\nint f(int x) { return x; }\nint g() { return f(2); }\n",
+        );
         t.write("b/X.inc", "#include \"../src/h.h\"\n");
         t.db(&["src/a.cpp"]);
         t

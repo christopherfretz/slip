@@ -23,7 +23,7 @@ template <class R> struct ref<R()> {
 
 namespace a {
 int begin(ref<Str()>);
-int begin(ref<Meta()>);
+int begin(ref<Meta()>) { return 1; }
 } // namespace a
 
 int use(ref<Str()> d) { return a::begin(d); }

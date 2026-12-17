@@ -2167,6 +2167,10 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_reached_deduction_lookup" => {
             (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
         }
+        // WP-453. The fold fixture stops before the migration's ABI pin loop.
+        // Verify must still reject its unguarded image when the old provider
+        // cannot satisfy the edited declaration.
+        "external_abi_provider" => (P1, "P1: changed linkage without a rebuilt provider"),
         // `namespace L = ::legacy;` (`changed legacy::L`) and `using namespace legacy;`
         // (`<using_directive legacy>` removed, `… (the part the rule moves)` added) are
         // what `09` U3 and U1 ask for (an alias whose referents are mixed keeps the
@@ -8321,10 +8325,12 @@ fn one_text(pn: &str, r: &Done, whole: &str, units: &[&str]) {
 /// disposition under every policy; the images compile.
 #[test]
 fn render_wp221_macro_writes_two_specialisations() {
-    let x = "template <class T> struct IsB { static const bool v = false; };\n\
-             template <class T> struct Big { static const int value = 0; };\n\
-             #define DECLARE_BITMASK(E, L) template <> struct IsB<E> { static const bool v = true; }; \\\n\
-             \x20 template <> struct Big<E> { static const int value = L; }\n\
+    // These macros exercise spelling. Give their constants inline storage
+    // so moving the class also moves every definition (WP-453).
+    let x = "template <class T> struct IsB { inline static const bool v = false; };\n\
+             template <class T> struct Big { inline static const int value = 0; };\n\
+             #define DECLARE_BITMASK(E, L) template <> struct IsB<E> { inline static const bool v = true; }; \\\n\
+             \x20 template <> struct Big<E> { inline static const int value = L; }\n\
              enum class E : unsigned { a = 1, b = 2 };\nDECLARE_BITMASK($(E|legacy::E), 2);\nstruct K { int v; };\n";
     let use_ = "$(legacy::IsB)<$(legacy::E)>::v && $(legacy::Big)<$(legacy::E)>::value == 2 \
                 && $(legacy::K){}.v == 0";
@@ -8638,8 +8644,10 @@ fn wp221_llvm_bitmask(pn: &str, pol: &str) {
 /// `true_type` and `void_t` are tier 2 references (`09` §9.2), marked.
 #[test]
 fn render_wp221_libcxx_class_traits_has_xxx() {
-    let body = "struct false_type { static const bool value = false; };\n\
-                struct true_type { static const bool value = true; };\n\
+    // These macros exercise spelling. Give their constants inline storage
+    // so moving the class also moves every definition (WP-453).
+    let body = "struct false_type { inline static const bool value = false; };\n\
+                struct true_type { inline static const bool value = true; };\n\
                 template <class...> using void_t = void;\n\
                 // clang-format off\n\
                 #define CLASS_TRAITS_HAS_XXX(NAME, PROPERTY) \\\n\
@@ -17986,7 +17994,9 @@ int k() { return support::endian::other(); }
 int user() { char c = 0; return h<char>(&c) + k(); }
 ";
     let m = "int user();\nint main() { return user(); }\n";
-    let files = [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c), ("main.cpp", m)];
+    // This pair omits WP398_C, the usual provider of Reader::read.
+    let reader = WP398_R.replace("int read();", "int read() { return 0; }");
+    let files = [("e.h", e.as_str()), ("r.h", reader.as_str()), ("r.cpp", c), ("main.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
     let stay = "stay legacy::support::endian::read";
     let done = converge("wp398_root_pair", &files, &obs, stay);
@@ -18047,7 +18057,9 @@ int k() { return support::endian::other(); }
 int user() { char c = 0; return h<char>(&c) + k(); }
 ";
     let m = "int user();\nint main() { return user(); }\n";
-    let files = [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", c), ("main.cpp", m)];
+    // This pair omits WP398_C, the usual provider of Reader::read.
+    let reader = WP398_R.replace("int read();", "int read() { return 0; }");
+    let files = [("e.h", e.as_str()), ("r.h", reader.as_str()), ("r.cpp", c), ("main.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
     let stay = "stay legacy::support::endian::read";
     let done = converge("wp398_root_own", &files, &obs, stay);

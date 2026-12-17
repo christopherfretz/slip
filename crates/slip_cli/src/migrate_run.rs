@@ -56,7 +56,7 @@ use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use crate::args::{MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
 use crate::migrate_survey::{
-    DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards,
+    DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards, run_survey_map,
     selected_indices, write_store_file_atomic,
 };
 use crate::status;
@@ -68,6 +68,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+pub(crate) mod placement;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -277,6 +278,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
         .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
+    let mut unobserved: Vec<Vec<u8>> = a
+        .unobserved
+        .iter()
+        .map(|p| {
+            slip_spelling::real_path(p)
+                .map(|r| r.as_os_str().as_bytes().to_vec())
+                .map_err(|e| Failure::Input(format!("{}: {}", p.display(), e.detail())))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    unobserved.sort();
+    unobserved.dedup();
 
     let store = commands::open_store(&a.run.store, Access::Exclusive)?;
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
@@ -310,9 +322,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // ----- Phase 1: round-0 survey -------------------------------------------
     let survey_start = Instant::now();
-    let (expected, survey_peaks) = round0_shards(&store, &key, &selected, &a.run, err)?;
-    let survey_shards = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
-    let survey_metrics = PhaseMetrics { wall_ns: elapsed_ns(survey_start), peaks: survey_peaks };
+    let (expected, mut survey_peaks) = round0_shards(&store, &key, &selected, &a.run, err)?;
+    let strict_surveys = KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected);
 
     // Initialise per-observer tracking from round-0 shards.
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -329,7 +340,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             rounds: Vec::new(),
         };
         track.inputs.insert(obs.main.path.clone());
-        if let Ok(Some(bytes)) = slip_reduce::Shards::open(&survey_shards, pos)
+        if let Ok(Some(bytes)) = slip_reduce::Shards::open(&strict_surveys, pos)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
@@ -348,6 +359,79 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
         tracks.push(track);
     }
+
+    // Fail closed on owned non-header files read by no unit of the run (from
+    // Kiln's per-unit input records), unless explicitly declared `--unobserved`
+    // (configurations outside the claim; compile-database units cannot be
+    // declared unobserved). `--readonly` does not escape this check: an unread
+    // defining file under an owned tree would still go out of sync with moved
+    // headers. Unread owned headers are counted and listed in `summary.json`
+    // without refusing yet.
+    let closure = check_owned_closure(&ownership, &unobserved, store.root(), &plan, &tracks)?;
+    if !closure.gaps.is_empty() {
+        let shown = closure.gaps.len().min(50);
+        let _ = writeln!(
+            err,
+            "slip: migrate run: closure_gap: {} owned file(s) read by no unit of the run:",
+            closure.gaps.len(),
+        );
+        for path in &closure.gaps[..shown] {
+            let _ = writeln!(err, "  {}", path.display());
+        }
+        if closure.gaps.len() > shown {
+            let _ = writeln!(err, "  ... and {} more", closure.gaps.len() - shown);
+        }
+        return Ok(status::USAGE);
+    }
+
+    let complete_placement_population = plan.closed_world
+        && plan.excluded.is_empty()
+        && !selected.is_empty()
+        && selected.len() == plan.observers.len()
+        && tracks.iter().all(|track| track.round0_status == Status::Ok);
+    let mut placement_report =
+        placement::Report::new(a.placement_assumptions, complete_placement_population);
+    let mut fact_placement = placement::Prepared::default();
+    let mut qualified_surveys = None;
+    let mut survey_round = 0;
+    if placement_report.enabled() {
+        let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
+        let sites = scratch.join("migrate-fact-placements");
+        fs::create_dir(&sites).map_err(|e| Failure::Input(format!("{}: {e}", sites.display())))?;
+        let result = (|| {
+            let mut survey = |round, sites: &Path, readers: &[Observer]| {
+                let (shards, peaks) =
+                    run_survey_map(&store, &key, readers, round, Some(sites), &a.run, err)?;
+                survey_peaks.max = survey_peaks.max.max(peaks.max);
+                survey_peaks.sum = survey_peaks.sum.max(peaks.sum);
+                Ok::<_, Failure>(shards)
+            };
+            fact_placement =
+                placement_report.prepare(0, &sites, &selected, |round, dir, readers| {
+                    survey(round, dir, readers).map(drop)
+                })?;
+            if fact_placement.uses_assumptions() {
+                // Preliminary passes use the reserved discovery lane.
+                survey_round = 1 << 61;
+                let expected = survey(survey_round, &sites, &selected)?;
+                placement_report.validate_plan(&sites, &selected, &fact_placement)?;
+                if expected.iter().any(Option::is_none) {
+                    return Err(Failure::Input(
+                        "migrate run: a qualified survey shard is missing".to_owned(),
+                    ));
+                }
+                qualified_surveys = Some(
+                    KeyedShards::new(&store, plan_id, &plan, &sel_indices, expected)
+                        .with_round(survey_round),
+                );
+            }
+            Ok(())
+        })();
+        let _ = fs::remove_dir_all(&sites);
+        result?;
+    }
+    let survey_shards = qualified_surveys.as_ref().unwrap_or(&strict_surveys);
+    let survey_metrics = PhaseMetrics { wall_ns: elapsed_ns(survey_start), peaks: survey_peaks };
 
     // Synthetic transform request shared across rounds (all rounds share rule & ownership).
     let transform = Transform {
@@ -411,6 +495,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // number of directives in the plan's files.
     let mut growth_rounds = 0u64;
     let mut round = 0u64;
+    let mut abi_frozen: BTreeSet<Digest> = BTreeSet::new();
     while round < a.max_rounds + growth_rounds {
         round += 1;
         let round_start = Instant::now();
@@ -433,7 +518,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .collect(),
         };
 
-        let fold_out = match fold(&survey_shards, &blob_store, &file_source, &mut fold_opts) {
+        let fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
             Err(e @ slip_reduce::fold::FoldError::UnlistedDeclaringFiles { .. }) => {
                 let _ = writeln!(err, "slip: migrate run: {e}");
@@ -540,31 +625,65 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fs::create_dir(&sites_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", sites_dir.display())))?;
 
-        let map_summary = run_plan_map(
-            &store,
-            &plan_id,
-            &selected,
-            round,
-            &rule,
-            files_id,
-            basis_id,
-            transform_id,
-            &sites_dir,
-            a.judge_rounds > 0,
-            &a.run,
-            err,
-        );
-        let map_summary = match map_summary {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = fs::remove_dir_all(&sites_dir);
-                return Err(e);
-            }
-        };
+        // Observers frozen due to a post-image ABI parse failure are kept out
+        // of map and reduce so they cannot emit broken edits; S8 holds their
+        // entities and `verify_basis_with_surveys` reads their round-0 surveys.
+        let active_indices: Vec<usize> = sel_indices
+            .iter()
+            .copied()
+            .zip(selected.iter())
+            .filter(|(_, o)| !abi_frozen.contains(&o.id))
+            .map(|(i, _)| i)
+            .collect();
+        let active_selected: Vec<Observer> =
+            selected.iter().filter(|o| !abi_frozen.contains(&o.id)).cloned().collect();
 
-        let round_peaks = WorkerPeaks::from_run(&map_summary.run);
-        plan_peaks.max = plan_peaks.max.max(round_peaks.max);
-        plan_peaks.sum = plan_peaks.sum.max(round_peaks.sum);
+        let round_peaks = if active_selected.is_empty() {
+            WorkerPeaks::default()
+        } else {
+            let mut map = |round, dir: &Path, judge, readers: &[Observer]| {
+                run_plan_map(
+                    &store,
+                    &plan_id,
+                    readers,
+                    round,
+                    &rule,
+                    files_id,
+                    basis_id,
+                    transform_id,
+                    dir,
+                    judge,
+                    &a.run,
+                    err,
+                )
+            };
+            let planned = (|| {
+                let allowed = placement_report.prepare(
+                    round,
+                    &sites_dir,
+                    &active_selected,
+                    |probe, dir, readers| map(probe, dir, false, readers).map(drop),
+                )?;
+                if placement_report.enabled() {
+                    fact_placement.write_for_map(&sites_dir)?;
+                }
+                let summary = map(round, &sites_dir, a.judge_rounds > 0, &active_selected)?;
+                placement_report.validate_plan(&sites_dir, &active_selected, &allowed)?;
+                Ok(summary)
+            })();
+            let map_summary = match planned {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = fs::remove_dir_all(&sites_dir);
+                    return Err(e);
+                }
+            };
+
+            let peaks = WorkerPeaks::from_run(&map_summary.run);
+            plan_peaks.max = plan_peaks.max.max(peaks.max);
+            plan_peaks.sum = plan_peaks.sum.max(peaks.sum);
+            peaks
+        };
 
         // Collect per-observer shards, requalify counters, indeterminate causes, and ContestTally.
         let mut tally = ContestTally::default();
@@ -583,6 +702,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
+            if abi_frozen.contains(&obs.id) {
+                continue;
+            }
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
@@ -597,6 +719,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 continue;
             };
             if shard.outcome.status == Status::Ok {
+                if !fact_placement.survey_inputs_match(&obs.id, shard.inputs.as_deref()) {
+                    return Err(Failure::Input(format!(
+                        "migrate run: qualified survey inputs changed for observer {}",
+                        obs.id,
+                    )));
+                }
                 planned += 1;
                 let sites_file = sites_dir.join(format!("{}.sites", obs.id));
                 let raw = fs::read(&sites_file)
@@ -649,6 +777,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         "a2_platform" => "A2'-platform",
                         "r1_transitive_lex" => "R1-transitive-lex",
                         "a4_guard_reentry" => "A4-guard-reentry",
+                        "a6_observed_configurations" => "A6-observed-configurations",
                         _ => name,
                     };
                     *placement_assumptions.entry(tag.to_owned()).or_insert(0) += c.value;
@@ -700,14 +829,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .iter()
             .filter(|track| track.final_map_failure().is_some())
             .map(|track| track.observer)
+            .chain(abi_frozen.iter().copied())
             .collect();
-        let newly_failed = failed.iter().any(|id| !frozen.contains_key(id));
+        let mut newly_failed = failed.iter().any(|id| !frozen.contains_key(id));
         let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
         match verify_basis_with_surveys(
             &fold_out.basis,
             &part_loader,
             &round_shards,
-            FailedMapSurveys { shards: &survey_shards, failed: &failed },
+            FailedMapSurveys { shards: survey_shards, round: survey_round, failed: &failed },
             &blob_store,
             &mut fold_opts,
         ) {
@@ -725,17 +855,30 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
 
         // Reduce round shards into an EditSet via product reduce_round.
+        // When every observer has been frozen out due to post-image ABI parse
+        // failures, there are no active edits to publish; represent that as a
+        // refusal-free `NoEdit` set rather than `reduce_round(&[])`'s blocking
+        // `NoObserver` (`pin_none`).
         let threads = a.run.jobs.unwrap_or(1).max(1);
-        let (mut edit_set_id, mut edit_set, _) = reduce_round(
-            &store,
-            plan_id,
-            &plan,
-            round,
-            &sel_indices,
-            (transform_id, &transform),
-            threads,
-        )
-        .map_err(crate::transform::failure)?;
+        let (mut edit_set_id, mut edit_set) = if active_indices.is_empty() {
+            let empty = empty_frozen_edit_set(plan_id, round, transform_id, basis_id);
+            let id = store
+                .publish_object(Object::EditSet, &empty.to_bytes())
+                .map_err(|e| commands::store_failure(store.root(), &e))?;
+            (id, empty)
+        } else {
+            let (id, set, _) = reduce_round(
+                &store,
+                plan_id,
+                &plan,
+                round,
+                &active_indices,
+                (transform_id, &transform),
+                threads,
+            )
+            .map_err(crate::transform::failure)?;
+            (id, set)
+        };
 
         let mut judge_counts = judge::Counts::default();
         final_judged = None;
@@ -765,7 +908,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &offers,
                 &observed,
                 &proposals.dropped,
-                || build_declared(&rule, &ownership, &fold_out, &store, &survey_shards),
+                || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
                 &mut judge_driver,
                 err,
             )?;
@@ -828,13 +971,128 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             refusal_pins.has_blocking_refusal = true;
             refusal_pins.pin_keys.extend(&judge_counts.stringized_pins);
         }
-        let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
+        let mut by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
+        // A residue candidate is also an image. Select it before checking
+        // the ABI so the final relaxation cannot bypass the proof.
+        let mut residue_candidate = false;
+        if a.residue_budget != 0
+            && deferred.is_empty()
+            && let Some(proposals) = &residue_proposals
+            && matches!(
+                next_step(
+                    &refusal_pins,
+                    &pins.adopted,
+                    newly_failed,
+                    counts.requalify_refusals.contains_key("rq_unemitted"),
+                    round == a.max_rounds + growth_rounds,
+                    a.max_pins
+                ),
+                Step::Stop("pin_none")
+            )
+        {
+            let readers = residue_readers(&edit_set, &tracks);
+            let (id, candidate, _) = reduce_round_with_residue(
+                &store,
+                plan_id,
+                &plan,
+                round,
+                &active_indices,
+                (transform_id, &transform),
+                threads,
+                Some(&ResidueOptions {
+                    budget: a.residue_budget,
+                    readers: &readers,
+                    expected: &proposals.expected,
+                    dropped: &proposals.dropped,
+                }),
+            )
+            .map_err(crate::transform::failure)?;
+            if !candidate.residue.is_empty() {
+                edit_set_id = id;
+                edit_set = candidate;
+                residue_candidate = true;
+            }
+        }
+        // Only a complete candidate can prove a symbol-name transition.
+        // A failed proof joins the normal pin loop before any image escapes.
+        let mut abi_details = String::new();
+        let mut abi_blocked = false;
+        if edit_set.state == SetState::Accepted
+            && edit_set.has_edits()
+            && !pair_blocked
+            && !stringized_blocked
+        {
+            let candidate = match final_judged.take() {
+                Some(image) => image,
+                None => preview(&store, edit_set_id, &edit_set, retained.clone(), &heads)?,
+            };
+            let image = crate::image::Image::overlay(candidate.0, candidate.1.clone());
+            let reverse =
+                MigrateRule { from: rule.to.clone(), to: rule.from.clone() }.to_key_rule();
+            let declared = Declared::new(vec![reverse], vec![], vec![], vec![])
+                .map_err(|e| Failure::Input(format!("ABI rule {e}")))?
+                .with_files(Some(ownership.clone()));
+            let subjects = fold_out.mover_units.iter().copied().collect();
+            let tokens = commands::token_pool(a.run.jobs);
+            let options = commands::pool_options(&a.run, tokens.jobs(), err);
+            let findings = crate::abi::Check {
+                store: &store,
+                plan: plan_id,
+                round,
+                mode: crate::abi::Mode::Plan(&subjects, &abi_frozen),
+                complete: selected.len() == plan.observers.len()
+                    && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile),
+                declared: &declared,
+                image: &image,
+            }
+            .run(&selected, commands::worker_command(&a.run)?, &options, &tokens)?;
+            if findings.reasons.is_empty() {
+                final_judged = Some(candidate);
+            } else {
+                abi_blocked = true;
+                let mut abi_newly_failed = false;
+                for (&obs, reason) in &findings.unassigned_observers {
+                    if !frozen.contains_key(&obs) {
+                        abi_newly_failed = true;
+                    }
+                    abi_frozen.insert(obs);
+                    if let Some(track) = tracks.iter_mut().find(|t| t.observer == obs) {
+                        track.map_failed("abi_linkage", reason.clone());
+                    }
+                }
+                if abi_newly_failed {
+                    // Freezing a broken post-image observer is bounded by the
+                    // finite observer count; grant one refold round so even a
+                    // last-round parse failure contains only itself and lets
+                    // every healthy unit publish.
+                    growth_rounds += 1;
+                }
+                newly_failed |= abi_newly_failed;
+                let run_level_unassigned = findings.unassigned
+                    && (findings.unassigned_observers.is_empty() || !abi_newly_failed);
+                refusal_pins.has_blocking_refusal = true;
+                refusal_pins.has_pin_none |= run_level_unassigned;
+                refusal_pins.pin_keys.extend(&findings.pins);
+                by_class.other_keys.extend(&findings.pins);
+                for &pin in &findings.pins {
+                    let (classes, sites) = by_class.keys.entry(pin).or_default();
+                    classes.insert("abi_linkage".into());
+                    *sites += 1;
+                }
+                by_class.classes.insert(
+                    "abi_linkage".into(),
+                    (1, u64::from(run_level_unassigned), findings.pins),
+                );
+                abi_details = findings.reasons.into_iter().collect::<Vec<_>>().join("\n");
+            }
+        }
         // A round that grows the fallback set takes no pins, so it splits none.
         let split = if refusal_pins.fallback_grows {
             PinSplit::default()
         } else {
             by_class.split(&pins.adopted)
         };
+        write_store_file_atomic(&store, &format!("abi-explain.{round}"), abi_details.as_bytes())?;
         write_store_file_atomic(
             &store,
             &format!("pins-explain.{round}"),
@@ -855,36 +1113,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             a.max_pins,
         );
         let stop_reason = match step {
-            Step::Stop("pin_none")
-                if a.residue_budget != 0
-                    && deferred.is_empty()
-                    && let Some(proposals) = &residue_proposals =>
-            {
-                let readers = residue_readers(&edit_set, &tracks);
-                let (id, candidate, _) = reduce_round_with_residue(
-                    &store,
-                    plan_id,
-                    &plan,
-                    round,
-                    &sel_indices,
-                    (transform_id, &transform),
-                    threads,
-                    Some(&ResidueOptions {
-                        budget: a.residue_budget,
-                        readers: &readers,
-                        expected: &proposals.expected,
-                        dropped: &proposals.dropped,
-                    }),
-                )
-                .map_err(crate::transform::failure)?;
-                if candidate.residue.is_empty() {
-                    "pin_none".to_owned()
-                } else {
-                    edit_set_id = id;
-                    edit_set = candidate;
-                    "residue".to_owned()
-                }
-            }
+            Step::Stop("pin_none") if residue_candidate && !abi_blocked => "residue".to_owned(),
             Step::Stop(reason) => reason.to_owned(),
             Step::Continue(new_pins) => {
                 pins_added = new_pins.len() as u64;
@@ -998,19 +1227,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // Re-fold guard pins before applying the image. On a pin or round
         // limit, report the stop with an empty image.
-        final_edit_set = if (pair_blocked || stringized_blocked) && stop_reason != "continue" {
-            let cause = if stringized_blocked {
-                "stringized_argument_unverified"
+        final_edit_set =
+            if (pair_blocked || stringized_blocked || abi_blocked) && stop_reason != "continue" {
+                let cause = if abi_blocked {
+                    "abi_linkage"
+                } else if stringized_blocked {
+                    "stringized_argument_unverified"
+                } else {
+                    "directive_visibility_unknown"
+                };
+                for track in &mut tracks {
+                    track.mark_withheld_edits(cause);
+                }
+                None
             } else {
-                "directive_visibility_unknown"
+                Some((edit_set_id, edit_set))
             };
-            for track in &mut tracks {
-                track.mark_withheld_edits(cause);
-            }
-            None
-        } else {
-            Some((edit_set_id, edit_set))
-        };
         final_fold = Some(fold_out);
         final_retained = retained;
         final_heads = heads;
@@ -1047,29 +1279,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .as_ref()
                 .zip(final_fold.as_ref())
                 .map(|(path, fold)| {
-                    build_declared(&rule, &ownership, fold, &store, &survey_shards)
+                    build_declared(&rule, &ownership, fold, &store, &strict_surveys)
                         .map(|decl| (path, decl))
                 })
                 .transpose()?;
             let (ov_id, built, counts) = if let Some(judged) = final_judged {
                 judged
             } else {
-                let blobs = StoreBlobs(&store);
-                let kept = kept_spellings(edit_set, final_retained)?;
-                let heads = head_obligations(edit_set, &final_heads)?;
-                let (built, counts) = slip_apply::build_counted(
-                    edit_set,
-                    *set_id,
-                    &DiskFiles,
-                    &kept,
-                    &heads,
-                    &mut |_, bytes| blobs.put(bytes).map(|_| ()),
-                )
-                .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
-                let id = store
-                    .publish_object(Object::Overlay, &built.to_bytes())
-                    .map_err(|e| commands::store_failure(store.root(), &e))?;
-                (id, std::sync::Arc::new(built), counts)
+                preview(&store, *set_id, edit_set, final_retained, &final_heads)?
             };
             line_counts = counts;
             overlay_id = Some(ov_id);
@@ -1149,6 +1366,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let doc = render_summary_json(
             &plan_id,
             plan.closed_world,
+            &placement_report,
             &tool,
             &rule,
             a.max_rounds,
@@ -1167,6 +1385,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_fold.as_ref(),
             &pinned_by,
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
+            &closure,
         );
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
@@ -1184,6 +1403,47 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         plan.closed_world,
     );
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+}
+
+fn empty_frozen_edit_set(plan: Digest, round: u64, transform: Digest, basis: Digest) -> EditSet {
+    EditSet {
+        scheme: slip_model::editset::SCHEME,
+        plan,
+        round,
+        transform,
+        basis,
+        state: SetState::Refused,
+        files: Vec::new(),
+        subjects: Vec::new(),
+        rules: Vec::new(),
+        edits: Vec::new(),
+        groups: Vec::new(),
+        changed: Vec::new(),
+        kept: Vec::new(),
+        unresolved: Vec::new(),
+        refusals: vec![slip_model::editset::Refusal {
+            cause: Cause::NoEdit,
+            reason: slip_model::edits::Reason::None,
+            file: None,
+            lo: 0,
+            hi: 0,
+            subject: None,
+            display: None,
+            macro_site: None,
+            other: None,
+            observers: 0,
+            first: Vec::new(),
+        }],
+        reports: Vec::new(),
+        failures: Vec::new(),
+        unparsed: Vec::new(),
+        counters: Vec::new(),
+        instances: Vec::new(),
+        unresolved_reasons: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
+        residue: Vec::new(),
+    }
 }
 
 fn plan_state(
@@ -1459,13 +1719,19 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
             .iter()
             .map(|(k, n)| if n.is_empty() { k.to_string() } else { format!("{n}={k}") })
             .collect();
-        let at =
-            w.at.as_ref()
-                .map(|(f, o)| format!("{}@{o}", String::from_utf8_lossy(f)))
-                .unwrap_or_default();
+        let loc = if w.rule == Some(slip_model::migrate::StayReason::S2DeclaredOnly) {
+            let decl = w.at.as_ref().map(|(f, _)| String::from_utf8_lossy(f)).unwrap_or_default();
+            format!("decl={decl}")
+        } else {
+            let at =
+                w.at.as_ref()
+                    .map(|(f, o)| format!("{}@{o}", String::from_utf8_lossy(f)))
+                    .unwrap_or_default();
+            format!("at={at}")
+        };
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\t{}\tvia={}:{}\tat={at}",
+            "{}\t{}\t{}\t{}\tvia={}:{}\t{loc}",
             w.rule.map_or("-", stay_rule_name),
             w.arm,
             w.name,
@@ -1475,6 +1741,243 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
         );
     }
     out
+}
+
+/// Outcome of the run-level owned-file closure check against Kiln's per-unit
+/// input records.
+#[derive(Clone, Debug, Default)]
+struct ClosureCheck {
+    /// Unread owned non-header code files not covered by `--unobserved` (refuses).
+    gaps: Vec<PathBuf>,
+    /// Unread owned code files covered by `--unobserved` (outside the claim).
+    unobserved_files: Vec<PathBuf>,
+    /// Unread owned header files not covered by `--unobserved` (reported, no refusal yet).
+    unread_owned_headers: Vec<PathBuf>,
+}
+
+fn path_covered_by(canon: &[u8], prefix: &[u8]) -> bool {
+    canon == prefix
+        || (canon.len() > prefix.len()
+            && canon.starts_with(prefix)
+            && (prefix == b"/" || canon[prefix.len()] == b'/'))
+}
+
+fn is_non_code_artifact(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if name.starts_with('.') {
+        return true;
+    }
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        // Extensionless files (e.g. LICENSE, Makefile, policy) are build/doc metadata.
+        return true;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "txt"
+            | "md"
+            | "rst"
+            | "cmake"
+            | "in"
+            | "json"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "patch"
+            | "diff"
+            | "decl"
+            | "o"
+            | "a"
+            | "so"
+            | "dylib"
+            | "s"
+            | "asm"
+            | "regex"
+            | "py"
+            | "sh"
+            | "td"
+            | "llvm"
+            | "lock"
+            | "log"
+            | "tsv"
+            | "jsonl"
+            | "png"
+            | "svg"
+            | "pdf"
+            | "html"
+            | "xml"
+            | "css"
+            | "js"
+            | "policy"
+            | "out"
+    )
+}
+
+fn is_header_file(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("h" | "hh" | "hpp" | "hxx" | "h++" | "H" | "def")
+    )
+}
+
+#[derive(Default)]
+struct ClosureSets {
+    gaps: BTreeSet<PathBuf>,
+    unobserved_files: BTreeSet<PathBuf>,
+    unread_owned_headers: BTreeSet<PathBuf>,
+}
+
+fn collect_owned_closure(
+    path: &Path,
+    unobserved: &[Vec<u8>],
+    store_canon: Option<&[u8]>,
+    read_files: &BTreeSet<Vec<u8>>,
+    db_mains: &BTreeSet<Vec<u8>>,
+    out: &mut ClosureSets,
+) -> Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
+    };
+    if meta.file_type().is_dir() {
+        if path.file_name().is_some_and(|n| n == ".git") {
+            return Ok(());
+        }
+        if let Some(store_dir) = store_canon {
+            let dir_canon = slip_spelling::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+            if dir_canon.as_os_str().as_bytes() == store_dir {
+                return Ok(());
+            }
+        }
+        let entries =
+            fs::read_dir(path).map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+            collect_owned_closure(
+                &entry.path(),
+                unobserved,
+                store_canon,
+                read_files,
+                db_mains,
+                out,
+            )?;
+        }
+        return Ok(());
+    }
+    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.file_type().is_symlink() {
+        // Avoid walking symlinked directories; check only symlinks resolving to regular files.
+        let Ok(target_meta) = fs::metadata(path) else {
+            return Ok(());
+        };
+        if !target_meta.is_file() {
+            return Ok(());
+        }
+    }
+    if is_non_code_artifact(path) {
+        return Ok(());
+    }
+    let canon = slip_spelling::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+    let canon_bytes = canon.as_os_str().as_bytes();
+    if read_files.contains(canon_bytes) || read_files.contains(path.as_os_str().as_bytes()) {
+        return Ok(());
+    }
+    // A compile-database unit's main file belongs to an observed configuration
+    // (whether deselected, e.g. by `--only`, or excluded by the plan, e.g. a
+    // `clang-cl` entry, rather than absent from the database), so `--unobserved`
+    // cannot waive it. Files already compiled by this run returned early above,
+    // so a portable directory prefix like `BLAKE3` still covers only the
+    // non-host files absent from the database.
+    let is_db_unit =
+        db_mains.contains(canon_bytes) || db_mains.contains(path.as_os_str().as_bytes());
+    if !is_db_unit && unobserved.iter().any(|prefix| path_covered_by(canon_bytes, prefix)) {
+        out.unobserved_files.insert(canon);
+    } else if is_header_file(path) {
+        out.unread_owned_headers.insert(canon);
+    } else {
+        out.gaps.insert(canon);
+    }
+    Ok(())
+}
+
+fn check_owned_closure(
+    ownership: &Ownership,
+    unobserved: &[Vec<u8>],
+    store_root: &Path,
+    plan: &slip_model::Plan,
+    tracks: &[UnitTrack],
+) -> Result<ClosureCheck> {
+    let mut read_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for track in tracks {
+        for raw in &track.inputs {
+            read_files.insert(raw.clone());
+            if let Ok(canon) = slip_spelling::real_path(Path::new(std::ffi::OsStr::from_bytes(raw)))
+            {
+                read_files.insert(canon.as_os_str().as_bytes().to_vec());
+            }
+        }
+    }
+    let mut db_mains: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for observer in &plan.observers {
+        let raw = &observer.main.path;
+        db_mains.insert(raw.clone());
+        if let Ok(canon) = slip_spelling::real_path(Path::new(std::ffi::OsStr::from_bytes(raw))) {
+            db_mains.insert(canon.as_os_str().as_bytes().to_vec());
+        }
+    }
+    let mut db_entries_cache: BTreeMap<
+        u64,
+        Option<Vec<std::result::Result<slip_cdb::database::Entry, slip_cdb::database::Defect>>>,
+    > = BTreeMap::new();
+    for excl in &plan.excluded {
+        if excl.reason == slip_model::Reason::MissingFile || excl.file.is_empty() {
+            continue;
+        }
+        let raw_path = Path::new(std::ffi::OsStr::from_bytes(&excl.file));
+        let candidate = if raw_path.is_absolute() {
+            raw_path.to_path_buf()
+        } else {
+            let entries = db_entries_cache.entry(excl.configuration).or_insert_with(|| {
+                let cfg = plan.configurations.get(usize::try_from(excl.configuration).ok()?)?;
+                let db_path = Path::new(std::ffi::OsStr::from_bytes(&cfg.database.path));
+                let bytes = fs::read(db_path).ok()?;
+                slip_cdb::database::read_json(&bytes).ok()
+            });
+            let dir = entries
+                .as_deref()
+                .and_then(|list| list.get(usize::try_from(excl.entry).ok()?))
+                .and_then(|res| res.as_ref().ok())
+                .map(|entry| Path::new(&entry.directory));
+            dir.map_or_else(|| raw_path.to_path_buf(), |d| d.join(raw_path))
+        };
+        db_mains.insert(candidate.as_os_str().as_bytes().to_vec());
+        if let Ok(canon) = slip_spelling::real_path(&candidate) {
+            db_mains.insert(canon.as_os_str().as_bytes().to_vec());
+        }
+    }
+    let store_canon = slip_spelling::real_path(store_root).ok();
+    let store_bytes = store_canon.as_ref().map(|p| p.as_os_str().as_bytes());
+    let mut sets = ClosureSets::default();
+    for root in &ownership.owned {
+        let root_path = Path::new(std::ffi::OsStr::from_bytes(root));
+        collect_owned_closure(
+            root_path,
+            unobserved,
+            store_bytes,
+            &read_files,
+            &db_mains,
+            &mut sets,
+        )?;
+    }
+    Ok(ClosureCheck {
+        gaps: sets.gaps.into_iter().collect(),
+        unobserved_files: sets.unobserved_files.into_iter().collect(),
+        unread_owned_headers: sets.unread_owned_headers.into_iter().collect(),
+    })
 }
 
 /// The pin explanation of one round, `pins-explain.<round>` in the store
@@ -1702,6 +2205,28 @@ fn run_plan_map(
     };
     commands::report_not_ok(&summary, selected, err);
     Ok(summary)
+}
+
+/// Build once, using the very image that may be published after the ABI gate.
+fn preview(
+    store: &Store,
+    set_id: Digest,
+    edit_set: &EditSet,
+    retained: RetainedSpellings,
+    heads: &HeadObligations,
+) -> Result<(Digest, std::sync::Arc<slip_model::Overlay>, slip_apply::LineCounts)> {
+    let blobs = StoreBlobs(store);
+    let kept = kept_spellings(edit_set, retained)?;
+    let heads = head_obligations(edit_set, heads)?;
+    let (built, counts) =
+        slip_apply::build_counted(edit_set, set_id, &DiskFiles, &kept, &heads, &mut |_, bytes| {
+            blobs.put(bytes).map(|_| ())
+        })
+        .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+    let id = store
+        .publish_object(Object::Overlay, &built.to_bytes())
+        .map_err(|e| commands::store_failure(store.root(), &e))?;
+    Ok((id, std::sync::Arc::new(built), counts))
 }
 
 /// Builds a `DECL` container directly from the final round's [`FoldOutput`].
@@ -2126,10 +2651,15 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
     ]
 }
 
+fn paths_json(paths: &[PathBuf]) -> Value {
+    Value::Array(paths.iter().map(|p| Value::Str(p.display().to_string())).collect())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_summary_json(
     plan_id: &Digest,
     closed_world: bool,
+    placement: &placement::Report,
     tool: &slip_cdb::plan::Tool,
     rule: &MigrateRule,
     max_rounds: u64,
@@ -2148,6 +2678,7 @@ fn render_summary_json(
     final_fold: Option<&FoldOutput>,
     pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
     residue: &[ResidueSite],
+    closure: &ClosureCheck,
 ) -> Value {
     let frozen_explain = final_fold.map(|fold| &fold.frozen_explain);
     let changed_json: Vec<Value> =
@@ -2173,13 +2704,7 @@ fn render_summary_json(
     let mut fields = vec![
         ("plan", Value::Str(plan_id.to_string())),
         ("closed_world", Value::Bool(closed_world)),
-        (
-            "placement_a5_external_defs_neutral",
-            Value::Bool(
-                slip_kiln::openings::probe_placement_options().a5
-                    == slip_kiln::openings::A5ExternalMacroPolicy::DiscoverAll,
-            ),
-        ),
+        ("assumptions", placement.json()),
         ("tool_slip", Value::Str(tool.slip.clone())),
         ("tool_kiln", Value::Str(tool.kiln.clone())),
         ("from", Value::Str(MigrateRule::format_path(&rule.from))),
@@ -2208,6 +2733,10 @@ fn render_summary_json(
         ),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
+        ("unobserved_files", paths_json(&closure.unobserved_files)),
+        ("unobserved_count", json_u64(closure.unobserved_files.len() as u64)),
+        ("unread_owned_headers", paths_json(&closure.unread_owned_headers)),
+        ("unread_owned_headers_count", json_u64(closure.unread_owned_headers.len() as u64)),
         ("line_directives", json_u64(line_counts.directives)),
         ("line_shifting_edits", json_u64(line_counts.shifted_edits)),
         ("paired_routes", json_u64(tracks.iter().map(|t| t.paired_routes).sum())),

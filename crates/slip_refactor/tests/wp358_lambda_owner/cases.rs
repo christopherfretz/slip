@@ -152,6 +152,7 @@ int unrelated() { return f(1); }
         &got,
         "legacy::f",
         Some(&[
+            "abi unavailable ABI set Identity for legacy::(anonymous class)::operator()",
             "finding derived_indeterminate 1 legacy::f<int, 1>(int)::<definition>::<operands>",
             "observers mismatch=1 indeterminate_only=1",
             "verdict not_verified",

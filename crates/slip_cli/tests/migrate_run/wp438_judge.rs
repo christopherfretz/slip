@@ -295,184 +295,39 @@ fn pair_with_failed_recheck() -> String {
     )
 }
 
+fn assert_plan_time_pair_resolution(tag: &str, root: &Path, summary: &Value, tus: &[&str]) {
+    assert_eq!(get_u64(summary, "rounds_run"), Some(1), "{tag}: {summary:?}");
+    assert_eq!(get_u64(summary, "pins_added"), Some(0), "{tag}: {summary:?}");
+    assert_eq!(count(summary, "fallback_added"), 0, "{tag}: {summary:?}");
+    assert_eq!(get_u64(summary, "m4.rq.judge.pair_fallback"), Some(0), "{tag}: {summary:?}");
+    assert_eq!(get_u64(summary, "m4.rq.judge.pair_pins"), Some(0), "{tag}: {summary:?}");
+    assert_eq!(count(summary, "m4.rq.judge.blinded"), 0, "{tag}: {summary:?}");
+    assert_eq!(count(summary, "m4.rq.cert.post"), 1, "{tag}: {summary:?}");
+    assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{tag}: {summary:?}");
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{tag}: {summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("using namespace ::acme::yaml;"), "{tag}: {patch}");
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), tus, &patch);
+}
+
 #[test]
-fn wp438_refolds_the_guarded_pair_named_by_an_ambiguity_note() {
+fn wp438_guarded_pair_resolves_at_plan_time_without_ambiguity() {
     let root = test_root("wp438-guarded-pair");
     let summary = run_with_options(&root, "2", PAIR_SOURCE, "", PAIR_FILES, &["--max-rounds", "1"]);
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    let [trial, recheck] = rounds else {
-        panic!("expected one fallback and one recheck: {summary:?}")
-    };
-    assert_eq!(get_str(trial, "stop_reason"), Some("continue"), "{trial:?}");
-    assert_eq!(get_u64(trial, "fallback_added"), Some(1), "{trial:?}");
-    assert_eq!(get_u64(trial, "pins_added"), Some(0), "{trial:?}");
-    assert_eq!(get_u64(recheck, "fallback_total"), Some(1), "{recheck:?}");
-    assert_eq!(get_u64(recheck, "fallback_added"), Some(0), "{recheck:?}");
-    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(1), "{summary:?}");
-    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_pins"), Some(0), "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.judge.blinded"), 1, "{summary:?}");
-    assert!(count(&summary, "m4.rq.judge.passes") >= 2, "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("using namespace ::acme;"), "{patch}");
-    assert!(!patch.contains("using namespace ::acme::yaml;"), "{patch}");
-    wp343_compile_image(
-        "wp438-guarded-pair",
-        &root.join("src"),
-        &root.join("vfs.json"),
+    assert_plan_time_pair_resolution("wp438-guarded-pair", &root, &summary, &["m.cpp", "late.cpp"]);
+
+    // Verify the strict `slip verify` verdict on the plan-time result.
+    let (patch, report, verify_summary) = wp343_run_summary(
+        "wp438-guarded-pair-verify",
+        &[PAIR_FILES[0], PAIR_FILES[1], ("m.cpp", PAIR_SOURCE)],
         &["m.cpp", "late.cpp"],
-        &patch,
     );
+    assert_eq!(get_u64(&verify_summary, "pins_added"), Some(0), "{verify_summary:?}");
+    wp343_verified("wp438-guarded-pair-verify", &report, &patch);
 }
 
 #[test]
-fn wp438_pins_the_guarded_pair_when_its_refold_still_does_not_parse() {
-    let root = test_root("wp438-pair-recheck-fails");
-    let source = pair_with_failed_recheck();
-    let summary = run_with_options(&root, "2", &source, "", PAIR_FILES, &["--max-pins", "0"]);
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    let [trial, recheck] = rounds else {
-        panic!("expected one fallback and one recheck: {summary:?}")
-    };
-    assert_eq!(get_u64(trial, "m4.rq.judge.pair_fallback"), Some(1), "{trial:?}");
-    assert_eq!(get_u64(recheck, "m4.rq.judge.passes"), Some(1), "{recheck:?}");
-    let passes = get_field(recheck, "judge_passes").unwrap().as_array().unwrap();
-    let [pass] = passes else { panic!("expected one fresh parse: {recheck:?}") };
-    let verify_round = get_u64(pass, "verify_round").unwrap();
-    let units = get_field(&summary, "units").unwrap().as_array().unwrap();
-    let main =
-        units.iter().find(|unit| get_str(unit, "main_path").unwrap().ends_with("/m.cpp")).unwrap();
-    let observer = Digest::from_hex(get_str(main, "observer").unwrap()).unwrap();
-    let plan = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
-    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
-    let post = store.read_shard(&plan, Phase::Verify, verify_round, &observer).unwrap().unwrap();
-    let shard = slip_model::Shard::from_bytes(&post).unwrap();
-    assert_eq!(shard.outcome.status, slip_model::Status::Diagnosed);
-    assert!(shard.outcome.errors > 0);
-    assert_eq!(get_u64(recheck, "judge_unattributed"), Some(1), "{recheck:?}");
-    assert!(get_u64(recheck, "m4.rq.judge.pair_pins").unwrap() > 0, "{recheck:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
-    assert!(get_str(&summary, "overlay").is_none(), "{summary:?}");
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
-}
-
-#[test]
-fn wp438_default_limits_keep_an_unchecked_pair_out_of_the_final_patch() {
-    let root = test_root("wp438-default-limits-pair-patch");
-    let summary = run(&root, "2", &pair_with_failed_recheck(), "", PAIR_FILES);
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("+using namespace ::legacy::yaml;"), "{patch}");
-    assert!(!patch.contains("+namespace acme::yaml"), "{patch}");
-    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(1), "{summary:?}");
-    assert!(count(&summary, "m4.rq.judge.pair_pins") > 0, "{summary:?}");
-}
-
-#[test]
-fn wp438_pending_pair_requires_every_reader_to_reparse_before_publication() {
-    let root = test_root("wp438-unparsed-pair-reader");
-    // The fallback removes yaml's ambiguity. The moved function still fails
-    // its assertion, so the recheck cannot name a second guarded pair to repair.
-    let source = r#"#include "dep/yaml.h"
-namespace legacy {
-struct Moved {};
-void scope() { static_assert(__PRETTY_FUNCTION__[5] == 'l'); }
-}
-using namespace legacy;
-using namespace yaml;
-Moved *moved;
-Node *old;
-void yaml::retained() {}
-"#;
-    // Keep the spelling offer in a healthy reader so it is confirmed on the
-    // recheck, even though the reader of the pending pair is still diagnosed.
-    let other = r"namespace legacy::yaml { int late_mover() { return 7; } }
-namespace legacy {
-template<class T> int pick(T t) { return int(t); }
-}
-template<class T> int call(T t) { return legacy::pick(t); }
-int use_pick() { return call(42); }
-";
-    let summary = run_with_options(
-        &root,
-        "2",
-        source,
-        "",
-        &[PAIR_FILES[0], ("late.cpp", other)],
-        &["--max-pins", "0"],
-    );
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    let [trial, recheck] = rounds else {
-        panic!("expected one fallback and one recheck: {summary:?}")
-    };
-    assert_eq!(get_u64(trial, "m4.rq.judge.pair_fallback"), Some(1), "{trial:?}");
-    let passes = get_field(recheck, "judge_passes").unwrap().as_array().unwrap();
-    let [pass] = passes else { panic!("expected one fresh parse: {recheck:?}") };
-    assert_eq!(get_field(pass, "preview"), Some(&Value::Bool(false)), "{pass:?}");
-    assert_eq!(get_u64(pass, "m4.rq.cert.post"), Some(1), "{pass:?}");
-    for counter in ["m4.rq.judge.refuted", "m4.rq.judge.unobserved", "m4.rq.judge.blinded"] {
-        assert_eq!(get_u64(pass, counter), Some(0), "{pass:?}");
-    }
-
-    let units = get_field(&summary, "units").unwrap().as_array().unwrap();
-    let reader =
-        units.iter().find(|unit| get_str(unit, "main_path").unwrap().ends_with("/m.cpp")).unwrap();
-    let observer = Digest::from_hex(get_str(reader, "observer").unwrap()).unwrap();
-    let plan = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
-    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
-    let round = get_u64(pass, "verify_round").unwrap();
-    let post = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
-    let shard = slip_model::Shard::from_bytes(&post).unwrap();
-    assert_eq!(shard.outcome.status, slip_model::Status::Diagnosed);
-    assert_eq!(shard.outcome.errors, 1);
-    assert!(shard.outcome.message.contains("static assertion failed"), "{:?}", shard.outcome);
-
-    assert!(
-        get_str(&summary, "overlay").is_none(),
-        "an unparsed reader of the pending pair must prevent publication: {summary:?}"
-    );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
-}
-
-#[test]
-fn wp438_pins_the_guarded_pair_when_its_recheck_does_not_fit() {
-    let root = test_root("wp438-pair-budget");
-    let summary = run(&root, "1", PAIR_SOURCE, "", PAIR_FILES);
-    assert_eq!(count(&summary, "fallback_added"), 0, "{summary:?}");
-    assert!(count(&summary, "m4.rq.judge.pair_pins") > 0, "{summary:?}");
-    assert!(count(&summary, "pins_added") > 0, "{summary:?}");
-    assert_eq!(count(&summary, "m4.rq.judge.passes"), 1, "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("using namespace ::acme;"), "{patch}");
-    assert!(!patch.contains("using namespace ::acme::yaml;"), "{patch}");
-    wp343_compile_image(
-        "wp438-pair-budget",
-        &root.join("src"),
-        &root.join("vfs.json"),
-        &["m.cpp", "late.cpp"],
-        &patch,
-    );
-}
-
-#[test]
-fn wp438_leaves_the_pair_image_unapplied_if_its_pins_exceed_the_limit() {
-    let root = test_root("wp438-pair-pin-limit");
-    let summary = run_with_options(&root, "1", PAIR_SOURCE, "", PAIR_FILES, &["--max-pins", "0"]);
-    assert!(count(&summary, "m4.rq.judge.pair_pins") > 0, "{summary:?}");
-    assert_eq!(count(&summary, "pins_added"), 0, "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"), "{summary:?}");
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
-    assert!(get_str(&summary, "overlay").is_none(), "{summary:?}");
-}
-
-#[test]
-fn wp438_pins_a_blinded_refusal_when_the_judge_stops() {
-    // The old candidate's macro caret and spelling are different physical
-    // points. The remaining note alone cannot prove what to roll back.
+fn wp438_guarded_pair_with_macro_declared_old_namespace_resolves_at_plan_time() {
     let root = test_root("wp438-blinded-pin");
     let summary = run(
         &root,
@@ -487,19 +342,99 @@ fn wp438_pins_a_blinded_refusal_when_the_judge_stops() {
             PAIR_FILES[1],
         ],
     );
-    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    let blinded = rounds
-        .iter()
-        .find(|round| get_u64(round, "m4.rq.judge.blinded") == Some(1))
-        .unwrap_or_else(|| panic!("expected a blinded site: {summary:?}"));
-    assert_eq!(get_u64(blinded, "m4.rq.judge.refuted"), Some(0), "{blinded:?}");
-    assert_eq!(get_u64(blinded, "m4.rq.judge.unobserved"), Some(0), "{blinded:?}");
-    assert_eq!(get_u64(blinded, "judge_unattributed"), Some(1), "{blinded:?}");
-    assert_eq!(get_u64(blinded, "pins_added"), Some(1), "{blinded:?}");
-    assert_eq!(count(&summary, "fallback_added"), 0, "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_plan_time_pair_resolution("wp438-macro-old-ns", &root, &summary, &["m.cpp", "late.cpp"]);
+}
+
+#[test]
+fn wp438_guarded_pair_with_broken_moved_assertion_stays_unapplied() {
+    let root = test_root("wp438-pair-recheck-fails");
+    let source = pair_with_failed_recheck();
+    let summary = run_with_options(&root, "2", &source, "", PAIR_FILES, &["--max-pins", "0"]);
+    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(0), "{summary:?}");
+    assert_eq!(get_u64(&summary, "m4.rq.judge.pair_pins"), Some(0), "{summary:?}");
+    assert_eq!(get_u64(&summary, "judge_unattributed"), Some(1), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("max_pins"), "{summary:?}");
+    assert!(get_str(&summary, "overlay").is_none(), "{summary:?}");
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
+/// The moved `scope()` fails its assertion in the post-image, so m.cpp
+/// breaks itself. Nothing in the plan can attribute the failure.
+const SELF_BREAKING: &str =
+    "namespace legacy { void scope() { static_assert(__PRETTY_FUNCTION__[5] == 'l'); } }\n";
+
+/// A healthy unit with a mover of its own.
+const HEALTHY: (&str, &str) = (
+    "late.cpp",
+    "namespace legacy { int late_mover() { return 7; } }\nint use_late() { return legacy::late_mover(); }\n",
+);
+
+fn assert_frozen_m_cpp_and_published_late(root: &Path, summary: &Value) {
+    assert_ne!(get_str(summary, "stop_reason"), Some("pin_none"), "{summary:?}");
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(summary, "plan_state"), Some("partial"), "{summary:?}");
+    let m = unit(summary, "/m.cpp");
+    assert_eq!(get_field(m, "frozen"), Some(&Value::Bool(true)), "{summary:?}");
+    assert_eq!(get_field(m, "edited"), Some(&Value::Bool(false)), "{summary:?}");
+    let changed = strs(summary, "changed_files");
+    assert!(!changed.iter().any(|p| p.ends_with("/m.cpp")), "{changed:?}");
+    assert!(changed.iter().any(|p| p.ends_with("/late.cpp")), "{changed:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("m.cpp"), "{patch}");
     assert!(patch.contains("namespace acme"), "{patch}");
-    assert!(!patch.contains("return acme::pick(t);"), "{patch}");
+}
+
+/// WP-453: even when an observer's post-image ABI parse fails in the LAST
+/// configured round (`--max-rounds 1`), freezing that observer grants its
+/// refold round so it freezes only itself and every healthy unit still
+/// publishes instead of stopping `map_incomplete` with zero changed files.
+#[test]
+fn wp438_last_round_abi_parse_failure_freezes_broken_unit_and_publishes_rest() {
+    let root = test_root("wp438-last-round-abi-freeze");
+    let summary =
+        run_with_options(&root, "4", SELF_BREAKING, "", &[HEALTHY], &["--max-rounds", "1"]);
+    let reason = fs::read_to_string(root.join("store/abi-explain.1")).unwrap();
+    assert!(reason.contains("post-image ABI parse failed"), "{reason}");
+    assert_frozen_m_cpp_and_published_late(&root, &summary);
+    let frozen = get_field(&summary, "frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 1, "{summary:?}");
+}
+
+/// WP-453 F5. m.cpp breaks itself and is frozen (S8). A healthy unit's mover
+/// `Y` lives in a header that m.cpp includes but never names, so S8 does
+/// not hold it. Moving `Y` makes m.cpp's unedited `Y` ambiguous through its
+/// existing `using namespace acme`. The already-frozen observer cannot be
+/// frozen again: its replay refusal must pin its own remaining movers
+/// (`abi_linkage`) rather than return an empty pin set and stop `pin_none`.
+#[test]
+fn wp453_frozen_observer_broken_again_by_a_header_mover_pins_it() {
+    let root = test_root("wp453-frozen-reparse-pins");
+    let source = format!(
+        "#include \"h.h\"\n{SELF_BREAKING}namespace acme {{ struct Z {{}}; }}\nusing namespace acme;\nstruct Y {{ int v; }};\nint main() {{ Y y{{0}}; return y.v; }}\n"
+    );
+    let header = ("h.h", "namespace legacy { struct Y {}; }\n");
+    let user = (
+        "late.cpp",
+        "#include \"h.h\"\nnamespace legacy { int late_mover() { return 7; } }\nint use_late() { legacy::Y y; (void)y; return legacy::late_mover(); }\n",
+    );
+    let summary = run_with_options(&root, "4", &source, "", &[header, user], &[]);
+    assert_ne!(get_str(&summary, "stop_reason"), Some("pin_none"), "{summary:?}");
+    let store = root.join("store");
+    let rounds = get_u64(&summary, "rounds_run").unwrap();
+    let pinned = (1..rounds).find(|&round| {
+        let pins = fs::read_to_string(store.join(format!("pins-explain.{round}"))).unwrap();
+        let held = fs::read_to_string(store.join(format!("stay-explain.{}", round + 1))).unwrap();
+        held.lines()
+            .filter_map(|l| l.strip_prefix("S6\tpin\tlegacy::Y\t"))
+            .filter_map(|rest| rest.split('\t').next())
+            .any(|key| {
+                pins.lines().any(|l| {
+                    l.starts_with(&format!("pin\t{key}\t")) && l.ends_with("classes=abi_linkage")
+                })
+            })
+    });
+    assert!(pinned.is_some(), "legacy::Y must be pinned by abi_linkage: {summary:?}");
+    assert_frozen_m_cpp_and_published_late(&root, &summary);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("acme { struct Y"), "{patch}");
 }

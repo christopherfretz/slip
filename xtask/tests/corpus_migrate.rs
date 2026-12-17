@@ -31,9 +31,10 @@ use slip_model::{
 use xtask::ci::ProbeCache;
 use xtask::corpus::Layout;
 use xtask::corpus::migrate::{
-    self, ClangVerdict, DEFAULT_MAX_ROUNDS, Env, Failure, LLVM_DEFAULT_OWNED, OutcomeTotals,
-    UnitEvidence, UnitOutcome, UnitResult, VerifyVerdict, classify_unit, history_path, parse_args,
-    resolve_ownership, result_path, tally_outcomes,
+    self, ClangVerdict, DEFAULT_MAX_ROUNDS, Env, Failure, LLVM_DEFAULT_ONLY, LLVM_DEFAULT_OWNED,
+    LLVM_DEFAULT_READONLY, LLVM_DEFAULT_UNOBSERVED, OutcomeTotals, UnitEvidence, UnitOutcome,
+    UnitResult, VerifyVerdict, classify_unit, history_path, parse_args, resolve_ownership,
+    resolve_unobserved, result_path, tally_outcomes,
 };
 use xtask::corpus::migrate_plot::{self, parse_history_jsonl, svg_path};
 use xtask::corpus::targets::{self, RunOptions};
@@ -1744,15 +1745,48 @@ fn llvm_defaults_and_parse_args_validation() {
     // WP-295 (conv-plan-2 §2): the harness runs to a fixed point.
     assert_eq!(DEFAULT_MAX_ROUNDS, 8);
     assert_eq!(opts.verify_timeout.as_secs(), 900);
-    assert_eq!(opts.only, ["llvm/lib/Support/"]);
+    assert_eq!(opts.only, LLVM_DEFAULT_ONLY);
     let (_, explicit) =
         parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme", "--only", "llvm/lib/IR/"]))
             .unwrap();
     assert_eq!(explicit.only, ["llvm/lib/IR/"]);
     let (owned, readonly, rebuilt) = resolve_ownership(&corpus, &layout, &opts).unwrap();
-    assert_eq!(owned, vec![layout.dir.join(LLVM_DEFAULT_OWNED[0])]);
-    assert!(readonly.is_empty());
+    assert_eq!(owned, LLVM_DEFAULT_OWNED.iter().map(|p| layout.dir.join(p)).collect::<Vec<_>>());
+    assert_eq!(
+        readonly,
+        LLVM_DEFAULT_READONLY.iter().map(|p| layout.dir.join(p)).collect::<Vec<_>>()
+    );
     assert_eq!(rebuilt, vec![layout.build.clone()]);
+    assert_eq!(
+        resolve_unobserved(&corpus, &layout, &opts),
+        LLVM_DEFAULT_UNOBSERVED.iter().map(|p| layout.dir.join(p)).collect::<Vec<_>>()
+    );
+    // Explicit `--owned` without `--readonly`/`--unobserved` does not inject the default slice's entries.
+    let (_, explicit_owned) = parse_args(&strs(&[
+        "llvm",
+        "--from",
+        "llvm",
+        "--to",
+        "acme",
+        "--owned",
+        "src/llvm/lib/IR",
+    ]))
+    .unwrap();
+    let (exp_owned, exp_readonly, _) =
+        resolve_ownership(&corpus, &layout, &explicit_owned).unwrap();
+    assert_eq!(exp_owned, vec![layout.dir.join("src/llvm/lib/IR")]);
+    assert!(exp_readonly.is_empty());
+    assert!(resolve_unobserved(&corpus, &layout, &explicit_owned).is_empty());
+    // Default llvm ownership matches `[lib-support-slice]` in `bench/targets.toml`.
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let reg = targets::load(repo).unwrap();
+    let slice = targets::find(&reg, "lib-support-slice").unwrap();
+    assert_eq!(slice.only, LLVM_DEFAULT_ONLY);
+    assert_eq!(slice.owned, LLVM_DEFAULT_OWNED);
+    assert_eq!(slice.readonly, LLVM_DEFAULT_READONLY);
+    assert_eq!(slice.unobserved, LLVM_DEFAULT_UNOBSERVED);
+    let ir_slice = targets::find(&reg, "lib-ir-slice").unwrap();
+    assert!(ir_slice.unobserved.is_empty());
 
     // Errors: missing --from, missing --to, equal --from/--to, zero --max-rounds.
     assert!(parse_args(&strs(&["llvm", "--to", "acme"])).is_err());
@@ -6135,6 +6169,62 @@ fn target_tests_a_companion_patch_applies_after_the_read_only_check() {
     assert_reaped(&fx);
 }
 
+/// F6: `bench/results/targets/<t>.json` carries `summary.json`'s `assumptions`
+/// record with relative paths even when `--keep` is off.
+#[test]
+fn wp449_corpus_result_carries_assumptions_record() {
+    let fx = MigrateFixture::new(false);
+    let summary_path = fx.stage.join("summary.json");
+    let mut summary = read_json(&summary_path);
+    let abs_header = fx.layout.src.join("include/h.h").display().to_string();
+    let assumptions = json::parse(
+        format!(
+            r##"{{
+              "a5": {{
+                "requested": true,
+                "enabled": true,
+                "allowed": ["UINT64_MAX"],
+                "refused": [{{"name": "BAD", "observer": "{}", "reason": "non-neutral: -DBAD"}}],
+                "unknown_dependencies": 0
+              }},
+              "a6": {{
+                "requested": true,
+                "enabled": true,
+                "macro_neutrality": [],
+                "closed": [{{"file": "{}", "condition_text": "#ifdef X", "kind": "explicit"}}],
+                "refused": [],
+                "waived_arms": 1,
+                "closed_cuts": 2,
+                "refused_cuts": 0,
+                "incomplete_cuts": 0
+              }}
+            }}"##,
+            "0".repeat(64),
+            abs_header
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    if let Value::Object(fields) = &mut summary {
+        fields.retain(|(k, _)| k != "assumptions");
+        fields.push(("assumptions".to_owned(), assumptions));
+    }
+    fs::write(&summary_path, json::write_pretty(&summary).unwrap()).unwrap();
+
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap());
+    let result = fixture_result(&fx);
+    let got = get_field(&result, "assumptions").expect("assumptions in result JSON");
+    let a5 = get_field(got, "a5").expect("assumptions.a5");
+    assert_eq!(
+        get_field(a5, "allowed"),
+        Some(&Value::Array(vec![Value::Str("UINT64_MAX".into())]))
+    );
+    let a6 = get_field(got, "a6").expect("assumptions.a6");
+    let closed = get_field(a6, "closed").and_then(Value::as_array).unwrap();
+    assert_eq!(get_field(&closed[0], "file").and_then(Value::as_str), Some("include/h.h"));
+}
+
 fn set_fixture_moved_above_90(fx: &MigrateFixture) {
     let summary_path = fx.stage.join("summary.json");
     let text = fs::read_to_string(&summary_path).unwrap();
@@ -6377,4 +6467,471 @@ fn judge_run_slice_link_only_failure_fails_the_run() {
             && l.contains("build=ok link=fail tests=- met=false")),
         "{transcript}"
     );
+}
+
+/// An extra `closure_targets` entry adds its link closure to the migration
+/// database, is built in both baseline and migrated sides (without running
+/// tests), and survives a cached baseline round-trip.
+#[test]
+fn target_run_with_closure_targets_migrates_builds_and_caches_extra_target() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let extra_reg = "\n[mini-extra]\nbase = \"mini-all\"\ntests = [\"T1\"]\n\
+                     closure_targets = [\"A\", \"B\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                     [[mini-extra.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+    let env = tests_fixture(&fx, "--- a.cpp\n+++ a.cpp\n@@ -1 +1 @@\n-old\n+new\n", extra_reg);
+    fs::write(fx.layout.src.join("a.cpp"), "old\n").unwrap();
+    let opts = target_options(&fx, "mini-extra");
+
+    // Run 1: baseline built and cached, migrated builds T1, A, and B (runs tests only for T1).
+    let (r1, t1) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r1, Ok(true)), "{r1:?}\n{t1}");
+    let doc1 = read_json(&targets::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(get_field(&doc1, "met"), Some(&Value::Bool(true)), "{doc1:?}");
+    let closure1 = get_field(&doc1, "closure").unwrap();
+    let units1: Vec<&str> = get_field(closure1, "units")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(units1.contains(&"ok_tu.cpp"), "{units1:?}");
+    assert!(units1.contains(&"refused_tu.cpp"), "extra closure target unit missing: {units1:?}");
+    assert!(
+        units1.contains(&"verify_rejected_tu.cpp"),
+        "extra closure target unit missing: {units1:?}"
+    );
+    let tdoc1 = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    let extras1 = get_field(&tdoc1, "closure_targets").unwrap().as_array().unwrap();
+    assert_eq!(extras1.len(), 2, "{extras1:?}");
+    assert_eq!(get_field(&extras1[0], "name").and_then(Value::as_str), Some("A"));
+    assert_eq!(get_field(&extras1[0], "status").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(&extras1[0], "closure_units").and_then(Value::as_u64), Some(2));
+    assert_eq!(get_field(&extras1[1], "name").and_then(Value::as_str), Some("B"));
+    assert_eq!(get_field(&extras1[1], "status").and_then(Value::as_str), Some("ok"));
+    assert_eq!(get_field(&extras1[1], "closure_units").and_then(Value::as_u64), Some(3));
+    let bins1 = get_field(&tdoc1, "binaries").unwrap().as_array().unwrap();
+    assert_eq!(bins1.len(), 1, "only T1 runs as a test binary: {bins1:?}");
+    let make_calls1 = fs::read_to_string(fx.stage.join("make-calls")).unwrap();
+    assert_eq!(
+        make_calls1.lines().filter(|l| l.contains(" A ")).count(),
+        2,
+        "expected baseline + migrated builds of extra target A:\n{make_calls1}"
+    );
+    assert_eq!(
+        make_calls1.lines().filter(|l| l.contains(" B ")).count(),
+        2,
+        "expected baseline + migrated builds of extra target B:\n{make_calls1}"
+    );
+
+    // Run 2: cached baseline reused, extra closure target units still selected and built.
+    fs::write(fx.stage.join("make-calls"), "").unwrap();
+    let (r2, t2) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r2, Ok(true)), "{r2:?}\n{t2}");
+    let tdoc2 = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(
+        get_field(get_field(&tdoc2, "baseline").unwrap(), "source").and_then(Value::as_str),
+        Some("cached"),
+        "{tdoc2:?}"
+    );
+    let doc2 = read_json(&targets::result_path(&fx.repo, "mini-extra"));
+    let units2: Vec<&str> = get_field(get_field(&doc2, "closure").unwrap(), "units")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(units2, units1, "cached run must preserve extra closure target units");
+    let make_calls2 = fs::read_to_string(fx.stage.join("make-calls")).unwrap();
+    assert_eq!(
+        make_calls2.lines().filter(|l| l.contains(" A ")).count(),
+        1,
+        "expected only migrated build of extra target A on cached run:\n{make_calls2}"
+    );
+    assert_eq!(
+        make_calls2.lines().filter(|l| l.contains(" B ")).count(),
+        1,
+        "expected only migrated build of extra target B on cached run:\n{make_calls2}"
+    );
+}
+
+/// When a `closure_targets` entry fails to build after migration, the judge
+/// fails the run even when every test binary passes.
+#[test]
+fn target_run_with_failing_closure_target_fails_the_run() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let extra_reg = "\n[mini-extra]\nbase = \"mini-all\"\ntests = [\"T1\"]\n\
+                     closure_targets = [\"A\", \"B\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                     [[mini-extra.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+    let breaking_patch = "\
+--- /dev/null
++++ break_A
+@@ -0,0 +1 @@
++fail
+";
+    let env = tests_fixture(&fx, breaking_patch, extra_reg);
+    let opts = target_options(&fx, "mini-extra");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(
+        matches!(r, Ok(false)),
+        "failing extra closure target must fail the run: {r:?}\n{transcript}"
+    );
+    let doc = read_json(&targets::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(get_field(&doc, "met"), Some(&Value::Bool(false)), "{doc:?}");
+    let judge = get_field(&doc, "judge").unwrap();
+    assert_eq!(get_field(judge, "build").and_then(Value::as_str), Some("fail"), "{judge:?}");
+    let tdoc = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    let tests_summary = get_field(&tdoc, "tests").unwrap();
+    assert_eq!(
+        get_field(tests_summary, "build_failed").and_then(Value::as_u64),
+        Some(1),
+        "{tests_summary:?}"
+    );
+    let extras = get_field(&tdoc, "closure_targets").unwrap().as_array().unwrap();
+    assert_eq!(get_field(&extras[0], "status").and_then(Value::as_str), Some("build_failed"));
+    assert_eq!(get_field(&extras[1], "status").and_then(Value::as_str), Some("ok"));
+}
+
+/// A `closure_targets` entry that fails to build on the baseline side makes
+/// the baseline unclean: the run ends in an error with `baseline_failed`, the
+/// migrated side is not compared, and nothing is cached (a later run must
+/// rebuild the baseline rather than reuse a failing one as clean).
+#[test]
+fn baseline_failing_closure_target_is_not_clean_and_not_cached() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let extra_reg = "\n[mini-extra]\nbase = \"mini-all\"\ntests = [\"T1\"]\n\
+                     closure_targets = [\"A\", \"B\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                     [[mini-extra.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+    let env = tests_fixture(&fx, "--- a.cpp\n+++ a.cpp\n@@ -1 +1 @@\n-old\n+new\n", extra_reg);
+    fs::write(fx.layout.src.join("a.cpp"), "old\n").unwrap();
+    // The pristine corpus breaks A: the baseline's build of A fails.
+    fs::write(fx.layout.src.join("break_A"), "x\n").unwrap();
+    let opts = target_options(&fx, "mini-extra");
+
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    let err = format!("{r:?}");
+    assert!(err.contains("the baseline did not build and run cleanly"), "{err}\n{transcript}");
+    let tdoc = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(
+        get_field(&tdoc, "status").and_then(Value::as_str),
+        Some("baseline_failed"),
+        "{transcript}"
+    );
+    assert!(!transcript.contains("baseline: cached as"), "{transcript}");
+
+    // A second run with A fixed must rebuild, never reuse a cached baseline.
+    fs::remove_file(fx.layout.src.join("break_A")).unwrap();
+    fs::write(fx.stage.join("make-calls"), "").unwrap();
+    let (r2, t2) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r2, Ok(true)), "{r2:?}\n{t2}");
+    assert!(!t2.contains("baseline: reused"), "{t2}");
+}
+
+/// §6.6.3: the cache key covers `closure_targets` in order, so a baseline
+/// built for one set of extra targets is never looked up for another.
+#[test]
+fn cache_key_covers_closure_targets() {
+    use xtask::corpus::target_tests::cache_key_with_closure_targets as key;
+    let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let k = |extra: &[&str]| {
+        key("llvm", "commit a", "kiln-a", &[], "clang 19", &names(&["T"]), &names(extra))
+    };
+    let (none, a, ab, ba) = (k(&[]), k(&["A"]), k(&["A", "B"]), k(&["B", "A"]));
+    for (x, y) in [(&none, &a), (&a, &ab), (&ab, &ba), (&none, &ab)] {
+        assert_ne!(x.text, y.text);
+        assert_ne!(x.dir, y.dir);
+    }
+}
+
+/// §6.6.3: a cached entry whose `closure_targets.json` names other targets
+/// than the run's is not read back as the run's baseline.
+#[test]
+fn cache_lookup_refuses_other_closure_targets() {
+    use xtask::corpus::target_tests::{
+        BaselineExtra, ExtraClosure, cache_key_with_closure_targets, cache_lookup_with_extras,
+        cache_store_with_extras,
+    };
+    let scratch = Fixture::new("cache-lookup-other-closure");
+    let root = scratch.path("cache");
+    let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let key = cache_key_with_closure_targets(
+        "llvm",
+        "commit a",
+        "kiln-a",
+        &[],
+        "clang 19",
+        &[],
+        &names(&["A"]),
+    );
+    let extra = BaselineExtra {
+        closure: ExtraClosure {
+            name: "A".to_owned(),
+            targets: names(&["A"]),
+            units: std::collections::BTreeSet::from(["a.cpp".to_owned()]),
+        },
+        record: Value::Null,
+    };
+    cache_store_with_extras(&root, &key, &[], &[extra]).unwrap();
+    let got = cache_lookup_with_extras(&root, &key, &[], &names(&["A", "B"]));
+    assert!(!matches!(got, Ok(Some(_))), "a cache of [A] must not serve a run of [A, B]: {got:?}");
+}
+
+/// §6.6.3: `closure.migrated_side_same` becomes `false` when an extra
+/// `closure_targets` entry's closure changes on the migrated side, even when
+/// every test binary's closure is unchanged.
+#[test]
+fn migrated_side_same_is_false_when_extra_closure_changes() {
+    let fx = target_fixture();
+    set_fixture_moved_above_90(&fx);
+    let extra_reg = "\n[mini-extra]\nbase = \"mini-all\"\ntests = [\"T1\"]\n\
+                     closure_targets = [\"A\", \"B\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                     [[mini-extra.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+    let patch = "\
+--- /dev/null
++++ changed_extra_reply
+@@ -0,0 +1 @@
++1
+";
+    let env = tests_fixture(&fx, patch, extra_reg);
+    let alt_reply = fx.stage.join("file-api-reply-migrated");
+    let s = |v: &[&str]| v.iter().map(|u| (*u).to_owned()).collect::<Vec<_>>();
+    // T1 is identical to baseline; A gains dependency `b#`.
+    write_file_api_reply(
+        &alt_reply,
+        &[
+            ("t1#", "T1", &[], s(&["ok_tu.cpp", "unchanged_tu.cpp"])),
+            ("t2#", "T2", &["a#", "b#"], Vec::new()),
+            ("a#", "A", &["b#"], s(&["refused_tu.cpp", "clang_rejected_tu.cpp"])),
+            ("b#", "B", &[], s(&["verify_rejected_tu.cpp", "indeterminate_tu.cpp", "gen.cpp"])),
+        ],
+    );
+    let orig_reply = fx.stage.join("file-api-reply");
+    let stage = fx.stage.display();
+    common::write_executable(
+        &fx.stage.join("tests-bin/cmake"),
+        format!(
+            "#!/bin/sh\nset -eu\necho \"cmake $*\" >> {stage}/cmake-calls\n\
+             mkdir -p .cmake/api/v1/reply\n\
+             if [ -e ../src/changed_extra_reply ]; then\n\
+               cp {}/* .cmake/api/v1/reply/\n\
+             else\n\
+               cp {}/* .cmake/api/v1/reply/\n\
+             fi\n\
+             printf '[]\\n' > compile_commands.json\n",
+            alt_reply.display(),
+            orig_reply.display()
+        ),
+    )
+    .unwrap();
+    let opts = target_options(&fx, "mini-extra");
+    let (r, transcript) = tests_run(&fx, &env, &opts);
+    assert!(matches!(r, Ok(true)), "{r:?}\n{transcript}");
+    let tdoc = read_json(&xtask::corpus::target_tests::result_path(&fx.repo, "mini-extra"));
+    assert_eq!(
+        get_field(get_field(&tdoc, "closure").unwrap(), "migrated_side_same"),
+        Some(&Value::Bool(false)),
+        "changed extra closure must set migrated_side_same = false:\n{tdoc:?}"
+    );
+}
+
+/// §6.6.3: an extra `STATIC_LIBRARY` closure target is linked for real with
+/// `-shared -Wl,--no-undefined -Wl,--whole-archive` against its closure's
+/// static libraries. A header/definition namespace mismatch compiles and
+/// archives cleanly under `make` yet fails the real link check with
+/// `build=ok`, `link=fail`, `met=false`, and `undefined_symbols` populated;
+/// a matching migration links cleanly with `link=ok` and `met=true`; and a
+/// broken baseline static link marks the baseline unclean and uncached.
+#[test]
+fn target_run_with_static_closure_target_links_whole_archive_and_catches_undefined_symbol() {
+    let write_static_reply = |reply: &Path| {
+        fs::create_dir_all(reply).unwrap();
+        let s = |v: &str| Value::Str(v.to_owned());
+        let write = |name: &str, v: &Value| write_json(&reply.join(name), v);
+        write(
+            "index-1.json",
+            &object(&[(
+                "reply",
+                object(&[("codemodel-v2", object(&[("jsonFile", s("codemodel-v2.json"))]))]),
+            )]),
+        );
+        let mk_target = |name: &str, ty: &str, deps: &[&str], srcs: &[&str], art: &str| {
+            object(&[
+                ("name", s(name)),
+                ("type", s(ty)),
+                (
+                    "dependencies",
+                    Value::Array(deps.iter().map(|d| object(&[("id", s(d))])).collect()),
+                ),
+                (
+                    "sources",
+                    Value::Array(
+                        srcs.iter()
+                            .map(|p| {
+                                object(&[("path", s(p)), ("compileGroupIndex", Value::Int(0))])
+                            })
+                            .collect(),
+                    ),
+                ),
+                ("artifacts", Value::Array(vec![object(&[("path", s(art))])])),
+            ])
+        };
+        write(
+            "target-T1.json",
+            &mk_target("T1", "EXECUTABLE", &[], &["ok_tu.cpp", "unchanged_tu.cpp"], "bin/T1"),
+        );
+        write(
+            "target-A.json",
+            &mk_target(
+                "A",
+                "STATIC_LIBRARY",
+                &["b#"],
+                &["refused_tu.cpp", "clang_rejected_tu.cpp"],
+                "lib/libA.a",
+            ),
+        );
+        write(
+            "target-B.json",
+            &mk_target(
+                "B",
+                "STATIC_LIBRARY",
+                &[],
+                &["verify_rejected_tu.cpp", "indeterminate_tu.cpp", "gen.cpp"],
+                "lib/libB.a",
+            ),
+        );
+        write(
+            "codemodel-v2.json",
+            &object(&[(
+                "configurations",
+                Value::Array(vec![object(&[(
+                    "targets",
+                    Value::Array(vec![
+                        object(&[("id", s("t1#")), ("jsonFile", s("target-T1.json"))]),
+                        object(&[("id", s("a#")), ("jsonFile", s("target-A.json"))]),
+                        object(&[("id", s("b#")), ("jsonFile", s("target-B.json"))]),
+                    ]),
+                )])]),
+            )]),
+        );
+    };
+
+    let (cxx, _) = find_clangxx();
+    let setup = |patch: &str, lib_a_src: &str, lib_b_src: &str| {
+        let fx = target_fixture();
+        set_fixture_moved_above_90(&fx);
+        let extra_reg = "\n[mini-static]\nbase = \"mini-all\"\ntests = [\"T1\"]\n\
+                         closure_targets = [\"A\"]\ntier = \"manual\"\nstate = \"planned\"\n\
+                         [[mini-static.excluded]]\nunit = \"gen.cpp\"\nwhy = \"w\"\nuntil = \"u\"\n";
+        let env = tests_fixture(&fx, patch, extra_reg);
+        write_static_reply(&fx.stage.join("file-api-reply"));
+        fs::write(fx.layout.src.join("lib_a.cpp"), lib_a_src).unwrap();
+        fs::write(fx.layout.src.join("lib_b.cpp"), lib_b_src).unwrap();
+        let stage = fx.stage.display();
+        let cxx_str = cxx.display();
+        common::write_executable(
+            &fx.stage.join("tests-bin/make"),
+            format!(
+                "#!/bin/sh\nset -eu\nfor t; do :; done\n\
+                 echo \"make $*\" >> {stage}/make-calls\n\
+                 if [ \"$t\" = \"A\" ]; then\n\
+                   mkdir -p lib\n\
+                   \"{cxx_str}\" -fPIC -c ../src/lib_a.cpp -o lib/a.o\n\
+                   \"{cxx_str}\" -fPIC -c ../src/lib_b.cpp -o lib/b.o\n\
+                   ar rcs lib/libA.a lib/a.o\n\
+                   ar rcs lib/libB.a lib/b.o\n\
+                 else\n\
+                   mkdir -p bin\n\
+                   cp {stage}/test-binary bin/$t\n\
+                 fi\n"
+            ),
+        )
+        .unwrap();
+        (fx, env)
+    };
+
+    // Case 1: header/definition mismatch — lib_a moves to mason::helper() while
+    // lib_b still defines legacy::helper(). `make A` archives cleanly, then the
+    // whole-archive link check fails with link=fail, build=ok, met=false.
+    let mismatch_patch = "\
+--- lib_a.cpp
++++ lib_a.cpp
+@@ -1,2 +1,2 @@
+-namespace legacy { int helper(); }
+-int caller() { return legacy::helper(); }
++namespace mason { int helper(); }
++int caller() { return mason::helper(); }
+";
+    let (fx1, env1) = setup(
+        mismatch_patch,
+        "namespace legacy { int helper(); }\nint caller() { return legacy::helper(); }\n",
+        "namespace legacy { int helper() { return 42; } }\n",
+    );
+    let opts1 = target_options(&fx1, "mini-static");
+    let (r1, t1) = tests_run(&fx1, &env1, &opts1);
+    assert!(matches!(r1, Ok(false)), "link mismatch must fail the run: {r1:?}\n{t1}");
+    let doc1 = read_json(&targets::result_path(&fx1.repo, "mini-static"));
+    assert_eq!(get_field(&doc1, "met"), Some(&Value::Bool(false)), "{doc1:?}");
+    let judge1 = get_field(&doc1, "judge").unwrap();
+    assert_eq!(get_field(judge1, "build").and_then(Value::as_str), Some("ok"), "{judge1:?}");
+    assert_eq!(get_field(judge1, "link").and_then(Value::as_str), Some("fail"), "{judge1:?}");
+    let undef1: Vec<&str> = get_field(judge1, "undefined_symbols")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        undef1.iter().any(|s| s.contains("mason::helper") || s.contains("_ZN5mason6helperEv")),
+        "expected undefined symbol for mason::helper(): {undef1:?}\n{t1}"
+    );
+    let tdoc1 = read_json(&xtask::corpus::target_tests::result_path(&fx1.repo, "mini-static"));
+    let extras1 = get_field(&tdoc1, "closure_targets").unwrap().as_array().unwrap();
+    assert_eq!(get_field(&extras1[0], "status").and_then(Value::as_str), Some("link_failed"));
+
+    // Case 2: both lib_a and lib_b move together -> whole-archive link passes.
+    let matching_patch = "\
+--- lib_a.cpp
++++ lib_a.cpp
+@@ -1,2 +1,2 @@
+-namespace legacy { int helper(); }
+-int caller() { return legacy::helper(); }
++namespace mason { int helper(); }
++int caller() { return mason::helper(); }
+--- lib_b.cpp
++++ lib_b.cpp
+@@ -1 +1 @@
+-namespace legacy { int helper() { return 42; } }
++namespace mason { int helper() { return 42; } }
+";
+    let (fx2, env2) = setup(
+        matching_patch,
+        "namespace legacy { int helper(); }\nint caller() { return legacy::helper(); }\n",
+        "namespace legacy { int helper() { return 42; } }\n",
+    );
+    let opts2 = target_options(&fx2, "mini-static");
+    let (r2, t2) = tests_run(&fx2, &env2, &opts2);
+    assert!(matches!(r2, Ok(true)), "matching static link must pass: {r2:?}\n{t2}");
+    let doc2 = read_json(&targets::result_path(&fx2.repo, "mini-static"));
+    assert_eq!(get_field(&doc2, "met"), Some(&Value::Bool(true)), "{doc2:?}");
+    let judge2 = get_field(&doc2, "judge").unwrap();
+    assert_eq!(get_field(judge2, "build").and_then(Value::as_str), Some("ok"), "{judge2:?}");
+    assert_eq!(get_field(judge2, "link").and_then(Value::as_str), Some("ok"), "{judge2:?}");
+
+    // Case 3: broken baseline static link -> baseline unclean and not cached.
+    let (fx3, env3) = setup(
+        matching_patch,
+        "namespace legacy { int missing_sym(); }\nint caller() { return legacy::missing_sym(); }\n",
+        "namespace legacy { int helper() { return 42; } }\n",
+    );
+    let opts3 = target_options(&fx3, "mini-static");
+    let (r3, t3) = tests_run(&fx3, &env3, &opts3);
+    let err3 = format!("{r3:?}");
+    assert!(err3.contains("the baseline did not build and run cleanly"), "{err3}\n{t3}");
+    assert!(!t3.contains("baseline: cached as"), "{t3}");
 }
