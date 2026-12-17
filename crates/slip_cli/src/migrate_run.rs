@@ -990,15 +990,38 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .new_only(&fallback.iter().chain(judge_driver.pair_origins()).cloned().collect());
         contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
         let retries = lookup_retries(&edit_set, &pins.adopted, &pins.retried_openings);
-        let mut deferred = judge::places(&edit_set, &judge_counts.deferred);
-        deferred.extend(retries.keys().copied());
-        let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
-        let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
+        let judged = judge::places(&edit_set, &judge_counts.deferred);
         let stringized_blocked =
             final_judged.is_none() && judge_counts.pin_unchecked_stringized(&edit_set)?;
-        if stringized_blocked {
-            refusal_pins.has_blocking_refusal = true;
-            refusal_pins.pin_keys.extend(&judge_counts.stringized_pins);
+        let collect = |deferred: &BTreeSet<Place>, pins: &mut RunPins| {
+            let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, deferred);
+            let pair_blocked = pins.collect_judge_pair_pins(&mut refusal_pins, &judge_counts);
+            if stringized_blocked {
+                refusal_pins.has_blocking_refusal = true;
+                refusal_pins.pin_keys.extend(&judge_counts.stringized_pins);
+            }
+            (refusal_pins, pair_blocked)
+        };
+        let step_of = |refusal_pins: &RefusalPins, adopted: &BTreeSet<Digest>| {
+            next_step(
+                refusal_pins,
+                adopted,
+                newly_failed,
+                counts.requalify_refusals.contains_key("rq_unemitted"),
+                round == a.max_rounds + growth_rounds + gate_rounds,
+                a.max_pins,
+            )
+        };
+        let mut deferred: BTreeSet<Place> = judged.iter().chain(retries.keys()).copied().collect();
+        let (mut refusal_pins, mut pair_blocked) = collect(&deferred, &mut pins);
+        let mut step = step_of(&refusal_pins, &pins.adopted);
+        if !judged.is_empty() && matches!(step, Step::Stop("pin_none" | "stuck")) {
+            // `spec/migrate.md` §11.4 (D-1): a judge site waits only for pins that
+            // re-fold its basis. With none to take, it pins now, so that no
+            // site ends the run neither judged nor pinned.
+            deferred = retries.keys().copied().collect();
+            (refusal_pins, pair_blocked) = collect(&deferred, &mut pins);
+            step = step_of(&refusal_pins, &pins.adopted);
         }
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
         // A round that grows the fallback set takes no pins, so it splits none.
@@ -1018,14 +1041,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut macro_block_new_pins = BTreeMap::new();
         let mut frozen_added = 0u64;
         let mut fallback_added = 0u64;
-        let step = next_step(
-            &refusal_pins,
-            &pins.adopted,
-            newly_failed,
-            counts.requalify_refusals.contains_key("rq_unemitted"),
-            round == a.max_rounds + growth_rounds + gate_rounds,
-            a.max_pins,
-        );
         let mut stop_reason = match step {
             Step::Stop("pin_none")
                 if a.residue_budget != 0

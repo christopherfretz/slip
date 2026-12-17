@@ -87,7 +87,25 @@ namespace stays {
         panic!("expected one body refusal: {:?}", e.refusals);
     };
     assert!(refusal.starts_with("macro_body "), "{refusal}");
-    assert_eq!(subject, "legacy::first::any");
+    // The body cannot be respelled for one expansion alone, so keeping the
+    // using-declaration where it is would not cure it: the refusal names the
+    // target it found (spec/migrate.md §11.4 A-applied, §11.9 (1)), as the
+    // operator case above does.
+    assert_eq!(subject, "legacy::detail::any(int)");
+    assert_eq!(e.pins, ["legacy::detail::any(int)"]);
+    // That pin is a cure: with the target staying, the body is right in both
+    // expansions and the namespace around the declaration moves.
+    let cured = converge(
+        "m4-identifier-using-mixed-cured",
+        &[("m.cpp", src)],
+        &one("m.cpp"),
+        "stay legacy::detail::any(int)\n",
+    );
+    let e = engine(&cured);
+    let image = engine_text(&cured, "m.cpp");
+    assert!(e.accepted && e.clang_ok, "{:?}\n{image}", e.refusals);
+    assert!(image.contains("namespace acme::first { ENABLE() }"), "{image}");
+    assert!(image.contains("#define ENABLE() using legacy::detail::any;"), "{image}");
 }
 
 #[test]

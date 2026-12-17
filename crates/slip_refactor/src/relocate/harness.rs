@@ -12,7 +12,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::edits::{Edits, PinSite, Place, Reason, tiers};
-use slip_model::editset::{Cause, EditSet, InsertSite, SetState};
+use slip_model::editset::{Cause, EditSet, InsertSite, Refusal, SetState};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::Ownership;
 
@@ -534,8 +534,10 @@ pub fn pins_by_class_deferring(
 fn can_defer(cause: Cause, reason: Reason) -> bool {
     matches!(
         (cause, reason),
-        (Cause::SiteRefused, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
-            | (Cause::Divergent, _)
+        (
+            Cause::SiteRefused,
+            Reason::SpellRejected | Reason::DeclaratorPlacementUnknown | Reason::ShadowDeclined
+        ) | (Cause::Divergent, _)
     )
 }
 
@@ -568,34 +570,44 @@ pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
 }
 
 /// File-text lookup and declarator-placement refusals to revisit after this
-/// round adopts a pin for their refused opening(s). Every refusing reader must
-/// record the same exact blocker set, and every blocker opening must adopt at
-/// least one fresh pin and not have been retried already. The refusal still
-/// prevents publishing the current image.
+/// round adopts a pin for their refused opening(s), and `shadow_declined`
+/// refusals to revisit after it adopts a pin for their declined
+/// using-declarators (A-applied, `spec/migrate.md` §11.4: a declarator
+/// refused `macro_body`, `rebuilt`, `pasted` or `crossing`, the editability
+/// refusals its own pins cure). Every refusing reader must record the same exact
+/// blocker set, and every blocker must adopt at least one fresh pin and not
+/// have been retried already. The refusal still prevents publishing the
+/// current image.
 pub fn lookup_retries(
     edit_set: &EditSet,
     adopted: &BTreeSet<Digest>,
     retried: &BTreeSet<Digest>,
 ) -> BTreeMap<Place, Vec<Digest>> {
-    let opening_ids: BTreeSet<_> = edit_set
-        .refusals
-        .iter()
-        .filter_map(|r| {
-            let is_opening_refusal = r.cause == Cause::SiteRefused
-                && (r.reason == Reason::StayNotHonoured
-                    || (matches!(r.reason, Reason::MacroBody | Reason::Crossing)
-                        && r.macro_site.is_some()));
-            if !is_opening_refusal {
-                return None;
-            }
-            let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
-            let pins = edit_set.pins_of(PinSite::Range(place))?;
-            let file = edit_set.files.get(usize::try_from(place.file).ok()?)?;
-            let id = lookup_blocker_id(&file.path, r.lo, r.hi);
-            (pins.iter().any(|pin| !adopted.contains(pin)) && !retried.contains(&id)).then_some(id)
-        })
-        .collect();
-    if opening_ids.is_empty() {
+    let blocker_ids = |is_blocker: fn(&Refusal) -> bool| -> BTreeSet<Digest> {
+        edit_set
+            .refusals
+            .iter()
+            .filter_map(|r| {
+                if r.cause != Cause::SiteRefused || !is_blocker(r) {
+                    return None;
+                }
+                let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
+                let pins = edit_set.pins_of(PinSite::Range(place))?;
+                let file = edit_set.files.get(usize::try_from(place.file).ok()?)?;
+                let id = lookup_blocker_id(&file.path, r.lo, r.hi);
+                (pins.iter().any(|pin| !adopted.contains(pin)) && !retried.contains(&id))
+                    .then_some(id)
+            })
+            .collect()
+    };
+    let opening_ids = blocker_ids(|r| {
+        r.reason == Reason::StayNotHonoured
+            || (matches!(r.reason, Reason::MacroBody | Reason::Crossing) && r.macro_site.is_some())
+    });
+    let declarator_ids = blocker_ids(|r| {
+        matches!(r.reason, Reason::MacroBody | Reason::Rebuilt | Reason::Pasted | Reason::Crossing)
+    });
+    if opening_ids.is_empty() && declarator_ids.is_empty() {
         return BTreeMap::new();
     }
     let mut receipts: BTreeMap<Place, (Option<Vec<Digest>>, u64)> = BTreeMap::new();
@@ -627,17 +639,19 @@ pub fn lookup_retries(
         .refusals
         .iter()
         .filter_map(|r| {
-            if r.cause != Cause::SiteRefused
-                || !matches!(r.reason, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
-                || r.macro_site.is_some()
-            {
+            if r.cause != Cause::SiteRefused || r.macro_site.is_some() {
                 return None;
             }
+            let blockers = match r.reason {
+                Reason::SpellRejected | Reason::DeclaratorPlacementUnknown => &opening_ids,
+                Reason::ShadowDeclined => &declarator_ids,
+                _ => return None,
+            };
             let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
             let (Some(openings), readers) = receipts.get(&place)? else { return None };
             (*readers == r.observers
                 && !openings.is_empty()
-                && openings.iter().all(|id| opening_ids.contains(id)))
+                && openings.iter().all(|id| blockers.contains(id)))
             .then(|| (place, openings.clone()))
         })
         .collect()
@@ -795,7 +809,7 @@ mod tests {
     use super::*;
     use slip_model::FileRef;
     use slip_model::edits::{MacroSite, PinEntry, Report, Severity, Side};
-    use slip_model::editset::{Edit, InsertRefusal, Refusal, Reported, SCHEME, SetInsertions};
+    use slip_model::editset::{Edit, InsertRefusal, Reported, SCHEME, SetInsertions};
 
     fn key(name: &[u8]) -> Digest {
         slip_model::hash::content_digest(name)
