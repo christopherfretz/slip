@@ -2003,8 +2003,11 @@ fn migrate_run_records_movers_and_enforces_max_pins() {
     assert_eq!(get_field(summary, "overlay"), Some(&Value::Null));
 }
 
-/// WP-407: the stay explanation's one lost reach, `dead` from `P`, and its count in the
-/// summary.
+/// WP-407 + S2 linkage-identity guard: in round 1 `dead(P)` stays via S2
+/// without S4 holding `P`, so `stay-explain.1` records `adl_reach_lost`. Then
+/// the plan-time S2 linkage-identity guard pins `P` so linking against the
+/// unseen provider of `dead` stays intact, leaving `summary.json`'s final
+/// `adl_reach_lost` at 0.
 fn assert_dead_reach_lost(root: &Path, text: &str) {
     let lost: Vec<Vec<&str>> = text
         .lines()
@@ -2016,8 +2019,13 @@ fn assert_dead_reach_lost(root: &Path, text: &str) {
     assert_eq!(lost[0][1], "legacy::dead(legacy::P)", "{text}");
     assert!(lost[0][3].starts_with("from=legacy::P="), "{text}");
     assert!(lost[0][4].starts_with("at=") && lost[0][4].contains("h.h@"), "{text}");
+    let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
+    assert!(
+        pins.lines().any(|l| l.contains("\tlinkage_identity\t") && l.contains("legacy::P")),
+        "expected round-1 linkage_identity pin for legacy::P:\n{pins}"
+    );
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(1));
+    assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(0));
 }
 
 /// The stay explanation (WP-295, `spec/harness.md` §6.6): each round writes
@@ -2128,7 +2136,7 @@ fn migrate_run_writes_stay_explanation() {
         let cols: Vec<&str> = l.split('\t').collect();
         match cols[0] {
             "class" => assert!(cols.len() == 6 && cols[2].starts_with("sites="), "{l}"),
-            "site" => assert!(cols.len() == 10 && cols[7].starts_with("pins="), "{l}"),
+            "site" => assert!(cols.len() == 12 && cols[7].starts_with("pins="), "{l}"),
             "pin" => assert!(cols.len() == 4 && cols[3].starts_with("classes="), "{l}"),
             _ => panic!("{l}"),
         }
@@ -2137,6 +2145,43 @@ fn migrate_run_writes_stay_explanation() {
     let lines: Vec<(usize, &str)> = pins.lines().map(|l| (kind(l), l)).collect();
     assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
     assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
+}
+
+/// WP-407: a defined free function held by policy (`stay legacy::dead(legacy::P)`)
+/// stays without holding `P` (and without triggering S2 linkage-identity pinning),
+/// so `summary.json` reports `adl_reach_lost == 1`.
+#[test]
+fn migrate_run_summary_counts_defined_stayer_adl_reach_lost() {
+    let root = test_root("stay-explain-defined-adl-lost");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let h = "#pragma once\nnamespace legacy {\n\
+             struct P {};\n\
+             inline int dead(P) { return 0; }\n}\n";
+    let a = "#include \"h.h\"\nint u() { return legacy::dead({}); }\n";
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("a.cpp"), a).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let policy = root.join("policy.txt");
+    fs::write(&policy, "stay legacy::dead(legacy::P)\n").unwrap();
+    let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
+    args.push(cdb.into());
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.into());
+    for (flag, path) in [
+        ("--policy", policy),
+        ("--store", root.join("store")),
+        ("--summary", root.join("summary.json")),
+    ] {
+        args.push(flag.into());
+        args.push(path.into());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_u64(&summary, "adl_reach_lost"), Some(1), "{summary:?}");
 }
 
 /// WP-329 MF-4, `spec/migrate.md` §11.7. The round that cures a refused
@@ -2972,3 +3017,116 @@ mod wp190_old_directive;
 
 #[path = "migrate_run/split_moving_declarators.rs"]
 mod split_moving_declarators;
+
+#[path = "migrate_run/s2_linkage_identity.rs"]
+mod s2_linkage_identity;
+
+/// M-4 writes one keyed body edit. Overlay verification must observe the
+/// operator at both expansions of that edit.
+#[test]
+fn m4_operator_using_overlay_verifies_every_landing() {
+    let src = "namespace legacy::detail {
+    enum class E { One = 1 };
+    constexpr E operator~(E value) { return value; }
+}
+#define ENABLE() using ::legacy::detail::operator~;
+namespace legacy::first { ENABLE() }
+namespace legacy::second { ENABLE() }
+";
+    let tag = "m4-operator-using-overlay";
+    let (patch, report, summary) = wp343_run_edited(tag, &[("m.cpp", src)], &["m.cpp"], true);
+    assert!(patch.contains("\n+#define ENABLE() using ::acme::detail::operator~;\n"), "{patch}");
+    assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
+    wp343_verified(tag, &report, &patch);
+    let spellings = get_field(&report, "spellings").unwrap();
+    assert_eq!(get_u64(spellings, "obligations"), Some(1), "{spellings:?}");
+    assert_eq!(get_u64(spellings, "passed"), Some(1), "{spellings:?}");
+}
+
+#[test]
+fn m4_identifier_using_overlay_verifies_every_landing() {
+    let src = "#include <type_traits>
+namespace legacy::detail {
+    enum class E { One = 1 };
+    template <typename E, typename = std::enable_if_t<std::is_enum_v<E>>>
+    constexpr bool any(E value) { return value != static_cast<E>(0); }
+}
+#define ENABLE() using ::legacy::detail::any;
+namespace legacy::first { ENABLE() static_assert(any(detail::E::One)); }
+namespace legacy::second { ENABLE() }
+";
+    let tag = "m4-identifier-using-overlay";
+    let (patch, report, summary) = wp343_run_edited(tag, &[("m.cpp", src)], &["m.cpp"], true);
+    assert!(patch.contains("\n+#define ENABLE() using ::acme::detail::any;\n"), "{patch}");
+    assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
+    wp343_verified(tag, &report, &patch);
+    let spellings = get_field(&report, "spellings").unwrap();
+    assert_eq!(get_u64(spellings, "obligations"), Some(1), "{spellings:?}");
+    assert_eq!(get_u64(spellings, "passed"), Some(1), "{spellings:?}");
+}
+
+#[test]
+fn m4_operator_using_after_a_converted_directive_pair() {
+    let src = "namespace legacy {
+namespace detail {
+enum class E { One = 1 };
+constexpr E operator~(E value) { return value; }
+}
+int moves() { return 1; }
+}
+using namespace legacy;
+#define ENABLE() using ::legacy::detail::operator~;
+namespace api { ENABLE() }
+";
+    let tag = "m4-operator-using-converted-pair";
+    let (patch, report, summary) = wp343_run_edited(
+        tag,
+        &[
+            ("dep/nested.h", "namespace legacy::nested { int stays(); }\n"),
+            ("dep.cpp", "#include \"dep/nested.h\"\n"),
+            ("m.cpp", src),
+        ],
+        &["m.cpp", "dep.cpp"],
+        false,
+    );
+    assert!(patch.contains("\n+using namespace ::acme;\n"), "{patch}");
+    assert!(patch.contains("\n+#define ENABLE() using ::acme::detail::operator~;\n"), "{patch}");
+    assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
+    wp343_verified(tag, &report, &patch);
+}
+
+#[test]
+fn m4_operator_using_with_paired_root_and_nested_retarget() {
+    let src = "#include \"dep/stays.h\"
+namespace legacy {
+namespace detail {
+enum class E { One = 1 };
+constexpr E operator~(E value) { return value; }
+}
+namespace moving { int marker() { return 0; } }
+}
+using namespace legacy;
+using namespace legacy::moving;
+#define ENABLE() using ::legacy::detail::operator~;
+namespace api { ENABLE() }
+int use() { return marker() + keep(); }
+";
+    let tag = "m4-operator-using-nested-retarget";
+    let (patch, report, summary) = wp343_run_edited(
+        tag,
+        &[
+            ("dep/stays.h", "namespace legacy { inline int keep() { return 2; } }\n"),
+            ("m.cpp", src),
+        ],
+        &["m.cpp"],
+        true,
+    );
+    assert!(
+        patch.contains("\n+using namespace legacy; namespace acme { } using namespace ::acme;\n"),
+        "{patch}"
+    );
+    assert!(patch.contains("\n+using namespace acme::moving;\n"), "{patch}");
+    assert!(patch.contains("\n+#define ENABLE() using ::acme::detail::operator~;\n"), "{patch}");
+    assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
+    wp343_verified(tag, &report, &patch);
+}

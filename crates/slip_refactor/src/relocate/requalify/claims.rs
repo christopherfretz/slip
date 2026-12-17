@@ -509,7 +509,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
             }
         }
-        let retained_session = || {
+        let retained_session = |checked_using| {
             retained_requal
                 .get_or_init(|| {
                     retained::session(
@@ -523,7 +523,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 })
                 .as_ref()
                 .map_err(|defect| format!("requalify: {defect}"))
-                .map(|proof| proof.as_ref().map(Result::as_ref))
+                .map(|proof| {
+                    proof.as_ref().and_then(|projection| projection.for_spelling(checked_using))
+                })
         };
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
@@ -531,7 +533,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 let planned = spell::spell(ask, keys, rung, side, view);
                 retry_split_lookup(planned, ask.site, notes, || {
                     if spell::split_lookup_site(ask)
-                        && let Some(Ok(session)) = retained_session()?
+                        && let Some(Ok(session)) = retained_session(false)?
                     {
                         return Ok(
                             spell::split_lookup_spelling(ask, keys, session, judge_enabled).ok()
@@ -568,6 +570,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let (file, lo, hi) = site;
                     let body = row.body.filter(|_| row.landing == Some(site));
                     let argument = row.landing == Some(site) && body.is_none();
+                    let checked_using = !argument
+                        && row.id == row.terminal
+                        && spell::checked_using(ast, r, body.is_some());
                     let tier = match (body, argument) {
                         (Some(_), _) => Tier::MacroBody,
                         (None, true) => Tier::MacroArgument,
@@ -610,7 +615,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         // the site is written (`combine_landings`); a declarative
                         // name in a replacement list needs Kiln's placement
                         // certificates per landing (KM-3).
-                        guard = (row.class == RowClass::D)
+                        guard = (row.class == RowClass::D && !checked_using)
                             .then_some(Guard { reason: Reason::MacroBody, cause: "declarative" });
                     }
                     if argument || body.is_some() {
@@ -727,11 +732,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             };
                             let retained = if retained_declarator
                                 || split_reference
+                                || checked_using
                                 || (moving_declarator
                                     && (world.in_place_openings(view).is_none()
                                         || !after_image.is_empty()))
                             {
-                                retained_session()?
+                                retained_session(checked_using)?
                             } else {
                                 None
                             };
@@ -771,7 +777,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     planned,
                                     Err(Why::Other(Reason::DeclaratorPlacementUnknown))
                                 )
-                                && let Some(session) = retained_session()?
+                                && let Some(session) = retained_session(false)?
                             {
                                 ask.retained = Some(session);
                                 planned =
@@ -954,6 +960,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             Proposal::Reroot if row.head.is_some() => Some((Side::S, ast.tu)),
                             _ => found_views.get(&row.id).copied(),
                         };
+                        let retained = if checked_using { retained_session(true)? } else { None };
                         Some(match target {
                             Some((target_side, view)) => {
                                 let ask = Ask {
@@ -963,7 +970,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     world: &world,
                                     partial_move: None,
                                     requal: requal.as_ref(),
-                                    retained: None,
+                                    retained,
                                     split_reference: false,
                                     refuse_wrapped_retained: false,
                                     anchor: row.id,
@@ -1215,8 +1222,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             unpaired.extend(unpair);
             continue;
         }
-        if let Some(Ok(Some(Ok(session)))) = retained_requal.get()
-            && !session.respelled_directives().into_iter().all(|id| {
+        if let Some(Ok(Some(projection))) = retained_requal.get()
+            && let Some(Ok(session)) = projection.for_spelling(true)
+            && !projection.retained_nominations.iter().copied().all(|id| {
                 // A-applied can later withdraw a claim that relied on a using-shadow.
                 independent_nomination(&rows, id)
                     && retained::required_nomination(unit, session, after_image, &kept_rooted, id)
@@ -1557,6 +1565,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         &sites,
         builder,
         files,
+    )?;
+    super::s2_linkage::check(
+        unit,
+        rule,
+        &mut world,
+        basis,
+        keys,
+        &mut file_cache,
+        files,
+        builder,
+        &mut counters,
     )?;
     for (name, n) in udir_counters {
         *counters.entry(name.to_owned()).or_default() += n;

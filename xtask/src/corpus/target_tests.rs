@@ -38,7 +38,7 @@ use crate::slip_run;
 
 /// The first line of a baseline cache key: bump it when what a baseline
 /// records, or how it is built or run, changes.
-pub const CACHE_VERSION: &str = "slip-baseline-cache 1";
+pub const CACHE_VERSION: &str = "slip-baseline-cache 2";
 
 /// The outcomes of a unit that verify accepted or that the migration did not
 /// edit: a test difference in a binary made only of such units (and of
@@ -104,16 +104,18 @@ pub struct CacheKey {
 }
 
 /// The key of a baseline of `tests` on `corpus`: the corpus's configure
-/// stamp (its commit and every cmake argument), the `tools` (name and
-/// identity), the C++ compiler's version and search path, and the tests.
+/// stamp (its commit and every cmake argument), the Kiln pin, the `tools`
+/// (name and identity), the C++ compiler's version and search path, and the
+/// tests.
 pub fn cache_key(
     corpus: &str,
     stamp: &str,
+    kiln_pin: &str,
     tools: &[(&str, String)],
     compiler: &str,
     tests: &[String],
 ) -> CacheKey {
-    let mut rest = format!("{CACHE_VERSION}\ncorpus {corpus}\n");
+    let mut rest = format!("{CACHE_VERSION}\ncorpus {corpus}\nkiln {kiln_pin}\n");
     for line in stamp.lines() {
         let _ = writeln!(rest, "stamp {line}");
     }
@@ -770,6 +772,375 @@ struct After<'a> {
     total: Instant,
 }
 
+/// Build/link status reported by the corpus judge.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BuildStatus {
+    Ok,
+    Fail,
+    #[default]
+    NotBuilt,
+}
+
+impl BuildStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ok => "ok",
+            Self::Fail => "fail",
+            Self::NotBuilt => "not_built",
+        }
+    }
+
+    pub const fn is_ok(self) -> bool {
+        matches!(self, Self::Ok)
+    }
+
+    pub const fn is_fail(self) -> bool {
+        matches!(self, Self::Fail)
+    }
+}
+
+/// Unified build/link/test judge verdict attached to both `bench/results/targets/<t>.json`
+/// and the target's history line.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JudgeVerdict {
+    pub build: BuildStatus,
+    pub link: BuildStatus,
+    pub tests_passed: Option<usize>,
+    pub tests_total: Option<usize>,
+    pub tests_skipped: Option<usize>,
+    pub new_failures: Vec<String>,
+    pub lost: Vec<String>,
+    pub build_errors: Vec<Value>,
+    pub undefined_symbols: Vec<String>,
+    pub targets: Vec<String>,
+    pub wall_s: f64,
+    pub cpu_s: Option<f64>,
+    pub met: bool,
+}
+
+/// Whether a target run meets the completeness + build/link/test bar:
+/// `moved_owned > 90%` AND `build == ok` AND `link == ok` AND no test differs
+/// from baseline.
+pub fn is_met(
+    moved_owned_pct: Option<f64>,
+    build: BuildStatus,
+    link: BuildStatus,
+    tests_clean: bool,
+) -> bool {
+    moved_owned_pct.is_some_and(|p| p > 90.0) && build.is_ok() && link.is_ok() && tests_clean
+}
+
+/// Test outcome summary passed into [`JudgeVerdict::from_builds`].
+#[derive(Debug, Clone, Default)]
+pub(crate) struct JudgeTestCounts {
+    pub passed: Option<usize>,
+    pub total: Option<usize>,
+    pub skipped: Option<usize>,
+    pub new_failures: Vec<String>,
+    pub lost: Vec<String>,
+    pub clean: bool,
+}
+
+impl JudgeVerdict {
+    pub(crate) fn from_builds(
+        builds: &[(String, &Built)],
+        tests: JudgeTestCounts,
+        moved_owned_pct: Option<f64>,
+        wall_ns: u64,
+    ) -> Self {
+        let mut build = if builds.is_empty() { BuildStatus::NotBuilt } else { BuildStatus::Ok };
+        let mut link = if builds.is_empty() { BuildStatus::NotBuilt } else { BuildStatus::Ok };
+        let mut build_errors = Vec::new();
+        let mut undefined_symbols = BTreeSet::new();
+        let mut targets = Vec::new();
+        let mut cpu_sum = 0.0f64;
+        let mut has_cpu = false;
+        for (name, b) in builds {
+            targets.push(name.clone());
+            if let Some(c) = b.measured.usage.cpu_s {
+                cpu_sum += c;
+                has_cpu = true;
+            }
+            if !b.ok {
+                link = BuildStatus::Fail;
+                if b.failures.is_empty() || b.failures.iter().any(|(f, _)| !f.is_link) {
+                    build = BuildStatus::Fail;
+                }
+            }
+            for (f, unit) in &b.failures {
+                for sym in &f.undefined_symbols {
+                    undefined_symbols.insert(sym.clone());
+                }
+                build_errors.push(obj(vec![
+                    ("target", Value::Str(f.target.clone())),
+                    ("unit", unit.clone().map_or(Value::Null, Value::Str)),
+                    ("is_link", Value::Bool(f.is_link)),
+                    ("first_error", f.first_error.clone().map_or(Value::Null, Value::Str)),
+                ]));
+            }
+        }
+        let met = is_met(moved_owned_pct, build, link, tests.clean);
+        Self {
+            build,
+            link,
+            tests_passed: tests.passed,
+            tests_total: tests.total,
+            tests_skipped: tests.skipped,
+            new_failures: tests.new_failures,
+            lost: tests.lost,
+            build_errors,
+            undefined_symbols: undefined_symbols.into_iter().collect(),
+            targets,
+            wall_s: secs(wall_ns),
+            cpu_s: has_cpu.then_some(cpu_sum),
+            met,
+        }
+    }
+
+    pub fn json(&self) -> Value {
+        let mut fields = vec![
+            ("build", Value::Str(self.build.as_str().to_owned())),
+            ("link", Value::Str(self.link.as_str().to_owned())),
+            ("met", Value::Bool(self.met)),
+            ("targets", strings(&self.targets)),
+            ("build_errors", Value::Array(self.build_errors.clone())),
+            ("undefined_symbols", strings(&self.undefined_symbols)),
+            ("wall_s", Value::Float(self.wall_s)),
+            ("cpu_s", self.cpu_s.map_or(Value::Null, Value::Float)),
+        ];
+        if let (Some(passed), Some(total)) = (self.tests_passed, self.tests_total) {
+            fields.push(("tests_passed", u64_val(passed as u64)));
+            fields.push(("tests_total", u64_val(total as u64)));
+            if let Some(skipped) = self.tests_skipped {
+                fields.push(("tests_skipped", u64_val(skipped as u64)));
+            }
+            fields.push(("new_failures", strings(&self.new_failures)));
+            fields.push(("lost", strings(&self.lost)));
+        }
+        obj(fields)
+    }
+}
+
+fn moved_owned_pct_of(doc: &Value) -> Option<f64> {
+    let from_counts = |v: &Value| -> Option<f64> {
+        let movers = v.get("movers").and_then(Value::as_u64)?;
+        let stayers = v.get("stayers").and_then(Value::as_u64)?;
+        let total = movers + stayers;
+        if total == 0 {
+            return None;
+        }
+        #[allow(clippy::cast_precision_loss, reason = "display percentage over entity counts")]
+        Some((movers as f64) * 100.0 / (total as f64))
+    };
+    from_counts(doc)
+        .or_else(|| {
+            doc.get("rounds")
+                .and_then(Value::as_array)
+                .and_then(<[Value]>::last)
+                .and_then(from_counts)
+        })
+        .or_else(|| {
+            doc.get("moved_pct").and_then(|v| match v {
+                Value::Float(f) => Some(*f),
+                #[allow(clippy::cast_precision_loss, reason = "display percentage")]
+                Value::Int(i) => Some(*i as f64),
+                _ => None,
+            })
+        })
+}
+
+/// Attaches the `"judge"` object and top-level `"met"` boolean to the target's
+/// `bench/results/targets/<t>.json` file.
+fn attach_judge_to_target_result(result_file: &Path, judge: &JudgeVerdict) -> Result<(), String> {
+    let mut doc = read_json(result_file)?;
+    if let Value::Object(fields) = &mut doc {
+        fields.retain(|(k, _)| k != "judge" && k != "met");
+        fields.push(("judge".to_owned(), judge.json()));
+        fields.push(("met".to_owned(), Value::Bool(judge.met)));
+    }
+    let text = json::write_pretty(&doc).map_err(|e| format!("cannot serialize result: {e}"))?;
+    fs::write(result_file, text.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", result_file.display()))
+}
+
+/// Runs the single build/link judge for a test-less slice (`only = [...]`) by
+/// reusing `support_tests::Run` (`copy`, `apply`, `seal`, `configure`, `build`)
+/// over the `CMake` targets whose sources the slice selects plus everything they
+/// link.
+#[allow(clippy::too_many_lines)]
+pub fn run_slice(
+    repo: &Path,
+    target: &Target,
+    o: &RunOptions,
+    env: &Env,
+    out: &mut (dyn Write + Send),
+) -> Result<bool, Failure> {
+    let t = target;
+    let corpora = rows::load(repo).map_err(Failure::Error)?;
+    let row = rows::find(&corpora, &t.corpus).map_err(Failure::Error)?;
+    let root = corpus::corpus_root(repo, env.corpus_dir.as_deref()).map_err(Failure::Error)?;
+    let shared = Layout::new(&root, &row.name);
+    if !shared.src.is_dir() || !shared.database().is_file() {
+        return Err(Failure::Error(format!(
+            "{} is not fetched and configured: run `cargo xtask corpus configure {}`",
+            shared.dir.display(),
+            row.name
+        )));
+    }
+    let path = env.path.clone().unwrap_or_default();
+    let tools = Tools::find(row, Some(&path)).map_err(Failure::Error)?;
+    let jobs =
+        Jobserver::of_caller(std::env::var_os("MAKEFLAGS").as_deref()).map_err(Failure::Error)?;
+    let work = match &o.work {
+        Some(w) => w.clone(),
+        None => env
+            .target_dir
+            .as_deref()
+            .filter(|v| !v.is_empty())
+            .map_or_else(|| repo.join("target"), PathBuf::from)
+            .join("corpus-targets")
+            .join(&t.name),
+    };
+    fs::create_dir_all(&work)
+        .map_err(|e| Failure::Error(format!("cannot create {}: {e}", work.display())))?;
+    let migr = Side { dir: work.join("migrated") };
+    let runner = Run {
+        corpus: row,
+        shared: shared.clone(),
+        tools,
+        jobs,
+        path,
+        work: work.clone(),
+        test_timeout: o.test_timeout.unwrap_or(support_tests::DEFAULT_TEST_TIMEOUT),
+    };
+    let mut reaper = Reaper {
+        chmod: runner.tools.chmod.clone(),
+        sides: vec![migr.clone()],
+        kept: None,
+        keep: o.keep,
+        done: false,
+    };
+
+    let mut mopts = targets::migrate_options(repo, t, o);
+    mopts.keep = true;
+    mopts.keep_failed = o.keep;
+    let history =
+        targets::history_file(&targets::history_dir(repo, o.history_dir.as_deref()), &t.name);
+    let mut selection = targets::selection_fields(t, 0);
+    selection.retain(|(k, _)| *k != "closure_units");
+    let record = Record::Target(Box::new(TargetRecord {
+        name: t.name.clone(),
+        result: targets::result_path(repo, &t.name),
+        history: history.clone(),
+        selection,
+        result_fields: Vec::new(),
+        witnesses: targets::witnesses(t),
+        defer_history: true,
+    }));
+    let migrated = migrate::run_recorded(repo, &t.corpus, &mopts, env, &record, out)?;
+    reaper.kept.clone_from(&migrated.kept);
+
+    let judge_start = Instant::now();
+    let mdoc = read_json(&migrated.result).map_err(Failure::Error)?;
+    let units = migrate_units(&mdoc).map_err(Failure::Error)?;
+    let selected_units: BTreeSet<String> = units.iter().map(|u| u.main.clone()).collect();
+    let final_patch = migrated.kept.as_ref().map(|(dir, _)| dir.join("final.patch"));
+    let change = Change::of(&mdoc, final_patch.as_deref());
+    let moved_pct = moved_owned_pct_of(&migrated.point).or_else(|| moved_owned_pct_of(&mdoc));
+
+    let mut built_targets: Vec<(String, Built)> = Vec::new();
+    let mut judge_err: Option<String> = None;
+    if change.migrated_anything() {
+        let res: Result<(), String> = (|| {
+            let patch_file =
+                final_patch.as_deref().ok_or("the migration kept no work directory")?;
+            say(out, &format!("judge: copying and applying {}", patch_file.display()));
+            runner.copy(&migr)?;
+            runner.apply(&migr, patch_file, 1, "the migration's final.patch")?;
+            let readonly_changed =
+                readonly_changes(&runner.shared.dir, &migr.dir, &t.owned, &t.readonly, &t.rebuilt)?;
+            if !readonly_changed.is_empty() {
+                return Err(format!(
+                    "migration modified read-only files: {}",
+                    readonly_changed.join(", ")
+                ));
+            }
+            runner.seal(&migr)?;
+            let model = runner.configure(&migr)?;
+            let ml = migr.layout();
+            let to_build =
+                closure::slice_closures(&model, &ml.source_dir(row), &ml.src, &selected_units)?;
+            for item in to_build {
+                say(out, &format!("judge: building {}", item.name));
+                let built = runner.build(&migr, &item.name, &item.units)?;
+                say(
+                    out,
+                    &format!(
+                        "judge: {} build {} in {:.0}s, {} failed recipe(s)",
+                        item.name,
+                        if built.ok { "ok" } else { "FAILED" },
+                        secs(built.measured.wall_ns),
+                        built.failures.len()
+                    ),
+                );
+                built_targets.push((item.name, built));
+            }
+            Ok(())
+        })();
+        if let Err(e) = res {
+            judge_err = Some(e);
+        }
+    }
+
+    let judge_wall = support_tests::elapsed_ns(judge_start);
+    let refs: Vec<(String, &Built)> = built_targets.iter().map(|(n, b)| (n.clone(), b)).collect();
+    let verdict = if let Some(e) = &judge_err {
+        JudgeVerdict {
+            build: BuildStatus::Fail,
+            link: BuildStatus::Fail,
+            build_errors: vec![obj(vec![
+                ("target", Value::Str(t.name.clone())),
+                ("unit", Value::Null),
+                ("is_link", Value::Bool(false)),
+                ("first_error", Value::Str(e.clone())),
+            ])],
+            wall_s: secs(judge_wall),
+            met: false,
+            ..JudgeVerdict::default()
+        }
+    } else {
+        JudgeVerdict::from_builds(
+            &refs,
+            JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
+            moved_pct,
+            judge_wall,
+        )
+    };
+    attach_judge_to_target_result(&migrated.result, &verdict).map_err(Failure::Error)?;
+
+    let mut point = migrated.point.clone();
+    if let Value::Object(fields) = &mut point {
+        fields.push(("judge".to_owned(), verdict.json()));
+        fields.push(("met".to_owned(), Value::Bool(verdict.met)));
+    }
+    migrate::append_history_line(&history, &point).map_err(Failure::Error)?;
+    say(out, &format!("history {}", history.strip_prefix(repo).unwrap_or(&history).display()));
+    if o.keep {
+        say(out, &format!("kept {}", work.display()));
+        if let Some((dir, _)) = &migrated.kept {
+            say(out, &format!("kept {}", dir.display()));
+        }
+    }
+    let reap_end = reaper.reap();
+    let result = fs::read(&migrated.result).ok().and_then(|b| json::parse(&b).ok());
+    say(out, &targets::line(&point, result.as_ref()));
+    reap_end.map_err(Failure::Error)?;
+    if let Some(e) = judge_err {
+        return Err(Failure::Error(e));
+    }
+    Ok(migrated.passed && !verdict.build.is_fail() && !verdict.link.is_fail())
+}
+
 /// Runs a target's tests before and after (`target run` of a target with
 /// `tests`). `Ok(true)`: the migration passed, every binary built and ran,
 /// every non-flaky test kept its baseline outcome or differs as the
@@ -836,7 +1207,8 @@ pub fn run(
                 ids.push((name, tool_identity(p).map_err(Failure::Error)?));
             }
             let compiler = compiler_identity(&tools.cxx, &path);
-            Some(cache_key(&row.name, stamp, &ids, &compiler, &t.tests))
+            let kiln_pin = migrate::git_kiln_pin(repo);
+            Some(cache_key(&row.name, stamp, &kiln_pin, &ids, &compiler, &t.tests))
         }
         None => None,
     };
@@ -1040,8 +1412,8 @@ pub fn run(
         Err(e) => Err(e.clone()),
     };
     let mut point = migrated.point.clone();
-    let (summary, passed) = match &ended {
-        Ok((s, p)) => (s.clone(), *p),
+    let (summary, judge_verdict, passed) = match &ended {
+        Ok((tests_summary, verdict, ok)) => (tests_summary.clone(), verdict.clone(), *ok),
         Err(e) => (
             TestsSummary {
                 status: "error".to_owned(),
@@ -1049,11 +1421,26 @@ pub fn run(
                 error: Some(e.clone()),
                 ..TestsSummary::default()
             },
+            JudgeVerdict {
+                build: BuildStatus::Fail,
+                link: BuildStatus::Fail,
+                build_errors: vec![obj(vec![
+                    ("target", Value::Str(t.name.clone())),
+                    ("unit", Value::Null),
+                    ("is_link", Value::Bool(false)),
+                    ("first_error", Value::Str(e.clone())),
+                ])],
+                met: false,
+                ..JudgeVerdict::default()
+            },
             false,
         ),
     };
+    let _ = attach_judge_to_target_result(&migrated.result, &judge_verdict);
     if let Value::Object(fields) = &mut point {
         fields.push(("tests".to_owned(), summary.json()));
+        fields.push(("judge".to_owned(), judge_verdict.json()));
+        fields.push(("met".to_owned(), Value::Bool(judge_verdict.met)));
     }
     migrate::append_history_line(&history, &point).map_err(Failure::Error)?;
     say(
@@ -1083,7 +1470,11 @@ pub fn run(
 
 /// The migrated side, the comparison and the result file.
 #[allow(clippy::too_many_lines)]
-fn after_migration(a: &After<'_>, out: &mut dyn Write) -> Result<(TestsSummary, bool), String> {
+fn after_migration(
+    a: &After<'_>,
+    out: &mut dyn Write,
+) -> Result<(TestsSummary, JudgeVerdict, bool), String> {
+    let judge_start = Instant::now();
     let t = a.t;
     let mdoc = read_json(&a.migrated.result)?;
     let units = migrate_units(&mdoc)?;
@@ -1368,7 +1759,63 @@ fn after_migration(a: &After<'_>, out: &mut dyn Write) -> Result<(TestsSummary, 
         say(out, &format!("expected difference that did not differ: {e}"));
     }
     let passed = status_passes(status) && frozen_unlisted.is_empty();
-    Ok((summary, passed))
+    let mut tests_passed_n = 0usize;
+    let mut tests_total_n = 0usize;
+    let mut tests_skipped_n = 0usize;
+    for (_, ran) in &sides {
+        if let Some(r) = ran
+            && let Some(tests) = &r.tests
+        {
+            for outcome in tests.values() {
+                match outcome {
+                    TestOutcome::Passed => {
+                        tests_passed_n += 1;
+                        tests_total_n += 1;
+                    }
+                    TestOutcome::Failed => {
+                        tests_total_n += 1;
+                    }
+                    TestOutcome::Skipped | TestOutcome::NotRun => {
+                        tests_skipped_n += 1;
+                    }
+                }
+            }
+        }
+    }
+    let mut new_failures = Vec::new();
+    let mut lost = Vec::new();
+    for r in &results {
+        for d in r.differ.iter().chain(&r.wrong) {
+            let id = format!("{}:{}", r.name, d.test);
+            match d.migrated {
+                None => lost.push(id),
+                Some(TestOutcome::Failed) => new_failures.push(id),
+                _ => {}
+            }
+        }
+    }
+    let build_refs: Vec<(String, &Built)> =
+        a.bins.iter().zip(&sides).map(|(b, (built, _))| (b.closure.name.clone(), built)).collect();
+    let tests_clean = compared
+        && summary.wrong == 0
+        && summary.differ == 0
+        && summary.build_failed == 0
+        && summary.readonly_edited == 0
+        && frozen_unlisted.is_empty();
+    let judge = JudgeVerdict::from_builds(
+        &build_refs,
+        JudgeTestCounts {
+            passed: compared.then_some(tests_passed_n),
+            total: compared.then_some(tests_total_n),
+            skipped: compared.then_some(tests_skipped_n),
+            new_failures,
+            lost,
+            clean: tests_clean,
+        },
+        moved_owned_pct_of(&a.migrated.point).or_else(|| moved_owned_pct_of(&mdoc)),
+        support_tests::elapsed_ns(judge_start),
+    );
+    Ok((summary, judge, passed))
 }
 
 #[cfg(test)]
@@ -1388,31 +1835,70 @@ mod tests {
         v.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    fn key(stamp: &str, make: &str, compiler: &str, tests: &[&str]) -> CacheKey {
-        cache_key("llvm", stamp, &[("make", make.to_owned())], compiler, &names(tests))
+    fn key(stamp: &str, kiln: &str, make: &str, compiler: &str, tests: &[&str]) -> CacheKey {
+        cache_key("llvm", stamp, kiln, &[("make", make.to_owned())], compiler, &names(tests))
     }
 
     /// H-2 (§6.6.3): the cache key changes with the corpus's commit or
-    /// configure, any tool's bytes, the compiler's version or search path,
-    /// and the tests; the directory's second half is the tests' alone.
+    /// configure, the Kiln pin, any tool's bytes, the compiler's version or
+    /// search path, and the tests; the directory's second half is the tests'
+    /// alone.
     #[test]
     fn the_baseline_key_covers_corpus_toolchain_and_tests() {
-        let k =
-            key("commit a\narg -G", "/usr/bin/make d1", "clang 19\nsearch /usr/include", &["T"]);
+        let k = key(
+            "commit a\narg -G",
+            "kiln-a",
+            "/usr/bin/make d1",
+            "clang 19\nsearch /usr/include",
+            &["T"],
+        );
         assert!(k.text.starts_with(CACHE_VERSION));
         for other in [
-            key("commit b\narg -G", "/usr/bin/make d1", "clang 19\nsearch /usr/include", &["T"]),
             key(
-                "commit a\narg -G -DX",
+                "commit b\narg -G",
+                "kiln-a",
                 "/usr/bin/make d1",
                 "clang 19\nsearch /usr/include",
                 &["T"],
             ),
-            key("commit a\narg -G", "/usr/bin/make d2", "clang 19\nsearch /usr/include", &["T"]),
-            key("commit a\narg -G", "/usr/bin/make d1", "clang 20\nsearch /usr/include", &["T"]),
-            key("commit a\narg -G", "/usr/bin/make d1", "clang 19\nsearch /usr/include/14", &["T"]),
             key(
                 "commit a\narg -G",
+                "kiln-b",
+                "/usr/bin/make d1",
+                "clang 19\nsearch /usr/include",
+                &["T"],
+            ),
+            key(
+                "commit a\narg -G -DX",
+                "kiln-a",
+                "/usr/bin/make d1",
+                "clang 19\nsearch /usr/include",
+                &["T"],
+            ),
+            key(
+                "commit a\narg -G",
+                "kiln-a",
+                "/usr/bin/make d2",
+                "clang 19\nsearch /usr/include",
+                &["T"],
+            ),
+            key(
+                "commit a\narg -G",
+                "kiln-a",
+                "/usr/bin/make d1",
+                "clang 20\nsearch /usr/include",
+                &["T"],
+            ),
+            key(
+                "commit a\narg -G",
+                "kiln-a",
+                "/usr/bin/make d1",
+                "clang 19\nsearch /usr/include/14",
+                &["T"],
+            ),
+            key(
+                "commit a\narg -G",
+                "kiln-a",
                 "/usr/bin/make d1",
                 "clang 19\nsearch /usr/include",
                 &["T", "U"],
@@ -1421,7 +1907,7 @@ mod tests {
             assert_ne!(other.text, k.text);
             assert_ne!(other.dir, k.dir);
         }
-        let same_tests = key("commit b", "x", "y", &["T"]);
+        let same_tests = key("commit b", "kiln-z", "x", "y", &["T"]);
         assert_eq!(same_tests.dir.split_once('-').unwrap().1, k.dir.split_once('-').unwrap().1);
     }
 
@@ -1447,7 +1933,7 @@ mod tests {
         let root = dir.path().join("llvm");
         let tests = names(&["T", "U"]);
         let bins = vec![bin("T", &[("S.a", Passed)]), bin("U", &[("S.b", Failed)])];
-        let old = key("commit a", "m", "c", &["T", "U"]);
+        let old = key("commit a", "k1", "m", "c", &["T", "U"]);
         assert_eq!(cache_lookup(&root, &old, &tests), Ok(None));
         let old_dir = cache_store(&root, &old, &bins).unwrap();
         assert_eq!(cache_lookup(&root, &old, &tests), Ok(Some(bins.clone())));
@@ -1459,9 +1945,9 @@ mod tests {
         // Another test order is another baseline.
         assert!(cache_lookup(&root, &old, &names(&["U", "T"])).is_err());
         // A corpus change: a new entry; the old one, of the same tests, goes.
-        let new = key("commit b", "m", "c", &["T", "U"]);
+        let new = key("commit b", "k1", "m", "c", &["T", "U"]);
         assert_eq!(cache_lookup(&root, &new, &tests), Ok(None));
-        let other_tests = key("commit a", "m", "c", &["V"]);
+        let other_tests = key("commit a", "k1", "m", "c", &["V"]);
         let kept = cache_store(&root, &other_tests, &[bin("V", &[("S.c", Passed)])]).unwrap();
         cache_store(&root, &new, &bins).unwrap();
         assert!(!old_dir.exists(), "the stale entry of the same tests is reaped");
@@ -1579,7 +2065,7 @@ mod tests {
         let root = dir.path().join("llvm");
         let tests = names(&["T"]);
         let bins = vec![bin("T", &[("S.a", Passed)])];
-        let k = key("commit a", "m", "c", &["T"]);
+        let k = key("commit a", "k1", "m", "c", &["T"]);
         assert!(store_clean(&root, Some(&k), false, &bins).is_none());
         assert_eq!(cache_lookup(&root, &k, &tests), Ok(None));
         assert!(store_clean(&root, None, true, &bins).is_none());
@@ -1711,5 +2197,300 @@ mod tests {
         assert_eq!(cl[0].binary, "unittests/U");
         assert_eq!(cl[0].units, names(&["s.cpp", "u.cpp"]).into_iter().collect());
         assert!(closures(&model, build, src, src, &names(&["Nope"])).is_err());
+    }
+
+    #[test]
+    fn judge_is_met_requires_moved_over_90_and_build_link_tests_clean() {
+        assert!(is_met(Some(90.1), BuildStatus::Ok, BuildStatus::Ok, true));
+        assert!(!is_met(Some(90.0), BuildStatus::Ok, BuildStatus::Ok, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Fail, BuildStatus::Ok, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Ok, BuildStatus::Fail, true));
+        assert!(!is_met(Some(95.0), BuildStatus::NotBuilt, BuildStatus::NotBuilt, true));
+        assert!(!is_met(Some(95.0), BuildStatus::Ok, BuildStatus::Ok, false));
+        assert!(!is_met(None, BuildStatus::Ok, BuildStatus::Ok, true));
+    }
+
+    #[test]
+    fn judge_nothing_built_reports_not_built() {
+        let v = JudgeVerdict::from_builds(
+            &[],
+            JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
+            Some(95.0),
+            0,
+        );
+        assert_eq!(v.build, BuildStatus::NotBuilt);
+        assert_eq!(v.link, BuildStatus::NotBuilt);
+        assert!(!v.met);
+        let j = v.json();
+        assert_eq!(j.get("build").and_then(Value::as_str), Some("not_built"));
+        assert_eq!(j.get("link").and_then(Value::as_str), Some("not_built"));
+    }
+
+    #[test]
+    fn judge_moved_pct_reads_point_and_result_shapes() {
+        let point = json::parse(br#"{"movers":95,"stayers":5}"#).unwrap();
+        assert_eq!(moved_owned_pct_of(&point), Some(95.0));
+
+        let result_doc = json::parse(
+            br#"{"target":"t","status":"ok","moved_pct":95.0,
+                 "rounds":[{"movers":95,"stayers":5}],"totals":{"total":1}}"#,
+        )
+        .unwrap();
+        assert_eq!(moved_owned_pct_of(&result_doc), Some(95.0));
+
+        let pct_only = json::parse(br#"{"target":"t","moved_pct":92.5}"#).unwrap();
+        assert_eq!(moved_owned_pct_of(&pct_only), Some(92.5));
+    }
+
+    #[test]
+    fn judge_link_only_failure_is_build_ok_link_fail() {
+        let link_fail = (
+            support_tests::BuildFailure {
+                target: "bin/app".to_owned(),
+                first_error: Some("undefined reference".to_owned()),
+                is_link: true,
+                undefined_symbols: vec!["acme::f()".to_owned()],
+            },
+            None,
+        );
+        let compile_fail = (
+            support_tests::BuildFailure {
+                target: "lib/x.o".to_owned(),
+                first_error: Some("error: undeclared".to_owned()),
+                is_link: false,
+                undefined_symbols: Vec::new(),
+            },
+            None,
+        );
+        let link_only = Built { ok: false, failures: vec![link_fail.clone()], ..Built::default() };
+        let v = JudgeVerdict::from_builds(
+            &[("app".to_owned(), &link_only)],
+            JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
+            Some(95.0),
+            0,
+        );
+        assert_eq!(v.build, BuildStatus::Ok, "{v:?}");
+        assert_eq!(v.link, BuildStatus::Fail, "{v:?}");
+        assert!(!v.met);
+        assert_eq!(v.undefined_symbols, vec!["acme::f()".to_owned()]);
+
+        let both = Built { ok: false, failures: vec![compile_fail, link_fail], ..Built::default() };
+        let v = JudgeVerdict::from_builds(
+            &[("app".to_owned(), &both)],
+            JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
+            Some(95.0),
+            0,
+        );
+        assert_eq!(v.build, BuildStatus::Fail, "{v:?}");
+        assert_eq!(v.link, BuildStatus::Fail, "{v:?}");
+        assert!(!v.met);
+    }
+
+    #[test]
+    fn judge_slice_closures_drops_subsumed_target() {
+        let t = |name: &str, deps: &[&str], src: &[&str]| TargetInfo {
+            name: name.to_owned(),
+            dependencies: names(deps),
+            compiled: names(src),
+            artifacts: vec![format!("lib/lib{name}.a")],
+        };
+        let model: BTreeMap<String, TargetInfo> = [
+            ("sup#".to_owned(), t("LLVMSupport", &["dem#"], &["lib/Support/A.cpp"])),
+            ("dem#".to_owned(), t("LLVMDemangle", &[], &["lib/Support/B.cpp"])),
+        ]
+        .into();
+        let src = Path::new("/w/src");
+        let selected: BTreeSet<String> =
+            names(&["lib/Support/A.cpp", "lib/Support/B.cpp"]).into_iter().collect();
+        let slice = closure::slice_closures(&model, src, src, &selected).unwrap();
+        let got: Vec<&str> = slice.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(got, ["LLVMSupport"]);
+    }
+
+    #[test]
+    fn judge_slice_closures_follows_link_dependencies() {
+        let t = |name: &str, deps: &[&str], src: &[&str]| TargetInfo {
+            name: name.to_owned(),
+            dependencies: names(deps),
+            compiled: names(src),
+            artifacts: vec![format!("lib/lib{name}.a")],
+        };
+        let model: BTreeMap<String, TargetInfo> = [
+            ("sup#".to_owned(), t("LLVMSupport", &["dem#"], &["lib/Support/Signals.cpp"])),
+            ("dem#".to_owned(), t("LLVMDemangle", &[], &["lib/Demangle/Demangle.cpp"])),
+            ("ir#".to_owned(), t("LLVMCore", &["sup#"], &["lib/IR/Value.cpp"])),
+        ]
+        .into();
+        let src = Path::new("/w/src");
+        let selected: BTreeSet<String> = names(&["lib/Support/Signals.cpp"]).into_iter().collect();
+        let slice = closure::slice_closures(&model, src, src, &selected).unwrap();
+        assert_eq!(slice.len(), 1);
+        assert_eq!(slice[0].name, "LLVMSupport");
+        assert_eq!(slice[0].members, names(&["LLVMDemangle", "LLVMSupport"]));
+        assert_eq!(
+            slice[0].units,
+            names(&["lib/Demangle/Demangle.cpp", "lib/Support/Signals.cpp"]).into_iter().collect()
+        );
+    }
+
+    /// Hosted-CI-sized `CMake` fixture: runs the single `support_tests::Run`
+    /// judge (`copy`, `apply`, `seal`, `configure`, `build`) on a tiny `CMake`
+    /// project (`mylib` + `myapp`):
+    /// - Failing twin: patch moves `lib.h` declaration while `lib.cpp` is
+    ///   unrewritten -> `build=fail`, `link=fail`, `met=false`, error captured,
+    ///   shared corpus untouched.
+    /// - Passing twin: patch moves `lib.h`, `lib.cpp`, and `app.cpp` ->
+    ///   `build=ok`, `link=ok`, `met=true`, shared corpus untouched.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn judge_tiny_cmake_fixture_reports_build_fail_and_passing_twin() {
+        let dir = crate::case_scratch::Scratch::in_absolute_test_root_or_temp(
+            "xtask-corpus-judge-cmake",
+            "",
+        )
+        .unwrap();
+        let root = dir.path();
+        let shared = Layout::new(root, "tiny");
+        fs::create_dir_all(&shared.src).unwrap();
+        let cmake_lists = "\
+cmake_minimum_required(VERSION 3.16)
+project(tiny CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_library(mylib STATIC lib.cpp)
+add_executable(myapp app.cpp)
+target_link_libraries(myapp PRIVATE mylib)
+";
+        let lib_h = "namespace legacy {\nstruct Partial { int run(); };\n}\n";
+        let lib_cpp = "#include \"lib.h\"\nint legacy::Partial::run() { return 0; }\n";
+        let app_cpp = "#include \"lib.h\"\nint main() { legacy::Partial p; return p.run(); }\n";
+        fs::write(shared.src.join("CMakeLists.txt"), cmake_lists).unwrap();
+        fs::write(shared.src.join("lib.h"), lib_h).unwrap();
+        fs::write(shared.src.join("lib.cpp"), lib_cpp).unwrap();
+        fs::write(shared.src.join("app.cpp"), app_cpp).unwrap();
+
+        let corpus = corpus::Corpus {
+            name: "tiny".to_owned(),
+            kiln: "tiny".to_owned(),
+            url: String::new(),
+            tag: String::new(),
+            source_subdir: None,
+            cxx_std: 17,
+            build_type: "Debug".to_owned(),
+            c_compiler: "clang-19".to_owned(),
+            cxx_compiler: "clang++-19".to_owned(),
+            configure: Vec::new(),
+            generate: Vec::new(),
+            expected_unparsed: Vec::new(),
+            expected_excluded: Vec::new(),
+        };
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let tools = Tools::find(&corpus, Some(&path)).unwrap();
+
+        let run_case = |label: &str, patch_text: &str| -> JudgeVerdict {
+            let case_dir = root.join(label);
+            fs::create_dir_all(&case_dir).unwrap();
+            let patch_file = case_dir.join("final.patch");
+            fs::write(&patch_file, patch_text).unwrap();
+            let migr = Side { dir: case_dir.join("migrated") };
+            let runner = Run {
+                corpus: &corpus,
+                shared: shared.clone(),
+                tools: tools.clone(),
+                jobs: Jobserver::of_caller(None).unwrap(),
+                path: path.clone(),
+                work: case_dir.clone(),
+                test_timeout: support_tests::DEFAULT_TEST_TIMEOUT,
+            };
+            let _reaper = Reaper {
+                chmod: runner.tools.chmod.clone(),
+                sides: vec![migr.clone()],
+                kept: None,
+                keep: false,
+                done: false,
+            };
+            let start = Instant::now();
+            runner.copy(&migr).unwrap();
+            runner.apply(&migr, &patch_file, 1, "final.patch").unwrap();
+            runner.seal(&migr).unwrap();
+            let model = runner.configure(&migr).unwrap();
+            let ml = migr.layout();
+            let selected: BTreeSet<String> = names(&["app.cpp"]).into_iter().collect();
+            let targets =
+                closure::slice_closures(&model, &ml.source_dir(&corpus), &ml.src, &selected)
+                    .unwrap();
+            assert_eq!(targets.len(), 1);
+            assert_eq!(targets[0].name, "myapp");
+            let built = runner.build(&migr, &targets[0].name, &targets[0].units).unwrap();
+            JudgeVerdict::from_builds(
+                &[(targets[0].name.clone(), &built)],
+                JudgeTestCounts { clean: true, ..JudgeTestCounts::default() },
+                Some(95.0),
+                support_tests::elapsed_ns(start),
+            )
+        };
+
+        // Failing twin: lib.h and app.cpp moved to acme, lib.cpp stayed unrewritten.
+        let bad_patch = "\
+--- lib.h
++++ lib.h
+@@ -1,3 +1,3 @@
+-namespace legacy {
++namespace acme {
+ struct Partial { int run(); };
+ }
+--- app.cpp
++++ app.cpp
+@@ -1,2 +1,2 @@
+ #include \"lib.h\"
+-int main() { legacy::Partial p; return p.run(); }
++int main() { acme::Partial p; return p.run(); }
+";
+        let bad = run_case("fail-case", bad_patch);
+        assert_eq!(bad.build, BuildStatus::Fail, "unrewritten lib.cpp must fail compile: {bad:?}");
+        assert_eq!(
+            bad.link,
+            BuildStatus::Fail,
+            "failed compile must also report link fail: {bad:?}"
+        );
+        assert!(!bad.met, "failed build must never be met: {bad:?}");
+        assert!(!bad.build_errors.is_empty(), "must record first build error: {bad:?}");
+        assert_eq!(
+            fs::read_to_string(shared.src.join("lib.h")).unwrap(),
+            lib_h,
+            "shared corpus tree must never be modified"
+        );
+
+        // Passing twin: lib.h, lib.cpp, and app.cpp all move together.
+        let good_patch = "\
+--- lib.h
++++ lib.h
+@@ -1,3 +1,3 @@
+-namespace legacy {
++namespace acme {
+ struct Partial { int run(); };
+ }
+--- lib.cpp
++++ lib.cpp
+@@ -1,2 +1,2 @@
+ #include \"lib.h\"
+-int legacy::Partial::run() { return 0; }
++int acme::Partial::run() { return 0; }
+--- app.cpp
++++ app.cpp
+@@ -1,2 +1,2 @@
+ #include \"lib.h\"
+-int main() { legacy::Partial p; return p.run(); }
++int main() { acme::Partial p; return p.run(); }
+";
+        let good = run_case("pass-case", good_patch);
+        assert_eq!(good.build, BuildStatus::Ok, "passing twin must compile: {good:?}");
+        assert_eq!(good.link, BuildStatus::Ok, "passing twin must link: {good:?}");
+        assert!(good.met, "passing twin with >90% moved must be met: {good:?}");
+        assert!(good.build_errors.is_empty(), "passing twin has no build errors: {good:?}");
+        assert_eq!(
+            fs::read_to_string(shared.src.join("lib.h")).unwrap(),
+            lib_h,
+            "shared corpus tree must never be modified"
+        );
     }
 }
