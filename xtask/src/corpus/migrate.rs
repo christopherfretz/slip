@@ -3303,7 +3303,7 @@ fn git_head(repo: &Path) -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
-fn git_kiln_pin(repo: &Path) -> String {
+pub(crate) fn git_kiln_pin(repo: &Path) -> String {
     let kiln_dir = repo.join("kiln");
     if kiln_dir.exists()
         && let Ok(o) = Command::new("git")

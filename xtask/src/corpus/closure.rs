@@ -208,6 +208,84 @@ pub fn closure_of(
     Ok(Closure { targets: names, units, binary })
 }
 
+/// One top-level `CMake` build target covering a test-less slice, with all
+/// transitive member targets and compiled units in its link closure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SliceTarget {
+    pub name: String,
+    pub members: Vec<String>,
+    pub units: BTreeSet<String>,
+}
+
+/// For a test-less slice whose selected units are `selected_units` (relative to
+/// `root`), finds every codemodel target that compiles at least one selected
+/// unit, computes its transitive link closure, and returns the minimal set of
+/// root targets whose closures cover all matched targets, each paired with its
+/// full transitive closure units.
+pub fn slice_closures(
+    targets: &BTreeMap<String, TargetInfo>,
+    source_dir: &Path,
+    root: &Path,
+    selected_units: &BTreeSet<String>,
+) -> Result<Vec<SliceTarget>, String> {
+    let mut matched_ids: BTreeSet<&str> = BTreeSet::new();
+    for (id, info) in targets {
+        if info.compiled.is_empty() {
+            continue;
+        }
+        for s in &info.compiled {
+            if let Ok(rel) = root_relative(s, source_dir, root)
+                && selected_units.contains(&rel)
+            {
+                matched_ids.insert(id.as_str());
+                break;
+            }
+        }
+    }
+    if matched_ids.is_empty() {
+        return Err("codemodel has no build target compiling any selected unit".to_owned());
+    }
+    // Expand transitive closure for each matched target, then drop any matched
+    // target strictly subsumed by another matched target's closure so make runs
+    // only the top-level targets covering the slice.
+    let mut closures_by_name: BTreeMap<String, (BTreeSet<String>, BTreeSet<String>)> =
+        BTreeMap::new();
+    for id in &matched_ids {
+        let root_name = &targets[*id].name;
+        let members = closure(targets, root_name)?;
+        let member_names: BTreeSet<String> = members.iter().map(|t| t.name.clone()).collect();
+        let mut units = BTreeSet::new();
+        for t in &members {
+            for s in &t.compiled {
+                if let Ok(rel) = root_relative(s, source_dir, root) {
+                    units.insert(rel);
+                }
+            }
+        }
+        closures_by_name.insert(root_name.clone(), (member_names, units));
+    }
+    let mut roots = Vec::new();
+    for (name, (members, units)) in &closures_by_name {
+        let subsumed = closures_by_name
+            .iter()
+            .any(|(other, (other_members, _))| other != name && other_members.contains(name));
+        if !subsumed {
+            roots.push(SliceTarget {
+                name: name.clone(),
+                members: members.iter().cloned().collect(),
+                units: units.clone(),
+            });
+        }
+    }
+    if roots.is_empty() {
+        // Mutual dependency cycle fallback: keep all matched targets in name order.
+        for (name, (members, units)) in closures_by_name {
+            roots.push(SliceTarget { name, members: members.into_iter().collect(), units });
+        }
+    }
+    Ok(roots)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

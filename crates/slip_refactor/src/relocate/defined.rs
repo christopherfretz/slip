@@ -324,7 +324,7 @@ fn class_emission(
 /// answers are `false`: [`is_func_defined_here`] decides, as before. `Unknown(…)` fails the extract
 /// (`unit_unknown: kiln/emission`). A function not instantiated from a pattern is not
 /// asked.
-fn emitted_where_used(
+pub(super) fn emitted_where_used(
     ast: &Ast,
     sm: &slip_kiln::kiln::source::SourceManager,
     file_cache: &mut FileCache<'_>,
@@ -387,7 +387,7 @@ fn has_gnu_inline(ast: &Ast, d: DeclId) -> bool {
 /// [`governing_explicit_inst`]. A function not user-provided (defaulted on its first
 /// declaration) is emitted with every use whatever governs it (clang's
 /// `basicGVALinkageForFunction`), so it keeps the policy arm.
-fn is_func_defined_here(ast: &Ast, d: DeclId) -> Result<bool, String> {
+pub(super) fn is_func_defined_here(ast: &Ast, d: DeclId) -> Result<bool, String> {
     let Some(f) = ast.decls.function(d) else { return Ok(ast.definition(d) == Some(d)) };
     if f.spec.is_deleted() || f.spec.is_pure() {
         return Ok(true);
@@ -469,7 +469,7 @@ fn is_namespace_template_pattern(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> bool 
 /// True iff `d` is a hidden friend function declared only inside a class
 /// (`FriendKind::Undeclared` on `d` and every redeclaration of `e`, with a
 /// class lexical context; `09` §4 S4, WA5).
-fn is_hidden_friend(ast: &Ast, d: DeclId, e: DeclId) -> bool {
+pub(super) fn is_hidden_friend(ast: &Ast, d: DeclId, e: DeclId) -> bool {
     if ast.decls.get(d).misc().friend() != FriendKind::Undeclared {
         return false;
     }
@@ -484,7 +484,7 @@ fn is_hidden_friend(ast: &Ast, d: DeclId, e: DeclId) -> bool {
 
 /// For a function template `t` declared only by friend declarations (every
 /// redeclaration, or its pattern, `FriendKind::Undeclared`) in a class, that class.
-fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {
+pub(super) fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {
     if ast.decls.get(t).kind() != DeclKind::FunctionTemplate {
         return None;
     }
