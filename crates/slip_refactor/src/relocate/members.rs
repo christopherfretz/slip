@@ -28,7 +28,7 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
-use super::wrap_directives::{DirectiveWrap, checked_cuts, directives};
+use super::wrap_directives::{CutPurpose, DirectiveWrap, checked_cuts, directives};
 use super::{
     FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
     unit_key_why,
@@ -253,7 +253,7 @@ fn macro_member_side(
     before: bool,
 ) -> Result<Option<DeclId>, PlacementReason> {
     let offset = u32::try_from(at).map_err(|_| PlacementReason::UnknownText)?;
-    let placement = unit.placement_admissible(opening.file, offset)?;
+    let placement = unit.fact_placement_at(opening.file, offset)?.placement;
     if placement.opening != opening.decl {
         return Ok(None);
     }
@@ -1279,7 +1279,8 @@ pub(super) fn collect(
                 if let Some((_, hi)) = loc_offset(sm, directive.directive.hi)
                     && hi <= body_hi
                     && !strictly_inside_sorted(&merged_members, lo, hi)
-                    && let Some(cuts) = checked_cuts(unit, file, cand.decl, directive.directive)
+                    && let Some((cuts, _)) =
+                        checked_cuts(unit, file, cand.decl, directive.directive, CutPurpose::Fact)
                     && let Some((_, lo, hi)) = file_span_offsets(sm, cuts)
                     && body_lo <= lo
                     && hi <= body_hi

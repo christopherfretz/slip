@@ -207,7 +207,8 @@ int use_written() { return mover() + detail::v1::stays() + v1::stays(); }
     wp343_verified("pair-presence-inline-below-written", &report, &patch);
 
     // (2) Inline below nominee, omitted inline component (`detail::stays()`):
-    // fails closed cleanly (never leaves ambiguous `detail::stays()` under paired directives).
+    // fails closed cleanly: `m.cpp` freezes with `inline_view` (unedited) while
+    // `other.cpp` still moves and strict verify passes on the partial plan.
     let m_omitted = "\
 #include \"dep/inline.h\"
 namespace legacy { int mover() { return 1; } }
@@ -221,10 +222,17 @@ int use_omitted() { return mover() + detail::stays(); }
         &["m.cpp", "other.cpp"],
         false,
     );
-    assert!(matches!(get_str(&summary, "plan_state"), Some("complete" | "partial")), "{summary:?}");
-    if !matches!(report, Value::Null) {
-        wp343_verified("pair-presence-inline-below-omitted", &report, &patch);
-    }
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let m_unit = unit(&summary, "/m.cpp");
+    assert_eq!(get_field(m_unit, "frozen"), Some(&Value::Bool(true)), "{m_unit:?}");
+    assert_eq!(get_field(m_unit, "edited"), Some(&Value::Bool(false)), "{m_unit:?}");
+    let other_unit = unit(&summary, "/other.cpp");
+    assert_eq!(get_field(other_unit, "frozen"), Some(&Value::Bool(false)), "{other_unit:?}");
+    assert_eq!(get_field(other_unit, "edited"), Some(&Value::Bool(true)), "{other_unit:?}");
+    assert!(!patch.contains("m.cpp"), "frozen m.cpp must not be edited:\n{patch}");
+    assert!(patch.contains("other.cpp"), "unrelated other.cpp should still move:\n{patch}");
+    wp343_verified("pair-presence-inline-below-omitted", &report, &patch);
 
     // (3) Inline above nominee (`legacy::inline v1::sub`) with unguarded `Pair`.
     let dep_above = "\
@@ -261,8 +269,8 @@ int use_above() { return mover() + moved_sub() + v1::sub::stays(); }
     wp343_verified("pair-presence-inline-above", &report, &patch);
 }
 
-/// Qualifier inside a macro body under `PairGuarded`: never left unrewritten as
-/// an ambiguous `detail::` in the post-image (either certified or failed closed).
+/// Qualifier inside a macro body under `PairGuarded`: requalifies the macro
+/// body to `::legacy::detail::stays()` and verifies cleanly.
 #[test]
 fn pair_presence_qualifier_inside_macro_body_is_safe() {
     let dep = "\
@@ -282,20 +290,19 @@ using namespace detail;
 int use_macro() { return CALL_DETAIL() + mover(); }
 ";
     let other_cpp = "namespace legacy { namespace detail { int other_mover() { return 2; } } }\n";
-    let (patch, report, summary) = wp343_run_edited(
+    let (patch, report, summary) = wp343_run_summary(
         "pair-presence-macro-body",
         &[("dep/macro.h", dep), ("m.cpp", m_cpp), ("other.cpp", other_cpp)],
         &["m.cpp", "other.cpp"],
-        false,
     );
     assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    if !matches!(report, Value::Null) {
-        wp343_verified("pair-presence-macro-body", &report, &patch);
-    }
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0), "{summary:?}");
+    assert!(patch.contains("#define CALL_DETAIL() ::legacy::detail::stays()"), "{patch}");
+    wp343_verified("pair-presence-macro-body", &report, &patch);
 }
 
-/// Unguarded `Pair` directive and aliased `PairGuarded` nominee both mark the
-/// destination namespace present on `Side::M`.
+/// Unguarded `Pair` (handled by AST namespace openings) and aliased
+/// `PairGuarded` nominee (handled by `pair_paths`) both disambiguate `detail::`.
 #[test]
 fn pair_presence_unguarded_pair_and_aliased_nominee() {
     // (1) Unguarded `Pair` (mover precedes the directive; no empty stub emitted).

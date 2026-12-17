@@ -2002,7 +2002,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// list, the definition and the body tokens covered; Slip infers no
     /// contiguity), the row's range exact; and each component from the leader
     /// through the row is one token of that range at tier 2, its bytes its
-    /// spelling in a clean owned file (`Sites::body_token`). A component that
+    /// spelling in a clean owned file (`Sites::body_token`). An operator
+    /// using-declarator terminal can span several recorded body tokens;
+    /// its edit needs Kiln's exact-site certificate. A component that
     /// is a parameter (argument text), made by `#` or `##`, or written in
     /// another definition gives no `Place::Body` for the whole name (`Mixed`,
     /// `Made`): the name is class X.
@@ -2029,7 +2031,18 @@ impl<'u, 'c> Classifier<'u, 'c> {
             if comp.flags & REF_INEXACT != 0 {
                 return None;
             }
-            let tok = ranges::token_range_or_why(self.unit, comp.range).ok()?;
+            let tok = if cur == id && super::spell::operator_using(self.ast, comp) {
+                let terminal = ranges::body_range(self.unit, comp.range)?;
+                if terminal.def != body.def
+                    || terminal.toks.0 < body.toks.0
+                    || terminal.toks.1 != body.toks.1
+                {
+                    return None;
+                }
+                terminal.range
+            } else {
+                ranges::token_range_or_why(self.unit, comp.range).ok()?
+            };
             if tok.file != fr.file
                 || tok.tier != Tier::MacroBody
                 || tok.lo < fr.lo

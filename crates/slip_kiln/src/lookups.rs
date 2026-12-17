@@ -159,6 +159,11 @@ impl Lookups {
         let mut missed = Places::default();
         let mut found = Places::default();
         for l in &log.lookups {
+            // Placement consumes skipped probes through the preprocessing
+            // record. They identify files without opening them as inputs.
+            if l.skipped_probe {
+                continue;
+            }
             // An absolute name is tried where it is, whatever the form
             // (Kiln's log records one since WP-2620: `Found::Absolute`, or
             // `Found::Embed` with the name as its path, when it is found).
