@@ -28,6 +28,10 @@ pub struct Group {
     pub c_linkage: bool,
     /// Post-image unit identity explicitly listed in DECL.created.
     pub created: bool,
+    /// Every entry point in the group is an `OnUse` symbol whose declaration
+    /// is not ODR-used in this translation unit (e.g. speculative overload
+    /// candidate instantiation); produces no object symbol or relocation.
+    pub unused_on_use: bool,
     /// Fold subjects from the pre-image dependency index.
     pub subjects: BTreeSet<Digest>,
 }

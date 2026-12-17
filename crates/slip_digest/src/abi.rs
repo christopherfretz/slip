@@ -5,11 +5,15 @@ mod certificate;
 
 use crate::{Input, ReadOnly, ReadOnlyFiles, query::Keys};
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::{DeclId, decl::DeclKind, templates::SpecKind};
+use slip_kiln::kiln::ast::{
+    DeclId,
+    decl::{DeclFlags, DeclKind},
+    templates::SpecKind,
+};
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename, decl_identity_key};
 use slip_kiln::kiln::linkage::{
-    DependencyMatches, Elsewhere, Emission, LanguageLinkage, LinkageKind, OnUse, ProviderKind,
-    TuLinkage,
+    Always, DependencyMatches, Elsewhere, Emission, LanguageLinkage, LinkageKind, OnUse,
+    ProviderKind, TuLinkage,
 };
 use slip_model::Digest;
 use slip_model::abi::Image;
@@ -33,6 +37,12 @@ pub struct AbiError {
 impl AbiError {
     pub fn uncertified(reason: impl Into<String>) -> Self {
         Self { reason: reason.into(), pins: None }
+    }
+
+    /// Observer-scoped refusal (e.g. post-image parse failure): contains the
+    /// failure to the broken observer without carpet-bombing `local_movers`.
+    pub fn observer(reason: impl Into<String>) -> Self {
+        Self { reason: reason.into(), pins: Some(BTreeSet::new()) }
     }
 }
 
@@ -79,6 +89,52 @@ fn in_implicit_class_instantiation(ast: &slip_kiln::kiln::ast::Ast, mut d: DeclI
     false
 }
 
+/// Whether `d` (or its enclosing class specialization) is governed by an
+/// explicit instantiation definition (`template struct Vec<T>;`).
+fn in_explicit_instantiation_def(ast: &slip_kiln::kiln::ast::Ast, mut d: DeclId) -> bool {
+    for _ in 0..64 {
+        if ast
+            .member_spec_info(d)
+            .is_some_and(|(_, m)| m.kind == SpecKind::ExplicitInstantiationDefinition)
+            || ast
+                .spec_info(d)
+                .is_some_and(|(_, s)| s.kind == SpecKind::ExplicitInstantiationDefinition)
+        {
+            return true;
+        }
+        let Some(parent) = ast.semantic_parent(d) else { return false };
+        let kind = ast.decls.get(parent).kind();
+        if !matches!(kind, DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization) {
+            return false;
+        }
+        d = parent;
+    }
+    false
+}
+
+/// Whether `d` is ODR-used in this translation unit (per Kiln's `DeclFlags::USED`).
+fn is_odr_used(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> bool {
+    ast.decls.get(d).has(DeclFlags::USED) || ast.decls.get(ast.first(d)).has(DeclFlags::USED)
+}
+
+/// A non-ODR-used in-class `static` constant data member with an initializer
+/// and no out-of-line definition emits and references no object symbol
+/// (`[basic.def.odr]`, e.g. `std::tuple_size<T>::value`).
+fn is_unreferenced_in_class_static_const(
+    ast: &slip_kiln::kiln::ast::Ast,
+    kind: LinkageKind,
+    decl: DeclId,
+    symbols: &[slip_kiln::kiln::linkage::LinkageSymbol],
+) -> bool {
+    if kind != LinkageKind::StaticMember || is_odr_used(ast, decl) {
+        return false;
+    }
+    let first = ast.first(decl);
+    ast.is_in_class_static(first)
+        && ast.decls.var(first).is_some_and(|v| v.init.is_some())
+        && symbols.iter().all(|s| s.emission == Emission::Elsewhere(Elsewhere::NoDefinition))
+}
+
 /// Mover unit IDs directly identifying `decl` (or its enclosing class/namespace
 /// declaration) within `selection.local`. On the post image, maps through
 /// `declared`'s reverse rules so the returned IDs stay in original fold space.
@@ -122,9 +178,14 @@ fn failing_entity_pins(
     pins
 }
 
-/// A namespace rule can relocate a type inside a retained signature.
+/// Any declared rule (namespace relocation, entity relocation, or rename) can
+/// change an external-linkage symbol's mangled name.
 pub fn migration(declared: &Declared) -> bool {
-    declared.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace)
+    !declared.rules().rules().is_empty()
+}
+
+fn is_single_namespace_rule(declared: &Declared) -> bool {
+    matches!(declared.rules().rules(), [r] if r.kind == KeyKind::Namespace)
 }
 
 /// Recover a namespace path from the exact parent keys in its own image.
@@ -207,7 +268,8 @@ fn mapped_units(input: &Input<'_>, declared: &Declared, files: &ReadOnlyFiles) -
     for decl in candidates(input) {
         let entity = actual.entity(decl);
         match (actual.key(entity), mapped.key(entity)) {
-            (Ok(before), Ok(after)) if before.parent == after.parent => {}
+            (Ok(before), Ok(after))
+                if before.parent == after.parent && before.name == after.name => {}
             (Ok(_), Ok(_)) => match mapped.unit_id(entity) {
                 Ok(id) => selection.select(input, decl, id),
                 Err(_) => selection.incomplete = true,
@@ -237,7 +299,9 @@ pub fn post(
     let files = ReadOnlyFiles::new(declared.files(), input.sm, input.subject_path);
     let selection = mapped_units(input, declared, &files);
     let tu = unit.linkage_names(None).ok_or("missing post-image linkage query")?;
-    let mut image = record(input, declared, &tu, selection, false)?;
+    let single_ns = is_single_namespace_rule(declared);
+    let use_slip_keys = !single_ns;
+    let mut image = record(input, declared, &tu, selection, false, use_slip_keys)?;
     if !declared.created().is_empty() {
         let mut mapped = Keys::with_rules(
             input,
@@ -254,14 +318,20 @@ pub fn post(
                 && let Ok(unit) = mapped.unit_id(mapped.entity(row.decl))
                 && declared.created().binary_search(&unit).is_ok()
             {
-                created.insert(identity(key));
+                let group_key = if use_slip_keys {
+                    mapped.key_id(mapped.entity(row.decl)).unwrap_or_else(|_| identity(key))
+                } else {
+                    identity(key)
+                };
+                created.insert(group_key);
             }
         }
         for ((key, _, _), group) in &mut image.groups {
             group.created = created.contains(key);
         }
     }
-    Ok((image, path(input, declared, true)))
+    let target = if single_ns { path(input, declared, true) } else { None };
+    Ok((image, target))
 }
 
 type Subjects = BTreeMap<Box<[u8]>, BTreeSet<Digest>>;
@@ -328,19 +398,35 @@ pub fn pre(
                 .is_some_and(|template| moved.contains(&ast.entity_key(template)))
         })
         .collect::<Vec<_>>();
-    // Without a unique projection, compare original keys directly. A
-    // changed identity then fails the pairing check instead of being skipped.
+    // For non-single-namespace rules (entity relocations, renames, multi-rule
+    // tables) join pre and post in pre-image Slip KeyId space. For a single
+    // namespace rule with no moved decls in this TU, no projection is needed.
+    let single_ns = is_single_namespace_rule(declared);
+    let use_slip_keys = !single_ns;
+    if !single_ns || moved.is_empty() {
+        let tu = unit.linkage_names(None).ok_or("missing original ABI record")?;
+        return record(input, declared, &tu, selection, true, use_slip_keys);
+    }
     let (Some(from), Some(to)) = (path(input, declared, false), target) else {
         let tu = unit.linkage_names(None).ok_or("missing original ABI record")?;
-        return record(input, declared, &tu, selection, true);
+        return record(input, declared, &tu, selection, true, false);
     };
     let from = from.iter().map(String::as_str).collect::<Vec<_>>();
     let to = to.iter().map(String::as_str).collect::<Vec<_>>();
     let rename = NamespaceRename { from: &from, to: &to };
-    let movement = DeclIdentityMove::new(ast, input.sm, rename, &moved, &retained)
-        .map_err(|why| AbiError::uncertified(format!("linkage projection failed {why:?}")))?;
+    let movement = match DeclIdentityMove::new(ast, input.sm, rename, &moved, &retained) {
+        Ok(movement) => movement,
+        Err(why) => {
+            if let Some(plain) = unit.linkage_names(None)
+                && plain.entities.iter().all(|e| matches!(&e.symbols, Ok(s) if s.is_empty()))
+            {
+                return record(input, declared, &plain, selection, true, false);
+            }
+            return Err(AbiError::uncertified(format!("linkage projection failed {why:?}")));
+        }
+    };
     let tu = unit.linkage_names(Some(&movement)).ok_or("missing pre-image linkage query")?;
-    record(input, declared, &tu, selection, true)
+    record(input, declared, &tu, selection, true, false)
 }
 
 fn identity(key: &[u8]) -> Digest {
@@ -402,20 +488,24 @@ fn record_provider(
         }
     };
     let Some(conditional) = conditional else { return };
-    group.emission.conditional |= conditional || pattern;
+    group.emission.conditional |= conditional;
     let local = symbol.provider_unit.is_some() && symbol.provider_unit == tu.main_file;
-    // An implicit template instantiation (including defaulted/implicit special
-    // members and inheriting constructors of an implicit class template
-    // specialization) is emitted on-use by the compiling translation unit,
-    // even when the template header itself is read-only (e.g. standard
+    // An implicit or explicit template instantiation (including defaulted or
+    // implicit special members and inheriting constructors of an implicit
+    // class template specialization) is emitted by the compiling translation
+    // unit, even when the template header itself is read-only (e.g. standard
     // library). Every other provider kind requires the provider's own source
     // file to be rebuilt.
-    let emitted_where_used = pattern
-        && (matches!(symbol.emission, Emission::OnUse(OnUse::ImplicitInstantiation))
-            || (matches!(
-                symbol.emission,
-                Emission::OnUse(OnUse::NotUserProvided | OnUse::Inline)
-            ) && in_implicit_class_instantiation(ast, decl)));
+    let emitted_where_used = (pattern
+        && (matches!(
+            symbol.emission,
+            Emission::OnUse(OnUse::ImplicitInstantiation) | Emission::Always(Always::WeakOdr)
+        ) || (matches!(
+            symbol.emission,
+            Emission::OnUse(OnUse::NotUserProvided | OnUse::Inline)
+        ) && in_implicit_class_instantiation(ast, decl))))
+        || (matches!(symbol.emission, Emission::Always(Always::WeakOdr))
+            && in_explicit_instantiation_def(ast, decl));
     let rebuilt = if emitted_where_used {
         symbol.provider.is_some()
             && tu.main_file.as_deref().is_some_and(|f| rebuilt_sources.get(f) == Some(&true))
@@ -436,16 +526,10 @@ fn record_provider(
     }
 }
 
-fn record(
-    input: &Input<'_>,
+fn collect_rebuilt_sources<'a>(
+    input: &'a Input<'_>,
     declared: &Declared,
-    tu: &TuLinkage,
-    selection: Selection,
-    pre: bool,
-) -> Result<Image, AbiError> {
-    let mut image = Image::default();
-    let mut pins = if pre { reverse(tu, &selection.subjects) } else { BTreeMap::new() };
-    let bounds = certificate::Bounds::new(tu.undetermined(), &selection, pre);
+) -> BTreeMap<&'a str, bool> {
     let mut rebuilt_sources = BTreeMap::new();
     for f in input.sm.file_ids() {
         let owned = declared
@@ -453,6 +537,10 @@ fn record(
             .is_some_and(|files| files.class(&(input.subject_path)(f)) != FileClass::ReadOnly);
         rebuilt_sources.entry(input.sm.file_name(f)).and_modify(|ok| *ok &= owned).or_insert(owned);
     }
+    rebuilt_sources
+}
+
+fn collect_class_typeinfo(input: &Input<'_>, tu: &TuLinkage) -> BTreeMap<DeclId, BTreeSet<String>> {
     let mut class_typeinfo: BTreeMap<DeclId, BTreeSet<String>> = BTreeMap::new();
     for row in &tu.entities {
         let Ok(symbols) = &row.symbols else { continue };
@@ -464,6 +552,78 @@ fn record(
             }
         }
     }
+    class_typeinfo
+}
+
+fn build_slip_keys<'a>(
+    input: &'a Input<'_>,
+    declared: &'a Declared,
+    files: &'a ReadOnlyFiles,
+    pre: bool,
+    use_slip_keys: bool,
+) -> Option<Keys<'a>> {
+    use_slip_keys.then(|| {
+        if pre {
+            Keys::new(input)
+        } else {
+            Keys::with_rules(
+                input,
+                declared.rules(),
+                ReadOnly::files(files),
+                declared.existing(),
+                declared.existing_local(),
+                declared.existing_openings(),
+            )
+        }
+    })
+}
+
+fn resolve_row_keys(
+    input: &Input<'_>,
+    kind: LinkageKind,
+    decl: DeclId,
+    projected_key: Option<&[u8]>,
+    slip_keys: &mut Option<Keys<'_>>,
+    pre: bool,
+    use_slip_keys: bool,
+) -> Result<(Digest, Option<Digest>), AbiError> {
+    let kiln_key = identity(projected_key.ok_or("missing projected ABI key")?);
+    let key = if kind != LinkageKind::ModuleUnit
+        && let Some(keys) = slip_keys.as_mut()
+        && let Ok(id) = keys.key_id(keys.entity(decl))
+    {
+        id
+    } else {
+        kiln_key
+    };
+    let original = if pre && (kind == LinkageKind::ModuleUnit || use_slip_keys) {
+        Some(key)
+    } else if pre {
+        Some(identity(
+            &decl_identity_key(input.ast, input.sm, decl, None)
+                .ok_or("missing original ABI key")?,
+        ))
+    } else {
+        None
+    };
+    Ok((key, original))
+}
+
+fn record(
+    input: &Input<'_>,
+    declared: &Declared,
+    tu: &TuLinkage,
+    selection: Selection,
+    pre: bool,
+    use_slip_keys: bool,
+) -> Result<Image, AbiError> {
+    let mut image = Image::default();
+    let mut pins = if pre { reverse(tu, &selection.subjects) } else { BTreeMap::new() };
+    let bounds = certificate::Bounds::new(tu.undetermined(), &selection, pre);
+    let files = ReadOnlyFiles::new(declared.files(), input.sm, input.subject_path);
+    let mut slip_keys = build_slip_keys(input, declared, &files, pre, use_slip_keys);
+    let rebuilt_sources = collect_rebuilt_sources(input, declared);
+    let class_typeinfo = collect_class_typeinfo(input, tu);
     for (e, row) in tu.entities.iter().enumerate() {
         let symbols = match &row.symbols {
             Ok(symbols) => symbols,
@@ -495,28 +655,36 @@ fn record(
                 continue;
             }
         };
-        if symbols.is_empty() {
+        if symbols.is_empty()
+            || is_unreferenced_in_class_static_const(input.ast, row.kind, row.decl, symbols)
+        {
             continue;
         }
-        let key = identity(row.key.as_deref().ok_or("missing projected ABI key")?);
-        let original = if pre && row.kind == LinkageKind::ModuleUnit {
-            // Module initializers have no DeclId. Their keys are invariant
-            // under namespace moves and include the partition.
-            Some(key)
-        } else if pre {
-            Some(identity(
-                &decl_identity_key(input.ast, input.sm, row.decl, None)
-                    .ok_or("missing original ABI key")?,
-            ))
-        } else {
-            None
-        };
+        let (key, original) = resolve_row_keys(
+            input,
+            row.kind,
+            row.decl,
+            row.key.as_deref(),
+            &mut slip_keys,
+            pre,
+            use_slip_keys,
+        )?;
         let (base_deps, base_subjects) =
             base_content_deps(input.ast, input.sm, row.decl, &class_typeinfo, &selection, pre);
+        let odr_used = row.kind == LinkageKind::ModuleUnit || is_odr_used(input.ast, row.decl);
         for (s, symbol) in symbols.iter().enumerate() {
             let member = symbol.member_key.as_deref().map(member_identity);
-            let group =
-                image.groups.entry((key, member, format!("{:?}", symbol.variant))).or_default();
+            let group_key = (key, member, format!("{:?}", symbol.variant));
+            let is_new = !image.groups.contains_key(&group_key);
+            let group = image.groups.entry(group_key).or_default();
+            if is_new {
+                group.unused_on_use = true;
+            }
+            let is_unevaluated_inst = symbol.emission
+                == Emission::Elsewhere(Elsewhere::NoDefinition)
+                && input.ast.instantiated_from(row.decl).is_some();
+            group.unused_on_use &=
+                !odr_used && (matches!(symbol.emission, Emission::OnUse(_)) || is_unevaluated_inst);
             if group.original.is_some() && group.original != original {
                 return Err("ambiguous ABI projection".into());
             }
@@ -1014,7 +1182,8 @@ mod tests {
                     }
                     .push(header.as_os_str().as_encoded_bytes().to_vec());
                     let declared = Declared::none().with_files(Some(files));
-                    let image = record(input, &declared, &tu, Selection::default(), false).unwrap();
+                    let image =
+                        record(input, &declared, &tu, Selection::default(), false, false).unwrap();
                     // Non-template special members and uninstantiated static
                     // storage patterns still require the header itself to be
                     // rebuilt.
@@ -1061,7 +1230,7 @@ mod tests {
                         header.as_os_str().as_encoded_bytes().to_vec(),
                     ],
                 }));
-                let image = record(input, &ro_tu, &tu, Selection::default(), false).unwrap();
+                let image = record(input, &ro_tu, &tu, Selection::default(), false, false).unwrap();
                 let inst = "_ZN6legacy1RIcE3getEv";
                 let group = image
                     .groups
@@ -1095,7 +1264,8 @@ mod tests {
     fn wp453_variable_class_and_c_providers() {
         for (source, ok) in [
             ("extern int variable;", false),
-            ("struct A { static const int value = 1; };", false),
+            ("struct A { static const int value = 1; };", true),
+            ("struct A { static const int value = 1; }; const int *p = &A::value;", false),
             ("struct A { inline static const int value = 1; };", true),
             ("inline int variable = 42;", true),
             ("struct Dynamic { virtual void f(); };", false),
@@ -1240,6 +1410,7 @@ mod tests {
                                 tu,
                                 Selection { subjects: subjects.clone(), ..Selection::default() },
                                 true,
+                                false,
                             )
                             .unwrap();
                             let mut post = pre.clone();

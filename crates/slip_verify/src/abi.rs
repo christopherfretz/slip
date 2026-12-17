@@ -100,6 +100,9 @@ impl Ledger {
             };
             self.preexisting.insert(original);
             let Some(after) = post.groups.remove(&key) else {
+                if before.unused_on_use && !before.emission.outside && !before.emission.uncertain {
+                    continue;
+                }
                 self.refuse(
                     format!("missing post-image ABI variant {} {}", key.0, key.2),
                     subjects,
@@ -141,6 +144,9 @@ impl Ledger {
         }
         for ((key, member, variant), group) in post.groups {
             if !group.created {
+                if group.unused_on_use && !group.emission.outside && !group.emission.uncertain {
+                    continue;
+                }
                 self.refuse(format!("missing pre-image ABI variant {key} {variant}"), &pre.movers);
                 continue;
             }

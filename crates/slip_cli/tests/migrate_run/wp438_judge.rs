@@ -505,13 +505,26 @@ fn wp438_pins_a_blinded_refusal_when_the_judge_stops() {
     assert_eq!(get_u64(blinded, "pins_added"), Some(1), "{blinded:?}");
     assert_eq!(count(&summary, "fallback_added"), 0, "{summary:?}");
     // The judge still pins pick. ABI replay cannot certify the remaining
-    // ambiguous image even after the last local mover is pinned (WP-453).
+    // ambiguous post-image and contains the broken observer via S8 freeze
+    // rather than halting the run with pin_none (WP-453).
     let held = fs::read_to_string(root.join("store/stay-explain.2")).unwrap();
     assert!(held.contains("S6\tpin\tlegacy::pick\t"), "{held}");
-    let reason = fs::read_to_string(root.join("store/abi-explain.3")).unwrap();
+    let reason = fs::read_to_string(root.join("store/abi-explain.2")).unwrap();
     assert!(reason.contains("post-image ABI parse failed"), "{reason}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("incomplete"));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"));
-    assert!(get_str(&summary, "overlay").is_none());
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_ne!(get_str(&summary, "stop_reason"), Some("pin_none"));
+    let changed = strs(&summary, "changed_files");
+    assert!(
+        !changed.iter().any(|p| p.ends_with("/m.cpp")),
+        "broken m.cpp must not be edited in the published overlay: {changed:?}"
+    );
+    assert!(
+        changed.iter().any(|p| p.ends_with("/late.cpp")),
+        "unrelated late.cpp must still migrate: {changed:?}"
+    );
+    let frozen = get_field(&summary, "frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 1, "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("m.cpp"), "broken m.cpp must not appear in final.patch:\n{patch}");
+    assert!(patch.contains("late.cpp"), "late.cpp should migrate in final.patch:\n{patch}");
 }

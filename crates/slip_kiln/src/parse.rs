@@ -1664,13 +1664,31 @@ mod tests {
 
         // Kiln image format advanced through WP-5380 to 223. Since Kiln
         // WP-5111, a source capsule with an incompatible declaration image
-        // replays its source instead of diagnosing.
+        // replays its source instead of diagnosing, while a truncated image
+        // section that bypasses the header gate still fails in sema with
+        // `unsupported version`.
         img.bytes[..4].copy_from_slice(&222u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let (replay, images) = parse_with_pcm(&old_pcm);
         assert_eq!(images, Some(0), "the stale image must never reach the parser");
         assert_eq!(replay.outcome.status, Status::Ok, "{:?}", replay.outcome);
         assert_eq!(replay.outcome.errors, 0, "{:?}", replay.outcome);
+
+        let img = capsule
+            .sections
+            .iter_mut()
+            .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
+            .expect("precompiled module carries SECTION_IMAGE");
+        img.bytes = 222u32.to_le_bytes().to_vec();
+        std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
+        let (bad, _) = parse_with_pcm(&old_pcm);
+        assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
+        assert!(bad.outcome.errors >= 1, "{:?}", bad.outcome);
+        assert!(
+            bad.outcome.message.contains("unsupported version"),
+            "expected unsupported version refusal, got {:?}",
+            bad.outcome
+        );
     }
 
     // WP-148 item 2 (F9): modifying an included header on disk between the

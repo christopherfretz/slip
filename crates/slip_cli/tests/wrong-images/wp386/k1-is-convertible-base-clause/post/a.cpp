@@ -25,7 +25,7 @@ int begin(ref<Str()>);
 } // namespace a
 
 namespace b {
-int begin(ref<Meta()>);
+int begin(ref<Meta()>) { return 1; }
 } // namespace b
 
 int use(ref<Str()> d) { return a::begin(d); }

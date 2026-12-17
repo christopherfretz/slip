@@ -1567,6 +1567,10 @@ fn wp172_item10_amendments_unlisted_and_skipped_shards() {
     assert!(rev_text.contains("acme::newlib::nx()"), "{rev_text}");
     assert!(rev_text.contains("entity ") && rev_text.contains("acme::newlib::ny()"), "{rev_text}");
 
+    // `verify --only a.cpp` runs the semantic and ownership checks for `a.cpp`
+    // cleanly; WP-453's closed-world ABI ledger refuses because the plan has
+    // two unparsed observers (`broken.cpp`, `unparsed.cpp`) while `a.cpp`
+    // changes external linkage names.
     let v_ok = fx.slip(&[
         "verify",
         "--plan",
@@ -1582,7 +1586,12 @@ fn wp172_item10_amendments_unlisted_and_skipped_shards() {
         "--only",
         "a.cpp",
     ]);
-    assert_code(&v_ok, 0, "verify with unlisted");
+    assert_code(&v_ok, 1, "verify with unlisted");
+    let v_out = String::from_utf8_lossy(&v_ok.stdout);
+    assert!(v_out.contains("observer verified 1"), "{v_out}");
+    assert!(v_out.contains("findings 0"), "{v_out}");
+    assert!(v_out.contains("ownership observers 1 of 1 conflicts 0"), "{v_out}");
+    assert!(v_out.contains("verdict not verified"), "{v_out}");
 
     // Also prove `slip declare --only a.cpp` reads EVERY observer of the plan
     // (not just the `--only` selection): parse `unparsed.cpp` too so `a.cpp`

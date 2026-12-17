@@ -18,8 +18,10 @@ bad-5:  not_parsed
 good-6: verified
 bad-6:  not_parsed
 good-7: verified
+xfail good-7: WP-453: extern template struct vec<Mine> moves Mine without a closed-world definition of vec<Mine>
 bad-7:  not_parsed
 # pre-8, good-8: pre-5 and good-5 with wrap(U) declared only (WP-124, while
 # good-5 was xfail: wrap(U) {} was indeterminate until WP-214 digested a
 # pattern's mem-initializers).
 good-8: verified
+xfail good-8: WP-453: declared-only wrap(U) constructor changes linkage name when Mine moves with no closed-world definition (defined twin good-5 verifies)

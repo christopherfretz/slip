@@ -204,7 +204,7 @@ pub(super) fn refuse_unwritten_moved_targets(
             continue;
         }
         let terminals = terminals.get_or_init(|| directive_targets(unit));
-        if let Some((written, rooted, range)) =
+        if let Some(WrittenNomination { names: written, rooted, whole: range, .. }) =
             terminals.get(&d).and_then(|&id| written_nomination(unit, id))
         {
             if rooted

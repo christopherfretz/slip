@@ -411,6 +411,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // number of directives in the plan's files.
     let mut growth_rounds = 0u64;
     let mut round = 0u64;
+    let mut abi_frozen: BTreeSet<Digest> = BTreeSet::new();
     while round < a.max_rounds + growth_rounds {
         round += 1;
         let round_start = Instant::now();
@@ -540,31 +541,49 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fs::create_dir(&sites_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", sites_dir.display())))?;
 
-        let map_summary = run_plan_map(
-            &store,
-            &plan_id,
-            &selected,
-            round,
-            &rule,
-            files_id,
-            basis_id,
-            transform_id,
-            &sites_dir,
-            a.judge_rounds > 0,
-            &a.run,
-            err,
-        );
-        let map_summary = match map_summary {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = fs::remove_dir_all(&sites_dir);
-                return Err(e);
-            }
-        };
+        // Observers frozen due to a post-image ABI parse failure are kept out
+        // of map and reduce so they cannot emit broken edits; S8 holds their
+        // entities and `verify_basis_with_surveys` reads their round-0 surveys.
+        let active_indices: Vec<usize> = sel_indices
+            .iter()
+            .copied()
+            .zip(selected.iter())
+            .filter(|(_, o)| !abi_frozen.contains(&o.id))
+            .map(|(i, _)| i)
+            .collect();
+        let active_selected: Vec<Observer> =
+            selected.iter().filter(|o| !abi_frozen.contains(&o.id)).cloned().collect();
 
-        let round_peaks = WorkerPeaks::from_run(&map_summary.run);
-        plan_peaks.max = plan_peaks.max.max(round_peaks.max);
-        plan_peaks.sum = plan_peaks.sum.max(round_peaks.sum);
+        let round_peaks = if active_selected.is_empty() {
+            WorkerPeaks::default()
+        } else {
+            let map_summary = run_plan_map(
+                &store,
+                &plan_id,
+                &active_selected,
+                round,
+                &rule,
+                files_id,
+                basis_id,
+                transform_id,
+                &sites_dir,
+                a.judge_rounds > 0,
+                &a.run,
+                err,
+            );
+            let map_summary = match map_summary {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = fs::remove_dir_all(&sites_dir);
+                    return Err(e);
+                }
+            };
+
+            let peaks = WorkerPeaks::from_run(&map_summary.run);
+            plan_peaks.max = plan_peaks.max.max(peaks.max);
+            plan_peaks.sum = plan_peaks.sum.max(peaks.sum);
+            peaks
+        };
 
         // Collect per-observer shards, requalify counters, indeterminate causes, and ContestTally.
         let mut tally = ContestTally::default();
@@ -583,6 +602,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
+            if abi_frozen.contains(&obs.id) {
+                continue;
+            }
             let shard_bytes = store
                 .read_shard(&plan_id, Phase::Map, round, &obs.id)
                 .map_err(|e| commands::store_failure(store.root(), &e))?;
@@ -700,6 +722,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .iter()
             .filter(|track| track.final_map_failure().is_some())
             .map(|track| track.observer)
+            .chain(abi_frozen.iter().copied())
             .collect();
         let mut newly_failed = failed.iter().any(|id| !frozen.contains_key(id));
         let round_shards = StoreShards::new(&store, plan_id, &plan, round, &sel_indices);
@@ -731,7 +754,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             plan_id,
             &plan,
             round,
-            &sel_indices,
+            &active_indices,
             (transform_id, &transform),
             threads,
         )
@@ -853,7 +876,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 plan_id,
                 &plan,
                 round,
-                &sel_indices,
+                &active_indices,
                 (transform_id, &transform),
                 threads,
                 Some(&ResidueOptions {
@@ -912,6 +935,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     if !frozen.contains_key(&obs) {
                         abi_newly_failed = true;
                     }
+                    abi_frozen.insert(obs);
                     if let Some(track) = tracks.iter_mut().find(|t| t.observer == obs) {
                         track.map_failed("abi_linkage", reason.clone());
                     }
@@ -1090,8 +1114,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
                 None
             } else {
-            Some((edit_set_id, edit_set))
-        };
+                Some((edit_set_id, edit_set))
+            };
         final_fold = Some(fold_out);
         final_retained = retained;
         final_heads = heads;

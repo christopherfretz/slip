@@ -519,3 +519,211 @@ fn wp453_typeinfo_of_moving_base_with_unseen_derived_provider_links() {
     let status = proc::program(dir.join("client")).status().unwrap();
     assert_eq!(status.code(), Some(0));
 }
+
+/// WP-453. Shapes whose external name mentions a moving type only through a
+/// template argument, with the definition in an unseen object: the planner must
+/// pin the moving type so the post-image links and runs against the pre-image
+/// provider object while unrelated movers still migrate.
+#[test]
+fn wp453_template_argument_shapes_link_against_unseen_provider() {
+    let cases: [(&str, &str, &str, &str); 5] = [
+        (
+            "function_template_declared_only",
+            "template <class T> int h(T);\n",
+            "int main() { return h(legacy::X{3}) - legacy::moves(); }\n",
+            "template <class T> int h(T t) { return t.v; }\ntemplate int h(legacy::X);\n",
+        ),
+        (
+            "non_type_enum_argument",
+            "template <legacy::E V> int nt();\n",
+            "int main() { return nt<legacy::A>() - legacy::moves(); }\n",
+            "template <legacy::E V> int nt() { return V; }\ntemplate int nt<legacy::A>();\n",
+        ),
+        (
+            "variable_template",
+            "template <class T> extern int vt;\n",
+            "int main() { return vt<legacy::X> - legacy::moves(); }\n",
+            "template <class T> int vt = 3;\ntemplate int vt<legacy::X>;\n",
+        ),
+        (
+            "class_template_members_no_extern",
+            "template <class T> struct W { static int k(); static int n; };\n",
+            "int main() { return W<legacy::X>::k() + W<legacy::X>::n - legacy::moves(); }\n",
+            "template <class T> int W<T>::k() { return 1; }\n\
+             template <class T> int W<T>::n = 2;\ntemplate struct W<legacy::X>;\n",
+        ),
+        (
+            "default_template_argument",
+            "template <class T = legacy::X> struct D { static int k(); };\n",
+            "int main() { return D<>::k() - legacy::moves(); }\n",
+            "template <class T> int D<T>::k() { return 3; }\ntemplate struct D<>;\n",
+        ),
+    ];
+    for (tag, decl, client, provider) in cases {
+        let root = test_root(&format!("wp453-tpl-{tag}"));
+        let dir = root.as_ref();
+        let header = format!(
+            "namespace legacy {{ struct X {{ int v; }}; enum E {{ A = 3 }}; \
+             inline int moves() {{ return 3; }} }}\n{decl}"
+        );
+        fs::write(dir.join("h.h"), header).unwrap();
+        fs::write(dir.join("client.cpp"), format!("#include \"h.h\"\n{client}")).unwrap();
+        fs::write(dir.join("provider.cpp"), format!("#include \"h.h\"\n{provider}")).unwrap();
+        compile(dir, &["-c", "provider.cpp", "-o", "provider.o"]);
+        let patch = migrate(dir, &["client.cpp"]);
+        assert!(patch.contains("acme::moves"), "{tag}: unrelated mover should migrate:\n{patch}");
+        compile(dir, &["-ivfsoverlay", "vfs.json", "client.cpp", "provider.o", "-o", "client"]);
+        let status = proc::program(dir.join("client")).status().unwrap();
+        assert_eq!(status.code(), Some(0), "{tag}: linked binary exited {status:?}\n{patch}");
+    }
+}
+
+fn run_entity_relocate_verify(
+    root: &Path,
+    tag: &str,
+    decl: &str,
+    body: &str,
+    units: &[&str],
+    post_files: &[(&str, &str)],
+    expect_code: i32,
+) -> Value {
+    let case = root.join(tag);
+    let c_pre = case.join("pre");
+    let c_post = case.join("post");
+    fs::create_dir_all(&c_pre).unwrap();
+    fs::create_dir_all(&c_post).unwrap();
+    fs::write(
+        c_pre.join("client.cpp"),
+        format!("{decl}int main() {{ return legacy::g(legacy::X{{3}}); }}\n"),
+    )
+    .unwrap();
+    if units.contains(&"provider.cpp") {
+        fs::write(c_pre.join("provider.cpp"), format!("{decl}{body}")).unwrap();
+    }
+    for (name, content) in post_files {
+        fs::write(c_post.join(name), content).unwrap();
+    }
+    let cdb = write_cdb(&c_pre, oracle::oracle().as_command_word(), units);
+    let store = case.join("store");
+    let run = |args: &[&str], expected| {
+        let mut words = os(args);
+        words.extend(["--store".into(), store.as_os_str().into()]);
+        let (actual, out, err) = run_slip_env(&words, None);
+        assert_eq!(actual, expected, "{tag} {args:?}: {out}\n{err}");
+        out
+    };
+    let from = c_pre.to_str().unwrap();
+    let to = c_post.to_str().unwrap();
+    let out = run(&["parse", "--db", cdb.to_str().unwrap(), "--owned", from, "-j", "1"], 0);
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().to_owned();
+    let text = case.join("rules");
+    fs::write(&text, "relocate legacy::X => ::=\n").unwrap();
+    let declared = case.join("decl");
+    let declared_s = declared.to_str().unwrap();
+    run(
+        &[
+            "declare",
+            "--plan",
+            &plan,
+            "--from",
+            text.to_str().unwrap(),
+            "--out",
+            declared_s,
+            "--owned",
+            from,
+            "--root",
+            from,
+            "--post",
+            to,
+        ],
+        0,
+    );
+    let report = case.join("report.json");
+    run(
+        &[
+            "verify",
+            "--plan",
+            &plan,
+            "--round",
+            "453",
+            "--declared",
+            declared_s,
+            "--root",
+            from,
+            "--post",
+            to,
+            "--report",
+            report.to_str().unwrap(),
+            "-j",
+            "1",
+        ],
+        expect_code,
+    );
+    json::parse(&fs::read(&report).unwrap()).unwrap()
+}
+
+/// WP-453. A single-entity relocation of a parameter type whose declared-only
+/// function's provider is outside the closed world must be rejected by
+/// `slip verify` (just like a namespace rule), while the same entity rule with
+/// a visible closed-world provider verifies cleanly.
+#[test]
+fn wp453_verify_entity_relocate_of_parameter_type() {
+    let root = test_root("wp453-entity-relocate");
+    let pre = root.join("pre");
+    let post = root.join("post");
+    fs::create_dir(&pre).unwrap();
+    fs::create_dir(&post).unwrap();
+    let decl = "namespace legacy { struct X { int v; }; int g(X); }\n";
+    let body = "namespace legacy { int g(X x) { return x.v - 3; } }\n";
+    fs::write(pre.join("provider.cpp"), format!("{decl}{body}")).unwrap();
+    compile(&pre, &["-c", "provider.cpp", "-o", "provider.o"]);
+    fs::write(
+        pre.join("client.cpp"),
+        format!("{decl}int main() {{ return legacy::g(legacy::X{{3}}); }}\n"),
+    )
+    .unwrap();
+    compile(&pre, &["client.cpp", "provider.o", "-o", "original"]);
+    let post_client = "struct X { int v; };\nnamespace legacy { int g(::X); }\nint main() { return legacy::g(::X{3}); }\n";
+    fs::write(post.join("client.cpp"), post_client).unwrap();
+    let broken = oracle::oracle()
+        .link()
+        .current_dir(&post)
+        .args(["-std=c++20", "client.cpp", "../pre/provider.o", "-o", "broken"])
+        .output()
+        .unwrap();
+    assert!(!broken.status.success(), "post client must not link against the original provider");
+
+    // Unseen provider: `verify` must reject with `no definition in closed world`.
+    let rejected = run_entity_relocate_verify(
+        &root,
+        "unseen",
+        decl,
+        body,
+        &["client.cpp"],
+        &[("client.cpp", post_client)],
+        1,
+    );
+    assert!(
+        rejected
+            .get("abi_findings")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .any(|r| r.as_str().unwrap().contains("no definition in closed world")),
+        "{rejected:?}"
+    );
+
+    // Visible provider updated identically: `verify` must accept.
+    let post_provider =
+        "struct X { int v; };\nnamespace legacy { int g(::X); int g(::X x) { return x.v - 3; } }\n";
+    let accepted = run_entity_relocate_verify(
+        &root,
+        "defined",
+        decl,
+        body,
+        &["client.cpp", "provider.cpp"],
+        &[("client.cpp", post_client), ("provider.cpp", post_provider)],
+        0,
+    );
+    assert_eq!(get_str(&accepted, "verdict"), Some("verified"), "{accepted:?}");
+}

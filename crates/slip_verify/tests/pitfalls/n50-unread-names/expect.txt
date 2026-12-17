@@ -2,6 +2,7 @@
 good: verified
 bad: mismatch derived_changed legacy::ga<int>(int)::<operands> @ main.cpp:8
 good-2: verified
+xfail good-2: WP-453: extern template auto gb<int> moves with no closed-world definition (defined twin good verifies)
 bad-2: mismatch derived_changed legacy::gb<int>(int)::<operands> @ main.cpp:8
 good-3: verified
 bad-3: mismatch derived_changed legacy::gc<int>(int)::<operands> @ main.cpp:8

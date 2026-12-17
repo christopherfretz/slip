@@ -286,6 +286,7 @@ pub(crate) fn verify_pass(
     let last = last_shards(&summary.run);
     let diagnostic_jobs = diagnostics.as_ref().map(|_| single_completed_jobs(&summary.run.jobs));
     let mut ownership_fold = OwnershipFolder::new(store);
+    let mut all_selected_ok = true;
     for o in selected {
         let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
         // The comparison needs a map for parsed or diagnosed post-images.
@@ -298,6 +299,8 @@ pub(crate) fn verify_pass(
         } else {
             None
         };
+        all_selected_ok &= verify.as_ref().is_some_and(|s| s.outcome.status == Status::Ok)
+            && matches!(map, Some(MapShard::Read { status: Status::Ok, .. }));
         let position = positions[&o.id];
         ownership_fold
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
@@ -320,17 +323,20 @@ pub(crate) fn verify_pass(
         report.set_ownership_counters(peak.counters());
     }
 
-    let findings = crate::abi::Check {
-        store,
-        plan: plan_id,
-        round: pre_round,
-        mode: crate::abi::Mode::Verify(a.round, selected),
-        complete: plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile),
-        declared,
-        image,
+    if all_selected_ok {
+        let complete = plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+        let check = crate::abi::Check {
+            store,
+            plan: plan_id,
+            round: pre_round,
+            mode: crate::abi::Mode::Verify(a.round, selected),
+            complete,
+            declared,
+            image,
+        };
+        let worker = commands::worker_command(&a.run)?;
+        report.record_abi(check.run(&plan.observers, worker, &options, &tokens)?);
     }
-    .run(&plan.observers, commands::worker_command(&a.run)?, &options, &tokens)?;
-    report.record_abi(findings);
     Ok((summary, report))
 }
 

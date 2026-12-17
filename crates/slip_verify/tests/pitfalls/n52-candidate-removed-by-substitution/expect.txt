@@ -7,4 +7,5 @@
 # Adding `size()` to `Mine` makes `measure<Mine>` beat `measure(...)` and
 # changes `legacy::use()` in the bad image.
 good: verified
+xfail good: WP-453: declared-only pick/measure functions move and are called with no closed-world definition
 bad:  mismatch changed legacy::use() @ main.cpp:3

@@ -93,7 +93,7 @@ impl Check<'_> {
                     .iter()
                     .filter(|o| {
                         let unchanged = matches!(
-                            read_map_shard(original, &self.plan, self.round, &o.id),
+                            read_plan_map(original, &self.plan, self.round, &o.id),
                             Ok(Some(MapRead::Shard(shard, _)))
                                 if shard.outcome.status == Status::Ok
                                     && shard.inputs.as_ref().is_some_and(|pre| {
@@ -178,9 +178,22 @@ impl Check<'_> {
     }
 }
 
+fn read_plan_map(
+    store: &Store,
+    plan: &Digest,
+    round: u64,
+    observer: &Digest,
+) -> commands::Result<Option<MapRead>> {
+    let primary = read_map_shard(store, plan, round, observer)?;
+    if primary.is_some() || round == 0 {
+        return Ok(primary);
+    }
+    read_map_shard(store, plan, 0, observer)
+}
+
 fn inputs(store: &Store, job: &Job, pre_round: u64, verify: bool) -> Result<Binding, String> {
     let observer = job.observer.id;
-    let Some(MapRead::Shard(shard, _)) = read_map_shard(store, &job.plan, pre_round, &observer)
+    let Some(MapRead::Shard(shard, _)) = read_plan_map(store, &job.plan, pre_round, &observer)
         .map_err(|e| format!("ABI inputs {e:?}"))?
     else {
         return Err("missing map for ABI replay".into());
@@ -248,27 +261,25 @@ pub(crate) fn worker(
         None,
         |unit, subject| -> Result<_, abi::AbiError> {
             if unit.errors() != 0 {
-                return Err(abi::AbiError::uncertified("post-image ABI parse failed"));
+                return Err(abi::AbiError::observer("post-image ABI parse failed"));
             }
             if loaded.is_some_and(|l| l.not_overlaid(unit.inputs(), &reads(unit)).is_some()) {
-                return Err(abi::AbiError::uncertified(
-                    "post-image ABI parse missed an overlay file",
-                ));
+                return Err(abi::AbiError::observer("post-image ABI parse missed an overlay file"));
             }
             with_input(unit, subject, |input| abi::post(unit, input, declared))
                 .map_err(abi::AbiError::uncertified)?
         },
     )?;
     let post = if shard.outcome.status != Status::Ok {
-        Err(abi::AbiError::uncertified("post-image ABI parse failed"))
+        Err(abi::AbiError::observer("post-image ABI parse failed"))
     } else if !planning && !verified && !same_inputs(image, &binding.pre, shard.inputs.as_deref()) {
         // Semantic comparison was not requested for this observer. Its
         // actual overlay parse must establish that it remained untouched.
-        Err(abi::AbiError::uncertified("unverified observer reads a changed input"))
+        Err(abi::AbiError::observer("unverified observer reads a changed input"))
     } else if binding.post.is_some() && shard.inputs != binding.post {
-        Err(abi::AbiError::uncertified("post-image ABI inputs changed"))
+        Err(abi::AbiError::observer("post-image ABI inputs changed"))
     } else {
-        post.ok_or_else(|| abi::AbiError::uncertified("missing post-image linkage evidence"))
+        post.ok_or_else(|| abi::AbiError::observer("missing post-image linkage evidence"))
             .and_then(|r| r)
     };
     let mut receipt = shard;
@@ -285,11 +296,14 @@ pub(crate) fn worker(
             }
             with_input(unit, subject, |input| {
                 // Scope to the failing entity or its certified dependency keys
-                // first; fall back to local_movers only when uncertified.
+                // first (`Some(non-empty)`), or freeze only the broken observer
+                // (`Some(empty)`); fall back to `local_movers` only when `None`.
                 let refusal = |err: &abi::AbiError| {
                     let pins = match &err.pins {
-                        Some(scoped) if !scoped.is_empty() => scoped.clone(),
-                        _ => subjects.map(|ids| abi::local_movers(input, ids)).unwrap_or_default(),
+                        Some(scoped) => scoped.clone(),
+                        None => {
+                            subjects.map(|ids| abi::local_movers(input, ids)).unwrap_or_default()
+                        }
                     };
                     ("refusal", wire::refusal(&err.reason, &pins))
                 };
