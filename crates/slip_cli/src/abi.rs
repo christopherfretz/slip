@@ -189,7 +189,13 @@ fn read_plan_map(
     observer: &Digest,
 ) -> commands::Result<Option<MapRead>> {
     let primary = read_map_shard(store, plan, round, observer)?;
-    if primary.is_some() || round == 0 {
+    // The pre image never changes across rounds, so neither does a unit's pre
+    // input set. A map that failed this round (its unit freezes next round)
+    // records no inputs; the round-0 map still names them. Unusable bytes
+    // never fall back.
+    let failed = matches!(&primary, Some(MapRead::Shard(shard, _))
+        if shard.outcome.status != Status::Ok || shard.inputs.is_none());
+    if (primary.is_some() && !failed) || round == 0 {
         return Ok(primary);
     }
     read_map_shard(store, plan, 0, observer)

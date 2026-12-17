@@ -480,8 +480,8 @@ fn wp304_split_friend_changes_instantiated_access() {
     assert_eq!(
         rejection.lines,
         sig(&[
-            "abi missing post-image ABI variant 314ede13c745c4d9c4c06c508172497a845c566a47e36ac8a5a1c648c27f93a8 Ordinary",
-            "abi missing pre-image ABI variant 5d5a1cc4806aa3c0493d27b558c829406f07f9333adf3efa1dff7144528b0a8c Ordinary",
+            "abi missing post-image ABI variant 314ede13c745c4d9c4c06c508172497a845c566a47e36ac8a5a1c648c27f93a8 Ordinary _ZN6legacy1fINS_1CEEEbv",
+            "abi missing pre-image ABI variant 5d5a1cc4806aa3c0493d27b558c829406f07f9333adf3efa1dff7144528b0a8c Ordinary _ZN6legacy1fIN4acme1CEEEbv",
             "finding derived_changed 1 legacy::f<legacy::C>()",
             "finding derived_changed 1 legacy::f<legacy::C>()::<definition>",
             "finding indeterminate 1 template <class> bool legacy::f()",
