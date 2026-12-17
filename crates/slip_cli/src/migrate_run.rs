@@ -278,6 +278,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
         .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
+    let mut unobserved: Vec<Vec<u8>> = a
+        .unobserved
+        .iter()
+        .map(|p| {
+            slip_spelling::real_path(p)
+                .map(|r| r.as_os_str().as_bytes().to_vec())
+                .map_err(|e| Failure::Input(format!("{}: {}", p.display(), e.detail())))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    unobserved.sort();
+    unobserved.dedup();
 
     let store = commands::open_store(&a.run.store, Access::Exclusive)?;
     signals::install(Box::new(pool::cleanup_on_signal(&store)));
@@ -347,6 +358,30 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .sum();
         }
         tracks.push(track);
+    }
+
+    // Fail closed on owned non-header files read by no unit of the run (from
+    // Kiln's per-unit input records), unless explicitly declared `--unobserved`
+    // (configurations outside the claim; compile-database units cannot be
+    // declared unobserved). `--readonly` does not escape this check: an unread
+    // defining file under an owned tree would still go out of sync with moved
+    // headers. Unread owned headers are counted and listed in `summary.json`
+    // without refusing yet.
+    let closure = check_owned_closure(&ownership, &unobserved, store.root(), &plan, &tracks)?;
+    if !closure.gaps.is_empty() {
+        let shown = closure.gaps.len().min(50);
+        let _ = writeln!(
+            err,
+            "slip: migrate run: closure_gap: {} owned file(s) read by no unit of the run:",
+            closure.gaps.len(),
+        );
+        for path in &closure.gaps[..shown] {
+            let _ = writeln!(err, "  {}", path.display());
+        }
+        if closure.gaps.len() > shown {
+            let _ = writeln!(err, "  ... and {} more", closure.gaps.len() - shown);
+        }
+        return Ok(status::USAGE);
     }
 
     let complete_placement_population = plan.closed_world
@@ -1350,6 +1385,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_fold.as_ref(),
             &pinned_by,
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
+            &closure,
         );
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
@@ -1683,13 +1719,19 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
             .iter()
             .map(|(k, n)| if n.is_empty() { k.to_string() } else { format!("{n}={k}") })
             .collect();
-        let at =
-            w.at.as_ref()
-                .map(|(f, o)| format!("{}@{o}", String::from_utf8_lossy(f)))
-                .unwrap_or_default();
+        let loc = if w.rule == Some(slip_model::migrate::StayReason::S2DeclaredOnly) {
+            let decl = w.at.as_ref().map(|(f, _)| String::from_utf8_lossy(f)).unwrap_or_default();
+            format!("decl={decl}")
+        } else {
+            let at =
+                w.at.as_ref()
+                    .map(|(f, o)| format!("{}@{o}", String::from_utf8_lossy(f)))
+                    .unwrap_or_default();
+            format!("at={at}")
+        };
         let _ = writeln!(
             out,
-            "{}\t{}\t{}\t{}\tvia={}:{}\tat={at}",
+            "{}\t{}\t{}\t{}\tvia={}:{}\t{loc}",
             w.rule.map_or("-", stay_rule_name),
             w.arm,
             w.name,
@@ -1699,6 +1741,243 @@ fn stay_explain_text(fold_out: &FoldOutput) -> String {
         );
     }
     out
+}
+
+/// Outcome of the run-level owned-file closure check against Kiln's per-unit
+/// input records.
+#[derive(Clone, Debug, Default)]
+struct ClosureCheck {
+    /// Unread owned non-header code files not covered by `--unobserved` (refuses).
+    gaps: Vec<PathBuf>,
+    /// Unread owned code files covered by `--unobserved` (outside the claim).
+    unobserved_files: Vec<PathBuf>,
+    /// Unread owned header files not covered by `--unobserved` (reported, no refusal yet).
+    unread_owned_headers: Vec<PathBuf>,
+}
+
+fn path_covered_by(canon: &[u8], prefix: &[u8]) -> bool {
+    canon == prefix
+        || (canon.len() > prefix.len()
+            && canon.starts_with(prefix)
+            && (prefix == b"/" || canon[prefix.len()] == b'/'))
+}
+
+fn is_non_code_artifact(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if name.starts_with('.') {
+        return true;
+    }
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        // Extensionless files (e.g. LICENSE, Makefile, policy) are build/doc metadata.
+        return true;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "txt"
+            | "md"
+            | "rst"
+            | "cmake"
+            | "in"
+            | "json"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "patch"
+            | "diff"
+            | "decl"
+            | "o"
+            | "a"
+            | "so"
+            | "dylib"
+            | "s"
+            | "asm"
+            | "regex"
+            | "py"
+            | "sh"
+            | "td"
+            | "llvm"
+            | "lock"
+            | "log"
+            | "tsv"
+            | "jsonl"
+            | "png"
+            | "svg"
+            | "pdf"
+            | "html"
+            | "xml"
+            | "css"
+            | "js"
+            | "policy"
+            | "out"
+    )
+}
+
+fn is_header_file(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("h" | "hh" | "hpp" | "hxx" | "h++" | "H" | "def")
+    )
+}
+
+#[derive(Default)]
+struct ClosureSets {
+    gaps: BTreeSet<PathBuf>,
+    unobserved_files: BTreeSet<PathBuf>,
+    unread_owned_headers: BTreeSet<PathBuf>,
+}
+
+fn collect_owned_closure(
+    path: &Path,
+    unobserved: &[Vec<u8>],
+    store_canon: Option<&[u8]>,
+    read_files: &BTreeSet<Vec<u8>>,
+    db_mains: &BTreeSet<Vec<u8>>,
+    out: &mut ClosureSets,
+) -> Result<()> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
+    };
+    if meta.file_type().is_dir() {
+        if path.file_name().is_some_and(|n| n == ".git") {
+            return Ok(());
+        }
+        if let Some(store_dir) = store_canon {
+            let dir_canon = slip_spelling::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+            if dir_canon.as_os_str().as_bytes() == store_dir {
+                return Ok(());
+            }
+        }
+        let entries =
+            fs::read_dir(path).map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
+            collect_owned_closure(
+                &entry.path(),
+                unobserved,
+                store_canon,
+                read_files,
+                db_mains,
+                out,
+            )?;
+        }
+        return Ok(());
+    }
+    if !meta.file_type().is_file() && !meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.file_type().is_symlink() {
+        // Avoid walking symlinked directories; check only symlinks resolving to regular files.
+        let Ok(target_meta) = fs::metadata(path) else {
+            return Ok(());
+        };
+        if !target_meta.is_file() {
+            return Ok(());
+        }
+    }
+    if is_non_code_artifact(path) {
+        return Ok(());
+    }
+    let canon = slip_spelling::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+    let canon_bytes = canon.as_os_str().as_bytes();
+    if read_files.contains(canon_bytes) || read_files.contains(path.as_os_str().as_bytes()) {
+        return Ok(());
+    }
+    // A compile-database unit's main file belongs to an observed configuration
+    // (whether deselected, e.g. by `--only`, or excluded by the plan, e.g. a
+    // `clang-cl` entry, rather than absent from the database), so `--unobserved`
+    // cannot waive it. Files already compiled by this run returned early above,
+    // so a portable directory prefix like `BLAKE3` still covers only the
+    // non-host files absent from the database.
+    let is_db_unit =
+        db_mains.contains(canon_bytes) || db_mains.contains(path.as_os_str().as_bytes());
+    if !is_db_unit && unobserved.iter().any(|prefix| path_covered_by(canon_bytes, prefix)) {
+        out.unobserved_files.insert(canon);
+    } else if is_header_file(path) {
+        out.unread_owned_headers.insert(canon);
+    } else {
+        out.gaps.insert(canon);
+    }
+    Ok(())
+}
+
+fn check_owned_closure(
+    ownership: &Ownership,
+    unobserved: &[Vec<u8>],
+    store_root: &Path,
+    plan: &slip_model::Plan,
+    tracks: &[UnitTrack],
+) -> Result<ClosureCheck> {
+    let mut read_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for track in tracks {
+        for raw in &track.inputs {
+            read_files.insert(raw.clone());
+            if let Ok(canon) = slip_spelling::real_path(Path::new(std::ffi::OsStr::from_bytes(raw)))
+            {
+                read_files.insert(canon.as_os_str().as_bytes().to_vec());
+            }
+        }
+    }
+    let mut db_mains: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for observer in &plan.observers {
+        let raw = &observer.main.path;
+        db_mains.insert(raw.clone());
+        if let Ok(canon) = slip_spelling::real_path(Path::new(std::ffi::OsStr::from_bytes(raw))) {
+            db_mains.insert(canon.as_os_str().as_bytes().to_vec());
+        }
+    }
+    let mut db_entries_cache: BTreeMap<
+        u64,
+        Option<Vec<std::result::Result<slip_cdb::database::Entry, slip_cdb::database::Defect>>>,
+    > = BTreeMap::new();
+    for excl in &plan.excluded {
+        if excl.reason == slip_model::Reason::MissingFile || excl.file.is_empty() {
+            continue;
+        }
+        let raw_path = Path::new(std::ffi::OsStr::from_bytes(&excl.file));
+        let candidate = if raw_path.is_absolute() {
+            raw_path.to_path_buf()
+        } else {
+            let entries = db_entries_cache.entry(excl.configuration).or_insert_with(|| {
+                let cfg = plan.configurations.get(usize::try_from(excl.configuration).ok()?)?;
+                let db_path = Path::new(std::ffi::OsStr::from_bytes(&cfg.database.path));
+                let bytes = fs::read(db_path).ok()?;
+                slip_cdb::database::read_json(&bytes).ok()
+            });
+            let dir = entries
+                .as_deref()
+                .and_then(|list| list.get(usize::try_from(excl.entry).ok()?))
+                .and_then(|res| res.as_ref().ok())
+                .map(|entry| Path::new(&entry.directory));
+            dir.map_or_else(|| raw_path.to_path_buf(), |d| d.join(raw_path))
+        };
+        db_mains.insert(candidate.as_os_str().as_bytes().to_vec());
+        if let Ok(canon) = slip_spelling::real_path(&candidate) {
+            db_mains.insert(canon.as_os_str().as_bytes().to_vec());
+        }
+    }
+    let store_canon = slip_spelling::real_path(store_root).ok();
+    let store_bytes = store_canon.as_ref().map(|p| p.as_os_str().as_bytes());
+    let mut sets = ClosureSets::default();
+    for root in &ownership.owned {
+        let root_path = Path::new(std::ffi::OsStr::from_bytes(root));
+        collect_owned_closure(
+            root_path,
+            unobserved,
+            store_bytes,
+            &read_files,
+            &db_mains,
+            &mut sets,
+        )?;
+    }
+    Ok(ClosureCheck {
+        gaps: sets.gaps.into_iter().collect(),
+        unobserved_files: sets.unobserved_files.into_iter().collect(),
+        unread_owned_headers: sets.unread_owned_headers.into_iter().collect(),
+    })
 }
 
 /// The pin explanation of one round, `pins-explain.<round>` in the store
@@ -2372,6 +2651,10 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
     ]
 }
 
+fn paths_json(paths: &[PathBuf]) -> Value {
+    Value::Array(paths.iter().map(|p| Value::Str(p.display().to_string())).collect())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_summary_json(
     plan_id: &Digest,
@@ -2395,6 +2678,7 @@ fn render_summary_json(
     final_fold: Option<&FoldOutput>,
     pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
     residue: &[ResidueSite],
+    closure: &ClosureCheck,
 ) -> Value {
     let frozen_explain = final_fold.map(|fold| &fold.frozen_explain);
     let changed_json: Vec<Value> =
@@ -2449,6 +2733,10 @@ fn render_summary_json(
         ),
         ("overlay", opt_str(overlay_id.map(|d| d.to_string()).as_deref())),
         ("changed_files", Value::Array(changed_json)),
+        ("unobserved_files", paths_json(&closure.unobserved_files)),
+        ("unobserved_count", json_u64(closure.unobserved_files.len() as u64)),
+        ("unread_owned_headers", paths_json(&closure.unread_owned_headers)),
+        ("unread_owned_headers_count", json_u64(closure.unread_owned_headers.len() as u64)),
         ("line_directives", json_u64(line_counts.directives)),
         ("line_shifting_edits", json_u64(line_counts.shifted_edits)),
         ("paired_routes", json_u64(tracks.iter().map(|t| t.paired_routes).sum())),
