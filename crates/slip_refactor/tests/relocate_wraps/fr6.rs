@@ -85,8 +85,10 @@ const PASS1_RESIDUAL_VARIANTS: &[Variant] = &[
 ];
 
 const CROSS_OBSERVER_TILING: &[Variant] = &[
-    // k1a: a stayer under `#ifdef A`, between two movers. Accepted in one round;
-    // the wrap closes and reopens inside the `#ifdef`.
+    // k1a: a stayer under `#ifdef A`, between two movers.
+    // Kiln WP-5350 (`DeclarationBraces`): view B skips `#ifdef A` holding braced
+    // `inline int s() { return 3; }` with no parsed AST body edge, so H2 refuses
+    // the cut after `#endif` without A6 (Kiln repro sent).
     Variant {
         class: "Q10",
         name: "k1a-ifdef-stayer-between-movers",
@@ -106,6 +108,9 @@ const CROSS_OBSERVER_TILING: &[Variant] = &[
         pre_ill_formed: false,
     },
     // k1b: `#ifdef A` / `#else`, with a stayer in one branch and a mover in the other.
+    // Kiln WP-5350 (`DeclarationBraces`): each view skips one arm holding a braced
+    // inline function with no parsed AST body edge, so H2 refuses the cut after
+    // `#endif` without A6 (Kiln repro sent).
     Variant {
         class: "Q10",
         name: "k1b-ifdef-else-stayer-vs-mover",
@@ -124,7 +129,9 @@ const CROSS_OBSERVER_TILING: &[Variant] = &[
 
         pre_ill_formed: false,
     },
-    // k1c: one macro token is two members (one a stayer) in view A, one member in B.
+    // WP-5217 R1: TWO emits two members (including a stayer) under -DA
+    // and one member otherwise. The cut after TWO requires a proof for
+    // both arms, so the reducer holds m, m2 and n together.
     Variant {
         class: "Q10",
         name: "k1c-macro-two-members-vs-one",
@@ -148,7 +155,8 @@ const CROSS_OBSERVER_TILING: &[Variant] = &[
 
         pre_ill_formed: false,
     },
-    // k1d: a macro-written linkage block, two members against one.
+    // WP-5217 R1 also refuses after a macro-written linkage block when
+    // the two arms contribute different members.
     Variant {
         class: "Q10",
         name: "k1d-macro-linkage-block-two-vs-one",

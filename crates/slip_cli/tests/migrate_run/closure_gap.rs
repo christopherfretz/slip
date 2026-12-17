@@ -1,12 +1,12 @@
-//! Run-level closure-gap refusal and S2 `decl=` reporting tests.
+//! Run-level closure-gap refusal, `--unobserved` reporting, unread-header
+//! reporting, and S2 `decl=` tests.
 //!
-//! An owned C/C++ source file (`.c`/`.cc`/`.cpp`/etc.) that the run never
-//! compiles (neither as a selected main file nor as an included survey input)
-//! makes `migrate run` fail closed before folding or emitting any patch,
-//! listing the uncompiled owned source files. When the defining file is
-//! compiled (or excluded via `--readonly` / narrowed `--owned`), the run
-//! proceeds cleanly; remaining S2 stayers record `decl=<file>` in
-//! `stay-explain.<round>`.
+//! Any owned non-header code file read by no unit of the run (from Kiln's
+//! per-unit input records, regardless of extension: `.cpp`, `.cc`, `.c`,
+//! `.inc`, etc.) makes `migrate run` fail closed before folding or emitting
+//! any patch, unless explicitly listed under `--unobserved` (configurations
+//! outside the claim). `--readonly` does not escape this check. Unread owned
+//! headers are counted and listed in `summary.json` without refusing.
 
 use super::*;
 
@@ -15,6 +15,7 @@ fn run_closure_case(
     files: &[(&str, &str)],
     cdb_tus: &[&str],
     readonly_rels: &[&str],
+    unobserved_rels: &[&str],
 ) -> (case_scratch::Scratch, PathBuf, i32, String, String) {
     let root = test_root(tag);
     let src = root.join("src");
@@ -36,6 +37,10 @@ fn run_closure_case(
     for ro in readonly_rels {
         args.push("--readonly".into());
         args.push(src.join(ro).into_os_string());
+    }
+    for unobs in unobserved_rels {
+        args.push("--unobserved".into());
+        args.push(src.join(unobs).into_os_string());
     }
     for (flag, name) in [
         ("--store", "store"),
@@ -88,6 +93,7 @@ fn unused_decl_defined_in_uncompiled_owned_file_refuses_run() {
         &[("h.h", h), ("user.cpp", user), ("def.cpp", def)],
         &["user.cpp"],
         &[],
+        &[],
     );
     assert_eq!(rc, 2, "must refuse uncompiled owned source (stdout={so}\nstderr={se})");
     assert!(se.contains("closure_gap"), "stderr must name closure_gap: {se}");
@@ -107,6 +113,7 @@ fn class_with_member_defined_in_uncompiled_owned_file_refuses_run() {
         "cg-refuse-unused-member",
         &[("v.h", v_h), ("t.cpp", t), ("v.cpp", v_cpp)],
         &["t.cpp"],
+        &[],
         &[],
     );
     assert_eq!(rc, 2, "must refuse uncompiled owned source (stdout={so}\nstderr={se})");
@@ -128,6 +135,7 @@ fn compiled_defining_file_in_run_moves_and_links() {
         &[("h.h", h), ("user.cpp", user), ("def.cpp", def)],
         &["user.cpp", "def.cpp"],
         &[],
+        &[],
     );
     assert_eq!(rc, 0, "stdout={so}\nstderr={se}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -136,25 +144,164 @@ fn compiled_defining_file_in_run_moves_and_links() {
     assert_eq!(compile_and_link(&root, &src, &["user.cpp", "def.cpp"], true), 0);
 }
 
-/// Uncompiled sources under `--readonly` (e.g. target-specific C files) and
-/// sources compiled via `#include` (e.g. unity builds like `gtest-all.cc`)
-/// do not trigger a closure-gap refusal.
+/// Sources compiled via `#include` (e.g. unity builds like `gtest-all.cc`) are
+/// recorded in Kiln's inputs and do not refuse; unread owned files declared
+/// `--unobserved` do not refuse and are recorded in `summary.json`.
 #[test]
-fn readonly_uncompiled_source_and_included_source_do_not_refuse() {
+fn included_source_and_unobserved_file_do_not_refuse() {
     let h = "#pragma once\nnamespace legacy {\nint helper();\n}\n";
     let part_cc = "#include \"h.h\"\nnamespace legacy { int helper() { return 7; } }\n";
     let all_cc = "#include \"part.cc\"\nint main() { return legacy::helper() == 7 ? 0 : 1; }\n";
-    let ro_c = "int platform_only(void) { return 0; }\n";
+    let plat_c = "int platform_only(void) { return 0; }\n";
     let (root, src, rc, so, se) = run_closure_case(
-        "cg-ro-and-included",
-        &[("h.h", h), ("part.cc", part_cc), ("all.cc", all_cc), ("ro/plat.c", ro_c)],
+        "cg-unobs-and-included",
+        &[("h.h", h), ("part.cc", part_cc), ("all.cc", all_cc), ("plat/plat.c", plat_c)],
         &["all.cc"],
-        &["ro"],
+        &[],
+        &["plat"],
     );
     assert_eq!(rc, 0, "stdout={so}\nstderr={se}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("namespace acme"), "{patch}");
+    assert!(!patch.contains("plat.c"), "unobserved file must be untouched:\n{patch}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_u64(&summary, "unobserved_count"), Some(1));
+    let unobs = strs(&summary, "unobserved_files");
+    assert_eq!(unobs.len(), 1);
+    assert!(unobs[0].ends_with("plat/plat.c"), "{unobs:?}");
     assert_eq!(compile_and_link(&root, &src, &["all.cc"], true), 0);
+}
+
+/// `--readonly` does NOT escape the run-level closure check: an unread defining
+/// file under an `--owned` root still refuses unless declared `--unobserved`.
+#[test]
+fn readonly_does_not_escape_closure_gap_refusal() {
+    let h = "#pragma once\nnamespace legacy {\nint helper();\n}\n";
+    let all_cc = "#include \"h.h\"\nnamespace legacy { int helper() { return 7; } }\n\
+                  int main() { return legacy::helper() == 7 ? 0 : 1; }\n";
+    let ro_c = "int platform_only(void) { return 0; }\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-ro-no-escape",
+        &[("h.h", h), ("all.cc", all_cc), ("ro/plat.c", ro_c)],
+        &["all.cc"],
+        &["ro"],
+        &[],
+    );
+    assert_eq!(rc, 2, "readonly must not escape closure check (stdout={so}\nstderr={se})");
+    assert!(se.contains("closure_gap:") && se.contains("plat.c"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// Platform `.inc` shape (`lib/Support/{Unix,Windows}/*.inc`): one platform's
+/// `.inc` is included and read by Kiln, the other's is never read. Without
+/// `--unobserved`, the run must fail closed listing `win/impl.inc`. Even
+/// `--readonly` on `win` must not escape this check.
+#[test]
+fn uncompiled_owned_inc_defining_file_refuses() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let impl_cpp = "#include \"h.h\"\n#ifdef OTHER_PLATFORM\n#include \"win/impl.inc\"\n\
+                    #else\n#include \"unix/impl.inc\"\n#endif\n";
+    let inc =
+        "namespace legacy {\nint used_one() { return 40; }\nint unused_one() { return 2; }\n}\n";
+    let files = [
+        ("h.h", h),
+        ("user.cpp", user),
+        ("impl.cpp", impl_cpp),
+        ("unix/impl.inc", inc),
+        ("win/impl.inc", inc),
+    ];
+
+    for (tag, ro) in [("cg-inc-refuse", &[][..]), ("cg-inc-ro-still-refuses", &["win"][..])] {
+        let (root, src, rc, so, se) =
+            run_closure_case(tag, &files, &["user.cpp", "impl.cpp"], ro, &[]);
+        if rc == 0 {
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            let out = oracle::oracle()
+                .link()
+                .arg("-std=c++20")
+                .arg("-DOTHER_PLATFORM")
+                .arg(format!("-I{}", src.display()))
+                .arg("-ivfsoverlay")
+                .arg(root.join("vfs.json"))
+                .arg(src.join("user.cpp"))
+                .arg(src.join("impl.cpp"))
+                .arg("-o")
+                .arg(root.join("prog-other"))
+                .output()
+                .unwrap();
+            panic!(
+                "{tag}: run did not refuse (rc 0); other-platform link {:?}:\n{}\npatch:\n{patch}",
+                out.status.code(),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        assert_eq!(rc, 2, "{tag}: stdout={so}\nstderr={se}");
+        assert!(se.contains("closure_gap:") && se.contains("win/impl.inc"), "{tag}: {se}");
+        assert!(!root.join("final.patch").exists(), "{tag}: refused run must emit no patch");
+    }
+}
+
+/// Declaring `win` under `--unobserved` allows the Linux configuration to run,
+/// leaves `win/impl.inc` untouched, lists it in `summary.json`, and produces a
+/// linking post-image for the observed configuration.
+#[test]
+fn unobserved_inc_file_is_untouched_and_reported() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let impl_cpp = "#include \"h.h\"\n#ifdef OTHER_PLATFORM\n#include \"win/impl.inc\"\n\
+                    #else\n#include \"unix/impl.inc\"\n#endif\n";
+    let inc =
+        "namespace legacy {\nint used_one() { return 40; }\nint unused_one() { return 2; }\n}\n";
+    let (root, src, rc, so, se) = run_closure_case(
+        "cg-inc-unobserved",
+        &[
+            ("h.h", h),
+            ("user.cpp", user),
+            ("impl.cpp", impl_cpp),
+            ("unix/impl.inc", inc),
+            ("win/impl.inc", inc),
+        ],
+        &["user.cpp", "impl.cpp"],
+        &[],
+        &["win"],
+    );
+    assert_eq!(rc, 0, "stdout={so}\nstderr={se}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("unix/impl.inc"), "observed unix/impl.inc must move:\n{patch}");
+    assert!(!patch.contains("win/impl.inc"), "unobserved win/impl.inc must be untouched:\n{patch}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_u64(&summary, "unobserved_count"), Some(1));
+    let unobs = strs(&summary, "unobserved_files");
+    assert_eq!(unobs.len(), 1);
+    assert!(unobs[0].ends_with("win/impl.inc"), "{unobs:?}");
+    assert_eq!(compile_and_link(&root, &src, &["user.cpp", "impl.cpp"], true), 0);
+}
+
+/// Unread owned headers (`.h`/`.def`) are counted and listed in `summary.json`
+/// without refusing the run.
+#[test]
+fn unread_owned_header_is_reported_without_refusal() {
+    let h = "#pragma once\nnamespace legacy {\ninline int used() { return 40; }\n}\n";
+    let unused_h =
+        "#pragma once\nnamespace legacy {\ninline int never_included() { return 1; }\n}\n";
+    let unused_def = "HANDLE_ITEM(Foo)\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used() == 40 ? 0 : 1; }\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-unread-headers",
+        &[("h.h", h), ("unused.h", unused_h), ("items.def", unused_def), ("user.cpp", user)],
+        &["user.cpp"],
+        &[],
+        &[],
+    );
+    assert_eq!(rc, 0, "unread headers must not refuse (stdout={so}\nstderr={se})");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    assert_eq!(get_u64(&summary, "unobserved_count"), Some(0));
+    assert_eq!(get_u64(&summary, "unread_owned_headers_count"), Some(2));
+    let unread = strs(&summary, "unread_owned_headers");
+    assert_eq!(unread.len(), 2, "{unread:?}");
+    assert!(unread.iter().any(|p| p.ends_with("unused.h")), "{unread:?}");
+    assert!(unread.iter().any(|p| p.ends_with("items.def")), "{unread:?}");
 }
 
 /// An owned header declaration whose definition lives outside `--owned` stays
@@ -165,7 +312,7 @@ fn s2_stayer_reports_decl_file_in_stay_explain() {
     let user =
         "#include \"h.h\"\nint main() { return legacy::external_fn() + legacy::mover() - 42; }\n";
     let (root, src, rc, so, se) =
-        run_closure_case("cg-s2-decl", &[("h.h", h), ("user.cpp", user)], &["user.cpp"], &[]);
+        run_closure_case("cg-s2-decl", &[("h.h", h), ("user.cpp", user)], &["user.cpp"], &[], &[]);
     assert_eq!(rc, 0, "stdout={so}\nstderr={se}");
     let ext = root.join("ext.cpp");
     fs::write(&ext, "namespace legacy { int external_fn() { return 41; } }\n").unwrap();
@@ -193,4 +340,183 @@ fn s2_stayer_reports_decl_file_in_stay_explain() {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(proc::program(&prog).status().unwrap().code(), Some(0));
+}
+
+/// An uncompiled owned `.cc` defining file must refuse the run.
+#[test]
+fn uncompiled_owned_cc_defining_file_refuses() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-cc-refuse",
+        &[("h.h", h), ("user.cpp", user), ("def.cc", def)],
+        &["user.cpp"],
+        &[],
+        &[],
+    );
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("def.cc"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// An uncompiled owned `.c` file must refuse the run.
+#[test]
+fn uncompiled_owned_c_file_refuses() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let c = "int legacy_c_helper(void) { return 0; }\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-c-refuse",
+        &[("h.h", h), ("user.cpp", user), ("def.cpp", def), ("plat.c", c)],
+        &["user.cpp", "def.cpp"],
+        &[],
+        &[],
+    );
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("plat.c"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// A defining file present in the compilation database but deselected by
+/// `--only` is not compiled by the run and must refuse.
+#[test]
+fn defining_unit_deselected_by_only_refuses() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let root = test_root("cg-only-deselect");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("user.cpp"), user).unwrap();
+    fs::write(src.join("def.cpp"), def).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["user.cpp", "def.cpp"]);
+    let mut args = os(&["migrate", "run", "--db"]);
+    args.push(cdb.as_os_str().into());
+    args.extend(os(&["--only", "user.cpp", "--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.as_os_str().into());
+    for (flag, name) in [
+        ("--store", "store"),
+        ("--rounds-dir", "rounds"),
+        ("--summary", "summary.json"),
+        ("--vfs", "vfs.json"),
+        ("--patch", "final.patch"),
+    ] {
+        args.push(flag.into());
+        args.push(root.join(name).into_os_string());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (rc, so, se) = run_slip_env(&args, Some("1"));
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("def.cpp"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// A symlinked `.cpp` file pointing to an already-compiled owned file
+/// canonicalizes via `real_path` to the compiled path and is not falsely
+/// refused as uncompiled.
+#[cfg(unix)]
+#[test]
+fn symlink_to_compiled_owned_file_resolves_via_real_path() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n";
+    let root = test_root("cg-symlink-canon");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("user.cpp"), user).unwrap();
+    fs::write(src.join("def.cpp"), def).unwrap();
+    std::os::unix::fs::symlink(src.join("def.cpp"), src.join("alias.cpp")).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["user.cpp", "def.cpp"]);
+    let mut args = os(&["migrate", "run", "--db"]);
+    args.push(cdb.as_os_str().into());
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.as_os_str().into());
+    for (flag, name) in [
+        ("--store", "store"),
+        ("--rounds-dir", "rounds"),
+        ("--summary", "summary.json"),
+        ("--vfs", "vfs.json"),
+        ("--patch", "final.patch"),
+    ] {
+        args.push(flag.into());
+        args.push(root.join(name).into_os_string());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (rc, so, se) = run_slip_env(&args, Some("1"));
+    assert_eq!(rc, 0, "symlink to compiled def.cpp must not refuse: stdout={so}\nstderr={se}");
+    assert!(root.join("final.patch").exists());
+}
+
+/// A compile-database unit deselected by `--only` belongs to an observed
+/// configuration and must refuse even if covered by `--unobserved`.
+#[test]
+fn closure_unobserved_database_unit_does_not_escape_closure_check() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let root = test_root("cg-unobs-cdb-unit");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("user.cpp"), user).unwrap();
+    fs::write(src.join("def.cpp"), def).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["user.cpp", "def.cpp"]);
+    let mut args = os(&["migrate", "run", "--db"]);
+    args.push(cdb.as_os_str().into());
+    args.extend(os(&["--only", "user.cpp", "--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.as_os_str().into());
+    args.push("--unobserved".into());
+    args.push(src.join("def.cpp").into_os_string());
+    for (flag, name) in [
+        ("--store", "store"),
+        ("--rounds-dir", "rounds"),
+        ("--summary", "summary.json"),
+        ("--vfs", "vfs.json"),
+        ("--patch", "final.patch"),
+    ] {
+        args.push(flag.into());
+        args.push(root.join(name).into_os_string());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (rc, so, se) = run_slip_env(&args, Some("1"));
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("def.cpp"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// `--unobserved src/win` covers paths under `win/`, not a sibling directory
+/// whose name merely starts with `win` (`winx/impl.inc`).
+#[test]
+fn closure_unobserved_prefix_does_not_cover_name_sibling() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let impl_cpp = "#include \"h.h\"\n#ifdef OTHER_PLATFORM\n#include \"winx/impl.inc\"\n\
+                    #else\n#include \"unix/impl.inc\"\n#endif\n";
+    let inc =
+        "namespace legacy {\nint used_one() { return 40; }\nint unused_one() { return 2; }\n}\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-unobs-prefix-boundary",
+        &[
+            ("h.h", h),
+            ("user.cpp", user),
+            ("impl.cpp", impl_cpp),
+            ("unix/impl.inc", inc),
+            ("winx/impl.inc", inc),
+            ("win/README.md", "other platform\n"),
+        ],
+        &["user.cpp", "impl.cpp"],
+        &[],
+        &["win"],
+    );
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("winx/impl.inc"), "{se}");
+    assert!(!root.join("final.patch").exists());
 }

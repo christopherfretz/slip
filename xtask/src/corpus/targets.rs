@@ -66,6 +66,7 @@ const KEYS: &[&str] = &[
     "owned",
     "readonly",
     "rebuilt",
+    "unobserved",
     "tier",
     "state",
     "max_rounds",
@@ -119,6 +120,7 @@ pub struct Target {
     pub owned: Vec<String>,
     pub readonly: Vec<String>,
     pub rebuilt: Vec<String>,
+    pub unobserved: Vec<String>,
     pub tier: String,
     pub state: String,
     /// Why a `parked` target is parked, and until what (both required for
@@ -378,13 +380,14 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
             })
         })
     };
-    let (tests, closure_targets, only, owned, readonly, rebuilt, moved, stayed) = (
+    let (tests, closure_targets, only, owned, readonly, rebuilt, unobserved, moved, stayed) = (
         list("tests"),
         list("closure_targets"),
         list("only"),
         list("owned"),
         list("readonly"),
         list("rebuilt"),
+        list("unobserved"),
         list("moved"),
         list("stayed"),
     );
@@ -522,6 +525,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
         owned,
         readonly,
         rebuilt,
+        unobserved,
         tier,
         state,
         why,
@@ -1059,6 +1063,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         owned: paths(&t.owned),
         readonly: paths(&t.readonly),
         rebuilt: paths(&t.rebuilt),
+        unobserved: paths(&t.unobserved),
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
@@ -1270,6 +1275,12 @@ pub fn line(point: &Value, result: Option<&Value>) -> String {
     // WP-404: completeness, the last round's movers over its movers and stayers.
     let (movers, stayers) = (num(point, "movers"), num(point, "stayers"));
     put("moved_owned", movers.zip(stayers).map(|(m, s)| migrate::moved_text(m, s)));
+    if let Some(count) = num(point, "unobserved_count") {
+        put("unobserved", Some(count.to_string()));
+    }
+    if let Some(count) = num(point, "unread_owned_headers_count") {
+        put("unread_headers", Some(count.to_string()));
+    }
     if let Some(count) = num(point, "residue_count") {
         put("residue_sites", Some(count.to_string()));
     }
@@ -2410,6 +2421,18 @@ state = \"planned\"
         }
         assert!(!l.contains("unjudged"), "{l}");
         assert_eq!(moved_pct(Some(0), Some(0)), None);
+
+        let with_unobs = json::parse(
+            br#"{"target":"lib-support-slice","commit":"abc","kiln_pin":"def","rounds":2,"stop_reason":"refusal_free","status":"ok",
+                "totals":{"total":10,"wrong":0,"verified":10,"verified_by_outcome":0,"refused":0,"verify_rejected":0,
+                "clang_rejected":0,"unchanged":0,"indeterminate":0},
+                "movers_round1":200,"movers_final":195,"movers":195,"stayers":5,"unobserved_count":19,"unread_owned_headers_count":4,
+                "pins_added":1,"wall_ns":61000000000}"#,
+        )
+        .unwrap();
+        let lu = line(&with_unobs, None);
+        assert!(lu.contains("unobserved=19"), "{lu}");
+        assert!(lu.contains("unread_headers=4"), "{lu}");
     }
 
     #[test]

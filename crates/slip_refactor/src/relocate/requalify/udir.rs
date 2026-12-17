@@ -43,21 +43,24 @@ use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsRef};
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, QualStep, REF_INEXACT, REF_UNRESOLVED, RefRole, WrittenRefId,
 };
+use slip_kiln::kiln::requal::{RequalSession, respell_admissible_projected};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_kiln::ranges::{FileRange, Tier, file_range, token_range_or_why};
-use slip_model::Digest;
-use slip_model::edits::{Piece, Side as InsertSide};
+use slip_kiln::sites::{Located, Sites};
+use slip_model::edits::{Piece, Reason, Side as InsertSide, Stance, tiers};
 use slip_model::migrate::{
     BASIS_EXT_DIRECTIVE_FALLBACK, BASIS_EXT_DIRECTIVES, BasisLookup, BasisPartLoader,
     DirectiveAfter, DirectiveDecisions, DirectiveFallback, MigrateRule,
 };
 use slip_model::transform::FileClass;
+use slip_model::{Digest, FileRef};
 
 use super::retained::namespace_projection;
 use super::rows::{Classifier, RowsOut};
 use super::rows_error;
-use super::world::World;
+use super::world::{Side, World};
+use crate::relocate::blocks::MigrateClaimBuilder;
 use crate::relocate::{FileCache, NsCache, is_synthetic_or_invalid};
 
 /// Bound on a target name's length.
@@ -144,17 +147,114 @@ fn visibility_refusal(
     (path, offset): (&[u8], u32),
     subjects: &[(Digest, String)],
 ) -> Result<UdirEdit, String> {
-    let range =
-        file_range(unit, at, at).filter(|range| range.tier == Tier::File).ok_or_else(|| {
-            let path = String::from_utf8_lossy(path);
-            format!("directive_visibility_unknown: no file token at {path}+{offset}")
-        })?;
+    let range = visibility_site(unit, at, path, u64::from(offset))?;
     Ok(UdirEdit::RefuseVisibility {
         file: range.file,
         lo: u64::from(range.lo),
         hi: u64::from(range.hi),
         subjects: subjects.to_vec(),
     })
+}
+
+fn visibility_site(
+    unit: &Unit<'_>,
+    at: Loc,
+    path: &[u8],
+    offset: u64,
+) -> Result<FileRange, String> {
+    file_range(unit, at, at).filter(|range| range.tier == Tier::File).ok_or_else(|| {
+        let path = String::from_utf8_lossy(path);
+        format!("directive_visibility_unknown: no file token at {path}+{offset}")
+    })
+}
+
+/// A directive carried into the new root can lose the lexical path to a
+/// retained nominee even when U1 has no moved nomination to emit. Unless the
+/// plan writes its target or Kiln proves the written target still binds, pin
+/// the movers responsible for renaming its opening.
+pub(super) fn refuse_unwritten_moved_targets(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    world: &mut World<'_>,
+    image: (&AfterImage, &DirectiveSites),
+    sites: &Sites<'_, '_>,
+    builder: &mut MigrateClaimBuilder,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+) -> Result<(), String> {
+    let (after_image, directive_sites) = image;
+    if directive_sites.is_empty() {
+        return Ok(());
+    }
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let terminals = std::cell::OnceCell::new();
+    let projection = std::cell::OnceCell::new();
+    let old_root = rule.from.last().ok_or("migrate rule `from` is empty")?;
+    for (&d, (path, off)) in directive_sites {
+        if world.side(d) != Side::M
+            || after_image.get(&d).is_some_and(|a| {
+                matches!(a.after, DirectiveAfter::Retarget | DirectiveAfter::RefuseVisibility)
+            })
+        {
+            continue;
+        }
+        let Some(nominee) = ast.using_target(d) else { continue };
+        let primary = ast.primary_context(nominee);
+        if ast.redecls_of(primary).any(|opening| world.opening_sides(opening).1) {
+            continue;
+        }
+        let terminals = terminals.get_or_init(|| directive_targets(unit));
+        if let Some(WrittenNomination { names: written, rooted, whole: range, .. }) =
+            terminals.get(&d).and_then(|&id| written_nomination(unit, id))
+        {
+            if rooted
+                || builder
+                    .stances_at(range.file, u64::from(range.lo), u64::from(range.hi))
+                    .iter()
+                    .any(|s| matches!(s, Stance::Replace | Stance::Refuse))
+            {
+                continue;
+            }
+            let view = projection.get_or_init(|| {
+                let [new_root] = rule.to.as_slice() else { return None };
+                let new_root = std::str::from_utf8(new_root).ok()?;
+                namespace_projection(unit, world, ast.symbols().intern(new_root))
+            });
+            if view.as_ref().is_some_and(|v| {
+                v.split_directive_respelling(d, &written, false).ok().flatten()
+                    == Some(NsRef::Real(primary))
+            }) {
+                continue;
+            }
+        }
+
+        let root = world.root_of(d).ok_or("moved directive has no root opening")?;
+        let name = ast.decl_extent(root).ok_or("moved directive root has no extent")?.name;
+        let Located::At { file, lo, hi, .. } = sites.name_token(name, old_root) else {
+            return Err("moved directive root has no rename token".to_owned());
+        };
+        let pins = builder
+            .replace_subjects_at(file, lo, hi)
+            .ok_or("moved directive root has no replacement claim")?
+            .to_vec();
+        let loc = ast.decls.get(d).loc();
+        let at = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+        let FileRange { file, lo, hi, .. } = visibility_site(unit, at, path, *off)?;
+        let reason = Reason::DirectiveVisibilityUnknown;
+        builder.push_refuse(
+            file,
+            u64::from(lo),
+            u64::from(hi),
+            reason,
+            pins.clone(),
+            pins,
+            tiers::T0,
+            None,
+            files,
+        )?;
+        builder.add_counter("m4.rq.refused.directive_visibility_unknown", 1);
+    }
+    Ok(())
 }
 
 /// The after-image directive set of `unit` from the basis (module docs).
@@ -249,7 +349,7 @@ pub(super) fn after_image<L: BasisPartLoader>(
             *old_site = targets
                 .get(&d)
                 .and_then(|&terminal| written_nomination(unit, terminal))
-                .map(|(_, _, range)| range);
+                .map(|nomination| nomination.whole);
         }
         if let Some(edit) = edit {
             out.insert(d, Applied { after, edit });
@@ -506,12 +606,16 @@ fn pair_edit(
     })
 }
 
+struct WrittenNomination {
+    names: Vec<Symbol>,
+    rooted: bool,
+    whole: FileRange,
+    leader: FileRange,
+}
+
 /// The written path and its common tier-0 edit range. Contiguous names can
 /// be replaced without removing text such as comments between components.
-fn written_nomination(
-    unit: &Unit<'_>,
-    terminal: WrittenRefId,
-) -> Option<(Vec<Symbol>, bool, FileRange)> {
+fn written_nomination(unit: &Unit<'_>, terminal: WrittenRefId) -> Option<WrittenNomination> {
     let ast = unit.ast();
     let refs = &ast.written_refs;
     let mut current = terminal;
@@ -552,7 +656,67 @@ fn written_nomination(
         first.lo
     };
     names.reverse();
-    Some((names, rooted, FileRange { lo, hi: last.hi, ..first }))
+    Some(WrittenNomination {
+        names,
+        rooted,
+        whole: FileRange { lo, hi: last.hi, ..first },
+        leader: first,
+    })
+}
+
+/// The split already represents WP-5136 whole-renamed nominations. Use that
+/// representation only when Kiln certifies the exact spelling this plan writes.
+pub(super) fn certified_retargets(
+    unit: &Unit<'_>,
+    session: &RequalSession<'_, '_>,
+    retargets: &[(DeclId, &UdirEdit)],
+) -> Option<HashSet<WrittenRefId>> {
+    if retargets.is_empty() {
+        return Some(HashSet::new());
+    }
+    let targets = directive_targets(unit);
+    retargets
+        .iter()
+        .map(|&(decl, edit)| {
+            let terminal = *targets.get(&decl)?;
+            retarget_matches_projection(unit, session, terminal, edit).then_some(terminal)
+        })
+        .collect()
+}
+
+fn retarget_matches_projection(
+    unit: &Unit<'_>,
+    session: &RequalSession<'_, '_>,
+    terminal: WrittenRefId,
+    edit: &UdirEdit,
+) -> bool {
+    let UdirEdit::Retarget { file, lo, hi, pieces, pair } = edit else { return false };
+    let Some(WrittenNomination { names, rooted, whole, leader }) =
+        written_nomination(unit, terminal)
+    else {
+        return false;
+    };
+    let Ok(replaced) = u8::try_from(names.len()) else { return false };
+    let Ok(path) =
+        respell_admissible_projected(session, terminal, replaced, pair.is_some() || rooted)
+    else {
+        return false;
+    };
+    if pair.is_some() {
+        return (*file, *lo, *hi) == (whole.file, u64::from(whole.lo), u64::from(whole.hi))
+            && *pieces == new_nomination(unit, &path);
+    }
+    // The retained session has a single-component root rule. This retarget
+    // replaces one identifier and preserves the original rooting and suffix.
+    let [Piece::Identifier { text, key: None }] = pieces.as_slice() else { return false };
+    let ([first, suffix @ ..], [_, written_suffix @ ..]) = (path.as_slice(), names.as_slice())
+    else {
+        return false;
+    };
+    let symbols = unit.ast().symbols();
+    (*file, *lo, *hi) == (leader.file, u64::from(leader.lo), u64::from(leader.hi))
+        && symbols.as_str(*first).as_bytes() == text
+        && suffix == written_suffix
 }
 
 /// Distinguish a missing component from ambiguity or a different binding.
@@ -655,7 +819,8 @@ fn prove_old_leg(
     new_path: &[Symbol],
 ) -> Option<OldLeg> {
     let ast = unit.ast();
-    let (old, global, range) = written_nomination(unit, terminal)?;
+    let WrittenNomination { names: old, rooted: global, whole: range, .. } =
+        written_nomination(unit, terminal)?;
     let nominee = ast.using_target(directive)?;
     let retained = view.split_directive_respelling(directive, &old, global).ok()?;
     if retained == Some(NsRef::Real(ast.first(nominee))) {
@@ -894,6 +1059,57 @@ mod tests {
     use slip_kiln::{ParseOptions, tree::Tree};
 
     #[test]
+    fn a_planned_retarget_requires_the_exact_whole_renamed_nomination() {
+        let source = b"namespace legacy { namespace inner { int moves(); } }\n\
+                       namespace legacy { int stays(); }\n\
+                       using namespace legacy;\nusing namespace legacy::inner;\n";
+        let scratch = Scratch::in_test_root_or_temp("retarget-nomination").unwrap();
+        let tree = Tree::new(&scratch, "projection", &[("main.cpp", source)]).unwrap();
+        let observer = tree.observer("main.cpp", "c++20", &["-fclang-compat=19"]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let (_, result) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let acme = ast.symbols().intern("acme");
+                let root = ast.namespace_defs().find(|op| op.parent == ast.tu).unwrap();
+                let session = RequalSession::with_retained_openings(
+                    ast,
+                    unit.sm(),
+                    unit.pp_record().unwrap(),
+                    &[root.decl],
+                    acme,
+                    &[],
+                )
+                .unwrap();
+                let mut checks = Vec::new();
+                for &terminal in directive_targets(unit).values() {
+                    let site = written_nomination(unit, terminal).unwrap();
+                    let (file, lo, hi) =
+                        (site.leader.file, u64::from(site.leader.lo), u64::from(site.leader.hi));
+                    let edit = |text: &[u8], hi| UdirEdit::Retarget {
+                        file,
+                        lo,
+                        hi,
+                        pieces: vec![Piece::Identifier { text: text.to_vec(), key: None }],
+                        pair: None,
+                    };
+                    let matched =
+                        |edit| retarget_matches_projection(unit, &session, terminal, &edit);
+                    checks.push((site.names.len(), matched(edit(b"acme", hi))));
+                    assert!(!matched(edit(b"other", hi)));
+                    assert!(!matched(edit(b"acme", hi + 1)));
+                }
+                checks.sort_unstable();
+                assert_eq!(checks, [(1, false), (2, true)]);
+            })
+            .unwrap();
+        result.unwrap();
+    }
+
+    #[test]
     fn missing_written_alias_does_not_hide_the_canonical_nominee() {
         let source = b"namespace legacy { namespace inner { int stays(); } }\n\
                        namespace legacy { namespace route = inner; }\n\
@@ -919,7 +1135,7 @@ mod tests {
                     .find_map(|(id, row)| {
                         (row.role == RefRole::UsingDirective
                             && written_nomination(unit, id)
-                                .is_some_and(|(names, _, _)| names == [route]))
+                                .is_some_and(|nomination| nomination.names == [route]))
                         .then_some(row.enclosing)
                         .flatten()
                     })

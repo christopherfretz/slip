@@ -44,21 +44,45 @@ use crate::transform::run::{Bounded, Finished, run_measured, run_sampled};
 pub const USAGE: &str = "\
 usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
-               [--only <substring>]… [--max-rounds <n>] [--residue-budget <n>] [-j <n>]
-               [--slip <path>] [--verify-timeout <seconds>] [--keep]";
+               [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
+               [--residue-budget <n>] [-j <n>] [--slip <path>]
+               [--verify-timeout <seconds>] [--keep]";
 
 /// Default maximum migration rounds (`docs/wp/WP-272.md` Scope 1). WP-295
 /// (conv-plan-2 §2): 8, so that a run reaches its fixed point; a run that stops on
 /// `max_rounds` is recorded `unfinished`, a measurement and not a result.
 pub const DEFAULT_MAX_ROUNDS: u64 = 8;
 
-/// Default `--owned` list for `llvm` (`docs/design/notes/195ka-h-at-fold-names-macros.md`
-/// §5, §6.2; `spec/harness.md` §6.6): whole `src/llvm` tree (with `build` as
-/// `--rebuilt` when present).
-pub const LLVM_DEFAULT_OWNED: [&str; 1] = ["src/llvm"];
+/// Default `--only` list for `llvm` (`spec/harness.md` §6.6): `lib/Support` and
+/// its link-closure dependency `lib/Demangle`, matching `[lib-support-slice]`.
+pub const LLVM_DEFAULT_ONLY: [&str; 2] = ["llvm/lib/Support/", "llvm/lib/Demangle/"];
 
-/// Default `--readonly` list for `llvm` (`spec/harness.md` §6.6): empty.
-pub const LLVM_DEFAULT_READONLY: [&str; 0] = [];
+/// Default `--owned` list for `llvm` (`spec/harness.md` §6.6): the closed
+/// header and source set of `[lib-support-slice]` (with `build` as `--rebuilt`
+/// when present) so the run-level closure check sees no uncompiled owned sources.
+pub const LLVM_DEFAULT_OWNED: [&str; 6] = [
+    "src/llvm/include/llvm/ADT",
+    "src/llvm/include/llvm/Config",
+    "src/llvm/include/llvm/Demangle",
+    "src/llvm/include/llvm/Support",
+    "src/llvm/lib/Demangle",
+    "src/llvm/lib/Support",
+];
+
+/// Default `--readonly` list for `llvm` (`spec/harness.md` §6.6): third-party
+/// C subtrees under `lib/Support`.
+pub const LLVM_DEFAULT_READONLY: [&str; 2] =
+    ["src/llvm/lib/Support/BLAKE3", "src/llvm/lib/Support/rpmalloc"];
+
+/// Default `--unobserved` list for `llvm` (`spec/harness.md` §6.6): owned
+/// platform-gated subtrees under `lib/Support` (Windows `.inc`, non-host
+/// BLAKE3/rpmalloc C files) outside the configurations this compile database
+/// observes, matching `[lib-support-slice]`.
+pub const LLVM_DEFAULT_UNOBSERVED: [&str; 3] = [
+    "src/llvm/lib/Support/Windows",
+    "src/llvm/lib/Support/BLAKE3",
+    "src/llvm/lib/Support/rpmalloc",
+];
 
 /// Bound on one `clang -fsyntax-only` invocation, matching §6.5 check 4.
 const CLANG_TIMEOUT: Duration = Duration::from_mins(2);
@@ -76,6 +100,7 @@ pub struct Options {
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
+    pub unobserved: Vec<PathBuf>,
     pub only: Vec<String>,
     /// The database is a whole target slice.
     pub closed_world: bool,
@@ -464,6 +489,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut owned: Vec<PathBuf> = Vec::new();
     let mut readonly: Vec<PathBuf> = Vec::new();
     let mut rebuilt: Vec<PathBuf> = Vec::new();
+    let mut unobserved: Vec<PathBuf> = Vec::new();
     let mut only: Vec<String> = Vec::new();
     let mut max_rounds: Option<u64> = None;
     let mut residue_budget: Option<u64> = None;
@@ -482,6 +508,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--owned" => owned.push(PathBuf::from(value()?)),
             "--readonly" => readonly.push(PathBuf::from(value()?)),
             "--rebuilt" => rebuilt.push(PathBuf::from(value()?)),
+            "--unobserved" => unobserved.push(PathBuf::from(value()?)),
             "--only" => only.push(value()?),
             "--max-rounds" if max_rounds.is_none() => {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
@@ -529,7 +556,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
         return Err(format!("`--from` and `--to` must differ (`{from}`)"));
     }
     if corpus == "llvm" && only.is_empty() {
-        only.push("llvm/lib/Support/".to_owned());
+        only.extend(LLVM_DEFAULT_ONLY.iter().map(|s| (*s).to_owned()));
     }
     Ok((
         corpus,
@@ -539,6 +566,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             owned,
             readonly,
             rebuilt,
+            unobserved,
             only,
             max_rounds: max_rounds.unwrap_or(DEFAULT_MAX_ROUNDS),
             residue_budget: residue_budget.unwrap_or(0),
@@ -569,8 +597,9 @@ fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, String> {
 /// Resolves owned, readonly, and rebuilt paths for `corpus` under `layout`.
 ///
 /// Relative paths resolve under `<corpus>` (`layout.dir`), matching `corpus survey`.
-/// For `llvm`, omitting `--owned` defaults to `src/llvm`, omitting `--readonly`
-/// defaults to empty, and omitting `--rebuilt` adds `<corpus>/build` iff it exists.
+/// For `llvm`, omitting `--owned` defaults to [`LLVM_DEFAULT_OWNED`] (and
+/// omitting `--readonly` alongside it defaults to [`LLVM_DEFAULT_READONLY`]),
+/// and omitting `--rebuilt` adds `<corpus>/build` iff it exists.
 /// Resolved `(owned, readonly, rebuilt)` directory lists.
 pub type ResolvedOwnership = (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>);
 
@@ -591,17 +620,33 @@ pub fn resolve_ownership(
     } else {
         opts.owned.iter().map(|p| resolve(p)).collect()
     };
-    let readonly: Vec<PathBuf> = if opts.readonly.is_empty() && corpus == "llvm" {
-        LLVM_DEFAULT_READONLY.iter().map(|s| resolve(Path::new(s))).collect()
-    } else {
-        opts.readonly.iter().map(|p| resolve(p)).collect()
-    };
+    let readonly: Vec<PathBuf> =
+        if opts.readonly.is_empty() && opts.owned.is_empty() && corpus == "llvm" {
+            LLVM_DEFAULT_READONLY.iter().map(|s| resolve(Path::new(s))).collect()
+        } else {
+            opts.readonly.iter().map(|p| resolve(p)).collect()
+        };
     let rebuilt: Vec<PathBuf> = if opts.rebuilt.is_empty() {
         if layout.build.is_dir() { vec![layout.build.clone()] } else { Vec::new() }
     } else {
         opts.rebuilt.iter().map(|p| resolve(p)).collect()
     };
     Ok((owned, readonly, rebuilt))
+}
+
+/// Resolves `--unobserved` paths for `corpus` under `layout`.
+///
+/// For `llvm`, omitting both `--owned` and `--unobserved` defaults to
+/// [`LLVM_DEFAULT_UNOBSERVED`], matching `[lib-support-slice]`.
+pub fn resolve_unobserved(corpus: &str, layout: &Layout, opts: &Options) -> Vec<PathBuf> {
+    let resolve = |p: &Path| {
+        if p.is_absolute() { p.to_path_buf() } else { layout.dir.join(p) }
+    };
+    if opts.unobserved.is_empty() && opts.owned.is_empty() && corpus == "llvm" {
+        LLVM_DEFAULT_UNOBSERVED.iter().map(|s| resolve(Path::new(s))).collect()
+    } else {
+        opts.unobserved.iter().map(|p| resolve(p)).collect()
+    }
 }
 
 /// Sanitizes a namespace spelling for result filenames (`foo::bar` -> `foo_bar`).
@@ -733,6 +778,7 @@ pub fn run_recorded(
     }
     rename::check_database(&layout.database()).map_err(e)?;
     let (owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
+    let unobserved = resolve_unobserved(&c.name, &layout, opts);
     let slip =
         slip_run::find_slip(repo, opts.slip.as_deref(), env.target_dir.as_deref()).map_err(e)?;
     let slip_bytes =
@@ -768,7 +814,8 @@ pub fn run_recorded(
         }
     };
 
-    let mut selection = selection_json(repo, &layout, opts, &owned, &readonly, &rebuilt);
+    let mut selection =
+        selection_json(repo, &layout, opts, &owned, &readonly, &rebuilt, &unobserved);
     let commit = git_head(repo);
     let kiln_pin = git_kiln_pin(repo);
     let (result, history, target) = match record {
@@ -796,6 +843,7 @@ pub fn run_recorded(
         &owned,
         &readonly,
         &rebuilt,
+        &unobserved,
         &slip,
         &slip_digest,
         &selection,
@@ -885,6 +933,7 @@ fn selection_json(
     owned: &[PathBuf],
     readonly: &[PathBuf],
     rebuilt: &[PathBuf],
+    unobserved: &[PathBuf],
 ) -> Value {
     let relative = |paths: &[PathBuf]| -> Value {
         Value::Array(
@@ -902,6 +951,9 @@ fn selection_json(
         ("max_rounds", u64_val(opts.max_rounds)),
         ("closed_world", Value::Bool(opts.closed_world)),
     ];
+    if !unobserved.is_empty() {
+        fields.push(("unobserved", relative(unobserved)));
+    }
     // Only a run that has them records them: the curve's selection is as
     // it was.
     if let Some(policy) = &opts.policy {
@@ -968,6 +1020,7 @@ fn execute_run(
     owned: &[PathBuf],
     readonly: &[PathBuf],
     rebuilt: &[PathBuf],
+    unobserved: &[PathBuf],
     slip: &Path,
     slip_digest: &str,
     selection: &Value,
@@ -1015,7 +1068,7 @@ fn execute_run(
         layout.src.clone().into(),
     ];
     if opts.closed_world {
-        m_args.push("--closed-world".into());
+        m_args.extend(["--closed-world".into(), "--placement-assumptions".into()]);
     }
     for p in owned {
         m_args.extend(["--owned".into(), p.into()]);
@@ -1025,6 +1078,9 @@ fn execute_run(
     }
     for p in rebuilt {
         m_args.extend(["--rebuilt".into(), p.into()]);
+    }
+    for p in unobserved {
+        m_args.extend(["--unobserved".into(), p.into()]);
     }
     for o in &opts.only {
         m_args.extend(["--only".into(), o.into()]);
@@ -1534,7 +1590,7 @@ fn execute_run(
         &format!(
             "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
              refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
-             clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} {}",
+             clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}",
             totals.total,
             moved_text(summary.pins.movers, summary.pins.stayers),
             totals.wrong,
@@ -1547,6 +1603,8 @@ fn execute_run(
             totals.clang_rejected,
             totals.unchanged,
             totals.indeterminate,
+            summary.unobserved_files.len(),
+            summary.unread_owned_headers.len(),
             premise_text(opts.closed_world, Some(selection)),
         ),
     );
@@ -1650,7 +1708,29 @@ fn execute_run(
         ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
         ("moved_pct", summary.pins.moved_pct().map_or(Value::Null, Value::Float)),
+        (
+            "unobserved_files",
+            relative_json(
+                &Value::Array(summary.unobserved_files.iter().cloned().map(Value::Str).collect()),
+                &prefixes,
+            ),
+        ),
+        ("unobserved_count", u64_val(summary.unobserved_files.len() as u64)),
+        (
+            "unread_owned_headers",
+            relative_json(
+                &Value::Array(
+                    summary.unread_owned_headers.iter().cloned().map(Value::Str).collect(),
+                ),
+                &prefixes,
+            ),
+        ),
+        ("unread_owned_headers_count", u64_val(summary.unread_owned_headers.len() as u64)),
         ("stayer_census", summary.pins.stayer_census.clone()),
+        (
+            "assumptions",
+            summary.assumptions.as_ref().map_or(Value::Null, |a| relative_json(a, &prefixes)),
+        ),
         (
             "excluded_entries",
             obj(excluded_entries.into_iter().map(|(cause, n)| (cause, u64_val(n))).collect()),
@@ -1782,6 +1862,8 @@ fn execute_run(
         ("peak_rss", u64_val(rss.max)),
         ("peak_rss_max", u64_val(rss.max)),
         ("peak_rss_sum", u64_val(rss.sum)),
+        ("unobserved_count", u64_val(summary.unobserved_files.len() as u64)),
+        ("unread_owned_headers_count", u64_val(summary.unread_owned_headers.len() as u64)),
     ];
     history.extend(residue_fields);
     history.extend(summary.pins.fields());
@@ -2610,6 +2692,8 @@ struct MigrateSummary {
     pins: PinRecord,
     overlay_id: Option<String>,
     changed_files: Vec<String>,
+    unobserved_files: Vec<String>,
+    unread_owned_headers: Vec<String>,
     /// The `#line` directives apply wrote (WP-390); `None` from a slip that
     /// does not report them.
     line_directives: Option<u64>,
@@ -2619,6 +2703,9 @@ struct MigrateSummary {
     /// The ordinary routes the paired-route rule judged alive (WP-406); `None` from a
     /// slip that does not report them.
     paired_routes: Option<u64>,
+    /// Placement A5/A6 assumptions summary emitted by `slip migrate run` (WP-449);
+    /// `None` from a slip that does not report them.
+    assumptions: Option<Value>,
     rounds_raw: Value,
     survey: PhaseMetrics,
     plan: PhaseMetrics,
@@ -2934,6 +3021,11 @@ fn summary_records(v: &Value, field: &str) -> Result<Value, String> {
     )
 }
 
+fn optional_summary_strings(v: &Value, field: &str) -> Result<Vec<String>, String> {
+    if get_field(v, field).is_some() { summary_strings(v, field) } else { Ok(Vec::new()) }
+}
+
+#[allow(clippy::too_many_lines, reason = "validates each field of the migrate summary JSON")]
 fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummary, String> {
     for field in ["tool_slip", "tool_kiln", "from", "to"] {
         summary_string(v, field)?;
@@ -2955,6 +3047,8 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         _ => return required(None, "overlay", "a string or null"),
     };
     let changed_files = summary_strings(v, "changed_files")?;
+    let unobserved_files = optional_summary_strings(v, "unobserved_files")?;
+    let unread_owned_headers = optional_summary_strings(v, "unread_owned_headers")?;
     let residue = parse_residue(v, residue_budget)?;
     if !residue.sites.is_empty() && overlay_id.is_none() {
         return Err("migration summary lists admitted residue without an overlay".to_owned());
@@ -2975,6 +3069,11 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         .transpose()?;
     let paired_routes =
         get_field(v, "paired_routes").map(|_| summary_number(v, "paired_routes")).transpose()?;
+    let assumptions = match get_field(v, "assumptions") {
+        None | Some(Value::Null) => None,
+        Some(obj @ Value::Object(_)) => Some(obj.clone()),
+        Some(_) => return required(None, "assumptions", "an object or null"),
+    };
     let rounds_raw = summary_records(v, "rounds")?;
     if members(&rounds_raw).is_none_or(|rounds| rounds.len() as u64 != rounds_run) {
         return Err("migration summary `rounds_run` does not match `rounds`".to_owned());
@@ -3020,10 +3119,13 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
         pins,
         overlay_id,
         changed_files,
+        unobserved_files,
+        unread_owned_headers,
         line_directives,
         line_shifting_edits,
         certified_sites,
         paired_routes,
+        assumptions,
         rounds_raw,
         survey: phase("survey")?,
         plan: phase("plan")?,

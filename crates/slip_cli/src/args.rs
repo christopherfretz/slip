@@ -474,11 +474,13 @@ pub struct MigrateSurveyArgs {
 pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
+    pub placement_assumptions: bool,
     pub from: OsString,
     pub to: OsString,
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
+    pub unobserved: Vec<PathBuf>,
     pub unlisted_readonly: bool,
     pub policy: Option<PathBuf>,
     pub max_rounds: u64,
@@ -611,6 +613,7 @@ const FLAGS: &[&str] = &[
     "--strict-strings",
     "--strict-patterns",
     "--closed-world",
+    "--placement-assumptions",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1466,12 +1469,14 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let own = [
         "--plan",
         "--closed-world",
+        "--placement-assumptions",
         "--db",
         "--from",
         "--to",
         "--owned",
         "--readonly",
         "--rebuilt",
+        "--unobserved",
         "--unlisted-readonly",
         "--policy",
         "--max-rounds",
@@ -1489,7 +1494,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only(
         args,
         &with_run_options(&own),
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
+        &["--db", "--only", "--owned", "--readonly", "--rebuilt", "--unobserved"],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
     let closed_world = values.flag("--closed-world");
@@ -1510,6 +1515,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
     let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
     let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
+    let unobserved: Vec<PathBuf> = values.all("--unobserved").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
     let policy = values.one("--policy").map(PathBuf::from);
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
@@ -1525,11 +1531,13 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
+        placement_assumptions: values.flag("--placement-assumptions"),
         from,
         to,
         owned,
         readonly,
         rebuilt,
+        unobserved,
         unlisted_readonly,
         policy,
         max_rounds,
