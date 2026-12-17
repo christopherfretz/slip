@@ -16,6 +16,7 @@ pub struct Findings {
 }
 
 #[derive(Debug, Default)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts folded across commands")]
 struct Transition {
     before: BTreeSet<String>,
     after: BTreeSet<String>,
@@ -24,6 +25,10 @@ struct Transition {
     guaranteed: bool,
     invalid: Option<&'static str>,
     subjects: BTreeSet<Digest>,
+    /// Some command defines or refers to the entity, or Kiln cannot show
+    /// that it does neither. Only an entity that no command of the closed
+    /// world defines or refers to can lose its unprovided name.
+    held: bool,
 }
 
 #[derive(Default, Debug)]
@@ -55,6 +60,12 @@ fn gather_names(image: &mut Image, keys: &BTreeSet<Digest>, pre: bool) -> bool {
         image.independent.insert(key, names);
     }
     valid
+}
+
+/// The actual symbol spellings of an unmatched group, for the witness file
+/// only. They name the entity that Kiln's records failed to pair.
+fn spellings(names: &BTreeSet<String>) -> String {
+    names.iter().map(String::as_str).collect::<Vec<_>>().join(" ")
 }
 
 impl Ledger {
@@ -104,12 +115,18 @@ impl Ledger {
                     continue;
                 }
                 self.refuse(
-                    format!("missing post-image ABI variant {} {}", key.0, key.2),
+                    format!(
+                        "missing post-image ABI variant {} {} {}",
+                        key.0,
+                        key.2,
+                        spellings(&before.names)
+                    ),
                     subjects,
                 );
                 continue;
             };
             let row = self.rows.entry((original, key.1, key.2)).or_default();
+            row.held |= !before.unreferenced_declaration || !after.unreferenced_declaration;
             let name_changed = before.names != after.names;
             let changed = name_changed || before.content_deps != after.content_deps;
             if row.before.is_empty() {
@@ -147,7 +164,13 @@ impl Ledger {
                 if group.unused_on_use && !group.emission.outside && !group.emission.uncertain {
                     continue;
                 }
-                self.refuse(format!("missing pre-image ABI variant {key} {variant}"), &pre.movers);
+                self.refuse(
+                    format!(
+                        "missing pre-image ABI variant {key} {variant} {}",
+                        spellings(&group.names)
+                    ),
+                    &pre.movers,
+                );
                 continue;
             }
             let row = self.additions.entry((key, member, variant)).or_default();
@@ -177,7 +200,11 @@ impl Ledger {
             if !row.changed {
                 continue;
             }
-            let missing = row.needs_object && !row.guaranteed;
+            // No object of a complete closed world defines or refers to a
+            // declaration that every command saw unreferenced and undefined.
+            // Its changed name binds nothing that can be linked here.
+            let released = complete && !row.held;
+            let missing = row.needs_object && !row.guaranteed && !released;
             if let Some(reason) = row
                 .invalid
                 .or(self
@@ -253,6 +280,69 @@ mod tests {
                 assert!(!findings.unassigned);
             }
         }
+    }
+
+    fn unreferenced(name: &str) -> Image {
+        let mut out = image("Ordinary", name, false, false);
+        out.groups.values_mut().next().unwrap().unreferenced_declaration = true;
+        out
+    }
+
+    /// WP-453 release rule: no command of a complete closed world defines or
+    /// refers to the declaration, so its changed name binds no object here.
+    #[test]
+    fn wp453_unreferenced_declaration_without_definition_is_released() {
+        let mut ledger = Ledger::default();
+        ledger.observe(unreferenced("old"), unreferenced("new"));
+        ledger.observe(unreferenced("old"), unreferenced("new"));
+        let found = ledger.finish();
+        assert!(found.reasons.is_empty(), "{found:?}");
+        assert!(found.pins.is_empty(), "{found:?}");
+    }
+
+    /// The release needs every command. A partial selection cannot show
+    /// that no other command refers to the declaration.
+    #[test]
+    fn wp453_release_requires_the_complete_closed_world() {
+        let mut ledger = Ledger::default();
+        ledger.observe(unreferenced("old"), unreferenced("new"));
+        let found = ledger.finish_with_coverage(false);
+        assert!(found.reasons.iter().any(|r| r.contains("no definition in closed world")));
+        assert_eq!(found.pins, BTreeSet::from([TYPE]));
+    }
+
+    /// A single referring command (either image) holds the declaration: its
+    /// object needs the name from a provider outside the closed world.
+    #[test]
+    fn wp453_one_reference_anywhere_keeps_the_missing_definition_refusal() {
+        for (pre_ref, post_ref) in [(true, false), (false, true), (true, true)] {
+            let mut ledger = Ledger::default();
+            ledger.observe(unreferenced("old"), unreferenced("new"));
+            let mut pre = unreferenced("old");
+            let mut post = unreferenced("new");
+            pre.groups.values_mut().next().unwrap().unreferenced_declaration = !pre_ref;
+            post.groups.values_mut().next().unwrap().unreferenced_declaration = !post_ref;
+            ledger.observe(pre, post);
+            let found = ledger.finish();
+            assert!(found.reasons.iter().any(|r| r.contains("no definition in closed world")));
+            assert_eq!(found.pins, BTreeSet::from([TYPE]));
+        }
+    }
+
+    /// The release replaces only the missing-definition reason. A changed C
+    /// name or an inconsistent transition still refuses.
+    #[test]
+    fn wp453_release_never_excuses_an_invalid_transition() {
+        let mut c = unreferenced("old");
+        c.groups.values_mut().next().unwrap().c_linkage = true;
+        let mut ledger = Ledger::default();
+        ledger.observe(c, unreferenced("new"));
+        assert!(ledger.finish().reasons.iter().any(|r| r.contains("changed C linkage")));
+        let mut ledger = Ledger::default();
+        ledger.observe(unreferenced("old"), unreferenced("new"));
+        ledger.observe(unreferenced("old"), unreferenced("other"));
+        let found = ledger.finish();
+        assert!(found.reasons.iter().any(|r| r.contains("inconsistent linkage-name transition")));
     }
 
     #[test]

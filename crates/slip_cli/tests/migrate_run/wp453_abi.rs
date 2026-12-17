@@ -21,6 +21,12 @@ fn migrate(dir: &Path, files: &[&str]) -> String {
     ] {
         args.extend([flag.into(), path.into()]);
     }
+    // The unseen provider is an owned source outside the database. Declare
+    // it outside the claim so the owned-closure check does not refuse first.
+    let provider = dir.join("provider.cpp");
+    if provider.is_file() && !files.contains(&"provider.cpp") {
+        args.extend(["--unobserved".into(), provider.into()]);
+    }
     let (code, out, err) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "{out}\n{err}");
     let summary = json::parse(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
@@ -50,6 +56,36 @@ fn wp453_hidden_provider_pins_type_and_still_links() {
     assert!(evidence.contains("no definition in closed world"), "{evidence}");
     assert!(!patch.contains("acme"), "{patch}");
     compile(dir, &["-ivfsoverlay", "vfs.json", "client.cpp", "provider.o", "-o", "client"]);
+}
+
+/// WP-453 release rule. The #269 shape without the call: no command of
+/// the closed world defines or ODR-uses `fneg`, so its changed name binds
+/// no object here. It moves with its parameter type instead of pinning it.
+/// The client still links, alone and next to the unchanged provider
+/// object that nothing in the closed world refers to.
+#[test]
+fn wp453_unreferenced_declaration_without_definition_releases_type() {
+    let root = test_root("wp453-released");
+    let dir = root.as_ref();
+    fs::write(dir.join("api.h"), DECL).unwrap();
+    let client = "#include \"api.h\"\nint main() { return legacy::A; }\n";
+    fs::write(dir.join("client.cpp"), client).unwrap();
+    fs::write(dir.join("provider.cpp"), format!("#include \"api.h\"\n{BODY}")).unwrap();
+    compile(dir, &["-c", "provider.cpp", "-o", "provider.o"]);
+    let patch = migrate(dir, &["client.cpp"]);
+    let evidence = fs::read_to_string(dir.join("store/abi-explain.1")).unwrap();
+    assert!(evidence.is_empty(), "{evidence}\n{patch}");
+    let pins = fs::read_to_string(dir.join("store/pins-explain.1")).unwrap();
+    assert!(!pins.contains("abi_linkage"), "{pins}\n{patch}");
+    assert!(patch.contains("namespace acme"), "{patch}");
+    assert!(
+        patch
+            .contains("+namespace acme { enum FPClassTest { A }; FPClassTest fneg(FPClassTest); }"),
+        "{patch}"
+    );
+    assert!(patch.contains("+int main() { return acme::A; }"), "{patch}");
+    compile(dir, &["-ivfsoverlay", "vfs.json", "client.cpp", "-o", "client"]);
+    compile(dir, &["-ivfsoverlay", "vfs.json", "client.cpp", "provider.o", "-o", "linked"]);
 }
 
 #[test]

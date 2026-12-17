@@ -1310,22 +1310,14 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
     assert_eq!(get_u64(survey, "peak_rss_max"), Some(0), "both surveys are reused");
     assert_eq!(get_u64(survey, "peak_rss_sum"), Some(0));
     assert_eq!(survey_started(), narrow_started);
-    assert_eq!(get_str(&readers, "plan_state"), Some("complete"));
-    assert_eq!(get_str(&readers, "stop_reason"), Some("refusal_free"));
-    let [round] = rounds_of(&readers) else { panic!("expected one map round") };
-    assert_eq!(get_u64(round, "frozen_total"), Some(0));
-    assert_eq!(get_str(round, "edit_set_state"), Some("accepted"));
-    assert_eq!(
-        strs(&readers, "changed_files"),
-        [src.join("declarations.h").to_str().unwrap(), definition.to_str().unwrap()]
-    );
-    assert_image_contains(&vfs, "definition.cpp", BOX_DEFINITION);
-    for file in files {
-        let observer = unit(&readers, &format!("/{file}"));
-        assert_eq!(get_field(observer, "frozen"), Some(&Value::Bool(false)));
-        assert_eq!(get_field(observer, "edited"), Some(&Value::Bool(true)));
-        assert_eq!(clang_runs_fixture(&src.join(file), &root.join("program"), Some(&vfs)), 0);
-    }
+    // The surveys are reusable, but two readers cannot establish provider
+    // coverage for the changed linkage names of a three-command plan
+    // (WP-453). The complete two-reader plan publishes in
+    // `design_11_explicit_instantiation_maps_with_both_readers_in_a_complete_plan`.
+    assert_eq!(get_str(&readers, "plan_state"), Some("refused"));
+    assert!(strs(&readers, "changed_files").is_empty());
+    let evidence = fs::read_to_string(root.join("store/abi-explain.1")).unwrap();
+    assert!(evidence.contains("incomplete observer selection"), "{evidence}");
 
     // T9 gives the no-edit outcome with a successfully mapped observer and
     // no frozen readers. Select the healthy observer and keep its only mover.

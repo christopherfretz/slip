@@ -13,6 +13,7 @@ pub type GroupKey = (Digest, Option<Digest>, String);
 pub type Groups = BTreeMap<GroupKey, Group>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "independent Kiln linkage facts of one group")]
 pub struct Group {
     /// Original-image Kiln key. The post-image is joined by the projected key.
     pub original: Option<Digest>,
@@ -32,6 +33,11 @@ pub struct Group {
     /// is not ODR-used in this translation unit (e.g. speculative overload
     /// candidate instantiation); produces no object symbol or relocation.
     pub unused_on_use: bool,
+    /// Every entry point in the group belongs to an owned function or
+    /// variable that this translation unit neither defines nor ODR-uses: no
+    /// visible definition, no provider, Kiln emission `NoDefinition`, and no
+    /// `USED` flag on the declaration. Nothing in this object refers to it.
+    pub unreferenced_declaration: bool,
     /// Fold subjects from the pre-image dependency index.
     pub subjects: BTreeSet<Digest>,
 }

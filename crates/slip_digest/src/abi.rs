@@ -135,6 +135,31 @@ fn is_unreferenced_in_class_static_const(
         && symbols.iter().all(|s| s.emission == Emission::Elsewhere(Elsewhere::NoDefinition))
 }
 
+/// Kiln's record of an owned function or variable with no definition in this
+/// command: no visible definition (`LinkageEntity::definition`), not defined
+/// here, and first written in a rebuilt source. Whether the command refers to
+/// it is Kiln's ODR-use flag, checked by the caller.
+fn is_owned_declaration_only(
+    row: &slip_kiln::kiln::linkage::LinkageEntity,
+    rebuilt_sources: &BTreeMap<&str, bool>,
+) -> bool {
+    matches!(row.kind, LinkageKind::Function | LinkageKind::Variable | LinkageKind::StaticMember)
+        && row.definition.is_none()
+        && !row.defined_here
+        && row.provider.is_none()
+        && row
+            .location
+            .as_ref()
+            .is_some_and(|l| rebuilt_sources.get(l.file.as_ref()) == Some(&true))
+}
+
+/// A symbol with no definition and no provider of any kind in this command.
+fn unprovided(symbol: &slip_kiln::kiln::linkage::LinkageSymbol) -> bool {
+    !symbol.defined_here
+        && symbol.provider_kind.is_none()
+        && symbol.emission == Emission::Elsewhere(Elsewhere::NoDefinition)
+}
+
 /// Mover unit IDs directly identifying `decl` (or its enclosing class/namespace
 /// declaration) within `selection.local`. On the post image, maps through
 /// `declared`'s reverse rules so the returned IDs stay in original fold space.
@@ -672,6 +697,7 @@ fn record(
         let (base_deps, base_subjects) =
             base_content_deps(input.ast, input.sm, row.decl, &class_typeinfo, &selection, pre);
         let odr_used = row.kind == LinkageKind::ModuleUnit || is_odr_used(input.ast, row.decl);
+        let declared_only = !odr_used && is_owned_declaration_only(row, &rebuilt_sources);
         for (s, symbol) in symbols.iter().enumerate() {
             let member = symbol.member_key.as_deref().map(member_identity);
             let group_key = (key, member, format!("{:?}", symbol.variant));
@@ -679,7 +705,10 @@ fn record(
             let group = image.groups.entry(group_key).or_default();
             if is_new {
                 group.unused_on_use = true;
+                group.unreferenced_declaration = true;
             }
+            group.unreferenced_declaration &=
+                declared_only && member.is_none() && unprovided(symbol);
             let is_unevaluated_inst = symbol.emission
                 == Emission::Elsewhere(Elsewhere::NoDefinition)
                 && input.ast.instantiated_from(row.decl).is_some();
@@ -954,6 +983,7 @@ mod tests {
         for body in [
             "struct { int a; int x; }; union { int b; };",
             "struct { int a; int x; }; union { int b; }; ~W();",
+            "struct { int a; int x; }; union { int b; }; ~W(); void kill() { this->~W(); }",
             "struct { struct { int a; }; int x; };",
         ] {
             let source = format!(
@@ -963,10 +993,12 @@ mod tests {
             }}"
             );
             let result = transition(&source, &source.replace("legacy", "acme"));
-            if body.contains("~W") {
-                assert_eq!(result.reasons.len(), 2, "{body} {result:?}");
+            if body.contains("kill") {
+                // Only the destroyed variant is referenced and unprovided.
+                assert!(!result.reasons.is_empty(), "{body} {result:?}");
                 assert!(result.reasons.iter().all(|r| r.contains("no definition")), "{result:?}");
             } else {
+                // A destructor nothing in the closed world refers to is released.
                 assert!(result.reasons.is_empty(), "{body} {result:?}");
             }
         }
@@ -1249,7 +1281,12 @@ mod tests {
 
     #[test]
     fn wp453_nested_namespace_uses_both_parent_paths() {
-        for (decl, accepted) in [("void f();", false), ("void f() {}", true)] {
+        // An unreferenced declaration without a definition is released.
+        for (decl, accepted) in [
+            ("void f(); int u() { f(); return 0; }", false),
+            ("void f();", true),
+            ("void f() {}", true),
+        ] {
             let result = transition_rule(
                 &format!("namespace old::api {{ {decl} }}"),
                 &format!("namespace new_api::v2 {{ {decl} }}"),
@@ -1263,7 +1300,8 @@ mod tests {
     #[test]
     fn wp453_variable_class_and_c_providers() {
         for (source, ok) in [
-            ("extern int variable;", false),
+            ("extern int variable;", true),
+            ("extern int variable; int *p = &variable;", false),
             ("struct A { static const int value = 1; };", true),
             ("struct A { static const int value = 1; }; const int *p = &A::value;", false),
             ("struct A { inline static const int value = 1; };", true),
@@ -1271,7 +1309,11 @@ mod tests {
             ("struct Dynamic { virtual void f(); };", false),
             ("struct Dynamic { virtual void f(); }; void Dynamic::f() {}", true),
             ("extern \"C\" void api();", true),
-            ("struct T {}; template<class U> void f(U); template<> void f<T>(T);", false),
+            ("struct T {}; template<class U> void f(U); template<> void f<T>(T);", true),
+            (
+                "struct T {}; template<class U> void f(U); template<> void f<T>(T); void u() { f(T{}); }",
+                false,
+            ),
             ("struct T {}; template<class U> void f(U); template<> void f<T>(T) {}", true),
         ] {
             let result = transition(
@@ -1338,15 +1380,63 @@ mod tests {
 
     #[test]
     fn wp453_typedef_and_function_pointer_signature_links_to_moved_type() {
-        let findings = transition(
-            "namespace legacy { struct S {}; using P = int (*)(S); void call(P); }",
-            "namespace acme { struct S {}; using P = int (*)(S); } namespace legacy { void call(acme::P); }",
-        );
-        assert!(!findings.pins.is_empty());
-        assert!(
-            findings.reasons.iter().any(|r| r.contains("no definition in closed world")),
-            "{findings:?}"
-        );
+        // `call` stays while its parameter type moves. Only a reference in the
+        // closed world needs the unprovided old name.
+        for (use_, refused) in
+            [(" int use() { legacy::call(nullptr); return 0; }", true), ("", false)]
+        {
+            let findings = transition(
+                &format!(
+                    "namespace legacy {{ struct S {{}}; using P = int (*)(S); void call(P); }}{use_}"
+                ),
+                &format!(
+                    "namespace acme {{ struct S {{}}; using P = int (*)(S); }} namespace legacy {{ void call(acme::P); }}{use_}"
+                ),
+            );
+            assert_eq!(!findings.pins.is_empty(), refused, "{use_} {findings:?}");
+            assert_eq!(
+                findings.reasons.iter().any(|r| r.contains("no definition in closed world")),
+                refused,
+                "{use_} {findings:?}"
+            );
+        }
+    }
+
+    /// WP-453 release rule on Kiln's actual records. The declaration has no
+    /// visible definition (`LinkageEntity::definition`), Kiln emits it
+    /// `Elsewhere(NoDefinition)` and no command ODR-uses it
+    /// (`DeclFlags::USED`). Its changed name binds no object, so it moves.
+    /// A call, an address or a virtual slot of an emitted vtable holds it.
+    #[test]
+    fn wp453_unreferenced_owned_declaration_is_released() {
+        for source in [
+            "void call(int);",
+            "extern int value;",
+            "struct H { static int member; };",
+            "struct H { void call(); };",
+            "struct H { H(); ~H(); };",
+        ] {
+            let before = format!("namespace legacy {{ {source} }}");
+            let found = transition(&before, &before.replace("legacy", "acme"));
+            assert!(found.reasons.is_empty(), "{source} {found:?}");
+        }
+        for source in [
+            "void call(int); int u() { call(1); return 0; }",
+            "void call(int); auto p = &call;",
+            "extern int value; int *p = &value;",
+            "struct H { static int member; }; int *p = &H::member;",
+            "struct H { void call(); }; void u(H h) { h.call(); }",
+            "struct H { H(); }; void u() { H h; }",
+            "struct H { virtual void call(); virtual void key(); }; void H::key() {}",
+        ] {
+            let before = format!("namespace legacy {{ {source} }}");
+            let found = transition(&before, &before.replace("legacy", "acme"));
+            assert!(
+                found.reasons.iter().any(|r| r.contains("no definition in closed world")),
+                "{source} {found:?}"
+            );
+            assert!(!found.pins.is_empty(), "{source} {found:?}");
+        }
     }
 
     /// Kiln WP-5336 guarantees the keys even when these three occurrence

@@ -358,43 +358,83 @@ fn wp438_guarded_pair_with_broken_moved_assertion_stays_unapplied() {
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
 }
 
+/// The moved `scope()` fails its assertion in the post-image, so m.cpp
+/// breaks itself. Nothing in the plan can attribute the failure.
+const SELF_BREAKING: &str =
+    "namespace legacy { void scope() { static_assert(__PRETTY_FUNCTION__[5] == 'l'); } }\n";
+
+/// A healthy unit with a mover of its own.
+const HEALTHY: (&str, &str) = (
+    "late.cpp",
+    "namespace legacy { int late_mover() { return 7; } }\nint use_late() { return legacy::late_mover(); }\n",
+);
+
+fn assert_frozen_m_cpp_and_published_late(root: &Path, summary: &Value) {
+    assert_ne!(get_str(summary, "stop_reason"), Some("pin_none"), "{summary:?}");
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(summary, "plan_state"), Some("partial"), "{summary:?}");
+    let m = unit(summary, "/m.cpp");
+    assert_eq!(get_field(m, "frozen"), Some(&Value::Bool(true)), "{summary:?}");
+    assert_eq!(get_field(m, "edited"), Some(&Value::Bool(false)), "{summary:?}");
+    let changed = strs(summary, "changed_files");
+    assert!(!changed.iter().any(|p| p.ends_with("/m.cpp")), "{changed:?}");
+    assert!(changed.iter().any(|p| p.ends_with("/late.cpp")), "{changed:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("m.cpp"), "{patch}");
+    assert!(patch.contains("namespace acme"), "{patch}");
+}
+
 /// WP-453: even when an observer's post-image ABI parse fails in the LAST
-/// configured round (`--max-rounds 2`), freezing that observer grants its
+/// configured round (`--max-rounds 1`), freezing that observer grants its
 /// refold round so it freezes only itself and every healthy unit still
 /// publishes instead of stopping `map_incomplete` with zero changed files.
 #[test]
 fn wp438_last_round_abi_parse_failure_freezes_broken_unit_and_publishes_rest() {
     let root = test_root("wp438-last-round-abi-freeze");
-    let summary = run_with_options(
-        &root,
-        "4",
-        PAIR_SOURCE,
-        "",
-        &[
-            (
-                "dep/yaml.h",
-                "#define OLD_YAML legacy::yaml\nnamespace OLD_YAML { struct Node {}; void retained(); }\n",
-            ),
-            PAIR_FILES[1],
-        ],
-        &["--max-rounds", "2"],
-    );
-    let reason = fs::read_to_string(root.join("store/abi-explain.2")).unwrap();
+    let summary =
+        run_with_options(&root, "4", SELF_BREAKING, "", &[HEALTHY], &["--max-rounds", "1"]);
+    let reason = fs::read_to_string(root.join("store/abi-explain.1")).unwrap();
     assert!(reason.contains("post-image ABI parse failed"), "{reason}");
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
-    let changed = strs(&summary, "changed_files");
-    assert!(
-        !changed.iter().any(|p| p.ends_with("/m.cpp")),
-        "broken m.cpp must stay frozen and unedited: {changed:?}"
-    );
-    assert!(
-        changed.iter().any(|p| p.ends_with("/late.cpp")),
-        "healthy late.cpp must still publish even when m.cpp froze in the last round: {changed:?}"
-    );
+    assert_frozen_m_cpp_and_published_late(&root, &summary);
     let frozen = get_field(&summary, "frozen_observers").unwrap().as_array().unwrap();
     assert_eq!(frozen.len(), 1, "{summary:?}");
+}
+
+/// WP-453 F5. m.cpp breaks itself and is frozen (S8). A healthy unit's mover
+/// `Y` lives in a header that m.cpp includes but never names, so S8 does
+/// not hold it. Moving `Y` makes m.cpp's unedited `Y` ambiguous through its
+/// existing `using namespace acme`. The already-frozen observer cannot be
+/// frozen again: its replay refusal must pin its own remaining movers
+/// (`abi_linkage`) rather than return an empty pin set and stop `pin_none`.
+#[test]
+fn wp453_frozen_observer_broken_again_by_a_header_mover_pins_it() {
+    let root = test_root("wp453-frozen-reparse-pins");
+    let source = format!(
+        "#include \"h.h\"\n{SELF_BREAKING}namespace acme {{ struct Z {{}}; }}\nusing namespace acme;\nstruct Y {{ int v; }};\nint main() {{ Y y{{0}}; return y.v; }}\n"
+    );
+    let header = ("h.h", "namespace legacy { struct Y {}; }\n");
+    let user = (
+        "late.cpp",
+        "#include \"h.h\"\nnamespace legacy { int late_mover() { return 7; } }\nint use_late() { legacy::Y y; (void)y; return legacy::late_mover(); }\n",
+    );
+    let summary = run_with_options(&root, "4", &source, "", &[header, user], &[]);
+    assert_ne!(get_str(&summary, "stop_reason"), Some("pin_none"), "{summary:?}");
+    let store = root.join("store");
+    let rounds = get_u64(&summary, "rounds_run").unwrap();
+    let pinned = (1..rounds).find(|&round| {
+        let pins = fs::read_to_string(store.join(format!("pins-explain.{round}"))).unwrap();
+        let held = fs::read_to_string(store.join(format!("stay-explain.{}", round + 1))).unwrap();
+        held.lines()
+            .filter_map(|l| l.strip_prefix("S6\tpin\tlegacy::Y\t"))
+            .filter_map(|rest| rest.split('\t').next())
+            .any(|key| {
+                pins.lines().any(|l| {
+                    l.starts_with(&format!("pin\t{key}\t")) && l.ends_with("classes=abi_linkage")
+                })
+            })
+    });
+    assert!(pinned.is_some(), "legacy::Y must be pinned by abi_linkage: {summary:?}");
+    assert_frozen_m_cpp_and_published_late(&root, &summary);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("m.cpp"), "{patch}");
-    assert!(patch.contains("late.cpp"), "{patch}");
+    assert!(!patch.contains("acme { struct Y"), "{patch}");
 }

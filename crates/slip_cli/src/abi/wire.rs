@@ -53,7 +53,8 @@ pub(super) fn write(pre: &Image, post: &Image) -> Vec<u8> {
                 .bool(row.c_linkage)
                 .bool(row.emission.uncertain)
                 .bool(row.emission.conditional)
-                .bool(row.unused_on_use);
+                .bool(row.unused_on_use)
+                .bool(row.unreferenced_declaration);
             for set in [&row.names, &row.provided, &row.content_deps] {
                 e.count(set.len());
                 for name in set {
@@ -100,6 +101,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<(Image, Image)> {
             row.emission.uncertain = d.bool().ok()?;
             row.emission.conditional = d.bool().ok()?;
             row.unused_on_use = d.bool().ok()?;
+            row.unreferenced_declaration = d.bool().ok()?;
             for set in [&mut row.names, &mut row.provided, &mut row.content_deps] {
                 for _ in 0..d.count().ok()? {
                     set.insert(d.str().ok()?.to_owned());
