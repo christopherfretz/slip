@@ -62,13 +62,14 @@ use crate::migrate_survey::{
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards};
 use crate::transform::apply::write_patch;
-use crate::transform::reduce::{reduce_round, reduce_round_with_residue};
+use crate::transform::reduce::reduce_round_with_residue;
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
 pub(crate) mod placement;
+mod publication;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -159,6 +160,8 @@ struct RoundSummary {
     /// Kiln WP-5271 assumptions on successful W1 cut queries, by root and observer.
     placement_assumptions: BTreeMap<String, u64>,
     judge: Option<judge::Counts>,
+    /// WP-250: the publication gate's reading of a stop's image.
+    publication: Option<GateRecord>,
     fold_error: Option<String>,
     /// The fold error's own text (WP-378): `fold_error` is its stable kind, this
     /// names the cause (the unit key, the file) so a corpus log and the round record
@@ -167,6 +170,25 @@ struct RoundSummary {
     blocked_by_fold: u64,
     wall_ns: u64,
     peaks: WorkerPeaks,
+}
+
+/// WP-250: one publication gate. `checked` is false when the pre-image could
+/// not be bound and the image was published unverified.
+#[derive(Clone, Debug, Default)]
+struct GateRecord {
+    checked: bool,
+    verify_round: u64,
+    /// Rejected readers, by observer, with their main files.
+    rejected: BTreeMap<Digest, Vec<u8>>,
+    /// Readers with no usable pre-image, by observer, with their main files:
+    /// frozen, not checked.
+    no_pre_image: BTreeMap<Digest, Vec<u8>>,
+    /// Readers whose only direct findings are using-directives or namespace
+    /// aliases: published unverified.
+    nomination_only: u64,
+    unverified: u64,
+    pins_added: u64,
+    frozen_added: u64,
 }
 
 /// Per-observer tracking across rounds for `--summary`.
@@ -316,7 +338,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         plan: plan_id,
         rule: rule.clone(),
         files: files_id,
-        cover_records: a.declared.is_some() || a.judge_rounds > 0,
+        // The publication gate verifies every published image (WP-250).
+        cover_records: true,
         tool: survey_key::require_running_image("migrate run")?,
     };
 
@@ -494,8 +517,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // finitely many directives, so the run takes at most `max_rounds` plus the
     // number of directives in the plan's files.
     let mut growth_rounds = 0u64;
+    // WP-250: a round the publication gate sends back adds a pin or a frozen
+    // reader (finitely many) and does not count toward `max_rounds`.
+    let mut gate_rounds = 0u64;
     let mut round = 0u64;
-    while round < a.max_rounds + growth_rounds {
+    while round < a.max_rounds + growth_rounds + gate_rounds {
         round += 1;
         let round_start = Instant::now();
         for track in &mut tracks {
@@ -575,6 +601,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     wrap_causes: BTreeMap::new(),
                     placement_assumptions: BTreeMap::new(),
                     judge: (a.judge_rounds > 0).then(judge::Counts::default),
+                    publication: None,
                     fold_error: Some(reason.clone()),
                     fold_error_detail: Some(e.to_string()),
                     blocked_by_fold: tracks.len() as u64,
@@ -829,9 +856,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
 
-        // Reduce round shards into an EditSet via product reduce_round.
+        // Reduce round shards into an EditSet via product reduce_round. A
+        // reader the publication gate froze is read as a failed map: it
+        // claims nothing (WP-250).
+        let withheld: BTreeSet<Digest> = frozen
+            .iter()
+            .filter(|(_, f)| publication::withholds(&f.cause))
+            .map(|(id, _)| *id)
+            .collect();
         let threads = a.run.jobs.unwrap_or(1).max(1);
-        let (mut edit_set_id, mut edit_set, _) = reduce_round(
+        let (mut edit_set_id, mut edit_set, _) = reduce_round_with_residue(
             &store,
             plan_id,
             &plan,
@@ -839,10 +873,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &sel_indices,
             (transform_id, &transform),
             threads,
+            None,
+            Some(&withheld),
         )
         .map_err(crate::transform::failure)?;
 
         let mut judge_counts = judge::Counts::default();
+        let mut judged_gate: Option<(GateRecord, publication::Repairs)> = None;
         final_judged = None;
         if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
             && failed.is_empty()
@@ -857,6 +894,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 plan_id,
                 selected: &selected,
                 selection: &sel_indices,
+                withheld: &withheld,
                 request: (transform_id, &transform),
                 round,
                 args: a,
@@ -866,7 +904,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 retained: &retained,
                 heads: &heads,
             };
-            let (winner, metrics) = basis.run(
+            let (mut winner, metrics) = basis.run(
                 &offers,
                 &observed,
                 &proposals.dropped,
@@ -875,7 +913,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 err,
             )?;
             judge_counts = metrics;
-            if let Some(winner) = winner {
+            let rejected = winner.as_mut().and_then(|w| w.rejected.take());
+            if let (Some(winner), Some((overlay, verdict))) = (&winner, rejected) {
+                // WP-250: the judged image has a reader rejected outright. It
+                // is repaired as a stop's image would be, and its sites wait
+                // for the next judge pass rather than being pinned.
+                let last_round = round == a.max_rounds + growth_rounds + gate_rounds;
+                let repairs = publication::repairs(
+                    &winner.set,
+                    &overlay,
+                    &verdict,
+                    (&pins.adopted, &fold_out.stay_set),
+                    &frozen,
+                    &mains_of(&tracks),
+                    (round, last_round),
+                );
+                let record = gate_record(&verdict, &mut tracks);
+                if !repairs.is_empty() {
+                    judge_counts.deferred.extend(winner.sites.iter().cloned());
+                }
+                judged_gate = Some((record, repairs));
+            } else if let Some(winner) = winner {
                 edit_set_id = winner.set_id;
                 edit_set = winner.set;
                 final_judged = winner.final_image;
@@ -956,10 +1014,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &pins.adopted,
             newly_failed,
             counts.requalify_refusals.contains_key("rq_unemitted"),
-            round == a.max_rounds + growth_rounds,
+            round == a.max_rounds + growth_rounds + gate_rounds,
             a.max_pins,
         );
-        let stop_reason = match step {
+        let mut stop_reason = match step {
             Step::Stop("pin_none")
                 if a.residue_budget != 0
                     && deferred.is_empty()
@@ -980,6 +1038,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         expected: &proposals.expected,
                         dropped: &proposals.dropped,
                     }),
+                    Some(&withheld),
                 )
                 .map_err(crate::transform::failure)?;
                 if candidate.residue.is_empty() {
@@ -1029,6 +1088,90 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 "continue".to_owned()
             }
         };
+        // WP-250: a stop that would publish verifies its image first. A
+        // rejected reader is not converged: pin the edits that broke it, or
+        // freeze it, and plan again. A judged image was verified already.
+        let blocked = (pair_blocked || stringized_blocked) && stop_reason != "continue";
+        let mut gate = None;
+        // A rejected image to repair: the judge's (which never stops the
+        // run), or the stop's (which stops it when nothing can be repaired).
+        let mut pending = judged_gate.map(|(record, repairs)| (record, repairs, false));
+        if pending.is_none()
+            && stop_reason != "continue"
+            && !blocked
+            && edit_set.state == SetState::Accepted
+            && final_judged.is_none()
+        {
+            let basis = judge::Basis {
+                store: &store,
+                plan: &plan,
+                plan_id,
+                selected: &selected,
+                selection: &sel_indices,
+                withheld: &withheld,
+                request: (transform_id, &transform),
+                round,
+                args: a,
+                ordinary: &edit_set,
+                directive_fallback: &fallback,
+                tracks: &tracks,
+                retained: &retained,
+                heads: &heads,
+            };
+            let checked = basis.publication(
+                edit_set_id,
+                &edit_set,
+                || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
+                &mut judge_driver,
+                err,
+            )?;
+            let verdict = &checked.verdict;
+            let decision = publication::decide(
+                &verdict.no_pre_image,
+                &withheld,
+                verdict.checked.then_some(verdict),
+            );
+            if decision == publication::Decision::Publish {
+                gate = Some(gate_record(verdict, &mut tracks));
+                final_judged = Some(checked.image);
+            } else {
+                // A rejected reader, or one with no pre-image to read it by:
+                // nothing publishes unchecked.
+                let last_round = round == a.max_rounds + growth_rounds + gate_rounds;
+                let repairs = publication::repairs(
+                    &edit_set,
+                    &checked.image.1,
+                    verdict,
+                    (&pins.adopted, &fold_out.stay_set),
+                    &frozen,
+                    &mains_of(&tracks),
+                    (round, last_round),
+                );
+                pending = Some((gate_record(verdict, &mut tracks), repairs, true));
+            }
+        }
+        if let Some((mut record, repairs, stops)) = pending {
+            if repairs.is_empty() {
+                if stops {
+                    "verify_rejected".clone_into(&mut stop_reason);
+                }
+            } else {
+                record.pins_added = repairs.pins.len() as u64;
+                record.frozen_added = repairs.frozen.len() as u64;
+                pins_added += record.pins_added;
+                frozen_added += record.frozen_added;
+                for key in &repairs.pins {
+                    pinned_by
+                        .entry(*key)
+                        .or_insert_with(|| BTreeSet::from([publication::FROZEN_CAUSE.to_owned()]));
+                }
+                pins.adopted.extend(repairs.pins);
+                frozen.extend(repairs.frozen);
+                gate_rounds += 1;
+                "continue".clone_into(&mut stop_reason);
+            }
+            gate = Some(record);
+        }
         let macro_edits = macro_edits_by_tier(&edit_set);
         let fold_count =
             |name: &str| fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value);
@@ -1092,6 +1235,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wrap_causes: counts.wrap_causes,
             placement_assumptions,
             judge: (a.judge_rounds > 0).then_some(judge_counts),
+            publication: gate,
             fold_error: None,
             fold_error_detail: None,
             blocked_by_fold: 0,
@@ -1103,8 +1247,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // Re-fold guard pins before applying the image. On a pin or round
         // limit, report the stop with an empty image.
-        final_edit_set = if (pair_blocked || stringized_blocked) && stop_reason != "continue" {
-            let cause = if stringized_blocked {
+        final_edit_set = if blocked || stop_reason == "verify_rejected" {
+            let cause = if stop_reason == "verify_rejected" {
+                publication::FROZEN_CAUSE
+            } else if stringized_blocked {
                 "stringized_argument_unverified"
             } else {
                 "directive_visibility_unknown"
@@ -1383,6 +1529,35 @@ fn next_step(
         return Step::Stop("max_rounds");
     }
     Step::Continue(new_pins)
+}
+
+/// Each observer's main file.
+fn mains_of(tracks: &[UnitTrack]) -> BTreeMap<Digest, Vec<u8>> {
+    tracks.iter().map(|t| (t.observer, t.main_path.clone())).collect()
+}
+
+/// The round's gate record of `verdict` (WP-250). Its rejected readers are
+/// refused under [`publication::FROZEN_CAUSE`].
+fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> GateRecord {
+    let mut record = GateRecord {
+        checked: verdict.checked,
+        verify_round: verdict.verify_round,
+        unverified: verdict.unverified,
+        nomination_only: verdict.nomination_only.len() as u64,
+        ..GateRecord::default()
+    };
+    for observer in verdict.rejected.keys() {
+        if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
+            record.rejected.insert(*observer, track.main_path.clone());
+            track.refuse(publication::FROZEN_CAUSE.to_owned());
+        }
+    }
+    for observer in &verdict.no_pre_image {
+        if let Some(track) = tracks.iter().find(|t| t.observer == *observer) {
+            record.no_pre_image.insert(*observer, track.main_path.clone());
+        }
+    }
+    record
 }
 
 #[derive(Default)]
@@ -2435,7 +2610,32 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     if let Some(judge) = &rs.judge {
         fields.extend(judge_fields(judge));
     }
+    if let Some(gate) = &rs.publication {
+        fields.push(("publication", publication_json(gate)));
+    }
     json_obj(fields)
+}
+
+fn publication_json(gate: &GateRecord) -> Value {
+    let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
+        let rows = rows.iter().map(|(observer, main)| {
+            json_obj(vec![
+                ("observer", Value::Str(observer.to_string())),
+                ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
+            ])
+        });
+        Value::Array(rows.collect())
+    };
+    json_obj(vec![
+        ("checked", Value::Bool(gate.checked)),
+        ("verify_round", json_u64(gate.verify_round)),
+        ("rejected", readers(&gate.rejected)),
+        ("no_pre_image", readers(&gate.no_pre_image)),
+        ("nomination_only", json_u64(gate.nomination_only)),
+        ("unverified", json_u64(gate.unverified)),
+        ("pins_added", json_u64(gate.pins_added)),
+        ("frozen_added", json_u64(gate.frozen_added)),
+    ])
 }
 
 fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {

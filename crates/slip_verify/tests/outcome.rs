@@ -465,3 +465,28 @@ fn s4_step5_stage2_no_miss_is_waived_beside_a_relaxed_pair() {
     c.relaxed = 1;
     assert!(c.run().is_ok());
 }
+
+/// WP-250: a difference on a using-directive or namespace alias key, by
+/// Kiln's key kind, is counted (`verify.findings.nominations`). It is never
+/// waived: `revisit7/s2-using-directive` changes meaning through one with no
+/// other finding in the unit.
+#[test]
+fn wp250_nomination_differences_are_counted_by_key_kind() {
+    let pre = [(d(1), KeyKind::UsingDirective), (d(3), KeyKind::NamespaceAlias)];
+    let post = [(d(2), KeyKind::UsingDirective), (d(3), KeyKind::NamespaceAlias)];
+    let findings = [
+        finding(FindingKind::Removed, 1),
+        finding(FindingKind::Added, 2),
+        finding(FindingKind::Changed, 3),
+        // A key the other image holds is no nomination for this kind.
+        finding(FindingKind::Added, 1),
+        finding(FindingKind::Removed, 2),
+        // Not a nomination key, and not a direct kind.
+        finding(FindingKind::Changed, 9),
+        finding(FindingKind::DerivedIndeterminate, 1),
+    ];
+    assert_eq!(outcome::nominations(&findings, &pre, &post), 3);
+    // A changed key that is a nomination in one image only is not counted.
+    let alias_gone = [(d(3), KeyKind::UsingDirective)];
+    assert_eq!(outcome::nominations(&[finding(FindingKind::Changed, 3)], &pre, &alias_gone), 0);
+}
