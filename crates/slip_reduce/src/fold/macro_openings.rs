@@ -22,11 +22,14 @@ struct Site {
     uncertified: bool,
 }
 
+/// A replacement-list token: the definition's file and the token's range.
+pub(super) type HeaderToken = (Vec<u8>, u64, u64);
+
 #[derive(Default)]
 pub(super) struct Decisions {
     refusals: BTreeMap<Vec<u8>, BTreeMap<u64, &'static str>>,
     /// WP-258: root opening -> the replacement-list token that renames it.
-    renames: BTreeMap<(Vec<u8>, u64), (Vec<u8>, u64, u64)>,
+    renames: BTreeMap<(Vec<u8>, u64), HeaderToken>,
 }
 
 impl Facts {
@@ -147,7 +150,7 @@ impl Decisions {
 
     /// The replacement-list token `(definition, lo, hi)` that renames the root
     /// opening at `offset` of `file`, when its cause is `rename_certified`.
-    pub(super) fn header_rename(&self, file: &[u8], offset: u64) -> Option<&(Vec<u8>, u64, u64)> {
+    pub(super) fn header_rename(&self, file: &[u8], offset: u64) -> Option<&HeaderToken> {
         (self.cause(file, offset) == "rename_certified")
             .then(|| self.renames.get(&(file.to_vec(), offset)))
             .flatten()

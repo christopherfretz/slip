@@ -2685,7 +2685,7 @@ fn fold_from_summary(
             // WP-258 (Rule H): an all-mover root whose header name is a replacement-list
             // token every observer's Kiln certified, under one definition, is renamed at
             // that token; it takes no cut and its macro-written braces refuse nothing.
-            let header_rename: Vec<Option<(Vec<u8>, u64, u64)>> = ordered
+            let header_rename: Vec<Option<macro_openings::HeaderToken>> = ordered
                 .iter()
                 .enumerate()
                 .map(|(i, &(open, _))| {
