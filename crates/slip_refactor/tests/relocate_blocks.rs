@@ -1537,3 +1537,144 @@ fn fr1_m11_two_configs_mover_only_in_one_config_agrees() {
 }
 
 use common::case_scratch;
+
+/// C5 for wraps (Kiln WP-5412, `spec/migrate.md` §9.2): a checked plan admits
+/// a wrap that used an A8 answer only when the database closed its cuts as
+/// one edit. Fleet scope refuses the wrap's cuts (the header's scope-changing
+/// arm); discovery records each cut's A8 witness and the wrap's group. With
+/// every witness closed but not the group the wrap refuses
+/// `placement:observed_group` and writes no half; with the group closed too
+/// it is written.
+#[test]
+fn a8_wrap_refuses_without_its_closed_group() {
+    use slip_kiln::placement_checks::{Closed, Group, Policy as Placement, Witness};
+
+    let header = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+                  #define WRAP }\nWRAP\n#endif\n#ifndef A6_SCOPE\nnamespace legacy {\n\
+                  inline int move() { return 1; }\ninline int stay() { return 2; }\n\
+                  inline int other() { return 3; }\n}\n#endif\n";
+    let source = "#include \"h.h\"\n\
+                  int first() { return legacy::move() + legacy::stay() + legacy::other(); }\n";
+    let files = [("h.h", header), ("a.cpp", source)];
+    let file_pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
+    let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
+    let tree = Tree::new(&tree_parent, "a8-wrap-group", &file_pairs).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    };
+    let inc = format!("-I{root_str}");
+    let obs = tree.observer("a.cpp", "c++17", &[&inc, "-UA6_SCOPE"]);
+
+    let mut store = TestStore::default();
+    let (obs_c, own_c) = (obs.clone(), ownership.clone());
+    let (mut shard, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.odr_uses = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &rule(), &own_c, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    shard.facts = Some(publish_facts(&facts.unwrap().unwrap(), &mut store).unwrap());
+    let mem_files = TestFiles(
+        files
+            .iter()
+            .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
+            .collect(),
+    );
+    let mut fold_options =
+        FoldOptions::new(rule(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+    fold_options.policy = Policy::parse("stay legacy::stay()\n").unwrap();
+    let folded =
+        fold(&TestShards(vec![(obs.id, shard.to_bytes())]), &store, &mem_files, &mut fold_options)
+            .unwrap();
+
+    // Plans the unit under `policy`: the plan, and what discovery recorded
+    // (each cut's one A8 witness, and the groups).
+    let req_id = content_digest(b"a8-wrap-group");
+    let plan = |policy: Placement<'_>| {
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        opts.placement_checks = Some(&policy);
+        let (_, planned) = slip_kiln::parse_observer_with(&obs, Phase::Map, 1, opts, |unit| {
+            let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+            let sites = Sites::new(unit, &ownership);
+            let fref = |f: FileId| sites.file_ref(f);
+            let plan = plan_unit(
+                unit,
+                &rule(),
+                &ownership,
+                req_id,
+                &folded.basis,
+                &folded.parts_bytes,
+                &fref,
+                &sp,
+            );
+            let discovery = unit.take_placement_discovery();
+            let observed: BTreeMap<Digest, Witness> = discovery
+                .checks
+                .into_iter()
+                .filter_map(|(key, check)| {
+                    let mut witnesses = check.witnesses.into_iter();
+                    match (witnesses.next(), witnesses.next()) {
+                        (Some(witness), None) => Some((key, witness)),
+                        _ => None,
+                    }
+                })
+                .collect();
+            (plan, observed, discovery.groups)
+        })
+        .unwrap();
+        let (plan, observed, groups) = planned.unwrap();
+        (plan.unwrap(), observed, groups)
+    };
+    let observed_group = |plan: &slip_refactor::relocate::MigratePlan| {
+        plan.edits.reports.iter().any(|report| {
+            report.message.as_slice() == b"stay_not_honoured: placement:observed_group"
+        })
+    };
+
+    let (discovered, observed, groups) = std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn_scoped(s, || plan(Placement::Discover))
+            .unwrap()
+            .join()
+            .unwrap()
+    });
+    assert!(!discovered.edits.insertions.is_empty(), "discovery wraps on A8");
+    let group: &Group = groups.iter().find(|group| group.len() > 1).expect("the wrap's group");
+    assert!(group.iter().all(|key| observed.contains_key(key)), "{observed:?}");
+
+    let checked = |closed: &Closed| {
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(slip_digest::STACK_SIZE)
+                .spawn_scoped(s, || plan(Placement::Checked(closed)).0)
+                .unwrap()
+                .join()
+                .unwrap()
+        })
+    };
+    let positions = Closed { observed, ..Closed::default() };
+    let refused = checked(&positions);
+    assert!(observed_group(&refused), "{:?}", refused.edits.reports);
+    assert!(refused.edits.insertions.is_empty(), "nothing moves");
+    assert!(refused.pins.is_some());
+    let whole = Closed { groups: groups.clone(), ..positions.clone() };
+    let admitted = checked(&whole);
+    assert!(!observed_group(&admitted), "{:?}", admitted.edits.reports);
+    assert!(!admitted.edits.insertions.is_empty());
+}

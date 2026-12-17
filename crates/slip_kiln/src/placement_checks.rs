@@ -578,6 +578,120 @@ mod tests {
         assert_eq!(query(&closed), Ok(()));
     }
 
+    /// C2: a command that does not read the cut's file, but whose record has
+    /// a gap (here a named module imported from its image), may have read the
+    /// file through that gap: it gives no liveness (`record_gap`), never
+    /// `Unread`. A command with a complete record that does not read the
+    /// file gives `Unread`.
+    #[test]
+    fn a_record_gap_gives_no_liveness() {
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-liveness-gap").unwrap();
+        let tree = Tree::new(
+            &parent,
+            "liveness-gap",
+            &[
+                ("m.cppm", b"export module m;\nexport int v = 42;\n"),
+                ("main.cpp", b"import m;\nint f() { return v; }\n"),
+                ("plain.cpp", b"int g() { return 0; }\n"),
+                ("h.h", b"namespace legacy {\nint a;\n}\n"),
+            ],
+        )
+        .unwrap();
+        let root = tree.root().to_string_lossy().into_owned();
+        let (module, image) = (format!("{root}/m.cppm"), format!("{root}/m.pcm"));
+        crate::tree::run_kiln(&[
+            "-std=c++20",
+            "-fkiln-bmi-image",
+            "-fkiln-reproducible-time",
+            "--precompile",
+            &module,
+            "-o",
+            &image,
+        ])
+        .expect("module image");
+        let cut =
+            Cut { path: format!("{root}/h.h").into_bytes(), content: Digest([0; 32]), offset: 19 };
+        let options = ParseOptions { pp_record: true, written: true, ..Default::default() };
+        let liveness_in = |main: &str, args: &[&str]| {
+            let observer = tree.observer(main, "c++20", args);
+            let (_, answer) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                assert_eq!(unit.errors(), 0);
+                liveness(unit, &cut)
+            })
+            .unwrap();
+            answer.unwrap()
+        };
+        let mapping = format!("-fmodule-file=m={image}");
+        assert_eq!(
+            liveness_in("main.cpp", &["-fkiln-bmi-image", &mapping]),
+            Liveness::Unknown("record_gap".to_owned())
+        );
+        assert_eq!(liveness_in("plain.cpp", &[]), Liveness::Unread);
+    }
+
+    /// C5 for sessions: a checked plan admits an A8 requalification session
+    /// only with its group closed, even when the database closed every
+    /// observed position with the session's witness.
+    #[test]
+    fn an_observed_session_needs_its_closed_group() {
+        use crate::kiln::ast::{NsCounterfactual, NsRef};
+        let source = "namespace origin { int one(); }\nnamespace dest {\nint x;\n}\n";
+        let at = u32::try_from(source.find("int x;").unwrap()).unwrap();
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-session-group").unwrap();
+        let tree = Tree::new(&parent, "session-group", &[("m.cpp", source.as_bytes())]).unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        // Certifies the session that moves `one` to `x` under `policy`: the
+        // verdict, the session's observations and the groups discovery kept.
+        let certify = |policy: &Policy<'_>| {
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                placement_checks: Some(policy),
+                ..Default::default()
+            };
+            let (_, answer) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                let (ast, sm) = (unit.ast(), unit.sm());
+                let file = unit.main_file().unwrap();
+                let mut openings = ast.namespace_defs();
+                let (from, to) = (openings.next().unwrap().decl, openings.next().unwrap().decl);
+                let one = ast.decls.members(from).next().unwrap();
+                let add = [(NsRef::Real(to), one)];
+                let remove = [(NsRef::Real(from), one)];
+                let cf = NsCounterfactual { add: &add, remove: &remove, ..NsCounterfactual::NONE };
+                let placements = [(one, sm.loc(file, at))];
+                let (options, _) = unit.observed_session_options().expect("an A8 policy");
+                let session = kiln_driver::RequalSession::with_placements_options(
+                    ast,
+                    sm,
+                    unit.pp_record().unwrap(),
+                    &cf,
+                    &placements,
+                    &options,
+                )
+                .expect("an A8 session");
+                let observed: BTreeMap<Digest, Witness> = session
+                    .observed_placements()
+                    .iter()
+                    .map(|p| (Cut::of(unit, file, p.witness.offset).unwrap().key(), Witness::of(p)))
+                    .collect();
+                let certified = unit.certify_observed_session(&session);
+                (certified, observed, unit.take_placement_discovery().groups)
+            })
+            .unwrap();
+            answer.unwrap()
+        };
+        let (discovered, observed, groups) = certify(&Policy::Discover);
+        assert!(discovered);
+        assert_eq!(observed.len(), 1);
+        assert_eq!(groups.len(), 1);
+        let positions = Closed { observed, ..Closed::default() };
+        assert!(!certify(&Policy::Checked(&positions)).0, "no closed group");
+        let whole = Closed { groups, ..positions.clone() };
+        assert!(certify(&Policy::Checked(&whole)).0, "the closed group");
+    }
+
     fn observed_witness(name: &str) -> Witness {
         Witness {
             len: 10,
