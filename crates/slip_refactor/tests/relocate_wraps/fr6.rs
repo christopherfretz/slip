@@ -85,8 +85,10 @@ const PASS1_RESIDUAL_VARIANTS: &[Variant] = &[
 ];
 
 const CROSS_OBSERVER_TILING: &[Variant] = &[
-    // k1a: a stayer under `#ifdef A`, between two movers. Accepted in one round;
-    // the wrap closes and reopens inside the `#ifdef`.
+    // k1a: a stayer under `#ifdef A`, between two movers.
+    // Kiln WP-5350 (`DeclarationBraces`): view B skips `#ifdef A` holding braced
+    // `inline int s() { return 3; }` with no parsed AST body edge, so H2 refuses
+    // the cut after `#endif` without A6 (Kiln repro sent).
     Variant {
         class: "Q10",
         name: "k1a-ifdef-stayer-between-movers",
@@ -106,6 +108,9 @@ const CROSS_OBSERVER_TILING: &[Variant] = &[
         pre_ill_formed: false,
     },
     // k1b: `#ifdef A` / `#else`, with a stayer in one branch and a mover in the other.
+    // Kiln WP-5350 (`DeclarationBraces`): each view skips one arm holding a braced
+    // inline function with no parsed AST body edge, so H2 refuses the cut after
+    // `#endif` without A6 (Kiln repro sent).
     Variant {
         class: "Q10",
         name: "k1b-ifdef-else-stayer-vs-mover",

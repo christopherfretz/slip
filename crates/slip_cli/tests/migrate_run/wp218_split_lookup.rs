@@ -289,15 +289,21 @@ fn wp218_stringized_last_round_withholds_the_whole_image() {
     assert!(fs::read_to_string(root.join("final.patch")).unwrap_or_default().is_empty());
 }
 
-/// The first reader fails its guard. The next fold still has an independent
-/// stringized edit, but has spent its single run-wide Verify pass.
+/// The first reader fails its guard in the judge, spending the single run-wide
+/// Verify pass. The next fold still has an independent stringized edit in
+/// `other.cpp`, which must pin because the judge budget is spent.
 #[test]
 fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
     let root = test_root("wp218-stringized-spent");
-    let first = format!(
-        "{MOVE}#define EXPECT(expr) ((expr) + int(sizeof(#expr)))\n\
-         int main() {{ return EXPECT(detail::f(S{{}})) - 16 + marker_8; }}\n"
-    );
+    // Dependent overload set whose move collides with an existing `acme::pick(long)`:
+    // round 1 reaches the judge and is refuted there, spending the 1-pass budget.
+    let first = "namespace acme { int pick(long) { return 99; } }\n\
+                 namespace legacy {\n\
+                 template <class T> int pick(T t) { return int(t); }\n\
+                 int pick(int t) { return t; }\n\
+                 }\n\
+                 template <class T> int call(T t) { return legacy::pick(t); }\n\
+                 int main() { return call(42L) - 42; }\n";
     let other = format!("{MOVE}{DIAGNOSTIC}")
         .replace("detail", "second")
         .replace("lookup.h", "other.h")
@@ -307,7 +313,7 @@ fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
     let summary = run_with_options(
         &root,
         "1",
-        &first,
+        first,
         "",
         &[("dep/lookup.h", LOOKUP), ("dep/other.h", &header), ("other.cpp", &other)],
         &[],
@@ -315,11 +321,11 @@ fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
     let pins: Vec<_> = rounds.iter().map(|r| get_u64(r, "pins_added").unwrap()).collect();
-    // Kiln WP-5379 rejects `sizeof(#expr)` in `first` at plan time in round 1
-    // (no judge pass spent), leaving round 2 refusal-free.
-    assert_eq!(pins, [2, 0], "{summary:?}");
+    assert_eq!(pins, [2, 2, 0], "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "m4.rq.judge.passes"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "m4.rq.judge.passes"), Some(0), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
-    assert!(!patch.contains("EXPECT(::acme::detail::f"), "{patch}");
-    assert!(patch.contains("EXPECT(::acme::second::f(::acme::second::S{}))"), "{patch}");
+    assert!(!patch.contains("acme::pick(t)"), "{patch}");
+    assert!(!patch.contains("EXPECT(::acme::second::f"), "{patch}");
 }
