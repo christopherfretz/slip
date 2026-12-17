@@ -32,6 +32,7 @@ use crate::kiln::source::{
 use crate::lookups::{Driver, Lookups};
 use crate::openings::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
+    PlacementRefusal,
 };
 use kiln_driver::{
     AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions, PlacementReason,
@@ -694,12 +695,14 @@ impl<'r> Unit<'r> {
     ///
     /// # Errors
     /// Kiln's first violated condition; `NoRecord` when the unit was parsed
-    /// without a preprocessing record ([`Unit::pp_record`] is `None`).
+    /// without a preprocessing record ([`Unit::pp_record`] is `None`);
+    /// [`PlacementRefusal::ArmsUnclosed`] when Kiln admitted it on observed
+    /// arms the unit's placement policy has not closed.
     pub fn placement_admissible(
         &self,
         file: FileId,
         offset: u32,
-    ) -> Result<crate::openings::Placement, PlacementReason> {
+    ) -> Result<crate::openings::Placement, PlacementRefusal> {
         self.placement_admissible_with_evidence(file, offset).map(|answer| answer.placement)
     }
 
@@ -711,7 +714,7 @@ impl<'r> Unit<'r> {
         &self,
         file: FileId,
         offset: u32,
-    ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementRefusal> {
         self.placement_at(file, offset, self.placement_options(), self.placement_checks)
     }
 
@@ -720,7 +723,7 @@ impl<'r> Unit<'r> {
         &self,
         file: FileId,
         offset: u32,
-    ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementRefusal> {
         let (options, checks) = self
             .fact_placement
             .as_ref()
@@ -736,11 +739,12 @@ impl<'r> Unit<'r> {
         offset: u32,
         options: &PlacementOptions,
         checks: Option<&crate::placement_checks::Policy<'_>>,
-    ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
-        let Some(pp) = self.pp_record else { return Err(PlacementReason::NoRecord) };
+    ) -> Result<kiln_driver::PlacementEvidence, PlacementRefusal> {
+        let Some(pp) = self.pp_record else { return Err(PlacementReason::NoRecord.into()) };
         let fleet = kiln_driver::placement_admissible_with_options(
             self.ast, self.sm, pp, file, offset, options,
         )
+        .map_err(PlacementRefusal::Kiln)
         .and_then(|answer| {
             let key = || crate::placement_checks::direct(self, file, offset).into_iter().collect();
             if !self.check_placement(
@@ -750,7 +754,8 @@ impl<'r> Unit<'r> {
                 &answer.assumed_external_macros,
                 &answer.assumed_observed_arms,
             ) {
-                return Err(PlacementReason::UnknownText);
+                // Kiln admitted it: the refusal is Slip's arm policy.
+                return Err(PlacementRefusal::ArmsUnclosed);
             }
             Ok(answer)
         });

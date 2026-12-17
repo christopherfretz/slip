@@ -3224,6 +3224,8 @@ and this observer writes nothing else of the root: no rename and no half
 | `macro_name:<name>` | P-name |
 | `placement:<reason>` | P-place: Kiln's reason (`not_in_unit`, `not_editable`, `multiple_instances`, `outside_include_guard`, `skipped_group`, `inside_macro_invocation`, `inside_directive`, `inside_comment`, `not_member_boundary`, `inside_linkage_or_export`, `opening_spans_files`, `unknown_text`, `no_record`) |
 | `placement:opening_mismatch` | P-place: the paste is admissible in another opening than `o`, or this observer has no opening at the block |
+| `placement:arms_unclosed` | P-place: Kiln admitted the cut on observed arms (A6) that the database has not closed for its key (§9.2); a `placement:<reason>` of Kiln's list is Kiln's own answer |
+| `placement:observed_group` | P-place: a cut of the wrap was admitted on A8 and the database did not close the wrap's cuts as one edit (§9.2, C5) |
 | `placement:bound_token` | P-place: the run's cut has no adjacent token guard |
 | `anonymous_projection:<reason>` | Kiln's split session refused the cuts for an unnamed namespace component |
 | `cond_imbalance` | P-cond |

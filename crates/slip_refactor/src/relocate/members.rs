@@ -18,7 +18,7 @@ use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::pp::{CondIx, CondOutcome, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
-use slip_kiln::openings::PlacementReason;
+use slip_kiln::openings::{PlacementReason, PlacementRefusal};
 use slip_kiln::readings::Readings;
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
@@ -227,8 +227,8 @@ fn classify_macro_members(
                         kind: BarrierKind::MacroEnvelope,
                     });
                 }
-                (Err(PlacementReason::InsideMacroInvocation), _)
-                | (_, Err(PlacementReason::InsideMacroInvocation)) => {}
+                (Err(PlacementRefusal::Kiln(PlacementReason::InsideMacroInvocation)), _)
+                | (_, Err(PlacementRefusal::Kiln(PlacementReason::InsideMacroInvocation))) => {}
                 _ => barrier.kind = BarrierKind::Unrecognised,
             }
             Some(barrier)
@@ -251,7 +251,7 @@ fn macro_member_side(
     opening: &OpeningCandidate,
     at: u64,
     before: bool,
-) -> Result<Option<DeclId>, PlacementReason> {
+) -> Result<Option<DeclId>, PlacementRefusal> {
     let offset = u32::try_from(at).map_err(|_| PlacementReason::UnknownText)?;
     let placement = unit.fact_placement_at(opening.file, offset)?.placement;
     if placement.opening != opening.decl {

@@ -33,7 +33,9 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::CondKind;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
-use slip_kiln::openings::{self, MacroClear, PlacementAssumptions, PlacementReason};
+use slip_kiln::openings::{
+    self, MacroClear, PlacementAssumptions, PlacementReason, PlacementRefusal,
+};
 use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
 use slip_model::migrate::{
@@ -121,7 +123,7 @@ impl OpeningsAt {
                 };
                 return Err(note);
             }
-            Err(()) => return Err(placement_note(PlacementReason::MultipleInstances)),
+            Err(()) => return Err(placement_note(PlacementReason::MultipleInstances.into())),
         };
         let chain = if macro_opened {
             openings::reopen_chain(unit, root.decl, inner)
@@ -684,7 +686,13 @@ fn offset32(at: u64) -> Result<u32, String> {
 }
 
 /// The cause note of a P-place failure (design 194r §2.6): `placement:<reason>`.
-pub(super) fn placement_note(why: PlacementReason) -> String {
+/// A Kiln reason is Kiln's answer; `arms_unclosed` is Slip's arm policy
+/// refusing a position Kiln admitted.
+pub(super) fn placement_note(why: PlacementRefusal) -> String {
+    let why = match why {
+        PlacementRefusal::Kiln(why) => why,
+        PlacementRefusal::ArmsUnclosed => return "placement:arms_unclosed".to_owned(),
+    };
     let name = match why {
         PlacementReason::NotInUnit => "not_in_unit",
         PlacementReason::NotEditable => "not_editable",
@@ -713,6 +721,14 @@ mod tests {
 
     use super::*;
     use crate::case_scratch::Scratch;
+
+    /// A Kiln reason is Kiln's answer; Slip's arm policy refusing a position
+    /// Kiln admitted is a cause of its own.
+    #[test]
+    fn unclosed_arms_are_their_own_cause() {
+        assert_eq!(placement_note(PlacementRefusal::ArmsUnclosed), "placement:arms_unclosed");
+        assert_eq!(placement_note(PlacementReason::UnknownText.into()), "placement:unknown_text");
+    }
 
     #[test]
     fn wp426_rule_m_leading_cut_keeps_the_live_header_location() {

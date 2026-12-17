@@ -504,6 +504,80 @@ mod tests {
         ran.unwrap();
     }
 
+    /// A position Kiln admits on A6 observed arms that the checked plan has not
+    /// closed is Slip's refusal (`ArmsUnclosed`), never Kiln's `UnknownText`;
+    /// with the arms closed for its key it is admitted.
+    #[test]
+    fn unclosed_arms_are_slips_refusal_not_kilns() {
+        use crate::openings::{PlacementAssumptions, PlacementOptions, PlacementRefusal};
+        let header = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+                      #define WRAP }\nWRAP\n#undef WRAP\n#endif\n\
+                      namespace legacy {\nint a;\nint b;\n}\n";
+        let at = u32::try_from(header.find("int b;").unwrap()).unwrap();
+        let parent =
+            crate::case_scratch::Scratch::in_test_root_or_temp("slip-kiln-arms-unclosed").unwrap();
+        let tree = Tree::new(
+            &parent,
+            "arms-unclosed",
+            &[("h.h", header.as_bytes()), ("m.cpp", b"#include \"h.h\"\n")],
+        )
+        .unwrap();
+        let observer = tree.observer("m.cpp", "c++17", &[]);
+        let a6 = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+        let header_of = |unit: &Unit<'_>| {
+            let h_path = tree.root().join("h.h");
+            unit.sm()
+                .file_ids()
+                .find(|&f| unit.real_path(f) == Some(h_path.as_os_str().as_encoded_bytes()))
+                .expect("h.h file id")
+        };
+        // Kiln admits the position on A6, waiving the arm this command skips.
+        let options = ParseOptions {
+            pp_record: true,
+            written: true,
+            placement: Some(&a6),
+            ..Default::default()
+        };
+        let (_, arms) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+            let file = header_of(unit);
+            let answer = kiln_driver::placement_admissible_with_options(
+                unit.ast(),
+                unit.sm(),
+                unit.pp_record().unwrap(),
+                file,
+                at,
+                &a6,
+            )
+            .expect("Kiln admits on A6");
+            assert!(answer.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+            (
+                direct(unit, file, at).unwrap(),
+                observed_arms::canonical(unit, &answer.assumed_observed_arms).unwrap(),
+            )
+        })
+        .unwrap();
+        let (key, arms) = arms.unwrap();
+        assert!(!arms.is_empty());
+        let query = |closed: &Closed| {
+            let policy = Policy::Checked(closed);
+            let options = ParseOptions {
+                pp_record: true,
+                written: true,
+                placement: Some(&a6),
+                placement_checks: Some(&policy),
+                ..Default::default()
+            };
+            let (_, answer) = parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+                unit.placement_admissible(header_of(unit), at).map(drop)
+            })
+            .unwrap();
+            answer.unwrap()
+        };
+        assert_eq!(query(&Closed::default()), Err(PlacementRefusal::ArmsUnclosed));
+        let closed = Closed { arms: Allowlist::from([(key, arms)]), ..Closed::default() };
+        assert_eq!(query(&closed), Ok(()));
+    }
+
     fn observed_witness(name: &str) -> Witness {
         Witness {
             len: 10,
