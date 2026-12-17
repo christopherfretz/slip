@@ -398,6 +398,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             (&mut file_cache, &mut ns_cache),
             &unpaired,
         )?;
+        // Plain `RequalSession::new` uses `NsCounterfactual::NONE` (no split cuts or
+        // added directives), so Kiln never reads placement options on this session.
         let requal = unit.pp_record().map(|pp| {
             slip_kiln::kiln::requal::RequalSession::new(
                 ast,
@@ -1555,6 +1557,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
     write_directive_edits(image, (&rooted_via, &fallen_unseen), builder, files, &mut counters)?;
+    udir::refuse_unwritten_moved_targets(
+        unit,
+        rule,
+        &mut world,
+        (&after_image, &dir_sites),
+        &sites,
+        builder,
+        files,
+    )?;
     super::s2_linkage::check(
         unit,
         rule,
@@ -2191,6 +2202,10 @@ fn nominee_units_of(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache, ns: Decl
     units
 }
 
+/// Defence in depth: every `UsingDirective` target row is `RowClass::D` with
+/// empty `through` (using-declarations cannot name a namespace) unless
+/// pre-empted by `X`/`L`/`A`/`O`, which cannot deliver a `T0` non-macro
+/// `Replace` claim at the directive's span.
 fn independent_nomination(rows: &[Row], id: WrittenRefId) -> bool {
     rows.binary_search_by_key(&id, |row| row.id)
         .is_ok_and(|index| rows[index].class == RowClass::D && rows[index].through.is_empty())
@@ -3400,6 +3415,8 @@ mod tests {
                 &builder
             ));
             assert!(!delivers_nomination(id, site, old_leg, &[keep], &builder));
+            let truncated = Claim::one(id, at.clone(), replace(b"::legacy"), false);
+            assert!(!delivers_nomination(id, site, old_leg, &[truncated], &builder));
             let wrong = Claim::one(id, at, replace(b"::acme::detail"), false);
             assert!(!delivers_nomination(id, site, old_leg, &[wrong], &builder));
 

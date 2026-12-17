@@ -47,18 +47,20 @@ use slip_kiln::kiln::requal::{RequalSession, respell_admissible_projected};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
 use slip_kiln::ranges::{FileRange, Tier, file_range, token_range_or_why};
-use slip_model::Digest;
-use slip_model::edits::{Piece, Side as InsertSide};
+use slip_kiln::sites::{Located, Sites};
+use slip_model::edits::{Piece, Reason, Side as InsertSide, Stance, tiers};
 use slip_model::migrate::{
     BASIS_EXT_DIRECTIVE_FALLBACK, BASIS_EXT_DIRECTIVES, BasisLookup, BasisPartLoader,
     DirectiveAfter, DirectiveDecisions, DirectiveFallback, MigrateRule,
 };
 use slip_model::transform::FileClass;
+use slip_model::{Digest, FileRef};
 
 use super::retained::namespace_projection;
 use super::rows::{Classifier, RowsOut};
 use super::rows_error;
-use super::world::World;
+use super::world::{Side, World};
+use crate::relocate::blocks::MigrateClaimBuilder;
 use crate::relocate::{FileCache, NsCache, is_synthetic_or_invalid};
 
 /// Bound on a target name's length.
@@ -145,17 +147,114 @@ fn visibility_refusal(
     (path, offset): (&[u8], u32),
     subjects: &[(Digest, String)],
 ) -> Result<UdirEdit, String> {
-    let range =
-        file_range(unit, at, at).filter(|range| range.tier == Tier::File).ok_or_else(|| {
-            let path = String::from_utf8_lossy(path);
-            format!("directive_visibility_unknown: no file token at {path}+{offset}")
-        })?;
+    let range = visibility_site(unit, at, path, u64::from(offset))?;
     Ok(UdirEdit::RefuseVisibility {
         file: range.file,
         lo: u64::from(range.lo),
         hi: u64::from(range.hi),
         subjects: subjects.to_vec(),
     })
+}
+
+fn visibility_site(
+    unit: &Unit<'_>,
+    at: Loc,
+    path: &[u8],
+    offset: u64,
+) -> Result<FileRange, String> {
+    file_range(unit, at, at).filter(|range| range.tier == Tier::File).ok_or_else(|| {
+        let path = String::from_utf8_lossy(path);
+        format!("directive_visibility_unknown: no file token at {path}+{offset}")
+    })
+}
+
+/// A directive carried into the new root can lose the lexical path to a
+/// retained nominee even when U1 has no moved nomination to emit. Unless the
+/// plan writes its target or Kiln proves the written target still binds, pin
+/// the movers responsible for renaming its opening.
+pub(super) fn refuse_unwritten_moved_targets(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    world: &mut World<'_>,
+    image: (&AfterImage, &DirectiveSites),
+    sites: &Sites<'_, '_>,
+    builder: &mut MigrateClaimBuilder,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+) -> Result<(), String> {
+    let (after_image, directive_sites) = image;
+    if directive_sites.is_empty() {
+        return Ok(());
+    }
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let terminals = std::cell::OnceCell::new();
+    let projection = std::cell::OnceCell::new();
+    let old_root = rule.from.last().ok_or("migrate rule `from` is empty")?;
+    for (&d, (path, off)) in directive_sites {
+        if world.side(d) != Side::M
+            || after_image.get(&d).is_some_and(|a| {
+                matches!(a.after, DirectiveAfter::Retarget | DirectiveAfter::RefuseVisibility)
+            })
+        {
+            continue;
+        }
+        let Some(nominee) = ast.using_target(d) else { continue };
+        let primary = ast.primary_context(nominee);
+        if ast.redecls_of(primary).any(|opening| world.opening_sides(opening).1) {
+            continue;
+        }
+        let terminals = terminals.get_or_init(|| directive_targets(unit));
+        if let Some(WrittenNomination { names: written, rooted, whole: range, .. }) =
+            terminals.get(&d).and_then(|&id| written_nomination(unit, id))
+        {
+            if rooted
+                || builder
+                    .stances_at(range.file, u64::from(range.lo), u64::from(range.hi))
+                    .iter()
+                    .any(|s| matches!(s, Stance::Replace | Stance::Refuse))
+            {
+                continue;
+            }
+            let view = projection.get_or_init(|| {
+                let [new_root] = rule.to.as_slice() else { return None };
+                let new_root = std::str::from_utf8(new_root).ok()?;
+                namespace_projection(unit, world, ast.symbols().intern(new_root))
+            });
+            if view.as_ref().is_some_and(|v| {
+                v.split_directive_respelling(d, &written, false).ok().flatten()
+                    == Some(NsRef::Real(primary))
+            }) {
+                continue;
+            }
+        }
+
+        let root = world.root_of(d).ok_or("moved directive has no root opening")?;
+        let name = ast.decl_extent(root).ok_or("moved directive root has no extent")?.name;
+        let Located::At { file, lo, hi, .. } = sites.name_token(name, old_root) else {
+            return Err("moved directive root has no rename token".to_owned());
+        };
+        let pins = builder
+            .replace_subjects_at(file, lo, hi)
+            .ok_or("moved directive root has no replacement claim")?
+            .to_vec();
+        let loc = ast.decls.get(d).loc();
+        let at = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+        let FileRange { file, lo, hi, .. } = visibility_site(unit, at, path, *off)?;
+        let reason = Reason::DirectiveVisibilityUnknown;
+        builder.push_refuse(
+            file,
+            u64::from(lo),
+            u64::from(hi),
+            reason,
+            pins.clone(),
+            pins,
+            tiers::T0,
+            None,
+            files,
+        )?;
+        builder.add_counter("m4.rq.refused.directive_visibility_unknown", 1);
+    }
+    Ok(())
 }
 
 /// The after-image directive set of `unit` from the basis (module docs).

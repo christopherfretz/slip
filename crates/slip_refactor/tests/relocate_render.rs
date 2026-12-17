@@ -6747,8 +6747,9 @@ fn render_fr10_keyless_twice() {
 }
 
 /// J6 (SF-J2): the `unsupported` cause (a key that would need a closure type as its
-/// owner) is reached by a class and a variable partial specialisation with a
-/// requires-clause lambda; the plan names the unit and the cause. (`collision` is not
+/// owner) is reached by a class partial specialisation with a requires-clause
+/// lambda. The variable partial specialisation with the same lambda reaches
+/// `key/cycle`. The plan names each unit and its cause. (`collision` is not
 /// reachable under rule-free keys, `visibility_by_use` is a cause of the unit stream,
 /// not of a key, and `pending` has no production path: see WP-175, fix round 11.)
 #[test]
@@ -6759,7 +6760,10 @@ fn render_fr10_keyless_unsupported_cause() {
     let xv = "namespace legacy {\ntemplate <class T> constexpr int vt = 1;\ntemplate <class T> \
               requires ([] { return true; }()) constexpr int vt<T *> = 3;\nstruct K { int v; };\n}\n";
     let mv = "#include \"x.h\"\nint main() { return legacy::vt<int *> == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
-    for (t, x, m, unit) in [("class", xc, mc, "legacy::C2<"), ("var", xv, mv, "legacy::vt<")] {
+    for (t, x, m, unit, cause) in [
+        ("class", xc, mc, "legacy::C2<", "local/closure-owner"),
+        ("var", xv, mv, "legacy::vt<", "key/cycle"),
+    ] {
         fr11_case(
             &format!("fr10_kl_unsupported_{t}"),
             &[("x.h", x), ("m.cpp", m)],
@@ -6768,8 +6772,7 @@ fn render_fr10_keyless_unsupported_cause() {
             |pn, r| {
                 let uk = unkeyed_causes(r, "x.h");
                 assert!(
-                    uk.iter()
-                        .any(|(n, c)| n.starts_with(unit) && c.contains("local/closure-owner")),
+                    uk.iter().any(|(n, c)| n.starts_with(unit) && c.contains(cause)),
                     "{t} {pn}: {uk:?}"
                 );
                 assert!(
@@ -6781,8 +6784,7 @@ fn render_fr10_keyless_unsupported_cause() {
                     r.out
                         .notes
                         .iter()
-                        .any(|n| n.contains("refuse(unkeyed_unit)")
-                            && n.contains("local/closure-owner")),
+                        .any(|n| n.contains("refuse(unkeyed_unit)") && n.contains(cause)),
                     "{t} {pn}: {:?}",
                     r.out.notes
                 );
@@ -18309,7 +18311,7 @@ fn wp426_rule_m_moves_class_in_demangle_shaped_macro() {
 }
 
 #[test]
-fn wp426_rule_m_verify_rejects_a_withdrawn_root_companion() {
+fn wp426_rule_m_verifies_both_root_and_nested_companions() {
     const HEADER: &str = "#pragma once\n\
         namespace legacy { int moved(); }\n\
         #define OPEN namespace legacy { namespace detail {\n\
@@ -18333,34 +18335,56 @@ fn wp426_rule_m_verify_rejects_a_withdrawn_root_companion() {
         &one("ItaniumDemangle.cpp"),
         "stay legacy::detail::Keep\n",
     );
-    let run = engine(&done);
-    assert!(run.accepted && run.edited && run.clang_ok, "{}", t1_images(&done));
+    assert_t1_verified(tag, &done, &["ItaniumDemangle.cpp"]);
     assert_eq!(case_exits(&done, &["ItaniumDemangle.cpp"]), (Some(0), Some(0)));
     let image = engine_text(&done, "ItaniumDemangle.cpp");
-    // Kiln WP-5273: MemberSpecialization refuses the retained member's
-    // spelling through both pairs. The mapper withdraws the root companion.
+    // Kiln WP-5273 certifies the retained explicit specialization's member
+    // with the rooted qualifier, so both companions can remain in the image.
+    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
     assert!(
-        image.contains("using namespace legacy;\nusing namespace legacy::detail; using namespace ::acme::detail;\n"),
+        image.contains("using namespace legacy::detail; using namespace ::acme::detail;"),
         "{image}"
     );
-    assert!(image.contains("constexpr const char *detail::Keep<float>::member;"), "{image}");
+    assert!(
+        image.contains("constexpr const char *::legacy::detail::Keep<float>::member;"),
+        "{image}"
+    );
     assert!(image.contains("int acme::moved()"), "{image}");
-    if verify_target() {
-        let Some((verify_cli::Outcome::Rejected(rejection), _)) =
-            run.shared.as_ref().and_then(|shared| shared.outcome.as_ref())
-        else {
-            panic!("expected a Verify nomination mismatch\n{image}");
-        };
-        assert_eq!(
-            rejection.lines,
-            [
-                "finding added 1 <using_directive legacy (the part the rule moves)>",
-                "finding removed 1 <using_directive legacy>",
-                "observers mismatch=1",
-                "verdict not_verified",
-            ]
-        );
-    }
+}
+
+#[test]
+fn wp426_unnamed_namespace_verifies_both_relative_directive_companions() {
+    const HEADER: &str = "namespace legacy {\n\
+        namespace detail {\n\
+        inline int keep() { return 1; }\n\
+        inline int lift() { return 2; }\n\
+        }\n\
+        inline int root() { return 3; }\n\
+        }\n";
+    const SOURCE: &str = "#include \"scope.h\"\n\
+        namespace {\n\
+        using namespace legacy;\n\
+        using namespace detail;\n\
+        int use_both() { return keep() + lift() + root(); }\n\
+        }\n\
+        int main() { return use_both() - 6; }\n";
+    let tag = "wp426-unnamed-relative-directive-companions";
+    let done = converge(
+        tag,
+        &[("scope.h", HEADER), ("ProgramTest.cpp", SOURCE)],
+        &one("ProgramTest.cpp"),
+        "stay legacy::detail::keep()\n",
+    );
+    assert_t1_verified(tag, &done, &["ProgramTest.cpp"]);
+    let image = engine_text(&done, "ProgramTest.cpp");
+    assert!(image.contains("using namespace legacy; using namespace ::acme;"), "{image}");
+    assert!(
+        image.contains("using namespace ::legacy::detail; using namespace ::acme::detail;"),
+        "{image}"
+    );
+    assert!(done.stays("legacy::detail::keep()"), "{}", done.summary());
+    assert!(!done.stays("legacy::detail::lift()"), "{}", done.summary());
+    assert!(!done.stays("legacy::root()"), "{}", done.summary());
 }
 
 #[test]

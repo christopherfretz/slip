@@ -30,7 +30,10 @@ use kiln_ast::ids::DeclId;
 use kiln_pp::{PpRecord, RecordFlags};
 use kiln_source::{FileId, Loc, SourceManager};
 
-pub use kiln_driver::{Placement, PlacementReason};
+pub use kiln_driver::{
+    AssumedObservedArms, Placement, PlacementAssumptions, PlacementHazard, PlacementReason,
+    SkippedDefinitionKind, WaivedArmTarget,
+};
 
 use crate::Unit;
 
@@ -326,6 +329,10 @@ pub fn placement_admissible(
     let Some(pp) = pp else { return Err(PlacementReason::NoRecord) };
     kiln_driver::placement_admissible(ast, sm, pp, file, offset)
 }
+
+pub use kiln_driver::{
+    A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
+};
 
 /// Whether a macro of the unit is named like an identifier
 /// ([`macro_clear`]).

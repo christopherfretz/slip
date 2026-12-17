@@ -397,15 +397,10 @@ int main() {
         "stay legacy::traits::Fixed\n",
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    // Unrelated IO moves while ScalarTraits<int>::output fails closed cleanly.
+    // Kiln WP-5273 certifies out-of-line member spellings of explicit
+    // specializations, so both IO::set and ScalarTraits<int>::output move cleanly.
     assert!(patch.contains("+int ::acme::yaml::IO::set(int x)"), "{patch}");
-    assert!(!patch.contains("acme::traits::ScalarTraits"), "{patch}");
-    let classes =
-        get_field(get_field(&summary, "stayer_census").unwrap(), "pinned_by_class").unwrap();
-    assert!(
-        get_u64(classes, "declarator_placement_unknown").is_some_and(|n| n >= 1),
-        "member specialization is pinned cleanly: {classes:?}"
-    );
+    assert!(patch.contains("+int ::acme::traits::ScalarTraits<int>::output(int x)"), "{patch}");
     wp343_verified("member-spec-fail-closed", &report, &patch);
 }
 

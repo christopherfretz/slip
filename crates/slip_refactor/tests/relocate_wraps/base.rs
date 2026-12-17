@@ -492,6 +492,9 @@ const DIRECT: &[Variant] = &[
         checks: &[],
         pre_ill_formed: false,
     },
+    // Kiln WP-5350 (`DeclarationBraces`): each view skips one `#ifdef A`/`#else`
+    // arm holding a braced inline function with no parsed AST body edge, so H2
+    // refuses the cut after `#endif` without A6 (Kiln repro sent).
     Variant {
         class: "base",
         name: "adv-v20-two-config-shared-header",
