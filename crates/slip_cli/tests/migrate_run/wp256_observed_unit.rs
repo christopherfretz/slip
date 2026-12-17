@@ -183,6 +183,15 @@ fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
     let out = run("dead", &header, &units, stays());
     let a8 = a8(&out.report);
     assert_eq!(get_field(a8, "enabled"), Some(&Value::Bool(true)), "{a8:?}");
+    // Every round record under A8 still carries the H-F and wrap-cause
+    // counts the runs are compared on.
+    let rounds = array(&out.report, "rounds");
+    assert!(!rounds.is_empty());
+    for round in rounds {
+        for key in ["hf_roots", "hf_uncovered_stayers", "wrap_causes"] {
+            assert!(get_field(round, key).is_some(), "{key}: {round:?}");
+        }
+    }
     assert!(moved(&out.patch), "{}\n{}", out.patch, json::write_pretty(&out.report).unwrap());
     assert!(used_a8(&out.report), "{:?}", get_field(&out.report, "rounds"));
     assert!(array(a8, "refused").is_empty(), "{a8:?}");

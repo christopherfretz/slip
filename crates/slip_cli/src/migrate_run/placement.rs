@@ -1336,8 +1336,7 @@ mod tests {
     /// (only the instance lines of the store file name each command).
     #[test]
     fn hazard_records_grow_with_findings_not_commands() {
-        let dir = std::env::temp_dir().join(format!("wp256-hazards-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp256-hazards").unwrap();
         let record = |n: usize| format!("rule{n} Reason waived=A8-observed-unit at=/src/h.h:{n}");
         let totals = |commands: u8, findings: usize| {
             let observers: Vec<_> = (1..=commands).map(dummy_observer).collect();
@@ -1397,7 +1396,6 @@ mod tests {
         );
         assert_eq!(field("records"), Value::Int(200));
         assert_eq!(field("records_omitted"), Value::Int(200 - 64));
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn dummy_arm() -> Arm {
