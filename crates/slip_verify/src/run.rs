@@ -1873,6 +1873,7 @@ impl Report {
     /// If `position` is not less than the header's `plan_observers`, or
     /// was added before, or `observer` was: each is a defect of the caller
     /// (§7.3), which would otherwise let one observer stand for another.
+    #[allow(clippy::too_many_lines, reason = "one observer's state table, §7")]
     pub fn add_at(
         &mut self,
         position: u64,
@@ -1958,7 +1959,7 @@ impl Report {
                 indeterminate = counts[kind_index(FindingKind::Indeterminate)]
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
                 listed = verdict.findings.len() as u64 + strict;
-                (direct, direct_nominations) = direct_findings(&verdict, &counts);
+                (direct, direct_nominations) = direct_findings(verdict, &counts);
                 if !self.has_residue(observer) {
                     if findings == indeterminate {
                         self.indeterminate_only += 1;
