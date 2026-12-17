@@ -601,8 +601,26 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(get_u64(&r1, "pins_added").unwrap_or(0) >= 1);
     // WP-249: the requalifier writes the reroot the survey proposes, so nothing is
     // unemitted and round 2 is refusal-free (it was `rq_unemitted` before it).
-    assert_eq!(get_str(&r2, "stop_reason"), Some("refusal_free"));
+    // WP-250: its stop verifies the image first. The two units it breaks are
+    // rejected and frozen, and round 3 publishes the rest. `certified_tu.cpp`'s
+    // only direct finding is its namespace alias (`route`, kept on the split
+    // `legacy::vfs`): counted, not gated.
+    assert_eq!(get_str(&r2, "stop_reason"), Some("continue"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
+    let gate = get_field(&r2, "publication").expect("round 2's stop was gated");
+    let Some(Value::Array(rejected)) = get_field(gate, "rejected") else { panic!("{gate:?}") };
+    let mut rejected: Vec<_> = rejected
+        .iter()
+        .map(|row| get_str(row, "main").unwrap().rsplit('/').next().unwrap())
+        .collect();
+    rejected.sort_unstable();
+    assert_eq!(rejected, ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"]);
+    assert_eq!(get_u64(gate, "frozen_added"), Some(2), "{gate:?}");
+    assert_eq!(get_u64(gate, "nomination_only"), Some(1), "{gate:?}");
+    let r3 = json::parse(&fs::read(rounds_dir.join("round-3.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&r3, "stop_reason"), Some("refusal_free"));
+    let gate = get_field(&r3, "publication").expect("round 3's stop was gated");
+    assert_eq!(get_field(gate, "rejected"), Some(&Value::Array(vec![])), "{gate:?}");
     // WP-295 (conv-plan-2 §2): round 1's H-F root is its one refused site, and the
     // pin it offers is H-F's alone; round 2 refuses nothing.
     assert_eq!(site_fields(&r1), site_fields_of(&[("stay_not_honoured", 1)], &[], 0, [0, 1, 1]));
@@ -615,12 +633,21 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(!patch_text.contains("unchanged_tu.cpp"), "patch={patch_text}");
     assert!(!patch_text.contains("refused_tu.cpp"), "patch={patch_text}");
     assert!(patch_text.contains("+Box<int> legacy::vfs::f()"), "patch={patch_text}");
+    // The frozen units keep their text.
+    for frozen in ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
+        assert!(!patch_text.contains(frozen), "{frozen}: patch={patch_text}");
+    }
 
     let vfs_val = json::parse(&fs::read(&vfs_path).unwrap()).unwrap();
     assert_eq!(get_u64(&vfs_val, "version"), Some(0));
 
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(2));
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(3));
+    let Some(Value::Array(frozen)) = get_field(&summary, "frozen_observers") else {
+        panic!("{summary:?}")
+    };
+    assert_eq!(frozen.len(), 2, "{summary:?}");
+    assert!(frozen.iter().all(|row| get_str(row, "cause") == Some("verify_rejected")));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(get_field(&summary, "ft1_unbound_pattern_fallback").is_none());
     let ov_hex = get_str(&summary, "overlay").expect("accepted overlay digest");
@@ -641,9 +668,12 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_field(find_unit("ok_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("unchanged_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
-    assert_eq!(get_field(find_unit("clang_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("certified_tu.cpp"), "edited"), Some(&Value::Bool(true)));
-    assert_eq!(get_field(find_unit("verify_rejected_tu.cpp"), "edited"), Some(&Value::Bool(true)));
+    for frozen in ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
+        let unit = find_unit(frozen);
+        assert_eq!(get_field(unit, "edited"), Some(&Value::Bool(false)), "{unit:?}");
+        assert_eq!(get_field(unit, "frozen"), Some(&Value::Bool(true)), "{unit:?}");
+    }
     assert!(
         !strs(find_unit("certified_tu.cpp"), "final_refusal_reasons")
             .iter()
@@ -661,7 +691,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     else {
         panic!("missing requalification evidence for the rejected image");
     };
-    let last = rq_rounds.last().unwrap();
+    let last = &rq_rounds[1];
     assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "reroot"), Some(1));
     assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "reroot"), None);
 
@@ -691,21 +721,15 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         let output = cmd.arg(tu).output().unwrap();
         (output.status.code(), String::from_utf8_lossy(&output.stderr).into_owned())
     };
-    assert_eq!(clang_check(&ok_tu, true).0, Some(0), "ok_tu must compile cleanly on post-image");
-    assert_eq!(clang_check(&certified_tu, false).0, Some(0));
-    assert_eq!(clang_check(&certified_tu, true).0, Some(0), "WP-329's spelling must compile");
-    assert_eq!(
-        clang_check(&verify_rej_tu, true).0,
-        Some(0),
-        "verify_rejected_tu must compile cleanly (silent fallback)"
-    );
-    assert_eq!(clang_check(&clang_rej_tu, false).0, Some(0));
-    let (status, diagnostic) = clang_check(&clang_rej_tu, true);
-    assert_eq!(status, Some(1), "{diagnostic}");
-    assert!(diagnostic.contains("error: no template named 'CrClass'"), "{diagnostic}");
+    // WP-250: the published image compiles in every unit; the one Clang
+    // rejected before is frozen.
+    for tu in [&ok_tu, &unchanged_tu, &refused_tu, &certified_tu, &verify_rej_tu, &clang_rej_tu] {
+        let (status, diagnostic) = clang_check(tu, true);
+        assert_eq!(status, Some(0), "{}: {diagnostic}", tu.display());
+    }
 
-    // Parse and verify the four edited observers. The migration survey already
-    // checked the two unedited pre-images.
+    // Parse and verify the edited observers. The migration survey already
+    // checked the unedited pre-images.
     let (p_code, p_out, p_err) = run_slip_env(
         &[
             "parse".into(),
@@ -720,11 +744,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             "--only".into(),
             "ok_tu.cpp".into(),
             "--only".into(),
-            "clang_rejected_tu.cpp".into(),
-            "--only".into(),
             "certified_tu.cpp".into(),
-            "--only".into(),
-            "verify_rejected_tu.cpp".into(),
             "-j".into(),
             "1".into(),
         ],
@@ -798,18 +818,15 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         strs(&rep, "accepting_observers"),
         [get_str(find_unit("ok_tu.cpp"), "observer").unwrap()]
     );
-    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(4));
+    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(2));
     let Value::Array(not_ver) = get_field(&rep, "not_verified").unwrap() else {
         panic!("missing not_verified in verify report");
     };
-    let not_ver_state = |suffix: &str| -> Option<String> {
-        not_ver
-            .iter()
-            .find(|e| get_str(e, "main").is_some_and(|m| m.ends_with(suffix)))
-            .and_then(|e| get_str(e, "state").map(str::to_owned))
-    };
-    assert_eq!(not_ver_state("ok_tu.cpp"), None, "ok_tu must verify cleanly");
-    assert_eq!(not_ver_state("certified_tu.cpp").as_deref(), Some("mismatch"));
+    let states: Vec<_> = not_ver
+        .iter()
+        .map(|e| (get_str(e, "main").unwrap().rsplit('/').next().unwrap(), get_str(e, "state")))
+        .collect();
+    assert_eq!(states, [("certified_tu.cpp", Some("mismatch"))]);
     let Some(Value::Array(findings)) = get_field(get_field(&rep, "findings").unwrap(), "groups")
     else {
         panic!("missing verify findings");
@@ -820,16 +837,6 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
             && get_u64(finding, "observers") == Some(1)
             && get_str(finding, "first").is_some_and(|file| file.ends_with("/certified_tu.cpp"))
     }));
-    assert_eq!(
-        not_ver_state("verify_rejected_tu.cpp").as_deref(),
-        Some("mismatch"),
-        "verify_rejected_tu must be caught as mismatch by slip verify"
-    );
-    assert_eq!(
-        not_ver_state("clang_rejected_tu.cpp").as_deref(),
-        Some("not_parsed"),
-        "clang_rejected_tu must fail post-image parse in slip verify (never accepted!)"
-    );
 }
 
 #[test]
@@ -2385,13 +2392,12 @@ mod case_scratch;
 /// P13 (review of WP-295, WA-0; owned by WP-311): `V`'s out-of-line member `get` is
 /// defined in the read-only `dep/impl.h`, and the fold moves `V` anyway. The
 /// post-image does not compile (`dep/impl.h:2:43: error: no template named 'V'`).
-/// This pins today's outcome through the whole pipeline: the run accepts and
-/// applies the set, clang rejects the post-image and `slip verify` reports the
-/// unit `not_parsed`, so the harness counts it `clang_rejected`, never `verified`.
+/// Before WP-250 the run published it and Clang and `slip verify` caught it.
+/// WP-250's publication gate verifies the image first: the unit is `not_parsed`
+/// at a point no edit wrote, so it is frozen and nothing is published.
 /// WP-311 makes `V` stay; this test then changes to the unedited outcome.
 #[test]
-#[allow(clippy::too_many_lines, reason = "end-to-end migrate + clang + verify of one shape")]
-fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
+fn p13_mover_defined_in_read_only_file_is_caught_by_the_publication_gate() {
     let root = test_root("p13");
     let src = root.join("src");
     let dep = src.join("dep");
@@ -2413,11 +2419,9 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
     let clangxx = oracle::oracle();
     let cdb = write_cdb(&src, clangxx.as_command_word(), &["u.cpp"]);
     let migrate_store = root.join("migrate-store");
-    let verify_store = root.join("verify-store");
     let summary_path = root.join("summary.json");
     let vfs_path = root.join("vfs.json");
     let decl_path = root.join("declared.decl");
-    let report_path = root.join("verify-report.json");
     let mut args: Vec<OsString> = os(&["migrate", "run", "--db"]);
     args.push(cdb.clone().into());
     args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
@@ -2436,92 +2440,18 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
     let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    let ov_hex = get_str(&summary, "overlay").expect("P13: the set is accepted today");
-    let ov_id = Digest::from_hex(ov_hex).unwrap();
-    assert_eq!(get_field(unit(&summary, "/u.cpp"), "edited"), Some(&Value::Bool(true)));
-
-    let clang = clangxx
-        .compile()
-        .args(["-std=c++20", "-fsyntax-only"])
-        .arg(format!("-I{}", src.display()))
-        .arg("-ivfsoverlay")
-        .arg(&vfs_path)
-        .arg(&u)
-        .output()
-        .unwrap();
-    let clang_err = String::from_utf8_lossy(&clang.stderr);
-    assert_eq!(clang.status.code(), Some(1), "P13: clang must reject the post-image: {clang_err}");
-    assert!(clang_err.contains("impl.h:2:43: error: no template named 'V'"), "{clang_err}");
-
-    let (p_code, p_out, p_err) = run_slip_env(
-        &[
-            "parse".into(),
-            "--db".into(),
-            cdb.into(),
-            "--store".into(),
-            verify_store.clone().into(),
-            "--owned".into(),
-            src.clone().into(),
-            "--readonly".into(),
-            dep.into(),
-            "-j".into(),
-            "1".into(),
-        ],
-        None,
-    );
-    assert_eq!(p_code, 0, "slip parse failed: out={p_out} err={p_err}");
-    let plan_line = p_out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
-    {
-        let mstore = Store::open(&migrate_store, Access::Shared).unwrap();
-        let ov_bytes = mstore.read_object(Object::Overlay, &ov_id).unwrap().unwrap();
-        let ov = Overlay::from_bytes(&ov_bytes).unwrap();
-        let vstore = Store::open(&verify_store, Access::Exclusive).unwrap();
-        for f in &ov.files {
-            if f.post.content != f.pre.content {
-                let blob = mstore.read_blob(&f.post.content).unwrap().unwrap();
-                vstore.publish_blob(&blob).unwrap();
-            }
-        }
-        vstore.publish_object(Object::Overlay, &ov_bytes).unwrap();
-    }
-    let observer = get_str(unit(&summary, "/u.cpp"), "observer").unwrap().to_owned();
-    let selection = root.join("verify-observers");
-    fs::write(&selection, &observer).unwrap();
-    let (v_code, v_out, v_err) = run_slip_env(
-        &[
-            "verify".into(),
-            "--plan".into(),
-            plan_line.into(),
-            "--round".into(),
-            "1".into(),
-            "--store".into(),
-            verify_store.into(),
-            "--declared".into(),
-            decl_path.into(),
-            "--overlay".into(),
-            ov_id.to_string().into(),
-            "--harness-selection".into(),
-            selection.into(),
-            "--report".into(),
-            report_path.clone().into(),
-            "-j".into(),
-            "1".into(),
-        ],
-        Some("1"),
-    );
-    assert_eq!(v_code, 1, "P13: verify must not accept: out={v_out} err={v_err}");
-    let rep = json::parse(&fs::read(&report_path).unwrap()).unwrap();
-    assert_eq!(get_str(&rep, "verdict"), Some("not_verified"));
-    assert!(strs(&rep, "accepting_observers").is_empty(), "{rep:?}");
-    let Some(Value::Array(not_verified)) = get_field(&rep, "not_verified") else {
-        panic!("no not_verified: {rep:?}")
-    };
-    let states: Vec<(&str, &str)> = not_verified
-        .iter()
-        .map(|e| (get_str(e, "observer").unwrap(), get_str(e, "state").unwrap()))
-        .collect();
-    assert_eq!(states, [(observer.as_str(), "not_parsed")], "{rep:?}");
+    assert_ne!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null), "{summary:?}");
+    let u_unit = unit(&summary, "/u.cpp");
+    assert_eq!(get_field(u_unit, "edited"), Some(&Value::Bool(false)), "{summary:?}");
+    assert_eq!(get_field(u_unit, "frozen"), Some(&Value::Bool(true)), "{summary:?}");
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
+    let gate = get_field(&rounds[0], "publication").expect("round 1's stop was gated");
+    let Some(Value::Array(rejected)) = get_field(gate, "rejected") else { panic!("{gate:?}") };
+    let observer = get_str(u_unit, "observer").unwrap();
+    assert_eq!(rejected.len(), 1, "{gate:?}");
+    assert_eq!(get_str(&rejected[0], "observer"), Some(observer), "{gate:?}");
+    assert_eq!(get_u64(gate, "frozen_added"), Some(1), "{gate:?}");
 }
 
 #[path = "migrate_run/wp329_retained_spelling.rs"]
@@ -2997,6 +2927,9 @@ fn wp343_block_directive_in_a_moved_inline_function_in_a_header_is_respelled() {
         "::legacy::sys::fs",
     );
 }
+
+#[path = "migrate_run/wp250_publication.rs"]
+mod wp250_publication;
 
 #[path = "migrate_run/wp351_relative_directive.rs"]
 mod wp351_relative_directive;

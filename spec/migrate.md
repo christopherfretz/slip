@@ -2856,6 +2856,61 @@ set of its basis. A last round with a newly failed map stops
 `map_incomplete`. The final edit set must have no replacement or insertion
 in an unvouched file when all of its readers still fail to map.
 
+**Publication gate (WP-250).** A stop that would publish an accepted edit
+set first verifies its image against the pre-image (`verify.md` §4). A reader
+is *rejected* when its post-image does not parse, or when it has a `changed`,
+`removed` or `added` finding outside the outcome tier. Derived and
+indeterminate findings, ownership and residue are evidence: they are reported,
+not gated. A difference on a nomination (a using-directive or a namespace
+alias, by Kiln's key kind) is never waived by verify: what a nomination brings
+into lookup reaches readers the comparison does not see
+(`revisit7/s2-using-directive`). A reader whose only direct findings are
+nominations is not verified, but it is not rejected either: the gate cannot
+yet tell the planner's designed dropped nomination (WP-361's directive kept
+without its pair) from one that changes a lookup. It is published unverified,
+as before this gate, and counted as `nomination_only` (`verify.md` §7.1
+`nominations`), until Kiln's exact directive-witness query separates the two.
+For each rejected reader, in order:
+
+1. The edits whose applied spans hold one of its primary error points name the
+   subjects to pin, except those already pinned or staying.
+2. With no such subject, the reader is frozen with cause `verify_rejected`:
+   its shards are read as unparsed, so its own unvouched files keep their text.
+3. A reader that is frozen and still rejected was broken through a file it
+   shares: the subjects of every edit in the files it read are pinned.
+4. In the last round, a reader not yet frozen is frozen instead of pinned.
+
+Verify reads a reader against its unruled pre-image map. A reader with no
+usable pre-image (its pre-image map job published no shard, as on a failure,
+crash or timeout, or its map is not `ok`, as for a unit that never parses, or
+it read other inputs than the round's map) cannot be read. Before any other
+reader is checked, it is frozen with cause `pre_image_unavailable`, so it
+claims nothing and its own unvouched files keep their text, and it is listed
+under `no_pre_image`. This holds too for a reader frozen earlier for a failed
+round map: that freeze keeps its unvouched files, but it is mapped every round
+and a recovered map contributes claims, so only a gate cause (`verify_rejected`,
+`pre_image_unavailable`) withholds it. Verify reads the image only when every
+reader without a pre-image is withheld, and the image publishes only when
+verify read it and rejected no reader; one decision is made before verify and
+again after it. Every other reader is checked as above. A reader that cannot be
+frozen (no main file) leaves no repair. The gate never publishes a reader it
+did not check, and one such reader does not withhold the rest.
+
+Each such round extends the round bound by one. Pins and freezes only grow, so
+the loop ends. When no repair is left, the run stops `verify_rejected` and
+withholds the whole edit set; this is the last resort. The round's
+`publication` object reports `checked`, `verify_round`, `rejected` and
+`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added` and
+`frozen_added`. The judge's accepted image (WP-438) is read the same way
+before it is published. One with a rejected reader is repaired by the same
+steps, and its judged sites are deferred, not pinned, so the next judge pass
+offers them again over the repaired basis; when no repair is left, the
+judged image is dropped and its sites are pinned as before. The gate's
+verify passes share the judge's internal round numbers but are not spent
+from `--judge-rounds`. A rooted (`::`-led) respelling of a retained declarator-id
+written without Kiln's exact-site proof can continue the nested-name of the
+type before it (`Expected<T> ::ns::f()`) and not parse: the gate contains it.
+
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
 Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_blocks`

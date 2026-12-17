@@ -2102,6 +2102,7 @@ fn run_decided<R>(
     let (digests, totals) = crate::groups::build(&written, &options.detail);
     let (causes, all_causes) = causes(&written);
     let outcome_keys = outcome_keys(&w, &written, &all_causes);
+    let nomination_keys = nomination_keys(&written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
     extra_counters(&mut w, &mut counters);
     if let Some(nc) = net_counts {
@@ -2165,6 +2166,7 @@ fn run_decided<R>(
         causes,
         all_causes,
         outcome_keys,
+        nomination_keys,
         names,
         rule_use,
         kept,
@@ -2448,6 +2450,27 @@ fn outcome_keys(
         }
     }
     out
+}
+
+/// `Output::nomination_keys` (WP-250): the keys whose every unit is a
+/// using-directive or a namespace alias, each with that kind. A key with
+/// two kinds (a collision) is not one.
+fn nomination_keys(written: &[Written]) -> Vec<(Digest, slip_model::keys::KeyKind)> {
+    use slip_model::keys::KeyKind;
+    let mut kinds: std::collections::BTreeMap<Digest, Option<KeyKind>> =
+        std::collections::BTreeMap::new();
+    for u in written {
+        let nominates = matches!(u.kind, KeyKind::UsingDirective | KeyKind::NamespaceAlias);
+        kinds
+            .entry(u.key)
+            .and_modify(|k| {
+                if *k != Some(u.kind) {
+                    *k = None;
+                }
+            })
+            .or_insert(nominates.then_some(u.kind));
+    }
+    kinds.into_iter().filter_map(|(key, kind)| kind.map(|kind| (key, kind))).collect()
 }
 
 /// [`crate::OutcomeKey::subst_kind`] of a key with an operand unit and no

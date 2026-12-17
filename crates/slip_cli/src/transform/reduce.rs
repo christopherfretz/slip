@@ -2,7 +2,7 @@
 //! shards of a transform's round to the edit set and its declared
 //! changes, published. It parses nothing and starts no worker.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -56,7 +56,7 @@ pub fn reduce_round(
     request: (Digest, &Transform),
     threads: usize,
 ) -> Result<Reduced, CommandError> {
-    reduce_round_with_residue(store, plan_id, plan, round, selected, request, threads, None)
+    reduce_round_with_residue(store, plan_id, plan, round, selected, request, threads, None, None)
 }
 
 /// As [`reduce_round`], optionally admitting residue on the final migration round.
@@ -70,8 +70,11 @@ pub(crate) fn reduce_round_with_residue(
     request: (Digest, &Transform),
     threads: usize,
     residue: Option<&ResidueOptions<'_>>,
+    withheld: Option<&BTreeSet<Digest>>,
 ) -> Result<Reduced, CommandError> {
-    reduce_round_with_claims(store, plan_id, plan, round, selected, request, threads, residue, None)
+    reduce_round_with_claims(
+        store, plan_id, plan, round, selected, request, threads, residue, None, withheld,
+    )
 }
 
 /// D-1 alternatives are staged without publishing an edit set. A preview
@@ -92,11 +95,14 @@ pub(crate) fn reduce_round_with_claims(
     threads: usize,
     residue: Option<&ResidueOptions<'_>>,
     claims: Option<&JudgeClaims<'_>>,
+    withheld: Option<&BTreeSet<Digest>>,
 ) -> Result<Reduced, CommandError> {
-    let shards = StoreShards::new(store, plan_id, plan, round, selected).with_alternatives(
-        claims.map(|claims| claims.alternatives),
-        claims.is_some_and(|claims| claims.preview),
-    );
+    let shards = StoreShards::new(store, plan_id, plan, round, selected)
+        .with_alternatives(
+            claims.map(|claims| claims.alternatives),
+            claims.is_some_and(|claims| claims.preview),
+        )
+        .withholding(withheld);
     let scratch = store.scratch_dir().map_err(|e| store_error(store, &e))?;
     let options = Options { fan_in: FAN_IN, threads: threads.max(1), scratch };
     // Guard G1 (`spec/edits.md` §4.2; WP-174 I0), decided from the plan:
