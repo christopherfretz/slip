@@ -2183,6 +2183,10 @@ fn nominee_units_of(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache, ns: Decl
     units
 }
 
+/// Defence in depth: every `UsingDirective` target row is `RowClass::D` with
+/// empty `through` (using-declarations cannot name a namespace) unless
+/// pre-empted by `X`/`L`/`A`/`O`, which cannot deliver a `T0` non-macro
+/// `Replace` claim at the directive's span.
 fn independent_nomination(rows: &[Row], id: WrittenRefId) -> bool {
     rows.binary_search_by_key(&id, |row| row.id)
         .is_ok_and(|index| rows[index].class == RowClass::D && rows[index].through.is_empty())
