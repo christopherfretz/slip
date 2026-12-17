@@ -309,7 +309,7 @@ pub fn collect_refusal_pins_deferring(
         blocking_sites += 1;
         if let Some(fi) = r.file {
             let at = Place { file: fi, lo: r.lo, hi: r.hi };
-            if r.macro_site.is_none() && can_defer(r.cause, r.reason) && deferred.contains(&at) {
+            if defers(r.cause, r.reason, r.macro_site.is_some()) && deferred.contains(&at) {
                 continue;
             }
             if r.cause == Cause::Contested && cured.ranges.contains(&at) {
@@ -459,8 +459,7 @@ pub fn pins_by_class_deferring(
         return out;
     }
     let mut note = |cause: Cause, reason: Reason, site: Option<PinSite>, in_macro: bool| {
-        if !in_macro
-            && can_defer(cause, reason)
+        if defers(cause, reason, in_macro)
             && matches!(site, Some(PinSite::Range(at)) if deferred.contains(&at))
         {
             return;
@@ -541,6 +540,14 @@ fn can_defer(cause: Cause, reason: Reason) -> bool {
     )
 }
 
+/// Whether a refusal's pins may wait for a deferred site: a `shadow_declined`
+/// name is retried wherever it is written, a macro expansion included
+/// ([`lookup_retries`]); every other deferral is of a site outside a macro.
+fn defers(cause: Cause, reason: Reason, in_macro: bool) -> bool {
+    can_defer(cause, reason)
+        && (!in_macro || (cause == Cause::SiteRefused && reason == Reason::ShadowDeclined))
+}
+
 /// WP-404: the `spell_rejected` codes of a reduced [`EditSet`]'s refused sites, from
 /// the note each such refusal carries at its site
 /// ([`requalify::rejected::SPELL_NOTE`]); a site observers refuse for different codes
@@ -576,8 +583,9 @@ pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
 /// refused `macro_body`, `rebuilt`, `pasted` or `crossing`, the editability
 /// refusals its own pins cure). Every refusing reader must record the same exact
 /// blocker set, and every blocker must adopt at least one fresh pin and not
-/// have been retried already. The refusal still prevents publishing the
-/// current image.
+/// have been retried already. A lookup or placement refusal is retried outside
+/// a macro only; a `shadow_declined` name also where a macro writes it. The
+/// refusal still prevents publishing the current image.
 pub fn lookup_retries(
     edit_set: &EditSet,
     adopted: &BTreeSet<Digest>,
@@ -639,7 +647,13 @@ pub fn lookup_retries(
         .refusals
         .iter()
         .filter_map(|r| {
-            if r.cause != Cause::SiteRefused || r.macro_site.is_some() {
+            if r.cause != Cause::SiteRefused {
+                return None;
+            }
+            // A name refused for its own lookup is retried outside a macro only;
+            // a `shadow_declined` name also where a macro writes it (§11.4
+            // A-applied).
+            if r.macro_site.is_some() && r.reason != Reason::ShadowDeclined {
                 return None;
             }
             let blockers = match r.reason {
@@ -935,6 +949,56 @@ mod tests {
         assert!(pins.pin_keys.contains(&key(b"a")));
         let by_class = pins_by_class_deferring(&set, &cured, &deferred);
         assert!(!by_class.classes.contains_key(Reason::DeclaratorPlacementUnknown.name()));
+    }
+
+    /// A `shadow_declined` name waits for declarators refused for
+    /// editability, `rebuilt`, `pasted` or `crossing` as well as `macro_body`,
+    /// with or without a macro site, and is retried where a macro writes it
+    /// too (`spec/migrate.md` §11.4 A-applied). Its pins wait with it.
+    #[test]
+    fn wp253_shadow_retry_waits_for_every_editability_declarator() {
+        let lookup = Place { file: 0, lo: 20, hi: 22 };
+        let declarator = lookup_blocker_id(b"/a.h", 10, 12);
+        let empty = BTreeSet::new();
+        let cured = DirectiveContests::default();
+        for reason in [Reason::MacroBody, Reason::Rebuilt, Reason::Pasted, Reason::Crossing] {
+            for (declarator_macro, name_macro) in [(false, false), (false, true), (true, true)] {
+                let mut set = refused();
+                set.refusals[0].reason = reason;
+                set.refusals[0].macro_site = in_macro(declarator_macro);
+                set.refusals[1].reason = Reason::ShadowDeclined;
+                set.refusals[1].macro_site = in_macro(name_macro);
+                let own = set.pins.iter_mut().find(|e| e.site == PinSite::Range(lookup)).unwrap();
+                own.pins = vec![key(b"n")];
+                set.reports = vec![Reported {
+                    report: Report {
+                        place: Some(lookup),
+                        severity: Severity::Note,
+                        message: format!("{LOOKUP_BLOCKER_NOTE}{declarator}").into_bytes(),
+                        attached: false,
+                    },
+                    observers: 1,
+                    first: vec![],
+                }];
+                let case = format!(
+                    "{reason:?} declarator_macro={declarator_macro} name_macro={name_macro}"
+                );
+                let retries = lookup_retries(&set, &empty, &empty);
+                assert_eq!(retries, BTreeMap::from([(lookup, vec![declarator])]), "{case}");
+                let deferred: BTreeSet<Place> = retries.keys().copied().collect();
+                let pins = collect_refusal_pins_deferring(&set, &cured, &deferred);
+                assert!(pins.has_blocking_refusal, "{case}");
+                assert!(pins.pin_keys.contains(&key(b"a")), "{case}");
+                assert!(!pins.pin_keys.contains(&key(b"n")), "{case}: the name's pin waits");
+                let by_class = pins_by_class_deferring(&set, &cured, &deferred);
+                assert!(!by_class.classes.contains_key(Reason::ShadowDeclined.name()), "{case}");
+                // A lookup refusal at the same macro site is still not retried.
+                set.refusals[1].reason = Reason::SpellRejected;
+                if name_macro {
+                    assert!(lookup_retries(&set, &empty, &empty).is_empty(), "{case}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -4241,12 +4241,17 @@ name refused `shadow_declined` whose declined declarators are all of that
 kind carries their claim sites as its lookup blockers (the note
 `lookup waits for opening: `). `migrate run` retries it once in the next
 round instead of pinning it, when every blocker's refusal adopts a fresh pin
-this round and was not retried before.
+this round and was not retried before, and every reader that refuses the site
+records the same blocker set (the readers of the notes are the refusal's
+readers, and two claims one reader joins at the site keep no blocker). The
+name is retried wherever it is written, a macro expansion included; a lookup
+or placement refusal with blockers is retried outside a macro only.
 The refusal still blocks this round's image. If the name refuses again after
 the retry, it pins by §11.9 as before. A declarator declined in turn (by
-`shadow_declined`) and a declarator refused for any other reason give no
-retry. Nothing is admitted by the retry: the next round re-plans every name
-through the shadow, under Kiln's proof or the judge as any other.
+`shadow_declined`, at any point of the fixed point) and a declarator refused
+for any other reason give no retry to any name that trusted it. Nothing is
+admitted by the retry: the next round re-plans every name through the shadow,
+under Kiln's proof or the judge as any other.
 
 **The harness's link check** (WP-249 item 6). This is test code in
 `relocate_render`, not a judge of the product. The harness treats a

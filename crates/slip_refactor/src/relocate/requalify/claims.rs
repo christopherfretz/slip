@@ -3321,9 +3321,10 @@ fn a_applied(
     let (mut declined, mut curable) =
         declined_declarators(ast, keys, &declarator_of, &index, claims, blocker);
     let mut changed = !declined.is_empty();
+    let mut refused_names: Vec<(usize, usize)> = Vec::new();
     while changed {
         changed = false;
-        for row in rows {
+        for (r, row) in rows.iter().enumerate() {
             if row.through.is_empty() || !row.through.iter().any(|u| declined.contains_key(u)) {
                 continue;
             }
@@ -3345,10 +3346,9 @@ fn a_applied(
             }
             let own = pins.clone();
             let stance = Stance::Refuse { reason: Reason::ShadowDeclined.into(), pins };
-            let blockers = shadow_blockers(row, &declined, &curable);
             if let Some(&i) = index.get(&row.id) {
                 claims[i].stance = stance;
-                claims[i].lookup_blockers = blockers;
+                refused_names.push((r, i));
             } else {
                 let at = if let Some(site) = row.site {
                     match row.body.filter(|_| row.landing == Some(site)) {
@@ -3363,9 +3363,8 @@ fn a_applied(
                     at
                 };
                 index.insert(row.id, claims.len());
-                let mut claim = Claim::one(row.id, at, stance, false);
-                claim.lookup_blockers = blockers;
-                claims.push(claim);
+                refused_names.push((r, claims.len()));
+                claims.push(Claim::one(row.id, at, stance, false));
             }
             if let Some(&u) = declarator_of.get(&row.id)
                 && !declined.contains_key(&u)
@@ -3377,6 +3376,11 @@ fn a_applied(
                 changed = true;
             }
         }
+    }
+    // Blockers once the fixed point is reached: a declarator declined in turn
+    // after a name that trusts it was refused still withholds that name's retry.
+    for (r, i) in refused_names {
+        claims[i].lookup_blockers = shadow_blockers(&rows[r], &declined, &curable);
     }
 }
 
@@ -3540,6 +3544,65 @@ mod tests {
                 )
                 .unwrap();
             assert!(!delivers_nomination(id, site, old_leg, &[claim], &builder));
+        });
+    }
+
+    /// A declarator's refusal is for editability alone when its name cannot be
+    /// written where it stands: `macro_body`, `rebuilt`, `pasted`, `crossing`
+    /// (`spec/migrate.md` §11.4 A-applied); any other refusal is not.
+    #[test]
+    fn wp253_editability_refusals_are_the_four_unwritable_reasons() {
+        for reason in [Reason::MacroBody, Reason::Rebuilt, Reason::Pasted, Reason::Crossing] {
+            assert!(editability_refusal(reason.into()), "{reason:?}");
+        }
+        for why in [
+            Reason::ShadowDeclined.into(),
+            Reason::NotOwned.into(),
+            Reason::DeclaratorPlacementUnknown.into(),
+            SpellRejected::AdmitImageLookupFailed.into(),
+        ] {
+            assert!(!editability_refusal(why), "{why:?}");
+        }
+    }
+
+    /// A `shadow_declined` name waits only when every declined declarator it
+    /// trusted refuses for editability alone: one declined otherwise (`None`)
+    /// withholds the retry. Declarators that were not declined are not asked.
+    #[test]
+    fn wp253_shadow_blockers_need_every_declined_declarator_curable() {
+        with_anchor(|id, _| {
+            let (u1, u2, u3, kept) =
+                (DeclId::new(1), DeclId::new(2), DeclId::new(3), DeclId::new(4));
+            let (b1, b3) = (pin_key("b1").0, pin_key("b3").0);
+            let declined: HashMap<DeclId, Pins> =
+                [u1, u2, u3].into_iter().map(|u| (u, Pins::default())).collect();
+            let curable: HashMap<DeclId, Option<BTreeSet<Digest>>> = HashMap::from([
+                (u1, Some(BTreeSet::from([b1]))),
+                (u2, None),
+                (u3, Some(BTreeSet::from([b3]))),
+            ]);
+            let row = |through: Vec<DeclId>| Row {
+                id,
+                terminal: id,
+                class: RowClass::D,
+                proposal: Proposal::Tail,
+                at: None,
+                site: None,
+                landing: None,
+                body: None,
+                head: None,
+                demanded: vec![],
+                unseen: None,
+                through,
+                route_decls: vec![],
+                bringers: vec![],
+            };
+            let mut both = vec![b1, b3];
+            both.sort_unstable();
+            assert_eq!(shadow_blockers(&row(vec![u1, u3, kept]), &declined, &curable), both);
+            assert!(shadow_blockers(&row(vec![u1, u2]), &declined, &curable).is_empty());
+            assert!(shadow_blockers(&row(vec![u2, u3]), &declined, &curable).is_empty());
+            assert!(shadow_blockers(&row(vec![kept]), &declined, &curable).is_empty());
         });
     }
 

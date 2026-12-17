@@ -948,7 +948,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut deferred: BTreeSet<Place> = judged.iter().chain(retries.keys()).copied().collect();
         let (mut refusal_pins, mut pair_blocked) = collect(&deferred, &mut pins);
         let mut step = step_of(&refusal_pins, &pins.adopted);
-        if !judged.is_empty() && matches!(step, Step::Stop("pin_none" | "stuck")) {
+        if !judged.is_empty() && judge_wait_ends_run(&step) {
             // `spec/migrate.md` §11.4 (D-1): a judge site waits only for pins that
             // re-fold its basis. With none to take, it pins now, so that no
             // site ends the run neither judged nor pinned.
@@ -1367,6 +1367,13 @@ enum Step {
 /// includers spell differently only because they disagree about a pair), so it
 /// re-plans with the grown set first; a pin is taken only in a round where the
 /// set does not grow.
+/// `spec/migrate.md` §11.4 (D-1): a round whose deferred judge sites wait for
+/// pins that no refusal adds would end the run with them neither judged nor
+/// pinned (`pin_none`, or `stuck` when every pin it names is adopted already).
+fn judge_wait_ends_run(step: &Step) -> bool {
+    matches!(step, Step::Stop("pin_none" | "stuck"))
+}
+
 fn next_step(
     refusal_pins: &RefusalPins,
     pins: &BTreeSet<Digest>,
@@ -3127,6 +3134,18 @@ mod tests {
 
     /// R-loop (WP-295): no new pin stops `pin_none` if some site is `pin none`,
     /// `stuck` if none is.
+    /// A round that defers judge sites takes their pins instead when it would
+    /// stop `pin_none` or `stuck`, and only then.
+    #[test]
+    fn wp253_judge_wait_ends_run_on_pin_none_and_stuck() {
+        assert!(judge_wait_ends_run(&Step::Stop("pin_none")));
+        assert!(judge_wait_ends_run(&Step::Stop("stuck")));
+        for reason in ["refusal_free", "max_rounds", "max_pins", "map_incomplete", "rq_unemitted"] {
+            assert!(!judge_wait_ends_run(&Step::Stop(reason)), "{reason}");
+        }
+        assert!(!judge_wait_ends_run(&Step::Continue(Vec::new())));
+    }
+
     #[test]
     fn next_step_stops_pin_none_or_stuck_without_new_pins() {
         let pins: BTreeSet<Digest> = [content_digest(b"m")].into_iter().collect();

@@ -99,6 +99,90 @@ fn wp253_bitmask_declarator_refused_for_editability_pins_only_its_target() {
     );
 }
 
+/// The site lines of round `round`'s pin explanation whose reason is `reason`.
+fn sites_of(root: &Path, round: usize, reason: &str) -> Vec<String> {
+    fs::read_to_string(root.join(format!("store/pins-explain.{round}")))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| {
+            line.strip_prefix("site\t").and_then(|l| l.split('\t').nth(1)) == Some(reason)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The `BitmaskEnum` shape with `a & b` written through a macro (`AND(a, b)`):
+/// the name is refused `shadow_declined` at a macro site, and it is retried
+/// there as it is outside a macro (`spec/migrate.md` §11.4 A-applied). Before,
+/// a name a macro writes was never retried, so it pinned its holder in round
+/// 1 and nothing moved.
+#[test]
+fn wp253_shadow_name_written_by_a_macro_is_retried() {
+    let root = test_root("wp253-macro-name");
+    let src = format!(
+        "#define AND(x, y) ((x) & (y))\n{}",
+        BITMASK.replace("return int(a & b) != 0;", "Flags r = AND(a, b); return int(r) != 0;")
+    );
+    let summary = run_with_options(&root, "4", &src, "", &[], &[]);
+    assert_complete(&summary);
+    let rounds = rounds(&summary);
+    assert_eq!(rounds.len(), 2, "{summary:?}");
+    let shadow = sites_of(&root, 1, "shadow_declined");
+    let [site] = shadow.as_slice() else { panic!("one shadow_declined site: {shadow:?}") };
+    assert!(site.contains("\tmacro=true\t"), "{site}");
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(2), "{summary:?}");
+    assert_eq!(pin_classes(&root, 1), ["macro_body", "macro_body"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace legacy { namespace detail { template<class E> E operator&"));
+    assert!(patch.contains("+int main() { acme::Map<int> m{1}; return m.has(acme::Flags::A"));
+    wp343_compile_image(
+        "wp253-macro-name",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+/// A dependent `a & b` whose candidates come through two using-declarations:
+/// one refused `macro_body` (captured), the other refused
+/// `declarator_placement_unknown` (its target is itself introduced by a
+/// captured using-declaration). The second is no editability refusal, so the
+/// name is not retried: it pins in round 1 (`spec/migrate.md` §11.4 A-applied).
+#[test]
+fn wp253_shadow_name_pins_when_a_trusted_declarator_refuses_otherwise() {
+    let root = test_root("wp253-two-shadows");
+    let src = "#define ENABLE(acme) using ::legacy::detail::operator&;\n\
+               #define ENABLE2(acme) using ::legacy::other::operator&;\n\
+               namespace legacy {\nnamespace detail {\n\
+               template<class E> E operator&(E a, E b) { return E(int(a) & int(b)); }\n}\n\
+               namespace other {\nstruct Tag { int v; };\n\
+               inline Tag operator&(Tag a, Tag) { return a; }\n}\n\
+               namespace mid {\nENABLE2(x)\n}\n\
+               ENABLE(x)\nusing ::legacy::mid::operator&;\n\
+               enum class Flags { A = 1, B = 2 };\n\
+               template<class T> struct Map {\n  \
+               bool has(T a, T b) const { return int(a & b) != 0; }\n};\n}\n\
+               int main() { legacy::Map<legacy::Flags> m; \
+               return m.has(legacy::Flags::A, legacy::Flags::B); }\n";
+    let summary = run_with_options(&root, "4", src, "", &[], &[]);
+    let stop = get_str(&summary, "stop_reason");
+    assert_eq!(stop, Some("refusal_free"), "{summary:?}");
+    let first = &rounds(&summary)[0];
+    let reasons = site_reasons(&root, 1);
+    assert_eq!(reasons.iter().filter(|r| *r == "macro_body").count(), 2, "{reasons:?}");
+    assert_eq!(
+        reasons.iter().filter(|r| *r == "declarator_placement_unknown").count(),
+        1,
+        "{reasons:?}"
+    );
+    assert_eq!(sites_of(&root, 1, "shadow_declined").len(), 1, "{reasons:?}");
+    assert_eq!(get_u64(first, "lookup_retries"), Some(0), "{summary:?}");
+    let classes = pin_classes(&root, 1);
+    assert!(classes.iter().any(|c| c == "shadow_declined"), "{classes:?}");
+}
+
 /// `legacy::sort(r, lambda)` among four overload templates, in a header two
 /// units read: the planner refuses it `anchor_unnamed`, the hand-off to the
 /// judge's post check.
