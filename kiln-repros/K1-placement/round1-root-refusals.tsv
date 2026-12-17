@@ -1,0 +1,7 @@
+round	file	line:col	written	source line	pins-explain row (verbatim)
+1	$LLVM_SRC/include/llvm/IR/Instruction.h	29:1	namespace	namespace llvm {	site	site_refused	stay_not_honoured	$LLVM_SRC/include/llvm/IR/Instruction.h	977	986	llvm::MDNode	pins=13	obs=64	macro=false	none=	spell=
+1	$LLVM_SRC/include/llvm/IR/Metadata.h	41:1	namespace	namespace llvm {	site	site_refused	stay_not_honoured	$LLVM_SRC/include/llvm/IR/Metadata.h	1290	1299	llvm::DIMacroFileArray	pins=212	obs=64	macro=false	none=	spell=
+1	$LLVM_SRC/include/llvm/Object/Binary.h	25:1	namespace	namespace llvm {	site	site_refused	stay_not_honoured	$LLVM_SRC/include/llvm/Object/Binary.h	803	812	llvm::LLVMContext	pins=7	obs=1	macro=false	none=	spell=
+1	$LLVM_SRC/include/llvm/Object/Error.h	19:1	namespace	namespace llvm {	site	site_refused	stay_not_honoured	$LLVM_SRC/include/llvm/Object/Error.h	633	642	llvm::Twine	pins=5	obs=1	macro=false	none=	spell=
+1	$LLVM_SRC/include/llvm/Object/ObjectFile.h	33:1	namespace	namespace llvm {	site	site_refused	stay_not_honoured	$LLVM_SRC/include/llvm/Object/ObjectFile.h	1098	1107	llvm::object::relocation_iterator	pins=15	obs=1	macro=false	none=	spell=
+1	$LLVM_SRC/include/llvm/Object/SymbolicFile.h	28:1	namespace	namespace llvm {	site	site_refused	stay_not_honoured	$LLVM_SRC/include/llvm/Object/SymbolicFile.h	889	898	llvm::object::DataRefImpl	pins=10	obs=1	macro=false	none=	spell=

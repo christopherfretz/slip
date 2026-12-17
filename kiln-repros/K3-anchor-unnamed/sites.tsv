@@ -1,0 +1,4 @@
+round	file	line:col	written	source line	pins-explain row (verbatim)
+1	$LLVM_SRC/include/llvm/ADT/GenericCycleInfo.h	184:12	llvm::make_range	return llvm::make_range(block_begin(), block_end());	site	site_refused	spell_rejected	$LLVM_SRC/include/llvm/ADT/GenericCycleInfo.h	6739	6755	3fa0649cc24e4110464f104523362b8b45d8510f7a28708c85b8229ec2c18f4d	pins=3	obs=3	macro=false	none=	spell=anchor_unnamed
+1	$LLVM_SRC/include/llvm/ADT/bit.h	347:18	llvm::bit_width	return T(1) << llvm::bit_width<T>(Value - 1u);	site	site_refused	spell_rejected	$LLVM_SRC/include/llvm/ADT/bit.h	10344	10359	llvm::bit_width	pins=2	obs=351	macro=false	none=	spell=anchor_unnamed
+1	$LLVM_SRC/include/llvm/Support/CFGUpdate.h	107:3	llvm::sort	llvm::sort(Result, [&](const Update<NodePtr> &A, const Update<NodePtr> &B) {	site	site_refused	spell_rejected	$LLVM_SRC/include/llvm/Support/CFGUpdate.h	3873	3883	llvm::sort	pins=5	obs=4	macro=false	none=	spell=anchor_unnamed

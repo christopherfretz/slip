@@ -1,0 +1,8 @@
+[
+ {
+  "directory": "$LLVM_BUILD/unittests/Support",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/unittests/Support -I$LLVM_SRC/unittests/Support -I$LLVM_BUILD/include -I$LLVM_SRC/include -I$LLVM_SRC/../third-party/unittest/googletest/include -I$LLVM_SRC/../third-party/unittest/googlemock/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -O3 -DNDEBUG -std=c++17  -Wno-variadic-macros -Wno-gnu-zero-variadic-macro-arguments -fno-exceptions -funwind-tables -fno-rtti -Wno-suggest-override -o CMakeFiles/SupportTests.dir/KnownBitsTest.cpp.o -c $LLVM_SRC/unittests/Support/KnownBitsTest.cpp",
+  "file": "$LLVM_SRC/unittests/Support/KnownBitsTest.cpp",
+  "output": "unittests/Support/CMakeFiles/SupportTests.dir/KnownBitsTest.cpp.o"
+ }
+]

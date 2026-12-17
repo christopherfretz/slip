@@ -1,0 +1,38 @@
+[
+ {
+  "directory": "$LLVM_BUILD/lib/IR",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/IR -I$LLVM_SRC/lib/IR -I$LLVM_BUILD/include -I$LLVM_SRC/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMCore.dir/Instruction.cpp.o -c $LLVM_SRC/lib/IR/Instruction.cpp",
+  "file": "$LLVM_SRC/lib/IR/Instruction.cpp",
+  "output": "lib/IR/CMakeFiles/LLVMCore.dir/Instruction.cpp.o"
+ },
+ {
+  "directory": "$LLVM_BUILD/lib/Remarks",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/Remarks -I$LLVM_SRC/lib/Remarks -I$LLVM_BUILD/include -I$LLVM_SRC/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMRemarks.dir/RemarkLinker.cpp.o -c $LLVM_SRC/lib/Remarks/RemarkLinker.cpp",
+  "file": "$LLVM_SRC/lib/Remarks/RemarkLinker.cpp",
+  "output": "lib/Remarks/CMakeFiles/LLVMRemarks.dir/RemarkLinker.cpp.o"
+ },
+ {
+  "directory": "$LLVM_BUILD/lib/Support",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/Support -I$LLVM_SRC/lib/Support -I$LLVM_BUILD/include -I$LLVM_SRC/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -Werror=global-constructors -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMSupport.dir/PrettyStackTrace.cpp.o -c $LLVM_SRC/lib/Support/PrettyStackTrace.cpp",
+  "file": "$LLVM_SRC/lib/Support/PrettyStackTrace.cpp",
+  "output": "lib/Support/CMakeFiles/LLVMSupport.dir/PrettyStackTrace.cpp.o"
+ },
+ {
+  "directory": "$LLVM_BUILD/lib/Support",
+  "command": "/usr/bin/clang-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/Support -I$LLVM_SRC/lib/Support -I$LLVM_BUILD/include -I$LLVM_SRC/include  -fPIC -fno-semantic-interposition -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -O3 -DNDEBUG -o CMakeFiles/LLVMSupport.dir/regcomp.c.o -c $LLVM_SRC/lib/Support/regcomp.c",
+  "file": "$LLVM_SRC/lib/Support/regcomp.c",
+  "output": "lib/Support/CMakeFiles/LLVMSupport.dir/regcomp.c.o"
+ },
+ {
+  "directory": "$LLVM_BUILD/lib/IR",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/IR -I$LLVM_SRC/lib/IR -I$LLVM_BUILD/include -I$LLVM_SRC/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMCore.dir/Attributes.cpp.o -c $LLVM_SRC/lib/IR/Attributes.cpp",
+  "file": "$LLVM_SRC/lib/IR/Attributes.cpp",
+  "output": "lib/IR/CMakeFiles/LLVMCore.dir/Attributes.cpp.o"
+ },
+ {
+  "directory": "$LLVM_BUILD/unittests/Support",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/unittests/Support -I$LLVM_SRC/unittests/Support -I$LLVM_BUILD/include -I$LLVM_SRC/include -I$LLVM_SRC/../third-party/unittest/googletest/include -I$LLVM_SRC/../third-party/unittest/googlemock/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -O3 -DNDEBUG -std=c++17  -Wno-variadic-macros -Wno-gnu-zero-variadic-macro-arguments -fno-exceptions -funwind-tables -fno-rtti -Wno-suggest-override -o CMakeFiles/SupportTests.dir/CommandLineTest.cpp.o -c $LLVM_SRC/unittests/Support/CommandLineTest.cpp",
+  "file": "$LLVM_SRC/unittests/Support/CommandLineTest.cpp",
+  "output": "unittests/Support/CMakeFiles/SupportTests.dir/CommandLineTest.cpp.o"
+ }
+]

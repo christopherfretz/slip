@@ -1,0 +1,88 @@
+round	entity	pins-explain row (verbatim)
+1	llvm::APInt	pin	e2bd2d11893d35bc66c28fe311edc1eb43d4a97ea61a18fedb62867934ce5ff2	sites=127	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::abds(const llvm::APInt &, const llvm::APInt &)	pin	a98157b2fe11fdc20b3efaa4e8c28d2125944343fde08f615bade831f8e62dd6	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::abdu(const llvm::APInt &, const llvm::APInt &)	pin	87d5a35d89421afd821a96472829bcf5ed32881d78a807e54ae769b2a218b365	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::avgCeilS(const llvm::APInt &, const llvm::APInt &)	pin	08a312272a24233b35627b2b39f244349c01b86e452aa22cbc021a7171e348c8	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::avgCeilU(const llvm::APInt &, const llvm::APInt &)	pin	ffb1f6c3b75647efb302f3c120c10462ae57513eac8afce5695b70174defb8ed	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::avgFloorS(const llvm::APInt &, const llvm::APInt &)	pin	f6bbd05d36e301f534045209a9a23e681909ef704d82d6f0c4c38b4b038d556d	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::avgFloorU(const llvm::APInt &, const llvm::APInt &)	pin	60fb569a8749aa4280a343da27a76424dfe3b00c2f53c32a58062e5aec808088	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::mulhs(const llvm::APInt &, const llvm::APInt &)	pin	b4a7a3d1ae3b7e24b222a3ae7bb72d3f1f6614d9b97042c37517ebce9dd1e64b	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::mulhu(const llvm::APInt &, const llvm::APInt &)	pin	a5b5b7db05f4cf1e399b5a38d185f2ca7e7aa73488ecbf9f23af454b41455227	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::smax(const llvm::APInt &, const llvm::APInt &)	pin	4e422ebd2c0212b7b546ddad1f3929f4a0ebc6f1189b26790cb8925f69bcc7ff	sites=3	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::smin(const llvm::APInt &, const llvm::APInt &)	pin	20d268f9dcc6b1a81d23113faab010327ab919d1777e48e4b79ec19e0b8d8f3d	sites=3	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::umax(const llvm::APInt &, const llvm::APInt &)	pin	8ffd50e094baac96969ed12f647a62daa52f6d46ae5e8c2be981afee1ef0c118	sites=3	classes=directive_visibility_unknown,spell_rejected
+1	llvm::APIntOps::umin(const llvm::APInt &, const llvm::APInt &)	pin	be3ace1dc1ea989318f46ed826fd7fe4741f1d87e37360de9c01d477690d8b71	sites=3	classes=directive_visibility_unknown,spell_rejected
+1	llvm::ArrayRef	pin	e2e543b1a28259624ef983090b841a60cd5e15d624a57457b2b34a1155262f84	sites=3	classes=directive_visibility_unknown,shadow_declined,spell_rejected
+1	llvm::KnownBits	pin	0eaea8d8262829ea4606dcb49c59b75ef4483079d5218a93399d1df7cd3ec745	sites=150	classes=directive_visibility_unknown,spell_rejected
+1	llvm::StringRef	pin	eadf91a24dde091e97facee9bd27b4039724287b7477a54aa59e3b510ea69861	sites=6	classes=directive_visibility_unknown,spell_rejected,stay_not_honoured,tag_declares
+1	llvm::Twine	pin	68fba31b4519f808eee7be9ce01fa68d565093aa0e20b985d62bb5d11515c049	sites=5	classes=directive_visibility_unknown,spell_rejected,stay_not_honoured,tag_declares
+1	llvm::bit_cast	pin	d1a1f341643b13908560a4b323a8f7ce92ce8ac8f1685157b0bdf77f2625e7b7	sites=1	classes=directive_visibility_unknown
+1	llvm::byteswap	pin	88b82db736834d7eb593e40faceea37f06db50cd4fb1440a955862b17f91ace3	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::countl_one	pin	e66bdf7e4d4337b2217df2be8e273b2343b77d5b0da173d9ce0ec3946ef42ba4	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::countl_zero	pin	8a38b81afce6c0a0bdca0feec0aaa3f3a1cf3671c9adddbe665e38dc72773f2c	sites=4	classes=directive_visibility_unknown,spell_rejected
+1	llvm::countr_one	pin	296eda56c8262ff4507821ba4b39275ca66191fc8ac84d04f67b94160e1723b6	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::countr_zero	pin	a579cf21cd8c13707af111346d0007098bfe12a9c32b82363cc8f20916ab3718	sites=2	classes=directive_visibility_unknown,spell_rejected
+1	llvm::detail::LeadingZerosCounter	pin	edfdfd223472bd6036b083a97e5d32f730cf56290933198e30ce8ebc47acaf44	sites=1	classes=directive_visibility_unknown
+1	llvm::detail::LeadingZerosCounter<type-parameter-0-0, 4>	pin	fc02625caaee2ff5b52c1d8b323460581d7c84d960bf6c7ae6b789bfb991d1a3	sites=1	classes=directive_visibility_unknown
+1	llvm::detail::LeadingZerosCounter<type-parameter-0-0, 8>	pin	6b584cf4a248023a356dd35247b5f09e81ef0c0aeefa2a1f1dcfa2039da6f417	sites=1	classes=directive_visibility_unknown
+1	llvm::detail::PopulationCounter	pin	e7e7e921f6c98204806509f38bb6b43cf4826e580652a733e987fa67c05e23e8	sites=1	classes=directive_visibility_unknown
+1	llvm::detail::PopulationCounter<type-parameter-0-0, 8>	pin	1afd90050aded53800c2f12c34e131ba6e9ba04dbf7685b54d2044ddd5d2cd8f	sites=1	classes=directive_visibility_unknown
+1	llvm::detail::TrailingZerosCounter	pin	41215c4723b8d3052ea5583632c18859a1692e385a0893fc296d8443f3bbb1d5	sites=1	classes=directive_visibility_unknown
+1	llvm::detail::TrailingZerosCounter<type-parameter-0-0, 4>	pin	40d6bc0c0b0d85bbc9cccf7c22dfeb6d9c5b18e162eca7f37a502d61a4d4bb23	sites=1	classes=directive_visibility_unknown
+1	llvm::detail::TrailingZerosCounter<type-parameter-0-0, 8>	pin	47dbe8eb1509475ce7502e840cc370e014ef2b6eb0a0ef48ec061000807cdc81	sites=1	classes=directive_visibility_unknown
+1	llvm::endianness	pin	1fa8c7801dd21f69549db5c8fa3c0be7ba89ae2ed733313d0b7e5a60b57b2baa	sites=1	classes=directive_visibility_unknown
+1	llvm::has_single_bit	pin	1086a2693bdc0d36b4629add25c7f6b943ee76b36ed87df0631518102c25921c	sites=1	classes=directive_visibility_unknown
+1	llvm::operator!=	pin	1af8a2c9049333e328360f17298d7e8e6d8c97a5bdb4d62ce033582f14c567d8	sites=1	classes=directive_visibility_unknown
+1	llvm::operator!=	pin	5a16f2dbe3fbd2d00b24c0655ae7f3aa2bad6f010c1accf90fba2f5012e6461d	sites=1	classes=directive_visibility_unknown
+1	llvm::operator!=	pin	e02805f6981adb4ff37a3d2e5788c53759345738999c6c3feafdeea8f62a696b	sites=1	classes=directive_visibility_unknown
+1	llvm::operator!=(llvm::StringRef, llvm::StringRef)	pin	d509822b1607384693cda35c677307000605c7559ce726a4e338f4499a3dd218	sites=1	classes=directive_visibility_unknown
+1	llvm::operator!=(unsigned long, const llvm::APInt &)	pin	444b107f4f941e9d6b83c724f3d1a3d6f440af2e5b758f02f6196792e05f951f	sites=1	classes=directive_visibility_unknown
+1	llvm::operator&(const llvm::APInt &, llvm::APInt &&)	pin	a4f33d15677c30f3a6672a9d00735804f9712cc032df3be96bbc856afc483ab4	sites=259	classes=directive_visibility_unknown,shadow_declined
+1	llvm::operator&(const llvm::KnownBits &, llvm::KnownBits &&)	pin	6ac0f00c2169bb3b16d372e77074e129e1df316b3fe382f7b04e4196f61318b2	sites=1	classes=directive_visibility_unknown
+1	llvm::operator&(llvm::APInt, const llvm::APInt &)	pin	905c91a522b81df7ee675147cf631e0b0f8e418ea2ded98c84a53ed358c51ff9	sites=259	classes=directive_visibility_unknown,shadow_declined
+1	llvm::operator&(llvm::APInt, unsigned long)	pin	e96f6d956bcaff4b2c758f60110c1936c82644dadeb0a2405c0986b455e07d83	sites=259	classes=directive_visibility_unknown,shadow_declined
+1	llvm::operator&(llvm::KnownBits, const llvm::KnownBits &)	pin	8a38f5ea732db7caa59dd13cd0312c53061dff906fc2ee4a03109f0c59f31fd2	sites=1	classes=directive_visibility_unknown
+1	llvm::operator&(unsigned long, llvm::APInt)	pin	f46d89cac14f4268d2110892f27b60d13d7d745443b8f441c64dad12f52e0352	sites=259	classes=directive_visibility_unknown,shadow_declined
+1	llvm::operator*(llvm::APInt, unsigned long)	pin	f390fab3e8f05a8b39e50363c35b4b455854df26bbfb362c94eb0ed0890619f4	sites=1	classes=directive_visibility_unknown
+1	llvm::operator*(unsigned long, llvm::APInt)	pin	c12cf90cd95a13a06b0607be402b5cf8277ee4291ad57562a3e0cce7c2332ded	sites=1	classes=directive_visibility_unknown
+1	llvm::operator+(const char *, const llvm::StringRef &)	pin	2306ad9ececaffeced2abce45ca5542df3211c688f63819d056e403d8e30b33b	sites=1	classes=directive_visibility_unknown
+1	llvm::operator+(const llvm::APInt &, llvm::APInt &&)	pin	0ec8cb6d071fa34431bae96b95c8bd7f5fa706fa91d51a38778b9a57dc8d9c8f	sites=1	classes=directive_visibility_unknown
+1	llvm::operator+(const llvm::StringRef &, const char *)	pin	2a53c5ca51ea6d643c86d31fe16460c1cfd3d3596499fc024370f778be8b9d9d	sites=1	classes=directive_visibility_unknown
+1	llvm::operator+(const llvm::Twine &, const llvm::Twine &)	pin	ee7c14a501d39a96e9e6dcebd5dc353deaa50994be8fe91887ceadab82288ab7	sites=1	classes=directive_visibility_unknown
+1	llvm::operator+(llvm::APInt, const llvm::APInt &)	pin	ca0242cc22ab405f174f1736cd34b180722e77709302513f59e807f142ba529c	sites=1	classes=directive_visibility_unknown
+1	llvm::operator+(llvm::APInt, unsigned long)	pin	0be69ec8474c1f35cb319dc11d7a4ec0eb66b40455a673e5d4c8bb2796db4743	sites=1	classes=directive_visibility_unknown
+1	llvm::operator+(unsigned long, llvm::APInt)	pin	68bd64bfaebbb98fbccc57a9d284499ee25e45412051ee5c77196b157b423b3f	sites=1	classes=directive_visibility_unknown
+1	llvm::operator+=(std::basic_string<char> &, llvm::StringRef)	pin	62e7e7eaeb386efa9c5cfb758565c076cec658f4cee50d5b3d2becb7fd356264	sites=1	classes=directive_visibility_unknown
+1	llvm::operator-(const llvm::APInt &, llvm::APInt &&)	pin	c704eb8a46a228514742f101bd6a7783f0a59cf6af6ae70c975e17604e980474	sites=1	classes=directive_visibility_unknown
+1	llvm::operator-(llvm::APInt)	pin	8faf21b0872ea79444b690a608453b7d36f61fb2391b2a5bd6e88d7ae98ce2cb	sites=1	classes=directive_visibility_unknown
+1	llvm::operator-(llvm::APInt, const llvm::APInt &)	pin	42d7494f860a0636121e15f532fb5f5c1641e70e22e4c6515898731579296bc7	sites=1	classes=directive_visibility_unknown
+1	llvm::operator-(llvm::APInt, unsigned long)	pin	7a8b05395f4ab3795ecee1183834fa4189787c1ad5d718412bae50a1c19a0e77	sites=1	classes=directive_visibility_unknown
+1	llvm::operator-(unsigned long, llvm::APInt)	pin	c701a9fccfe62929a09d87e05919c0c594520fc314d1c59eab5eb5a8537a5fb2	sites=1	classes=directive_visibility_unknown
+1	llvm::operator<(llvm::StringRef, llvm::StringRef)	pin	8837d65599ae852d691558458f8941241ac287bcccc8452c970445d08fe6a567	sites=1	classes=directive_visibility_unknown
+1	llvm::operator<<	pin	3bb7d0b61e21ff26421a60e6837e72ad9dc73fec35d6faf06ab92aee283c2e84	sites=1	classes=directive_visibility_unknown
+1	llvm::operator<<	pin	8aea1ccc3666f106060561e4c4c862faa6ef35956804eab4fec95da8c93d09ff	sites=1	classes=directive_visibility_unknown
+1	llvm::operator<<(llvm::raw_ostream &, const llvm::APInt &)	pin	a6be0ba57c6191e54760a8dbd2d5e4311c0e3af2fb8a2bb3a88a9bd518643603	sites=1	classes=directive_visibility_unknown
+1	llvm::operator<<(llvm::raw_ostream &, const llvm::KnownBits &)	pin	bab50e152b1f0be7f293c4e65bd38683344d9a096df813091cbd02ac95d88998	sites=1	classes=directive_visibility_unknown
+1	llvm::operator<<(llvm::raw_ostream &, const llvm::Twine &)	pin	43e4c394c55422827a47882f76e9f295184fbaff34fb1d32cd208544789a5114	sites=1	classes=directive_visibility_unknown
+1	llvm::operator<<(llvm::raw_ostream &, std::nullopt_t)	pin	ced6279b530d9407a29e45fd67efc684fa0cfef7c00f5d7d16f2f691e18be5dd	sites=1	classes=directive_visibility_unknown
+1	llvm::operator<=(llvm::StringRef, llvm::StringRef)	pin	463195854ad8936059c16a76c37c28d3e4ab4f22d7a7119dbdbd351e28835530	sites=1	classes=directive_visibility_unknown
+1	llvm::operator==	pin	6c8e9c99ebaa7a867e6b6ef91f7d7fa4b54d26adb00836ec57d3b796cde5c9f2	sites=1	classes=directive_visibility_unknown
+1	llvm::operator==	pin	7375c89a3560dbbde9a2cf659660f7abc2edf6c9dd6244f619853b8d35e0f9bf	sites=1	classes=directive_visibility_unknown
+1	llvm::operator==	pin	f69155ce0ac92358743effe61afae649d6e6475d7d4205df7c528370ddc907c6	sites=1	classes=directive_visibility_unknown
+1	llvm::operator==(llvm::StringRef, llvm::StringRef)	pin	b627f84e85d6c279606d9bf2ab67acb002a65a84470c52cf47706f52c53b46d3	sites=1	classes=directive_visibility_unknown
+1	llvm::operator==(unsigned long, const llvm::APInt &)	pin	6554a951af4f2253184c94e155a86237960c809f1f54a29e6e512dae48b2b93e	sites=1	classes=directive_visibility_unknown
+1	llvm::operator>(llvm::StringRef, llvm::StringRef)	pin	42898109bdeac604ea6f182d8bd574641e26db41393b34e2113c38f42d032d2c	sites=1	classes=directive_visibility_unknown
+1	llvm::operator>=(llvm::StringRef, llvm::StringRef)	pin	a31a0cb2b20844064da3e9480039eae6863c18535a0c358632cab9dbde7adc73	sites=1	classes=directive_visibility_unknown
+1	llvm::operator^(const llvm::APInt &, llvm::APInt &&)	pin	85d1b5b912090961073b4df3d98f3cdf8cfd7864403c059b0c42b9eb3b3fec8b	sites=1	classes=directive_visibility_unknown
+1	llvm::operator^(const llvm::KnownBits &, llvm::KnownBits &&)	pin	4a5720f4f6b2c6adbbe9de49663ea4bbf60e736fd702762633f15197bc394095	sites=1	classes=directive_visibility_unknown
+1	llvm::operator^(llvm::APInt, const llvm::APInt &)	pin	6c4be8f835bb2494a9490d3f02377088848fc33a320f9383e3e6db228aa482f3	sites=1	classes=directive_visibility_unknown
+1	llvm::operator^(llvm::APInt, unsigned long)	pin	0cd7ee2e748e60114a5694f3364ee089dd1498c81c40c81304b234cab4622301	sites=1	classes=directive_visibility_unknown
+1	llvm::operator^(llvm::KnownBits, const llvm::KnownBits &)	pin	4595269621a2da6b3e74b8ca6da9e05cac07b491ff58df63d2a6096479c7bb69	sites=1	classes=directive_visibility_unknown
+1	llvm::operator^(unsigned long, llvm::APInt)	pin	ba5e36be5d9ec5fc1aacb9b5e429d34f554c7cdc1320f7553a2ee7c45ec7f765	sites=1	classes=directive_visibility_unknown
+1	llvm::operator|(const llvm::APInt &, llvm::APInt &&)	pin	e5cae19532b87c1b741b4e395ca312f553ab3156c99742da133923e979e7d51e	sites=12	classes=directive_visibility_unknown,shadow_declined
+1	llvm::operator|(const llvm::KnownBits &, llvm::KnownBits &&)	pin	390e9bb2424eca1cd7a9d4ee31378956f0aaca7350bee03ffff051fcd53f95b7	sites=1	classes=directive_visibility_unknown
+1	llvm::operator|(llvm::APInt, const llvm::APInt &)	pin	9a44963a5c37a8cb2f3447d746f3dce904d4582cf3b89736f5498eb1b0e84112	sites=12	classes=directive_visibility_unknown,shadow_declined
+1	llvm::operator|(llvm::APInt, unsigned long)	pin	3a01210ceb3066362ef3883b19f4e36e2652363bcd36a68d6af5d6b93dce8c52	sites=12	classes=directive_visibility_unknown,shadow_declined
+1	llvm::operator|(llvm::KnownBits, const llvm::KnownBits &)	pin	eb867c2f66dca1d96cc93ae9fc0a10bde914d01ee57d76f4a4a31912c1c91bed	sites=1	classes=directive_visibility_unknown
+1	llvm::operator|(unsigned long, llvm::APInt)	pin	20d75d5b40fe10f92c11e2ce84e617f4ad15279d49a0c29945f9f93e0153348e	sites=12	classes=directive_visibility_unknown,shadow_declined
+1	llvm::operator~(llvm::APInt)	pin	fd3f6fa83b727fbbf7e23cd76adf0d45000644bab652c7c32d0ae8e2d6304f40	sites=9	classes=directive_visibility_unknown,shadow_declined

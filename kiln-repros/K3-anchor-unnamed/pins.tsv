@@ -1,0 +1,8 @@
+round	entity	pins-explain row (verbatim)
+1	llvm::bit_width	pin	6fba223e1ee06cf0c7c25094be80d27f47e9b09972f45366aa26774ae382d263	sites=3	classes=spell_rejected
+1	llvm::make_range	pin	d4d1ea99ebf799f7bb528e5e00ac9f764e36676798412c768915fc09b1bad0ac	sites=4	classes=spell_rejected
+1	llvm::make_range	pin	f58cc3ce89f7c7624e27eda98ae7bbdefe39ad40c89eb1c7ffcc23f9facebb55	sites=4	classes=spell_rejected
+1	llvm::sort	pin	5e49067295fd7db4ea975601bded0c02da9d6c9b19ab20143ac4833aec8be28e	sites=5	classes=spell_rejected
+1	llvm::sort	pin	b3302d3cfed028080bd5434fc500b0bc63de5d3d6b4bea485aee9aee670ffd78	sites=4	classes=spell_rejected
+1	llvm::sort	pin	cdb1daae8fd899a180f52120cbde9fad2dbdb2c8493b3a9dd346cef501fea459	sites=5	classes=spell_rejected
+1	llvm::sort	pin	d51d409b8d025e018e842f247a28dde1de4e54cf253cd9c8ecf2f5d573d67dae	sites=4	classes=spell_rejected

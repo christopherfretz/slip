@@ -1,0 +1,20 @@
+[
+ {
+  "directory": "$LLVM_BUILD/lib/IR",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/IR -I$LLVM_SRC/lib/IR -I$LLVM_BUILD/include -I$LLVM_SRC/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMCore.dir/Dominators.cpp.o -c $LLVM_SRC/lib/IR/Dominators.cpp",
+  "file": "$LLVM_SRC/lib/IR/Dominators.cpp",
+  "output": "lib/IR/CMakeFiles/LLVMCore.dir/Dominators.cpp.o"
+ },
+ {
+  "directory": "$LLVM_BUILD/lib/Support",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/Support -I$LLVM_SRC/lib/Support -I$LLVM_BUILD/include -I$LLVM_SRC/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -Werror=global-constructors -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMSupport.dir/APInt.cpp.o -c $LLVM_SRC/lib/Support/APInt.cpp",
+  "file": "$LLVM_SRC/lib/Support/APInt.cpp",
+  "output": "lib/Support/CMakeFiles/LLVMSupport.dir/APInt.cpp.o"
+ },
+ {
+  "directory": "$LLVM_BUILD/lib/IR",
+  "command": "/usr/bin/clang++-19 -DGTEST_HAS_RTTI=0 -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -I$LLVM_BUILD/lib/IR -I$LLVM_SRC/lib/IR -I$LLVM_BUILD/include -I$LLVM_SRC/include  -fPIC -fno-semantic-interposition -fvisibility-inlines-hidden -Werror=date-time -Werror=unguarded-availability-new -Wall -Wextra -Wno-unused-parameter -Wwrite-strings -Wcast-qual -Wmissing-field-initializers -pedantic -Wno-long-long -Wc++98-compat-extra-semi -Wimplicit-fallthrough -Wcovered-switch-default -Wno-noexcept-type -Wnon-virtual-dtor -Wdelete-non-virtual-dtor -Wsuggest-override -Wstring-conversion -Wmisleading-indentation -Wctad-maybe-unsupported -ffunction-sections -fdata-sections -O3 -DNDEBUG -std=c++17  -fno-exceptions -funwind-tables -fno-rtti -o CMakeFiles/LLVMCore.dir/CycleInfo.cpp.o -c $LLVM_SRC/lib/IR/CycleInfo.cpp",
+  "file": "$LLVM_SRC/lib/IR/CycleInfo.cpp",
+  "output": "lib/IR/CMakeFiles/LLVMCore.dir/CycleInfo.cpp.o"
+ }
+]

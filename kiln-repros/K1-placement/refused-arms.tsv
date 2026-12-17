@@ -1,0 +1,10 @@
+#	arm file	line:col	record text	kind	chain	arm	first blocking unit	what the arm is
+1	$KILN/resource/include/inttypes.h	101:1	implicit #else	implicit_else	0	1	$LLVM_SRC/lib/Remarks/RemarkLinker.cpp	implicit #else of the chain opened at line 9 `#if !defined(__CLANG_INTTYPES_H) || !defined(_INTTYPES_H)` (record range = the `#endif` at line 101)
+2	$KILN/resource/include/stdarg.h	47:1	#include <__stdarg_header_macro.h>	skipped_include	1	0	$LLVM_SRC/lib/Support/PrettyStackTrace.cpp	include directives inside `#ifdef __need_*` arms (lines 46-72); kind `skipped_include`
+3	$KILN/resource/include/stdarg.h	56:1	#include <__stdarg_va_list.h>	skipped_include	4	0	$LLVM_SRC/lib/Support/PrettyStackTrace.cpp	include directives inside `#ifdef __need_*` arms (lines 46-72); kind `skipped_include`
+4	$KILN/resource/include/stdarg.h	61:1	#include <__stdarg_va_arg.h>	skipped_include	5	0	$LLVM_SRC/lib/Support/PrettyStackTrace.cpp	include directives inside `#ifdef __need_*` arms (lines 46-72); kind `skipped_include`
+5	$KILN/resource/include/stdarg.h	66:1	#include <__stdarg___va_copy.h>	skipped_include	6	0	$LLVM_SRC/lib/Support/PrettyStackTrace.cpp	include directives inside `#ifdef __need_*` arms (lines 46-72); kind `skipped_include`
+6	$KILN/resource/include/stdarg.h	71:1	#include <__stdarg_va_copy.h>	skipped_include	7	0	$LLVM_SRC/lib/Support/PrettyStackTrace.cpp	include directives inside `#ifdef __need_*` arms (lines 46-72); kind `skipped_include`
+7	$LLVM_BUILD/include/llvm/IR/Attributes.inc	1:1	#ifdef GET_ATTR_NAMES	conditional_arm	0	0	$LLVM_SRC/lib/IR/Attributes.cpp	`#ifdef GET_ATTR_NAMES` at line 1 of the generated header
+8	$LLVM_SRC/include/llvm/Support/FileSystem.h	48:1	#include <sys/stat.h>	skipped_include	1	0	$LLVM_SRC/unittests/Support/CommandLineTest.cpp	`#include <sys/stat.h>` at line 48 inside `#ifdef HAVE_SYS_STAT_H` (line 47)
+9	/usr/include/aarch64-linux-gnu/sys/cdefs.h	142:1	#else	conditional_arm	13	1	$LLVM_SRC/lib/Support/regcomp.c	`#else` at line 142 of `#ifdef __cplusplus` (line 139); the blocking unit `lib/Support/regcomp.c` is a C unit, so it takes the `#else` arm every C++ unit skips
