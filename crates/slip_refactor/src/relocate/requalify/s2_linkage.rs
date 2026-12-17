@@ -1,0 +1,334 @@
+//! S2 linkage-identity guard for staying declared-only entities.
+//!
+//! When an external-linkage mangled entity stays because its definition is not
+//! in the closed/rebuilt world (`StayReason::S2DeclaredOnly`), moving a type or
+//! template argument that enters its Itanium linkage name breaks linking
+//! against the unseen provider even though every per-TU reference stays valid.
+//! Ask Kiln's `DeclIdentityMove::declaration_key` whether the planned movers
+//! change any such declaration's identity, isolate the exact moving culprits,
+//! and refuse with `Reason::LinkageIdentity` pinning them.
+
+use std::collections::{BTreeMap, HashSet};
+
+use slip_digest::display_name;
+use slip_digest::query::Keys;
+use slip_kiln::Unit;
+use slip_kiln::kiln::abi::mangle;
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
+use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::linkage::Linkage;
+use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+use slip_kiln::kiln::source::{FileId, SourceManager};
+use slip_model::FileRef;
+use slip_model::edits::{Reason, tiers};
+use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule, StayReason};
+
+use super::super::blocks::{MigrateClaimBuilder, opening_anchor, opening_file_span, opening_start};
+use super::super::defined;
+use super::super::{FileCache, is_synthetic_or_invalid, namespace_scope_unit};
+use super::spell;
+use super::world::{Side, World};
+
+/// Refuse any staying `S2:declared_only` external-linkage mangled declaration
+/// whose Kiln identity changes under `world`'s movers, pinning the moving
+/// entities responsible.
+#[allow(clippy::too_many_arguments, reason = "plan-time guard shares claims.rs context")]
+pub(super) fn check<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    world: &mut World<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    builder: &mut MigrateClaimBuilder,
+    counters: &mut BTreeMap<String, u64>,
+) -> Result<(), String> {
+    let Some((from, to)) = spell::namespace_paths(rule) else { return Ok(()) };
+    let (movers, retained) = world.mover_selections();
+    if movers.is_empty() {
+        return Ok(());
+    }
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let candidates = collect_s2_candidates(ast, sm, world, basis, keys, file_cache)?;
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let rename = NamespaceRename { from: &from, to: &to };
+    let Ok(unmoved) = DeclIdentityMove::new(ast, sm, rename, &[], &[]) else {
+        return Ok(());
+    };
+    let full_plan = DeclIdentityMove::new(ast, sm, rename, &movers, &retained).ok();
+
+    for (first, unit_decl) in candidates {
+        let pre = unmoved.declaration_key(first);
+        if let Some(plan) = &full_plan {
+            let post = plan.declaration_key(first);
+            if pre.is_ok() && pre == post {
+                continue;
+            }
+        }
+        let culprits = if let Ok(pre_bytes) = &pre {
+            let mut found = Vec::new();
+            if full_plan.is_some() {
+                if !find_culprits(ast, sm, rename, first, pre_bytes, &movers, &retained, &mut found)
+                {
+                    found.clear();
+                    find_culprits_individually(
+                        ast, sm, rename, first, pre_bytes, &movers, &retained, &mut found,
+                    );
+                }
+            } else {
+                find_culprits_individually(
+                    ast, sm, rename, first, pre_bytes, &movers, &retained, &mut found,
+                );
+            }
+            if found.is_empty() {
+                if full_plan.is_none() {
+                    // Unrelated destination collision prevented full_plan and no
+                    // single mover changed this declaration's identity.
+                    continue;
+                }
+                moving_written_targets(ast, world, first)
+            } else {
+                found
+            }
+        } else {
+            let found = moving_written_targets(ast, world, first);
+            if found.is_empty() {
+                continue;
+            }
+            found
+        };
+
+        let mut seen_keys = HashSet::new();
+        let mut pinned = Vec::new();
+        for m in culprits {
+            let entity = keys.entity(m);
+            if let Ok(key) = keys.key_id(entity)
+                && seen_keys.insert(key)
+            {
+                let disp = display_name(ast, entity);
+                builder.ensure_subject(key, disp);
+                pinned.push(key);
+            }
+        }
+        let Some((file, lo, hi)) = anchor_of_decl(unit, first, unit_decl, files) else {
+            continue;
+        };
+        if pinned.is_empty() {
+            *counters.entry("m4.rq.pin_none".to_owned()).or_default() += 1;
+        }
+        builder.push_refuse(
+            file,
+            lo,
+            hi,
+            Reason::LinkageIdentity,
+            pinned.clone(),
+            pinned,
+            tiers::T0,
+            None,
+            files,
+        )?;
+        *counters
+            .entry(format!("m4.rq.refused.{}", Reason::LinkageIdentity.name()))
+            .or_default() += 1;
+    }
+    Ok(())
+}
+
+/// External-linkage mangled staying functions and variables in this TU whose
+/// unit has `StayReason::S2DeclaredOnly` and whose definition is not emitted here.
+fn collect_s2_candidates<L: BasisPartLoader>(
+    ast: &Ast,
+    sm: &SourceManager,
+    world: &mut World<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> Result<Vec<(DeclId, DeclId)>, String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        if is_synthetic_or_invalid(ast, d) || node.has(DeclFlags::DEPENDENT_CTX) {
+            continue;
+        }
+        let kind = node.kind();
+        let is_func = matches!(
+            kind,
+            DeclKind::Function
+                | DeclKind::CXXMethod
+                | DeclKind::CXXConstructor
+                | DeclKind::CXXDestructor
+                | DeclKind::CXXConversion
+        );
+        let is_var = matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization);
+        if (!is_func && !is_var) || ast.decls.builtin_id(d).is_some() {
+            continue;
+        }
+        let first = ast.first(d);
+        if !seen.insert(first) || world.side(first) == Side::M {
+            continue;
+        }
+        if ast.linkage(first) != Linkage::External
+            || mangle::has_internal_linkage(ast, first)
+            || mangle::is_unmangled(ast, first)
+        {
+            continue;
+        }
+        if is_func {
+            if defined::emitted_where_used(ast, sm, file_cache, first)? {
+                continue;
+            }
+            let mut defined_here = false;
+            for r in ast.redecls_of(first) {
+                if defined::is_func_defined_here(ast, r)? {
+                    defined_here = true;
+                    break;
+                }
+            }
+            if defined_here {
+                continue;
+            }
+        } else if ast.redecls_of(first).any(|r| defined::is_var_definition(ast, r)) {
+            continue;
+        }
+        let e = keys.entity(first);
+        let unit_decl = s2_unit_of(ast, keys, first, e);
+        if !is_s2_stay(basis, keys, e)? && !is_s2_stay(basis, keys, unit_decl)? {
+            continue;
+        }
+        out.push((first, unit_decl));
+    }
+    Ok(out)
+}
+
+fn s2_unit_of(ast: &Ast, keys: &Keys<'_>, d: DeclId, e: DeclId) -> DeclId {
+    let is_func = ast.decls.get(d).kind().is_function();
+    let mut unit_decl = if is_func && defined::is_hidden_friend(ast, d, e) {
+        let lex = ast.decls.lexical_ctx(d).expect("hidden friend has lexical record");
+        namespace_scope_unit(ast, keys, lex)
+    } else {
+        namespace_scope_unit(ast, keys, d)
+    };
+    if is_func
+        && unit_decl != e
+        && let Some(class) = defined::hidden_friend_template_class(ast, unit_decl)
+    {
+        unit_decl = namespace_scope_unit(ast, keys, class);
+    }
+    unit_decl
+}
+
+fn is_s2_stay<L: BasisPartLoader>(
+    basis: &mut BasisLookup<'_, L>,
+    keys: &mut Keys<'_>,
+    decl: DeclId,
+) -> Result<bool, String> {
+    let Ok(key) = keys.key_id(decl) else { return Ok(false) };
+    Ok(basis
+        .stay_reasons(&key)?
+        .is_some_and(|reasons| reasons.contains(&StayReason::S2DeclaredOnly)))
+}
+
+#[allow(clippy::too_many_arguments, reason = "recursive divide-and-conquer search over movers")]
+fn find_culprits(
+    ast: &Ast,
+    sm: &SourceManager,
+    rename: NamespaceRename<'_>,
+    d: DeclId,
+    pre_key: &[u8],
+    slice: &[DeclId],
+    retained: &[DeclId],
+    out: &mut Vec<DeclId>,
+) -> bool {
+    if slice.is_empty() {
+        return true;
+    }
+    let Ok(plan) = DeclIdentityMove::new(ast, sm, rename, slice, retained) else {
+        return false;
+    };
+    let Ok(key) = plan.declaration_key(d) else {
+        return false;
+    };
+    if key.as_ref() == pre_key {
+        return true;
+    }
+    if slice.len() == 1 {
+        out.push(slice[0]);
+        return true;
+    }
+    let mid = slice.len() / 2;
+    find_culprits(ast, sm, rename, d, pre_key, &slice[..mid], retained, out)
+        && find_culprits(ast, sm, rename, d, pre_key, &slice[mid..], retained, out)
+}
+
+#[allow(clippy::too_many_arguments, reason = "fallback single-mover probe")]
+fn find_culprits_individually(
+    ast: &Ast,
+    sm: &SourceManager,
+    rename: NamespaceRename<'_>,
+    d: DeclId,
+    pre_key: &[u8],
+    movers: &[DeclId],
+    retained: &[DeclId],
+    out: &mut Vec<DeclId>,
+) {
+    for &m in movers {
+        if let Ok(plan) = DeclIdentityMove::new(ast, sm, rename, &[m], retained)
+            && plan.declaration_key(d).as_deref() != Ok(pre_key)
+        {
+            out.push(m);
+        }
+    }
+}
+
+fn moving_written_targets(ast: &Ast, world: &mut World<'_>, first: DeclId) -> Vec<DeclId> {
+    let redecls: HashSet<DeclId> = ast.redecls_of(first).collect();
+    let mut out = Vec::new();
+    for (_, row) in ast.written_refs.iter() {
+        let Some(enclosing) = row.enclosing else { continue };
+        if !redecls.contains(&enclosing) {
+            continue;
+        }
+        let Some(target) = row.found.or(row.entity) else { continue };
+        let stripped = ast.strip_shadow(target);
+        if world.side(stripped) == Side::M {
+            out.push(ast.entity_key(ast.described_template(stripped).unwrap_or(stripped)));
+        }
+    }
+    out
+}
+
+fn anchor_of_decl(
+    unit: &Unit<'_>,
+    first: DeclId,
+    unit_decl: DeclId,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+) -> Option<(FileId, u64, u64)> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    for r in ast.redecls_of(first).chain(ast.redecls_of(unit_decl)) {
+        let Some(ext) = ast.decl_extents.get(r) else { continue };
+        for span in [ext.name, ext.full] {
+            if let (Some((f1, lo)), Some((f2, hi))) = (sm.offset_of(span.lo), sm.offset_of(span.hi))
+                && f1 == f2
+                && lo <= hi
+                && files(f1).is_some()
+            {
+                return Some((f1, u64::from(lo), u64::from(hi)));
+            }
+            if let Some((f, off)) = opening_start(sm, span) {
+                let close = opening_file_span(sm, span).map(|(_, _, hi)| hi);
+                let (at_file, lo, hi, _, _) = opening_anchor(unit, span.lo, f, off, close);
+                if lo <= hi && files(at_file).is_some() {
+                    return Some((at_file, lo, hi));
+                }
+            }
+        }
+    }
+    None
+}

@@ -558,3 +558,105 @@ fn placement_a5_reaches_all_requal_session_constructors() {
         assert_eq!(super::clang_runs_fixture(&source, &root.join("post"), Some(&vfs)), 0);
     }
 }
+
+/// F11: pin the `ev.unknown != 0` rediscovery trigger in `Report::prepare`.
+///
+/// At Kiln `833461032d` (WP-5392), `DiscoverAll + A6` already yields to any
+/// exact A6 alternative on a single hazard, so `AssumedExternalMacros::Unknown`
+/// only survives discovery when a hazard has no exact A6 fallback. When the
+/// same cut also carries an exact A6 arm (`#ifdef WP217_SCOPE`), discovery
+/// records both `ev.unknown > 0` and that provisional arm (with `a5.names`
+/// empty and `a5.refused` empty, so `!ev.names.is_subset(&names)` is false).
+/// Rediscovery under the frozen allowlist must re-run for `edit.cpp` and
+/// replace its provisional answer with Kiln's refusal so `close_arms` does not
+/// falsely close `#ifdef WP217_SCOPE` for an uncertified cut.
+#[test]
+fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
+    let root = test_root("wp217-f11-unknown-rediscovery");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let edit = src.join("edit.cpp");
+    let other = src.join("other.cpp");
+    fs::write(
+        &edit,
+        "inline int plain_func() { return 1; }\n\
+         #ifndef WP217_ALIAS\n\
+         #define WP217_ALIAS plain_func\n\
+         #endif\n\
+         inline int use_alias() { return WP217_ALIAS(); }\n\
+         #ifdef WP217_SCOPE\n\
+         #define WRAP namespace hidden {\n\
+         WRAP\n\
+         #undef WRAP\n\
+         #define WRAP }\n\
+         WRAP\n\
+         #endif\n\
+         namespace legacy {\n\
+         int move() { return 1; }\n\
+         int stay() { return 2; }\n\
+         }\n\
+         int main() { return legacy::move() + legacy::stay() + use_alias() - 4; }\n",
+    )
+    .unwrap();
+    fs::write(&other, "int unrelated() { return 0; }\n").unwrap();
+    let policy = root.join("policy");
+    fs::write(&policy, "stay legacy::stay()\n").unwrap();
+    let db = root.join("compile_commands.json");
+    write_commands(
+        &src,
+        &db,
+        [(edit.as_path(), Some("-DWP217_ALIAS=plain_func")), (other.as_path(), None)],
+    );
+
+    let summary = root.join("summary.json");
+    let patch = root.join("change.patch");
+    let vfs = root.join("vfs.json");
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--closed-world",
+        "--placement-assumptions",
+    ]);
+    for (name, path) in [
+        ("--db", &db),
+        ("--owned", &src),
+        ("--policy", &policy),
+        ("--store", &root.join("store")),
+        ("--summary", &summary),
+        ("--patch", &patch),
+        ("--vfs", &vfs),
+    ] {
+        args.extend([name.into(), path.as_os_str().to_owned()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
+    let assumptions = get_field(&report, "assumptions").unwrap();
+    let a5 = get_field(assumptions, "a5").unwrap();
+    assert!(
+        super::get_u64(a5, "unknown_dependencies").unwrap_or(0) > 0,
+        "expected DiscoverAll Unknown A5 dependency: {a5:?}"
+    );
+    assert!(
+        get_field(a5, "allowed").unwrap().as_array().unwrap().is_empty(),
+        "expected no allowed A5 names so only ev.unknown != 0 triggers rediscovery: {a5:?}"
+    );
+    assert!(
+        get_field(a5, "refused").unwrap().as_array().unwrap().is_empty(),
+        "expected no refused A5 names so !ev.names.is_subset(&names) is false: {a5:?}"
+    );
+    let a6 = get_field(assumptions, "a6").unwrap();
+    assert!(
+        get_field(a6, "closed").unwrap().as_array().unwrap().is_empty(),
+        "rediscovery must drop provisional A6 arm on Unknown-A5 refused cut: {a6:?}"
+    );
+    assert_eq!(super::get_u64(a6, "closed_cuts"), Some(0), "{a6:?}");
+    assert_eq!(super::get_u64(a6, "waived_arms"), Some(0), "{a6:?}");
+    assert_eq!(super::get_u64(&report, "pins_added"), Some(1), "{report:?}");
+}

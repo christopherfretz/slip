@@ -556,7 +556,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | route_unseen = 40 | found_split = 41 | view_split = 42 | tag_declares = 43
         | spell_rejected = 44 | inline_view = 45 | unnamed_view = 46 | shadow_declined = 47
         | comment_in_name = 48 | directive_visibility_unknown = 49
-        | declarator_placement_unknown = 50 | uses_disagree = 51
+        | declarator_placement_unknown = 50 | uses_disagree = 51 | linkage_identity = 52
           29 is reserved (inline_unknown, WP-193 K1 to WP-298), never reused
           30 is reserved (content_key_split, WP-232 fix rounds 1-2), never reused
 
@@ -652,6 +652,11 @@ another edits, or their rooted spellings differ (WP-366,
 in that observer is a landing too, and a name in a file read twice as code
 whose two readings need different text is refused the same way (WP-375,
 `migrate.md` §11.8).
+Code 52, `linkage_identity`, refuses when an external-linkage mangled
+declaration that stays because its definition is absent from the closed
+world (`S2:declared_only`) has its Kiln declaration identity changed by
+moving entities; its pins are the moving entities responsible so the
+post-image continues to link against the unseen provider.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 
