@@ -272,10 +272,10 @@ fn cond_imbalance_wraps_the_whole_chain() {
 
 /// The same complete conditional chain has identical cuts in the observer
 /// that skips the stayer's branch (194r §2.3).
-/// Kiln WP-5350 (`DeclarationBraces`): view `[]` skips `#ifdef X` holding
-/// braced `int s2() { return 2; }` with no parsed AST body edge, so survey
-/// `wrap_directives::checked_cuts` hits H2 without A6 and records a plain
-/// conditional barrier (Kiln repro sent).
+/// Kiln WP-5407 records the enclosing inactive-arm A6 receipt for view `[]`,
+/// which skips `#ifdef X` holding braced `int s2() { return 2; }`, so the
+/// paired closer is waived and both observers wrap in round 1 (before it,
+/// `placement:conditional_arm_changes_scope` was refused once and cured).
 #[test]
 fn skipped_group_stayer_wraps_in_both_observers() {
     let c = run_checked(
@@ -287,7 +287,7 @@ fn skipped_group_stayer_wraps_in_both_observers() {
         ),
         &rule(),
     );
-    assert_refuses_once(&c, &["placement:conditional_arm_changes_scope"], "legacy::m()");
+    assert_wraps(&c, "a.cpp", COND_WRAPPED);
 }
 
 /// P-place (M9): a run in a nested opening that one observer skips whole. That
