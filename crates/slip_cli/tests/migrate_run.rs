@@ -3147,3 +3147,6 @@ int use() { return marker() + keep(); }
 
 #[path = "migrate_run/zz_closure_inc_probe.rs"]
 mod zz_closure_inc_probe;
+
+#[path = "migrate_run/zz_unobserved_scope_probe.rs"]
+mod zz_unobserved_scope_probe;
