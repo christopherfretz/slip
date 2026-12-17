@@ -1712,11 +1712,12 @@ mod tests {
     // recognition), WP-5217 (333, conditional placement checks), and
     // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
     // (335, selection coverage), WP-5232 (336, deduction input provenance),
-    // and WP-5094/WP-5084/WP-5301/WP-5380 (337..345, satisfaction/constexpr
-    // evidence and transitive skipped-include closure).
+    // WP-5094/WP-5084/WP-5301/WP-5380 (337..345, satisfaction/constexpr
+    // evidence and transitive skipped-include closure), and WP-5417 (346,
+    // recorded using-directive call and operator candidates).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-345");
+        let base = test_dir("pch-346");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1735,8 +1736,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &345u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xe3a7_898f_14d4_490du64.to_le_bytes());
+        assert_eq!(&header[..4], &346u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x0f4c_f8b4_514a_3f2bu64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
