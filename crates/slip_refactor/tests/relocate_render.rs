@@ -13591,8 +13591,9 @@ fn only_c_linkage_stayer(done: &Done, name: &str) -> Result<(), String> {
 /// in-place query does not certify a path for it, and the plan's projection
 /// with its certified retarget gives the keep-as-written verdict, so the
 /// definition keeps its bytes with no edit and the image keeps the program.
-/// The dependency's declaration stays, so the plan keeps that C-linkage key
-/// and verify rejects the run as [`only_c_linkage_stayer`] says.
+/// The only namespace declaration is in the read-only dependency, so the plan
+/// takes no C-linkage stayer (unlike the wp406 case, whose own opening keeps
+/// one) and verify accepts the image.
 #[test]
 fn wp252_c_linkage_definition_outside_the_moving_opening_is_kept() {
     let main = r#"#include "dep/dep.h"
@@ -13623,7 +13624,7 @@ int main() { return k() - 1; }
     let (pre, post) = case_exits(&done, &["a.cpp"]);
     assert!(pre.is_some() && post == pre, "{tag}: exits {pre:?} -> {post:?}\n{m}");
     if verify_target() {
-        only_c_linkage_stayer(&done, "legacy::c_var").unwrap_or_else(|why| panic!("{why}\n{m}"));
+        assert_eq!(e.verified, Some(true), "{tag}:\n{m}");
     }
 }
 
