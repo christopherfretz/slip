@@ -12,8 +12,10 @@ use super::{
 #[test]
 fn placement_a5_requires_neutrality_in_every_command() {
     let root = test_root("placement-a5");
-    let source = root.join("edit.cpp");
-    let other = root.join("other.cpp");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let source = src.join("edit.cpp");
+    let other = src.join("other.cpp");
     let policy = root.join("policy");
     let db = root.join("compile_commands.json");
     fs::write(
@@ -35,12 +37,12 @@ fn placement_a5_requires_neutrality_in_every_command() {
     // The same literal include is live in one entry and skipped in another.
     // Its resolved target was already read, so it needs no A6 waiver.
     fs::write(
-        root.join("repeat.h"),
+        src.join("repeat.h"),
         "#ifdef WP217_READ_ON_REPEAT\n#include \"neutral.h\"\n#endif\n",
     )
     .unwrap();
-    fs::write(root.join("neutral.h"), "#define WP217_UNUSED 1\n").unwrap();
-    fs::write(root.join("external-config.h"), "#undef UINT64_MAX\n#define UINT64_MAX namespace\n")
+    fs::write(src.join("neutral.h"), "#define WP217_UNUSED 1\n").unwrap();
+    fs::write(src.join("external-config.h"), "#undef UINT64_MAX\n#define UINT64_MAX namespace\n")
         .unwrap();
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
 
@@ -57,15 +59,16 @@ fn placement_a5_requires_neutrality_in_every_command() {
                 (label == "active-include")
                     .then_some((other.as_path(), Some("-DWP217_READ_CONFIG"))),
             );
-        write_commands(&root, &db, commands);
+        write_commands(&src, &db, commands);
 
         let store = root.join(format!("{label}-store"));
         let summary = root.join(format!("{label}-summary.json"));
         let patch = root.join(format!("{label}.patch"));
         let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        let owned = if only { source.as_path() } else { src.as_path() };
         for (flag, path) in [
             ("--db", db.as_path()),
-            ("--owned", root.as_ref()),
+            ("--owned", owned),
             ("--policy", policy.as_path()),
             ("--store", store.as_path()),
             ("--summary", summary.as_path()),

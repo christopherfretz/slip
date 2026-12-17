@@ -1977,7 +1977,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   class>`; `dependency`; `rebuilt_opening`), its name and key, what it came
   through (`via=<count>:` and at most three `<name>=<key>`: the holding
   members, the S7 neighbour, the S4 row's staying units) and where it was
-  recorded (`at=<file>@<offset>`). Beside it, the pin explanation
+  recorded (`decl=<file>` with no offset for S2 rows, naming the declaring
+  file; `at=<file>@<offset>` for other rules). Beside it, the pin explanation
   `pins-explain.<round>`: a line `class TAB <class> TAB sites=… TAB
   pin_none=… TAB pins=… TAB only=…` per class of blocking refusal (a site
   refusal's reason, any other refusal's cause; `only` counts the keys no
@@ -1993,11 +1994,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   macro whose name a refused site's `macro` carries, by name: one line for a
   macro's many sites (WP-373).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
-  `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
-  or `.corpus/<corpus>/`). For `llvm`, defaults match Design 195-Ka §6.2:
-  `--owned src/llvm`, `--readonly` empty, and `--rebuilt build` when
-  `<corpus>/build` exists. With no explicit `--only`, `llvm` selects
-  `llvm/lib/Support/` (151 observers in §10.2). `src/` is strictly read-only; if `<corpus>` itself
+  `--readonly`, `--rebuilt`, and `--unobserved` resolve under `<corpus>`
+  (`$SLIP_CORPUS_DIR` or `.corpus/<corpus>/`). For `llvm`, defaults match
+  `[lib-support-slice]` so the run satisfies the run-level closure check
+  (`spec/migrate.md` §9): `--only llvm/lib/Support/ --only llvm/lib/Demangle/`,
+  `--owned src/llvm/include/llvm/{ADT,Config,Demangle,Support}` and
+  `src/llvm/lib/{Demangle,Support}`,
+  `--readonly src/llvm/lib/Support/{BLAKE3,rpmalloc}`,
+  `--unobserved src/llvm/lib/Support/{Windows,BLAKE3,rpmalloc}` (when `--owned`
+  is also defaulted), and `--rebuilt build` when `<corpus>/build` exists. `src/` is strictly read-only; if `<corpus>` itself
   is read-only, scratch stores and intermediate files are written under
   `$CARGO_TARGET_DIR/tmp/corpus-migrate/<corpus>/` (or
   `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
@@ -2271,10 +2276,17 @@ in `verified_by_outcome`.
   (`planned`, `bring-up`, `met` or `parked`), all required and non-empty;
   a `parked` target's `why` and `until` (both required for `parked`,
   refused on any other state); the selection,
-  `tests` (test binaries: the union of their link closures) or `only`
+  `tests` (test binaries: the union of their link closures), optional
+  `closure_targets` (extra `CMake` targets whose link closures join a `tests`
+  target's selection and are built by the judge without running as test
+  binaries; requires `tests`, never combined with `only` or overlapping
+  `tests`), or `only`
   (substrings of a unit's path), never both, neither selecting every unit of
-  the database; `owned`, `readonly`, `rebuilt` (as `corpus migrate`'s flags,
-  with its defaults when empty); `max_rounds` (default 8), `jobs`; `policy`
+  the database; `owned`, `readonly`, `rebuilt`, `unobserved` (as `corpus migrate`'s
+  flags, with its defaults when empty; `unobserved` lists owned paths outside
+  the configurations the compile database observes — compile-database units
+  cannot be waived as unobserved — left untouched and reported in the summary
+  and on the curve line); `max_rounds` (default 8), `jobs`; `policy`
   (a policy file relative to the repository, `spec/migrate.md` §7); the
   witnesses `moved` and `stayed`; `budget_minutes`, `budget_rss_gb`. Strings,
   arrays of strings and non-negative integers only; a line that is neither
@@ -2305,9 +2317,10 @@ in `verified_by_outcome`.
   - A target with `tests` configures a scratch build of the corpus
     (`$CARGO_TARGET_DIR/corpus-targets/<target>/`, else `target/`; removed
     after unless `--keep`) with the corpus row's cmake arguments and a file
-    API query, reads the link closure of each test binary as
-    `corpus support-tests` does (`xtask/src/corpus/closure.rs`), takes their
-    union, and removes the `excluded` units (an excluded unit outside the
+    API query, reads the link closure of each test binary and each entry of
+    `closure_targets` as `corpus support-tests` does
+    (`xtask/src/corpus/closure.rs`), takes their union, and removes the
+    `excluded` units (an excluded unit outside the
     closure is an error). The selection is a **filtered compilation
     database**: the corpus database's entries whose `file`, resolved against
     their `directory`, is a selected unit, byte for byte and in order, written
@@ -2447,14 +2460,26 @@ migration and compares them test by test (WP-399, generalising WP-364's
   else `target/`) holds `baseline/` and `migrated/`, each a copy of the
   corpus's `src/` (all but `.git`), made read-only, configured with the
   corpus row's cmake arguments and a file API query in its own `build/`.
-  The baseline's codemodel gives each binary's closure (§6.6.1); their
-  union, less `excluded`, is the filtered database the migration runs on.
-  The migration runs beside the baseline's builds.
-- **Builds.** One binary after another, `make -k --output-sync=target <T>`
+  The baseline's codemodel gives each test binary's and each
+  `closure_targets` entry's link closure (§6.6.1); their union, less
+  `excluded`, is the filtered database the migration runs on. The migration
+  runs beside the baseline's builds.
+- **Builds.** One target after another (`tests`, then `closure_targets`),
+  `make -k --output-sync=target <T>`
   under `time -v`, with the caller's `MAKEFLAGS` jobserver and nothing
-  else: the harness passes no `-j` of its own. A baseline binary that
-  builds runs twice, a migrated one once, each with a gtest JSON report,
-  its own `HOME` and `TMPDIR`, and `--test-timeout` (default 1800 s).
+  else: the harness passes no `-j` of its own. Each baseline test binary that
+  builds runs twice, each migrated one once, with a gtest JSON report,
+  its own `HOME` and `TMPDIR`, and `--test-timeout` (default 1800 s). Entries
+  of `closure_targets` are built in both baseline and migrated sides (their
+  build failures count toward `build_failed` and fail the judge verdict),
+  without test runs. Each `closure_targets` entry whose codemodel `type` is
+  `STATIC_LIBRARY` is then linked for real into a scratch shared object with
+  `-shared -Wl,--no-undefined -Wl,--whole-archive <target.a>
+  -Wl,--no-whole-archive` against its closure's static archives
+  (`-Wl,--start-group … -Wl,--end-group`) and external libraries; a link
+  failure records a link `BuildFailure` (with any undefined symbols parsed from
+  the linker log), sets `link=fail` and `met=false`, fails the run, and makes a
+  baseline unclean.
 - **The migrated side** is the copy with the migration's `final.patch`
   applied (`patch -p0`). Every file under a `readonly` entry (the longest
   `owned`/`readonly` entry covering a path decides) must then be
@@ -2491,7 +2516,7 @@ migration and compares them test by test (WP-399, generalising WP-364's
   configure stamp, which a row change without a reconfigure leaves
   behind), the real path and content digest of `cc`, `c++`, `cmake` and
   `make`, the C++ compiler's `--version` and `#include <...>` search list,
-  the test binaries in order and the cache's version (`version 2`); the whole key text is
+  the test binaries in order, any `closure_targets` in order, and the cache's version (`version 3`, bumped for whole-archive static-library link checks); the whole key text is
   compared, not only its digest. A new entry removes the entries of the
   same tests under other keys. A corpus without a fetch stamp is not
   cached; `--fresh-baseline` does not reuse. Known limits, not detected:

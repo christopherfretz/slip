@@ -2932,6 +2932,36 @@ lookup into shard section 41 (`consulted`):
   `--write`, and refuses to start unless `SLIP_HARNESS=1` is set in the
   environment (with an error naming N-D2). Users still have no CLI caller for
   migration planning until WP-194 / K6b.
+- **Run-level closure check (`closure_gap`):** after the round-0 survey and
+  before any fold or patch is emitted, `slip migrate run` walks every
+  directory listed in `--owned` and checks every owned code file (excluding
+  non-code build/doc/assembly/metadata artifacts such as `CMakeLists.txt`,
+  `*.cmake`, `*.in`, `*.md`, `*.txt`, `*.S`, `*.asm`, dotfiles, and
+  extensionless metadata) against the union of Kiln's per-unit input records
+  (`shard.inputs` plus each selected observer's main file, compared by
+  `real_path`). `--readonly` does not escape this check: an unread defining
+  file under an owned root would still go out of sync with moved headers.
+  Unread owned files are partitioned into three sets:
+  1. Files matched by `--unobserved <path>` (configurations outside the
+     compile database's claim, e.g. `lib/Support/Windows` on Linux): left
+     untouched and recorded in `summary.json` (`unobserved_files`,
+     `unobserved_count`) and on the harness curve line (`unobserved=<n>`).
+     Exception: the main file of any observer or excluded entry in the
+     compilation database (resolved against its entry's directory via
+     `real_path`, excluding `MissingFile` entries) belongs to an observed
+     configuration and cannot be waived as unobserved; it falls through to
+     item 3 and refuses.
+  2. Unread owned headers (`.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.H`, `.def`)
+     not under `--unobserved`: counted and listed in `summary.json`
+     (`unread_owned_headers`, `unread_owned_headers_count`), without refusing
+     the run.
+  3. Any other unread owned file (`.cpp`, `.cc`, `.c`, `.inc`, etc.):
+     `slip migrate run` fails closed with exit status 2 (`USAGE`), prints
+     `slip: migrate run: closure_gap: <n> owned file(s) read by no unit of the run:`
+     followed by up to 50 sorted paths (and `... and <k> more` when truncated)
+     to stderr, and emits no patch. To resolve the refusal, compile/read the
+     missing files in the run, narrow `--owned`, or declare configurations
+     outside the claim with `--unobserved`.
 - **Basis refusals this package does not plan (`unplanned_refusal`, SF-B2)**:
   dropping a refusal would move what it protects (a user's `stay` among them).
   So the map fails closed, with the error

@@ -936,4 +936,77 @@ mod tests {
         defer_surviving_sites(&mut deferred, choices.iter(), &blinded, 1, 2);
         assert_eq!(deferred, BTreeSet::from([choices[0].clone()]));
     }
+
+    #[test]
+    fn wp438_limit_pair_fallback_respects_budget_and_requires_all_readers() {
+        use slip_verify::run::RunVerdict;
+
+        let path = b"/shared.h".to_vec();
+        let origin = (path.clone(), 7);
+        let subject = Digest([4; 32]);
+        let r1 = Digest([1; 32]);
+        let r2 = Digest([2; 32]);
+        let track = |observer| UnitTrack {
+            observer,
+            main_path: path.clone(),
+            round0_status: Status::Ok,
+            inputs: BTreeSet::from([path.clone()]),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            rounds: vec![],
+        };
+        let tracks = [track(r1), track(r2)];
+        let report_both = MigrationReport {
+            verdict: RunVerdict::NotVerified,
+            run_wide_failure: false,
+            observers: vec![],
+            sites: vec![],
+            unattributed: BTreeSet::new(),
+            ambiguity_candidates: BTreeSet::new(),
+            parsed_readers: BTreeSet::from([r1, r2]),
+            unparsed_files: BTreeSet::new(),
+        };
+
+        // Budget allows another pass: fallback stays queued and pins remain empty.
+        let mut driver = Driver::default();
+        let mut fits = judge_pairs::Repairs {
+            fallback: BTreeMap::from([(origin.clone(), BTreeSet::from([subject]))]),
+            ..judge_pairs::Repairs::default()
+        };
+        assert!(driver.limit_pair_fallback(
+            &mut fits,
+            &BTreeSet::new(),
+            1,
+            2,
+            &report_both,
+            &tracks
+        ));
+        assert_eq!(fits.fallback.len(), 1);
+        assert!(fits.pins.is_empty());
+
+        // Budget exhausted (`used == limit`): fallback converts to subject pins.
+        let mut full = judge_pairs::Repairs {
+            fallback: BTreeMap::from([(origin.clone(), BTreeSet::from([subject]))]),
+            ..judge_pairs::Repairs::default()
+        };
+        assert!(driver.limit_pair_fallback(
+            &mut full,
+            &BTreeSet::new(),
+            1,
+            1,
+            &report_both,
+            &tracks
+        ));
+        assert!(full.fallback.is_empty());
+        assert_eq!(full.pins, BTreeSet::from([subject]));
+
+        // A pending pair requires every reader of the file to have reparsed.
+        driver.pending_pairs.insert(origin, BTreeSet::from([subject]));
+        let mut partial_report = report_both.clone();
+        partial_report.parsed_readers = BTreeSet::from([r1]);
+        assert!(!driver.rechecked(&partial_report, &tracks));
+        assert!(driver.rechecked(&report_both, &tracks));
+    }
 }
