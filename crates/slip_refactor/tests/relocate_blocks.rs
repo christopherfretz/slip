@@ -1546,6 +1546,7 @@ use common::case_scratch;
 /// `placement:observed_group` and writes no half; with the group closed too
 /// it is written.
 #[test]
+#[allow(clippy::too_many_lines, reason = "one fixture planned three ways")]
 fn a8_wrap_refuses_without_its_closed_group() {
     use slip_kiln::placement_checks::{Closed, Group, Policy as Placement, Witness};
 
