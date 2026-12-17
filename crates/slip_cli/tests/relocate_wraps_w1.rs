@@ -339,6 +339,35 @@ fn p09_checked_cuts_preserves_conditional_arm_refusal_note() {
     );
 }
 
+/// When BOTH corners of a conditional envelope hit Kiln placement hazards
+/// (`(Corner::Refused, Corner::Refused)`), `checked_cuts` still returns
+/// `CutCheck::Refused` so `members` emits the `ConditionalEnvelope` and
+/// `wrap` surfaces Kiln's refusal note rather than dropping it.
+#[test]
+fn checked_cuts_preserves_refusal_note_when_both_corners_refuse() {
+    let c = run_checked(
+        &case(
+            "p09-both-corners-refused",
+            "stay legacy::s()\nstay legacy::t()\n",
+            &[
+                (
+                    "h.h",
+                    "#pragma once\nnamespace legacy {\n#ifdef A\ninline int a1() { return 1; }\n#else\ninline int a2() { return 2; }\n#endif\n#ifdef B\ninline int s() { return 0; }\n#else\ninline int t() { return 0; }\n#endif\ninline int m2() { return 0; }\n}\n",
+                ),
+                ("a.cpp", "#include \"h.h\"\n"),
+                ("b.cpp", "#include \"h.h\"\n"),
+            ],
+            Some(&[("a.cpp", &["-DA", "-DB"]), ("b.cpp", &[])]),
+        ),
+        &rule(),
+    );
+    assert_refuses_once(
+        &c,
+        &["placement:conditional_arm_changes_scope"],
+        "legacy::a1(), legacy::a2(), legacy::m2()",
+    );
+}
+
 /// P-name over the `namespace` keyword.
 #[test]
 fn macro_named_namespace_refuses() {

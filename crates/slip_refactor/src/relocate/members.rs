@@ -1287,8 +1287,13 @@ pub(super) fn collect(
                         directive.directive,
                         CutPurpose::Fact,
                     ) {
-                        CutCheck::Admitted(cuts, _) | CutCheck::Refused(cuts, _) => cuts,
-                        CutCheck::NotBoundary => continue,
+                        CutCheck::Admitted(cuts, _) => cuts,
+                        CutCheck::Refused(cuts, _)
+                            if directive.kind == BarrierKind::ConditionalEnvelope =>
+                        {
+                            cuts
+                        }
+                        CutCheck::Refused(..) | CutCheck::NotBoundary => continue,
                     };
                     if let Some((_, lo, hi)) = file_span_offsets(sm, cuts)
                         && body_lo <= lo

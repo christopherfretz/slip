@@ -141,7 +141,7 @@ pub(super) fn checked_cuts(
             CutCheck::Admitted(Span::new(base.with_offset(lo), base.with_offset(hi)), assumptions)
         }
         (Corner::Admitted(lo, _), Corner::Refused(hi, why))
-        | (Corner::Refused(lo, why), Corner::Admitted(hi, _)) => {
+        | (Corner::Refused(lo, why), Corner::Admitted(hi, _) | Corner::Refused(hi, _)) => {
             CutCheck::Refused(Span::new(base.with_offset(lo), base.with_offset(hi)), why)
         }
         _ => CutCheck::NotBoundary,

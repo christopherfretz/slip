@@ -3128,9 +3128,13 @@ and cuts for placement.
 
 When `wrap_directives::checked_cuts` inspects a directive envelope inside an
 opening, a Kiln placement hazard (`ConditionalArmChangesScope`,
-`UnknownText`, `ConditionalEntry`, `SystemIncludesUserText`, etc.) at a top-level
-corner is preserved rather than discarded: `members` still emits the envelope
-barrier and `wrap` surfaces Kiln's refusal note on the enclosing root.
+`UnknownText`, `ConditionalEntry`, `SystemIncludesUserText`, etc.) at one or
+both top-level corners is preserved as `CutCheck::Refused` rather than
+discarded: for a `ConditionalEnvelope`, `members` still emits the envelope
+barrier so `wrap` surfaces Kiln's refusal note on the enclosing root (an
+`IncludeEnvelope` with a refused corner is not emitted during survey so the
+existing `Include` barrier still lets `fold` refuse the root immediately; if
+an admitted include envelope refuses at edit time, `wrap` surfaces the note).
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it

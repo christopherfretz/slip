@@ -145,11 +145,12 @@ fn placement_a6_closes_an_arm_read_by_no_command() {
 
 #[test]
 fn placement_a6_rechecks_the_qualified_member_facts() {
-    // Unlike an ordinary member cut, the envelope around a conditional is itself
-    // a survey fact. The closed A6 waiver exposes that envelope to the fold.
-    let conditional = "#if 1\ninline int together() { return 4; }\n\
-        inline int guarded() { return 5; }\n#endif\ninline int later_hold() { return 6; }\n";
-    assert_a6_arm_closure(false, true, true, conditional);
+    // Unlike an ordinary member cut, an `IncludeEnvelope` around `#include` is
+    // a survey fact emitted only when both corners are admitted. The closed A6
+    // waiver exposes that envelope to the fold (so `facts(0) != qualified` and
+    // round 1 rechecks `qualified` byte for byte).
+    let included = "#include \"guarded.inc\"\ninline int later_hold() { return 6; }\n";
+    assert_a6_arm_closure(false, true, true, included);
 }
 
 /// Both commands read the same header and cut. The active command executes the
@@ -171,6 +172,13 @@ fn assert_a6_arm_closure(
     let patch = root.join("change.patch");
     let vfs = root.join("vfs.json");
     let arm = "#ifdef A6_SCOPE";
+    if !conditional.is_empty() {
+        fs::write(
+            root.join("guarded.inc"),
+            "inline int together() { return 4; }\ninline int guarded() { return 5; }\n",
+        )
+        .unwrap();
+    }
     fs::write(
         &header,
         format!(

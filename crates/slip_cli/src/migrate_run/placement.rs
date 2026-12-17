@@ -1426,4 +1426,65 @@ mod tests {
         );
         assert_eq!(allowed_ok, names);
     }
+
+    /// A cut that binds two physical files (e.g. a split cut's opening and
+    /// split point) is released by the cut-file clause only when an observer
+    /// proves NEITHER file read. Reading either file vetoes the waived arm.
+    #[test]
+    fn two_file_cut_is_vetoed_by_a_reader_of_either_file() {
+        let editor = dummy_observer(1);
+        let partial_reader = dummy_observer(2);
+        let observers = [editor.clone(), partial_reader.clone()];
+        let arm = Arm {
+            file: "/src/cfg.h".to_owned(),
+            content: Digest([1; 32]),
+            chain: 0,
+            arm: 0,
+            lo: 0,
+            hi: 10,
+            kind: ArmKind::Explicit,
+            text: "#ifdef ARM".to_owned(),
+        };
+        let cut = Digest([0x77; 32]);
+        let files = BTreeSet::from(["/src/open.h".to_owned(), "/src/body.def".to_owned()]);
+
+        let mut discovered = BTreeMap::new();
+        let mut ev = Evidence::default();
+        ev.checks.insert(
+            cut,
+            Check {
+                names: BTreeSet::new(),
+                paste_names: BTreeSet::new(),
+                arms: BTreeSet::from([arm.clone()]),
+                files,
+                incomplete: false,
+            },
+        );
+        discovered.insert(editor.id, ev);
+        discovered.insert(partial_reader.id, Evidence::default());
+
+        let mut checked = BTreeMap::new();
+        let mut c1 = Evidence::default();
+        c1.inactive.insert(arm.clone());
+        checked.insert(editor.id, c1);
+        // Second command reads body.def but not open.h, and activates the arm.
+        let mut c2 = Evidence::default();
+        c2.absent_files.insert("/src/open.h".to_owned());
+        checked.insert(partial_reader.id, c2);
+
+        let empty = BTreeSet::new();
+        let mut report = Report::new(true, true);
+        let closed = report.close_arms(&discovered, &checked, &observers, &empty, &empty);
+        assert!(closed.is_empty(), "a reader of one cut file must veto: {closed:?}");
+
+        // Control: neither file is read -> released.
+        checked
+            .get_mut(&partial_reader.id)
+            .unwrap()
+            .absent_files
+            .insert("/src/body.def".to_owned());
+        let mut report = Report::new(true, true);
+        let closed = report.close_arms(&discovered, &checked, &observers, &empty, &empty);
+        assert_eq!(closed.get(&cut), Some(&BTreeSet::from([arm])));
+    }
 }
