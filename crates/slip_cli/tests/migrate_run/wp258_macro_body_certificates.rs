@@ -180,6 +180,35 @@ fn no_t2(summary: &Value) {
     );
 }
 
+/// `Registry.h`: `namespace legacy {` written in the body of
+/// `LEGACY_INSTANTIATE_REGISTRY`, with out-of-line member definitions inside.
+#[test]
+fn wp258_registry_body_opening_is_renamed_at_its_definition() {
+    let patch = admitted(
+        "wp258-registry",
+        &[("registry.h", REGISTRY), ("a.cpp", REGISTRY_USE)],
+        &["a.cpp"],
+        1,
+    );
+    assert!(patch.contains("\n+namespace acme { \\\n"), "{patch}");
+    assert!(patch.contains("return acme::Registry<int>::bump();"), "{patch}");
+}
+
+/// `YAMLTraits.h`: `namespace legacy { namespace yaml {` in the body of
+/// `LEGACY_YAML_IS_SEQUENCE_VECTOR`, expanded in two units, with a qualified
+/// name in the body.
+#[test]
+fn wp258_yaml_body_opening_is_renamed_for_every_unit() {
+    let patch = admitted(
+        "wp258-yaml",
+        &[("yaml.h", YAML), ("a.cpp", YAML_A), ("b.cpp", YAML_B)],
+        &["a.cpp", "b.cpp"],
+        2,
+    );
+    assert!(patch.contains("\n+namespace acme { \\\n"), "{patch}");
+    assert!(!patch.contains("}} namespace legacy {"), "{patch}");
+}
+
 /// `DemangleConfig.h`: the begin macro opens the root and a nested namespace,
 /// and the members follow in file text. Every observer certifies the
 /// `#define`'s rename, but Rule M applies (a file-text mover in the body), and
