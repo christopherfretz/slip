@@ -1,0 +1,426 @@
+[
+ {
+  "round": 9,
+  "stop_reason": "continue",
+  "planned": 398,
+  "unparsed": 0,
+  "edits": 4701,
+  "edit_set_state": "accepted",
+  "edit_set_id": "2ef696e58258b8c9edfa5de30dcf93c2f94c7eb571ce184f7ce3b3c176f65e2d",
+  "basis_id": "6f2b38f87a07c9c3f05503fb6858c0f20f9d0d003afba75737c8550a0bcb8b3a",
+  "basis_verified": true,
+  "stay_set_size": 6916,
+  "pins_added": 0,
+  "lookup_retries": 0,
+  "pins_total": 4151,
+  "frozen_added": 1,
+  "frozen_total": 1,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 0,
+  "movers": 1083,
+  "stayers": 6614,
+  "stay_seeds_by_rule": {
+   "PhysicalFriend": 1009,
+   "S1g": 21,
+   "S2": 7,
+   "S4": 564,
+   "S6": 4735,
+   "S7": 580
+  },
+  "t2_entities": [
+   {
+    "key": "1723f29bc3a09c7b5d68afc87f88ff1d5d7fd845611039241c71a0a354c6c4c3",
+    "name": "llvm::AAMDNodes::shiftTBAAStruct(llvm::MDNode *, unsigned long)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/IR/Metadata.h"
+   },
+   {
+    "key": "283e1c9b5d22ab165f2c9d01b0e36b9e1e7378e742b459a6f77a16df6ec0d1e6",
+    "name": "llvm::object::ObjectFile::isBerkeleyText(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "2eb220060b50eb242c4d482029b6fc8e3c5e292d15c1eceeb37118acf5e724af",
+    "name": "llvm::object::SymbolicFile::createSymbolicFile(llvm::MemoryBufferRef, llvm::file_magic, llvm::LLVMContext *, bool)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/SymbolicFile.h"
+   },
+   {
+    "key": "31f98fd030fd0720d34d6ea9e9f099454947b9a2003764f3edba394b87fbe3c9",
+    "name": "llvm::object::ObjectFile::createObjectFile(llvm::MemoryBufferRef, llvm::file_magic, bool)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "552e74e1fb5a9a206cb759d3db3faf6cca3c899babfe43a5987165a54a3c8efa",
+    "name": "llvm::object::ObjectFile::isSectionBitcode(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "58ffef0a8c8346120b685e303b5d9364fda72411b77220b75ef173189a26c9e6",
+    "name": "llvm::object::ObjectFile::getRelocatedSection(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "5fb8dcd6a4eca6f9945cbd7d37270c0dc0728367de6c27dd075a41cc931d1462",
+    "name": "llvm::object::BinaryError::ID",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Error.h"
+   },
+   {
+    "key": "7857b3ffc2d0f7746e2467f08d3db85d6db2c63cd40c844016fa335d923742fa",
+    "name": "llvm::object::ObjectFile::hasDebugInfo() const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "7fa220c8925b17bc2b44d83688d159777747c6d52be16f245fa3f0e119c09189",
+    "name": "llvm::object::ObjectFile::getSymbolAlignment(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "8404516777301e5adaef4fa90f28c2c162e7a0ecbe32d741f38812fd2057d395",
+    "name": "llvm::object::ObjectFile::isDebugSection(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "a15a7b5253494dd36cd76bf353427c800a6277084869d15f4e7a2fd2c44e644e",
+    "name": "llvm::object::BinaryError::anchor()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Error.h"
+   },
+   {
+    "key": "ace206a844536a272e28210de825f93f798c7209e6479bec6f5a3075747a2026",
+    "name": "llvm::object::ObjectFile::getSymbolValue(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "b2c232f7801ab2aef0d4a351b13fc396519361cc1da9ccfcd28427c29e7d3888",
+    "name": "llvm::AAMDNodes::shiftTBAA(llvm::MDNode *, unsigned long)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/IR/Metadata.h"
+   },
+   {
+    "key": "b4e09a73281d8e0d4f57f2472de8021ddfa51d2999b070d370037ed93a7ec42a",
+    "name": "llvm::object::object_category()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Error.h"
+   },
+   {
+    "key": "bd62f2d7e4925fdcac97929c0afb1fd1efc57801619d4a6471a17b51edf60eb1",
+    "name": "llvm::object::Binary::~Binary()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Binary.h"
+   },
+   {
+    "key": "c68a714225bbc5e9cecd2451cfd7b64672bd11a61b126c4195dce1f8e2c6e427",
+    "name": "llvm::AAMDNodes::extendToTBAA(llvm::MDNode *, long)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/IR/Metadata.h"
+   },
+   {
+    "key": "caa4485076f86ee97fbf6d08392eed762772b11bec6aa3a22731b1caa552496e",
+    "name": "llvm::object::ObjectFile::anchor()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "cc6d42fe9924c5bd0033bc4093d7a0769641f8eda73c84c14375be7cfdbf04c1",
+    "name": "llvm::object::ObjectFile::printSymbolName(llvm::raw_ostream &, llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "dcfc4281855e6de01143bca670eeead5f29457c78137e93b77f30a682c365359",
+    "name": "llvm::object::SymbolicFile::~SymbolicFile()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/SymbolicFile.h"
+   },
+   {
+    "key": "e128b0f5f74dcca1f1d2a0d3712611dfc618f9c74bfa3fe5cbd60fee457ca1b1",
+    "name": "llvm::object::ObjectFile::isSectionStripped(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "e8f8a3d6dcac2ffbc65fdda406e1353191d6ec3ace4e829d4d810359dae3238c",
+    "name": "llvm::object::GenericBinaryError::log(llvm::raw_ostream &) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Error.h"
+   },
+   {
+    "key": "effa23aae2e1b1e3e300f8f12485381a3c17ba1f69e66bbd669f540332306570",
+    "name": "llvm::object::ObjectFile::isBerkeleyData(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   }
+  ],
+  "sites_by_reason": {},
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 0,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "hf_uncovered_stayers": 0,
+  "hf_uncovered_macro_stayers": 0,
+  "hf_span_roots": 0,
+  "macro_held": 0,
+  "macro_block_new_pins_by_cause": {},
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 111,
+  "macro_edited_t2": 3,
+  "block_refusals": {},
+  "requalify_refusals": {},
+  "contested": {},
+  "indeterminate": {
+   "unaccounted": 168058,
+   "undeclared_local": 32
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 653,
+  "wrap_causes": {},
+  "placement_assumptions": {
+   "A1/A3'-unresolvable": 172,
+   "A2'-platform": 168,
+   "A6-observed-configurations": 32,
+   "R1-transitive-lex": 25,
+   "a3_feature_test_operand": 156,
+   "a5_external_defs_neutral": 156,
+   "r1_equal_delta_chain": 1,
+   "r1_paired_chains": 156,
+   "r2_head_neutral_macro": 156
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 737231673878,
+  "peak_rss_max": 592023552,
+  "peak_rss_sum": 3782467584,
+  "physical_friend_links": 1062,
+  "m4.rq.judge.offered_refusals": 0,
+  "m4.rq.judge.joined": 0,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 0,
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "m4.rq.judge.blinded": 0,
+  "m4.rq.judge.pre_pin": {},
+  "m4.rq.judge.pair_fallback": 0,
+  "m4.rq.judge.pair_pins": 0,
+  "m4.rq.judge.passes": 0,
+  "judge_passes": [],
+  "judge_unattributed": 0,
+  "judge_unattributed_observers": [],
+  "publication": {
+   "checked": true,
+   "verify_round": 9223372036854775810,
+   "rejected": [
+    {
+     "observer": "d80a64167ebbff24319373dc4e19f43d0033b6df52266b67cc805c555b6fa81b",
+     "main": "/corpus/llvm/src/llvm/lib/Remarks/YAMLRemarkParser.cpp"
+    }
+   ],
+   "nomination_only": 2,
+   "unverified": 190,
+   "pins_added": 0,
+   "frozen_added": 1
+  }
+ },
+ {
+  "round": 10,
+  "stop_reason": "refusal_free",
+  "planned": 398,
+  "unparsed": 0,
+  "edits": 4697,
+  "edit_set_state": "accepted",
+  "edit_set_id": "43c4b4cf74b369c7a51bf8c8851935cbef581b48b6e0de9204548831e6488e30",
+  "basis_id": "dc16c65e1812453e9e719f32cc0f1713173cc3e544fd652ed41291712555510b",
+  "basis_verified": true,
+  "stay_set_size": 6916,
+  "pins_added": 0,
+  "lookup_retries": 0,
+  "pins_total": 4151,
+  "frozen_added": 0,
+  "frozen_total": 1,
+  "fallback_added": 0,
+  "fallback_total": 0,
+  "s8_units": 14,
+  "movers": 1083,
+  "stayers": 6614,
+  "stay_seeds_by_rule": {
+   "PhysicalFriend": 1009,
+   "S1g": 21,
+   "S2": 7,
+   "S4": 563,
+   "S6": 4725,
+   "S7": 577,
+   "S8": 14
+  },
+  "t2_entities": [
+   {
+    "key": "1723f29bc3a09c7b5d68afc87f88ff1d5d7fd845611039241c71a0a354c6c4c3",
+    "name": "llvm::AAMDNodes::shiftTBAAStruct(llvm::MDNode *, unsigned long)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/IR/Metadata.h"
+   },
+   {
+    "key": "283e1c9b5d22ab165f2c9d01b0e36b9e1e7378e742b459a6f77a16df6ec0d1e6",
+    "name": "llvm::object::ObjectFile::isBerkeleyText(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "2eb220060b50eb242c4d482029b6fc8e3c5e292d15c1eceeb37118acf5e724af",
+    "name": "llvm::object::SymbolicFile::createSymbolicFile(llvm::MemoryBufferRef, llvm::file_magic, llvm::LLVMContext *, bool)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/SymbolicFile.h"
+   },
+   {
+    "key": "31f98fd030fd0720d34d6ea9e9f099454947b9a2003764f3edba394b87fbe3c9",
+    "name": "llvm::object::ObjectFile::createObjectFile(llvm::MemoryBufferRef, llvm::file_magic, bool)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "552e74e1fb5a9a206cb759d3db3faf6cca3c899babfe43a5987165a54a3c8efa",
+    "name": "llvm::object::ObjectFile::isSectionBitcode(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "58ffef0a8c8346120b685e303b5d9364fda72411b77220b75ef173189a26c9e6",
+    "name": "llvm::object::ObjectFile::getRelocatedSection(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "5fb8dcd6a4eca6f9945cbd7d37270c0dc0728367de6c27dd075a41cc931d1462",
+    "name": "llvm::object::BinaryError::ID",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Error.h"
+   },
+   {
+    "key": "7857b3ffc2d0f7746e2467f08d3db85d6db2c63cd40c844016fa335d923742fa",
+    "name": "llvm::object::ObjectFile::hasDebugInfo() const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "7fa220c8925b17bc2b44d83688d159777747c6d52be16f245fa3f0e119c09189",
+    "name": "llvm::object::ObjectFile::getSymbolAlignment(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "8404516777301e5adaef4fa90f28c2c162e7a0ecbe32d741f38812fd2057d395",
+    "name": "llvm::object::ObjectFile::isDebugSection(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "a15a7b5253494dd36cd76bf353427c800a6277084869d15f4e7a2fd2c44e644e",
+    "name": "llvm::object::BinaryError::anchor()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Error.h"
+   },
+   {
+    "key": "ace206a844536a272e28210de825f93f798c7209e6479bec6f5a3075747a2026",
+    "name": "llvm::object::ObjectFile::getSymbolValue(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "b2c232f7801ab2aef0d4a351b13fc396519361cc1da9ccfcd28427c29e7d3888",
+    "name": "llvm::AAMDNodes::shiftTBAA(llvm::MDNode *, unsigned long)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/IR/Metadata.h"
+   },
+   {
+    "key": "b4e09a73281d8e0d4f57f2472de8021ddfa51d2999b070d370037ed93a7ec42a",
+    "name": "llvm::object::object_category()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Error.h"
+   },
+   {
+    "key": "bd62f2d7e4925fdcac97929c0afb1fd1efc57801619d4a6471a17b51edf60eb1",
+    "name": "llvm::object::Binary::~Binary()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Binary.h"
+   },
+   {
+    "key": "c68a714225bbc5e9cecd2451cfd7b64672bd11a61b126c4195dce1f8e2c6e427",
+    "name": "llvm::AAMDNodes::extendToTBAA(llvm::MDNode *, long)",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/IR/Metadata.h"
+   },
+   {
+    "key": "caa4485076f86ee97fbf6d08392eed762772b11bec6aa3a22731b1caa552496e",
+    "name": "llvm::object::ObjectFile::anchor()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "cc6d42fe9924c5bd0033bc4093d7a0769641f8eda73c84c14375be7cfdbf04c1",
+    "name": "llvm::object::ObjectFile::printSymbolName(llvm::raw_ostream &, llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "dcfc4281855e6de01143bca670eeead5f29457c78137e93b77f30a682c365359",
+    "name": "llvm::object::SymbolicFile::~SymbolicFile()",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/SymbolicFile.h"
+   },
+   {
+    "key": "e128b0f5f74dcca1f1d2a0d3712611dfc618f9c74bfa3fe5cbd60fee457ca1b1",
+    "name": "llvm::object::ObjectFile::isSectionStripped(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   },
+   {
+    "key": "e8f8a3d6dcac2ffbc65fdda406e1353191d6ec3ace4e829d4d810359dae3238c",
+    "name": "llvm::object::GenericBinaryError::log(llvm::raw_ostream &) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/Error.h"
+   },
+   {
+    "key": "effa23aae2e1b1e3e300f8f12485381a3c17ba1f69e66bbd669f540332306570",
+    "name": "llvm::object::ObjectFile::isBerkeleyData(llvm::object::DataRefImpl) const",
+    "declaration": "/corpus/llvm/src/llvm/include/llvm/Object/ObjectFile.h"
+   }
+  ],
+  "sites_by_reason": {},
+  "pin_none_by_reason": {},
+  "pin_none_files": 0,
+  "pins_per_use": 0,
+  "pins_hf_only": 0,
+  "hf_roots": 0,
+  "hf_uncovered_stayers": 0,
+  "hf_uncovered_macro_stayers": 0,
+  "hf_span_roots": 0,
+  "macro_held": 0,
+  "macro_block_new_pins_by_cause": {},
+  "macro_pin_none": 0,
+  "macro_pin_none_by_reason": {},
+  "macro_edited_t1": 111,
+  "macro_edited_t2": 3,
+  "block_refusals": {},
+  "requalify_refusals": {},
+  "contested": {},
+  "indeterminate": {
+   "unaccounted": 168058,
+   "undeclared_local": 32
+  },
+  "h_violation": 0,
+  "stay_not_honoured": 0,
+  "wraps": 651,
+  "wrap_causes": {},
+  "placement_assumptions": {
+   "A1/A3'-unresolvable": 172,
+   "A2'-platform": 168,
+   "A6-observed-configurations": 32,
+   "R1-transitive-lex": 25,
+   "a3_feature_test_operand": 156,
+   "a5_external_defs_neutral": 156,
+   "r1_equal_delta_chain": 1,
+   "r1_paired_chains": 156,
+   "r2_head_neutral_macro": 156
+  },
+  "fold_error": null,
+  "fold_error_detail": null,
+  "blocked_by_fold": 0,
+  "wall_ns": 631219901539,
+  "peak_rss_max": 591708160,
+  "peak_rss_sum": 4236193792,
+  "physical_friend_links": 1062,
+  "m4.rq.judge.offered_refusals": 0,
+  "m4.rq.judge.joined": 0,
+  "m4.rq.cert.plan": 0,
+  "m4.rq.cert.post": 0,
+  "m4.rq.judge.refuted": 0,
+  "m4.rq.judge.unobserved": 0,
+  "m4.rq.judge.blinded": 0,
+  "m4.rq.judge.pre_pin": {},
+  "m4.rq.judge.pair_fallback": 0,
+  "m4.rq.judge.pair_pins": 0,
+  "m4.rq.judge.passes": 0,
+  "judge_passes": [],
+  "judge_unattributed": 0,
+  "judge_unattributed_observers": [],
+  "publication": {
+   "checked": true,
+   "verify_round": 9223372036854775811,
+   "rejected": [],
+   "nomination_only": 2,
+   "unverified": 190,
+   "pins_added": 0,
+   "frozen_added": 0
+  }
+ }
+]
