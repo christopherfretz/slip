@@ -1734,10 +1734,11 @@ fn collect_owned_closure(
         return Ok(());
     }
     // A compile-database unit's main file belongs to an observed configuration
-    // (it was deselected, e.g. by `--only`, rather than absent from the build),
-    // so `--unobserved` cannot waive it. Files already compiled by this run
-    // returned early above, so a portable directory prefix like `BLAKE3` still
-    // covers only the non-host files absent from the database.
+    // (whether deselected, e.g. by `--only`, or excluded by the plan, e.g. a
+    // `clang-cl` entry, rather than absent from the database), so `--unobserved`
+    // cannot waive it. Files already compiled by this run returned early above,
+    // so a portable directory prefix like `BLAKE3` still covers only the
+    // non-host files absent from the database.
     let is_db_unit =
         db_mains.contains(canon_bytes) || db_mains.contains(path.as_os_str().as_bytes());
     if !is_db_unit && unobserved.iter().any(|prefix| path_covered_by(canon_bytes, prefix)) {
@@ -1772,6 +1773,36 @@ fn check_owned_closure(
         let raw = &observer.main.path;
         db_mains.insert(raw.clone());
         if let Ok(canon) = slip_spelling::real_path(Path::new(std::ffi::OsStr::from_bytes(raw))) {
+            db_mains.insert(canon.as_os_str().as_bytes().to_vec());
+        }
+    }
+    let mut db_entries_cache: BTreeMap<
+        u64,
+        Option<Vec<std::result::Result<slip_cdb::database::Entry, slip_cdb::database::Defect>>>,
+    > = BTreeMap::new();
+    for excl in &plan.excluded {
+        if excl.reason == slip_model::Reason::MissingFile || excl.file.is_empty() {
+            continue;
+        }
+        let raw_path = Path::new(std::ffi::OsStr::from_bytes(&excl.file));
+        let candidate = if raw_path.is_absolute() {
+            raw_path.to_path_buf()
+        } else {
+            let entries = db_entries_cache.entry(excl.configuration).or_insert_with(|| {
+                let cfg = plan.configurations.get(usize::try_from(excl.configuration).ok()?)?;
+                let db_path = Path::new(std::ffi::OsStr::from_bytes(&cfg.database.path));
+                let bytes = fs::read(db_path).ok()?;
+                slip_cdb::database::read_json(&bytes).ok()
+            });
+            let dir = entries
+                .as_deref()
+                .and_then(|list| list.get(usize::try_from(excl.entry).ok()?))
+                .and_then(|res| res.as_ref().ok())
+                .map(|entry| Path::new(&entry.directory));
+            dir.map_or_else(|| raw_path.to_path_buf(), |d| d.join(raw_path))
+        };
+        db_mains.insert(candidate.as_os_str().as_bytes().to_vec());
+        if let Ok(canon) = slip_spelling::real_path(&candidate) {
             db_mains.insert(canon.as_os_str().as_bytes().to_vec());
         }
     }
