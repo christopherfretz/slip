@@ -374,12 +374,15 @@ impl MigrationReport {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefiniteRejections {
     /// Readers whose post-image did not parse, or with a changed, removed or
-    /// added unit other than a using-directive or a namespace alias. Derived and indeterminate
-    /// findings are evidence, not a rejection.
+    /// added unit that is not a using-directive or namespace alias by Kiln's
+    /// key kind. Derived and indeterminate findings are evidence, not a
+    /// rejection.
     pub rejected: BTreeSet<Digest>,
-    /// Readers whose only direct findings are using-directives or namespace
-    /// aliases, which nominate a namespace the rule splits: their cure
-    /// is the planner's pairing, so they are reported, not gated.
+    /// Readers whose only direct findings are differences on a
+    /// using-directive or namespace alias: not verified, and not rejected.
+    /// The gate cannot yet tell a designed dropped nomination from one that
+    /// changes a lookup (`revisit7/s2-using-directive`), so it publishes them
+    /// unverified and counts them.
     pub nomination_only: BTreeSet<Digest>,
 }
 

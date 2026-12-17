@@ -2133,9 +2133,7 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - `unverified`: an observer of an admitted residue site. Its cause is
     `residue`. Clang and verify can report independent evidence for it.
   - `indeterminate`: an unmapped TU needed judging and a verdict is missing
-    or indeterminate, or a mapped TU has an indeterminate verdict: a
-    `mismatch` whose findings are all indeterminate or differences on a
-    nomination alone (`verify.md` §7.1 `nominations`, WP-250). Causes
+    or indeterminate, or a mapped TU has an indeterminate verdict. Causes
     include `clang_report`, `verify_report` and verify's own indeterminate
     cause. Digest `unaccounted` and `unsupported` stay as diagnostic counts.
 

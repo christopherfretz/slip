@@ -198,8 +198,11 @@ fn wp250_last_round_rejection_freezes_and_never_publishes_it() {
 /// The judge publishes only an image with no definitely rejected reader.
 /// `m.cpp` is the WP-438 judged offer; `reader.cpp` is the reduction above,
 /// whose rooted declarator does not parse in the judged image as in the
-/// ordinary one. The judged image is not published, the gate reads the
-/// ordinary one, and `reader.cpp`'s broken edit never reaches the patch.
+/// ordinary one. The judged image is not published: the gate repairs it
+/// (holds `reader.cpp` back) and defers the judged sites instead of pinning
+/// them, so the next judge pass publishes `m.cpp`'s site and `reader.cpp`'s
+/// broken edit never reaches the patch. Dropping the judged image whole had
+/// pinned its sites and, on the support closure, 252 movers behind them.
 #[test]
 fn wp250_judged_image_with_an_unparsable_reader_is_not_published() {
     let api = "#pragma once
@@ -242,4 +245,12 @@ int other() {{ return legacy::remarks::moved_remark(); }}
         .any(|gate| rejected_mains(gate).iter().any(|main| main.ends_with("reader.cpp")));
     assert!(named, "a publication record names reader.cpp: {summary:?}");
     assert_ne!(get_str(&summary, "stop_reason"), Some("verify_rejected"), "{summary:?}");
+    // The judged image is repaired, not dropped: its rejected reader is held
+    // back and the judge's own site is not pinned, so the next pass
+    // publishes it (here `legacy::pick`, the dependent call).
+    assert!(!patch.contains("reader.cpp"), "{patch}");
+    assert!(patch.contains("+template<class T> int call(T t) { return acme::pick(t); }"), "{patch}");
+    let first = gates(&summary).into_iter().next().expect("a gate ran");
+    let repaired = get_u64(first, "pins_added").unwrap() + get_u64(first, "frozen_added").unwrap();
+    assert!(repaired > 0, "{first:?}");
 }

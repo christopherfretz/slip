@@ -18,7 +18,8 @@ use slip_model::editset::{Edit, EditSet};
 use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
-use slip_verify::run::migration::{JudgeInput, MigrationTier};
+use slip_verify::run::Report;
+use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier};
 
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
 use super::{commands, head_obligations, kept_spellings};
@@ -43,8 +44,8 @@ pub(super) struct Verdict {
     /// Readers with a definite rejection: a post-image that did not parse,
     /// or a changed, removed or added unit.
     pub rejected: BTreeMap<Digest, Rejection>,
-    /// Readers whose only direct findings are using-directives or namespace
-    /// aliases: reported.
+    /// Readers whose only direct findings are differences on a
+    /// using-directive or namespace alias: published unverified, counted.
     pub nomination_only: BTreeSet<Digest>,
     /// Readers left unverified for a reason the gate does not act on.
     pub unverified: u64,
@@ -89,7 +90,7 @@ impl Basis<'_> {
         let declared = make_declared()?;
         let declared_id =
             self.store.publish_declared(&declared.to_bytes()).map_err(store_failure)?;
-        let round = driver.take_round()?;
+        let round = driver.take_gate_round()?;
         let args = VerifyArgs {
             plan: OsString::from(self.plan_id.to_string()),
             round,
@@ -125,32 +126,33 @@ impl Basis<'_> {
                 sites: &[],
             })
             .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
-        let definite = report.migration_definite_rejections();
-        let mut points = report.migration_error_points();
-        let mut files = report.migration_post_files();
-        let rejected: BTreeMap<_, _> = definite
-            .rejected
-            .iter()
-            .map(|&observer| {
-                let points = points.remove(&observer).unwrap_or_default();
-                let files = files.remove(&observer).unwrap_or_default();
-                (observer, Rejection { points, files })
-            })
-            .collect();
-        let unverified = checked
-            .observers
-            .iter()
-            .filter(|row| row.tier == MigrationTier::Unverified)
-            .filter(|row| !rejected.contains_key(&row.observer))
-            .count() as u64;
-        let verdict = Verdict {
-            verify_round: round,
-            rejected,
-            nomination_only: definite.nomination_only,
-            unverified,
-        };
-        Ok(Publication { image, verdict: Some(verdict) })
+        Ok(Publication { image, verdict: Some(verdict_of(&report, &checked, round)) })
     }
+}
+
+/// The gate's reading of a verify `report` of an image, whose migration
+/// tiers are `checked`, made in verify round `round`. The judge reads its
+/// accepted images with it too.
+pub(super) fn verdict_of(report: &Report, checked: &MigrationReport, round: u64) -> Verdict {
+    let definite = report.migration_definite_rejections();
+    let mut points = report.migration_error_points();
+    let mut files = report.migration_post_files();
+    let rejected: BTreeMap<_, _> = definite
+        .rejected
+        .iter()
+        .map(|&observer| {
+            let points = points.remove(&observer).unwrap_or_default();
+            let files = files.remove(&observer).unwrap_or_default();
+            (observer, Rejection { points, files })
+        })
+        .collect();
+    let unverified = checked
+        .observers
+        .iter()
+        .filter(|row| row.tier == MigrationTier::Unverified)
+        .filter(|row| !rejected.contains_key(&row.observer))
+        .count() as u64;
+    Verdict { verify_round: round, rejected, nomination_only: definite.nomination_only, unverified }
 }
 
 /// What one gate does about its rejected readers.

@@ -604,8 +604,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     // WP-250: its stop verifies the image first. The two units it breaks are
     // rejected and frozen, and round 3 publishes the rest. `certified_tu.cpp`'s
     // only direct finding is its namespace alias (`route`, kept on the split
-    // `legacy::vfs`): a difference on a nomination alone, which verify's
-    // outcome tier waives, so the gate does not even count it.
+    // `legacy::vfs`): counted, not gated.
     assert_eq!(get_str(&r2, "stop_reason"), Some("continue"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
     let gate = get_field(&r2, "publication").expect("round 2's stop was gated");
@@ -617,7 +616,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     rejected.sort_unstable();
     assert_eq!(rejected, ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"]);
     assert_eq!(get_u64(gate, "frozen_added"), Some(2), "{gate:?}");
-    assert_eq!(get_u64(gate, "nomination_only"), Some(0), "{gate:?}");
+    assert_eq!(get_u64(gate, "nomination_only"), Some(1), "{gate:?}");
     let r3 = json::parse(&fs::read(rounds_dir.join("round-3.json")).unwrap()).unwrap();
     assert_eq!(get_str(&r3, "stop_reason"), Some("refusal_free"));
     let gate = get_field(&r3, "publication").expect("round 3's stop was gated");
@@ -828,15 +827,6 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         .map(|e| (get_str(e, "main").unwrap().rsplit('/').next().unwrap(), get_str(e, "state")))
         .collect();
     assert_eq!(states, [("certified_tu.cpp", Some("mismatch"))]);
-    // WP-250: its one finding is the alias, a nomination alone: counted on
-    // its row and waived by the outcome tier.
-    assert_eq!(get_u64(&not_ver[0], "nominations"), Some(1), "{rep:?}");
-    assert_eq!(get_u64(&not_ver[0], "findings"), Some(1), "{rep:?}");
-    let certified = get_str(find_unit("certified_tu.cpp"), "observer").unwrap();
-    let Some(Value::Array(by_outcome)) = get_field(&rep, "verified_by_outcome") else {
-        panic!("{rep:?}")
-    };
-    assert!(by_outcome.iter().any(|row| get_str(row, "observer") == Some(certified)), "{rep:?}");
     let Some(Value::Array(findings)) = get_field(get_field(&rep, "findings").unwrap(), "groups")
     else {
         panic!("missing verify findings");

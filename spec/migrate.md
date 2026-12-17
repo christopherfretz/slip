@@ -2817,16 +2817,18 @@ in an unvouched file when all of its readers still fail to map.
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
 is *rejected* when its post-image does not parse, or when it has a `changed`,
-`removed` or `added` finding outside the outcome tier that is not a difference
-on a nomination alone (`verify.md` §4 step 5 R1: a using-directive or a
-namespace alias, by Kiln's key kind). Derived and indeterminate findings,
-ownership and residue are evidence: they are reported, not gated. A reader
-whose only direct findings are nominations is counted as `nomination_only`
-and not gated: a nomination is no outcome, and a use the change would break
-has a finding of its own. Verify agrees: such a reader is in the outcome tier
-when its other findings are waivable, and is classed with the
-indeterminate-only readers otherwise (`verify.md` §7.1 `nominations`). For
-each rejected reader, in order:
+`removed` or `added` finding outside the outcome tier. Derived and
+indeterminate findings, ownership and residue are evidence: they are reported,
+not gated. A difference on a nomination (a using-directive or a namespace
+alias, by Kiln's key kind) is never waived by verify: what a nomination brings
+into lookup reaches readers the comparison does not see
+(`revisit7/s2-using-directive`). A reader whose only direct findings are
+nominations is not verified, but it is not rejected either: the gate cannot
+yet tell the planner's designed dropped nomination (WP-361's directive kept
+without its pair) from one that changes a lookup. It is published unverified,
+as before this gate, and counted as `nomination_only` (`verify.md` §7.1
+`nominations`), until Kiln's exact directive-witness query separates the two.
+For each rejected reader, in order:
 
 1. The edits whose applied spans hold one of its primary error points name the
    subjects to pin, except those already pinned or staying.
@@ -2841,7 +2843,13 @@ the loop ends. When no repair is left, the run stops `verify_rejected` and
 withholds the whole edit set; this is the last resort. The round's
 `publication` object reports `checked`, `verify_round`, `rejected` (observer
 and main file), `nomination_only`, `unverified`, `pins_added` and
-`frozen_added`. A rooted (`::`-led) respelling of a retained declarator-id
+`frozen_added`. The judge's accepted image (WP-438) is read the same way
+before it is published. One with a rejected reader is repaired by the same
+steps, and its judged sites are deferred, not pinned, so the next judge pass
+offers them again over the repaired basis; when no repair is left, the
+judged image is dropped and its sites are pinned as before. The gate's
+verify passes share the judge's internal round numbers but are not spent
+from `--judge-rounds`. A rooted (`::`-led) respelling of a retained declarator-id
 written without Kiln's exact-site proof can continue the nested-name of the
 type before it (`Expected<T> ::ns::f()`) and not parse: the gate contains it.
 

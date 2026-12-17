@@ -95,10 +95,7 @@ pub(super) fn violation(
             return Some((Loc::Waived(i), "waived is not strictly ascending by (cause, kind)"));
         }
     }
-    // Only a nomination has no template (WP-250).
-    let nominations_only = b.waived.iter().all(|w| w.cause == ByOutcome::NOMINATION);
-    if (b.templates.is_empty() && !nominations_only) || b.templates.len() > ByOutcome::TEMPLATES_MAX
-    {
+    if b.templates.is_empty() || b.templates.len() > ByOutcome::TEMPLATES_MAX {
         return Some((Loc::Section, "templates is empty or has more than 16 entries"));
     }
     for (i, t) in b.templates.iter().enumerate() {

@@ -138,10 +138,6 @@ pub struct ByOutcome {
 impl ByOutcome {
     /// The most templates a section lists.
     pub const TEMPLATES_MAX: usize = 16;
-    /// The cause of a waived difference on a nomination alone (a
-    /// using-directive or a namespace alias; `spec/verify.md` §4 step 5
-    /// R1, WP-250). Such a key has no template.
-    pub const NOMINATION: &'static str = "nomination";
 }
 
 /// Waived keys of one cause and one Kiln key kind ([`ByOutcome::waived`]).

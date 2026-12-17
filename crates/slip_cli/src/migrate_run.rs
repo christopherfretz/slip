@@ -181,7 +181,7 @@ struct GateRecord {
     /// Rejected readers, by observer, with their main files.
     rejected: BTreeMap<Digest, Vec<u8>>,
     /// Readers whose only direct findings are using-directives or namespace
-    /// aliases: not gated.
+    /// aliases: published unverified.
     nomination_only: u64,
     unverified: u64,
     pins_added: u64,
@@ -876,6 +876,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         .map_err(crate::transform::failure)?;
 
         let mut judge_counts = judge::Counts::default();
+        let mut judged_gate: Option<(GateRecord, publication::Repairs)> = None;
         final_judged = None;
         if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
             && failed.is_empty()
@@ -900,7 +901,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 retained: &retained,
                 heads: &heads,
             };
-            let (winner, metrics) = basis.run(
+            let (mut winner, metrics) = basis.run(
                 &offers,
                 &observed,
                 &proposals.dropped,
@@ -909,7 +910,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 err,
             )?;
             judge_counts = metrics;
-            if let Some(winner) = winner {
+            let rejected = winner.as_mut().and_then(|w| w.rejected.take());
+            if let (Some(winner), Some((overlay, verdict))) = (&winner, rejected) {
+                // WP-250: the judged image has a reader rejected outright. It
+                // is repaired as a stop's image would be, and its sites wait
+                // for the next judge pass rather than being pinned.
+                let last_round = round == a.max_rounds + growth_rounds + gate_rounds;
+                let repairs = publication::repairs(
+                    &winner.set,
+                    &overlay,
+                    &verdict,
+                    (&pins.adopted, &fold_out.stay_set),
+                    &frozen,
+                    &mains_of(&tracks),
+                    (round, last_round),
+                );
+                let record = gate_record(&verdict, &mut tracks);
+                if !repairs.is_empty() {
+                    judge_counts.deferred.extend(winner.sites.iter().cloned());
+                }
+                judged_gate = Some((record, repairs));
+            } else if let Some(winner) = winner {
                 edit_set_id = winner.set_id;
                 edit_set = winner.set;
                 final_judged = winner.final_image;
@@ -1069,7 +1090,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // freeze it, and plan again. A judged image was verified already.
         let blocked = (pair_blocked || stringized_blocked) && stop_reason != "continue";
         let mut gate = None;
-        if stop_reason != "continue"
+        // A rejected image to repair: the judge's (which never stops the
+        // run), or the stop's (which stops it when nothing can be repaired).
+        let mut pending = judged_gate.map(|(record, repairs)| (record, repairs, false));
+        if pending.is_none()
+            && stop_reason != "continue"
             && !blocked
             && edit_set.state == SetState::Accepted
             && final_judged.is_none()
@@ -1097,52 +1122,46 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &mut judge_driver,
                 err,
             )?;
-            let mut record = GateRecord::default();
-            if let Some(verdict) = &checked.verdict {
-                record.checked = true;
-                record.verify_round = verdict.verify_round;
-                record.unverified = verdict.unverified;
-                record.nomination_only = verdict.nomination_only.len() as u64;
-                for observer in verdict.rejected.keys() {
-                    if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
-                        record.rejected.insert(*observer, track.main_path.clone());
-                        track.refuse(publication::FROZEN_CAUSE.to_owned());
-                    }
-                }
-            }
             match &checked.verdict {
                 Some(verdict) if !verdict.rejected.is_empty() => {
                     let last_round = round == a.max_rounds + growth_rounds + gate_rounds;
-                    let mains: BTreeMap<_, _> =
-                        tracks.iter().map(|t| (t.observer, t.main_path.clone())).collect();
                     let repairs = publication::repairs(
                         &edit_set,
                         &checked.image.1,
                         verdict,
                         (&pins.adopted, &fold_out.stay_set),
                         &frozen,
-                        &mains,
+                        &mains_of(&tracks),
                         (round, last_round),
                     );
-                    if repairs.is_empty() {
-                        "verify_rejected".clone_into(&mut stop_reason);
-                    } else {
-                        record.pins_added = repairs.pins.len() as u64;
-                        record.frozen_added = repairs.frozen.len() as u64;
-                        pins_added += record.pins_added;
-                        frozen_added += record.frozen_added;
-                        for key in &repairs.pins {
-                            pinned_by.entry(*key).or_insert_with(|| {
-                                BTreeSet::from([publication::FROZEN_CAUSE.to_owned()])
-                            });
-                        }
-                        pins.adopted.extend(repairs.pins);
-                        frozen.extend(repairs.frozen);
-                        gate_rounds += 1;
-                        "continue".clone_into(&mut stop_reason);
-                    }
+                    pending = Some((gate_record(verdict, &mut tracks), repairs, true));
                 }
-                _ => final_judged = Some(checked.image),
+                verdict => {
+                    let record = verdict.as_ref().map(|v| gate_record(v, &mut tracks));
+                    gate = Some(record.unwrap_or_default());
+                    final_judged = Some(checked.image);
+                }
+            }
+        }
+        if let Some((mut record, repairs, stops)) = pending {
+            if repairs.is_empty() {
+                if stops {
+                    "verify_rejected".clone_into(&mut stop_reason);
+                }
+            } else {
+                record.pins_added = repairs.pins.len() as u64;
+                record.frozen_added = repairs.frozen.len() as u64;
+                pins_added += record.pins_added;
+                frozen_added += record.frozen_added;
+                for key in &repairs.pins {
+                    pinned_by
+                        .entry(*key)
+                        .or_insert_with(|| BTreeSet::from([publication::FROZEN_CAUSE.to_owned()]));
+                }
+                pins.adopted.extend(repairs.pins);
+                frozen.extend(repairs.frozen);
+                gate_rounds += 1;
+                "continue".clone_into(&mut stop_reason);
             }
             gate = Some(record);
         }
@@ -1503,6 +1522,30 @@ fn next_step(
         return Step::Stop("max_rounds");
     }
     Step::Continue(new_pins)
+}
+
+/// Each observer's main file.
+fn mains_of(tracks: &[UnitTrack]) -> BTreeMap<Digest, Vec<u8>> {
+    tracks.iter().map(|t| (t.observer, t.main_path.clone())).collect()
+}
+
+/// The round's gate record of `verdict` (WP-250). Its rejected readers are
+/// refused under [`publication::FROZEN_CAUSE`].
+fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> GateRecord {
+    let mut record = GateRecord {
+        checked: true,
+        verify_round: verdict.verify_round,
+        unverified: verdict.unverified,
+        nomination_only: verdict.nomination_only.len() as u64,
+        ..GateRecord::default()
+    };
+    for observer in verdict.rejected.keys() {
+        if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
+            record.rejected.insert(*observer, track.main_path.clone());
+            track.refuse(publication::FROZEN_CAUSE.to_owned());
+        }
+    }
+    record
 }
 
 #[derive(Default)]

@@ -268,19 +268,9 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
                 .to_owned()),
         };
     };
-    // A waived nomination (R1, WP-250) is a direct finding the counter
-    // `verify.findings.nominations` counts; every other is indeterminate.
-    let nominated: u64 =
-        b.waived.iter().filter(|w| w.cause == ByOutcome::NOMINATION).map(|w| w.keys).sum();
-    if nominated != counter(shard, NOMINATIONS_COUNTER).unwrap_or(0) {
-        return Err(format!(
-            "the shard's by_outcome section waives {nominated} nominations and its counter \
-             {NOMINATIONS_COUNTER} disagrees"
-        ));
-    }
-    if counts[kind_index(FindingKind::DerivedIndeterminate)] + nominated != verdict.total {
+    if counts[kind_index(FindingKind::DerivedIndeterminate)] != verdict.total {
         return Err("the shard's by_outcome section waives findings that are not all \
-                    derived_indeterminate or nominations"
+                    derived_indeterminate"
             .to_owned());
     }
     if waived != Some(b.keys) {
@@ -562,9 +552,10 @@ struct NotVerified {
     /// Of `findings`, the `changed`, `removed` and `added` ones: a unit of
     /// the program itself, not derived and not indeterminate (WP-250).
     direct: u64,
-    /// Of `direct`, the differences on a nomination alone: a key whose
-    /// every unit is a using-directive or a namespace alias (counter
-    /// `verify.findings.nominations`, §4 step 5 R1).
+    /// Of `direct`, the differences on a nomination: a key whose every
+    /// unit is a using-directive or a namespace alias (counter
+    /// `verify.findings.nominations`). Counted, never waived; a mismatch
+    /// with no other direct finding is not a definite rejection.
     nominations: u64,
     /// The underlying verifier result when residue supplies the observer's grade.
     independent: Option<(State, String)>,
@@ -683,8 +674,9 @@ pub const PREDEFINE_SKIPPED_COUNTER: &str = "verify.ownership.predefine_skipped_
 /// §7.2; WP-247 fix round 1): counted, not refused.
 pub const CMDLINE_ONCE_GUARD_COUNTER: &str = "verify.ownership.cmdline_once_guard_skips";
 
-/// §7.2 (WP-250): of a `mismatch` shard's findings, the differences on a
-/// nomination alone (§4 step 5 R1); written only when not 0.
+/// §7.2 (WP-250): of a shard's findings, the differences on a nomination
+/// (a using-directive or namespace alias key); counted, never waived;
+/// written only when not 0.
 pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
 
 /// Per-cutter accumulator for section 64 (`read_only_cuts`) in [`Report`].
@@ -1965,10 +1957,7 @@ impl Report {
                 direct = direct_findings(&counts);
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
                 if !self.has_residue(observer) {
-                    // A difference on a nomination alone is no outcome
-                    // (WP-250): beside indeterminate findings only, the
-                    // observer is as one with those alone.
-                    if findings == indeterminate + nominations {
+                    if findings == indeterminate {
                         self.indeterminate_only += 1;
                     }
                     self.tier(index, observer, main, ours.filter(|_| strict == 0));

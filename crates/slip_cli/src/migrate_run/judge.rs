@@ -25,6 +25,7 @@ use slip_verify::run::migration::{
 
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
+use super::publication;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
 };
@@ -39,13 +40,21 @@ pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 
 pub(super) struct Driver {
     next_round: u64,
+    /// Rounds the publication gate took from `next_round`: not judge passes,
+    /// so not spent from `--judge-rounds`.
+    gate_rounds: u64,
     pre_ready: Option<bool>,
     pending_pairs: judge_pairs::Pairs,
 }
 
 impl Default for Driver {
     fn default() -> Self {
-        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None, pending_pairs: BTreeMap::new() }
+        Self {
+            next_round: FIRST_JUDGE_ROUND,
+            gate_rounds: 0,
+            pre_ready: None,
+            pending_pairs: BTreeMap::new(),
+        }
     }
 }
 
@@ -75,9 +84,16 @@ impl Driver {
         rechecked
     }
 
-    /// The next internal verify round, shared by judge passes and the
-    /// publication gate.
-    pub fn take_round(&mut self) -> Result<u64> {
+    /// The next internal verify round of the publication gate. It shares
+    /// the judge's round numbers but not its budget.
+    pub fn take_gate_round(&mut self) -> Result<u64> {
+        let round = self.take_round()?;
+        self.gate_rounds += 1;
+        Ok(round)
+    }
+
+    /// The next internal verify round of a judge pass.
+    fn take_round(&mut self) -> Result<u64> {
         let round = self.next_round;
         self.next_round = round
             .checked_add(1)
@@ -182,6 +198,9 @@ pub(super) struct Winner {
     pub set: EditSet,
     pub final_image: Option<(Digest, Arc<Overlay>, LineCounts)>,
     pub sites: BTreeSet<Site>,
+    /// An accepted judged image that has a reader rejected outright, with
+    /// the gate's reading of it (WP-250): it is repaired, not published.
+    pub rejected: Option<(Arc<Overlay>, publication::Verdict)>,
 }
 
 pub(super) struct Basis<'a> {
@@ -222,7 +241,7 @@ impl Basis<'_> {
         {
             return Ok((None, counts));
         }
-        let spent = driver.next_round - FIRST_JUDGE_ROUND;
+        let spent = driver.next_round - FIRST_JUDGE_ROUND - driver.gate_rounds;
         let budget = self.args.judge_rounds.saturating_sub(spent);
         if budget == 0 {
             return Ok((None, counts));
@@ -408,21 +427,20 @@ impl Basis<'_> {
             {
                 return Ok((None, counts));
             }
-            // A reader rejected outright is never published (WP-250).
-            if accepted && !preview && report.migration_definite_rejections().rejected.is_empty() {
-                self.publish(&set, set_id)?;
-                let pass = counts.passes.last().expect("just recorded");
-                counts.plan = pass.plan;
-                counts.post = pass.post;
-                return Ok((
-                    Some(Winner {
-                        set_id,
-                        set,
-                        final_image: Some((overlay_id, overlay, line_counts)),
-                        sites: choices.into_keys().collect(),
-                    }),
-                    counts,
-                ));
+            if accepted && !preview {
+                // WP-250: a reader rejected outright is never published. The
+                // caller repairs it as the gate would, and judges again.
+                let verdict = publication::verdict_of(&report, &checked, round);
+                let rejected = (!verdict.rejected.is_empty()).then(|| (overlay.clone(), verdict));
+                let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
+                if final_image.is_some() {
+                    self.publish(&set, set_id)?;
+                    let pass = counts.passes.last().expect("just recorded");
+                    counts.plan = pass.plan;
+                    counts.post = pass.post;
+                }
+                let sites = choices.into_keys().collect();
+                return Ok((Some(Winner { set_id, set, final_image, sites, rejected }), counts));
             }
             if exhausted {
                 // Re-fold with the ordinary pins of exhausted and blinded
@@ -455,6 +473,7 @@ impl Basis<'_> {
                         set,
                         final_image: None,
                         sites: confirmed.into_keys().collect(),
+                        rejected: None,
                     }),
                     counts,
                 ));

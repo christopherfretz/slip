@@ -334,8 +334,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`.
     post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
-    post.nominated =
+    // WP-250: differences on a nomination are counted, never waived.
+    let nominated =
         outcome::nominations(&comparison.findings, &pre_image.nominations, &post.nominations);
+    if nominated > 0 {
+        let name = slip_verify::run::NOMINATIONS_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: nominated });
+    }
     drop(pre_image);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
@@ -1254,9 +1259,6 @@ struct Post {
     outcome_keys: Vec<outcome::KeyFacts>,
     /// `slip_digest::Output::nomination_keys` of the post-image (WP-250).
     nominations: Vec<(Digest, KeyKind)>,
-    /// How many findings are differences on a nomination alone: counter
-    /// `verify.findings.nominations` (WP-250).
-    nominated: u64,
     /// The tier of §4 step 5 (WP-342): section 49 when the observer is
     /// in it, else the rule that kept it out.
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
@@ -1342,7 +1344,6 @@ impl Post {
             read_only_cuts: None,
             outcome_keys,
             nominations,
-            nominated: 0,
             outcome: None,
         }
     }
@@ -1396,7 +1397,6 @@ impl Post {
             read_only_cuts,
             outcome_keys: _,
             nominations: _,
-            nominated,
             outcome,
         } = self;
         let by_name = [
@@ -1419,7 +1419,6 @@ impl Post {
             (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
             (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
             (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
-            (slip_verify::run::NOMINATIONS_COUNTER, nominated),
         ]
         .into_iter()
         .chain(relaxed_counters(&relaxed_stats))
@@ -1537,18 +1536,8 @@ fn tier(
     tier_of(
         findings,
         g,
-        TierSide {
-            digests: &pre.digests,
-            keys: &pre.keys,
-            counters: pre_counters,
-            nominations: &pre.nominations,
-        },
-        TierSide {
-            digests: &post.digests,
-            keys: &post.outcome_keys,
-            counters: &post.counters,
-            nominations: &post.nominations,
-        },
+        TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
+        TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
         post.relaxed.len(),
     )
 }
@@ -1560,7 +1549,6 @@ struct TierSide<'a> {
     digests: &'a Digests,
     keys: &'a [outcome::KeyFacts],
     counters: &'a [Counter],
-    nominations: &'a [(Digest, KeyKind)],
 }
 
 /// [`tier`] over each image's [`TierSide`]: R4 reads every group of `g`
@@ -1581,18 +1569,8 @@ fn tier_of(
     };
     let pre_g: Vec<&Group> = pre.digests.groups.iter().filter(in_g).collect();
     let post_g: Vec<&Group> = post.digests.groups.iter().filter(in_g).collect();
-    let pre = outcome::Image {
-        keys: pre.keys,
-        groups: &pre_g,
-        counters: pre.counters,
-        nominations: pre.nominations,
-    };
-    let post = outcome::Image {
-        keys: post.keys,
-        groups: &post_g,
-        counters: post.counters,
-        nominations: post.nominations,
-    };
+    let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
+    let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
     Some(outcome::by_outcome(findings, &pre, &post, relaxed))
 }
 
@@ -2783,8 +2761,8 @@ mod tests {
             tier_of(
                 &[finding(1), finding(2)],
                 &g(),
-                TierSide { digests: &pre_d, keys: &pre_facts, counters: &c, nominations: &[] },
-                TierSide { digests: &post_d, keys: &post_facts, counters: &c, nominations: &[] },
+                TierSide { digests: &pre_d, keys: &pre_facts, counters: &c },
+                TierSide { digests: &post_d, keys: &post_facts, counters: &c },
                 0,
             )
         }
@@ -2819,7 +2797,7 @@ mod tests {
             let (all, keys) = walk(0, &[]);
             let facts = key_facts_of(&all, &keys);
             let (dg, c) = (digests(same()), preconditions());
-            let side = || TierSide { digests: &dg, keys: &facts, counters: &c, nominations: &[] };
+            let side = || TierSide { digests: &dg, keys: &facts, counters: &c };
             assert!(tier_of(&[], &g(), side(), side(), 0).is_none());
         }
 
