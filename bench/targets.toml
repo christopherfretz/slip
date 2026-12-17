@@ -11,6 +11,8 @@
 #   tests         test binaries (CMake targets): the selection is the union of
 #                 their link closures, from the CMake file API, passed to
 #                 `slip` as a filtered compilation database
+#   closure_targets  extra CMake targets whose link closures join the selection
+#                 and are built by the judge without running as test binaries
 #   only          substrings of a unit's path: the selection of a target
 #                 without tests (one or the other, never both; neither selects
 #                 every unit of the database)
@@ -92,7 +94,68 @@ corpus = "llvm"
 from = "llvm"
 to = "mason"
 tests = ["SupportTests"]
-owned = ["src/llvm", "src/third-party/unittest"]
+closure_targets = ["LLVMCore"]
+owned = [
+    "src/llvm/include/llvm/ADT",
+    "src/llvm/include/llvm/BinaryFormat",
+    "src/llvm/include/llvm/Bitstream",
+    "src/llvm/include/llvm/Config",
+    "src/llvm/include/llvm/Demangle",
+    "src/llvm/include/llvm/IR",
+    "src/llvm/include/llvm/Object",
+    "src/llvm/include/llvm/Remarks",
+    "src/llvm/include/llvm/Support",
+    "src/llvm/include/llvm/TableGen",
+    "src/llvm/include/llvm/TargetParser",
+    "src/llvm/include/llvm/Testing/Support",
+    "src/llvm/include/llvm/InitializePasses.h",
+    "src/llvm/include/llvm/Pass.h",
+    "src/llvm/include/llvm/PassAnalysisSupport.h",
+    "src/llvm/include/llvm/PassInfo.h",
+    "src/llvm/include/llvm/PassRegistry.h",
+    "src/llvm/include/llvm/PassSupport.h",
+    "src/llvm/lib/BinaryFormat",
+    "src/llvm/lib/Bitstream",
+    "src/llvm/lib/Demangle",
+    "src/llvm/lib/IR",
+    "src/llvm/lib/Remarks",
+    "src/llvm/lib/Support",
+    "src/llvm/lib/TableGen",
+    "src/llvm/lib/TargetParser",
+    "src/llvm/lib/Testing/Support",
+    "src/llvm/utils/TableGen/Basic",
+    "src/llvm/utils/TableGen/ARMTargetDefEmitter.cpp",
+    "src/llvm/utils/TableGen/Attributes.cpp",
+    "src/llvm/utils/TableGen/DirectiveEmitter.cpp",
+    "src/llvm/utils/TableGen/IntrinsicEmitter.cpp",
+    "src/llvm/utils/TableGen/RISCVTargetDefEmitter.cpp",
+    "src/llvm/utils/TableGen/TableGen.cpp",
+    "src/llvm/utils/TableGen/VTEmitter.cpp",
+    "src/llvm/unittests/Support",
+    "src/third-party/unittest",
+]
+readonly = [
+    "src/llvm/lib/Support/BLAKE3",
+    "src/llvm/lib/Support/rpmalloc",
+    "src/llvm/unittests/Support/CommandLineInit",
+    "src/llvm/unittests/Support/DynamicLibrary",
+    "src/third-party/unittest/googlemock/src/gmock_main.cc",
+    "src/third-party/unittest/googletest/src/gtest_main.cc",
+]
+# Owned paths read by no unit in SupportTests + LLVMCore on Linux: non-host
+# platform files (Windows/*.inc, non-host BLAKE3, rpmalloc), upstream gtest/gmock
+# main stubs not built by LLVM, and the two separate test-binary subdirectories
+# under unittests/Support (tested in [leaves], also listed in readonly).
+unobserved = [
+    "src/llvm/lib/Support/Windows",
+    "src/llvm/lib/Support/BLAKE3",
+    "src/llvm/lib/Support/rpmalloc",
+    "src/llvm/lib/TargetParser/Windows",
+    "src/llvm/unittests/Support/CommandLineInit",
+    "src/llvm/unittests/Support/DynamicLibrary",
+    "src/third-party/unittest/googlemock/src/gmock_main.cc",
+    "src/third-party/unittest/googletest/src/gtest_main.cc",
+]
 rebuilt = ["build"]
 tier = "landing"
 state = "planned"
@@ -102,17 +165,33 @@ max_rounds = 12
 [adt]                             # A1
 base = "support"
 tests = ["ADTTests"]
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
+unobserved = []
 tier = "daily"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"
 
 [ir-small]                        # A3
 base = "support"
 tests = ["AsmParserTests", "SandboxIRTests", "RemarksTests"]
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
+unobserved = []
 tier = "daily"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"
 
 [leaves]                          # A2
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
+unobserved = []
 tests = [
     "DemangleTests",
     "BitstreamTests",
@@ -132,10 +211,16 @@ tests = [
     "DynamicLibraryTests",
 ]
 tier = "nightly"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"
 
 [object]                          # A4
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
+unobserved = []
 tests = [
     "ObjectTests",
     "ObjectYAMLTests",
@@ -145,10 +230,16 @@ tests = [
     "X86MCTests",
 ]
 tier = "nightly"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"
 
 [debuginfo]                       # A5
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
+unobserved = []
 tests = [
     "DebugInfoGSYMTests",
     "DebugInfoPDBTests",
@@ -158,16 +249,28 @@ tests = [
     "LLVMProfdataTests",
 ]
 tier = "nightly"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"
 
 [analysis]                        # A6
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
+unobserved = []
 tests = ["BitcodeTests", "LinkerTests", "VectorizeTests", "FuzzMutateTests", "IPOTests"]
 tier = "weekly"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"
 
 [passes]                          # A7
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
+unobserved = []
 tests = [
     "IRTests",
     "AnalysisTests",
@@ -179,10 +282,16 @@ tests = [
     "PluginsTests",
 ]
 tier = "weekly"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"
 
 [codegen]                         # A8
 base = "support"
+closure_targets = []
+owned = ["src/llvm", "src/third-party/unittest"]
+readonly = []
+unobserved = []
 tests = [
     "CodeGenTests",
     "GlobalISelTests",
@@ -207,7 +316,9 @@ tests = [
     "CFIVerifyTests",
 ]
 tier = "weekly"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"
 
 # ---------------------------------------------------------------------------
 # Axis 2: other migration shapes on the SupportTests closure
@@ -216,21 +327,28 @@ state = "planned"
 base = "support"
 readonly = ["src/llvm/unittests/Support", "src/third-party/unittest"]
 owned = ["src/llvm"]
+unobserved = []
 tier = "nightly"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"
 
 [tp.dependency-stays]             # B2: a dependency never migrates
 base = "support"
 tests = ["TargetParserTests", "SupportTests"]
+closure_targets = []
 owned = [
     "src/llvm/lib/TargetParser",
     "src/llvm/include/llvm/TargetParser",
     "src/llvm/unittests/TargetParser",
 ]
 readonly = ["src/llvm", "src/third-party", "build/include/llvm/Config", "build/include/llvm/Support"]
+unobserved = ["src/llvm/lib/TargetParser/Windows"]
 tier = "nightly"
 state = "planned"
 
+# B3-B6 are migration shapes on the [support] closure and intentionally inherit
+# its `closure_targets = ["LLVMCore"]` and narrowed `owned`/`readonly`/`unobserved`.
 [support.stay-sys]                # B3: a sub-namespace stays
 base = "support"
 policy = "bench/policies/stay-sys.policy"
@@ -262,4 +380,6 @@ base = "object"
 from = "llvm::yaml"
 to = "llvm::yml"
 tier = "manual"
-state = "planned"
+state = "parked"
+why = "narrowed at fan-out"
+until = "narrowed at fan-out"

@@ -2972,14 +2972,14 @@ lookup into shard section 41 (`consulted`):
   file under an owned root would still go out of sync with moved headers.
   Unread owned files are partitioned into three sets:
   1. Files matched by `--unobserved <path>` (configurations outside the
-     compile database's claim, e.g. `lib/Support/Windows` on Linux), except
-     compile-database units — the main file of any observer or excluded entry
-     in the compilation database (resolved against its entry's directory via
+     compile database's claim, e.g. `lib/Support/Windows` on Linux): left
+     untouched and recorded in `summary.json` (`unobserved_files`,
+     `unobserved_count`) and on the harness curve line (`unobserved=<n>`).
+     Exception: the main file of any observer or excluded entry in the
+     compilation database (resolved against its entry's directory via
      `real_path`, excluding `MissingFile` entries) belongs to an observed
      configuration and cannot be waived as unobserved; it falls through to
-     item 3 and refuses: left untouched and recorded in `summary.json`
-     (`unobserved_files`, `unobserved_count`) and on the harness curve line
-     (`unobserved=<n>`).
+     item 3 and refuses.
   2. Unread owned headers (`.h`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.H`, `.def`)
      not under `--unobserved`: counted and listed in `summary.json`
      (`unread_owned_headers`, `unread_owned_headers_count`), without refusing
