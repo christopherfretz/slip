@@ -2719,3 +2719,6 @@ fn wp180_ne2_refusal_names_cause_across_paths() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[path = "rename/zz_review_453r3.rs"]
+mod zz_review_453r3;
