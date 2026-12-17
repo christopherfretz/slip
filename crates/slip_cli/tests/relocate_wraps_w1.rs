@@ -306,6 +306,35 @@ fn skipped_group_observer_refuses() {
     assert_refuses_once(&c, &["placement:skipped_group"], "legacy::m(), legacy::a::n()");
 }
 
+/// `wrap_directives::checked_cuts` must preserve Kiln's placement hazard
+/// (`ConditionalArmChangesScope`) and still raise the `ConditionalEnvelope`
+/// barrier so `wrap` surfaces the exact refusal note rather than dropping it
+/// silently with `notes = []` (`p09-two-d`).
+#[test]
+fn p09_checked_cuts_preserves_conditional_arm_refusal_note() {
+    let c = run_checked(
+        &case(
+            "p09-two-d-note",
+            "stay legacy::s()\nstay legacy::t()\n",
+            &[
+                (
+                    "h.h",
+                    "#pragma once\nnamespace legacy {\ninline int m1() { return 0; }\n#ifdef A\ninline int s() { return 0; }\n#else\ninline int t() { return 0; }\n#endif\ninline int m2() { return 0; }\n}\n",
+                ),
+                ("a.cpp", "#include \"h.h\"\n"),
+                ("b.cpp", "#include \"h.h\"\n"),
+            ],
+            Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
+        ),
+        &rule(),
+    );
+    assert_refuses_once(
+        &c,
+        &["placement:conditional_arm_changes_scope"],
+        "legacy::m1(), legacy::m2()",
+    );
+}
+
 /// P-name over the `namespace` keyword.
 #[test]
 fn macro_named_namespace_refuses() {

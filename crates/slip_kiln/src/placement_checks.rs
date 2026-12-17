@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kiln_driver::{AssumedExternalMacros, AssumedObservedArms};
+use kiln_driver::{AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts};
 use kiln_source::{FileId, Loc};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
@@ -11,10 +11,19 @@ use slip_model::wire::Encoder;
 use crate::Unit;
 use crate::observed_arms::{self, Arm};
 
+/// A cross-command cut key paired with the physical file(s) touched by that cut.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CutKey {
+    pub key: Digest,
+    pub files: BTreeSet<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct Check {
     pub names: BTreeSet<String>,
+    pub paste_names: BTreeSet<String>,
     pub arms: BTreeSet<Arm>,
+    pub files: BTreeSet<String>,
     pub incomplete: bool,
 }
 
@@ -28,26 +37,39 @@ pub enum Policy<'a> {
     Checked(&'a Allowlist),
 }
 
-pub fn direct(unit: &Unit<'_>, file: FileId, at: u32) -> Option<Digest> {
+pub fn direct(unit: &Unit<'_>, file: FileId, at: u32) -> Option<CutKey> {
     let mut encoder = Encoder::new();
     encoder.u8(0);
-    bind_file(unit, &mut encoder, file)?;
+    let mut files = BTreeSet::new();
+    bind_file(unit, &mut encoder, file, &mut files)?;
     encoder.uv(u64::from(at));
-    Some(content_digest(&encoder.into_bytes()))
+    Some(CutKey { key: content_digest(&encoder.into_bytes()), files })
 }
 
 /// Binds one query to the original bytes and the kind of edit being certified.
-pub fn location(unit: &Unit<'_>, encoder: &mut Encoder, at: Loc) -> Option<()> {
+pub fn location(
+    unit: &Unit<'_>,
+    encoder: &mut Encoder,
+    at: Loc,
+    files: &mut BTreeSet<String>,
+) -> Option<()> {
     let (file, offset) = unit.sm().offset_of(at)?;
-    bind_file(unit, encoder, file)?;
+    bind_file(unit, encoder, file, files)?;
     encoder.uv(u64::from(offset));
     Some(())
 }
 
-fn bind_file(unit: &Unit<'_>, enc: &mut Encoder, file: FileId) -> Option<()> {
+fn bind_file(
+    unit: &Unit<'_>,
+    enc: &mut Encoder,
+    file: FileId,
+    files: &mut BTreeSet<String>,
+) -> Option<()> {
     let input = unit.input_for_file(file)?;
+    let path = std::str::from_utf8(&input.path).ok()?;
     enc.bytes(&input.path);
     enc.digest(&input.content);
+    files.insert(path.to_owned());
     Some(())
 }
 
@@ -55,22 +77,27 @@ pub(crate) fn admit(
     unit: &Unit<'_>,
     policy: Option<&Policy<'_>>,
     observed: &mut Checks,
-    keys: &[Digest],
+    keys: &[CutKey],
     macros: &AssumedExternalMacros,
     arms: &AssumedObservedArms,
+    paste: &AssumedPasteProducts,
 ) -> bool {
     let Some(policy) = policy else { return arms.is_none() };
     let arms = observed_arms::canonical(unit, arms);
     match policy {
         Policy::Discover => {
-            for &key in keys {
-                let check = observed.entry(key).or_default();
+            for cut in keys {
+                let check = observed.entry(cut.key).or_default();
+                check.files.extend(cut.files.iter().cloned());
                 match macros {
                     AssumedExternalMacros::None => {}
                     AssumedExternalMacros::Known(names) => {
                         check.names.extend(names.iter().cloned());
                     }
                     AssumedExternalMacros::Unknown => check.incomplete = true,
+                }
+                if let AssumedPasteProducts::Known(names) = paste {
+                    check.paste_names.extend(names.iter().cloned());
                 }
                 if let Some(arms) = &arms {
                     check.arms.extend(arms.iter().cloned());
@@ -83,9 +110,9 @@ pub(crate) fn admit(
         Policy::Checked(allowed) => arms.is_some_and(|arms| {
             arms.is_empty()
                 || (!keys.is_empty()
-                    && keys
-                        .iter()
-                        .all(|key| allowed.get(key).is_some_and(|known| arms.is_subset(known))))
+                    && keys.iter().all(|cut| {
+                        allowed.get(&cut.key).is_some_and(|known| arms.is_subset(known))
+                    }))
         }),
     }
 }
@@ -141,9 +168,10 @@ mod tests {
                 unit,
                 Some(&Policy::Checked(&empty_allowlist)),
                 &mut checks,
-                &[key],
+                std::slice::from_ref(&key),
                 &AssumedExternalMacros::None,
                 &waived,
+                &AssumedPasteProducts::None,
             ));
 
             // Allowlist has the arm under a different key only -> refused.
@@ -152,31 +180,34 @@ mod tests {
                 unit,
                 Some(&Policy::Checked(&wrong_key)),
                 &mut checks,
-                &[key],
+                std::slice::from_ref(&key),
                 &AssumedExternalMacros::None,
                 &waived,
+                &AssumedPasteProducts::None,
             ));
 
             // Allowlist has the key with an empty arm set -> refused.
-            let missing_arm = Allowlist::from([(key, BTreeSet::new())]);
+            let missing_arm = Allowlist::from([(key.key, BTreeSet::new())]);
             assert!(!admit(
                 unit,
                 Some(&Policy::Checked(&missing_arm)),
                 &mut checks,
-                &[key],
+                std::slice::from_ref(&key),
                 &AssumedExternalMacros::None,
                 &waived,
+                &AssumedPasteProducts::None,
             ));
 
             // Allowlist covers the arm for `key` -> admitted.
-            let matching = Allowlist::from([(key, canonical_arms)]);
+            let matching = Allowlist::from([(key.key, canonical_arms)]);
             assert!(admit(
                 unit,
                 Some(&Policy::Checked(&matching)),
                 &mut checks,
-                &[key],
+                std::slice::from_ref(&key),
                 &AssumedExternalMacros::None,
                 &waived,
+                &AssumedPasteProducts::None,
             ));
         })
         .unwrap();

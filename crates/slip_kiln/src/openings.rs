@@ -331,7 +331,8 @@ pub fn placement_admissible(
 }
 
 pub use kiln_driver::{
-    A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
+    A5ExternalMacroPolicy, A7PasteProductPolicy, AssumedExternalMacros, AssumedPasteProducts,
+    ExternalMacroNeutrality, MacroNameStatus, MacroNameStatusEvidence, PlacementOptions,
 };
 
 /// Whether a macro of the unit is named like an identifier
