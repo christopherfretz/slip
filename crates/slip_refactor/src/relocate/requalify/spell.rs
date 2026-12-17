@@ -675,7 +675,8 @@ fn pieces_of(
         // specifier's nested-name (`Expected<T> ::ns::f()`), on either side.
         // Only Kiln's exact-site proof admits it.
         if is_declarator {
-            return Err(Reason::DeclaratorPlacementUnknown.into());
+            return exact_declarator_spelling(ask, view, &components, anchor, false, true)
+                .map(BuiltSpelling::declarator);
         }
     }
     let rung_n = match (form, lead && !global) {
