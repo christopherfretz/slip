@@ -31,9 +31,10 @@ use slip_model::{
 use xtask::ci::ProbeCache;
 use xtask::corpus::Layout;
 use xtask::corpus::migrate::{
-    self, ClangVerdict, DEFAULT_MAX_ROUNDS, Env, Failure, LLVM_DEFAULT_OWNED, OutcomeTotals,
-    UnitEvidence, UnitOutcome, UnitResult, VerifyVerdict, classify_unit, history_path, parse_args,
-    resolve_ownership, result_path, tally_outcomes,
+    self, ClangVerdict, DEFAULT_MAX_ROUNDS, Env, Failure, LLVM_DEFAULT_ONLY, LLVM_DEFAULT_OWNED,
+    LLVM_DEFAULT_READONLY, LLVM_DEFAULT_UNOBSERVED, OutcomeTotals, UnitEvidence, UnitOutcome,
+    UnitResult, VerifyVerdict, classify_unit, history_path, parse_args, resolve_ownership,
+    resolve_unobserved, result_path, tally_outcomes,
 };
 use xtask::corpus::migrate_plot::{self, parse_history_jsonl, svg_path};
 use xtask::corpus::targets::{self, RunOptions};
@@ -1744,15 +1745,48 @@ fn llvm_defaults_and_parse_args_validation() {
     // WP-295 (conv-plan-2 §2): the harness runs to a fixed point.
     assert_eq!(DEFAULT_MAX_ROUNDS, 8);
     assert_eq!(opts.verify_timeout.as_secs(), 900);
-    assert_eq!(opts.only, ["llvm/lib/Support/"]);
+    assert_eq!(opts.only, LLVM_DEFAULT_ONLY);
     let (_, explicit) =
         parse_args(&strs(&["llvm", "--from", "llvm", "--to", "acme", "--only", "llvm/lib/IR/"]))
             .unwrap();
     assert_eq!(explicit.only, ["llvm/lib/IR/"]);
     let (owned, readonly, rebuilt) = resolve_ownership(&corpus, &layout, &opts).unwrap();
-    assert_eq!(owned, vec![layout.dir.join(LLVM_DEFAULT_OWNED[0])]);
-    assert!(readonly.is_empty());
+    assert_eq!(owned, LLVM_DEFAULT_OWNED.iter().map(|p| layout.dir.join(p)).collect::<Vec<_>>());
+    assert_eq!(
+        readonly,
+        LLVM_DEFAULT_READONLY.iter().map(|p| layout.dir.join(p)).collect::<Vec<_>>()
+    );
     assert_eq!(rebuilt, vec![layout.build.clone()]);
+    assert_eq!(
+        resolve_unobserved(&corpus, &layout, &opts),
+        LLVM_DEFAULT_UNOBSERVED.iter().map(|p| layout.dir.join(p)).collect::<Vec<_>>()
+    );
+    // Explicit `--owned` without `--readonly`/`--unobserved` does not inject the default slice's entries.
+    let (_, explicit_owned) = parse_args(&strs(&[
+        "llvm",
+        "--from",
+        "llvm",
+        "--to",
+        "acme",
+        "--owned",
+        "src/llvm/lib/IR",
+    ]))
+    .unwrap();
+    let (exp_owned, exp_readonly, _) =
+        resolve_ownership(&corpus, &layout, &explicit_owned).unwrap();
+    assert_eq!(exp_owned, vec![layout.dir.join("src/llvm/lib/IR")]);
+    assert!(exp_readonly.is_empty());
+    assert!(resolve_unobserved(&corpus, &layout, &explicit_owned).is_empty());
+    // Default llvm ownership matches `[lib-support-slice]` in `bench/targets.toml`.
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let reg = targets::load(repo).unwrap();
+    let slice = targets::find(&reg, "lib-support-slice").unwrap();
+    assert_eq!(slice.only, LLVM_DEFAULT_ONLY);
+    assert_eq!(slice.owned, LLVM_DEFAULT_OWNED);
+    assert_eq!(slice.readonly, LLVM_DEFAULT_READONLY);
+    assert_eq!(slice.unobserved, LLVM_DEFAULT_UNOBSERVED);
+    let ir_slice = targets::find(&reg, "lib-ir-slice").unwrap();
+    assert!(ir_slice.unobserved.is_empty());
 
     // Errors: missing --from, missing --to, equal --from/--to, zero --max-rounds.
     assert!(parse_args(&strs(&["llvm", "--to", "acme"])).is_err());
