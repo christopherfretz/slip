@@ -86,9 +86,10 @@ const PASS1_RESIDUAL_VARIANTS: &[Variant] = &[
 
 const CROSS_OBSERVER_TILING: &[Variant] = &[
     // k1a: a stayer under `#ifdef A`, between two movers.
-    // Kiln WP-5350 (`DeclarationBraces`): view B skips `#ifdef A` holding braced
-    // `inline int s() { return 3; }` with no parsed AST body edge, so H2 refuses
-    // the cut after `#endif` without A6 (Kiln repro sent).
+    // View B skips `#ifdef A` holding the plain inline function definition
+    // `inline int s() { return 3; }`. Kiln WP-5400 (Kiln -1883) certifies such arms,
+    // so H2 admits the cut after `#endif` without A6 and the row wraps in round 1
+    // (Kiln WP-5350's `DeclarationBraces` check refused that cut before it).
     Variant {
         class: "Q10",
         name: "k1a-ifdef-stayer-between-movers",
@@ -108,9 +109,13 @@ const CROSS_OBSERVER_TILING: &[Variant] = &[
         pre_ill_formed: false,
     },
     // k1b: `#ifdef A` / `#else`, with a stayer in one branch and a mover in the other.
-    // Kiln WP-5350 (`DeclarationBraces`): each view skips one arm holding a braced
-    // inline function with no parsed AST body edge, so H2 refuses the cut after
-    // `#endif` without A6 (Kiln repro sent).
+    // Each view skips one arm holding a plain inline function definition, which
+    // Kiln WP-5400 (Kiln -1883) certifies, so the cuts around the chain are
+    // checked without A6. View B's skipped `#ifdef A` arm holds the stayer `s`, so
+    // `s` is in no member run and its smallest checked enclosing span is the whole
+    // `#ifdef A`/`#else`/`#endif` chain. That chain also holds the mover `t` in its
+    // `#else` arm, so rule H-F refuses `stay_not_honoured` once, pinning only
+    // `legacy::t()`; with `t` kept, the chain is a run of stayers and round 2 wraps.
     Variant {
         class: "Q10",
         name: "k1b-ifdef-else-stayer-vs-mover",

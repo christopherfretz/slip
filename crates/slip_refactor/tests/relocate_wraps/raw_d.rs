@@ -728,9 +728,10 @@ fn wp194_d_q3d_ha1_ro_first_unqualified_call() {
 }
 
 // crates/slip_refactor/tests/zz_review194d.rs:512
-// Kiln WP-5350 (`DeclarationBraces`): view B skips `#ifdef A` holding braced
-// `inline int m() { return 0; }` with no parsed AST body edge, so H2 refuses
-// the cut after `#endif` without A6 (Kiln repro sent).
+// View B skips `#ifdef A` holding the plain inline function definition
+// `inline int m() { return 0; }`. Kiln WP-5400 (Kiln -1883) certifies such arms,
+// so H2 admits the cut after `#endif` without A6 and the row wraps in round 1
+// (Kiln WP-5350's `DeclarationBraces` check refused that cut before it).
 #[test]
 fn wp194_d_q4a_mover_in_one_observer_only() {
     pin(
