@@ -1,6 +1,6 @@
 use super::*;
 
-const SOURCE: &str = r#"
+pub(super) const SOURCE: &str = r#"
 #include "dep/lookup.h"
 namespace legacy::detail {
 struct Number { int n; };

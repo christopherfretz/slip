@@ -25,6 +25,7 @@ use slip_verify::run::migration::{
 
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
+use super::publication;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
 };
@@ -35,17 +36,26 @@ use crate::transform::reduce::{JudgeClaims, reduce_round_with_claims};
 use crate::transform::store::{DiskFiles, StoreBlobs};
 
 /// Keeps internal judge map and verify shards outside ordinary rounds.
-const FIRST_JUDGE_ROUND: u64 = 1 << 63;
+pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
 
 pub(super) struct Driver {
     next_round: u64,
-    pre_ready: Option<bool>,
+    /// Rounds the publication gate took from `next_round`: not judge passes,
+    /// so not spent from `--judge-rounds`.
+    gate_rounds: u64,
+    /// Readers whose pre-image map job published no shard, once it ran.
+    pre_unpublished: Option<BTreeSet<Digest>>,
     pending_pairs: judge_pairs::Pairs,
 }
 
 impl Default for Driver {
     fn default() -> Self {
-        Self { next_round: FIRST_JUDGE_ROUND, pre_ready: None, pending_pairs: BTreeMap::new() }
+        Self {
+            next_round: FIRST_JUDGE_ROUND,
+            gate_rounds: 0,
+            pre_unpublished: None,
+            pending_pairs: BTreeMap::new(),
+        }
     }
 }
 
@@ -73,6 +83,23 @@ impl Driver {
         let rechecked = self.rechecked(report, tracks);
         repairs.limit_fallback(pass_number < budget && rechecked, committed, &self.pending_pairs);
         rechecked
+    }
+
+    /// The next internal verify round of the publication gate. It shares
+    /// the judge's round numbers but not its budget.
+    pub fn take_gate_round(&mut self) -> Result<u64> {
+        let round = self.take_round()?;
+        self.gate_rounds += 1;
+        Ok(round)
+    }
+
+    /// The next internal verify round of a judge pass.
+    fn take_round(&mut self) -> Result<u64> {
+        let round = self.next_round;
+        self.next_round = round
+            .checked_add(1)
+            .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+        Ok(round)
     }
 
     pub fn accept_pairs(&mut self) -> impl Iterator<Item = judge_pairs::Origin> {
@@ -172,6 +199,9 @@ pub(super) struct Winner {
     pub set: EditSet,
     pub final_image: Option<(Digest, Arc<Overlay>, LineCounts)>,
     pub sites: BTreeSet<Site>,
+    /// An accepted judged image that has a reader rejected outright, with
+    /// the gate's reading of it (WP-250): it is repaired, not published.
+    pub rejected: Option<(Arc<Overlay>, publication::Verdict)>,
 }
 
 pub(super) struct Basis<'a> {
@@ -180,6 +210,8 @@ pub(super) struct Basis<'a> {
     pub plan_id: Digest,
     pub selected: &'a [Observer],
     pub selection: &'a [usize],
+    /// Readers the publication gate froze, read as failed maps.
+    pub withheld: &'a BTreeSet<Digest>,
     pub request: (Digest, &'a Transform),
     pub round: u64,
     pub args: &'a MigrateRunArgs,
@@ -210,7 +242,7 @@ impl Basis<'_> {
         {
             return Ok((None, counts));
         }
-        let spent = driver.next_round - FIRST_JUDGE_ROUND;
+        let spent = driver.next_round - FIRST_JUDGE_ROUND - driver.gate_rounds;
         let budget = self.args.judge_rounds.saturating_sub(spent);
         if budget == 0 {
             return Ok((None, counts));
@@ -282,7 +314,7 @@ impl Basis<'_> {
                 .map_err(|e| commands::store_failure(self.store.root(), &e))?;
             let overlay = Arc::new(overlay);
             let image = Image::overlay(overlay_id, Arc::clone(&overlay));
-            if declared.is_none() && !self.ready_pre_image(driver, err)? {
+            if declared.is_none() && !self.pre_image_gaps(driver, err)?.is_empty() {
                 break;
             }
             if let Some(make) = make_declared.take() {
@@ -294,10 +326,7 @@ impl Basis<'_> {
                 declared = Some((id, decl));
             }
             let (declared_id, declared) = declared.as_ref().expect("first pass publishes DECL");
-            let round = driver.next_round;
-            driver.next_round = round
-                .checked_add(1)
-                .ok_or_else(|| Failure::Input("migration judge round exceeds u64".into()))?;
+            let round = driver.take_round()?;
             let args = VerifyArgs {
                 plan: OsString::from(self.plan_id.to_string()),
                 round,
@@ -400,19 +429,19 @@ impl Basis<'_> {
                 return Ok((None, counts));
             }
             if accepted && !preview {
-                self.publish(&set, set_id)?;
-                let pass = counts.passes.last().expect("just recorded");
-                counts.plan = pass.plan;
-                counts.post = pass.post;
-                return Ok((
-                    Some(Winner {
-                        set_id,
-                        set,
-                        final_image: Some((overlay_id, overlay, line_counts)),
-                        sites: choices.into_keys().collect(),
-                    }),
-                    counts,
-                ));
+                // WP-250: a reader rejected outright is never published. The
+                // caller repairs it as the gate would, and judges again.
+                let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
+                let rejected = (!verdict.rejected.is_empty()).then(|| (overlay.clone(), verdict));
+                let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
+                if final_image.is_some() {
+                    self.publish(&set, set_id)?;
+                    let pass = counts.passes.last().expect("just recorded");
+                    counts.plan = pass.plan;
+                    counts.post = pass.post;
+                }
+                let sites = choices.into_keys().collect();
+                return Ok((Some(Winner { set_id, set, final_image, sites, rejected }), counts));
             }
             if exhausted {
                 // Re-fold with the ordinary pins of exhausted and blinded
@@ -445,6 +474,7 @@ impl Basis<'_> {
                         set,
                         final_image: None,
                         sites: confirmed.into_keys().collect(),
+                        rejected: None,
                     }),
                     counts,
                 ));
@@ -470,6 +500,7 @@ impl Basis<'_> {
             self.args.run.jobs.unwrap_or(1).max(1),
             None,
             Some(&JudgeClaims { alternatives: &alternatives, preview }),
+            Some(self.withheld),
         )
         .map_err(crate::transform::failure)?;
         Ok((id, set))
@@ -484,10 +515,18 @@ impl Basis<'_> {
         Ok(())
     }
 
-    fn ready_pre_image(&self, driver: &mut Driver, err: &mut dyn Write) -> Result<bool> {
+    /// The readers verify cannot compare: their unruled pre-image map job
+    /// published no shard (it failed, crashed or timed out), or its shard is
+    /// not a usable pre-image of the round's basis ([`usable_pre_image`]).
+    /// Empty when every selected reader has one.
+    pub(super) fn pre_image_gaps(
+        &self,
+        driver: &mut Driver,
+        err: &mut dyn Write,
+    ) -> Result<BTreeSet<Digest>> {
         // The survey has the forward namespace rule. Verify compares the
         // post-image under its inverse rule against an ordinary unruled map.
-        if driver.pre_ready.is_none() {
+        if driver.pre_unpublished.is_none() {
             let run = &self.args.run;
             let tokens = commands::token_pool(run.jobs);
             let options = commands::pool_options(run, tokens.jobs(), err);
@@ -510,14 +549,17 @@ impl Basis<'_> {
                 other => Failure::Input(format!("migration judge pre-image: {other}")),
             })?;
             let published = crate::verify_cmd::last_shards(&summary.run);
-            driver.pre_ready = Some(
-                self.selected.iter().all(|o| published.get(&o.id).is_some_and(Option::is_some)),
+            driver.pre_unpublished = Some(
+                self.selected
+                    .iter()
+                    .filter(|o| !published.get(&o.id).is_some_and(Option::is_some))
+                    .map(|o| o.id)
+                    .collect(),
             );
         }
-        if driver.pre_ready == Some(false) {
-            return Ok(false);
-        }
-        for observer in self.selected {
+        let unpublished = driver.pre_unpublished.clone().unwrap_or_default();
+        let mut gaps = unpublished.clone();
+        for observer in self.selected.iter().filter(|o| !unpublished.contains(&o.id)) {
             let read = |round| -> Result<Option<Shard>> {
                 self.store
                     .read_shard(&self.plan_id, Phase::Map, round, &observer.id)
@@ -526,17 +568,11 @@ impl Basis<'_> {
                     .transpose()
                     .map_err(|e| Failure::Input(format!("migration judge pre-image: {e}")))
             };
-            let (Some(pre), Some(basis)) = (read(FIRST_JUDGE_ROUND)?, read(self.round)?) else {
-                return Ok(false);
-            };
-            if pre.outcome.status != Status::Ok
-                || pre.inputs.is_none()
-                || pre.inputs != basis.inputs
-            {
-                return Ok(false);
+            if !usable_pre_image(read(FIRST_JUDGE_ROUND)?.as_ref(), read(self.round)?.as_ref()) {
+                gaps.insert(observer.id);
             }
         }
-        Ok(true)
+        Ok(gaps)
     }
 }
 
@@ -662,9 +698,49 @@ fn defer_surviving_sites<'a>(
     }
 }
 
+/// Whether `pre`, a reader's unruled map shard, is a pre-image verify can
+/// compare its post-image with: it exists, mapped `Ok`, and read the same
+/// inputs as the reader's map shard `basis` of the round.
+fn usable_pre_image(pre: Option<&Shard>, basis: Option<&Shard>) -> bool {
+    match (pre, basis) {
+        (Some(pre), Some(basis)) => {
+            pre.outcome.status == Status::Ok && pre.inputs.is_some() && pre.inputs == basis.inputs
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// WP-006's golden map shard (status `diagnosed`), set to `status`.
+    fn map_shard(status: Status) -> Shard {
+        let json =
+            slip_model::json::parse(include_bytes!("../../../slip_model/tests/golden/shard.json"))
+                .unwrap();
+        let mut shard = Shard::from_json(&json).unwrap();
+        shard.outcome.status = status;
+        shard
+    }
+
+    #[test]
+    fn wp250_only_an_ok_map_of_the_same_inputs_is_a_pre_image() {
+        let ok = map_shard(Status::Ok);
+        assert!(usable_pre_image(Some(&ok), Some(&ok)));
+        // The pre-image map job published nothing: failed, crashed, timed out.
+        assert!(!usable_pre_image(None, Some(&ok)));
+        assert!(!usable_pre_image(Some(&ok), None));
+        // A unit that never parses.
+        let diagnosed = map_shard(Status::Diagnosed);
+        assert!(!usable_pre_image(Some(&diagnosed), Some(&diagnosed)));
+        let mut other = ok.clone();
+        other.inputs.as_mut().unwrap().pop();
+        assert!(!usable_pre_image(Some(&ok), Some(&other)));
+        let mut unknown = ok.clone();
+        unknown.inputs = None;
+        assert!(!usable_pre_image(Some(&unknown), Some(&unknown)));
+    }
 
     fn guarded_set() -> EditSet {
         let mut set = EditSet::from_json(
@@ -887,6 +963,7 @@ mod tests {
             plan_id: ordinary.plan,
             selected: &[],
             selection: &[],
+            withheld: &BTreeSet::new(),
             request: (ordinary.transform, &transform),
             round: ordinary.round,
             args: &args,
