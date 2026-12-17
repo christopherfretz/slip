@@ -272,9 +272,10 @@ fn cond_imbalance_wraps_the_whole_chain() {
 
 /// The same complete conditional chain has identical cuts in the observer
 /// that skips the stayer's branch (194r §2.3).
-/// Kiln WP-5407 records the enclosing inactive-arm A6 receipt for view `[]`,
-/// which skips `#ifdef X` holding braced `int s2() { return 2; }`, so the
-/// paired closer is waived and both observers wrap in round 1 (before it,
+/// View `[]` skips `#ifdef X` holding the plain function definition
+/// `int s2() { return 2; }`. Kiln WP-5400 (Kiln -1883) certifies plain function
+/// definitions in unread conditional arms, so Rule 4 H2 admits the cut after
+/// `#endif` without A6 and both observers wrap in round 1 (before it,
 /// `placement:conditional_arm_changes_scope` was refused once and cured).
 #[test]
 fn skipped_group_stayer_wraps_in_both_observers() {

@@ -100,11 +100,12 @@ fn wp194_a_p03b_deprecated() {
 }
 
 // crates/slip_refactor/tests/zz_review194.rs:267
-// Kiln WP-5350 (`DeclarationBraces`): each view skips one `#ifdef A`/`#else`
-// arm holding a braced inline function with no parsed AST body edge. Survey
-// `wrap_directives::checked_cuts` hits H2 at `#endif` without A6 and records
-// a plain conditional barrier, so `stay_not_honoured` fires without a direct
-// placement note (Kiln repro sent).
+// Each view skips one `#ifdef A`/`#else` arm holding a plain inline function
+// definition. Kiln WP-5400 (Kiln -1883) certifies such arms, so survey
+// `wrap_directives::checked_cuts` certifies the cuts around the chain without A6
+// and the row wraps in round 1. Before it, Kiln WP-5350's `DeclarationBraces`
+// check refused the cut at `#endif`, the survey recorded a plain conditional
+// barrier, and `stay_not_honoured` fired without a direct placement note.
 #[test]
 fn wp194_a_p09_two_d() {
     pin(
