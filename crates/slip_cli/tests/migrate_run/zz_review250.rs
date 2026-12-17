@@ -88,20 +88,30 @@ fn zz_run(tag: &str, files: &[(&str, &str)], tus: &[&str]) -> (String, Value, St
 }
 
 /// A unit whose PRE-image does not parse sits beside the YAMLRemarkParser
-/// reduction. The gate needs a bound pre-image for every selected observer;
-/// without one it publishes unverified (`checked: false`). The rooted
-/// respelling must still never reach the patch.
+/// reduction. The gate publishes unverified (`checked: false`) when a selected
+/// observer's pre-image is not bound; this checks an unparsable bystander
+/// cannot reach that path: the run refuses at its fold and writes no patch.
 #[test]
-fn zz_review250_unparsable_bystander_still_gates_the_rooted_declarator() {
+fn zz_review250_unparsable_bystander_refuses_the_run_and_publishes_nothing() {
     let main = main_cpp();
     let broken = "#include \"api.h\"\nint broken( { return legacy::only_movers::mover(); }\n";
-    let (patch, summary, gates) = zz_run(
-        "bystander",
-        &[("dep/ro.h", RO_H), ("api.h", API), ("main.cpp", &main), ("other.cpp", OTHER), ("broken.cpp", broken)],
-        &["main.cpp", "other.cpp", "broken.cpp"],
-    );
-    eprintln!("gates:\n{gates}\nstop={:?}", get_str(&summary, "stop_reason"));
-    assert!(!patch.contains("> ::"), "rooted declarator published:\n{patch}\ngates:\n{gates}");
+    let root = test_root("zz250-bystander");
+    let src = root.join("src");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    for (path, text) in [("dep/ro.h", RO_H), ("api.h", API), ("main.cpp", main.as_str()), ("other.cpp", OTHER), ("broken.cpp", broken)] {
+        fs::write(src.join(path), text).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["main.cpp", "other.cpp", "broken.cpp"]);
+    let patch = root.join("final.patch");
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [("--db", cdb.as_path()), ("--owned", &src), ("--readonly", &src.join("dep")), ("--store", &root.join("store")), ("--patch", &patch), ("--summary", &root.join("summary.json"))] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_ne!(code, 0, "{out}\n{err}");
+    assert!(out.contains("fold_error") && out.contains("plan refused"), "{out}\n{err}");
+    let text = fs::read_to_string(&patch).unwrap_or_default();
+    assert!(!text.contains("> ::"), "{text}");
 }
 
 /// Control: the same files without the bystander (as the PR's own test).
