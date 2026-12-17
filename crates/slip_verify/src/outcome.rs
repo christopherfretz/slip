@@ -128,6 +128,10 @@ pub fn nominations(
     findings.iter().filter(|f| nomination(f, pre, post).is_some()).count() as u64
 }
 
+/// One image's nomination keys and directive nominees
+/// (`slip_digest::Output::nomination_keys`, `Output::directive_nominees`).
+pub type Nominations<'a> = (&'a [(Digest, KeyKind)], &'a [(Digest, String)]);
+
 /// The dropped nominations of `findings` that Kiln's directive witnesses can
 /// clear (WP-255), each as its post-image directive key and the number of
 /// findings it stands for. `answered` says which post-image keys have a
@@ -145,8 +149,8 @@ pub fn nominations(
 /// is whole, and a namespace alias are not among them.
 pub fn dropped_directives(
     findings: &[Finding],
-    (pre, pre_nominees): (&[(Digest, KeyKind)], &[(Digest, String)]),
-    (post, post_nominees): (&[(Digest, KeyKind)], &[(Digest, String)]),
+    (pre, pre_nominees): Nominations<'_>,
+    (post, post_nominees): Nominations<'_>,
     answered: impl Fn(Digest) -> bool,
 ) -> Vec<(Digest, u64)> {
     let directive = |f: &Finding| nomination(f, pre, post) == Some(KeyKind::UsingDirective);
