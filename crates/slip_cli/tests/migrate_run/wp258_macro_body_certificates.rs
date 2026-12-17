@@ -20,7 +20,10 @@ fn run(tag: &str, files: &[(&str, &str)], tus: &[(&str, &[&str])]) -> (String, V
     let entries: Vec<String> = tus
         .iter()
         .map(|(tu, extra)| {
-            let extra: String = extra.iter().map(|a| format!("\"{a}\", ")).collect();
+            let extra = extra.iter().fold(String::new(), |mut out, a| {
+                let _ = write!(out, "\"{a}\", ");
+                out
+            });
             format!(
                 "{{\"directory\": \"{dir}\", \"file\": \"{dir}/{tu}\", \"arguments\": \
                  [\"{cc}\", \"-std=c++20\", {extra}\"-I{dir}\", \"-c\", \"{dir}/{tu}\"]}}"
