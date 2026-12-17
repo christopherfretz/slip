@@ -453,3 +453,70 @@ fn symlink_to_compiled_owned_file_resolves_via_real_path() {
     assert_eq!(rc, 0, "symlink to compiled def.cpp must not refuse: stdout={so}\nstderr={se}");
     assert!(root.join("final.patch").exists());
 }
+
+/// A compile-database unit deselected by `--only` belongs to an observed
+/// configuration and must refuse even if covered by `--unobserved`.
+#[test]
+fn closure_unobserved_database_unit_does_not_escape_closure_check() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let def = "#include \"h.h\"\nint legacy::used_one() { return 40; }\n\
+               int legacy::unused_one() { return 2; }\n";
+    let root = test_root("cg-unobs-cdb-unit");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("h.h"), h).unwrap();
+    fs::write(src.join("user.cpp"), user).unwrap();
+    fs::write(src.join("def.cpp"), def).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["user.cpp", "def.cpp"]);
+    let mut args = os(&["migrate", "run", "--db"]);
+    args.push(cdb.as_os_str().into());
+    args.extend(os(&["--only", "user.cpp", "--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.as_os_str().into());
+    args.push("--unobserved".into());
+    args.push(src.join("def.cpp").into_os_string());
+    for (flag, name) in [
+        ("--store", "store"),
+        ("--rounds-dir", "rounds"),
+        ("--summary", "summary.json"),
+        ("--vfs", "vfs.json"),
+        ("--patch", "final.patch"),
+    ] {
+        args.push(flag.into());
+        args.push(root.join(name).into_os_string());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (rc, so, se) = run_slip_env(&args, Some("1"));
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("def.cpp"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}
+
+/// `--unobserved src/win` covers paths under `win/`, not a sibling directory
+/// whose name merely starts with `win` (`winx/impl.inc`).
+#[test]
+fn closure_unobserved_prefix_does_not_cover_name_sibling() {
+    let h = "#pragma once\nnamespace legacy {\nint used_one();\nint unused_one();\n}\n";
+    let user = "#include \"h.h\"\nint main() { return legacy::used_one() == 40 ? 0 : 1; }\n";
+    let impl_cpp = "#include \"h.h\"\n#ifdef OTHER_PLATFORM\n#include \"winx/impl.inc\"\n\
+                    #else\n#include \"unix/impl.inc\"\n#endif\n";
+    let inc =
+        "namespace legacy {\nint used_one() { return 40; }\nint unused_one() { return 2; }\n}\n";
+    let (root, _src, rc, so, se) = run_closure_case(
+        "cg-unobs-prefix-boundary",
+        &[
+            ("h.h", h),
+            ("user.cpp", user),
+            ("impl.cpp", impl_cpp),
+            ("unix/impl.inc", inc),
+            ("winx/impl.inc", inc),
+            ("win/README.md", "other platform\n"),
+        ],
+        &["user.cpp", "impl.cpp"],
+        &[],
+        &["win"],
+    );
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(se.contains("closure_gap:") && se.contains("winx/impl.inc"), "{se}");
+    assert!(!root.join("final.patch").exists());
+}

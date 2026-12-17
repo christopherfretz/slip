@@ -360,11 +360,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     // Fail closed on owned non-header files read by no unit of the run (from
     // Kiln's per-unit input records), unless explicitly declared `--unobserved`
-    // (configurations outside the claim). `--readonly` does not escape this
-    // check: an unread defining file under an owned tree would still go out of
-    // sync with moved headers. Unread owned headers are counted and listed in
-    // `summary.json` without refusing yet.
-    let closure = check_owned_closure(&ownership, &unobserved, store.root(), &tracks)?;
+    // (configurations outside the claim; compile-database units cannot be
+    // declared unobserved). `--readonly` does not escape this check: an unread
+    // defining file under an owned tree would still go out of sync with moved
+    // headers. Unread owned headers are counted and listed in `summary.json`
+    // without refusing yet.
+    let closure = check_owned_closure(&ownership, &unobserved, store.root(), &plan, &tracks)?;
     if !closure.gaps.is_empty() {
         let shown = closure.gaps.len().min(50);
         let _ = writeln!(
@@ -1594,6 +1595,7 @@ fn collect_owned_closure(
     unobserved: &[Vec<u8>],
     store_canon: Option<&[u8]>,
     read_files: &BTreeSet<Vec<u8>>,
+    db_mains: &BTreeSet<Vec<u8>>,
     out: &mut ClosureSets,
 ) -> Result<()> {
     let meta = match fs::symlink_metadata(path) {
@@ -1615,7 +1617,14 @@ fn collect_owned_closure(
             fs::read_dir(path).map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
         for entry in entries {
             let entry = entry.map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
-            collect_owned_closure(&entry.path(), unobserved, store_canon, read_files, out)?;
+            collect_owned_closure(
+                &entry.path(),
+                unobserved,
+                store_canon,
+                read_files,
+                db_mains,
+                out,
+            )?;
         }
         return Ok(());
     }
@@ -1639,7 +1648,14 @@ fn collect_owned_closure(
     if read_files.contains(canon_bytes) || read_files.contains(path.as_os_str().as_bytes()) {
         return Ok(());
     }
-    if unobserved.iter().any(|prefix| path_covered_by(canon_bytes, prefix)) {
+    // A compile-database unit's main file belongs to an observed configuration
+    // (it was deselected, e.g. by `--only`, rather than absent from the build),
+    // so `--unobserved` cannot waive it. Files already compiled by this run
+    // returned early above, so a portable directory prefix like `BLAKE3` still
+    // covers only the non-host files absent from the database.
+    let is_db_unit =
+        db_mains.contains(canon_bytes) || db_mains.contains(path.as_os_str().as_bytes());
+    if !is_db_unit && unobserved.iter().any(|prefix| path_covered_by(canon_bytes, prefix)) {
         out.unobserved_files.insert(canon);
     } else if is_header_file(path) {
         out.unread_owned_headers.insert(canon);
@@ -1653,6 +1669,7 @@ fn check_owned_closure(
     ownership: &Ownership,
     unobserved: &[Vec<u8>],
     store_root: &Path,
+    plan: &slip_model::Plan,
     tracks: &[UnitTrack],
 ) -> Result<ClosureCheck> {
     let mut read_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -1665,12 +1682,27 @@ fn check_owned_closure(
             }
         }
     }
+    let mut db_mains: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for observer in &plan.observers {
+        let raw = &observer.main.path;
+        db_mains.insert(raw.clone());
+        if let Ok(canon) = slip_spelling::real_path(Path::new(std::ffi::OsStr::from_bytes(raw))) {
+            db_mains.insert(canon.as_os_str().as_bytes().to_vec());
+        }
+    }
     let store_canon = slip_spelling::real_path(store_root).ok();
     let store_bytes = store_canon.as_ref().map(|p| p.as_os_str().as_bytes());
     let mut sets = ClosureSets::default();
     for root in &ownership.owned {
         let root_path = Path::new(std::ffi::OsStr::from_bytes(root));
-        collect_owned_closure(root_path, unobserved, store_bytes, &read_files, &mut sets)?;
+        collect_owned_closure(
+            root_path,
+            unobserved,
+            store_bytes,
+            &read_files,
+            &db_mains,
+            &mut sets,
+        )?;
     }
     Ok(ClosureCheck {
         gaps: sets.gaps.into_iter().collect(),

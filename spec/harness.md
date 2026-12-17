@@ -2280,8 +2280,9 @@ in `verified_by_outcome`.
   (substrings of a unit's path), never both, neither selecting every unit of
   the database; `owned`, `readonly`, `rebuilt`, `unobserved` (as `corpus migrate`'s
   flags, with its defaults when empty; `unobserved` lists owned paths outside
-  the configurations the compile database observes, left untouched and reported
-  in the summary and on the curve line); `max_rounds` (default 8), `jobs`; `policy`
+  the configurations the compile database observes — compile-database units
+  cannot be waived as unobserved — left untouched and reported in the summary
+  and on the curve line); `max_rounds` (default 8), `jobs`; `policy`
   (a policy file relative to the repository, `spec/migrate.md` §7); the
   witnesses `moved` and `stayed`; `budget_minutes`, `budget_rss_gb`. Strings,
   arrays of strings and non-negative integers only; a line that is neither
