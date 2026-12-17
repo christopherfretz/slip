@@ -198,7 +198,8 @@ impl<'u> World<'u> {
                         }
                     }
                     // WP-258 (Rule H): a header written in an owned replacement list is
-                    // renamed at that token when the plan holds a `replace` there.
+                    // renamed at that token when the plan renames it under the basis's
+                    // kind 43 row; any other `replace` there is caught below.
                     Located::Refused { reason: SiteReason::MacroBody, .. } => {
                         match slip_kiln::ranges::body_range(unit, ext.name) {
                             Some(body) => {
@@ -207,7 +208,9 @@ impl<'u> World<'u> {
                                     u64::from(body.range.lo),
                                     u64::from(body.range.hi),
                                 );
-                                if builder.stances_at(file, lo, hi).contains(&Stance::Replace) {
+                                if builder.renames_header(file, lo, hi)
+                                    && builder.stances_at(file, lo, hi).contains(&Stance::Replace)
+                                {
                                     placed.insert((file, lo, hi));
                                     Planned::Renamed { file, lo }
                                 } else {

@@ -149,9 +149,15 @@ fn admitted(tag: &str, files: &[(&str, &str)], tus: &[&str], t2: u64) -> String 
     patch
 }
 
-/// The first round refuses `macro_body` at an invocation of `LEGACY_BEGIN`,
-/// and the `#define` line `kept` is not edited in any round.
-fn refused(tag: &str, files: &[(&str, &str)], tus: &[(&str, &[&str])], kept: &str) -> String {
+/// The first round refuses `macro_body` at an invocation of `LEGACY_DEF`, and
+/// the `#define` line `kept` is not edited in any round. Returns the patch and
+/// the summary.
+fn refused(
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[(&str, &[&str])],
+    kept: &str,
+) -> (String, Value) {
     let (patch, summary, explain) = run(tag, files, tus);
     let rounds = rounds(&summary);
     let first = rounds.first().unwrap_or_else(|| panic!("{tag}: {summary:?}"));
@@ -159,59 +165,35 @@ fn refused(tag: &str, files: &[(&str, &str)], tus: &[(&str, &[&str])], kept: &st
     assert!(block.contains("macro_body"), "{tag}: {summary:?}\n{explain}\n{patch}");
     assert!(
         explain.lines().any(|l| l.starts_with("site\tsite_refused\tmacro_body\t"))
-            && explain.lines().any(|l| l.starts_with("macro\tLEGACY_BEGIN\t")),
+            && explain.lines().any(|l| l.starts_with("macro\tLEGACY_DEF\t")),
         "{tag}: {explain}"
     );
     assert!(!patch.contains(kept), "{tag}: {patch}");
-    patch
+    (patch, summary)
 }
 
-/// `Registry.h`: `namespace legacy {` written in the body of
-/// `LEGACY_INSTANTIATE_REGISTRY`, with out-of-line member definitions inside.
-#[test]
-fn wp258_registry_body_opening_is_renamed_at_its_definition() {
-    let patch = admitted(
-        "wp258-registry",
-        &[("registry.h", REGISTRY), ("a.cpp", REGISTRY_USE)],
-        &["a.cpp"],
-        1,
+/// No round edits a replacement list.
+fn no_t2(summary: &Value) {
+    assert!(
+        rounds(summary).iter().all(|r| get_u64(r, "macro_edited_t2") == Some(0)),
+        "{summary:?}"
     );
-    assert!(patch.contains("\n+namespace acme { \\\n"), "{patch}");
-    assert!(patch.contains("return acme::Registry<int>::bump();"), "{patch}");
 }
 
-/// `YAMLTraits.h`: `namespace legacy { namespace yaml {` in the body of
-/// `LEGACY_YAML_IS_SEQUENCE_VECTOR`, expanded in two units, with a qualified
-/// name in the body.
+/// `DemangleConfig.h`: the begin macro opens the root and a nested namespace,
+/// and the members follow in file text. Every observer certifies the
+/// `#define`'s rename, but Rule M applies (a file-text mover in the body), and
+/// Rule H defers to it: the definition is kept and the header file is cut.
 #[test]
-fn wp258_yaml_body_opening_is_renamed_for_every_unit() {
-    let patch = admitted(
-        "wp258-yaml",
-        &[("yaml.h", YAML), ("a.cpp", YAML_A), ("b.cpp", YAML_B)],
-        &["a.cpp", "b.cpp"],
-        2,
-    );
-    assert!(patch.contains("\n+namespace acme { \\\n"), "{patch}");
-    assert!(!patch.contains("}} namespace legacy {"), "{patch}");
-}
-
-/// `DemangleConfig.h`: the begin macro opens the root and a nested namespace;
-/// the definition is renamed once and the file that uses it is untouched.
-#[test]
-fn wp258_demangle_namespace_begin_is_renamed_at_its_definition() {
+fn wp258_demangle_namespace_begin_keeps_its_definition_under_rule_m() {
     let patch = admitted(
         "wp258-demangle",
         &[("config.h", DEMANGLE_CONFIG), ("demangle.h", DEMANGLE), ("a.cpp", DEMANGLE_USE)],
         &["a.cpp"],
-        1,
+        0,
     );
-    assert!(
-        patch.contains(
-            "\n+#define DEMANGLE_NAMESPACE_BEGIN namespace acme { namespace itanium_demangle {\n"
-        ),
-        "{patch}"
-    );
-    assert!(!patch.contains("--- demangle.h"), "{patch}");
+    assert!(!patch.contains("--- config.h"), "{patch}");
+    assert!(patch.contains("--- demangle.h"), "{patch}");
 }
 
 /// `PassSupport.h`: `legacy::` before a pasted declarator-id. Kiln certifies
@@ -258,89 +240,172 @@ fn wp258_bitmask_using_declarations_are_respelled_in_the_body() {
     assert!(patch.contains("using ::acme::BitmaskEnumDetail::operator~;"), "{patch}");
 }
 
-const BEGIN_END: &str = "#pragma once\n\
-#define LEGACY_BEGIN namespace legacy { namespace d {\n#define LEGACY_END } }\n";
+/// A definition whose root is written whole in its replacement list (Rule M
+/// has no file-text mover to cut at, so the header is renamed at its
+/// `#define`, Rule H).
+const DEF: &str =
+    "#define LEGACY_DEF(n) namespace legacy { namespace d { int n() { return 1; } } }\n";
+/// The edited `#define` line, which no refused variant may write.
+const DEF_RENAMED: &str = "+#define LEGACY_DEF(n) namespace acme {";
 
-/// One unit expands the begin macro inside another namespace: there the token
-/// opens `other::legacy`, which the edit would rename too. Refused.
+fn def_header(extra: &str) -> String {
+    format!("#pragma once\n{extra}{DEF}")
+}
+
+/// The control for the variants below: two units expand the definition at
+/// file scope, Kiln certifies the rename in both under one witness, and the
+/// `#define` is renamed once.
+#[test]
+fn wp258_a_whole_root_definition_expanded_by_two_units_is_renamed_once() {
+    let header = def_header("");
+    let patch = admitted(
+        "wp258-def",
+        &[
+            ("m.h", &header),
+            ("a.cpp", "#include \"m.h\"\nLEGACY_DEF(one)\nint a() { return legacy::d::one(); }\n"),
+            ("b.cpp", "#include \"m.h\"\nLEGACY_DEF(two)\nint b() { return legacy::d::two(); }\n"),
+        ],
+        &["a.cpp", "b.cpp"],
+        1,
+    );
+    assert_eq!(patch.matches(DEF_RENAMED).count(), 1, "{patch}");
+}
+
+/// One unit expands the definition inside another namespace: there the token
+/// opens `other::legacy`, which the edit would rename too. Kiln answers that
+/// unit with no certificate, so the rename is refused for every unit.
 #[test]
 fn wp258_an_expansion_outside_the_root_refuses_the_rename() {
-    refused(
+    let header = def_header("");
+    let (_, summary) = refused(
         "wp258-outside-root",
         &[
-            ("m.h", BEGIN_END),
-            ("a.cpp", "#include \"m.h\"\nLEGACY_BEGIN int one() { return 1; } LEGACY_END\n"),
+            ("m.h", &header),
+            ("a.cpp", "#include \"m.h\"\nLEGACY_DEF(one)\nint a() { return legacy::d::one(); }\n"),
             (
                 "b.cpp",
-                "#include \"m.h\"\nnamespace other { LEGACY_BEGIN int two() { return 2; } LEGACY_END }\n\
-                 int use() { return other::legacy::d::two(); }\n",
+                "#include \"m.h\"\nnamespace other { LEGACY_DEF(two) }\n\
+                 int b() { return other::legacy::d::two(); }\n",
             ),
         ],
         &[("a.cpp", &[]), ("b.cpp", &[])],
-        "+#define LEGACY_BEGIN namespace acme",
+        DEF_RENAMED,
     );
+    no_t2(&summary);
 }
 
 /// A conditional definition of a helper macro makes the same token open a
 /// nested `legacy::legacy` in the unit built with `-DNESTED`: the units bind
-/// the token differently. Refused.
+/// the token differently, and the token is not renamed.
 #[test]
 fn wp258_a_conditional_definition_binding_the_token_differently_refuses() {
     let header = "#pragma once\n#ifdef NESTED\n#define LEGACY_PREFIX namespace legacy {\n\
                   #define LEGACY_SUFFIX }\n#else\n#define LEGACY_PREFIX\n#define LEGACY_SUFFIX\n\
-                  #endif\n#define LEGACY_BEGIN LEGACY_PREFIX namespace legacy { namespace d {\n\
-                  #define LEGACY_END } } LEGACY_SUFFIX\n";
-    let patch = refused(
+                  #endif\n#define LEGACY_DEF(n) LEGACY_PREFIX namespace legacy { namespace d { \
+                  int n() { return 1; } } } LEGACY_SUFFIX\n";
+    let (patch, _) = refused(
         "wp258-conditional",
         &[
             ("m.h", header),
-            ("a.cpp", "#include \"m.h\"\nLEGACY_BEGIN int one() { return 1; } LEGACY_END\n"),
-            ("b.cpp", "#include \"m.h\"\nLEGACY_BEGIN int two() { return 2; } LEGACY_END\n"),
+            ("a.cpp", "#include \"m.h\"\nLEGACY_DEF(one)\nint a() { return legacy::d::one(); }\n"),
+            (
+                "b.cpp",
+                "#include \"m.h\"\nLEGACY_DEF(two)\nint b() { return legacy::legacy::d::two(); }\n",
+            ),
         ],
         &[("a.cpp", &[]), ("b.cpp", &["-DNESTED"])],
-        "+#define LEGACY_BEGIN LEGACY_PREFIX namespace acme",
+        "+#define LEGACY_DEF(n) LEGACY_PREFIX namespace acme",
     );
-    // The `NESTED` definition opens the root in the one unit that expands
-    // it: once the refused site pins the other unit, it is renamed alone.
+    // The `NESTED` definition's token opens the root in the one unit that
+    // expands it, under one witness: it alone is renamed.
     assert!(patch.contains("\n+#define LEGACY_PREFIX namespace acme {\n"), "{patch}");
 }
 
-/// A definition expanded only in a read-only file has no answer from an owned
-/// opening: refused, the definition kept.
+/// A definition expanded in a read-only file has no answer from an owned
+/// opening there: refused, the definition kept.
 #[test]
 fn wp258_an_expansion_in_a_read_only_file_refuses_the_rename() {
-    refused(
+    let header = def_header("");
+    let (_, summary) = refused(
         "wp258-read-only-expansion",
         &[
-            ("m.h", BEGIN_END),
-            ("dep/r.h", "#pragma once\n#include \"m.h\"\nLEGACY_BEGIN int dep(); LEGACY_END\n"),
-            ("a.cpp", "#include \"dep/r.h\"\nLEGACY_BEGIN int one() { return 1; } LEGACY_END\n"),
+            ("m.h", &header),
+            ("dep/r.h", "#pragma once\n#include \"m.h\"\nLEGACY_DEF(dep)\n"),
+            (
+                "a.cpp",
+                "#include \"dep/r.h\"\nLEGACY_DEF(one)\nint a() { return legacy::d::one(); }\n",
+            ),
         ],
         &[("a.cpp", &[])],
-        "+#define LEGACY_BEGIN namespace acme",
+        DEF_RENAMED,
     );
+    no_t2(&summary);
 }
 
 /// A redefinition without `#undef` ties the two replacement lists
-/// ([cpp.replace.general]/2): Kiln refuses the header rename, so the
-/// definition is not edited at tier 2 and the root takes the file-text cut it
-/// takes on main.
+/// ([cpp.replace.general]/2): Kiln refuses the header rename, so neither
+/// `#define` is edited.
 #[test]
 fn wp258_a_redefinition_without_undef_is_not_renamed() {
-    let header = "#pragma once\n#define LEGACY_BEGIN namespace legacy { namespace d {\n\
-                  #define LEGACY_BEGIN namespace legacy { namespace d {\n#define LEGACY_END } }\n";
-    let (patch, summary, _) = run(
+    let header = def_header(DEF);
+    let (_, summary) = refused(
         "wp258-redefinition",
         &[
-            ("m.h", header),
-            ("a.cpp", "#include \"m.h\"\nLEGACY_BEGIN int one() { return 1; } LEGACY_END\n"),
+            ("m.h", &header),
+            ("a.cpp", "#include \"m.h\"\nLEGACY_DEF(one)\nint a() { return legacy::d::one(); }\n"),
         ],
         &[("a.cpp", &[])],
+        DEF_RENAMED,
     );
-    assert!(!patch.contains("--- m.h"), "{patch}");
-    assert!(patch.contains("+LEGACY_BEGIN }} namespace acme { namespace d {"), "{patch}");
-    assert!(
-        rounds(&summary).iter().all(|r| get_u64(r, "macro_edited_t2") == Some(0)),
-        "{summary:?}"
+    no_t2(&summary);
+}
+
+/// One unit includes an identical redefinition (no `#undef`) after its
+/// expansion: Kiln refuses that unit's certificate (`MacroRedefined`), while
+/// the other unit, which never sees the redefinition, certifies the rename.
+/// The missing answer is a refusal, not agreement: renaming the first
+/// `#define` alone would make the redefinition ill-formed in that unit.
+#[test]
+fn wp258_one_unit_without_a_certificate_refuses_the_rename_for_all() {
+    let header = def_header("");
+    let (_, summary) = refused(
+        "wp258-missing-answer",
+        &[
+            ("m.h", &header),
+            ("again.h", &header),
+            (
+                "a.cpp",
+                "#include \"m.h\"\nLEGACY_DEF(one)\n#include \"again.h\"\n\
+                 int a() { return legacy::d::one(); }\n",
+            ),
+            ("b.cpp", "#include \"m.h\"\nLEGACY_DEF(two)\nint b() { return legacy::d::two(); }\n"),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+        DEF_RENAMED,
     );
+    no_t2(&summary);
+}
+
+/// `#undef` then a new definition: each expansion binds its own `#define`
+/// (one witness each), so each definition is renamed on its own.
+#[test]
+fn wp258_undef_and_redefine_renames_each_definition_for_its_own_expansions() {
+    let header = format!(
+        "#pragma once\n{DEF}LEGACY_DEF(one)\n#undef LEGACY_DEF\n\
+         #define LEGACY_DEF(n) namespace legacy {{ namespace e {{ int n() {{ return 2; }} }} }}\n"
+    );
+    let patch = admitted(
+        "wp258-undef",
+        &[
+            ("m.h", &header),
+            (
+                "a.cpp",
+                "#include \"m.h\"\nLEGACY_DEF(two)\n\
+                 int a() { return legacy::d::one() + legacy::e::two(); }\n",
+            ),
+        ],
+        &["a.cpp"],
+        2,
+    );
+    assert_eq!(patch.matches(DEF_RENAMED).count(), 2, "{patch}");
 }

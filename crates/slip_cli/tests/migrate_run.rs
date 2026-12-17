@@ -2224,7 +2224,10 @@ fn wp329_refused_opening_does_not_pin_other_paired_movers() {
         namespace sys {\nint moving() { return 0; }\nvoid run();\n\
         int moving2() { return 0; }\n}\n}\n";
     const PLAIN: &str = "namespace legacy {\nint formatv() { return 0; }\n}\n";
-    const MACRO: &str = "#define LEGACY_DEFINITION namespace legacy { int formatv() { return 0; } }\nLEGACY_DEFINITION\n";
+    // The second expansion opens `other::legacy`: no rename of the `#define`
+    // is certified (WP-258), so the root opening stays refused (`macro_body`).
+    const MACRO: &str = "#define LEGACY_DEFINITION namespace legacy { int formatv() { return 0; } }\n\
+        LEGACY_DEFINITION\nnamespace other { LEGACY_DEFINITION }\n";
     const NESTED: &str = "namespace legacy {\nnamespace [[deprecated]] detail {\n\
         int held() { return 0; }\n\
         int formatv() { return 0; }\n}\n}\n";

@@ -192,6 +192,9 @@ pub struct MigrateClaimBuilder {
     /// WP-248 census only: `Some(n)` when basis refusals this package does not plan
     /// leave their block unclaimed instead of failing the run (n of them so far).
     unplanned_waived: Option<u64>,
+    /// WP-258 (Rule H): the replacement-list tokens the plan renames under the
+    /// basis's kind 43 row, the only body tokens the world reads as renamed roots.
+    header_renames: BTreeSet<(FileId, u64, u64)>,
 }
 
 impl MigrateClaimBuilder {
@@ -210,7 +213,14 @@ impl MigrateClaimBuilder {
             segments: BTreeMap::new(),
             reports: Vec::new(),
             unplanned_waived: None,
+            header_renames: BTreeSet::new(),
         }
+    }
+
+    /// WP-258 (Rule H): whether the plan renames the replacement-list token
+    /// `(file, lo, hi)` under the basis's kind 43 row.
+    pub fn renames_header(&self, file: FileId, lo: u64, hi: u64) -> bool {
+        self.header_renames.contains(&(file, lo, hi))
     }
 
     /// Collect D-1 spelling candidates alongside ordinary claims.
@@ -1144,6 +1154,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     }
                     renamed_roots.insert(d);
                     let body_macro = define_macro_site(unit, ext.name, def_file);
+                    builder.header_renames.insert((def_file, def_lo, def_hi));
                     builder.push_replace(
                         def_file,
                         def_lo,

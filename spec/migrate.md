@@ -2156,10 +2156,12 @@ included inside another namespace) is not a block of the migration and has no
   addition, no delivery of the token at a root in any observer is tag 0 (a
   unit with no answer from Kiln refuses as before) and the witnesses of all
   observers' tag-11 deliveries are one value, compared on every field, whose
-  path is the definition file and whose macro name precedes the token. Such
-  a root, when its block is `AllMovers`, takes no cut and no refusal from
-  the macro-written braces or the unspelled name; the fold writes kind 43
-  for it instead. Its reading guard leaves out the rows of nested openings
+  path is the definition file and whose macro name precedes the token. It
+  allows a Rule M cut as `rename_projection` does, and Rule M keeps the
+  header wherever it applies. A root Rule M cannot cut (no file-text mover
+  inside its body), when its block is `AllMovers`, takes no refusal from the
+  macro-written braces or the unspelled name; the fold writes kind 43 for it
+  instead (Rule H). Its reading guard leaves out the rows of nested openings
   the same invocation writes whole (`complete` `whole_macro_nested`, path
   longer than `--from`): their units are members of the root's block, and
   the map writes only the replacement-list token, nothing inside. A mixed
@@ -2320,7 +2322,9 @@ For a root renamed at its replacement-list token (`rename_certified`, Rule H,
 WP-258), kind 43 names the token. The map (§9) votes `replace` with `--to` at
 exactly that token, at tier bit 2, when the root needs rename, is `AllMovers`
 and has no anchor refusal, and its name is that owned body token; the
-requalifier reads the root as renamed there (π = `M`). Every unit that
+requalifier reads the root as renamed there (π = `M`) only for a `replace`
+the map wrote under that row (any other `replace` at a body token renames no
+root opening and fails the world closed). Every unit that
 expands the definition at a root opening votes at the same site, so reduce
 refuses the site when any of them refuses.
 

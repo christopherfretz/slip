@@ -443,7 +443,8 @@ fn all_survey_facts_round_trip_in_fact_blob_with_future_kinds_admitted() {
 #[test]
 fn fact_blob_rejects_unknown_macro_opening_fate() {
     let mut payload = Encoder::new();
-    payload.count(1).uv(4).uv(8).u8(11);
+    // Tag 11 is `CertifiedRoot` (WP-258); 12 is the first unknown tag.
+    payload.count(1).uv(4).uv(8).u8(12);
     let mut blob = Encoder::new();
     blob.uv(FACT_BLOB_FORMAT)
         .bytes(b"/src/a.h")

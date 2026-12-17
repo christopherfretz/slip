@@ -2674,7 +2674,7 @@ fn fold_from_summary(
                         || options.rule.to.len() != 1
                         || !matches!(
                             macro_openings.cause(file, open),
-                            "wrap_projection" | "rename_projection"
+                            "wrap_projection" | "rename_projection" | "rename_certified"
                         )
                     {
                         return None;
@@ -2682,14 +2682,18 @@ fn fold_from_summary(
                     first_mover[i].filter(|&at| open < at && at < acc.body_hi)
                 })
                 .collect();
-            // WP-258 (Rule H): an all-mover root whose header name is a replacement-list
-            // token every observer's Kiln certified, under one definition, is renamed at
-            // that token; it takes no cut and its macro-written braces refuse nothing.
+            // WP-258 (Rule H): an all-mover root that Rule M cannot cut, whose header
+            // name is a replacement-list token every observer's Kiln certified under one
+            // definition, is renamed at that token; its macro-written braces refuse
+            // nothing. Rule M keeps the header where it applies.
             let header_rename: Vec<Option<macro_openings::HeaderToken>> = ordered
                 .iter()
                 .enumerate()
                 .map(|(i, &(open, _))| {
-                    if root_of[i] != i || dispositions[i] != BlockDisposition::AllMovers {
+                    if root_of[i] != i
+                        || dispositions[i] != BlockDisposition::AllMovers
+                        || macro_cut[i].is_some()
+                    {
                         return None;
                     }
                     macro_openings.header_rename(file, open).cloned()

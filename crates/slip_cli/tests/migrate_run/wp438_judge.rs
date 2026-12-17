@@ -229,20 +229,22 @@ int main() { return call(42) - 42; }
 #[test]
 fn wp438_pins_a_nonoffered_shared_refusal_before_judging_spellings() {
     let enabled = test_root("wp438-early-judge-enabled");
-    let shared = r#"#include "own.h"
-INSTREG(legacy::GCRegistry)
-inline int user() { return legacy::Registry<legacy::GCS>::Head ? 1 : 0; }
+    // The refused opening both units share: a macro expanded inside `other`
+    // too, so no rename of its `#define` is certified (WP-258). (`INSTREG`'s
+    // opening, this fixture's refusal before WP-258, is now renamed there.)
+    let shared = r#"#include "other.h"
+inline int user() { return legacy::formatv(); }
 "#;
-    let source = format!("#include \"registry-user.h\"\n{SOURCE}");
+    let source = format!("#include \"shared.h\"\n{SOURCE}");
     let summary = run(
         &enabled,
         "4",
         &source,
         "",
         &[
-            ("own.h", wp378_namespace_pin::WP378_REGISTRY),
-            ("registry-user.h", shared),
-            ("r.cpp", "#include \"registry-user.h\"\n"),
+            ("other.h", wp397_policy_asked::PINNED_MACRO),
+            ("shared.h", shared),
+            ("r.cpp", "#include \"shared.h\"\n"),
         ],
     );
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();

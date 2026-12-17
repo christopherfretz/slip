@@ -23,8 +23,8 @@ use slip_kiln::{ParseOptions, Unit};
 use slip_model::edits::{PinSite, Place, Reason};
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
-    BlockDisposition, BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy,
-    consult_stay_key,
+    BASIS_FILE_EXT_MACRO_HEADER_RENAMES, BlockDisposition, BlockRefusal, BlockRefusalKind,
+    FileBasisPart, MigrateRule, Policy, consult_stay_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
@@ -6137,9 +6137,11 @@ fn wa_k2_one_expansion_two_copies_refuses() {
 }
 
 /// The single plain expansion of an owned macro that writes `namespace legacy
-/// {` (the shape WP-175 FR9 renamed through the body vote): from K3 it refuses
-/// `macro_body` at the invocation pinning its movers, and the pinned run keeps
-/// every file. 193-G2 flips this to a rename of `m.h`.
+/// {` (the shape WP-175 FR9 renamed through the body vote): from K3 it refused
+/// `macro_body` at the invocation pinning its movers, and the pinned run kept
+/// every file, until Kiln recorded the token's uses (193-G2). WP-258 flips it:
+/// Kiln certifies the token's one copy as the renamed root, so `m.h` is renamed
+/// in one round and `a.cpp` is rewritten only where it names the root.
 #[test]
 fn k3_an_owned_macro_opening_refuses_macro_body_until_token_uses() {
     let files = [
@@ -6150,8 +6152,10 @@ fn k3_an_owned_macro_opening_refuses_macro_body_until_token_uses() {
         ),
     ];
     let lp = pin_loop("k3-owned-macro", &rule(), "", &files, None);
-    let refused = ["refuse(macro_body) a.cpp:2:1 pin legacy::g()"];
-    assert_refused_then_kept("k3-owned-macro", &lp, &refused, &files, None);
+    assert_converged("k3-owned-macro", &lp, None);
+    assert_eq!(lp.rounds, 1, "{:?}", lp.refusals);
+    assert_eq!(post(&lp, "m.h"), "#define BEGIN namespace acme {\n");
+    assert_eq!(post(&lp, "a.cpp"), files[1].1.replace("legacy::g", "acme::g"));
 }
 
 /// Review K finding 8 (q2-9b): the body's `{` from an included file in one
@@ -6240,7 +6244,9 @@ fn verify_into_an_owned_existing_destination() {
 /// patched basis, so the fold's own `macro_body` does not hide it), the tier-2
 /// arm of `plan_blocks` still refuses `macro_body` at the invocation pinning the
 /// local movers, and writes no `replace` in the owned macro body. Kills "the
-/// tier-2 arm votes `replace` again".
+/// tier-2 arm votes `replace` again". WP-258: the fold certifies this root's
+/// rename (kind 43), so the patch drops that row too: without it the map does
+/// not rename the body token on its own.
 #[test]
 fn k3_the_map_refuses_an_owned_macro_body_name_without_a_basis_refusal() {
     let files = [
@@ -6252,6 +6258,7 @@ fn k3_the_map_refuses_an_owned_macro_body_name_without_a_basis_refusal() {
             for b in &mut part.blocks {
                 b.refusals.clear();
             }
+            part.extensions.retain(|row| row.kind != BASIS_FILE_EXT_MACRO_HEADER_RENAMES);
         });
     let plan = plan.unwrap();
     let pins = plan.pins.unwrap_or_default();
@@ -6347,6 +6354,17 @@ fn k3_class_variants_refuse() {
 // (`.build/review-193/l/findings.md` in the coordinator's workspace; probes in
 // its `zz_review193l.rs`).
 
+/// WP-258: the run converges in one round with no refusal and every file
+/// renamed where it opens the root (the macro at its `#define`), and the image
+/// compiles.
+fn assert_renamed_in_one_round(name: &str, lp: &Loop, files: &[(&str, &str)]) {
+    assert_converged(name, lp, None);
+    assert_eq!((lp.rounds, &lp.refusals[0]), (1, &BTreeSet::new()), "{name}");
+    for (f, text) in files {
+        assert_eq!(post(lp, f), text.replace("namespace legacy", "namespace acme"), "{name}: {f}");
+    }
+}
+
 /// `p.h` of re-check l's Q3 probes: a declared-only primary beside a class that
 /// moves, so its root block is `Mixed` once the primary stays.
 const L7_P_MIXED: &str = "#pragma once\nnamespace legacy { namespace yaml {\ntemplate <class T> struct SequenceElementTraits;\nstruct Hex8 { unsigned char v; };\n} }\n";
@@ -6357,53 +6375,30 @@ const L7_P_ALONE: &str = "#pragma once\nnamespace legacy { namespace yaml {\ntem
 const L7_M: &str = "#pragma once\n#include \"p.h\"\n#define IS_SEQ(TYPE) namespace legacy { namespace yaml { template <> struct SequenceElementTraits<TYPE> { static const bool flow = true; }; } }\n";
 
 /// Re-check l finding 1 (P1, `l7-d3`), carried to WP-194 (`docs/wp/WP-194.md`
-/// "Carried from WP-193's closing round"). Round 1 refuses the macro-written
-/// block and pins its specialisation; the primary stays with it (`S7Primary`),
-/// but it sits in a `Mixed` block of `p.h`. Before WP-252 that block was renamed
-/// whole (N-D2), so the primary moved to `acme` and the image did not compile
-/// (clang: no template named `SequenceElementTraits`). WP-252 H-F: round 2 refuses
-/// `stay_not_honoured` at `p.h`'s root pinning `Hex8`, and round 3 keeps every
-/// file; the image compiles and `slip verify` accepts it.
+/// "Carried from WP-193's closing round"). Round 1 refused the macro-written
+/// block and pinned its specialisation; the primary stayed with it
+/// (`S7Primary`), but it sat in a `Mixed` block of `p.h`. Before WP-252 that
+/// block was renamed whole (N-D2), so the primary moved to `acme` and the image
+/// did not compile (clang: no template named `SequenceElementTraits`). WP-252
+/// H-F: round 2 refused `stay_not_honoured` at `p.h`'s root pinning `Hex8`, and
+/// round 3 kept every file.
+///
+/// WP-258: Kiln certifies renaming `IS_SEQ`'s `legacy` (the nested `yaml`
+/// opening's row is `whole_macro_nested`), so nothing is pinned: the primary,
+/// `Hex8` and the specialisation all move in round 1 and the image compiles.
 #[test]
 fn carried_to_wp_194_l7_d3_a_mixed_primary_moves_away_from_its_pinned_macro_specialisation() {
     let a = "#include \"m.h\"\nIS_SEQ(int)\n";
     let files = [("p.h", L7_P_MIXED), ("m.h", L7_M), ("a.cpp", a)];
     let lp = pin_loop("l7-d3", &rule(), "", &files, None);
-    let pin = "legacy::yaml::SequenceElementTraits<int>";
-    // WP-249: the macro-written specialisation's name refuses, pinning (§11.9
-    // (3)) every mover declaring the name it looks up: the primary as well as
-    // the specialisation. Since WP-373 that name is tier-2 text, refused where
-    // it is written (`m.h`, a declaring landing); the invocation keeps the
-    // specialisation's own refusals.
-    let r1 = BTreeSet::from([
-        format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
-        format!("refuse(macro_body) a.cpp:2:1 pin {pin}"),
-        format!("refuse(macro_body) m.h:3:77 pin {pin}, legacy::yaml::SequenceElementTraits"),
-    ]);
-    let r2 =
-        BTreeSet::from(["refuse(stay_not_honoured) p.h:2:1 pin legacy::yaml::Hex8".to_owned()]);
-    assert_eq!(
-        (&lp.end, lp.rounds, &lp.refusals[0], &lp.refusals[1]),
-        (&End::Converged, 3, &r1, &r2),
-        "{:?}",
-        lp.refusals
-    );
-    assert_eq!(
-        lp.policy,
-        format!("stay legacy::yaml::SequenceElementTraits\nstay {pin}\nstay legacy::yaml::Hex8\n")
-    );
-    assert_eq!(post(&lp, "p.h"), L7_P_MIXED);
-    assert_eq!(post(&lp, "m.h"), L7_M);
-    assert_eq!(post(&lp, "a.cpp"), a);
-    let image = &lp.last.as_ref().unwrap().actual_post;
-    let (_compile_scratch, _compile_tree, compiled) = compile("l7-d3", image, None);
-    compiled.unwrap();
+    assert_renamed_in_one_round("l7-d3", &lp, &files);
+    assert_eq!(lp.policy, "");
 }
 
 /// Re-check l's Q3 control (`zz_m_q3_primary_follows_pinned_macro_spec`, `d2`):
 /// a primary alone in its block stays with its pinned macro-written
-/// specialisation (`S7Primary`, from Kiln's `spec_info`), so nothing is edited:
-/// with the stay given up front, and through the pin loop from no policy.
+/// specialisation (`S7Primary`, from Kiln's `spec_info`), so nothing is edited
+/// with the stay given up front.
 #[test]
 fn k3_a_primary_alone_in_its_block_stays_with_its_pinned_macro_specialisation() {
     let a = "#include \"m.h\"\nIS_SEQ(int)\n";
@@ -6421,16 +6416,12 @@ fn k3_a_primary_alone_in_its_block_stays_with_its_pinned_macro_specialisation() 
     )
     .unwrap();
     assert!(res.passed, "{}", res.summary());
+    // Through the pin loop from no policy, WP-249 pinned the primary too
+    // (§11.9 (3)) by the tier-2 refusal of the name in `m.h` (WP-373). Since
+    // WP-258 `IS_SEQ`'s opening is renamed at its `#define`: nothing is pinned,
+    // and the primary moves with its specialisation in round 1.
     let lp = pin_loop("l7-d2", &rule(), "", &files, None);
-    // WP-249: the primary is pinned too (§11.9 (3), see `l7-d3`), by the
-    // tier-2 refusal of the name in `m.h` (WP-373).
-    let refused = [
-        format!("refuse(include_split) a.cpp:2:1 pin {pin}"),
-        format!("refuse(macro_body) a.cpp:2:1 pin {pin}"),
-        format!("refuse(macro_body) m.h:3:77 pin {pin}, legacy::yaml::SequenceElementTraits"),
-    ];
-    let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
-    assert_refused_then_kept("l7-d2", &lp, &refused, &files, None);
+    assert_renamed_in_one_round("l7-d2", &lp, &files);
 }
 
 /// `p.h` of re-check l's explicit instantiation probes.
@@ -6486,23 +6477,20 @@ fn k2_a_has_embed_probe_of_an_owned_header_refuses_until_kiln_names_its_file() {
 /// Re-check l finding 4 (`m-both`): one owned macro writes the root and the
 /// nested `yaml` opening at one offset. The nested opening's role row is
 /// incomplete (`whole_macro_nested`), so the block refuses `include_split`, and
-/// its unspelled root refuses `macro_body`; both are asserted (finding 5 notes
-/// the double refusal: the pins are the same). With the pin the run keeps every
-/// file. Kills mutant R2 (the nested row written complete): the blob is then
-/// malformed, a complete role row with no block row (`BadBlob`).
+/// its unspelled root refuses `macro_body`; both were asserted (finding 5 notes
+/// the double refusal: the pins are the same), and with the pin the run kept
+/// every file. Kills mutant R2 (the nested row written complete): the blob is
+/// then malformed, a complete role row with no block row (`BadBlob`).
+///
+/// WP-258: Kiln certifies renaming `BOTH`'s `legacy`, and the reading guard
+/// leaves out the nested `whole_macro_nested` row of a renamed root, so the
+/// root is renamed at its `#define` in round 1 with no refusal.
 #[test]
 fn k3_one_macro_writing_the_root_and_a_nested_opening_refuses_both() {
     let m = "#pragma once\n#define BOTH(T) namespace legacy { namespace yaml { template <> struct Tr<T> {}; } }\nnamespace legacy { namespace yaml { template <class T> struct Tr; } }\n";
     let files = [("m.h", m), ("a.cpp", "#include \"m.h\"\nBOTH(int)\n")];
     let lp = pin_loop("m-both", &rule(), "", &files, None);
-    let refused = [
-        // WP-249: the primary is pinned too (§11.9 (3), see `l7-d3`), by the
-        // tier-2 refusal of the name in `m.h` (WP-373).
-        "refuse(include_split) a.cpp:2:1 pin legacy::yaml::Tr<int>",
-        "refuse(macro_body) a.cpp:2:1 pin legacy::yaml::Tr<int>",
-        "refuse(macro_body) m.h:2:72 pin legacy::yaml::Tr<int>, legacy::yaml::Tr",
-    ];
-    assert_refused_then_kept("m-both", &lp, &refused, &files, None);
+    assert_renamed_in_one_round("m-both", &lp, &files);
 }
 
 /// Re-check l finding 5 (mutant R3): the name of a definition whose two ends

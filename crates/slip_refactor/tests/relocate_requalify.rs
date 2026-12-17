@@ -7206,34 +7206,32 @@ const WP378_OWN: &str = "#pragma once\nnamespace legacy {\n\
     template C::node* R<C::type>::h; }\n";
 
 /// WP-378 (`spec/landed/migrate/WP-378.md`): the macro-body refusal at `INST(GR)`
-/// pins the moving units its X names find (`legacy::R` since WP-387; before,
-/// `legacy::GR` too), never their holder, the namespace `legacy`; nor do its body sites (`m4.rq.x.body_pins`). Before, it also pinned `legacy`, which no members
-/// fact records as a unit: the next fold stopped the run (`unit_unknown`).
+/// pinned the moving units its X names find (`legacy::R` since WP-387; before,
+/// `legacy::GR` too), never their holder, the namespace `legacy`. Before, it
+/// also pinned `legacy`, which no members fact records as a unit: the next fold
+/// stopped the run (`unit_unknown`).
+///
+/// WP-258 (Rule H): Kiln certifies renaming `INST`'s `legacy`, so the plan
+/// renames the root there (a tier-2 `replace` in `own.h`) and refuses nothing.
+/// The body's `R` qualifiers (tier-2 text since WP-373) are kept: inside the
+/// renamed root they find `acme::R`. Nothing is pinned, the namespace least of
+/// all.
 #[test]
 fn wp378_explicit_instantiation_pins_found_units_never_the_namespace() {
     let a = "#include \"own.h\"\nusing namespace legacy;\nINST(GR)\n\
         int user() { return R<G>::h ? 1 : 0; }\n";
     let s = one("wp378-inst", &[("own.h", WP378_OWN), ("a.cpp", a)], None, "");
-    // Since WP-387 the tail never decides (H1 (a)): `C::node` and `R<C::type>`
-    // are no longer X by their tails, so the macro-body site pins the one X
-    // row's unit, `legacy::R`.
-    assert_refused_pins(&s, "a.cpp", "INST", Reason::MacroBody, &["legacy::R"]);
-    // Since WP-373 the first line's `R` (the definition's qualifier, wholly in
-    // the owned replacement list) is a tier-2 site of its own (§11.8): a
-    // declarative name there refuses `macro_body` (cause `declarative`), pinned
-    // by `legacy::R` alone. Since WP-387 (H1 (a): the tail `C::type` no longer
-    // decides) the explicit instantiation's `R` is one as well. Each holds
-    // `legacy::R` alone, never the namespace that holds the names.
-    let t2: Vec<&ClaimView> =
-        s.claims().iter().filter(|c| c.file == "own.h" && c.text == "R" && c.tiers == 4).collect();
-    assert_eq!(t2.len(), 2, "{:?}", s.claims());
-    for c in &t2 {
-        assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{t2:?}");
-        assert_eq!(c.pins, ["legacy::R"], "{t2:?}");
-        assert!(c.notes.iter().any(|n| n == "cause declarative"), "{t2:?}");
-    }
-    // No row of the body is X any more, so it has no macro-body site
-    // (`m4.rq.x.body_pins`): the refusal at `INST(GR)` is its tier-2 sites'.
+    let claims = s.claims();
+    assert!(claims.iter().all(|c| c.stance != Stance::Refuse && c.pins.is_empty()), "{claims:?}");
+    let t2 = |text: &str| -> Vec<Stance> {
+        claims
+            .iter()
+            .filter(|c| c.file == "own.h" && c.text == text && c.tiers == 4)
+            .map(|c| c.stance)
+            .collect()
+    };
+    assert_eq!(t2("legacy"), [Stance::Replace], "{claims:?}");
+    assert_eq!(t2("R"), [Stance::Keep, Stance::Keep], "{claims:?}");
     assert!(s.body_sites.is_empty(), "{:?}", s.body_sites);
     let counters = s.claim_counters();
     assert_eq!(counters.get("m4.rq.pin_none.no_unit_holder"), None, "{counters:?}");
