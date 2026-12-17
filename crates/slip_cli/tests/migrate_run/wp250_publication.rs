@@ -249,7 +249,10 @@ int other() {{ return legacy::remarks::moved_remark(); }}
     // back and the judge's own site is not pinned, so the next pass
     // publishes it (here `legacy::pick`, the dependent call).
     assert!(!patch.contains("reader.cpp"), "{patch}");
-    assert!(patch.contains("+template<class T> int call(T t) { return acme::pick(t); }"), "{patch}");
+    assert!(
+        patch.contains("+template<class T> int call(T t) { return acme::pick(t); }"),
+        "{patch}"
+    );
     let first = gates(&summary).into_iter().next().expect("a gate ran");
     let repaired = get_u64(first, "pins_added").unwrap() + get_u64(first, "frozen_added").unwrap();
     assert!(repaired > 0, "{first:?}");
