@@ -44,7 +44,7 @@ use slip_model::migrate::{
 use super::blocks::{MacroRootCut, opening_start};
 use super::is_synthetic_or_invalid;
 use super::requalify::retained::certify_anonymous_wraps;
-use super::wrap_directives::{CutPurpose, checked_cuts, directives};
+use super::wrap_directives::{CutCheck, CutPurpose, checked_cuts, directives};
 
 /// Bound on a walk along one conditional's chain of directives.
 const MAX_COND_CHAIN: usize = 4096;
@@ -384,7 +384,11 @@ fn certify_run(
 ) -> Result<Result<Certified, String>, String> {
     Ok(match certify_member_run(unit, file, inner, lo, hi, assumptions)? {
         Ok(cert) => Ok(cert),
-        Err(note) => certify_directive_run(unit, file, inner, lo, hi, assumptions).ok_or(note),
+        Err(note) => match certify_directive_run(unit, file, inner, lo, hi, assumptions) {
+            Ok(Some(cert)) => Ok(cert),
+            Ok(None) => Err(note),
+            Err(why) => Err(why),
+        },
     })
 }
 
@@ -451,8 +455,10 @@ fn certify_directive_run(
     lo: u64,
     hi: u64,
     assumptions: &mut PlacementAssumptions,
-) -> Option<Certified> {
-    let pp = unit.pp_record()?;
+) -> Result<Option<Certified>, String> {
+    let Some(pp) = unit.pp_record() else {
+        return Ok(None);
+    };
     let sm = unit.sm();
     let offset = |at| {
         let (f, offset) = sm.offset_of(at)?;
@@ -464,26 +470,39 @@ fn certify_directive_run(
         if raw_lo < lo || raw_lo - lo > 1 {
             continue;
         }
-        let Some((extent, evidence)) =
-            checked_cuts(unit, file, inner, wrap.directive, CutPurpose::Edit)
-        else {
-            continue;
-        };
+        let (extent, evidence) =
+            match checked_cuts(unit, file, inner, wrap.directive, CutPurpose::Edit) {
+                CutCheck::Admitted(extent, evidence) => (extent, evidence),
+                CutCheck::Refused(extent, why) => {
+                    if offset(extent.lo) == Some(lo) && offset(extent.hi) == Some(hi) {
+                        return Err(placement_note(why));
+                    }
+                    continue;
+                }
+                CutCheck::NotBoundary => continue,
+            };
         if offset(extent.lo) != Some(lo) || offset(extent.hi) != Some(hi) {
             continue;
         }
         if !conds_balanced(unit, extent) {
             continue;
         }
-        let lead = guard(wrap.directive.lo)?;
-        let last = unit.tokens().token_before(wrap.directive.hi)?;
-        let trail = TokenRange { lo: offset(last.lo)?, hi: offset(last.hi)? };
+        let Some(lead) = guard(wrap.directive.lo) else {
+            return Ok(None);
+        };
+        let Some(last) = unit.tokens().token_before(wrap.directive.hi) else {
+            return Ok(None);
+        };
+        let (Some(trail_lo), Some(trail_hi)) = (offset(last.lo), offset(last.hi)) else {
+            return Ok(None);
+        };
+        let trail = TokenRange { lo: trail_lo, hi: trail_hi };
         if wrap.last_hash <= last.lo && trail.hi <= hi {
             assumptions.insert(evidence);
-            return Some(Certified { lead, trail, extent, directive: true });
+            return Ok(Some(Certified { lead, trail, extent, directive: true }));
         }
     }
-    None
+    Ok(None)
 }
 
 fn trailing_guard(

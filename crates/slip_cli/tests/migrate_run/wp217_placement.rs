@@ -315,9 +315,10 @@ fn placement_a6_rediscovery_rejects_the_fallback_read_by_another_command() {
 /// `DiscoverAll` admits `WP217_FALLBACK` through A5, without waiving `#else`.
 /// A third command defines `WP217_FALLBACK` non-neutrally, so A5 refuses it and
 /// rediscovery runs with only `WP217_SEED` allowed, where Kiln instead waives
-/// the inactive `#else`. The second command reads `fallback.h` *after* its own
-/// cut, so it cannot supply a placement answer for `edit.cpp` but can still
-/// veto the rediscovered arm.
+/// the inactive `#else`. The second command reads `shared.h` (the edited cut
+/// file) *before* reading `fallback.h`, so it does not waive `#else` itself
+/// but reads the cut file and therefore still vetoes the rediscovered arm when
+/// `-DLIVE` activates `#else`.
 fn check_rediscovered_arm(active: bool) {
     let root = test_root("placement-a6-rediscovery");
     let src = root.join("src");
@@ -333,20 +334,27 @@ fn check_rediscovered_arm(active: bool) {
     )
     .unwrap();
     fs::write(
+        src.join("shared.h"),
+        "#pragma once\nnamespace legacy {\ninline int move() { return 1; }\n\
+         inline int stay() { return 2; }\n}\n",
+    )
+    .unwrap();
+    fs::write(
         &edit,
-        "#include \"fallback.h\"\nnamespace legacy {\nint move() { return 1; }\n\
-         int stay() { return 2; }\n}\nint main() { return legacy::move() + legacy::stay() - 3; }\n",
+        "#include \"fallback.h\"\n#include \"shared.h\"\n\
+         int main() { return legacy::move() + legacy::stay() - 3; }\n",
     )
     .unwrap();
     // Ensure a nonempty A5 allowlist AND an independently closed A6 cut.
-    // The old checked pass therefore asked Kiln with A6 enabled, but
-    // rejected the new arm because its receipt covered only WP217_SCOPE.
+    // `other.cpp` reads `fallback.h` then `shared.h`, so under `-DLIVE` it
+    // both activates `#else` and fails placement on `shared.h`, vetoing the
+    // rediscovered arm.
     fs::write(
         &other,
         "#ifndef WP217_SEED\n#define WP217_SEED 11\n#endif\nint count = WP217_SEED;\n\
          #ifdef WP217_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
          #define WRAP }\nWRAP\n#endif\nnamespace legacy {\nint seed() { return 4; }\n\
-         int fixed() { return 5; }\n}\n#include \"fallback.h\"\n\
+         int fixed() { return 5; }\n}\n#include \"fallback.h\"\n#include \"shared.h\"\n\
          int other() { return legacy::seed() + legacy::fixed(); }\n",
     )
     .unwrap();
@@ -420,12 +428,11 @@ fn assert_rediscovery_receipts(report: &Value, active: bool) {
         &[Value::Str("WP217_SEED".into())]
     );
     assert!(
-        get_field(a5, "refused")
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| get_str(row, "name") == Some("WP217_FALLBACK")),
+        get_field(a5, "refused").unwrap().as_array().unwrap().iter().any(|row| get_str(
+            row, "name"
+        ) == Some(
+            "WP217_FALLBACK"
+        )),
         "{a5:?}"
     );
     let a6 = get_field(assumptions, "a6").unwrap();

@@ -3020,6 +3020,8 @@ mod split_moving_declarators;
 
 #[path = "migrate_run/wp217_placement.rs"]
 mod wp217_placement;
+#[path = "migrate_run/wp248_placement.rs"]
+mod wp248_placement;
 
 #[path = "migrate_run/pair_presence.rs"]
 mod pair_presence;

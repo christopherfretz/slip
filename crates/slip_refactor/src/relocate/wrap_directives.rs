@@ -4,7 +4,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::pp::{CondKind, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, Span};
-use slip_kiln::openings::PlacementAssumptions;
+use slip_kiln::openings::{PlacementAssumptions, PlacementReason};
 use slip_model::migrate::BarrierKind;
 
 #[derive(Clone, Copy)]
@@ -43,6 +43,37 @@ pub(super) fn directives(pp: &PpRecord) -> impl Iterator<Item = DirectiveWrap> +
     chains.chain(includes)
 }
 
+/// Result of certifying both cut corners around a directive span.
+pub(super) enum CutCheck {
+    /// Both corners were admitted in `opening`.
+    Admitted(Span, PlacementAssumptions),
+    /// Both corners lie at top-level of `opening`, and Kiln refused at least
+    /// one corner with a placement hazard. Callers keep the envelope or
+    /// surface the refusal rather than dropping it silently.
+    Refused(Span, PlacementReason),
+    /// The directive is not a top-level cut boundary of `opening`.
+    NotBoundary,
+}
+
+enum Corner {
+    Admitted(u32, PlacementAssumptions),
+    Refused(u32, PlacementReason),
+    NotBoundary,
+}
+
+fn is_placement_hazard(reason: &PlacementReason) -> bool {
+    matches!(
+        reason,
+        PlacementReason::ConditionalArmChangesScope { .. }
+            | PlacementReason::ConditionalEntry { .. }
+            | PlacementReason::SystemIncludesUserText
+            | PlacementReason::UnknownText
+            | PlacementReason::MultipleInstances
+            | PlacementReason::OutsideIncludeGuard
+            | PlacementReason::NoRecord
+    )
+}
+
 /// The nearest checked corners around the recorded directive lines. Kiln
 /// decides if the position is still on a directive, a member or skipped text.
 pub(super) fn checked_cuts(
@@ -51,33 +82,68 @@ pub(super) fn checked_cuts(
     opening: DeclId,
     directive: Span,
     purpose: CutPurpose,
-) -> Option<(Span, PlacementAssumptions)> {
+) -> CutCheck {
     let sm = unit.sm();
-    let ((first_file, first), (last_file, last)) =
-        (sm.offset_of(directive.lo)?, sm.offset_of(directive.hi)?);
+    let (Some((first_file, first)), Some((last_file, last))) =
+        (sm.offset_of(directive.lo), sm.offset_of(directive.hi))
+    else {
+        return CutCheck::NotBoundary;
+    };
     if first_file != file || last_file != file || first >= last {
-        return None;
+        return CutCheck::NotBoundary;
     }
-    let (base, end) = sm.entry_bounds(directive.lo)?;
+    let Some((base, end)) = sm.entry_bounds(directive.lo) else {
+        return CutCheck::NotBoundary;
+    };
     if directive.hi > end {
-        return None;
+        return CutCheck::NotBoundary;
     }
-    let certify = |off| {
+    let query = |off| {
         if base.with_offset(off) > end {
             return None;
         }
-        let evidence = match purpose {
+        Some(match purpose {
             CutPurpose::Fact => unit.fact_placement_at(file, off),
             CutPurpose::Edit => unit.placement_admissible_with_evidence(file, off),
-        }
-        .ok()?;
-        (evidence.placement.opening == opening).then_some((off, evidence.assumptions))
+        })
     };
-    let (lo, mut assumptions) =
-        [Some(first), first.checked_sub(1)].into_iter().flatten().find_map(certify)?;
+    let check_corner = |primary: Option<u32>, fallback: Option<u32>| {
+        let Some(primary) = primary else {
+            return Corner::NotBoundary;
+        };
+        let Some(first_res) = query(primary) else {
+            return Corner::NotBoundary;
+        };
+        let (off, res) = match first_res {
+            Err(PlacementReason::InsideDirective) => {
+                let Some(fb) = fallback else {
+                    return Corner::NotBoundary;
+                };
+                let Some(res) = query(fb) else {
+                    return Corner::NotBoundary;
+                };
+                (fb, res)
+            }
+            res => (primary, res),
+        };
+        match res {
+            Ok(ev) if ev.placement.opening == opening => Corner::Admitted(off, ev.assumptions),
+            Err(why) if is_placement_hazard(&why) => Corner::Refused(off, why),
+            Ok(_) | Err(_) => Corner::NotBoundary,
+        }
+    };
+    let lo = check_corner(Some(first), first.checked_sub(1));
     // Bind after the final directive token, across the line ending.
-    let (hi, trailing) =
-        [last.checked_add(1), last.checked_add(2)].into_iter().flatten().find_map(certify)?;
-    assumptions.insert(trailing);
-    Some((Span::new(base.with_offset(lo), base.with_offset(hi)), assumptions))
+    let hi = check_corner(last.checked_add(1), last.checked_add(2));
+    match (lo, hi) {
+        (Corner::Admitted(lo, mut assumptions), Corner::Admitted(hi, trailing)) => {
+            assumptions.insert(trailing);
+            CutCheck::Admitted(Span::new(base.with_offset(lo), base.with_offset(hi)), assumptions)
+        }
+        (Corner::Admitted(lo, _), Corner::Refused(hi, why))
+        | (Corner::Refused(lo, why), Corner::Admitted(hi, _)) => {
+            CutCheck::Refused(Span::new(base.with_offset(lo), base.with_offset(hi)), why)
+        }
+        _ => CutCheck::NotBoundary,
+    }
 }

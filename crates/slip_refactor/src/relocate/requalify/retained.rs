@@ -615,6 +615,9 @@ fn certify_session(
     segments: &[OpeningWrapSegment],
     additions: &[AddedUsingDirective<'_>],
 ) -> bool {
+    let a7_used = session
+        .placement_assumptions()
+        .contains(slip_kiln::openings::PlacementAssumptions::A7_PASTE_PRODUCTS);
     let split_closed = unit.certify_placement(
         || {
             segments
@@ -628,6 +631,8 @@ fn certify_session(
         },
         session.split_cut_assumed_external_macros(),
         session.split_cut_assumed_observed_arms(),
+        session.split_cut_assumed_paste_products(),
+        a7_used,
     );
     let directives_closed = unit.certify_placement(
         || {
@@ -639,6 +644,8 @@ fn certify_session(
         },
         session.directive_assumed_external_macros(),
         session.directive_assumed_observed_arms(),
+        session.directive_assumed_paste_products(),
+        a7_used,
     );
     split_closed && directives_closed
 }
@@ -646,8 +653,8 @@ fn certify_session(
 fn split_cut_keys(
     unit: &Unit<'_>,
     segment: &OpeningWrapSegment,
-) -> Option<Vec<slip_model::Digest>> {
-    use slip_kiln::placement_checks::location;
+) -> Option<Vec<slip_kiln::placement_checks::CutKey>> {
+    use slip_kiln::placement_checks::{CutKey, location};
     use slip_model::{hash::content_digest, wire::Encoder};
 
     let open = unit.ast().decl_extents.get(segment.opening)?.full.lo;
@@ -657,12 +664,13 @@ fn split_cut_keys(
         .filter_map(|(edge, at)| {
             at.map(|at| {
                 let mut enc = Encoder::new();
+                let mut files = BTreeSet::new();
                 enc.u8(1);
-                location(unit, &mut enc, open)?;
-                location(unit, &mut enc, at)?;
+                location(unit, &mut enc, open, &mut files)?;
+                location(unit, &mut enc, at, &mut files)?;
                 enc.bool(edge == 0);
                 enc.bool(segment.side == SplitSide::Moved);
-                Some(content_digest(&enc.into_bytes()))
+                Some(CutKey { key: content_digest(&enc.into_bytes()), files })
             })
         })
         .collect()
@@ -671,13 +679,14 @@ fn split_cut_keys(
 fn directive_key(
     unit: &Unit<'_>,
     directive: &AddedUsingDirective<'_>,
-) -> Option<slip_model::Digest> {
-    use slip_kiln::placement_checks::location;
+) -> Option<slip_kiln::placement_checks::CutKey> {
+    use slip_kiln::placement_checks::{CutKey, location};
     use slip_model::{hash::content_digest, wire::Encoder};
 
     let mut enc = Encoder::new();
+    let mut files = BTreeSet::new();
     enc.u8(2);
-    location(unit, &mut enc, directive.at)?;
+    location(unit, &mut enc, directive.at, &mut files)?;
     enc.bool(directive.rooted);
     enc.u8(match directive.at_boundary {
         None => 0,
@@ -690,7 +699,7 @@ fn directive_key(
             enc.str(unit.ast().symbols().as_str(name));
         }
     }
-    Some(content_digest(&enc.into_bytes()))
+    Some(CutKey { key: content_digest(&enc.into_bytes()), files })
 }
 
 /// The exact tier-zero edit the plan must emit to cover a Kiln assumption.

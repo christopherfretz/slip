@@ -33,7 +33,7 @@ use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
 use crate::args::WorkerArgs;
 use crate::image::Image;
-use crate::migrate_run::{placement, placement_census};
+use crate::migrate_run::placement;
 use crate::verify_job::{Params, verify_caching_diagnostics};
 
 pub mod post;
@@ -585,7 +585,7 @@ fn map_shard_survey(
     store: &Store,
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
-    if let Some((dir, pass @ placement::Pass::Check(..))) = placement {
+    if let Some((dir, pass @ placement::Pass::Check { .. })) = placement {
         return map_placement_check(observer, round, Some(dir), pass);
     }
     let identity = |path: &[u8]| path.to_vec();
@@ -866,7 +866,7 @@ fn map_shard_migrate_plan(
     published: &mut HashSet<Digest>,
 ) -> Result<Shard, String> {
     slip_refactor::relocate::harness::require_harness_gate()?;
-    if let Some(pass @ placement::Pass::Check(..)) = &mp.placement {
+    if let Some(pass @ placement::Pass::Check { .. }) = &mp.placement {
         return map_placement_check(observer, round, mp.sites_dir.as_deref(), pass);
     }
     let basis_bytes = store
@@ -896,11 +896,6 @@ fn map_shard_migrate_plan(
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
     let discovering = mp.placement.as_ref().is_some_and(placement::Pass::discovering);
-    let census_dir = mp
-        .sites_dir
-        .as_deref()
-        .filter(|dir| !discovering && dir.join(placement_census::MARKER).is_file());
-    parse.placement_census = census_dir.is_some();
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
@@ -950,14 +945,9 @@ fn map_shard_migrate_plan(
             })?
         });
         let evidence = mp.placement.as_ref().map(|pass| pass.evidence(unit));
-        (walked, places, evidence, unit.take_placement_census())
+        (walked, places, evidence)
     })?;
-    let (walked, places, placement_evidence, cuts) = ran.unwrap_or_default();
-    if let Some(dir) = census_dir
-        && let Err(err) = placement_census::publish(dir, observer, cuts)
-    {
-        let _ = writeln!(std::io::stderr(), "placement census for {}: {err}", observer.id);
-    }
+    let (walked, places, placement_evidence) = ran.unwrap_or_default();
     if negatives
         && let Some(inputs) = &shard.inputs
         && let Some((missed, found)) = places

@@ -3091,30 +3091,46 @@ policy and input digests when it re-extracts facts for the basis check.
 Each round separately discovers placement assumptions for edits under the
 projected basis. A5 is available only for names Kiln proves
 head-neutral in every compile command, and the same allowlist controls
-direct placement and requalification. A command's neutrality proof may
+direct placement and requalification. A7 (`A7PasteProductPolicy`) is discovered
+alongside A5; every plain paste-product name assumed absent by a cut or by a
+command's A5 neutrality proof must be proved absent in every compile command via
+`macro_name_status_with_a6`, and any refused paste product disqualifies A5 names
+and cuts that rely on it. A command's neutrality or paste-absence proof may
 waive an inactive include under A6 with a known site. For this closure,
 Slip enables Kiln's `pp_record_resolve_skipped` so Kiln can identify a
 skipped literal include whose target the same command already entered.
 An active reader still needs its own neutrality proof for that name. The publishing map
-rechecks the same observer and site receipts for the allowed names.
+rechecks the same observer and site receipts for the allowed names and paste products.
 
-Discovery may provisionally use an unknown A5 dependency or a name the
+Discovery may provisionally use an unknown A5 dependency or an A5/A7 name the
 database later rejects. In that case, for both survey facts and each
 round's edits, Slip asks Kiln again for the affected commands with the
-allowed names fixed and A6 enabled. The new per-command cut evidence
+allowed A5 and A7 names fixed and A6 enabled. The new per-command cut evidence
 replaces that command's preliminary answers. This pass cannot add names,
-publish edits or supply facts to the fold. Any newly requested arms are checked against **every** command on the same
+publish edits or supply facts to the fold. Any newly requested arms and cut
+files are checked against **every** command on the same
 inputs before publication. Missing or changed evidence stops the run. A6 is
-available at a physical cut only if, for every command, Slip's preprocessor-arm
-derivation (`observed_arms::inactive`) shows the waived arm inactive or that
-command independently certifies the same cut under the allowed A5 names. A
-command that reads a waived arm and cannot certify the cut prevents use of the
-waiver. An unknown set cannot be closed. On the publishing map, Kiln enforces
-the fixed A5 allowlist through `PlacementOptions` (`Allowlist` policy) on the
-same inputs, while Slip (`placement_checks::admit`) checks each answer's waived
-A6 arms against the closed arm set for that cut key. The summary records allowed
-and refused A5 names, the A6 sites waived by each command's macro-neutrality
-proof, and closed and refused A6 arms and cuts for placement.
+available at a physical cut only if, for every command, one of three conditions
+holds: (1) Slip's preprocessor-arm derivation (`observed_arms::inactive`) shows
+the waived arm inactive; (2) Kiln's complete, gap-free, error-free preprocessing
+record and recorded inputs (`observed_arms::absent_files`, failing closed on any
+incompleteness) prove the command never reads any physical file of the cut; or
+(3) that command independently certifies the same cut under the allowed A5 and
+A7 names. A command that reads a file of the cut, reads a waived arm, and cannot
+certify the cut prevents use of the waiver. An unknown set cannot be closed. On
+the publishing map, Kiln enforces the fixed A5 and A7 allowlists through
+`PlacementOptions` (`Allowlist` policies) on the same inputs, while Slip
+(`placement_checks::admit`) checks each answer's waived A6 arms against the
+closed arm set for that cut key. The summary records allowed and refused A5
+names, allowed and refused A7 paste products and their A6 waivers, the A6 sites
+waived by each command's macro-neutrality proof, and closed and refused A6 arms
+and cuts for placement.
+
+When `wrap_directives::checked_cuts` inspects a directive envelope inside an
+opening, a Kiln placement hazard (`ConditionalArmChangesScope`,
+`UnknownText`, `ConditionalEntry`, `SystemIncludesUserText`, etc.) at a top-level
+corner is preserved rather than discarded: `members` still emits the envelope
+barrier and `wrap` surfaces Kiln's refusal note on the enclosing root.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
