@@ -2535,6 +2535,9 @@ mod wp438_diagnostics;
 #[path = "migrate_run/wp253_curable_pins.rs"]
 mod wp253_curable_pins;
 
+#[path = "migrate_run/zz_review_253.rs"]
+mod zz_review_253;
+
 /// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
 /// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each
 /// TU compiled by real `clang++` through the overlay, and `slip verify` on every
