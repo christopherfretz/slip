@@ -694,9 +694,10 @@ const KILL_VARIANTS: &[Variant] = &[
     },
     // K4 (ruling 4): a nested block of stayers whose conditional groups each view
     // parses hides nothing: it is `AllStayers`, a stayer member of its root.
-    // Kiln WP-5350 (`DeclarationBraces`): each view skips one `#ifdef A`/`#else`
-    // arm holding a braced inline function with no parsed AST body edge, so H2
-    // refuses the cut after `#endif` without A6 (Kiln repro sent).
+    // Each view skips one `#ifdef A`/`#else` arm holding a plain inline function
+    // definition. Kiln WP-5400 (Kiln -1883) certifies such arms, so H2 admits the
+    // cut after `#endif` without A6 and the row wraps in round 1 (Kiln WP-5350's
+    // `DeclarationBraces` check refused that cut before it).
     Variant {
         class: "C",
         name: "k4-nested-stayers-groups-parsed-by-each-view",
