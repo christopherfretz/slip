@@ -5,7 +5,9 @@
 //! alias-spelled nominee, or a namespace that moves. A pair U1 declines is safe too: verify rejects what the
 //! image lost.
 
-use super::{Done, case_exits, converge, engine, engine_text, one, verify_target};
+use super::{
+    Done, case_exits, converge, engine, engine_text, one, only_c_linkage_stayer, verify_target,
+};
 use slip_model::migrate::StayReason;
 
 /// The operator `==` a global template's definition finds through the
@@ -342,7 +344,10 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 /// again. A rooted respelling (`int ::legacy::c_var = 1;`) compiles but drops
 /// the global binding `::c_var` (`[dcl.link]`): a different program. Kiln's
 /// in-place query gives the keep-as-written verdict (WP-5408), so the
-/// definition keeps its spelling with no edit, and the image verifies (WP-252).
+/// definition keeps its spelling with no edit and the program is kept (WP-252).
+/// `legacy::c_var` stays (the dependency declares it), and verify rejects every
+/// run that keeps a C-linkage entity (`spec/verify.md` §2.3), so the verify
+/// target asserts that rejection and no other.
 #[test]
 fn wp406_c_linkage_redefinition_after_a_retargeted_directive_is_safe() {
     let main = r#"#include "dep/dep.h"
@@ -376,7 +381,8 @@ int main() { return k() - 1; }
     assert!(image.contains("\nextern \"C\" { int c_var = 1; }\n"), "{tag}:\n{image}");
     assert!(!image.contains("::c_var = 1"), "{tag}:\n{image}");
     if verify_target() {
-        assert_eq!(e.verified, Some(true), "{tag}: verify does not accept the image:\n{image}");
+        only_c_linkage_stayer(&done, "legacy::c_var")
+            .unwrap_or_else(|why| panic!("{tag}: {why}\n{image}"));
     }
 }
 

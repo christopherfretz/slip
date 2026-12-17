@@ -4434,7 +4434,8 @@ another site in the observer can already cure the round, defer paired-mover
 pins and keep any independent pins at the declarator. A namespace-alias
 respelling still prevents the projection.
 
-A directive retarget prevents the projection for a retained declarator.
+A directive retarget prevents the projection for a retained declarator's
+spelling (it may still give Kiln's keep-as-written verdict, below).
 An operator using-declarator or a qualified identifier using-declarator in a
 replacement list can use Kiln WP-5136's projection of a directive whose
 entire nominee moves. Kiln certifies the complete post-image nomination
@@ -4456,8 +4457,10 @@ retained function or variable declarator that would acquire a leading `::`
 asks Kiln's `respell_out_of_line_in_place` at its written position, with the
 planned whole renames of the moved root openings of its namespace, as a moving
 one does (WP-252). The returned path is written after `::`; any refusal,
-including a declaration that is no member of that namespace, refuses
-`declarator_placement_unknown`. Kiln WP-5408's verdict
+including a declaration that is no member of that namespace, refuses the
+rooted spelling `declarator_placement_unknown` (a spelling of another rung
+can still serve the site, as the written `remarks::make` of the WP-250
+reduction does). Kiln WP-5408's verdict
 `RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage)`, from that
 query or from the projection's rooted `respell_admissible`, is not a
 refusal. When that refusal stands and the plan has directive retargets, the
