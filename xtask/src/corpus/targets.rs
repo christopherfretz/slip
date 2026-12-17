@@ -2136,19 +2136,19 @@ mod tests {
             "support.stay-sys",
             "support.stay-vocab",
             "support.rename-sys",
-            "object.rename-yaml",
             "lib-support-slice",
             "lib-ir-slice",
         ] {
             assert_eq!(target(&targets, name).state, "planned", "{name}");
         }
-        // A-series children and B1 keep broad ownership and stay parked until
-        // narrowed at fan-out.
+        // A-series children, B1, and B7 keep broad ownership and stay parked
+        // until narrowed at fan-out.
         for name in [
             "adt",
             "ir-small",
             "leaves",
             "object",
+            "object.rename-yaml",
             "debuginfo",
             "analysis",
             "passes",
@@ -2159,6 +2159,17 @@ mod tests {
             assert_eq!(t.state, "parked", "{name}");
             assert_eq!(t.why.as_deref(), Some("narrowed at fan-out"), "{name}");
             assert_eq!(t.until.as_deref(), Some("narrowed at fan-out"), "{name}");
+        }
+        // Every target inheriting broad `src/llvm` ownership must be parked
+        // so it cannot trip the run-level closure check on uncompiled subtrees.
+        for t in &targets {
+            if t.owned.iter().any(|o| o == "src/llvm") {
+                assert_eq!(
+                    t.state, "parked",
+                    "{} carries broad src/llvm ownership and must be parked",
+                    t.name
+                );
+            }
         }
         // B5 waits for the `only` directive: no run may record support's
         // migration under its name.

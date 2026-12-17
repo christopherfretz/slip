@@ -2516,7 +2516,7 @@ migration and compares them test by test (WP-399, generalising WP-364's
   configure stamp, which a row change without a reconfigure leaves
   behind), the real path and content digest of `cc`, `c++`, `cmake` and
   `make`, the C++ compiler's `--version` and `#include <...>` search list,
-  the test binaries in order, any `closure_targets` in order, and the cache's version (`version 2`); the whole key text is
+  the test binaries in order, any `closure_targets` in order, and the cache's version (`version 3`, bumped for whole-archive static-library link checks); the whole key text is
   compared, not only its digest. A new entry removes the entries of the
   same tests under other keys. A corpus without a fetch stamp is not
   cached; `--fresh-baseline` does not reuse. Known limits, not detected:

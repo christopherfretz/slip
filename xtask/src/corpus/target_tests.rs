@@ -38,7 +38,7 @@ use crate::slip_run;
 
 /// The first line of a baseline cache key: bump it when what a baseline
 /// records, or how it is built or run, changes.
-pub const CACHE_VERSION: &str = "slip-baseline-cache 2";
+pub const CACHE_VERSION: &str = "slip-baseline-cache 3";
 
 /// The outcomes of a unit that verify accepted or that the migration did not
 /// edit: a test difference in a binary made only of such units (and of
@@ -879,14 +879,14 @@ fn build_baseline(
             && let Some(spec) = extra_links.get(i).and_then(Option::as_ref)
         {
             say(out, &format!("baseline: linking {} (whole-archive)", ex.name));
-            run.link_static_target(side, spec, &mut built)?;
+            let link_wall_ns = run.link_static_target(side, spec, &mut built)?;
             say(
                 out,
                 &format!(
                     "baseline: {} link {} in {:.0}s",
                     ex.name,
                     if built.ok { "ok" } else { "FAILED" },
-                    secs(built.measured.wall_ns)
+                    secs(link_wall_ns)
                 ),
             );
         }
@@ -1833,14 +1833,14 @@ fn after_migration(
                 && let Some(spec) = closure::static_link_spec(&model, &cl.name, &t.tests)?
             {
                 say(out, &format!("migrated: linking {} (whole-archive)", cl.name));
-                a.run.link_static_target(a.migr, &spec, &mut built)?;
+                let link_wall_ns = a.run.link_static_target(a.migr, &spec, &mut built)?;
                 say(
                     out,
                     &format!(
                         "migrated: {} link {} in {:.0}s",
                         cl.name,
                         if built.ok { "ok" } else { "FAILED" },
-                        secs(built.measured.wall_ns)
+                        secs(link_wall_ns)
                     ),
                 );
             }
@@ -2268,6 +2268,20 @@ mod tests {
         assert!(!old_dir.exists(), "the stale entry of the same tests is reaped");
         assert!(kept.is_dir(), "another test list's entry stays");
         assert_eq!(cache_lookup(&root, &old, &tests), Ok(None));
+        assert_eq!(cache_lookup(&root, &new, &tests), Ok(Some(bins.clone())));
+        // A baseline cached under an older CACHE_VERSION (before whole-archive
+        // link verification for static closure targets) must not be reused.
+        let v2_text = new.text.replacen(CACHE_VERSION, "slip-baseline-cache 2", 1);
+        assert_ne!(v2_text, new.text);
+        let suffix = new.dir.split_once('-').unwrap().1;
+        let v2_rest = content_digest(v2_text.as_bytes()).to_string();
+        let v2 = CacheKey { dir: format!("{}-{suffix}", &v2_rest[..16]), text: v2_text };
+        assert_ne!(v2.dir, new.dir);
+        let v2_dir = cache_store(&root, &v2, &bins).unwrap();
+        assert_eq!(cache_lookup(&root, &new, &tests), Ok(None));
+        let new_dir = cache_store(&root, &new, &bins).unwrap();
+        assert!(!v2_dir.exists(), "the stale v2 entry of the same tests is reaped");
+        assert!(new_dir.is_dir());
         assert_eq!(cache_lookup(&root, &new, &tests), Ok(Some(bins)));
     }
 

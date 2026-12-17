@@ -762,13 +762,14 @@ impl Run<'_> {
     /// Links a `STATIC_LIBRARY` target `--whole-archive` with its closure's
     /// static archives and external libraries into a scratch shared object with
     /// `-Wl,--no-undefined`, merging the link's timing/usage and any link
-    /// failure into `built` (`spec/harness.md` §6.6.3).
+    /// failure into `built` (`spec/harness.md` §6.6.3) and returning the link
+    /// step's own wall time in nanoseconds.
     pub(crate) fn link_static_target(
         &self,
         side: &Side,
         spec: &closure::StaticLinkSpec,
         built: &mut Built,
-    ) -> Result<(), String> {
+    ) -> Result<u64, String> {
         let layout = side.layout();
         let part = file_part(&spec.target);
         let log = side.file(&format!("{part}.link.log"));
@@ -838,7 +839,7 @@ impl Run<'_> {
                 None,
             ));
         }
-        Ok(())
+        Ok(wall_ns)
     }
 
     /// Runs `target`'s `binary` once with a JSON report, measured; `n`
