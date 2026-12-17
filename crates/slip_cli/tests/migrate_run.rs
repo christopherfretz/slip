@@ -3021,6 +3021,9 @@ mod wp217_placement;
 #[path = "migrate_run/split_moving_declarators.rs"]
 mod split_moving_declarators;
 
+#[path = "migrate_run/pair_presence.rs"]
+mod pair_presence;
+
 #[path = "migrate_run/s2_linkage_identity.rs"]
 mod s2_linkage_identity;
 
