@@ -65,10 +65,12 @@ fn rejected_mains(gate: &Value) -> Vec<String> {
 }
 
 #[test]
-fn wp250_rooted_declarator_after_a_template_argument_list_is_not_emitted() {
-    // `using namespace legacy::only_movers` is retargeted. A new leading
-    // `::` on `remarks::make` would read `Expected<P> ::legacy::...`, which
-    // continues the return type's nested-name and does not parse.
+fn wp250_rooted_declarator_that_does_not_parse_never_reaches_the_patch() {
+    // `using namespace legacy::only_movers` is retargeted, and the requalifier
+    // roots `remarks::make` without an exact-site proof: `Expected<P>
+    // ::legacy::remarks::make()` continues the return type's nested-name and
+    // does not parse. The gate rejects `main.cpp` before anything publishes;
+    // `other.cpp` still moves.
     let api = "#pragma once
 namespace legacy {
 namespace only_movers {
@@ -99,16 +101,16 @@ int z() { return legacy::only_movers::mover() + legacy::remarks::moved_remark();
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert!(!patch.contains("> ::"), "{patch}");
-    // The definition keeps its spelling: no line of it is removed.
     assert!(!patch.contains(&format!("-{}", DEFINITION.trim_end())), "{patch}");
     assert!(patch.contains("acme::remarks::moved_remark()"), "{patch}");
-    // Every gate read the image and rejected nothing: no freeze was needed.
     let gates = gates(&summary);
-    assert!(!gates.is_empty(), "{summary:?}");
-    for gate in gates {
-        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)), "{gate:?}");
-        assert!(rejected_mains(gate).is_empty(), "{gate:?}");
-    }
+    let first = gates.first().expect("a gate ran");
+    assert_eq!(rejected_mains(first).len(), 1, "{first:?}");
+    assert!(rejected_mains(first)[0].ends_with("main.cpp"), "{first:?}");
+    let repaired = get_u64(first, "pins_added").unwrap() + get_u64(first, "frozen_added").unwrap();
+    assert!(repaired > 0, "{first:?}");
+    let last = gates.last().unwrap();
+    assert!(rejected_mains(last).is_empty(), "{last:?}");
 }
 
 /// `main.cpp` reads `moved_remark` through a read-only header no edit can

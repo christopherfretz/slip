@@ -2838,10 +2838,9 @@ the loop ends. When no repair is left, the run stops `verify_rejected` and
 withholds the whole edit set; this is the last resort. The round's
 `publication` object reports `checked`, `verify_round`, `rejected` (observer
 and main file), `nomination_only`, `unverified`, `pins_added` and
-`frozen_added`. A rooted (`::`-led) respelling of a function or variable
-declarator-id needs Kiln's exact-site proof on either side, because a new
-leading `::` can continue the nested-name of a type before it
-(`Expected<T> ::ns::f()`).
+`frozen_added`. A rooted (`::`-led) respelling of a retained declarator-id
+written without Kiln's exact-site proof can continue the nested-name of the
+type before it (`Expected<T> ::ns::f()`) and not parse: the gate contains it.
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 

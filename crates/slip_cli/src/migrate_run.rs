@@ -1069,80 +1069,82 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // freeze it, and plan again. A judged image was verified already.
         let blocked = (pair_blocked || stringized_blocked) && stop_reason != "continue";
         let mut gate = None;
-        if stop_reason != "continue" && !blocked && edit_set.state == SetState::Accepted {
-            if final_judged.is_none() {
-                let basis = judge::Basis {
-                    store: &store,
-                    plan: &plan,
-                    plan_id,
-                    selected: &selected,
-                    selection: &sel_indices,
-                    withheld: &withheld,
-                    request: (transform_id, &transform),
-                    round,
-                    args: a,
-                    ordinary: &edit_set,
-                    directive_fallback: &fallback,
-                    tracks: &tracks,
-                    retained: &retained,
-                    heads: &heads,
-                };
-                let checked = basis.publication(
-                    edit_set_id,
-                    &edit_set,
-                    || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
-                    &mut judge_driver,
-                    err,
-                )?;
-                let mut record = GateRecord::default();
-                if let Some(verdict) = &checked.verdict {
-                    record.checked = true;
-                    record.verify_round = verdict.verify_round;
-                    record.unverified = verdict.unverified;
-                    record.nomination_only = verdict.nomination_only.len() as u64;
-                    for observer in verdict.rejected.keys() {
-                        if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
-                            record.rejected.insert(*observer, track.main_path.clone());
-                            track.refuse(publication::FROZEN_CAUSE.to_owned());
-                        }
+        if stop_reason != "continue"
+            && !blocked
+            && edit_set.state == SetState::Accepted
+            && final_judged.is_none()
+        {
+            let basis = judge::Basis {
+                store: &store,
+                plan: &plan,
+                plan_id,
+                selected: &selected,
+                selection: &sel_indices,
+                withheld: &withheld,
+                request: (transform_id, &transform),
+                round,
+                args: a,
+                ordinary: &edit_set,
+                directive_fallback: &fallback,
+                tracks: &tracks,
+                retained: &retained,
+                heads: &heads,
+            };
+            let checked = basis.publication(
+                edit_set_id,
+                &edit_set,
+                || build_declared(&rule, &ownership, &fold_out, &store, &strict_surveys),
+                &mut judge_driver,
+                err,
+            )?;
+            let mut record = GateRecord::default();
+            if let Some(verdict) = &checked.verdict {
+                record.checked = true;
+                record.verify_round = verdict.verify_round;
+                record.unverified = verdict.unverified;
+                record.nomination_only = verdict.nomination_only.len() as u64;
+                for observer in verdict.rejected.keys() {
+                    if let Some(track) = tracks.iter_mut().find(|t| t.observer == *observer) {
+                        record.rejected.insert(*observer, track.main_path.clone());
+                        track.refuse(publication::FROZEN_CAUSE.to_owned());
                     }
                 }
-                match &checked.verdict {
-                    Some(verdict) if !verdict.rejected.is_empty() => {
-                        let last_round = round == a.max_rounds + growth_rounds + gate_rounds;
-                        let mains: BTreeMap<_, _> =
-                            tracks.iter().map(|t| (t.observer, t.main_path.clone())).collect();
-                        let repairs = publication::repairs(
-                            &edit_set,
-                            &checked.image.1,
-                            verdict,
-                            (&pins.adopted, &fold_out.stay_set),
-                            &frozen,
-                            &mains,
-                            (round, last_round),
-                        );
-                        if repairs.is_empty() {
-                            "verify_rejected".clone_into(&mut stop_reason);
-                        } else {
-                            record.pins_added = repairs.pins.len() as u64;
-                            record.frozen_added = repairs.frozen.len() as u64;
-                            pins_added += record.pins_added;
-                            frozen_added += record.frozen_added;
-                            for key in &repairs.pins {
-                                pinned_by.entry(*key).or_insert_with(|| {
-                                    BTreeSet::from([publication::FROZEN_CAUSE.to_owned()])
-                                });
-                            }
-                            pins.adopted.extend(repairs.pins);
-                            frozen.extend(repairs.frozen);
-                            gate_rounds += 1;
-                            "continue".clone_into(&mut stop_reason);
-                        }
-                    }
-                    _ => final_judged = Some(checked.image),
-                }
-                gate = Some(record);
             }
+            match &checked.verdict {
+                Some(verdict) if !verdict.rejected.is_empty() => {
+                    let last_round = round == a.max_rounds + growth_rounds + gate_rounds;
+                    let mains: BTreeMap<_, _> =
+                        tracks.iter().map(|t| (t.observer, t.main_path.clone())).collect();
+                    let repairs = publication::repairs(
+                        &edit_set,
+                        &checked.image.1,
+                        verdict,
+                        (&pins.adopted, &fold_out.stay_set),
+                        &frozen,
+                        &mains,
+                        (round, last_round),
+                    );
+                    if repairs.is_empty() {
+                        "verify_rejected".clone_into(&mut stop_reason);
+                    } else {
+                        record.pins_added = repairs.pins.len() as u64;
+                        record.frozen_added = repairs.frozen.len() as u64;
+                        pins_added += record.pins_added;
+                        frozen_added += record.frozen_added;
+                        for key in &repairs.pins {
+                            pinned_by.entry(*key).or_insert_with(|| {
+                                BTreeSet::from([publication::FROZEN_CAUSE.to_owned()])
+                            });
+                        }
+                        pins.adopted.extend(repairs.pins);
+                        frozen.extend(repairs.frozen);
+                        gate_rounds += 1;
+                        "continue".clone_into(&mut stop_reason);
+                    }
+                }
+                _ => final_judged = Some(checked.image),
+            }
+            gate = Some(record);
         }
         let macro_edits = macro_edits_by_tier(&edit_set);
         let fold_count =
@@ -2554,30 +2556,31 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         fields.extend(judge_fields(judge));
     }
     if let Some(gate) = &rs.publication {
-        let rejected = gate
-            .rejected
-            .iter()
-            .map(|(observer, main)| {
-                json_obj(vec![
-                    ("observer", Value::Str(observer.to_string())),
-                    ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
-                ])
-            })
-            .collect();
-        fields.push((
-            "publication",
-            json_obj(vec![
-                ("checked", Value::Bool(gate.checked)),
-                ("verify_round", json_u64(gate.verify_round)),
-                ("rejected", Value::Array(rejected)),
-                ("nomination_only", json_u64(gate.nomination_only)),
-                ("unverified", json_u64(gate.unverified)),
-                ("pins_added", json_u64(gate.pins_added)),
-                ("frozen_added", json_u64(gate.frozen_added)),
-            ]),
-        ));
+        fields.push(("publication", publication_json(gate)));
     }
     json_obj(fields)
+}
+
+fn publication_json(gate: &GateRecord) -> Value {
+    let rejected = gate
+        .rejected
+        .iter()
+        .map(|(observer, main)| {
+            json_obj(vec![
+                ("observer", Value::Str(observer.to_string())),
+                ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
+            ])
+        })
+        .collect();
+    json_obj(vec![
+        ("checked", Value::Bool(gate.checked)),
+        ("verify_round", json_u64(gate.verify_round)),
+        ("rejected", Value::Array(rejected)),
+        ("nomination_only", json_u64(gate.nomination_only)),
+        ("unverified", json_u64(gate.unverified)),
+        ("pins_added", json_u64(gate.pins_added)),
+        ("frozen_added", json_u64(gate.frozen_added)),
+    ])
 }
 
 fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
