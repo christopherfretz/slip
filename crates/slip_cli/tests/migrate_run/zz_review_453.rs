@@ -103,7 +103,7 @@ fn zz_review_453_template_argument_shapes_link_against_unseen_provider() {
 }
 
 /// A single-entity relocation of the #269 shape through `slip verify`.
-/// The namespace-rule variant is refused (wp453_verifier_rejects_...);
+/// The namespace-rule variant is refused (`wp453_verifier_rejects_an_injected_external_signature_change`);
 /// the same move spelled as an entity rule must be refused too.
 #[test]
 fn zz_review_453_verify_entity_relocate_of_parameter_type() {
