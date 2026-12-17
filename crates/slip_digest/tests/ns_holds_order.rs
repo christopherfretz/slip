@@ -736,8 +736,8 @@ fn wp251_implicit_std_extended_by_written_std_stays_in_e_k() {
 /// namespace, with the entities the rule made as the moved declarations.
 /// Nothing looks a moved declaration up through `using namespace legacy;`:
 /// clear. A lookup through it that reaches the owned `acme` (through the
-/// dependency's own directive) has a witness. A dependent call through it is
-/// one Kiln cannot answer exactly, and never clears.
+/// dependency's own directive) has a witness, a template's definition-time
+/// one included. A lookup Kiln cannot answer exactly never clears.
 #[test]
 fn wp255_nomination_witnesses_are_kiln_s_answer() {
     use slip_digest::NominationWitnesses;
@@ -773,5 +773,20 @@ fn wp255_nomination_witnesses_are_kiln_s_answer() {
         routed,
         &format!("{MEMBER}{DIRECTIVE}template <class T> int u(T t) {{ return g(t); }}\n"),
     );
-    assert!(matches!(dependent, NominationWitnesses::Unknown(_)), "{dependent:?}");
+    assert!(matches!(dependent, NominationWitnesses::Witnessed(n) if n > 0), "{dependent:?}");
+    // A defaulted comparison's member lookup reaches the moved `operator==`
+    // through the directive and records no candidates: Kiln cannot answer.
+    let defaulted = answer(
+        routed,
+        "struct V { int x; };\n\
+         namespace acme { constexpr bool operator==(V, long) { return false; } }\n\
+         namespace other { struct W {}; constexpr bool operator==(W, W) { return true; } }\n\
+         using namespace legacy;\n\
+         struct P { other::W w; constexpr bool operator==(const P &) const = default; };\n\
+         static_assert(P{} == P{});\n",
+    );
+    assert!(
+        matches!(&defaulted, NominationWitnesses::Unknown(r) if !r.is_empty()),
+        "{defaulted:?}"
+    );
 }
