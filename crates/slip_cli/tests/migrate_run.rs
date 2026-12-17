@@ -939,7 +939,7 @@ fn run_migrate_plan(
                 && let Some(name) = p.file_name().and_then(|n| n.to_str())
                 && !only.contains(&name)
             {
-                args.push("--readonly".into());
+                args.push("--unobserved".into());
                 args.push(p.into());
             }
         }
@@ -1300,26 +1300,20 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
         let bytes = store.latest_run_of_round(&plan_id, Phase::Map, 0).unwrap().unwrap();
         RunRecord::from_bytes(&bytes).unwrap().run.started_unix_ns
     };
-    // Narrowing `--only` narrows ownership (excluding `healthy.cpp`), so the
-    // first narrowed run refreshes round-0 shards and the repeat reuses them.
-    let run_narrow = || {
-        run_migrate_plan(
-            root,
-            src,
-            "--plan",
-            same_plan,
-            &files,
-            Some(DESIGN_11_INSTANTIATION_STAYS),
-            None,
-        )
-    };
-    let _seed_narrow = run_narrow();
-    let narrow_started = survey_started();
-    let readers = run_narrow();
+    let first_started = survey_started();
+    let readers = run_migrate_plan(
+        root,
+        src,
+        "--plan",
+        same_plan,
+        &files,
+        Some(DESIGN_11_INSTANTIATION_STAYS),
+        None,
+    );
     let survey = get_field(get_field(&readers, "phases").unwrap(), "survey").unwrap();
     assert_eq!(get_u64(survey, "peak_rss_max"), Some(0), "both surveys are reused");
     assert_eq!(get_u64(survey, "peak_rss_sum"), Some(0));
-    assert_eq!(survey_started(), narrow_started);
+    assert_eq!(survey_started(), first_started);
     assert_eq!(get_str(&readers, "plan_state"), Some("complete"));
     assert_eq!(get_str(&readers, "stop_reason"), Some("refusal_free"));
     let [round] = rounds_of(&readers) else { panic!("expected one map round") };

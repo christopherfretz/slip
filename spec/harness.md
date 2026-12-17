@@ -1994,14 +1994,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   macro whose name a refused site's `macro` carries, by name: one line for a
   macro's many sites (WP-373).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
-  `--readonly`, and `--rebuilt` resolve under `<corpus>` (`$SLIP_CORPUS_DIR`
-  or `.corpus/<corpus>/`). For `llvm`, defaults match `[lib-support-slice]`
-  so the run satisfies the run-level closure check (`spec/migrate.md` §9):
-  `--only llvm/lib/Support/ --only llvm/lib/Demangle/`,
+  `--readonly`, `--rebuilt`, and `--unobserved` resolve under `<corpus>`
+  (`$SLIP_CORPUS_DIR` or `.corpus/<corpus>/`). For `llvm`, defaults match
+  `[lib-support-slice]` so the run satisfies the run-level closure check
+  (`spec/migrate.md` §9): `--only llvm/lib/Support/ --only llvm/lib/Demangle/`,
   `--owned src/llvm/include/llvm/{ADT,Config,Demangle,Support}` and
-  `src/llvm/lib/{Demangle,Support}`, `--readonly src/llvm/lib/Support/{BLAKE3,rpmalloc}`
-  (when `--owned` is also defaulted), and `--rebuilt build` when
-  `<corpus>/build` exists. `src/` is strictly read-only; if `<corpus>` itself
+  `src/llvm/lib/{Demangle,Support}`,
+  `--readonly src/llvm/lib/Support/{BLAKE3,rpmalloc}`,
+  `--unobserved src/llvm/lib/Support/{Windows,BLAKE3,rpmalloc}` (when `--owned`
+  is also defaulted), and `--rebuilt build` when `<corpus>/build` exists. `src/` is strictly read-only; if `<corpus>` itself
   is read-only, scratch stores and intermediate files are written under
   `$CARGO_TARGET_DIR/tmp/corpus-migrate/<corpus>/` (or
   `target/tmp/corpus-migrate/<corpus>/`) and removed on completion unless
@@ -2277,8 +2278,10 @@ in `verified_by_outcome`.
   refused on any other state); the selection,
   `tests` (test binaries: the union of their link closures) or `only`
   (substrings of a unit's path), never both, neither selecting every unit of
-  the database; `owned`, `readonly`, `rebuilt` (as `corpus migrate`'s flags,
-  with its defaults when empty); `max_rounds` (default 8), `jobs`; `policy`
+  the database; `owned`, `readonly`, `rebuilt`, `unobserved` (as `corpus migrate`'s
+  flags, with its defaults when empty; `unobserved` lists owned paths outside
+  the configurations the compile database observes, left untouched and reported
+  in the summary and on the curve line); `max_rounds` (default 8), `jobs`; `policy`
   (a policy file relative to the repository, `spec/migrate.md` §7); the
   witnesses `moved` and `stayed`; `budget_minutes`, `budget_rss_gb`. Strings,
   arrays of strings and non-negative integers only; a line that is neither

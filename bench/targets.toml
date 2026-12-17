@@ -14,8 +14,10 @@
 #   only          substrings of a unit's path: the selection of a target
 #                 without tests (one or the other, never both; neither selects
 #                 every unit of the database)
-#   owned, readonly, rebuilt   as `corpus migrate`'s flags, relative to the
-#                 corpus directory
+#   owned, readonly, rebuilt, unobserved   as `corpus migrate`'s flags, relative to the
+#                 corpus directory; `unobserved` names owned paths outside the
+#                 configurations this compile database observes (left untouched
+#                 and listed in the summary and curve line)
 #   tier          landing | daily | nightly | weekly | manual
 #   state         planned | bring-up | met | parked
 #   max_rounds    `--max-rounds` (default 8)
@@ -61,6 +63,11 @@ readonly = [
     "src/llvm/lib/Support/BLAKE3",
     "src/llvm/lib/Support/rpmalloc",
 ]
+unobserved = [
+    "src/llvm/lib/Support/Windows",
+    "src/llvm/lib/Support/BLAKE3",
+    "src/llvm/lib/Support/rpmalloc",
+]
 rebuilt = ["build"]
 tier = "manual"
 state = "planned"
@@ -73,6 +80,7 @@ owned = [
     "src/llvm/lib/IR",
 ]
 readonly = []
+unobserved = []
 tier = "manual"
 state = "planned"
 
