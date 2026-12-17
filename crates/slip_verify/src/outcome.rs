@@ -93,6 +93,41 @@ pub struct Image<'a> {
     pub counters: &'a [Counter],
 }
 
+/// The kind of the nomination `f` is a difference on, if it is one
+/// (WP-250): a `removed`, `added` or `changed` finding whose key is, in
+/// each image that holds it, a key whose every unit is a using-directive
+/// or a namespace alias (Kiln's key kinds). Such a difference is never
+/// waived: what a nomination brings into lookup reaches readers this
+/// comparison does not see (`revisit7/s2-using-directive`). It is
+/// counted, so a run can see what the class costs.
+fn nomination(
+    f: &Finding,
+    pre: &[(Digest, KeyKind)],
+    post: &[(Digest, KeyKind)],
+) -> Option<KeyKind> {
+    let key = f.key?;
+    let kind = |image: &[(Digest, KeyKind)]| {
+        image.binary_search_by(|(k, _)| k.cmp(&key)).ok().map(|i| image[i].1)
+    };
+    match f.kind {
+        FindingKind::Removed => kind(pre),
+        FindingKind::Added => kind(post),
+        FindingKind::Changed => kind(pre).filter(|k| kind(post) == Some(*k)),
+        _ => None,
+    }
+}
+
+/// How many of `findings` are differences on a nomination, given each
+/// image's nomination keys (`slip_digest::Output::nomination_keys`,
+/// ascending by key): the counter `verify.findings.nominations`.
+pub fn nominations(
+    findings: &[Finding],
+    pre: &[(Digest, KeyKind)],
+    post: &[(Digest, KeyKind)],
+) -> u64 {
+    findings.iter().filter(|f| nomination(f, pre, post).is_some()).count() as u64
+}
+
 /// Why an observer is not `verified-by-outcome`: the first rule that
 /// fails, in the order R5, R1, R2, R3, R4.
 #[derive(Clone, Debug, PartialEq, Eq)]
