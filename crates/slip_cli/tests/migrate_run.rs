@@ -587,7 +587,8 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         assert_eq!(*pre, post, "source file {} was mutated!", p.display());
     }
 
-    // The mixed namespace pins first. ABI replay then rejects the P13 image.
+    // The mixed namespace pins first. ABI replay then freezes the P13 observer
+    // via S8 so CrClass stays while ok_tu.cpp still migrates.
     assert!(rounds_dir.join("round-1.json").is_file());
     assert!(rounds_dir.join("round-2.json").is_file());
     let r1 = json::parse(&fs::read(rounds_dir.join("round-1.json")).unwrap()).unwrap();
@@ -600,11 +601,12 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(get_u64(&r1, "pins_added").unwrap_or(0) >= 1);
     assert_eq!(get_str(&r2, "stop_reason"), Some("continue"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
-    assert_eq!(get_u64(&r2, "pins_added"), Some(1), "only CrClass must be pinned");
+    assert_eq!(get_u64(&r2, "pins_added"), Some(0), "P13 observer freezes via S8 without pinning");
+    assert_eq!(get_u64(&r2, "frozen_added"), Some(1), "only clang_rejected_tu.cpp must freeze");
     let r3 = json::parse(&fs::read(rounds_dir.join("round-3.json")).unwrap()).unwrap();
     assert_eq!(get_str(&r3, "stop_reason"), Some("refusal_free"));
     assert_eq!(site_fields(&r1), site_fields_of(&[("stay_not_honoured", 1)], &[], 0, [0, 1, 1]));
-    assert_eq!(site_fields(&r2), site_fields_of(&[("abi_linkage", 1)], &[], 0, [1, 0, 0]));
+    assert_eq!(site_fields(&r2), site_fields_of(&[("abi_linkage", 1)], &[], 0, [0, 0, 0]));
     assert_eq!(site_fields(&r3), site_fields_of(&[], &[], 0, [0, 0, 0]));
 
     // Patch and VFS overlay were written in exact expected formats.
@@ -2399,12 +2401,14 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_clang_and_verify() {
     assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("refused"));
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
     assert!(get_str(&summary, "overlay").is_none());
     assert!(strs(&summary, "changed_files").is_empty());
     assert_eq!(get_field(unit(&summary, "/u.cpp"), "edited"), Some(&Value::Bool(false)));
-    let pins = fs::read_to_string(migrate_store.join("pins-explain.1")).unwrap();
-    assert!(pins.contains("classes=abi_linkage"), "{pins}");
+    let frozen = get_field(&summary, "frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 1, "P13 observer must be contained via S8 freeze: {summary:?}");
+    let stay = fs::read_to_string(migrate_store.join("stay-explain.2")).unwrap();
+    assert!(stay.contains("S8\tfrozen\tlegacy::V\t"), "{stay}");
     let reason = fs::read_to_string(migrate_store.join("abi-explain.1")).unwrap();
     assert!(reason.contains("post-image ABI parse failed"), "{reason}");
     assert!(!decl_path.exists());

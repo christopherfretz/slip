@@ -292,9 +292,11 @@ fn verify(
     report.identities(pass.identities.clone());
     let last = verify_cmd::last_shards(&summary.run);
     let mut ownership_fold = OwnershipFolder::new(store);
+    let mut all_selected_ok = input.selected.len() == input.plan.observers.len();
     for (k, &i) in input.selected.iter().enumerate() {
         if !pass.ok[k] {
             // Unparsed: counted by the result, no state in the report.
+            all_selected_ok = false;
             continue;
         }
         let (o, position) = (&input.plan.observers[i], i as u64);
@@ -312,15 +314,17 @@ fn verify(
                 Some(&mut report),
             )
             .map_err(command_error)?;
+            all_selected_ok &= shard.as_ref().is_some_and(|s| s.outcome.status == Status::Ok)
+                && matches!(map, Some(slip_verify::run::MapShard::Read { status: Status::Ok, .. }));
             ownership_fold
                 .add_observer(&mut report, position, &o.id, &o.main.path, shard.as_ref(), map)
                 .map_err(|e| CommandError::Input(format!("check: {e}")))?;
             report.directory_at(position, &o.command.directory);
+        } else if let Some(map) = map_shard(store, &input.plan_id, input.round, &o.id)? {
+            report.add_unchanged_at(position, &o.id, &o.main.path, &map);
         } else {
-            match map_shard(store, &input.plan_id, input.round, &o.id)? {
-                Some(map) => report.add_unchanged_at(position, &o.id, &o.main.path, &map),
-                None => report.add_at(position, &o.id, &o.main.path, None, None),
-            }
+            all_selected_ok = false;
+            report.add_at(position, &o.id, &o.main.path, None, None);
         }
     }
     let peak = ownership_fold
@@ -331,7 +335,9 @@ fn verify(
     if report.has_rules() {
         report.set_ownership_counters(peak.counters());
     }
-    record_linkage(input, overlay, declared.1, &chosen, &mut report)?;
+    if all_selected_ok {
+        record_linkage(input, overlay, declared.1, &chosen, &mut report)?;
+    }
     record.steps.push(clock.end(run_id(&summary.run_path)));
     let _ = err.write_all(report.error_lines().as_bytes());
     if let Some(path) = input.report {

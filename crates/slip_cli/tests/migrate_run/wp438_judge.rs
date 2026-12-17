@@ -361,16 +361,20 @@ fn wp438_pins_the_guarded_pair_when_its_refold_still_does_not_parse() {
 fn wp438_default_limits_keep_an_unchecked_pair_out_of_the_final_patch() {
     let root = test_root("wp438-default-limits-pair-patch");
     let summary = run(&root, "2", &pair_with_failed_recheck(), "", PAIR_FILES);
-    // WP-453 checks the remaining candidate after the guarded pair is
-    // pinned. The deliberately failing assertion blocks publication.
+    // WP-453 checks the remaining candidate after the guarded pair pins
+    // `late_mover()`. The deliberately failing assertion in m.cpp freezes only
+    // m.cpp via S8, leaving zero edits and a clean `partial` / `refusal_free` stop.
     let held = fs::read_to_string(root.join("store/stay-explain.3")).unwrap();
     assert!(held.contains("S6\tpin\tlegacy::yaml::late_mover()\t"), "{held}");
     let reason = fs::read_to_string(root.join("store/abi-explain.3")).unwrap();
     assert!(reason.contains("post-image ABI parse failed"), "{reason}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("refused"));
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    assert!(get_str(&summary, "overlay").is_none());
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(get_str(&summary, "overlay").is_none(), "{summary:?}");
+    assert!(strs(&summary, "changed_files").is_empty(), "{summary:?}");
     assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    let frozen = get_field(&summary, "frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 1, "{summary:?}");
     assert_eq!(get_u64(&summary, "m4.rq.judge.pair_fallback"), Some(1), "{summary:?}");
     assert!(count(&summary, "m4.rq.judge.pair_pins") > 0, "{summary:?}");
 }
@@ -527,4 +531,45 @@ fn wp438_pins_a_blinded_refusal_when_the_judge_stops() {
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("m.cpp"), "broken m.cpp must not appear in final.patch:\n{patch}");
     assert!(patch.contains("late.cpp"), "late.cpp should migrate in final.patch:\n{patch}");
+}
+
+/// WP-453: even when an observer's post-image ABI parse fails in the LAST
+/// configured round (`--max-rounds 2`), freezing that observer grants its
+/// refold round so it freezes only itself and every healthy unit still
+/// publishes instead of stopping `map_incomplete` with zero changed files.
+#[test]
+fn wp438_last_round_abi_parse_failure_freezes_broken_unit_and_publishes_rest() {
+    let root = test_root("wp438-last-round-abi-freeze");
+    let summary = run_with_options(
+        &root,
+        "4",
+        PAIR_SOURCE,
+        "",
+        &[
+            (
+                "dep/yaml.h",
+                "#define OLD_YAML legacy::yaml\nnamespace OLD_YAML { struct Node {}; void retained(); }\n",
+            ),
+            PAIR_FILES[1],
+        ],
+        &["--max-rounds", "2"],
+    );
+    let reason = fs::read_to_string(root.join("store/abi-explain.2")).unwrap();
+    assert!(reason.contains("post-image ABI parse failed"), "{reason}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("partial"), "{summary:?}");
+    let changed = strs(&summary, "changed_files");
+    assert!(
+        !changed.iter().any(|p| p.ends_with("/m.cpp")),
+        "broken m.cpp must stay frozen and unedited: {changed:?}"
+    );
+    assert!(
+        changed.iter().any(|p| p.ends_with("/late.cpp")),
+        "healthy late.cpp must still publish even when m.cpp froze in the last round: {changed:?}"
+    );
+    let frozen = get_field(&summary, "frozen_observers").unwrap().as_array().unwrap();
+    assert_eq!(frozen.len(), 1, "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("m.cpp"), "{patch}");
+    assert!(patch.contains("late.cpp"), "{patch}");
 }

@@ -15331,10 +15331,7 @@ fn wp291_render_qualified_anonymous_union_member_is_not_parsed() {
         let Some((verify_cli::Outcome::Rejected(rejection), work)) = &shared.outcome else {
             panic!("expected one verify rejection: {:?}", shared.outcome);
         };
-        assert_eq!(
-            rejection.lines,
-            ["abi post-image ABI parse failed", "observers not_parsed=1", "verdict not_verified"]
-        );
+        assert_eq!(rejection.lines, ["observers not_parsed=1", "verdict not_verified"]);
         let report =
             slip_model::json::parse(&std::fs::read(work.join("rep.json")).unwrap()).unwrap();
         let [row] = report.get("not_verified").and_then(slip_model::json::Value::as_array).unwrap()

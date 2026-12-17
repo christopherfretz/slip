@@ -820,17 +820,30 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
 
         // Reduce round shards into an EditSet via product reduce_round.
+        // When every observer has been frozen out due to post-image ABI parse
+        // failures, there are no active edits to publish; represent that as a
+        // refusal-free `NoEdit` set rather than `reduce_round(&[])`'s blocking
+        // `NoObserver` (`pin_none`).
         let threads = a.run.jobs.unwrap_or(1).max(1);
-        let (mut edit_set_id, mut edit_set, _) = reduce_round(
-            &store,
-            plan_id,
-            &plan,
-            round,
-            &active_indices,
-            (transform_id, &transform),
-            threads,
-        )
-        .map_err(crate::transform::failure)?;
+        let (mut edit_set_id, mut edit_set) = if active_indices.is_empty() {
+            let empty = empty_frozen_edit_set(plan_id, round, transform_id, basis_id);
+            let id = store
+                .publish_object(Object::EditSet, &empty.to_bytes())
+                .map_err(|e| commands::store_failure(store.root(), &e))?;
+            (id, empty)
+        } else {
+            let (id, set, _) = reduce_round(
+                &store,
+                plan_id,
+                &plan,
+                round,
+                &active_indices,
+                (transform_id, &transform),
+                threads,
+            )
+            .map_err(crate::transform::failure)?;
+            (id, set)
+        };
 
         let mut judge_counts = judge::Counts::default();
         final_judged = None;
@@ -991,7 +1004,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 store: &store,
                 plan: plan_id,
                 round,
-                mode: crate::abi::Mode::Plan(&subjects),
+                mode: crate::abi::Mode::Plan(&subjects, &abi_frozen),
                 complete: selected.len() == plan.observers.len()
                     && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile),
                 declared: &declared,
@@ -1011,6 +1024,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     if let Some(track) = tracks.iter_mut().find(|t| t.observer == obs) {
                         track.map_failed("abi_linkage", reason.clone());
                     }
+                }
+                if abi_newly_failed {
+                    // Freezing a broken post-image observer is bounded by the
+                    // finite observer count; grant one refold round so even a
+                    // last-round parse failure contains only itself and lets
+                    // every healthy unit publish.
+                    growth_rounds += 1;
                 }
                 newly_failed |= abi_newly_failed;
                 let run_level_unassigned = findings.unassigned
@@ -1347,6 +1367,47 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         plan.closed_world,
     );
     Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+}
+
+fn empty_frozen_edit_set(plan: Digest, round: u64, transform: Digest, basis: Digest) -> EditSet {
+    EditSet {
+        scheme: slip_model::editset::SCHEME,
+        plan,
+        round,
+        transform,
+        basis,
+        state: SetState::Refused,
+        files: Vec::new(),
+        subjects: Vec::new(),
+        rules: Vec::new(),
+        edits: Vec::new(),
+        groups: Vec::new(),
+        changed: Vec::new(),
+        kept: Vec::new(),
+        unresolved: Vec::new(),
+        refusals: vec![slip_model::editset::Refusal {
+            cause: Cause::NoEdit,
+            reason: slip_model::edits::Reason::None,
+            file: None,
+            lo: 0,
+            hi: 0,
+            subject: None,
+            display: None,
+            macro_site: None,
+            other: None,
+            observers: 0,
+            first: Vec::new(),
+        }],
+        reports: Vec::new(),
+        failures: Vec::new(),
+        unparsed: Vec::new(),
+        counters: Vec::new(),
+        instances: Vec::new(),
+        unresolved_reasons: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
+        residue: Vec::new(),
+    }
 }
 
 fn plan_state(

@@ -26,7 +26,7 @@ use crate::verify_cmd::{MapRead, read_map_shard};
 use crate::worker::post::{Loaded, reads};
 
 pub(crate) enum Mode<'a> {
-    Plan(&'a BTreeSet<Digest>),
+    Plan(&'a BTreeSet<Digest>, &'a BTreeSet<Digest>),
     Verify(u64, &'a [Observer]),
 }
 
@@ -34,9 +34,13 @@ impl Mode<'_> {
     fn request(&self) -> Vec<u8> {
         let mut e = Encoder::new();
         match self {
-            Self::Plan(movers) => {
+            Self::Plan(movers, frozen) => {
                 e.bool(true).count(movers.len());
                 for id in *movers {
+                    e.digest(id);
+                }
+                e.count(frozen.len());
+                for id in *frozen {
                     e.digest(id);
                 }
             }
@@ -119,7 +123,7 @@ impl Check<'_> {
         worker.args.extend(["--abi-request".into(), request.to_string().into()]);
         let empty = BTreeSet::new();
         let (round, fallback) = match self.mode {
-            Mode::Plan(ids) => (self.round, ids),
+            Mode::Plan(ids, _) => (self.round, ids),
             Mode::Verify(round, _) => (round, &empty),
         };
         let declared = original.publish_declared(&self.declared.to_bytes()).map_err(error)?;
@@ -235,11 +239,12 @@ pub(crate) fn worker(
     params: &Params,
     request: Digest,
 ) -> Result<Shard, String> {
-    let (planning, ids) = read_request(scratch, request)?;
+    let (planning, ids, frozen_ids) = read_request(scratch, request)?;
     let observer = &job.observer;
     let declared = &params.declared;
     let image = &params.image;
     let subjects = planning.then_some(&ids);
+    let already_frozen = planning && frozen_ids.contains(&observer.id);
     let verified = !planning && ids.contains(&observer.id);
     let binding = inputs(original, job, params.pre, verified)?;
     let loaded = load_overlay(original, image)?;
@@ -295,15 +300,15 @@ pub(crate) fn worker(
                 return Err("pre-image ABI parse failed".to_owned());
             }
             with_input(unit, subject, |input| {
-                // Scope to the failing entity or its certified dependency keys
-                // first (`Some(non-empty)`), or freeze only the broken observer
-                // (`Some(empty)`); fall back to `local_movers` only when `None`.
+                // Stage 1: scope to the failing entity (`Some(non-empty)`), or
+                // freeze only the broken observer (`Some(empty)`) when not yet
+                // frozen. Stage 2: if an already-frozen observer still fails to
+                // parse (a shared header edit broke it), pin its remaining local
+                // movers instead of halting with `pin_none`.
                 let refusal = |err: &abi::AbiError| {
                     let pins = match &err.pins {
-                        Some(scoped) => scoped.clone(),
-                        None => {
-                            subjects.map(|ids| abi::local_movers(input, ids)).unwrap_or_default()
-                        }
+                        Some(scoped) if !scoped.is_empty() || !already_frozen => scoped.clone(),
+                        _ => subjects.map(|ids| abi::local_movers(input, ids)).unwrap_or_default(),
                     };
                     ("refusal", wire::refusal(&err.reason, &pins))
                 };
@@ -342,7 +347,10 @@ pub(crate) fn worker(
     Ok(receipt)
 }
 
-fn read_request(scratch: &Store, id: Digest) -> Result<(bool, BTreeSet<Digest>), String> {
+fn read_request(
+    scratch: &Store,
+    id: Digest,
+) -> Result<(bool, BTreeSet<Digest>, BTreeSet<Digest>), String> {
     let bytes = checked_blob(scratch, id)?;
     let mut d = Decoder::new(&bytes);
     let planning = d.bool().map_err(|e| e.to_string())?;
@@ -350,8 +358,16 @@ fn read_request(scratch: &Store, id: Digest) -> Result<(bool, BTreeSet<Digest>),
         .map(|_| d.digest())
         .collect::<Result<BTreeSet<_>, _>>()
         .map_err(|e| e.to_string())?;
+    let frozen = if planning {
+        (0..d.count().map_err(|e| e.to_string())?)
+            .map(|_| d.digest())
+            .collect::<Result<BTreeSet<_>, _>>()
+            .map_err(|e| e.to_string())?
+    } else {
+        BTreeSet::new()
+    };
     d.finish().map_err(|e| e.to_string())?;
-    Ok((planning, ids))
+    Ok((planning, ids, frozen))
 }
 
 fn load_overlay<'a>(store: &Store, image: &'a Image) -> Result<Option<Loaded<'a>>, String> {
