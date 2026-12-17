@@ -819,12 +819,14 @@ struct BaselineOutcome {
 }
 
 /// The baseline of every binary and extra closure target, built one after
-/// another; each test binary is run twice when it built.
+/// another; each test binary is run twice when it built, and each extra
+/// `STATIC_LIBRARY` target is linked whole-archive with `-Wl,--no-undefined`.
 fn build_baseline(
     run: &Run<'_>,
     side: &Side,
     closures: &[BinClosure],
     extras: &[ExtraClosure],
+    extra_links: &[Option<closure::StaticLinkSpec>],
     out: &mut dyn Write,
 ) -> Result<BuiltBaseline, String> {
     let mut all = Vec::new();
@@ -861,9 +863,9 @@ fn build_baseline(
         all.push((built, runs));
     }
     let mut built_extras = Vec::new();
-    for ex in extras {
+    for (i, ex) in extras.iter().enumerate() {
         say(out, &format!("baseline: building {}", ex.name));
-        let built = run.build(side, &ex.name, &ex.units)?;
+        let mut built = run.build(side, &ex.name, &ex.units)?;
         say(
             out,
             &format!(
@@ -873,6 +875,21 @@ fn build_baseline(
                 secs(built.measured.wall_ns)
             ),
         );
+        if built.ok
+            && let Some(spec) = extra_links.get(i).and_then(Option::as_ref)
+        {
+            say(out, &format!("baseline: linking {} (whole-archive)", ex.name));
+            run.link_static_target(side, spec, &mut built)?;
+            say(
+                out,
+                &format!(
+                    "baseline: {} link {} in {:.0}s",
+                    ex.name,
+                    if built.ok { "ok" } else { "FAILED" },
+                    secs(built.measured.wall_ns)
+                ),
+            );
+        }
         built_extras.push(built);
     }
     Ok(BuiltBaseline { bins: all, extras: built_extras })
@@ -1453,7 +1470,7 @@ pub fn run(
             }
         },
     };
-    let (closures_list, extra_list) = if let Some((bins, extras)) = &cached {
+    let (closures_list, extra_list, extra_links) = if let Some((bins, extras)) = &cached {
         {
             say(
                 &mut main_out,
@@ -1465,6 +1482,7 @@ pub fn run(
             (
                 bins.iter().map(|b| b.closure.clone()).collect::<Vec<_>>(),
                 extras.iter().map(|e| e.closure.clone()).collect::<Vec<_>>(),
+                Vec::new(),
             )
         }
     } else {
@@ -1479,7 +1497,13 @@ pub fn run(
                 closures(&model, &bl.build, &src_dir, &bl.src, &t.tests).map_err(Failure::Error)?;
             let extras = extra_closures(&model, &src_dir, &bl.src, &t.closure_targets)
                 .map_err(Failure::Error)?;
-            (bins, extras)
+            let links = t
+                .closure_targets
+                .iter()
+                .map(|name| closure::static_link_spec(&model, name, &t.tests))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(Failure::Error)?;
+            (bins, extras, links)
         }
     };
 
@@ -1562,7 +1586,7 @@ pub fn run(
         let worker = (cached.is_none()).then(|| {
             s.spawn(|| {
                 let mut o = Lines { out: &out, buf: Vec::new() };
-                build_baseline(&run, &base, &closures_list, &extra_list, &mut o)
+                build_baseline(&run, &base, &closures_list, &extra_list, &extra_links, &mut o)
             })
         });
         let m = migrate::run_recorded(repo, &t.corpus, &mopts, env, &record, &mut main_out);
@@ -1794,7 +1818,7 @@ fn after_migration(
         for ex in a.extras {
             let cl = &ex.closure;
             say(out, &format!("migrated: building {}", cl.name));
-            let built = a.run.build(a.migr, &cl.name, &cl.units)?;
+            let mut built = a.run.build(a.migr, &cl.name, &cl.units)?;
             say(
                 out,
                 &format!(
@@ -1805,6 +1829,21 @@ fn after_migration(
                     built.failures.len()
                 ),
             );
+            if built.ok
+                && let Some(spec) = closure::static_link_spec(&model, &cl.name, &t.tests)?
+            {
+                say(out, &format!("migrated: linking {} (whole-archive)", cl.name));
+                a.run.link_static_target(a.migr, &spec, &mut built)?;
+                say(
+                    out,
+                    &format!(
+                        "migrated: {} link {} in {:.0}s",
+                        cl.name,
+                        if built.ok { "ok" } else { "FAILED" },
+                        secs(built.measured.wall_ns)
+                    ),
+                );
+            }
             extra_sides.push(built);
         }
     }
@@ -1891,12 +1930,17 @@ fn after_migration(
         line.push_str("; ");
         line.push_str(&binary_line(b));
     }
+    let extra_status = |b: &Built| -> &'static str {
+        if b.ok {
+            "ok"
+        } else if !b.failures.is_empty() && b.failures.iter().all(|(f, _)| f.is_link) {
+            "link_failed"
+        } else {
+            "build_failed"
+        }
+    };
     for (i, ex) in a.extras.iter().enumerate() {
-        let ex_status = match extra_sides.get(i) {
-            None => "not_compared",
-            Some(b) if b.ok => "ok",
-            Some(_) => "build_failed",
-        };
+        let ex_status = extra_sides.get(i).map_or("not_compared", extra_status);
         let _ = write!(line, "; {} {}", ex.closure.name, ex_status);
     }
 
@@ -1907,7 +1951,7 @@ fn after_migration(
         .map(|(i, ex)| {
             let (ex_status, built) = match extra_sides.get(i) {
                 None => ("not_compared", Value::Null),
-                Some(b) => (if b.ok { "ok" } else { "build_failed" }, built_json(b)),
+                Some(b) => (extra_status(b), built_json(b)),
             };
             obj(vec![
                 ("name", Value::Str(ex.closure.name.clone())),
@@ -2455,6 +2499,7 @@ mod tests {
             dependencies: names(deps),
             compiled: names(src),
             artifacts: vec![format!("unittests/{name}")],
+            ..Default::default()
         };
         let model: BTreeMap<String, TargetInfo> = [
             ("t#".to_owned(), t("T", &["s#"], &["t.cpp"])),
@@ -2564,6 +2609,7 @@ mod tests {
             dependencies: names(deps),
             compiled: names(src),
             artifacts: vec![format!("lib/lib{name}.a")],
+            ..Default::default()
         };
         let model: BTreeMap<String, TargetInfo> = [
             ("sup#".to_owned(), t("LLVMSupport", &["dem#"], &["lib/Support/A.cpp"])),
@@ -2585,6 +2631,7 @@ mod tests {
             dependencies: names(deps),
             compiled: names(src),
             artifacts: vec![format!("lib/lib{name}.a")],
+            ..Default::default()
         };
         let model: BTreeMap<String, TargetInfo> = [
             ("sup#".to_owned(), t("LLVMSupport", &["dem#"], &["lib/Support/Signals.cpp"])),

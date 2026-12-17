@@ -13,6 +13,8 @@ use slip_model::json::{self, Value};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TargetInfo {
     pub name: String,
+    /// The `CMake` target type (`"EXECUTABLE"`, `"STATIC_LIBRARY"`, `"UTILITY"`, …).
+    pub target_type: String,
     /// The ids of the targets it depends on (link and build order).
     pub dependencies: Vec<String>,
     /// The sources it compiles, as the codemodel spells them (relative to
@@ -20,11 +22,28 @@ pub struct TargetInfo {
     pub compiled: Vec<String>,
     /// Its artifacts, relative to the build directory.
     pub artifacts: Vec<String>,
+    /// External library flags from `link.commandFragments` (`role == "libraries"`):
+    /// `-l…`, `-pthread`, `-L…`, and absolute shared library paths.
+    pub link_libraries: Vec<String>,
+}
+
+fn is_external_link_lib(tok: &str) -> bool {
+    if tok.starts_with("-l") || tok.starts_with("-L") || tok == "-pthread" {
+        return true;
+    }
+    if tok.starts_with('/') {
+        let ext_ok = Path::new(tok)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("so") || e.eq_ignore_ascii_case("dylib"));
+        return ext_ok || tok.to_ascii_lowercase().contains(".so.");
+    }
+    false
 }
 
 /// Reads one target object of the codemodel (`target-*.json`).
 pub fn parse_target(doc: &Value) -> Result<TargetInfo, String> {
     let name = doc.get("name").and_then(Value::as_str).ok_or("codemodel target has no name")?;
+    let target_type = doc.get("type").and_then(Value::as_str).unwrap_or_default().to_owned();
     let ids = |key: &str, field: &str| -> Vec<String> {
         doc.get(key)
             .and_then(Value::as_array)
@@ -41,11 +60,30 @@ pub fn parse_target(doc: &Value) -> Result<TargetInfo, String> {
         .filter(|s| s.get("compileGroupIndex").is_some())
         .filter_map(|s| s.get("path").and_then(Value::as_str).map(str::to_owned))
         .collect();
+    let mut link_libraries = Vec::new();
+    if let Some(frags) =
+        doc.get("link").and_then(|l| l.get("commandFragments")).and_then(Value::as_array)
+    {
+        for f in frags {
+            if f.get("role").and_then(Value::as_str) != Some("libraries") {
+                continue;
+            }
+            if let Some(text) = f.get("fragment").and_then(Value::as_str) {
+                for tok in text.split_whitespace() {
+                    if is_external_link_lib(tok) && !link_libraries.iter().any(|x| x == tok) {
+                        link_libraries.push(tok.to_owned());
+                    }
+                }
+            }
+        }
+    }
     Ok(TargetInfo {
         name: name.to_owned(),
+        target_type,
         dependencies: ids("dependencies", "id"),
         compiled,
         artifacts: ids("artifacts", "path"),
+        link_libraries,
     })
 }
 
@@ -231,6 +269,84 @@ pub fn closure_of(
     Ok(Closure { targets: cl.targets, units: cl.units, binary })
 }
 
+/// What is needed to link a `STATIC_LIBRARY` target `--whole-archive` with
+/// its closure into a shared object with `-Wl,--no-undefined`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaticLinkSpec {
+    pub target: String,
+    /// The target's own static archive, relative to the build directory.
+    pub archive: String,
+    /// Static archives of other `STATIC_LIBRARY` targets in the target's
+    /// transitive closure, relative to the build directory, sorted.
+    pub dep_archives: Vec<String>,
+    /// External library flags (`-l…`, `-pthread`, `-L…`, absolute `.so` paths),
+    /// deduplicated in stable order.
+    pub external_libs: Vec<String>,
+}
+
+/// Builds a [`StaticLinkSpec`] for `target` when it is a `STATIC_LIBRARY` in
+/// `targets`, or `Ok(None)` for any other target type (e.g. an executable or
+/// shared library, which `make` already links). `sibling_targets` names other
+/// targets in the same run (such as the target's test binaries) whose
+/// `link.commandFragments` carry external system libraries for shared
+/// dependencies.
+pub fn static_link_spec(
+    targets: &BTreeMap<String, TargetInfo>,
+    target: &str,
+    sibling_targets: &[String],
+) -> Result<Option<StaticLinkSpec>, String> {
+    let Some((root_id, root)) = targets.iter().find(|(_, t)| t.name == target) else {
+        return Err(format!("the build has no target `{target}`"));
+    };
+    if root.target_type != "STATIC_LIBRARY" {
+        return Ok(None);
+    }
+    let archive = root
+        .artifacts
+        .first()
+        .cloned()
+        .ok_or_else(|| format!("codemodel: static library `{target}` has no artifact"))?;
+    let members = closure(targets, target)?;
+    let mut dep_archives = BTreeSet::new();
+    let mut external_libs = Vec::new();
+    let mut push_libs = |libs: &[String]| {
+        for lib in libs {
+            if !external_libs.iter().any(|x| x == lib) {
+                external_libs.push(lib.clone());
+            }
+        }
+    };
+    for m in &members {
+        if m.name != target && m.target_type == "STATIC_LIBRARY" {
+            for a in &m.artifacts {
+                dep_archives.insert(a.clone());
+            }
+        }
+        push_libs(&m.link_libraries);
+    }
+    for sib in sibling_targets {
+        if let Some(t) = targets.values().find(|t| t.name == *sib) {
+            push_libs(&t.link_libraries);
+        }
+    }
+    // `STATIC_LIBRARY` targets carry no `link.commandFragments` in CMake's
+    // codemodel; pull any target-specific external libraries (e.g. `-lpthread`)
+    // from the smallest executable or shared library that directly links it.
+    if let Some(dep_consumer) = targets
+        .values()
+        .filter(|t| !t.link_libraries.is_empty() && t.dependencies.iter().any(|d| d == root_id))
+        .min_by(|a, b| a.dependencies.len().cmp(&b.dependencies.len()).then(a.name.cmp(&b.name)))
+    {
+        push_libs(&dep_consumer.link_libraries);
+    }
+    Ok(Some(StaticLinkSpec {
+        target: target.to_owned(),
+        archive,
+        dep_archives: dep_archives.into_iter().collect(),
+        external_libs,
+    }))
+}
+
 /// One top-level `CMake` build target covering a test-less slice, with all
 /// transitive member targets and compiled units in its link closure.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,5 +508,109 @@ mod tests {
         );
         assert_eq!(root_relative("../cmake/y.c", src, root).unwrap(), "cmake/y.c");
         assert!(root_relative("/elsewhere/z.c", src, root).is_err());
+    }
+
+    #[test]
+    fn static_link_spec_collects_closure_archives_and_external_libs() {
+        let mk = |name: &str, ty: &str, deps: &[&str], arts: &[&str], libs: &[&str]| {
+            let mut fields = vec![
+                ("name", Value::Str(name.to_owned())),
+                ("type", Value::Str(ty.to_owned())),
+                (
+                    "dependencies",
+                    Value::Array(
+                        deps.iter()
+                            .map(|d| obj(vec![("id", Value::Str((*d).to_owned()))]))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "artifacts",
+                    Value::Array(
+                        arts.iter()
+                            .map(|a| obj(vec![("path", Value::Str((*a).to_owned()))]))
+                            .collect(),
+                    ),
+                ),
+            ];
+            if !libs.is_empty() {
+                let frags = libs
+                    .iter()
+                    .map(|l| {
+                        obj(vec![
+                            ("fragment", Value::Str((*l).to_owned())),
+                            ("role", Value::Str("libraries".to_owned())),
+                        ])
+                    })
+                    .collect();
+                fields.push(("link", obj(vec![("commandFragments", Value::Array(frags))])));
+            }
+            parse_target(&obj(fields)).unwrap()
+        };
+        let targets: BTreeMap<String, TargetInfo> = [
+            (
+                "core#",
+                mk(
+                    "LLVMCore",
+                    "STATIC_LIBRARY",
+                    &["sup#", "rem#", "tg#"],
+                    &["lib/libLLVMCore.a"],
+                    &[],
+                ),
+            ),
+            (
+                "sup#",
+                mk("LLVMSupport", "STATIC_LIBRARY", &["dem#"], &["lib/libLLVMSupport.a"], &[]),
+            ),
+            ("dem#", mk("LLVMDemangle", "STATIC_LIBRARY", &[], &["lib/libLLVMDemangle.a"], &[])),
+            (
+                "rem#",
+                mk("LLVMRemarks", "STATIC_LIBRARY", &["sup#"], &["lib/libLLVMRemarks.a"], &[]),
+            ),
+            ("tg#", mk("intrinsics_gen", "UTILITY", &[], &[], &[])),
+            (
+                "tests#",
+                mk(
+                    "SupportTests",
+                    "EXECUTABLE",
+                    &["sup#"],
+                    &["bin/SupportTests"],
+                    &[
+                        "../../lib/libLLVMSupport.a",
+                        "-Wl,-rpath,$ORIGIN",
+                        "-lrt -ldl",
+                        "-lm",
+                        "/usr/lib/libz.so.1",
+                    ],
+                ),
+            ),
+            (
+                "as#",
+                mk(
+                    "llvm-as",
+                    "EXECUTABLE",
+                    &["core#", "sup#"],
+                    &["bin/llvm-as"],
+                    &["../../lib/libLLVMCore.a", "-lpthread", "-lm"],
+                ),
+            ),
+        ]
+        .into_iter()
+        .map(|(id, t)| (id.to_owned(), t))
+        .collect();
+
+        // Executables return None (make already links them).
+        assert_eq!(static_link_spec(&targets, "SupportTests", &[]).unwrap(), None);
+
+        let spec = static_link_spec(&targets, "LLVMCore", &["SupportTests".to_owned()])
+            .unwrap()
+            .expect("STATIC_LIBRARY must produce a StaticLinkSpec");
+        assert_eq!(spec.target, "LLVMCore");
+        assert_eq!(spec.archive, "lib/libLLVMCore.a");
+        assert_eq!(
+            spec.dep_archives,
+            ["lib/libLLVMDemangle.a", "lib/libLLVMRemarks.a", "lib/libLLVMSupport.a"]
+        );
+        assert_eq!(spec.external_libs, ["-lrt", "-ldl", "-lm", "/usr/lib/libz.so.1", "-lpthread"]);
     }
 }

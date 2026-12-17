@@ -2472,7 +2472,14 @@ migration and compares them test by test (WP-399, generalising WP-364's
   its own `HOME` and `TMPDIR`, and `--test-timeout` (default 1800 s). Entries
   of `closure_targets` are built in both baseline and migrated sides (their
   build failures count toward `build_failed` and fail the judge verdict),
-  without test runs.
+  without test runs. Each `closure_targets` entry whose codemodel `type` is
+  `STATIC_LIBRARY` is then linked for real into a scratch shared object with
+  `-shared -Wl,--no-undefined -Wl,--whole-archive <target.a>
+  -Wl,--no-whole-archive` against its closure's static archives
+  (`-Wl,--start-group … -Wl,--end-group`) and external libraries; a link
+  failure records a link `BuildFailure` (with any undefined symbols parsed from
+  the linker log), sets `link=fail` and `met=false`, fails the run, and makes a
+  baseline unclean.
 - **The migrated side** is the copy with the migration's `final.patch`
   applied (`patch -p0`). Every file under a `readonly` entry (the longest
   `owned`/`readonly` entry covering a path decides) must then be

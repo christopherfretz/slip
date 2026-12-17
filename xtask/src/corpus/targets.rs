@@ -2132,15 +2132,6 @@ mod tests {
         let targets = parse(&text).unwrap();
         for name in [
             "support",
-            "adt",
-            "ir-small",
-            "leaves",
-            "object",
-            "debuginfo",
-            "analysis",
-            "passes",
-            "codegen",
-            "support.dependents-stay",
             "tp.dependency-stays",
             "support.stay-sys",
             "support.stay-vocab",
@@ -2150,6 +2141,24 @@ mod tests {
             "lib-ir-slice",
         ] {
             assert_eq!(target(&targets, name).state, "planned", "{name}");
+        }
+        // A-series children and B1 keep broad ownership and stay parked until
+        // narrowed at fan-out.
+        for name in [
+            "adt",
+            "ir-small",
+            "leaves",
+            "object",
+            "debuginfo",
+            "analysis",
+            "passes",
+            "codegen",
+            "support.dependents-stay",
+        ] {
+            let t = target(&targets, name);
+            assert_eq!(t.state, "parked", "{name}");
+            assert_eq!(t.why.as_deref(), Some("narrowed at fan-out"), "{name}");
+            assert_eq!(t.until.as_deref(), Some("narrowed at fan-out"), "{name}");
         }
         // B5 waits for the `only` directive: no run may record support's
         // migration under its name.
@@ -2169,8 +2178,218 @@ mod tests {
         assert!(support.excluded.is_empty(), "Kiln WP-5109 covers gtest-all.cc");
         assert_eq!(super::super::support_tests::TARGET, support.name);
         // Non-support targets must not inherit `support`'s LLVMCore closure.
-        assert!(target(&targets, "adt").closure_targets.is_empty());
-        assert!(target(&targets, "tp.dependency-stays").closure_targets.is_empty());
+        for name in [
+            "adt",
+            "ir-small",
+            "leaves",
+            "object",
+            "debuginfo",
+            "analysis",
+            "passes",
+            "codegen",
+            "tp.dependency-stays",
+        ] {
+            assert!(target(&targets, name).closure_targets.is_empty(), "{name}");
+        }
+        // B3-B6 are shapes on the [support] closure and intentionally inherit
+        // its LLVMCore closure and narrowed ownership.
+        for name in
+            ["support.stay-sys", "support.stay-vocab", "support.only-sys", "support.rename-sys"]
+        {
+            let child = target(&targets, name);
+            assert_eq!(child.closure_targets, support.closure_targets, "{name}");
+            assert_eq!(child.owned, support.owned, "{name}");
+            assert_eq!(child.readonly, support.readonly, "{name}");
+            assert_eq!(child.unobserved, support.unobserved, "{name}");
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "recorded LLVM SupportTests + LLVMCore codemodel fixture"
+    )]
+    fn recorded_support_codemodel() -> BTreeMap<String, closure::TargetInfo> {
+        let mk = |name: &str, deps: &[&str], compiled: &[&str]| closure::TargetInfo {
+            name: name.to_owned(),
+            dependencies: deps.iter().map(|s| (*s).to_owned()).collect(),
+            compiled: compiled.iter().map(|s| (*s).to_owned()).collect(),
+            artifacts: vec![format!("bin/{name}")],
+            ..Default::default()
+        };
+        [
+            (
+                "st#",
+                mk(
+                    "SupportTests",
+                    &["sup#", "tsup#", "gtest#", "gmain#"],
+                    &["unittests/Support/Casting.cpp", "unittests/Support/Path.cpp"],
+                ),
+            ),
+            ("tsup#", mk("LLVMTestingSupport", &["sup#"], &["lib/Testing/Support/Error.cpp"])),
+            (
+                "sup#",
+                mk(
+                    "LLVMSupport",
+                    &["dem#"],
+                    &["lib/Support/Path.cpp", "lib/Support/BLAKE3/blake3.c"],
+                ),
+            ),
+            ("dem#", mk("LLVMDemangle", &[], &["lib/Demangle/Demangle.cpp"])),
+            (
+                "gtest#",
+                mk(
+                    "llvm_gtest",
+                    &["sup#"],
+                    &[
+                        "/c/llvm/src/third-party/unittest/googletest/src/gtest-all.cc",
+                        "/c/llvm/src/third-party/unittest/googlemock/src/gmock-all.cc",
+                    ],
+                ),
+            ),
+            (
+                "gmain#",
+                mk(
+                    "llvm_gtest_main",
+                    &["gtest#"],
+                    &["/c/llvm/src/third-party/unittest/UnitTestMain/TestMain.cpp"],
+                ),
+            ),
+            (
+                "core#",
+                mk(
+                    "LLVMCore",
+                    &["bf#", "dem#", "rem#", "sup#", "tp#", "igen#"],
+                    &["lib/IR/Value.cpp"],
+                ),
+            ),
+            ("bf#", mk("LLVMBinaryFormat", &["sup#"], &["lib/BinaryFormat/Dwarf.cpp"])),
+            ("rem#", mk("LLVMRemarks", &["bsr#", "sup#"], &["lib/Remarks/RemarkLinker.cpp"])),
+            (
+                "bsr#",
+                mk("LLVMBitstreamReader", &["sup#"], &["lib/Bitstream/Reader/BitstreamReader.cpp"]),
+            ),
+            ("tp#", mk("LLVMTargetParser", &["sup#"], &["lib/TargetParser/Host.cpp"])),
+            ("igen#", mk("intrinsics_gen", &["mtbl#"], &[])),
+            (
+                "mtbl#",
+                mk(
+                    "llvm-min-tblgen",
+                    &["tbl#", "tblb#", "sup#"],
+                    &[
+                        "utils/TableGen/ARMTargetDefEmitter.cpp",
+                        "utils/TableGen/Attributes.cpp",
+                        "utils/TableGen/DirectiveEmitter.cpp",
+                        "utils/TableGen/IntrinsicEmitter.cpp",
+                        "utils/TableGen/RISCVTargetDefEmitter.cpp",
+                        "utils/TableGen/TableGen.cpp",
+                        "utils/TableGen/VTEmitter.cpp",
+                    ],
+                ),
+            ),
+            ("tbl#", mk("LLVMTableGen", &["sup#"], &["lib/TableGen/Record.cpp"])),
+            (
+                "tblb#",
+                mk("LLVMTableGenBasic", &["tbl#"], &["utils/TableGen/Basic/CodeGenIntrinsics.cpp"]),
+            ),
+            // Sibling targets outside SupportTests + LLVMCore:
+            (
+                "cli#",
+                mk(
+                    "CommandLineInitTests",
+                    &["sup#", "gtest#"],
+                    &["unittests/Support/CommandLineInit/CommandLineInitTest.cpp"],
+                ),
+            ),
+            (
+                "dl#",
+                mk(
+                    "DynamicLibraryTests",
+                    &["sup#", "gtest#", "gmain#"],
+                    &[
+                        "unittests/Support/DynamicLibrary/DynamicLibraryTest.cpp",
+                        "unittests/Support/DynamicLibrary/ExportedFuncs.cpp",
+                        "unittests/Support/DynamicLibrary/PipSqueak.cpp",
+                    ],
+                ),
+            ),
+        ]
+        .into_iter()
+        .map(|(id, t)| (id.to_owned(), t))
+        .collect()
+    }
+
+    /// Registry guard for `[support]`: every compiled unit of the recorded
+    /// `SupportTests` + `LLVMCore` closure lies under `owned`, and sibling
+    /// uncompiled C/C++ sources under `owned` (separate test binaries in
+    /// `unittests/Support`, unused upstream gtest mains, non-host platform
+    /// files) are accounted for in `unobserved` (and `readonly` where
+    /// applicable) so the run-level closure check passes.
+    #[test]
+    fn support_owned_closure_covers_uncompiled_subtrees_as_unobserved_and_readonly() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let targets = parse(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+        let support = target(&targets, "support");
+
+        let covered = |path: &str, entries: &[String]| {
+            entries.iter().any(|e| path == e || path.starts_with(&format!("{e}/")))
+        };
+        let model = recorded_support_codemodel();
+
+        let src = Path::new("/c/llvm/src");
+        let source_dir = Path::new("/c/llvm/src/llvm");
+        let build = Path::new("/c/llvm/build");
+        let sel = select(support, &model, build, source_dir, src, b"[]").unwrap();
+
+        // 1. Every compiled unit in SupportTests + LLVMCore is covered by `owned`.
+        for unit in &sel.units {
+            let corpus_rel = format!("src/{unit}");
+            assert!(
+                covered(&corpus_rel, &support.owned),
+                "compiled closure unit `{corpus_rel}` is outside [support].owned"
+            );
+            if !unit.contains("/BLAKE3/") {
+                assert!(
+                    !covered(&corpus_rel, &support.readonly),
+                    "compiled closure unit `{corpus_rel}` is unexpectedly in [support].readonly"
+                );
+                assert!(
+                    !covered(&corpus_rel, &support.unobserved),
+                    "compiled closure unit `{corpus_rel}` is unexpectedly in [support].unobserved"
+                );
+            }
+        }
+
+        // 2. Sibling uncompiled sources under [support].owned are accounted for
+        //    in `unobserved` (and in `readonly` for non-Windows C/C++ files).
+        let uncompiled_sources = [
+            ("src/llvm/unittests/Support/CommandLineInit/CommandLineInitTest.cpp", true),
+            ("src/llvm/unittests/Support/DynamicLibrary/DynamicLibraryTest.cpp", true),
+            ("src/llvm/unittests/Support/DynamicLibrary/ExportedFuncs.cpp", true),
+            ("src/llvm/unittests/Support/DynamicLibrary/PipSqueak.cpp", true),
+            ("src/third-party/unittest/googlemock/src/gmock_main.cc", true),
+            ("src/third-party/unittest/googletest/src/gtest_main.cc", true),
+            ("src/llvm/lib/Support/BLAKE3/blake3_avx2.c", true),
+            ("src/llvm/lib/Support/rpmalloc/rpmalloc.c", true),
+            ("src/llvm/lib/Support/Windows/Path.inc", false),
+            ("src/llvm/lib/TargetParser/Windows/Host.inc", false),
+        ];
+        for (path, must_be_readonly) in uncompiled_sources {
+            assert!(covered(path, &support.owned), "expected `{path}` under [support].owned");
+            assert!(
+                !sel.units.contains(path.strip_prefix("src/").unwrap()),
+                "unexpectedly in closure: `{path}`"
+            );
+            assert!(
+                covered(path, &support.unobserved),
+                "uncompiled owned source `{path}` must be covered by [support].unobserved"
+            );
+            if must_be_readonly {
+                assert!(
+                    covered(path, &support.readonly),
+                    "uncompiled owned source `{path}` must be covered by [support].readonly"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2226,6 +2445,7 @@ state = \"planned\"
                 dependencies: vec!["sup".to_owned()],
                 compiled: vec!["unittests/t1.cpp".to_owned()],
                 artifacts: vec!["bin/T1".to_owned()],
+                ..Default::default()
             },
         );
         model.insert(
@@ -2235,6 +2455,7 @@ state = \"planned\"
                 dependencies: vec![],
                 compiled: vec!["lib/s.cpp".to_owned()],
                 artifacts: vec!["lib/libSupport.a".to_owned()],
+                ..Default::default()
             },
         );
         model.insert(
@@ -2244,6 +2465,7 @@ state = \"planned\"
                 dependencies: vec!["extra_dep".to_owned()],
                 compiled: vec!["lib/ir.cpp".to_owned()],
                 artifacts: vec!["lib/libExtraLib.a".to_owned()],
+                ..Default::default()
             },
         );
         model.insert(
@@ -2253,6 +2475,7 @@ state = \"planned\"
                 dependencies: vec![],
                 compiled: vec!["lib/rem.cpp".to_owned()],
                 artifacts: vec![],
+                ..Default::default()
             },
         );
         let src = Path::new("/c/tiny/src");

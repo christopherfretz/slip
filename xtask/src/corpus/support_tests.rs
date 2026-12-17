@@ -759,6 +759,88 @@ impl Run<'_> {
         Ok(Built { ok: status.success(), measured, failures, not_compiled })
     }
 
+    /// Links a `STATIC_LIBRARY` target `--whole-archive` with its closure's
+    /// static archives and external libraries into a scratch shared object with
+    /// `-Wl,--no-undefined`, merging the link's timing/usage and any link
+    /// failure into `built` (`spec/harness.md` §6.6.3).
+    pub(crate) fn link_static_target(
+        &self,
+        side: &Side,
+        spec: &closure::StaticLinkSpec,
+        built: &mut Built,
+    ) -> Result<(), String> {
+        let layout = side.layout();
+        let part = file_part(&spec.target);
+        let log = side.file(&format!("{part}.link.log"));
+        let usage_path = side.file(&format!("{part}.link.time"));
+        let tmp = side.file("tmp");
+        let env = self.env(&tmp)?;
+        let out_so = tmp.join(format!("{part}.check.so"));
+        let mut cmd = env.command(&self.tools.time);
+        cmd.arg("-v")
+            .arg("-o")
+            .arg(&usage_path)
+            .arg(&self.tools.cxx)
+            .arg("-shared")
+            .arg("-Wl,--no-undefined")
+            .arg("-Wl,--whole-archive")
+            .arg(layout.build.join(&spec.archive))
+            .arg("-Wl,--no-whole-archive");
+        if !spec.dep_archives.is_empty() {
+            cmd.arg("-Wl,--start-group");
+            for dep in &spec.dep_archives {
+                cmd.arg(layout.build.join(dep));
+            }
+            cmd.arg("-Wl,--end-group");
+        }
+        cmd.args(&spec.external_libs).arg("-o").arg(&out_so).current_dir(&layout.build);
+        let start = Instant::now();
+        let status = run_to_log(&mut cmd, "cxx link", &log)?;
+        let wall_ns = elapsed_ns(start);
+        let _ = fs::remove_file(&out_so);
+        let link_usage = parse_time_v(&fs::read_to_string(&usage_path).unwrap_or_default());
+        built.measured.wall_ns = built.measured.wall_ns.saturating_add(wall_ns);
+        if let Some(cpu) = link_usage.cpu_s {
+            built.measured.usage.cpu_s = Some(built.measured.usage.cpu_s.unwrap_or(0.0) + cpu);
+        }
+        if let Some(rss) = link_usage.max_rss_kb {
+            built.measured.usage.max_rss_kb =
+                Some(built.measured.usage.max_rss_kb.map_or(rss, |cur| cur.max(rss)));
+        }
+        if !status.success() {
+            let text = fs::read_to_string(&log)
+                .map_err(|e| format!("cannot read {}: {e}", log.display()))?;
+            let mut first_error = None;
+            let mut undefined_symbols = Vec::new();
+            for line in text.lines() {
+                if first_error.is_none() && (is_linker_error_line(line) || line.contains("error:"))
+                {
+                    first_error = Some(line.trim().to_owned());
+                }
+                if let Some(sym) = extract_undefined_symbol(line)
+                    && !undefined_symbols.contains(&sym)
+                {
+                    undefined_symbols.push(sym);
+                }
+            }
+            if first_error.is_none() {
+                first_error =
+                    text.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_owned());
+            }
+            built.ok = false;
+            built.failures.push((
+                BuildFailure {
+                    target: spec.archive.clone(),
+                    first_error,
+                    is_link: true,
+                    undefined_symbols,
+                },
+                None,
+            ));
+        }
+        Ok(())
+    }
+
     /// Runs `target`'s `binary` once with a JSON report, measured; `n`
     /// numbers the run.
     pub(crate) fn run_tests(
