@@ -9,6 +9,8 @@
 #![allow(clippy::too_many_lines, reason = "end-to-end corpus fixture setup and assertions")]
 
 mod common;
+#[path = "corpus_migrate/zz_review_246.rs"]
+mod zz_review_246;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
