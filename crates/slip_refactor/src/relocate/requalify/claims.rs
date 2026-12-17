@@ -617,6 +617,38 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         // certificates per landing (KM-3).
                         guard = (row.class == RowClass::D && !checked_using)
                             .then_some(Guard { reason: Reason::MacroBody, cause: "declarative" });
+                        // WP-258: Kiln certifies the declarator's root qualifier
+                        // for every copy of the replacement-list bytes, in the
+                        // plan's session, and names the `#define`: the landing
+                        // votes that unrooted spelling.
+                        if guard.is_some()
+                            && propose::proposes_edit(row.proposal)
+                            && let Some(Ok(session)) = retained_session(true)?
+                            && let Some(path) = file_cache.path(file)
+                            && let Some(pieces) = spell::certified_body_declarator(
+                                unit, rule, session, row, site, path,
+                            )
+                        {
+                            *t1_counters
+                                .entry("m4.rq.t2.certified_declarator".to_owned())
+                                .or_default() += 1;
+                            let pins = holder_and_found(&classifier, ast, keys, row.id, false);
+                            landings_at.entry(site).or_default().push(Landing {
+                                anchor: row.id,
+                                at,
+                                want: Want::Claim(Stance::Replace {
+                                    pieces: pieces.clone(),
+                                    rung: 3,
+                                    unkeyed: true,
+                                    pins: pins.clone(),
+                                }),
+                                rooted: Some(pieces),
+                                pins,
+                                guard: None,
+                                family: None,
+                            });
+                            continue;
+                        }
                     }
                     if argument || body.is_some() {
                         // A landing P0 would edit writes through itself: it is

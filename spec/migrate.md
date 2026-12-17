@@ -1220,17 +1220,31 @@ macro-brace observation is recorded at the opening in the invocation file.
 
 ```
 MacroOpeningUses := uses: list<MacroOpeningUse>
-MacroOpeningUse  := lo: uv  hi: uv  fate: u8  root?: MacroOpeningRoot
+MacroOpeningUse  := lo: uv  hi: uv  fate: u8  root?: MacroOpeningRoot  witness?: MacroWitness
 MacroOpeningRoot := file: bytes  offset: uv
+MacroWitness     := path: bytes  file_len: uv  file_hash: uv  define_offset: uv
+                    name_offset: uv  content_id: uv
 ```
 
-The range is non-empty (`lo < hi`). Tag 0 carries `root`, with a canonical
-file path and the opening offset. Other tags carry no fields. The tags are
-0 root delivery, 1 other role, 2 paste, 3 stringize, 4 dropped, 5 macro
-invocation, 6 directive use, 7 unrecorded, 8 unused, 9 read-only definition,
-and 10 macro braces. Rows are strictly ascending by `(lo, hi, fate)` in
-this tag order, with root deliveries ordered by `(file, offset)` within
-tag 0. Unknown tags and trailing bytes are malformed.
+The range is non-empty (`lo < hi`). Tags 0 and 11 carry `root`, with a
+canonical file path and the opening offset; tag 11 also carries `witness`.
+Other tags carry no fields. The tags are 0 root delivery, 1 other role,
+2 paste, 3 stringize, 4 dropped, 5 macro invocation, 6 directive use,
+7 unrecorded, 8 unused, 9 read-only definition, 10 macro braces, and
+11 certified root delivery. Rows are strictly ascending by `(lo, hi, fate)`
+in this tag order, with root deliveries ordered by `(file, offset)` (then
+witness) within their tag. Unknown tags and trailing bytes are malformed.
+
+A root delivery is certified (tag 11, WP-258) when Kiln answers for the
+token in this observer: a whole-root rename session over exactly the root
+openings the token delivers in this unit (`RequalSession::with_retained_openings`)
+certifies the token's header site for every delivered copy (`header_site`
+counts them all), and every renamed header of those openings is that site
+with a definition witness, one witness for the unit. The witness is Kiln's
+`MacroDefinitionWitness`, every field kept; its path is the token's file,
+`define_offset <= name_offset < lo` and `hi <= file_len`. Without that
+answer the delivery stays tag 0. A witness with a non-file path or offsets
+out of that order is malformed.
 
 ### 2.3 Survey raw fact kinds (`16..=29`)
 
@@ -2137,7 +2151,18 @@ included inside another namespace) is not a block of the migration and has no
   `no_owned_body_token`. `record_gap` covers a lexing observer without fate
   evidence, an opaque reading, or a root whose disposition is unknown.
   `rename_projection` and `wrap_projection` name the all-mover and mixed
-  fate outcomes that allow the fold to try a file-text cut. A mixed
+  fate outcomes that allow the fold to try a file-text cut.
+  `rename_certified` (WP-258, Rule H) is the all-mover outcome when, in
+  addition, no delivery of the token at a root in any observer is tag 0 (a
+  unit with no answer from Kiln refuses as before) and the witnesses of all
+  observers' tag-11 deliveries are one value, compared on every field, whose
+  path is the definition file and whose macro name precedes the token. Such
+  a root, when its block is `AllMovers`, takes no cut and no refusal from
+  the macro-written braces or the unspelled name; the fold writes kind 43
+  for it instead. Its reading guard leaves out the rows of nested openings
+  the same invocation writes whole (`complete` `whole_macro_nested`, path
+  longer than `--from`): their units are members of the root's block, and
+  the map writes only the replacement-list token, nothing inside. A mixed
   member-level invocation reports `mixed_member_invocation` at its span.
   Counters: `m4.fold.unaccounted`, `m4.fold.opaque_reading` and
   `m4.fold.macro_name`. The check is per reading, not per blob: one inclusion
@@ -2290,6 +2315,19 @@ It is written before any pluggable rule's file rows (a rule that also emits
 kind 41 is the fold error `duplicate extension row kind 41`) and omitted for
 a file with no runs. It is the pin set of the map's one wrap refusal (§9.2):
 a function of the basis and the root only, equal in every observer.
+
+For a root renamed at its replacement-list token (`rename_certified`, Rule H,
+WP-258), kind 43 names the token. The map (§9) votes `replace` with `--to` at
+exactly that token, at tier bit 2, when the root needs rename, is `AllMovers`
+and has no anchor refusal, and its name is that owned body token; the
+requalifier reads the root as renamed there (π = `M`). Every unit that
+expands the definition at a root opening votes at the same site, so reduce
+refuses the site when any of them refuses.
+
+```text
+MacroHeaderRenames := rows: list<MacroHeaderRename>  non-empty; strictly ascending by open_offset
+MacroHeaderRename  := open_offset: uv  definition: bytes  lo: uv  hi: uv   lo < hi
+```
 
 For a macro-opened root that keeps its original header, kind 42 carries the
 first mover's file-text offset and the root's mover pins and stayer runs.
@@ -4456,6 +4494,16 @@ claim, Kiln's `placement_certificate` must cover the exact written body range
 and certify every landing. The edit copies the terminal bytes into the
 existing keyed spelling obligation. The body fates and the observer join
 must also admit the edit. A body placement refusal pins through §11.9.
+A declarator's root qualifier written in an owned replacement list before a
+declarator-id (`#define INIT(n) void legacy::init##n() {}`, class D at tier
+2, otherwise refused `macro_body` with cause `declarative`) is respelled
+unrooted when Kiln's `placement_certificate` in the plan's session admits
+every copy of the bytes `legacy::` (rooted declarators stay refused), its
+site starts at the claim site, and its definition witness names a `#define`
+in the site's own file before the site (WP-258). The landing votes the path
+`respell_admissible` gives, counted `m4.rq.t2.certified_declarator` (a
+tally, like `m4.rq.t2.landings`, not a refusal cause); the landings of the
+site and the observers then join as for any tier-2 site.
 A name whose anchor is an argument or a `##` result and whose namespace
 qualifier is written in one owned replacement list is a head site: the
 qualifier alone is respelled rooted, every landing agreeing, and carries a

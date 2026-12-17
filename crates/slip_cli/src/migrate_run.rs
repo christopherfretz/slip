@@ -1975,8 +1975,9 @@ fn stay_seeds_by_rule(stay_set: &slip_model::migrate::StaySetPart) -> BTreeMap<S
 }
 
 /// The `m4.rq.t2.*` counters that tally sites and landings rather than name a
-/// refusal's cause (`spec/landed/migrate/WP-373.md`); the rest are causes.
-const T2_TALLIES: [&str; 4] = ["landings", "sites", "rung3", "stringized"];
+/// refusal's cause (`spec/landed/migrate/WP-373.md`; `certified_declarator`,
+/// WP-258); the rest are causes.
+const T2_TALLIES: [&str; 5] = ["landings", "sites", "rung3", "stringized", "certified_declarator"];
 
 /// The rule's name in the history (`spec/migrate.md` §4.3).
 const fn stay_rule_name(r: slip_model::migrate::StayReason) -> &'static str {

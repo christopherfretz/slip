@@ -1063,6 +1063,54 @@ fn checked_using_spelling(
     Ok(Spelled::Replace(spelled(true, path, anchor, 3)))
 }
 
+/// WP-258: the unrooted spelling of a declarator's root qualifier written in a
+/// replacement list (`#define INIT(n) void legacy::init##n() {}`), when Kiln's
+/// placement certificate in the plan's session admits every copy of the bytes
+/// `legacy::`, starts at the claim site, and names the `#define` in the site's
+/// own file before the site. `None` otherwise (the landing stays refused).
+pub(super) fn certified_body_declarator(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    session: &RequalSession<'_, '_>,
+    row: &super::rows::Row,
+    site: Site,
+    site_path: &[u8],
+) -> Option<Vec<Piece>> {
+    let ([from], [_]) = (rule.from.as_slice(), rule.to.as_slice()) else { return None };
+    let ast = unit.ast();
+    let (file, lo, hi) = site;
+    if unit.sm().text(file).as_bytes().get(lo as usize..hi as usize)? != from.as_slice()
+        || ast.written_refs.get(row.terminal).role != RefRole::Redecl
+    {
+        return None;
+    }
+    let target = session.projected_ref_owner(row.terminal).ok()?;
+    let cert = placement_certificate(session, row.terminal, 1, target, false).ok()?;
+    cert.admissible().ok()?;
+    let witness = cert.definition.as_ref()?;
+    if cert.site.file != file
+        || u64::from(cert.site.lo) != u64::from(lo)
+        || u64::from(cert.site.hi) != u64::from(hi) + 2
+        || !matches!(cert.site.place, Place::Body { .. })
+        || witness.path.as_os_str().as_encoded_bytes() != site_path
+        || u64::from(witness.name_offset) >= u64::from(lo)
+    {
+        return None;
+    }
+    let path = respell_admissible(session, row.terminal, 1, target, false).ok()?;
+    let mut pieces = Vec::with_capacity(path.len() * 2);
+    for (i, part) in path.into_iter().enumerate() {
+        if i > 0 {
+            pieces.push(Piece::Literal(b"::".to_vec()));
+        }
+        pieces.push(Piece::Identifier {
+            text: ast.symbols().as_str(part).as_bytes().to_vec(),
+            key: None,
+        });
+    }
+    (!pieces.is_empty()).then_some(pieces)
+}
+
 /// Require the placement certificate's recorded body site to match the edit
 /// site. Per-landing admissibility (including `row` itself) is enforced by
 /// `respell_admissible` via Kiln's `landing::certify`.

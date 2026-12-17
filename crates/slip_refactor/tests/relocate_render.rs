@@ -18387,8 +18387,13 @@ fn wp426_unnamed_namespace_verifies_both_relative_directive_companions() {
     assert!(!done.stays("legacy::root()"), "{}", done.summary());
 }
 
+/// Kiln certifies this header rename (WP-258), but `OPEN` starts the root and
+/// its nested `detail` opening at one invocation offset with different closing
+/// braces: the survey keeps the innermost opening's block row there and marks
+/// the root's role row `offset_shared`, so the reading guard refuses
+/// `include_split` at each invocation.
 #[test]
-#[ignore = "The rename-once macro definition edit is tracked as a Rule M follow-up"]
+#[ignore = "The root and its nested opening share the invocation offset (offset_shared)"]
 fn wp426_rule_h_renames_shared_header_once() {
     const HEADER: &str = "#define OPEN namespace legacy { namespace detail {\n";
     const A: &str =

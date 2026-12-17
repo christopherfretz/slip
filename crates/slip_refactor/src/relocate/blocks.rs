@@ -38,9 +38,9 @@ use slip_model::edits::{
 };
 use slip_model::editset::InsertSite;
 use slip_model::migrate::{
-    BASIS_EXT_DESTINATION, BASIS_FILE_EXT_MACRO_ROOT_CUTS, BasisLookup, BasisPartLoader, BasisRoot,
-    BlockDecision, BlockDisposition, BlockRefusalKind, Consulted, DestinationExtension,
-    MacroRootCuts, MigrateRule, policy_name,
+    BASIS_EXT_DESTINATION, BASIS_FILE_EXT_MACRO_HEADER_RENAMES, BASIS_FILE_EXT_MACRO_ROOT_CUTS,
+    BasisLookup, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition, BlockRefusalKind,
+    Consulted, DestinationExtension, MacroHeaderRenames, MacroRootCuts, MigrateRule, policy_name,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
@@ -1120,7 +1120,43 @@ pub fn plan_blocks<L: BasisPartLoader>(
             // Kiln WP-3876. An opening that needs no rename still votes `keep` at the
             // owned body token, the site another observer's vote would be at.
             Located::Refused { reason: SiteReason::MacroBody, tier, at, macro_site } => {
-                if !needs_rename
+                // WP-258 (Rule H): every observer's Kiln certified renaming the header's
+                // replacement-list token under one definition, and the fold left this
+                // all-mover root to that rename (kind 43). The unit votes `replace` at
+                // that exact token; any other answer refuses below as before.
+                if needs_rename
+                    && !keep_only
+                    && decision.disposition == BlockDisposition::AllMovers
+                    && let Some((def_file, def_lo, def_hi)) = certified_header_token(
+                        unit,
+                        ext.name,
+                        old_ident,
+                        &mut file_cache,
+                        basis.file_extension(&file_path, BASIS_FILE_EXT_MACRO_HEADER_RENAMES)?,
+                        open_offset,
+                    )?
+                {
+                    if let Some(rf) = member_refusal {
+                        if builder.waive() {
+                            continue;
+                        }
+                        return Err(unplanned_refusal(sm, open_file, &file_path, rf));
+                    }
+                    renamed_roots.insert(d);
+                    let body_macro = define_macro_site(unit, ext.name, def_file);
+                    builder.push_replace(
+                        def_file,
+                        def_lo,
+                        def_hi,
+                        replacement_pieces.clone(),
+                        mover_keys,
+                        tiers::T2,
+                        body_macro,
+                        files,
+                    )?;
+                    renamed += 1;
+                    macro_votes += 1;
+                } else if !needs_rename
                     && let Some((def_file, def_lo, def_hi)) =
                         owned_macro_body_token(unit, ext.name, old_ident, &mut file_cache)
                 {
@@ -1566,7 +1602,45 @@ pub(in crate::relocate) fn opening_file_span(
 
 /// If `name` is spelled as a plain token matching `old_ident` inside a clean,
 /// owned macro definition file, returns `Some((def_file, lo, hi))`.
-fn owned_macro_body_token(
+/// WP-258: the owned replacement-list token that spells this root opening's
+/// name, when the basis lists exactly that token for the opening (kind 43).
+pub(in crate::relocate) fn certified_header_token(
+    unit: &Unit<'_>,
+    name: Span,
+    old_ident: &[u8],
+    file_cache: &mut FileCache<'_>,
+    renames: Option<Vec<u8>>,
+    open_offset: u64,
+) -> Result<Option<(FileId, u64, u64)>, String> {
+    let Some(bytes) = renames else { return Ok(None) };
+    let Some(row) = MacroHeaderRenames::from_bytes(&bytes)
+        .map_err(|e| format!("plan_blocks: macro header renames: {e}"))?
+        .at(open_offset)
+    else {
+        return Ok(None);
+    };
+    let Some((file, lo, hi)) = owned_macro_body_token(unit, name, old_ident, file_cache) else {
+        return Ok(None);
+    };
+    let same = file_cache.path(file).is_some_and(|path| path == row.definition.as_slice())
+        && (lo, hi) == (row.lo, row.hi);
+    Ok(same.then_some((file, lo, hi)))
+}
+
+/// The `#define`'s own name token, when it is in `def_file`: a tier-2 claim's
+/// macro (as WP-373's body claims).
+fn define_macro_site(unit: &Unit<'_>, name: Span, def_file: FileId) -> Option<MacroSite> {
+    let body = ranges::body_range(unit, name)?;
+    let span = unit.pp_record()?.def(body.def).def.span();
+    let sm = unit.sm();
+    let (f, lo) = sm.offset_of(span.lo)?;
+    let (g, hi) = sm.offset_of(span.hi)?;
+    let text = sm.text(f).as_bytes().get(lo as usize..hi as usize)?;
+    (f == def_file && g == def_file)
+        .then(|| MacroSite { name_start: u64::from(lo), name: text.to_vec() })
+}
+
+pub(in crate::relocate) fn owned_macro_body_token(
     unit: &Unit<'_>,
     name: Span,
     old_ident: &[u8],

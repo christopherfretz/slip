@@ -4,10 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_kiln::Unit;
+use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::lex::TokKind;
 use slip_kiln::kiln::pp::{DefSource, Fate, PpRecordScope};
+use slip_kiln::kiln::requal::{MacroDefinitionWitness, RequalSession};
 use slip_kiln::kiln::source::Loc;
-use slip_model::migrate::{MacroOpeningFate, MacroOpeningUse};
+use slip_model::migrate::{MacroOpeningFate, MacroOpeningUse, MacroWitness};
 use slip_model::transform::FileClass;
 
 use super::blocks::{opening_file_span, opening_start};
@@ -71,34 +73,52 @@ pub(super) fn collect(
             let Some(path) = files.path(file).map(<[u8]>::to_vec) else { continue };
             let answer = pp.fates(sm, token.span.lo);
             let empty = answer.len() == 0;
-            let fates = answer.map(|(_, fate)| match fate {
-                Fate::Delivered { at } => {
-                    if let Some(&decl) = named.get(&at) {
-                        if namespaces.path_with_anon(ast, decl) != namespaces.rule.from {
-                            return MacroOpeningFate::OtherRole;
+            let mut roots = Vec::new();
+            let mut fates: Vec<MacroOpeningFate> = answer
+                .map(|(_, fate)| match fate {
+                    Fate::Delivered { at } => {
+                        if let Some(&decl) = named.get(&at) {
+                            if namespaces.path_with_anon(ast, decl) != namespaces.rule.from {
+                                return MacroOpeningFate::OtherRole;
+                            }
+                            if let Some(extent) = ast.decl_extents.get(decl)
+                                && let Some((file, offset)) = opening_start(sm, extent.full)
+                                && files.is_owned(file)
+                                && let Some(path) = files.path(file)
+                            {
+                                roots.push(decl);
+                                return MacroOpeningFate::Root { file: path.to_vec(), offset };
+                            }
+                            MacroOpeningFate::Unrecorded
+                        } else {
+                            MacroOpeningFate::OtherRole
                         }
-                        if let Some(extent) = ast.decl_extents.get(decl)
-                            && let Some((file, offset)) = opening_start(sm, extent.full)
-                            && files.is_owned(file)
-                            && let Some(path) = files.path(file)
-                        {
-                            return MacroOpeningFate::Root { file: path.to_vec(), offset };
-                        }
-                        MacroOpeningFate::Unrecorded
-                    } else {
-                        MacroOpeningFate::OtherRole
+                    }
+                    Fate::Pasted { .. } => MacroOpeningFate::Pasted,
+                    Fate::Stringized { .. } => MacroOpeningFate::Stringized,
+                    Fate::Dropped { .. } => MacroOpeningFate::Dropped,
+                    Fate::Invoked { .. } => MacroOpeningFate::Invoked,
+                    Fate::Directive { .. } => MacroOpeningFate::Directive,
+                    Fate::Unrecorded => MacroOpeningFate::Unrecorded,
+                })
+                .collect();
+            if !roots.is_empty()
+                && let Some(witness) =
+                    certify_header(unit, &namespaces.rule.to, &roots, token.span.lo, &path)
+            {
+                for fate in &mut fates {
+                    if let MacroOpeningFate::Root { file, offset } = fate {
+                        *fate = MacroOpeningFate::CertifiedRoot {
+                            file: std::mem::take(file),
+                            offset: *offset,
+                            witness: witness.clone(),
+                        };
                     }
                 }
-                Fate::Pasted { .. } => MacroOpeningFate::Pasted,
-                Fate::Stringized { .. } => MacroOpeningFate::Stringized,
-                Fate::Dropped { .. } => MacroOpeningFate::Dropped,
-                Fate::Invoked { .. } => MacroOpeningFate::Invoked,
-                Fate::Directive { .. } => MacroOpeningFate::Directive,
-                Fate::Unrecorded => MacroOpeningFate::Unrecorded,
-            });
+            }
             let uses = by_file.entry(path).or_default();
             let (lo, hi) = (u64::from(lo), u64::from(hi));
-            uses.extend(fates.map(|fate| MacroOpeningUse { lo, hi, fate }));
+            uses.extend(fates.into_iter().map(|fate| MacroOpeningUse { lo, hi, fate }));
             if empty {
                 let expanded = expanded.get_or_insert_with(|| {
                     pp.exps().iter().map(|row| row.def).collect::<HashSet<_>>()
@@ -116,4 +136,60 @@ pub(super) fn collect(
         }
     }
     by_file
+}
+
+/// Kiln's answer for renaming the replacement-list token at `site`, written in the
+/// file `path`, where this unit delivers it at the root openings `roots` (WP-258):
+/// a whole-root rename of exactly those openings must certify the header site for
+/// every delivered copy, and every renamed header must be that site, in one
+/// definition, which Kiln names. `None` when Kiln gives no such answer.
+fn certify_header(
+    unit: &Unit<'_>,
+    to: &[Vec<u8>],
+    roots: &[DeclId],
+    site: Loc,
+    path: &[u8],
+) -> Option<MacroWitness> {
+    let ([to], Some(pp)) = (to, unit.pp_record()) else { return None };
+    let (ast, sm) = (unit.ast(), unit.sm());
+    let new_root = ast.symbols().intern(std::str::from_utf8(to).ok()?);
+    let mut openings = roots.to_vec();
+    openings.sort_unstable();
+    openings.dedup();
+    let session = RequalSession::with_retained_openings_options(
+        ast,
+        sm,
+        pp,
+        &openings,
+        new_root,
+        &[],
+        unit.placement_options(),
+    )
+    .ok()?;
+    if session.header_site(site).ok()? != roots.len() {
+        return None;
+    }
+    let headers: Vec<_> =
+        session.renamed_headers().iter().filter(|h| openings.contains(&h.opening)).collect();
+    if headers.len() != openings.len() {
+        return None;
+    }
+    let mut witness: Option<&MacroDefinitionWitness> = None;
+    for header in headers {
+        let definition = header.definition.as_ref()?;
+        if header.site != site || witness.is_some_and(|w| w != definition) {
+            return None;
+        }
+        witness = Some(definition);
+    }
+    let w = witness?;
+    let witness = MacroWitness {
+        path: w.path.as_os_str().as_encoded_bytes().to_vec(),
+        file_len: u64::from(w.file_len),
+        file_hash: w.file_hash,
+        define_offset: u64::from(w.define_offset),
+        name_offset: u64::from(w.name_offset),
+        content_id: w.content_id,
+    };
+    (witness.path == path).then_some(witness)
 }
