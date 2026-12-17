@@ -8,7 +8,9 @@ use std::path::Path;
 use slip_kiln::Unit;
 use slip_kiln::observed_arms::{self, Arm, ArmKind};
 use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions, PlacementOptions};
-use slip_kiln::placement_checks::{Allowlist, Check, Checks, Policy};
+use slip_kiln::placement_checks::{
+    Allowlist, Check, Checks, Closed, Cut, Group, Liveness, Policy, Witness, WitnessOpening,
+};
 use slip_model::hash::content_digest;
 use slip_model::json::Value;
 use slip_model::wire::{Decoder, Encoder};
@@ -20,8 +22,9 @@ use crate::commands::Failure;
 pub(crate) enum Pass {
     Discover,
     Rediscover(BTreeSet<String>),
-    Check(BTreeSet<String>, BTreeSet<Arm>),
-    Plan(BTreeSet<String>, Allowlist),
+    /// The A5 names, A6 arms and A8 cuts every command answers for.
+    Check(BTreeSet<String>, BTreeSet<Arm>, BTreeSet<Cut>),
+    Plan(BTreeSet<String>, Closed),
 }
 
 impl Pass {
@@ -33,15 +36,19 @@ impl Pass {
             Self::Rediscover(names) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
                 .with_a6_observed_configurations(true),
             Self::Check(..) => PlacementOptions::off(),
-            Self::Plan(names, cuts) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
-                .with_a6_observed_configurations(!cuts.is_empty()),
+            Self::Plan(names, closed) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
+                .with_a6_observed_configurations(!closed.arms.is_empty()),
         }
     }
 
     pub(crate) fn policy(&self) -> Option<Policy<'_>> {
         match self {
             Self::Discover | Self::Rediscover(_) => Some(Policy::Discover),
-            Self::Plan(_, cuts) if !cuts.is_empty() => Some(Policy::Checked(cuts)),
+            // A policy also turns on Kiln's observed-unit answers (A8) for
+            // direct cuts. They stay out of `options`, which requalification
+            // sessions receive too: a session must not certify on A8 before
+            // the database closes what it observed.
+            Self::Plan(_, closed) if !closed.is_empty() => Some(Policy::Checked(closed)),
             Self::Check(..) | Self::Plan(..) => None,
         }
     }
@@ -60,19 +67,29 @@ impl Pass {
                 enc.u8(3);
                 encode_names(&mut enc, names);
             }
-            Self::Check(names, arms) => {
+            Self::Check(names, arms, cuts) => {
                 enc.u8(1);
                 encode_names(&mut enc, names);
                 encode_arms(&mut enc, arms);
+                enc.count(cuts.len());
+                for cut in cuts {
+                    encode_cut(&mut enc, cut);
+                }
             }
-            Self::Plan(names, cuts) => {
+            Self::Plan(names, closed) => {
                 enc.u8(2);
                 encode_names(&mut enc, names);
-                enc.count(cuts.len());
-                for (key, arms) in cuts {
+                enc.count(closed.arms.len());
+                for (key, arms) in &closed.arms {
                     enc.digest(key);
                     encode_arms(&mut enc, arms);
                 }
+                enc.count(closed.observed.len());
+                for (key, witness) in &closed.observed {
+                    enc.digest(key);
+                    encode_witness(&mut enc, witness);
+                }
+                encode_groups(&mut enc, &closed.groups);
             }
         }
         let path = dir.join("placement-request");
@@ -91,17 +108,34 @@ impl Pass {
         let mut dec = Decoder::new(&bytes);
         let pass = match dec.u8().map_err(|err| err.to_string())? {
             0 => Self::Discover,
-            1 => Self::Check(decode_names(&mut dec)?, decode_arms(&mut dec)?),
+            1 => {
+                let names = decode_names(&mut dec)?;
+                let arms = decode_arms(&mut dec)?;
+                let mut cuts = BTreeSet::new();
+                for _ in 0..decode(dec.count())? {
+                    if !cuts.insert(decode_cut(&mut dec)?) {
+                        return Err("duplicate placement cut".to_owned());
+                    }
+                }
+                Self::Check(names, arms, cuts)
+            }
             2 => {
                 let names = decode_names(&mut dec)?;
-                let mut cuts = BTreeMap::new();
+                let mut closed = Closed::default();
                 for _ in 0..decode(dec.count())? {
                     let key = decode(dec.digest())?;
-                    if cuts.insert(key, decode_arms(&mut dec)?).is_some() {
+                    if closed.arms.insert(key, decode_arms(&mut dec)?).is_some() {
                         return Err("duplicate placement check".to_owned());
                     }
                 }
-                Self::Plan(names, cuts)
+                for _ in 0..decode(dec.count())? {
+                    let key = decode(dec.digest())?;
+                    if closed.observed.insert(key, decode_witness(&mut dec)?).is_some() {
+                        return Err("duplicate observed placement".to_owned());
+                    }
+                }
+                closed.groups = decode_groups(&mut dec)?;
+                Self::Plan(names, closed)
             }
             3 => Self::Rediscover(decode_names(&mut dec)?),
             _ => return Err("invalid placement pass".to_owned()),
@@ -119,14 +153,21 @@ impl Pass {
                     names: discovery.names,
                     unknown: discovery.unknown,
                     checks: discovery.checks,
+                    groups: discovery.groups,
                     input,
                     ..Evidence::default()
                 }
             }
-            Self::Check(names, _) | Self::Plan(names, _) => {
+            Self::Check(names, _, _) | Self::Plan(names, _) => {
                 let mut evidence = Evidence { names: names.clone(), input, ..Evidence::default() };
-                if let Self::Check(_, arms) = self {
+                if let Self::Check(_, arms, cuts) = self {
                     evidence.inactive = observed_arms::inactive(unit, arms);
+                    evidence.liveness = cuts
+                        .iter()
+                        .map(|cut| (cut.clone(), slip_kiln::placement_checks::liveness(unit, cut)))
+                        .collect();
+                } else {
+                    evidence.hazards = unit.take_placement_discovery().hazards;
                 }
                 for name in names {
                     let answer = unit.external_macro_neutrality_with_a6(name);
@@ -176,6 +217,13 @@ pub(crate) struct Evidence {
     inactive: BTreeSet<Arm>,
     macro_waivers: BTreeMap<String, BTreeSet<Arm>>,
     input: [u8; 32],
+    /// Discovery: the multi-cut edits (rule C5).
+    groups: BTreeSet<Group>,
+    /// Check: Kiln's liveness of each requested A8 cut.
+    liveness: BTreeMap<Cut, Liveness>,
+    /// Plan: the waived step-7 findings of admitted A8 answers, by the keys
+    /// that carry them.
+    hazards: BTreeMap<String, BTreeSet<Digest>>,
 }
 
 impl Evidence {
@@ -201,6 +249,46 @@ impl Evidence {
             encode_names(&mut enc, &check.names);
             encode_arms(&mut enc, &check.arms);
             enc.bool(check.incomplete);
+            enc.bool(check.fleet);
+            enc.bool(check.cut.is_some());
+            if let Some(cut) = &check.cut {
+                encode_cut(&mut enc, cut);
+            }
+            enc.count(check.witnesses.len());
+            for witness in &check.witnesses {
+                encode_witness(&mut enc, witness);
+            }
+        }
+        encode_groups(&mut enc, &self.groups);
+        enc.count(self.liveness.len());
+        for (cut, live) in &self.liveness {
+            encode_cut(&mut enc, cut);
+            match live {
+                Liveness::Unread => {
+                    enc.u8(0);
+                }
+                Liveness::Read { len, hash, live } => {
+                    enc.u8(1);
+                    enc.uv(u64::from(*len));
+                    enc.uv(*hash);
+                    enc.count(live.len());
+                    for &instance in live {
+                        enc.u8(u8::from(instance));
+                    }
+                }
+                Liveness::Unknown(why) => {
+                    enc.u8(2);
+                    enc.str(why);
+                }
+            }
+        }
+        enc.count(self.hazards.len());
+        for (record, keys) in &self.hazards {
+            enc.str(record);
+            enc.count(keys.len());
+            for key in keys {
+                enc.digest(key);
+            }
         }
         let path = dir.join(format!("{observer}.placement"));
         let tmp = dir.join(format!(".{observer}.placement.{}.tmp", std::process::id()));
@@ -249,12 +337,68 @@ impl Evidence {
                 let names = decode_names(&mut dec)?;
                 let arms = decode_arms(&mut dec)?;
                 let incomplete = decode(dec.bool())?;
-                if checks.insert(key, Check { names, arms, incomplete }).is_some() {
+                let fleet = decode(dec.bool())?;
+                let cut = if decode(dec.bool())? { Some(decode_cut(&mut dec)?) } else { None };
+                if cut.as_ref().is_some_and(|cut| cut.key() != key) {
+                    return Err("placement cut does not match its key".to_owned());
+                }
+                let mut witnesses = BTreeSet::new();
+                for _ in 0..decode(dec.count())? {
+                    witnesses.insert(decode_witness(&mut dec)?);
+                }
+                let check = Check { names, arms, incomplete, fleet, cut, witnesses };
+                if checks.insert(key, check).is_some() {
                     return Err("duplicate placement observation".to_owned());
                 }
             }
+            let groups = decode_groups(&mut dec)?;
+            let mut liveness = BTreeMap::new();
+            for _ in 0..decode(dec.count())? {
+                let cut = decode_cut(&mut dec)?;
+                let live = match decode(dec.u8())? {
+                    0 => Liveness::Unread,
+                    1 => Liveness::Read {
+                        len: decode(u32::try_from(decode(dec.uv())?))?,
+                        hash: decode(dec.uv())?,
+                        live: (0..decode(dec.count())?)
+                            .map(|_| match decode(dec.u8())? {
+                                0 => Ok(false),
+                                1 => Ok(true),
+                                _ => Err("invalid placement instance liveness".to_owned()),
+                            })
+                            .collect::<Result<_, _>>()?,
+                    },
+                    2 => Liveness::Unknown(decode(dec.str())?.to_owned()),
+                    _ => return Err("invalid placement liveness".to_owned()),
+                };
+                if liveness.insert(cut, live).is_some() {
+                    return Err("duplicate placement liveness".to_owned());
+                }
+            }
+            let mut hazards = BTreeMap::new();
+            for _ in 0..decode(dec.count())? {
+                let record = decode(dec.str())?.to_owned();
+                let mut keys = BTreeSet::new();
+                for _ in 0..decode(dec.count())? {
+                    keys.insert(decode(dec.digest())?);
+                }
+                if keys.is_empty() || hazards.insert(record, keys).is_some() {
+                    return Err("invalid placement hazard records".to_owned());
+                }
+            }
             decode(dec.finish())?;
-            Ok(Self { names, unknown, refused, checks, inactive, macro_waivers, input })
+            Ok(Self {
+                names,
+                unknown,
+                refused,
+                checks,
+                inactive,
+                macro_waivers,
+                input,
+                groups,
+                liveness,
+                hazards,
+            })
         };
         decode().map(Some).map_err(|err| Failure::Input(format!("{}: {err}", path.display())))
     }
@@ -327,6 +471,78 @@ fn decode_arms(dec: &mut Decoder<'_>) -> Result<BTreeSet<Arm>, String> {
     Ok(arms)
 }
 
+fn encode_cut(enc: &mut Encoder, cut: &Cut) {
+    enc.bytes(&cut.path);
+    enc.digest(&cut.content);
+    enc.uv(u64::from(cut.offset));
+}
+
+fn decode_cut(dec: &mut Decoder<'_>) -> Result<Cut, String> {
+    let path = decode(dec.bytes())?.to_vec();
+    let content = decode(dec.digest())?;
+    let offset = decode(u32::try_from(decode(dec.uv())?))?;
+    if path.is_empty() {
+        return Err("invalid placement cut".to_owned());
+    }
+    Ok(Cut { path, content, offset })
+}
+
+fn encode_witness(enc: &mut Encoder, witness: &Witness) {
+    enc.uv(u64::from(witness.len));
+    enc.uv(witness.hash);
+    enc.uv(u64::from(witness.offset));
+    enc.count(witness.openings.len());
+    for opening in &witness.openings {
+        enc.uv(u64::from(opening.head));
+        enc.uv(u64::from(opening.brace));
+        enc.bool(opening.name.is_some());
+        if let Some(name) = &opening.name {
+            enc.str(name);
+        }
+        enc.bool(opening.inline);
+    }
+}
+
+fn decode_witness(dec: &mut Decoder<'_>) -> Result<Witness, String> {
+    let u32_of = |dec: &mut Decoder<'_>| decode(u32::try_from(decode(dec.uv())?));
+    let len = u32_of(dec)?;
+    let hash = decode(dec.uv())?;
+    let offset = u32_of(dec)?;
+    let mut openings = Vec::new();
+    for _ in 0..decode(dec.count())? {
+        let head = u32_of(dec)?;
+        let brace = u32_of(dec)?;
+        let name = if decode(dec.bool())? { Some(decode(dec.str())?.to_owned()) } else { None };
+        let inline = decode(dec.bool())?;
+        openings.push(WitnessOpening { head, brace, name, inline });
+    }
+    Ok(Witness { len, hash, offset, openings })
+}
+
+fn encode_groups(enc: &mut Encoder, groups: &BTreeSet<Group>) {
+    enc.count(groups.len());
+    for group in groups {
+        enc.count(group.len());
+        for key in group {
+            enc.digest(key);
+        }
+    }
+}
+
+fn decode_groups(dec: &mut Decoder<'_>) -> Result<BTreeSet<Group>, String> {
+    let mut groups = BTreeSet::new();
+    for _ in 0..decode(dec.count())? {
+        let mut group = Group::new();
+        for _ in 0..decode(dec.count())? {
+            group.insert(decode(dec.digest())?);
+        }
+        if group.is_empty() || !groups.insert(group) {
+            return Err("invalid placement cut groups".to_owned());
+        }
+    }
+    Ok(groups)
+}
+
 fn create(dir: &Path, pass: &Pass) -> Result<(), Failure> {
     fs::create_dir(dir).map_err(|err| Failure::Input(format!("{}: {err}", dir.display())))?;
     pass.write(dir)
@@ -383,11 +599,41 @@ fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
     ])
 }
 
+/// The cuts the database closes under A8: every key some command admitted
+/// on an A8 answer and either could not admit on a fleet answer or admitted
+/// on one that rests on A5 or A6 assumptions; and every other cut of an edit
+/// (rule C5) that holds such a key. A cut every command admits on a fleet
+/// answer without assumptions needs no closure.
+fn observed_candidates(discovered: &BTreeMap<Digest, Evidence>) -> BTreeMap<Digest, Cut> {
+    let mut cuts = BTreeMap::new();
+    let mut needed = BTreeSet::new();
+    for proof in discovered.values() {
+        for (key, check) in &proof.checks {
+            if let Some(cut) = &check.cut {
+                cuts.insert(*key, cut.clone());
+            }
+            let assumed = check.incomplete || !check.arms.is_empty() || !check.names.is_empty();
+            if !check.witnesses.is_empty() && (!check.fleet || assumed) {
+                needed.insert(*key);
+            }
+        }
+    }
+    for proof in discovered.values() {
+        for group in &proof.groups {
+            if group.iter().any(|key| needed.contains(key)) {
+                needed.extend(group.iter().copied());
+            }
+        }
+    }
+    cuts.retain(|key, _| needed.contains(key));
+    cuts
+}
+
 #[derive(Default)]
 pub(super) struct Prepared {
     names: BTreeSet<String>,
     macro_waivers: MacroWaivers,
-    cuts: Allowlist,
+    closed: Closed,
     inputs: BTreeMap<Digest, [u8; 32]>,
 }
 
@@ -413,11 +659,11 @@ fn closed_macro_waivers(
 
 impl Prepared {
     pub(super) fn uses_assumptions(&self) -> bool {
-        !self.names.is_empty() || !self.cuts.is_empty()
+        !self.names.is_empty() || !self.closed.is_empty()
     }
 
     pub(super) fn write_for_map(&self, sites: &Path) -> Result<(), Failure> {
-        create(&sites.join("placement-facts"), &Pass::Plan(self.names.clone(), self.cuts.clone()))
+        create(&sites.join("placement-facts"), &Pass::Plan(self.names.clone(), self.closed.clone()))
     }
 
     pub(super) fn survey_inputs_match(
@@ -443,6 +689,17 @@ pub(super) struct Report {
     closed_cuts: BTreeSet<Digest>,
     refused_cuts: BTreeSet<Digest>,
     incomplete_cuts: u64,
+    /// A8: cuts closed by the agreement rule, over the run.
+    observed_closed: BTreeSet<Digest>,
+    /// A8: refused cuts, with the first command that blocked and why.
+    observed_refused: BTreeMap<Cut, (Option<Digest>, String)>,
+    groups_closed: BTreeSet<Group>,
+    groups_refused: BTreeMap<Group, String>,
+    /// A8: the waived step-7 findings of admitted answers, over the run:
+    /// the keys and the commands that carry each.
+    hazards: BTreeMap<String, (BTreeSet<Digest>, BTreeSet<Digest>)>,
+    /// The same for the last checked plan only (`placement-hazards.N`).
+    plan_hazards: BTreeMap<String, (BTreeSet<Digest>, BTreeSet<Digest>)>,
 }
 
 impl Report {
@@ -484,10 +741,16 @@ impl Report {
                 self.incomplete_cuts += u64::from(decision.incomplete);
             }
         }
-        if names.is_empty() && arms.is_empty() && discovered.values().all(|ev| ev.unknown == 0) {
+        let cuts = observed_candidates(&discovered);
+        if names.is_empty()
+            && arms.is_empty()
+            && cuts.is_empty()
+            && discovered.values().all(|ev| ev.unknown == 0)
+        {
             return Ok(Prepared::default());
         }
-        create(&check, &Pass::Check(names.clone(), arms.clone()))?;
+        let cut_set = cuts.values().cloned().collect::<BTreeSet<_>>();
+        create(&check, &Pass::Check(names.clone(), arms.clone(), cut_set.clone()))?;
         run(probe_round + 1, &check, observers)?;
         let mut checked = read_evidence(&check, observers)?;
         checked
@@ -505,11 +768,11 @@ impl Report {
             })
             .cloned()
             .collect();
+        let mut extra = BTreeSet::new();
         if !retry.is_empty() {
             let dir = sites.join("placement-rediscover");
             create(&dir, &Pass::Rediscover(names.clone()))?;
             run(probe_round + 2, &dir, &retry)?;
-            let mut extra = BTreeSet::new();
             for observer in &retry {
                 let proof = matched_evidence(&dir, observer, &checked)?;
                 for decision in proof.checks.values() {
@@ -519,26 +782,34 @@ impl Report {
                 // Combining alternatives could certify a cut Kiln now refused.
                 discovered.insert(observer.id, proof);
             }
-            if !extra.is_empty() {
-                let dir = sites.join("placement-recheck");
-                create(&dir, &Pass::Check(BTreeSet::new(), extra))?;
-                run(probe_round + 3, &dir, observers)?;
-                for observer in observers {
-                    let proof = matched_evidence(&dir, observer, &checked)?;
-                    if let Some(original) = checked.get_mut(&observer.id) {
-                        original.inactive.extend(proof.inactive);
-                    }
+        }
+        // Rediscovery can ask for A8 cuts the first check did not cover.
+        let cuts = observed_candidates(&discovered);
+        let extra_cuts: BTreeSet<Cut> =
+            cuts.values().filter(|cut| !cut_set.contains(*cut)).cloned().collect();
+        if !extra.is_empty() || !extra_cuts.is_empty() {
+            let dir = sites.join("placement-recheck");
+            create(&dir, &Pass::Check(BTreeSet::new(), extra, extra_cuts))?;
+            run(probe_round + 3, &dir, observers)?;
+            for observer in observers {
+                let proof = matched_evidence(&dir, observer, &checked)?;
+                if let Some(original) = checked.get_mut(&observer.id) {
+                    original.inactive.extend(proof.inactive);
+                    original.liveness.extend(proof.liveness);
                 }
             }
         }
-        let cuts = self.close_arms(&discovered, &checked, observers, &names);
-        if names.is_empty() && cuts.is_empty() {
+        let arm_cuts = self.close_arms(&discovered, &checked, observers, &names);
+        let observed = self.close_observed(&discovered, &checked, observers, &cuts);
+        let groups = self.close_groups(&discovered, &checked, observers, &cuts, &observed);
+        let closed = Closed { arms: arm_cuts, observed, groups };
+        if names.is_empty() && closed.is_empty() {
             return Ok(Prepared::default());
         }
-        Pass::Plan(names.clone(), cuts.clone()).write(sites)?;
+        Pass::Plan(names.clone(), closed.clone()).write(sites)?;
         let macro_waivers = closed_macro_waivers(&checked, &names);
         let inputs = checked.into_iter().map(|(id, proof)| (id, proof.input)).collect();
-        Ok(Prepared { names, macro_waivers, cuts, inputs })
+        Ok(Prepared { names, macro_waivers, closed, inputs })
     }
 
     pub(super) fn validate_plan(
@@ -547,7 +818,8 @@ impl Report {
         observers: &[Observer],
         prepared: &Prepared,
     ) -> Result<(), Failure> {
-        if prepared.names.is_empty() && prepared.cuts.is_empty() {
+        self.plan_hazards.clear();
+        if prepared.names.is_empty() && prepared.closed.is_empty() {
             return Ok(());
         }
         let checked = read_evidence(sites, observers)?;
@@ -569,9 +841,145 @@ impl Report {
         for (name, arms) in &prepared.macro_waivers {
             self.macro_waivers.entry(name.clone()).or_default().extend(arms.iter().cloned());
         }
-        self.closed_arms.extend(prepared.cuts.values().flatten().cloned());
-        self.closed_cuts.extend(prepared.cuts.keys().copied());
+        self.closed_arms.extend(prepared.closed.arms.values().flatten().cloned());
+        self.closed_cuts.extend(prepared.closed.arms.keys().copied());
+        self.observed_closed.extend(prepared.closed.observed.keys().copied());
+        for (&observer, proof) in &checked {
+            for (record, keys) in &proof.hazards {
+                for map in [&mut self.hazards, &mut self.plan_hazards] {
+                    let entry = map.entry(record.clone()).or_default();
+                    entry.0.extend(keys.iter().copied());
+                    entry.1.insert(observer);
+                }
+            }
+        }
         Ok(())
+    }
+
+    /// The waived step-7 findings of the last checked plan's admitted A8
+    /// answers (`placement-hazards.N`): one line per finding, with the number
+    /// of cuts and commands that carry it.
+    pub(super) fn plan_hazards_text(&self) -> String {
+        let mut out = String::new();
+        for (record, (keys, observers)) in &self.plan_hazards {
+            out.push_str(&format!("cuts={} commands={} {record}\n", keys.len(), observers.len()));
+        }
+        out
+    }
+
+    /// Rule AG over the whole database for each A8 candidate cut (Kiln
+    /// design 1.3): C2, every command answered Kiln's liveness; C3, that
+    /// answer alone decides whether the command carries an obligation; C4,
+    /// every command in which the position is live admitted it with the one
+    /// witness, and its file's content identity is the witness's. C1 is the
+    /// population check that enables this report.
+    fn close_observed(
+        &mut self,
+        discovered: &BTreeMap<Digest, Evidence>,
+        checked: &BTreeMap<Digest, Evidence>,
+        observers: &[Observer],
+        cuts: &BTreeMap<Digest, Cut>,
+    ) -> BTreeMap<Digest, Witness> {
+        let mut closed = BTreeMap::new();
+        for (key, cut) in cuts {
+            let witnesses: BTreeSet<&Witness> = discovered
+                .values()
+                .filter_map(|proof| proof.checks.get(key))
+                .flat_map(|check| &check.witnesses)
+                .collect();
+            let mut refusal = match witnesses.len() {
+                0 => Some((None, "no_witness".to_owned())),
+                1 => None,
+                _ => Some((None, "witness_mismatch".to_owned())),
+            };
+            let reference = witnesses.first().copied();
+            for observer in observers {
+                if refusal.is_some() {
+                    break;
+                }
+                let Some(reference) = reference else { break };
+                let id = observer.id;
+                let own = discovered
+                    .get(&id)
+                    .and_then(|proof| proof.checks.get(key))
+                    .map(|check| &check.witnesses);
+                let admitted = own.is_some_and(|set| !set.is_empty());
+                let reason = match checked.get(&id).and_then(|proof| proof.liveness.get(cut)) {
+                    None => Some("no_answer".to_owned()),
+                    Some(Liveness::Unknown(why)) => Some(format!("no_answer:{why}")),
+                    Some(Liveness::Read { len, hash, .. })
+                        if (*len, *hash) != (reference.len, reference.hash) =>
+                    {
+                        Some("content_mismatch".to_owned())
+                    }
+                    Some(live) => match (live.live(), admitted) {
+                        (Some(true), true) if own.is_some_and(|set| set.len() == 1) => None,
+                        (Some(true), true) => Some("witness_mismatch".to_owned()),
+                        (Some(true), false) => Some("refused_live".to_owned()),
+                        (_, true) => Some("admitted_not_live".to_owned()),
+                        (_, false) => None,
+                    },
+                };
+                refusal = reason.map(|reason| (Some(id), reason));
+            }
+            match (refusal, reference) {
+                (None, Some(witness)) => {
+                    closed.insert(*key, witness.clone());
+                }
+                (Some(refusal), _) => {
+                    self.observed_refused.insert(cut.clone(), refusal);
+                }
+                (None, None) => {}
+            }
+        }
+        closed
+    }
+
+    /// Rule C5: an edit with several cuts closes when every cut closed and,
+    /// in every entered instance of the file in every command, all of them
+    /// are live or none.
+    fn close_groups(
+        &mut self,
+        discovered: &BTreeMap<Digest, Evidence>,
+        checked: &BTreeMap<Digest, Evidence>,
+        observers: &[Observer],
+        cuts: &BTreeMap<Digest, Cut>,
+        observed: &BTreeMap<Digest, Witness>,
+    ) -> BTreeSet<Group> {
+        let mut closed = BTreeSet::new();
+        let groups: BTreeSet<&Group> =
+            discovered.values().flat_map(|proof| &proof.groups).collect();
+        for group in groups {
+            if !group.iter().any(|key| cuts.contains_key(key)) {
+                continue;
+            }
+            let refusal = if group.iter().any(|key| !observed.contains_key(key)) {
+                Some("cut_not_closed")
+            } else if observers.iter().any(|observer| {
+                let lives: BTreeSet<Option<&[bool]>> = group
+                    .iter()
+                    .map(|key| {
+                        let cut = cuts.get(key)?;
+                        checked.get(&observer.id)?.liveness.get(cut)?.instances()
+                    })
+                    .collect();
+                lives.len() != 1 || lives.contains(&None)
+            }) {
+                Some("half_live")
+            } else {
+                None
+            };
+            match refusal {
+                None => {
+                    closed.insert(group.clone());
+                }
+                Some(why) => {
+                    self.groups_refused.insert(group.clone(), why.to_owned());
+                }
+            }
+        }
+        self.groups_closed.extend(closed.iter().cloned());
+        closed
     }
 
     fn close_arms(
@@ -584,7 +992,7 @@ impl Report {
         let mut groups = Allowlist::new();
         for proof in discovered.values() {
             for (key, check) in &proof.checks {
-                if !check.arms.is_empty() {
+                if check.fleet && !check.arms.is_empty() {
                     groups.entry(*key).or_default().extend(check.arms.iter().cloned());
                 }
             }
@@ -597,7 +1005,11 @@ impl Report {
                     !checked.get(&id).is_some_and(|evidence| {
                         evidence.inactive.contains(arm)
                             || discovered.get(&id).and_then(|p| p.checks.get(key)).is_some_and(
-                                |check| !check.incomplete && check.names.is_subset(allowed_names),
+                                |check| {
+                                    check.fleet
+                                        && !check.incomplete
+                                        && check.names.is_subset(allowed_names)
+                                },
                             )
                     })
                 });
@@ -722,6 +1134,65 @@ impl Report {
                     ("incomplete_cuts", json_u64(self.incomplete_cuts)),
                 ]),
             ),
+            (
+                "a8",
+                json_obj(vec![
+                    ("requested", Value::Bool(self.requested)),
+                    ("enabled", Value::Bool(self.enabled)),
+                    ("closed_cuts", json_u64(self.observed_closed.len() as u64)),
+                    (
+                        "refused",
+                        Value::Array(
+                            self.observed_refused
+                                .iter()
+                                .map(|(cut, (observer, reason))| {
+                                    json_obj(vec![
+                                        (
+                                            "file",
+                                            Value::Str(
+                                                String::from_utf8_lossy(&cut.path).into_owned(),
+                                            ),
+                                        ),
+                                        ("offset", json_u64(u64::from(cut.offset))),
+                                        (
+                                            "observer",
+                                            observer.map_or(Value::Null, |id| {
+                                                Value::Str(id.to_string())
+                                            }),
+                                        ),
+                                        ("reason", Value::Str(reason.clone())),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                    ("closed_groups", json_u64(self.groups_closed.len() as u64)),
+                    (
+                        "refused_groups",
+                        Value::Array(
+                            self.groups_refused
+                                .values()
+                                .map(|reason| Value::Str(reason.clone()))
+                                .collect(),
+                        ),
+                    ),
+                    (
+                        "hazards",
+                        Value::Array(
+                            self.hazards
+                                .iter()
+                                .map(|(record, (keys, observers))| {
+                                    json_obj(vec![
+                                        ("record", Value::Str(record.clone())),
+                                        ("cuts", json_u64(keys.len() as u64)),
+                                        ("commands", json_u64(observers.len() as u64)),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ]),
+            ),
         ])
     }
 }
@@ -782,7 +1253,8 @@ mod tests {
             Check {
                 names: BTreeSet::new(),
                 arms: BTreeSet::from([arm.clone()]),
-                incomplete: false,
+                fleet: true,
+                ..Check::default()
             },
         );
         discovered.insert(ob1.id, ev1);
@@ -791,8 +1263,8 @@ mod tests {
             cut,
             Check {
                 names: BTreeSet::from(["REFUSED_NAME".to_owned()]),
-                arms: BTreeSet::new(),
-                incomplete: false,
+                fleet: true,
+                ..Check::default()
             },
         );
         discovered.insert(ob2.id, ev2);
@@ -814,8 +1286,9 @@ mod tests {
             cut,
             Check {
                 names: BTreeSet::from(["OK_NAME".to_owned()]),
-                arms: BTreeSet::new(),
                 incomplete: true,
+                fleet: true,
+                ..Check::default()
             },
         );
         let mut report2 = Report::new(true, true);
@@ -831,8 +1304,8 @@ mod tests {
             cut,
             Check {
                 names: BTreeSet::from(["OK_NAME".to_owned()]),
-                arms: BTreeSet::new(),
-                incomplete: false,
+                fleet: true,
+                ..Check::default()
             },
         );
         let mut report3 = Report::new(true, true);
@@ -871,5 +1344,172 @@ mod tests {
             report2.refused.get("UINT64_MAX"),
             Some(&(ob2.id, "no complete observer answer".to_owned()))
         );
+    }
+
+    fn witness(names: &[&str]) -> Witness {
+        Witness {
+            len: 100,
+            hash: 7,
+            offset: 40,
+            openings: names
+                .iter()
+                .enumerate()
+                .map(|(i, name)| WitnessOpening {
+                    head: u32::try_from(i).unwrap() * 10,
+                    brace: u32::try_from(i).unwrap() * 10 + 8,
+                    name: Some((*name).to_owned()),
+                    inline: false,
+                })
+                .collect(),
+        }
+    }
+
+    fn cut(offset: u32) -> Cut {
+        Cut { path: b"/src/h.h".to_vec(), content: Digest([1; 32]), offset }
+    }
+
+    /// Kiln's answer for a file entered once, live there when `live`.
+    fn read(live: u32) -> Liveness {
+        Liveness::Read { len: 100, hash: 7, live: vec![live != 0] }
+    }
+
+    /// One A8 candidate cut, two commands. `admitted[i]` is the witness
+    /// command `i` admitted the cut with in discovery, `liveness[i]` its
+    /// Kiln liveness answer in the check pass (`None`: no check shard).
+    fn close_one(
+        admitted: [Option<Witness>; 2],
+        liveness: [Option<Liveness>; 2],
+    ) -> (BTreeMap<Digest, Witness>, Report) {
+        let observers = [dummy_observer(1), dummy_observer(2)];
+        let at = cut(40);
+        let key = at.key();
+        let mut discovered = BTreeMap::new();
+        let mut checked = BTreeMap::new();
+        for ((observer, witness), live) in observers.iter().zip(admitted).zip(liveness) {
+            let mut proof = Evidence::default();
+            proof.checks.insert(
+                key,
+                Check {
+                    cut: Some(at.clone()),
+                    witnesses: witness.into_iter().collect(),
+                    ..Check::default()
+                },
+            );
+            discovered.insert(observer.id, proof);
+            if let Some(live) = live {
+                let mut proof = Evidence::default();
+                proof.liveness.insert(at.clone(), live);
+                checked.insert(observer.id, proof);
+            }
+        }
+        let cuts = BTreeMap::from([(key, at)]);
+        let mut report = Report::new(true, true);
+        let closed = report.close_observed(&discovered, &checked, &observers, &cuts);
+        (closed, report)
+    }
+
+    fn refusal(report: &Report) -> Option<&str> {
+        report.observed_refused.get(&cut(40)).map(|(_, why)| why.as_str())
+    }
+
+    /// The main gain: the command that did not admit the cut has the
+    /// position dead, so it carries no obligation (C3), and the cut closes
+    /// on the live command's witness.
+    #[test]
+    fn close_observed_skips_a_command_with_the_position_dead() {
+        let w = witness(&["legacy"]);
+        let (closed, report) = close_one([Some(w.clone()), None], [Some(read(1)), Some(read(0))]);
+        assert_eq!(closed.get(&cut(40).key()), Some(&w), "{:?}", report.observed_refused);
+        let (closed, _) =
+            close_one([Some(w.clone()), None], [Some(read(1)), Some(Liveness::Unread)]);
+        assert_eq!(closed.get(&cut(40).key()), Some(&w));
+    }
+
+    /// C2: a missing or failed liveness answer never counts as "not live".
+    #[test]
+    fn close_observed_refuses_without_every_answer() {
+        let w = witness(&["legacy"]);
+        let (closed, report) = close_one([Some(w.clone()), None], [Some(read(1)), None]);
+        assert!(closed.is_empty());
+        assert_eq!(refusal(&report), Some("no_answer"));
+        let unknown = Liveness::Unknown("record_gap".to_owned());
+        let (closed, report) = close_one([Some(w), None], [Some(read(1)), Some(unknown)]);
+        assert!(closed.is_empty());
+        assert_eq!(refusal(&report), Some("no_answer:record_gap"));
+    }
+
+    /// C4: every live command admits, with one witness and the witness's
+    /// file content.
+    #[test]
+    fn close_observed_refuses_unequal_or_missing_live_admissions() {
+        let w = witness(&["legacy"]);
+        let other = witness(&["outer", "legacy"]);
+        let (closed, report) =
+            close_one([Some(w.clone()), Some(other)], [Some(read(1)), Some(read(1))]);
+        assert!(closed.is_empty());
+        assert_eq!(refusal(&report), Some("witness_mismatch"));
+        let (closed, report) = close_one([Some(w.clone()), None], [Some(read(1)), Some(read(1))]);
+        assert!(closed.is_empty());
+        assert_eq!(refusal(&report), Some("refused_live"));
+        let changed = Liveness::Read { len: 100, hash: 8, live: vec![false] };
+        let (closed, report) = close_one([Some(w.clone()), None], [Some(read(1)), Some(changed)]);
+        assert!(closed.is_empty());
+        assert_eq!(refusal(&report), Some("content_mismatch"));
+        let (closed, report) =
+            close_one([Some(w.clone()), Some(w)], [Some(read(1)), Some(read(0))]);
+        assert!(closed.is_empty());
+        assert_eq!(refusal(&report), Some("admitted_not_live"));
+    }
+
+    /// C5: a wrap's cuts close together, and only when every command has all
+    /// of them live or none.
+    #[test]
+    fn close_groups_refuses_a_half_live_wrap() {
+        let observers = [dummy_observer(1), dummy_observer(2)];
+        let (lo, hi) = (cut(40), cut(80));
+        let group = Group::from([lo.key(), hi.key()]);
+        let cuts = BTreeMap::from([(lo.key(), lo.clone()), (hi.key(), hi.clone())]);
+        let mut first = Evidence::default();
+        first.groups.insert(group.clone());
+        let discovered = BTreeMap::from([(observers[0].id, first)]);
+        let observed =
+            BTreeMap::from([(lo.key(), witness(&["legacy"])), (hi.key(), witness(&["legacy"]))]);
+        let checked_with = |second: [Liveness; 2]| {
+            let mut one = Evidence::default();
+            one.liveness.insert(lo.clone(), read(1));
+            one.liveness.insert(hi.clone(), read(1));
+            let mut two = Evidence::default();
+            let [a, b] = second;
+            two.liveness.insert(lo.clone(), a);
+            two.liveness.insert(hi.clone(), b);
+            BTreeMap::from([(observers[0].id, one), (observers[1].id, two)])
+        };
+
+        let mut report = Report::new(true, true);
+        let checked = checked_with([read(0), read(0)]);
+        let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
+        assert!(closed.contains(&group), "{:?}", report.groups_refused);
+
+        let mut report = Report::new(true, true);
+        let checked = checked_with([read(1), read(0)]);
+        let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
+        assert!(closed.is_empty());
+        assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("half_live"));
+
+        // The file is entered twice: each cut is live in one entry. A count
+        // of live entries cannot tell this from a whole wrap live in both.
+        let mut report = Report::new(true, true);
+        let twice = |live: [bool; 2]| Liveness::Read { len: 100, hash: 7, live: live.to_vec() };
+        let checked = checked_with([twice([true, false]), twice([false, true])]);
+        let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
+        assert!(closed.is_empty());
+        assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("half_live"));
+
+        let mut report = Report::new(true, true);
+        let partial = BTreeMap::from([(lo.key(), witness(&["legacy"]))]);
+        let checked = checked_with([read(1), read(1)]);
+        let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &partial);
+        assert!(closed.is_empty());
+        assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("cut_not_closed"));
     }
 }

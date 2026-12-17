@@ -1,8 +1,21 @@
 //! Cross-command keys and receipts for Kiln's opt-in placement checks.
+//!
+//! Two kinds of answer are closed over a whole compile database here. A fleet
+//! answer (Kiln step 7) waives A5 names and A6 arms, which the database must
+//! close ([`admit`]). An observed-unit answer (A8, Kiln WP-5412) promises only
+//! what this command's own preprocessing shows at the cut, with Kiln's scope
+//! witness; the caller closes it by the agreement rule of Kiln's design
+//! (`kiln/docs/design/placement-observed-unit-scope.md` §1.3): every command
+//! in which Kiln reports the position live admits it with an equal witness,
+//! and an edit with several cuts is admitted only where every cut is.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kiln_driver::{AssumedExternalMacros, AssumedObservedArms};
+pub use kiln_driver::WitnessOpening;
+use kiln_driver::{
+    AssumedExternalMacros, AssumedObservedArms, ObservedPlacement, PlacementHazard,
+    PlacementHazardArm, PlacementSite,
+};
 use kiln_source::{FileId, Loc};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
@@ -16,24 +29,255 @@ pub struct Check {
     pub names: BTreeSet<String>,
     pub arms: BTreeSet<Arm>,
     pub incomplete: bool,
+    /// A fleet answer (step 7) was given for this key; `names`, `arms` and
+    /// `incomplete` describe it. `false` when only an A8 answer admitted it.
+    pub fleet: bool,
+    /// The direct cut this key names (keys made by [`direct`] only).
+    pub cut: Option<Cut>,
+    /// The scope witnesses of the A8 answers that admitted this key. More
+    /// than one is a disagreement inside the command and never closes.
+    pub witnesses: BTreeSet<Witness>,
 }
 
 pub type Checks = BTreeMap<Digest, Check>;
 pub type Allowlist = BTreeMap<Digest, BTreeSet<Arm>>;
+/// The direct keys of one edit with several cuts (a wrap: rule C5).
+pub type Group = BTreeSet<Digest>;
+
+/// What a database closed: fleet waivers by key, A8 cuts with their witness,
+/// and the edits whose every cut closed together.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Closed {
+    pub arms: Allowlist,
+    pub observed: BTreeMap<Digest, Witness>,
+    pub groups: BTreeSet<Group>,
+}
+
+impl Closed {
+    pub fn is_empty(&self) -> bool {
+        self.arms.is_empty() && self.observed.is_empty() && self.groups.is_empty()
+    }
+}
 
 /// Discovery is provisional. Final plans use only independently closed checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy<'a> {
     Discover,
-    Checked(&'a Allowlist),
+    Checked(&'a Closed),
+}
+
+/// A direct cut: an offset in the bytes one input path held.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Cut {
+    pub path: Vec<u8>,
+    pub content: Digest,
+    pub offset: u32,
+}
+
+impl Cut {
+    /// The cut of `file` at `offset`, when the unit read `file` as an input.
+    pub fn of(unit: &Unit<'_>, file: FileId, offset: u32) -> Option<Cut> {
+        let input = unit.input_for_file(file)?;
+        Some(Cut { path: input.path.clone(), content: input.content, offset })
+    }
+
+    /// The key [`direct`] gives this cut in every command.
+    pub fn key(&self) -> Digest {
+        let mut encoder = Encoder::new();
+        encoder.u8(0);
+        encoder.bytes(&self.path);
+        encoder.digest(&self.content);
+        encoder.uv(u64::from(self.offset));
+        content_digest(&encoder.into_bytes())
+    }
+}
+
+/// Kiln's scope witness of an A8 answer (`ScopeWitness`), as compared across
+/// commands: the file's content identity, the offset and the enclosing
+/// openings as physical tokens with their AST names. The buffer name is left
+/// out: the cut's key already binds the input path and its bytes, and two
+/// commands may spell one header differently.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Witness {
+    pub len: u32,
+    pub hash: u64,
+    pub offset: u32,
+    pub openings: Vec<WitnessOpening>,
+}
+
+impl Witness {
+    pub fn of(observed: &ObservedPlacement) -> Witness {
+        let w = &observed.witness;
+        Witness {
+            len: w.content.len,
+            hash: w.content.hash,
+            offset: w.offset,
+            openings: w.openings.clone(),
+        }
+    }
+}
+
+/// Kiln's liveness of a cut in one command (`position_liveness`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Liveness {
+    /// The command read no file at the cut's path (Kiln's input records),
+    /// and its record has no gap through which it could have.
+    Unread,
+    /// Kiln answered: the file's content identity and, for every entered
+    /// instance of the file in translation-unit order, whether the position
+    /// is live in it.
+    Read { len: u32, hash: u64, live: Vec<bool> },
+    /// No answer. Never "not live" (rule C2).
+    Unknown(String),
+}
+
+impl Liveness {
+    /// Whether the command carries an obligation for the cut, `None` without
+    /// an answer.
+    pub fn live(&self) -> Option<bool> {
+        match self {
+            Liveness::Unread => Some(false),
+            Liveness::Read { live, .. } => Some(live.contains(&true)),
+            Liveness::Unknown(_) => None,
+        }
+    }
+
+    /// The position's liveness in each entered instance, `None` without an
+    /// answer. Two positions of one file are live in the same instances of
+    /// a command exactly when these are equal (rule C5).
+    pub fn instances(&self) -> Option<&[bool]> {
+        match self {
+            Liveness::Unread => Some(&[]),
+            Liveness::Read { live, .. } => Some(live),
+            Liveness::Unknown(_) => None,
+        }
+    }
+}
+
+/// Kiln's liveness of `cut` in this command. Nothing here decides liveness:
+/// the answer is Kiln's `position_liveness` for the one buffer the unit read
+/// at the cut's path, or no answer.
+pub fn liveness(unit: &Unit<'_>, cut: &Cut) -> Liveness {
+    let unknown = |why: &str| Liveness::Unknown(why.to_owned());
+    if unit.errors() != 0 {
+        return unknown("errors");
+    }
+    let Some(pp) = unit.pp_record() else { return unknown("no_record") };
+    let sm = unit.sm();
+    let mut files = sm.file_ids().filter(|&file| unit.real_path(file) == Some(cut.path.as_slice()));
+    let (Some(file), None) = (files.next(), files.next()) else {
+        if unit.inputs().iter().any(|input| input.path == cut.path) {
+            return unknown("ambiguous_buffer");
+        }
+        if !pp.gaps().is_empty() || !pp.images().is_empty() || pp.has_preprocessing_error() {
+            return unknown("record_gap");
+        }
+        return Liveness::Unread;
+    };
+    if unit.input_for_file(file).is_none_or(|input| input.content != cut.content) {
+        return unknown("content");
+    }
+    match kiln_driver::position_liveness(unit.ast(), sm, pp, file, cut.offset) {
+        Err(reason) => Liveness::Unknown(format!("{reason:?}")),
+        Ok(answer) if answer.precompiled => unknown("precompiled"),
+        Ok(answer) => Liveness::Read {
+            len: answer.content.len,
+            hash: answer.content.hash,
+            live: answer.instances.iter().map(|instance| instance.live).collect(),
+        },
+    }
+}
+
+/// Records an A8 answer during discovery.
+pub(crate) fn record_observed(observed: &mut Checks, cut: Cut, witness: Witness) {
+    let check = observed.entry(cut.key()).or_default();
+    check.cut = Some(cut);
+    check.witnesses.insert(witness);
+}
+
+/// Whether a checked plan admits an A8 answer at `key`: the database closed
+/// the key with this witness.
+pub(crate) fn admit_observed(policy: Option<&Policy<'_>>, key: &Digest, witness: &Witness) -> bool {
+    match policy {
+        Some(Policy::Discover) => true,
+        Some(Policy::Checked(closed)) => closed.observed.get(key) == Some(witness),
+        None => false,
+    }
+}
+
+/// Discovery records an edit's cuts. A checked plan admits an edit that used
+/// an A8 answer only when the database closed all its cuts together.
+pub(crate) fn admit_group(
+    policy: Option<&Policy<'_>>,
+    observed: &mut Checks,
+    groups: &mut BTreeSet<Group>,
+    cuts: Vec<Cut>,
+    used_observed: bool,
+) -> bool {
+    match policy {
+        Some(Policy::Discover) => {
+            let mut group = Group::new();
+            for cut in cuts {
+                let key = cut.key();
+                group.insert(key);
+                observed.entry(key).or_default().cut = Some(cut);
+            }
+            groups.insert(group);
+            true
+        }
+        Some(Policy::Checked(closed)) => {
+            !used_observed || closed.groups.contains(&cuts.iter().map(Cut::key).collect())
+        }
+        None => !used_observed,
+    }
+}
+
+/// One step-7 finding of an admitted A8 answer, as a line: its rule, the
+/// reason fleet scope gives, the assumptions that waived it, the raising
+/// site, the chain opener and the chain's arms. Buffer names are replaced by
+/// input paths where the unit read the buffer from exactly one.
+pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> String {
+    let sm = unit.sm();
+    let path = |name: &str| {
+        let mut found = sm.file_ids().filter(|&f| sm.file_name(f) == name);
+        match (found.next(), found.next()) {
+            (Some(file), None) => unit
+                .real_path(file)
+                .map_or_else(|| format!("?{name}"), |p| String::from_utf8_lossy(p).into_owned()),
+            _ => format!("?{name}"),
+        }
+    };
+    let site = |site: &Option<PlacementSite>| {
+        site.as_ref().map_or_else(
+            || "-".to_owned(),
+            |s| format!("{}:{}@{}-{}", path(&s.file), s.line, s.byte_range.0, s.byte_range.1),
+        )
+    };
+    let arm = |a: &PlacementHazardArm| {
+        format!(
+            "{}#{}.{}@{}-{}:{:?}:{:?}",
+            path(&a.file),
+            a.chain_id,
+            a.arm_index,
+            a.byte_range.0,
+            a.byte_range.1,
+            a.liveness,
+            a.condition_text
+        )
+    };
+    format!(
+        "{} {:?} waived={} at={} opener={} arms=[{}]",
+        hazard.rule,
+        hazard.reason,
+        hazard.waived_by.tags().join("+"),
+        site(&hazard.raising_site),
+        site(&hazard.chain_opener),
+        hazard.arms.iter().map(arm).collect::<Vec<_>>().join(" "),
+    )
 }
 
 pub fn direct(unit: &Unit<'_>, file: FileId, at: u32) -> Option<Digest> {
-    let mut encoder = Encoder::new();
-    encoder.u8(0);
-    bind_file(unit, &mut encoder, file)?;
-    encoder.uv(u64::from(at));
-    Some(content_digest(&encoder.into_bytes()))
+    Cut::of(unit, file, at).map(|cut| cut.key())
 }
 
 /// Binds one query to the original bytes and the kind of edit being certified.
@@ -65,6 +309,7 @@ pub(crate) fn admit(
         Policy::Discover => {
             for &key in keys {
                 let check = observed.entry(key).or_default();
+                check.fleet = true;
                 match macros {
                     AssumedExternalMacros::None => {}
                     AssumedExternalMacros::Known(names) => {
@@ -80,12 +325,12 @@ pub(crate) fn admit(
             }
             arms.is_some_and(|arms| arms.is_empty() || !keys.is_empty())
         }
-        Policy::Checked(allowed) => arms.is_some_and(|arms| {
+        Policy::Checked(closed) => arms.is_some_and(|arms| {
             arms.is_empty()
                 || (!keys.is_empty()
                     && keys
                         .iter()
-                        .all(|key| allowed.get(key).is_some_and(|known| arms.is_subset(known))))
+                        .all(|key| closed.arms.get(key).is_some_and(|known| arms.is_subset(known))))
         }),
     }
 }
@@ -139,7 +384,10 @@ mod tests {
             let empty_allowlist = Allowlist::new();
             assert!(!admit(
                 unit,
-                Some(&Policy::Checked(&empty_allowlist)),
+                Some(&Policy::Checked(&Closed {
+                    arms: empty_allowlist.clone(),
+                    ..Closed::default()
+                })),
                 &mut checks,
                 &[key],
                 &AssumedExternalMacros::None,
@@ -150,7 +398,7 @@ mod tests {
             let wrong_key = Allowlist::from([(other_key, canonical_arms.clone())]);
             assert!(!admit(
                 unit,
-                Some(&Policy::Checked(&wrong_key)),
+                Some(&Policy::Checked(&Closed { arms: wrong_key.clone(), ..Closed::default() })),
                 &mut checks,
                 &[key],
                 &AssumedExternalMacros::None,
@@ -161,7 +409,7 @@ mod tests {
             let missing_arm = Allowlist::from([(key, BTreeSet::new())]);
             assert!(!admit(
                 unit,
-                Some(&Policy::Checked(&missing_arm)),
+                Some(&Policy::Checked(&Closed { arms: missing_arm.clone(), ..Closed::default() })),
                 &mut checks,
                 &[key],
                 &AssumedExternalMacros::None,
@@ -172,7 +420,7 @@ mod tests {
             let matching = Allowlist::from([(key, canonical_arms)]);
             assert!(admit(
                 unit,
-                Some(&Policy::Checked(&matching)),
+                Some(&Policy::Checked(&Closed { arms: matching.clone(), ..Closed::default() })),
                 &mut checks,
                 &[key],
                 &AssumedExternalMacros::None,

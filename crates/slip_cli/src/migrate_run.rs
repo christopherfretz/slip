@@ -415,6 +415,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 survey_round = 1 << 61;
                 let expected = survey(survey_round, &sites, &selected)?;
                 placement_report.validate_plan(&sites, &selected, &fact_placement)?;
+                write_store_file_atomic(
+                    &store,
+                    "placement-hazards.0",
+                    placement_report.plan_hazards_text().as_bytes(),
+                )?;
                 if expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
                         "migrate run: a qualified survey shard is missing".to_owned(),
@@ -650,6 +655,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
             let summary = map(round, &sites_dir, a.judge_rounds > 0, &selected)?;
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
+            if placement_report.enabled() {
+                write_store_file_atomic(
+                    &store,
+                    &format!("placement-hazards.{round}"),
+                    placement_report.plan_hazards_text().as_bytes(),
+                )?;
+            }
             Ok(summary)
         })();
         let map_summary = match planned {
@@ -754,6 +766,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         "r1_transitive_lex" => "R1-transitive-lex",
                         "a4_guard_reentry" => "A4-guard-reentry",
                         "a6_observed_configurations" => "A6-observed-configurations",
+                        "a8_observed_unit" => "A8-observed-unit",
                         _ => name,
                     };
                     *placement_assumptions.entry(tag.to_owned()).or_insert(0) += c.value;

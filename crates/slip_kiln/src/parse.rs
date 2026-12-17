@@ -97,12 +97,20 @@ pub struct PlacementPolicy<'a> {
     pub checks: Option<crate::placement_checks::Policy<'a>>,
 }
 
-/// Complete A5 sets observed during a provisional planning pass.
+/// Complete A5 sets observed during a provisional planning pass, the A8
+/// answers and multi-cut edits discovered with them, and the step-7 findings
+/// that admitted A8 answers of a checked plan carry as waived records.
 #[derive(Debug, Default)]
 pub struct PlacementDiscovery {
     pub names: BTreeSet<String>,
     pub unknown: u64,
     pub checks: crate::placement_checks::Checks,
+    pub groups: BTreeSet<crate::placement_checks::Group>,
+    /// Waived finding (`placement_checks::hazard_record`) -> the keys whose
+    /// admitted A8 answer carries it.
+    pub hazards: BTreeMap<String, BTreeSet<Digest>>,
+    /// Keys whose findings were collected.
+    pub hazard_keys: BTreeSet<Digest>,
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -729,12 +737,11 @@ impl<'r> Unit<'r> {
         options: &PlacementOptions,
         checks: Option<&crate::placement_checks::Policy<'_>>,
     ) -> Result<kiln_driver::PlacementEvidence, PlacementReason> {
-        let placement = self.pp_record.ok_or(PlacementReason::NoRecord).and_then(|pp| {
-            kiln_driver::placement_admissible_with_options(
-                self.ast, self.sm, pp, file, offset, options,
-            )
-        });
-        placement.and_then(|answer| {
+        let Some(pp) = self.pp_record else { return Err(PlacementReason::NoRecord) };
+        let fleet = kiln_driver::placement_admissible_with_options(
+            self.ast, self.sm, pp, file, offset, options,
+        )
+        .and_then(|answer| {
             let key = || crate::placement_checks::direct(self, file, offset).into_iter().collect();
             if !self.check_placement(
                 options,
@@ -746,7 +753,100 @@ impl<'r> Unit<'r> {
                 return Err(PlacementReason::UnknownText);
             }
             Ok(answer)
-        })
+        });
+        let observed = match checks {
+            // Discovery asks both claims, so the database can close a cut
+            // on A8 even in a command whose fleet answer admits it.
+            Some(crate::placement_checks::Policy::Discover) => true,
+            Some(crate::placement_checks::Policy::Checked(closed)) => {
+                fleet.is_err() && !closed.observed.is_empty()
+            }
+            None => false,
+        };
+        if !observed {
+            return fleet;
+        }
+        match self.observed_at(pp, file, offset, options, checks) {
+            Some(answer) if fleet.is_err() => Ok(answer),
+            _ => fleet,
+        }
+    }
+
+    /// The A8 answer at a direct cut (Kiln WP-5412), when the policy admits
+    /// it: discovery records the cut and its witness; a checked plan admits
+    /// only a key the database closed with this witness, and collects the
+    /// waived step-7 findings of the answer once per key.
+    fn observed_at(
+        &self,
+        pp: &PpRecord,
+        file: FileId,
+        offset: u32,
+        options: &PlacementOptions,
+        checks: Option<&crate::placement_checks::Policy<'_>>,
+    ) -> Option<kiln_driver::PlacementEvidence> {
+        use crate::placement_checks::{Cut, Policy, Witness};
+
+        let options = options.clone().with_observed_unit_scope();
+        let answer = kiln_driver::placement_admissible_with_options(
+            self.ast, self.sm, pp, file, offset, &options,
+        )
+        .ok()?;
+        let cut = Cut::of(self, file, offset)?;
+        let witness = Witness::of(answer.observed.as_ref()?);
+        if answer.observed.as_ref()?.witness.offset != offset {
+            return None;
+        }
+        let key = cut.key();
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if checks == Some(&Policy::Discover) {
+            crate::placement_checks::record_observed(&mut evidence.checks, cut, witness);
+            return Some(answer);
+        }
+        if !crate::placement_checks::admit_observed(checks, &key, &witness) {
+            return None;
+        }
+        if evidence.hazard_keys.insert(key) {
+            let report =
+                kiln_driver::placement_hazards(self.ast, self.sm, pp, file, offset, &options);
+            if report.verdict.as_ref().ok() != Some(&answer)
+                || report.blocking_hazards().next().is_some()
+            {
+                return None;
+            }
+            for hazard in report.waived_hazards() {
+                evidence
+                    .hazards
+                    .entry(crate::placement_checks::hazard_record(self, hazard))
+                    .or_default()
+                    .insert(key);
+            }
+        }
+        Some(answer)
+    }
+
+    /// Certifies one edit made of several direct cuts of `file` (a wrap):
+    /// discovery records them as one group; a checked plan admits an edit
+    /// that used an A8 answer only when the database closed the group (rule
+    /// C5: a command in which any cut is live admits every cut).
+    pub fn certify_cut_group(&self, file: FileId, offsets: &[u32], used_observed: bool) -> bool {
+        let Some(cuts) = offsets
+            .iter()
+            .map(|&offset| crate::placement_checks::Cut::of(self, file, offset))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return !used_observed;
+        };
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let PlacementDiscovery { checks, groups, .. } = &mut *evidence;
+        crate::placement_checks::admit_group(
+            self.placement_checks,
+            checks,
+            groups,
+            cuts,
+            used_observed,
+        )
     }
 
     /// Use the same policy for direct placement and requalification.
