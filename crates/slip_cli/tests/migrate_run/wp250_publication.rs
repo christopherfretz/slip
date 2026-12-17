@@ -219,7 +219,8 @@ fn wp250_last_round_rejection_freezes_and_never_publishes_it() {
 /// broken edit never reaches the patch. Dropping the judged image whole had
 /// pinned its sites and, on the support closure, 252 movers behind them.
 /// (WP-252: the reader was the rooted declarator of the reduction above,
-/// which no longer reaches any image: that site now refuses.)
+/// which no longer reaches any image: the definition keeps its written
+/// spelling.)
 #[test]
 fn wp250_judged_image_with_an_unparsable_reader_is_not_published() {
     let api = "#pragma once

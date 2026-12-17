@@ -342,9 +342,11 @@ int main() {{ return fits(3ul) && unrelated() == 42 ? 0 : 1; }}
 /// A paired route can leave its directive's namespace with nothing staying, so
 /// U1 retargets the directive, and a C-linkage redefinition after it is asked
 /// again. A rooted respelling (`int ::legacy::c_var = 1;`) compiles but drops
-/// the global binding `::c_var` (`[dcl.link]`): a different program. Kiln's
-/// in-place query gives the keep-as-written verdict (WP-5408), so the
-/// definition keeps its spelling with no edit and the program is kept (WP-252).
+/// the global binding `::c_var` (`[dcl.link]`): a different program. The
+/// retarget leaves the declarator no split projection and no certified
+/// in-place path; the plan's projection with its certified retarget gives
+/// the keep-as-written verdict (WP-5408), so the definition keeps its
+/// spelling with no edit and the program is kept (WP-252).
 /// `legacy::c_var` stays (the dependency declares it), and verify rejects every
 /// run that keeps a C-linkage entity (`spec/verify.md` §2.3), so the verify
 /// target asserts that rejection and no other.
