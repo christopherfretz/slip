@@ -809,8 +809,12 @@ impl<'r> Unit<'r> {
         if evidence.hazard_keys.insert(key) {
             let report =
                 kiln_driver::placement_hazards(self.ast, self.sm, pp, file, offset, &options);
+            // Every waived finding of an admitted A8 answer carries Kiln's
+            // observed record (P3); one without it is not a record Slip can
+            // write.
             if report.verdict.as_ref().ok() != Some(&answer)
                 || report.blocking_hazards().next().is_some()
+                || report.waived_hazards().any(|hazard| hazard.observed.is_none())
             {
                 // Not checked: the next query of the key asks again.
                 evidence.hazard_keys.remove(&key);
@@ -911,7 +915,10 @@ impl<'r> Unit<'r> {
                 }
                 if evidence.hazard_keys.insert(*key) {
                     let report = session.placement_hazards(*file, *offset);
-                    if report.verdict.is_err() || report.blocking_hazards().next().is_some() {
+                    if report.verdict.is_err()
+                        || report.blocking_hazards().next().is_some()
+                        || report.waived_hazards().any(|hazard| hazard.observed.is_none())
+                    {
                         evidence.hazard_keys.remove(key);
                         return false;
                     }

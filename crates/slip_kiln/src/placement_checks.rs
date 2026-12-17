@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use kiln_driver::WitnessOpening;
 use kiln_driver::{
-    AssumedExternalMacros, AssumedObservedArms, ObservedPlacement, PlacementHazard,
-    PlacementHazardArm, PlacementSite,
+    AssumedExternalMacros, AssumedObservedArms, InstanceKey, ObservedObligation, ObservedPlacement,
+    PlacementHazard, PlacementHazardArm, PlacementSite,
 };
 use kiln_source::{FileId, Loc};
 use slip_model::Digest;
@@ -234,8 +234,10 @@ pub(crate) fn admit_group(
 
 /// One step-7 finding of an admitted A8 answer, as a line: its rule, the
 /// reason fleet scope gives, the assumptions that waived it, the raising
-/// site, the chain opener and the chain's arms. Buffer names are replaced by
-/// input paths where the unit read the buffer from exactly one.
+/// site, the chain opener and the chain's arms, then Kiln's observed record
+/// of it (`observed={...}`: the raising instance, its order to the cut, the
+/// obligation and whether fleet scope would refuse on it). Buffer names are
+/// replaced by input paths where the unit read the buffer from exactly one.
 pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> String {
     let sm = unit.sm();
     let path = |name: &str| {
@@ -265,14 +267,52 @@ pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> String
             a.condition_text
         )
     };
+    let site_of = |s: &PlacementSite| site(&Some(s.clone()));
+    let instance = |key: &InstanceKey| {
+        let mut out = path(&key.file);
+        for via in &key.path {
+            out.push('<');
+            out.push_str(&site_of(via));
+        }
+        format!("{out}#{}{}", key.anchor, if key.entered { "" } else { ":unentered" })
+    };
+    let arms = |arms: &[PlacementHazardArm]| arms.iter().map(arm).collect::<Vec<_>>().join(" ");
+    // Kiln's A8 part of the finding (P3), as Kiln states it: Slip derives
+    // none of it.
+    let observed = hazard.observed.as_ref().map_or_else(
+        || "-".to_owned(),
+        |o| {
+            let obligation = match &o.obligation {
+                ObservedObligation::ChainState(chain) => format!(
+                    "chain_state(instance={} opener={} order={:?} arms=[{}])",
+                    instance(&chain.instance),
+                    site_of(&chain.opener),
+                    chain.order,
+                    arms(&chain.arms)
+                ),
+                ObservedObligation::IncludeState { instance: at, site, entered, order } => format!(
+                    "include_state(instance={} site={} entered={entered} order={order:?})",
+                    instance(at),
+                    site_of(site)
+                ),
+                ObservedObligation::Agreement => "agreement".to_owned(),
+            };
+            format!(
+                "instance={} order={:?} obligation={obligation} demoted={}",
+                o.instance.as_ref().map_or_else(|| "-".to_owned(), instance),
+                o.order,
+                o.demoted
+            )
+        },
+    );
     format!(
-        "{} {:?} waived={} at={} opener={} arms=[{}]",
+        "{} {:?} waived={} at={} opener={} arms=[{}] observed={{{observed}}}",
         hazard.rule,
         hazard.reason,
         hazard.waived_by.tags().join("+"),
         site(&hazard.raising_site),
         site(&hazard.chain_opener),
-        hazard.arms.iter().map(arm).collect::<Vec<_>>().join(" "),
+        arms(&hazard.arms),
     )
 }
 

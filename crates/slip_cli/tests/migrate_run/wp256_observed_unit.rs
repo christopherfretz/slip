@@ -172,6 +172,17 @@ fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
     let records = hazard_records(&out.store);
     assert!(records.contains("A6_SCOPE"), "{records}");
     assert!(records.lines().all(|line| line.contains("waived=")), "{records}");
+    // Each record carries Kiln's observed part of the finding as Kiln states
+    // it: the raising instance, its order to the cut, the obligation, and
+    // whether fleet scope refuses on it.
+    assert!(
+        records.lines().all(|line| line.contains("observed={instance=")
+            && line.contains(" order=")
+            && line.contains(" obligation=")
+            && line.contains(" demoted=")),
+        "{records}"
+    );
+    assert!(records.lines().any(|line| line.contains("demoted=true")), "{records}");
     assert!(
         array(a8, "hazards")
             .iter()

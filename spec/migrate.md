@@ -3176,7 +3176,10 @@ session's witness and the session's group closed. An A8 session's own
 assumption sets are empty, so it is never certified by them. For each
 admitted A8 cut Slip asks Kiln's step-7 report under A8
 (`placement_hazards`): a blocking finding refuses the cut, and each waived
-finding becomes a record. The run writes the records of each planning
+finding becomes a record, with Kiln's observed part of it as Kiln states it
+(`PlacementHazard::observed`: the raising instance, its order to the cut,
+the obligation, `ChainState` or `Agreement`, and whether fleet scope would
+refuse on it). A waived finding without that part refuses the cut. The run writes the records of each planning
 round, with their cut and command counts, to `placement-hazards.N` in the
 store (`N` 0 for the survey). The summary's `assumptions.a8` gives the
 closed and refused cuts with reasons, the closed and refused groups and
