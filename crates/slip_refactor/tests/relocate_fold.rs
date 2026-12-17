@@ -8269,10 +8269,12 @@ fn w1_wrap_pins_empty_is_map_error() {
 }
 
 /// Design 194r §2.6 (M12, M14): observer A refuses the root (a macro named
-/// `namespace`, defined under `-DA` only). At Kiln 833461032d (WP-5217/WP-5319
-/// skipped `#define namespace` and WP-5350 `DeclarationBraces` on the unread
-/// `#ifdef A` arm), observer B (`-DB`) also refuses with
-/// `placement:conditional_arm_changes_scope` when A6 is off (Kiln repro sent).
+/// `namespace`, defined under `-DA` only). Observer B (`-DB`) also refuses with
+/// `placement:conditional_arm_changes_scope` when A6 is off: its skipped
+/// `#ifdef A` arm after the root holds `#define namespace` (Kiln WP-5217/WP-5319;
+/// Kiln -1809). Kiln WP-5400 (Kiln -1883) certifies the other unread arm, the
+/// plain `int ma()` definition, which Kiln WP-5350's `DeclarationBraces` check
+/// also refused from Kiln 833461032d until then.
 /// A's refusal pins kind 41's movers, every observer's (`ma` and `mb`), not A's
 /// own; and A writes nothing of the root: no rename, no half (RA).
 #[test]

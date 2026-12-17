@@ -791,9 +791,10 @@ const C_VARIANTS: &[Variant] = &[
     },
     // k7 (own): a mover in one view only; the other view's root parses nothing that
     // moves, a hidden group too.
-    // Kiln WP-5350 (`DeclarationBraces`): view B skips `#ifdef A` holding braced
-    // `inline int m() { return 0; }` with no parsed AST body edge, so H2 refuses
-    // the cut after `#endif` without A6 (Kiln repro sent).
+    // View B skips `#ifdef A` holding the plain inline function definition
+    // `inline int m() { return 0; }`. Kiln WP-5400 (Kiln -1883) certifies such arms,
+    // so H2 admits the cut after `#endif` without A6 and the row wraps in round 1
+    // (Kiln WP-5350's `DeclarationBraces` check refused that cut before it).
     Variant {
         class: "C",
         name: "k7-mover-in-one-view-hidden-group",
