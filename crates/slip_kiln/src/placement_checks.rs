@@ -232,13 +232,40 @@ pub(crate) fn admit_group(
     }
 }
 
-/// One step-7 finding of an admitted A8 answer, as a line: its rule, the
-/// reason fleet scope gives, the assumptions that waived it, the raising
-/// site, the chain opener and the chain's arms, then Kiln's observed record
-/// of it (`observed={...}`: the raising instance, its order to the cut, the
-/// obligation and whether fleet scope would refuse on it). Buffer names are
-/// replaced by input paths where the unit read the buffer from exactly one.
-pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> String {
+/// One step-7 finding of an admitted A8 answer, split in two so that the
+/// database's records grow with its findings, not with the commands that
+/// read them. `record` is the same in every command that reads the finding
+/// in one configuration: the rule, the reason fleet scope gives, the
+/// assumptions that waived it, the raising site, the chain opener and the
+/// chain's arms, then Kiln's observed part of it (`observed={...}`: the
+/// raising site's order to the cut, the obligation, and whether fleet scope
+/// would refuse on it). `instance` is what names this command's entered
+/// instances in it (Kiln's instance keys, whose anchored path starts in the
+/// command's own files). Buffer names are replaced by input paths where the
+/// unit read the buffer from exactly one. Slip derives none of it.
+pub(crate) struct HazardRecord {
+    pub record: String,
+    pub instance: String,
+}
+
+/// One command's waived findings: record -> (the keys whose admitted A8
+/// answer carries it, the command's instances in it).
+pub type Hazards = BTreeMap<String, (BTreeSet<Digest>, BTreeSet<String>)>;
+
+/// Records one waived finding of the admitted A8 answer at `key`.
+pub(crate) fn record_hazard(
+    hazards: &mut Hazards,
+    unit: &Unit<'_>,
+    hazard: &PlacementHazard,
+    key: Digest,
+) {
+    let HazardRecord { record, instance } = hazard_record(unit, hazard);
+    let entry = hazards.entry(record).or_default();
+    entry.0.insert(key);
+    entry.1.insert(instance);
+}
+
+pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> HazardRecord {
     let sm = unit.sm();
     let path = |name: &str| {
         let mut found = sm.file_ids().filter(|&f| sm.file_name(f) == name);
@@ -277,43 +304,48 @@ pub(crate) fn hazard_record(unit: &Unit<'_>, hazard: &PlacementHazard) -> String
         format!("{out}#{}{}", key.anchor, if key.entered { "" } else { ":unentered" })
     };
     let arms = |arms: &[PlacementHazardArm]| arms.iter().map(arm).collect::<Vec<_>>().join(" ");
-    // Kiln's A8 part of the finding (P3), as Kiln states it: Slip derives
-    // none of it.
-    let observed = hazard.observed.as_ref().map_or_else(
-        || "-".to_owned(),
+    let maybe = |key: Option<&InstanceKey>| key.map_or_else(|| "-".to_owned(), instance);
+    // Kiln's A8 part of the finding (P3), as Kiln states it.
+    let (observed, instances) = hazard.observed.as_ref().map_or_else(
+        || ("-".to_owned(), "-".to_owned()),
         |o| {
-            let obligation = match &o.obligation {
-                ObservedObligation::ChainState(chain) => format!(
-                    "chain_state(instance={} opener={} order={:?} arms=[{}])",
-                    instance(&chain.instance),
-                    site_of(&chain.opener),
-                    chain.order,
-                    arms(&chain.arms)
+            let (obligation, of) = match &o.obligation {
+                ObservedObligation::ChainState(chain) => (
+                    format!(
+                        "chain_state(opener={} order={:?} arms=[{}])",
+                        site_of(&chain.opener),
+                        chain.order,
+                        arms(&chain.arms)
+                    ),
+                    Some(&chain.instance),
                 ),
-                ObservedObligation::IncludeState { instance: at, site, entered, order } => format!(
-                    "include_state(instance={} site={} entered={entered} order={order:?})",
-                    instance(at),
-                    site_of(site)
+                ObservedObligation::IncludeState { instance: at, site, entered, order } => (
+                    format!(
+                        "include_state(site={} entered={entered} order={order:?})",
+                        site_of(site)
+                    ),
+                    Some(at),
                 ),
-                ObservedObligation::Agreement => "agreement".to_owned(),
+                ObservedObligation::Agreement => ("agreement".to_owned(), None),
             };
-            format!(
-                "instance={} order={:?} obligation={obligation} demoted={}",
-                o.instance.as_ref().map_or_else(|| "-".to_owned(), instance),
-                o.order,
-                o.demoted
+            (
+                format!("order={:?} obligation={obligation} demoted={}", o.order, o.demoted),
+                format!("raised={} obligation={}", maybe(o.instance.as_ref()), maybe(of)),
             )
         },
     );
-    format!(
-        "{} {:?} waived={} at={} opener={} arms=[{}] observed={{{observed}}}",
-        hazard.rule,
-        hazard.reason,
-        hazard.waived_by.tags().join("+"),
-        site(&hazard.raising_site),
-        site(&hazard.chain_opener),
-        arms(&hazard.arms),
-    )
+    HazardRecord {
+        record: format!(
+            "{} {:?} waived={} at={} opener={} arms=[{}] observed={{{observed}}}",
+            hazard.rule,
+            hazard.reason,
+            hazard.waived_by.tags().join("+"),
+            site(&hazard.raising_site),
+            site(&hazard.chain_opener),
+            arms(&hazard.arms),
+        ),
+        instance: instances,
+    }
 }
 
 pub fn direct(unit: &Unit<'_>, file: FileId, at: u32) -> Option<Digest> {

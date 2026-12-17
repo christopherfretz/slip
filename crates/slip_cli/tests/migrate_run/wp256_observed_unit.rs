@@ -131,17 +131,40 @@ fn moved(patch: &str) -> bool {
     patch.contains("+namespace acme {") && patch.contains("acme::move()")
 }
 
-/// The records file of every planning round the run wrote.
-fn hazard_records(store: &Path) -> String {
-    let mut out = String::new();
+/// The findings (`records`) and the commands' instance lines in them of
+/// every planning round's records file, with the run's directory as `<root>`.
+struct Hazards {
+    records: String,
+    instances: String,
+}
+
+fn hazard_records(store: &Path) -> Hazards {
+    let root = store.parent().unwrap().to_string_lossy().into_owned();
+    let mut out = Hazards { records: String::new(), instances: String::new() };
     for entry in fs::read_dir(store).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         if name.starts_with("placement-hazards.") && path.is_file() {
-            out.push_str(&fs::read_to_string(&path).unwrap());
+            let text = fs::read_to_string(&path).unwrap().replace(&root, "<root>");
+            let (records, instances) = text.split_once("# instances\n").unwrap_or((&text, ""));
+            out.records.push_str(records);
+            out.instances.push_str(instances);
         }
     }
     out
+}
+
+/// The dead-arm database ([`a8_admits_a_cut_whose_only_refusing_command_has_it_dead`]).
+fn dead_units(extra: bool) -> (String, Vec<(&'static str, String, &'static str)>) {
+    let header = format!("{SCOPE_ARM}#ifndef A6_SCOPE\n{LEGACY}#endif\n");
+    let mut units = vec![
+        ("first", format!("#include \"h.h\"\nint first() {USES}"), "-UA6_SCOPE"),
+        ("second", "#include \"h.h\"\nint second() { return 0; }\n".to_owned(), "-DA6_SCOPE"),
+    ];
+    if extra {
+        units.push(("third", format!("#include \"h.h\"\nint third() {USES}"), "-UA6_SCOPE"));
+    }
+    (header, units)
 }
 
 fn stays() -> &'static str {
@@ -156,11 +179,7 @@ fn stays() -> &'static str {
 /// alone. Before A8 the waiver was refused and nothing moved.
 #[test]
 fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
-    let header = format!("{SCOPE_ARM}#ifndef A6_SCOPE\n{LEGACY}#endif\n");
-    let units = [
-        ("first", format!("#include \"h.h\"\nint first() {USES}"), "-UA6_SCOPE"),
-        ("second", "#include \"h.h\"\nint second() { return 0; }\n".to_owned(), "-DA6_SCOPE"),
-    ];
+    let (header, units) = dead_units(false);
     let out = run("dead", &header, &units, stays());
     let a8 = a8(&out.report);
     assert_eq!(get_field(a8, "enabled"), Some(&Value::Bool(true)), "{a8:?}");
@@ -169,26 +188,74 @@ fn a8_admits_a_cut_whose_only_refusing_command_has_it_dead() {
     assert!(array(a8, "refused").is_empty(), "{a8:?}");
     // The step-7 findings the A8 answers carry are the run's records: the
     // scope-changing arm the second command takes is one of them.
-    let records = hazard_records(&out.store);
+    let Hazards { records, instances } = hazard_records(&out.store);
     assert!(records.contains("A6_SCOPE"), "{records}");
     assert!(records.lines().all(|line| line.contains("waived=")), "{records}");
     // Each record carries Kiln's observed part of the finding as Kiln states
-    // it: the raising instance, its order to the cut, the obligation, and
-    // whether fleet scope refuses on it.
+    // it: the raising site's order to the cut, the obligation, and whether
+    // fleet scope refuses on it; each command's instances in it follow.
     assert!(
-        records.lines().all(|line| line.contains("observed={instance=")
-            && line.contains(" order=")
+        records.lines().all(|line| line.contains("observed={order=")
             && line.contains(" obligation=")
             && line.contains(" demoted=")),
         "{records}"
     );
     assert!(records.lines().any(|line| line.contains("demoted=true")), "{records}");
     assert!(
+        !instances.is_empty()
+            && instances.lines().all(|line| line.starts_with("command=")
+                && line.contains(" raised=")
+                && line.contains(" obligation=")),
+        "{instances}"
+    );
+    assert!(
         array(a8, "hazards")
             .iter()
             .any(|row| get_str(row, "record").is_some_and(|record| record.contains("A6_SCOPE"))),
         "{a8:?}"
     );
+}
+
+/// The records grow with the findings, not with the commands that read
+/// them: a third command that reads the header as `first.cpp` does adds no
+/// record and no record bytes, only its count and its instance lines.
+#[test]
+fn a8_records_do_not_grow_with_the_reading_commands() {
+    let count = |records: &str, key: &str| -> u64 {
+        records
+            .lines()
+            .map(|line| {
+                let at = line.find(key).unwrap() + key.len();
+                line[at..].split(' ').next().unwrap().parse::<u64>().unwrap()
+            })
+            .sum()
+    };
+    let strip = |records: &str| -> Vec<String> {
+        records.lines().map(|line| line.splitn(4, ' ').nth(3).unwrap().to_owned()).collect()
+    };
+    let (header, units) = dead_units(false);
+    let two = run("linear-2", &header, &units, stays());
+    let (header, units) = dead_units(true);
+    let three = run("linear-3", &header, &units, stays());
+    assert!(moved(&three.patch), "{}", three.patch);
+    let (two_records, three_records) = (hazard_records(&two.store), hazard_records(&three.store));
+    assert!(!two_records.records.is_empty());
+    assert_eq!(strip(&two_records.records), strip(&three_records.records));
+    assert!(
+        count(&three_records.records, "commands=") > count(&two_records.records, "commands="),
+        "{}\n{}",
+        two_records.records,
+        three_records.records
+    );
+    assert!(
+        three_records.instances.lines().count() > two_records.instances.lines().count(),
+        "{}\n{}",
+        two_records.instances,
+        three_records.instances
+    );
+    for key in ["records", "record_bytes"] {
+        assert_eq!(get_field(a8(&two.report), key), get_field(a8(&three.report), key), "{key}");
+    }
 }
 
 /// Both commands read the namespace; `second.cpp` executes the scope-changing

@@ -9,7 +9,8 @@ use slip_kiln::Unit;
 use slip_kiln::observed_arms::{self, Arm, ArmKind};
 use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions, PlacementOptions};
 use slip_kiln::placement_checks::{
-    Allowlist, Check, Checks, Closed, Cut, Group, Liveness, Policy, Witness, WitnessOpening,
+    Allowlist, Check, Checks, Closed, Cut, Group, Hazards, Liveness, Policy, Witness,
+    WitnessOpening,
 };
 use slip_model::hash::content_digest;
 use slip_model::json::Value;
@@ -222,8 +223,10 @@ pub(crate) struct Evidence {
     /// Check: Kiln's liveness of each requested A8 cut.
     liveness: BTreeMap<Cut, Liveness>,
     /// Plan: the waived step-7 findings of admitted A8 answers, by the keys
-    /// that carry them.
-    hazards: BTreeMap<String, BTreeSet<Digest>>,
+    /// that carry them, with this command's instances. Published in a shard
+    /// of its own (`{observer}.hazards`) that the report reads one command
+    /// at a time, never with the rest of the evidence.
+    hazards: Hazards,
 }
 
 impl Evidence {
@@ -265,18 +268,24 @@ impl Evidence {
             encode_cut(&mut enc, cut);
             encode_liveness(&mut enc, live);
         }
+        publish_file(dir, &format!("{observer}.placement"), enc.into_bytes())?;
+        if self.hazards.is_empty() {
+            return Ok(());
+        }
+        let mut enc = Encoder::new();
         enc.count(self.hazards.len());
-        for (record, keys) in &self.hazards {
+        for (record, (keys, instances)) in &self.hazards {
             enc.str(record);
             enc.count(keys.len());
             for key in keys {
                 enc.digest(key);
             }
+            enc.count(instances.len());
+            for instance in instances {
+                enc.str(instance);
+            }
         }
-        let path = dir.join(format!("{observer}.placement"));
-        let tmp = dir.join(format!(".{observer}.placement.{}.tmp", std::process::id()));
-        fs::write(&tmp, enc.into_bytes()).map_err(|err| format!("{}: {err}", tmp.display()))?;
-        fs::rename(&tmp, &path).map_err(|err| format!("{}: {err}", path.display()))
+        publish_file(dir, &format!("{observer}.hazards"), enc.into_bytes())
     }
 
     fn read(dir: &Path, observer: &Digest) -> Result<Option<Self>, Failure> {
@@ -343,17 +352,6 @@ impl Evidence {
                     return Err("duplicate placement liveness".to_owned());
                 }
             }
-            let mut hazards = BTreeMap::new();
-            for _ in 0..decode(dec.count())? {
-                let record = decode(dec.str())?.to_owned();
-                let mut keys = BTreeSet::new();
-                for _ in 0..decode(dec.count())? {
-                    keys.insert(decode(dec.digest())?);
-                }
-                if keys.is_empty() || hazards.insert(record, keys).is_some() {
-                    return Err("invalid placement hazard records".to_owned());
-                }
-            }
             decode(dec.finish())?;
             Ok(Self {
                 names,
@@ -365,7 +363,7 @@ impl Evidence {
                 input,
                 groups,
                 liveness,
-                hazards,
+                hazards: Hazards::new(),
             })
         };
         decode().map(Some).map_err(|err| Failure::Input(format!("{}: {err}", path.display())))
@@ -556,6 +554,59 @@ fn create(dir: &Path, pass: &Pass) -> Result<(), Failure> {
     pass.write(dir)
 }
 
+fn publish_file(dir: &Path, name: &str, bytes: Vec<u8>) -> Result<(), String> {
+    let path = dir.join(name);
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    fs::write(&tmp, bytes).map_err(|err| format!("{}: {err}", tmp.display()))?;
+    fs::rename(&tmp, &path).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// One command's waived findings (`Evidence::hazards`); none without a
+/// shard.
+fn read_hazards(dir: &Path, observer: &Digest) -> Result<Hazards, Failure> {
+    let path = dir.join(format!("{observer}.hazards"));
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Hazards::new()),
+        Err(err) => return Err(Failure::Input(format!("{}: {err}", path.display()))),
+    };
+    let decode = || -> Result<Hazards, String> {
+        let mut dec = Decoder::new(&bytes);
+        let mut hazards = Hazards::new();
+        for _ in 0..decode(dec.count())? {
+            let record = decode(dec.str())?.to_owned();
+            let mut keys = BTreeSet::new();
+            for _ in 0..decode(dec.count())? {
+                keys.insert(decode(dec.digest())?);
+            }
+            let mut instances = BTreeSet::new();
+            for _ in 0..decode(dec.count())? {
+                instances.insert(decode(dec.str())?.to_owned());
+            }
+            if keys.is_empty() || hazards.insert(record, (keys, instances)).is_some() {
+                return Err("invalid placement hazard records".to_owned());
+            }
+        }
+        decode(dec.finish())?;
+        Ok(hazards)
+    };
+    decode().map_err(|err| Failure::Input(format!("{}: {err}", path.display())))
+}
+
+/// A waived finding over the database: the cuts that carry it, and the
+/// number of commands and of their instances that read it. Its size does
+/// not grow with the commands.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct HazardTotal {
+    cuts: BTreeSet<Digest>,
+    commands: u64,
+    instances: u64,
+}
+
+/// The records the summary lists; the rest are counted (`records_omitted`)
+/// and are in the store's `placement-hazards.N`.
+const SUMMARY_HAZARDS: usize = 64;
+
 fn read_evidence(
     dir: &Path,
     observers: &[Observer],
@@ -705,9 +756,9 @@ pub(super) struct Report {
     groups_refused: BTreeMap<Group, String>,
     /// A8: the waived step-7 findings of admitted answers, over the run:
     /// the keys and the commands that carry each.
-    hazards: BTreeMap<String, (BTreeSet<Digest>, BTreeSet<Digest>)>,
+    hazards: BTreeMap<String, HazardTotal>,
     /// The same for the last checked plan only (`placement-hazards.N`).
-    plan_hazards: BTreeMap<String, (BTreeSet<Digest>, BTreeSet<Digest>)>,
+    plan_hazards: BTreeMap<String, HazardTotal>,
 }
 
 impl Report {
@@ -852,28 +903,68 @@ impl Report {
         self.closed_arms.extend(prepared.closed.arms.values().flatten().cloned());
         self.closed_cuts.extend(prepared.closed.arms.keys().copied());
         self.observed_closed.extend(prepared.closed.observed.keys().copied());
-        for (&observer, proof) in &checked {
-            for (record, keys) in &proof.hazards {
-                for map in [&mut self.hazards, &mut self.plan_hazards] {
-                    let entry = map.entry(record.clone()).or_default();
-                    entry.0.extend(keys.iter().copied());
-                    entry.1.insert(observer);
-                }
+        drop(checked);
+        self.total_plan_hazards(sites, observers)
+    }
+
+    /// Totals the commands' waived findings one command's shard at a time:
+    /// what is held grows with the findings, not with the commands that read
+    /// them (a finding is one entry however many commands read it).
+    fn total_plan_hazards(&mut self, sites: &Path, observers: &[Observer]) -> Result<(), Failure> {
+        for observer in observers {
+            for (record, (keys, instances)) in read_hazards(sites, &observer.id)? {
+                let total = self.plan_hazards.entry(record).or_default();
+                total.cuts.extend(keys);
+                total.commands += 1;
+                total.instances += instances.len() as u64;
             }
+        }
+        for (record, round) in &self.plan_hazards {
+            let total = self.hazards.entry(record.clone()).or_default();
+            total.cuts.extend(round.cuts.iter().copied());
+            total.commands = total.commands.max(round.commands);
+            total.instances = total.instances.max(round.instances);
         }
         Ok(())
     }
 
-    /// The waived step-7 findings of the last checked plan's admitted A8
-    /// answers (`placement-hazards.N`): one line per finding, with the number
-    /// of cuts and commands that carry it.
-    pub(super) fn plan_hazards_text(&self) -> String {
-        use std::fmt::Write as _;
-        let mut out = String::new();
-        for (record, (keys, observers)) in &self.plan_hazards {
-            let _ = writeln!(out, "cuts={} commands={} {record}", keys.len(), observers.len());
+    /// Writes the last checked plan's waived step-7 findings
+    /// (`placement-hazards.N`): one line per finding with the number of cuts,
+    /// commands and instances that carry it, then each command's instances
+    /// in its findings, streamed from its shard (`record=` is the finding's
+    /// line number above).
+    pub(super) fn write_plan_hazards(
+        &self,
+        sites: &Path,
+        observers: &[Observer],
+        out: &mut dyn std::io::Write,
+    ) -> Result<(), Failure> {
+        let io = |err: std::io::Error| Failure::Input(format!("placement-hazards: {err}"));
+        let mut line = BTreeMap::new();
+        for (n, (record, total)) in self.plan_hazards.iter().enumerate() {
+            line.insert(record.as_str(), n + 1);
+            writeln!(
+                out,
+                "cuts={} commands={} instances={} {record}",
+                total.cuts.len(),
+                total.commands,
+                total.instances
+            )
+            .map_err(io)?;
         }
-        out
+        if self.plan_hazards.is_empty() {
+            return Ok(());
+        }
+        writeln!(out, "# instances").map_err(io)?;
+        for observer in observers {
+            for (record, (_, instances)) in read_hazards(sites, &observer.id)? {
+                let Some(n) = line.get(record.as_str()) else { continue };
+                for instance in instances {
+                    writeln!(out, "command={} record={n} {instance}", observer.id).map_err(io)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Rule AG over the whole database for each A8 candidate cut (Kiln
@@ -1184,22 +1275,36 @@ impl Report {
                     self.groups_refused.values().map(|reason| Value::Str(reason.clone())).collect(),
                 ),
             ),
+            ("records", json_u64(self.hazards.len() as u64)),
+            ("record_bytes", json_u64(self.hazards.keys().map(|record| record.len() as u64).sum())),
             (
-                "hazards",
-                Value::Array(
-                    self.hazards
-                        .iter()
-                        .map(|(record, (keys, observers))| {
-                            json_obj(vec![
-                                ("record", Value::Str(record.clone())),
-                                ("cuts", json_u64(keys.len() as u64)),
-                                ("commands", json_u64(observers.len() as u64)),
-                            ])
-                        })
-                        .collect(),
-                ),
+                "records_omitted",
+                json_u64(self.hazards.len().saturating_sub(SUMMARY_HAZARDS) as u64),
             ),
+            ("hazards", Value::Array(self.summary_hazards())),
         ])
+    }
+
+    /// At most [`SUMMARY_HAZARDS`] records, those read by the most commands
+    /// first; the store's `placement-hazards.N` has them all.
+    fn summary_hazards(&self) -> Vec<Value> {
+        use super::{json_obj, json_u64};
+        let mut listed: Vec<_> = self.hazards.iter().collect();
+        listed.sort_by(|(a, x), (b, y)| {
+            (y.commands, y.cuts.len()).cmp(&(x.commands, x.cuts.len())).then_with(|| a.cmp(b))
+        });
+        listed
+            .into_iter()
+            .take(SUMMARY_HAZARDS)
+            .map(|(record, total)| {
+                json_obj(vec![
+                    ("record", Value::Str(record.clone())),
+                    ("cuts", json_u64(total.cuts.len() as u64)),
+                    ("commands", json_u64(total.commands)),
+                    ("instances", json_u64(total.instances)),
+                ])
+            })
+            .collect()
     }
 }
 
@@ -1224,6 +1329,75 @@ mod tests {
             cost_hint: 0,
             origins: Vec::new(),
         }
+    }
+
+    /// One finding read by many commands is one record: the records, their
+    /// bytes and the summary grow with the findings, not with the commands
+    /// (only the instance lines of the store file name each command).
+    #[test]
+    fn hazard_records_grow_with_findings_not_commands() {
+        let dir = std::env::temp_dir().join(format!("wp256-hazards-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let record = |n: usize| format!("rule{n} Reason waived=A8-observed-unit at=/src/h.h:{n}");
+        let totals = |commands: u8, findings: usize| {
+            let observers: Vec<_> = (1..=commands).map(dummy_observer).collect();
+            for observer in &observers {
+                let mut evidence = Evidence::default();
+                for n in 0..findings {
+                    evidence.hazards.insert(
+                        record(n),
+                        (
+                            BTreeSet::from([Digest([u8::try_from(n).unwrap(); 32])]),
+                            BTreeSet::from([format!("raised=/src/u{}.cpp#0", observer.id)]),
+                        ),
+                    );
+                }
+                evidence.publish(&dir, &observer.id).unwrap();
+            }
+            let mut report = Report::default();
+            report.total_plan_hazards(&dir, &observers).unwrap();
+            let mut file = Vec::new();
+            report.write_plan_hazards(&dir, &observers, &mut file).unwrap();
+            let file = String::from_utf8(file).unwrap();
+            let (records, instances) = file.split_once("# instances\n").unwrap();
+            (report, records.to_owned(), instances.lines().count())
+        };
+        let (one, one_records, one_instances) = totals(1, 3);
+        let (many, many_records, many_instances) = totals(40, 3);
+        assert_eq!(one.plan_hazards.len(), 3);
+        assert_eq!(many.plan_hazards.len(), 3);
+        assert_eq!(
+            one.plan_hazards.keys().collect::<Vec<_>>(),
+            many.plan_hazards.keys().collect::<Vec<_>>()
+        );
+        assert!(
+            many.plan_hazards.values().all(|total| total.commands == 40
+                && total.instances == 40
+                && total.cuts.len() == 1)
+        );
+        assert_eq!(one_records.lines().count(), many_records.lines().count());
+        assert_eq!(
+            one_records.replace("commands=1 instances=1", ""),
+            many_records.replace("commands=40 instances=40", "")
+        );
+        assert_eq!((one_instances, many_instances), (3, 120));
+        // The summary differs only in the counts' digits ("40" for "1", in
+        // `commands` and `instances` of each of the 3 findings).
+        let summary =
+            |report: &Report| slip_model::json::write_pretty(&report.a8_json()).unwrap().len();
+        assert_eq!(summary(&many) - summary(&one), 2 * 3);
+        // The summary lists a bounded number of findings and counts the rest.
+        let (wide, _, _) = totals(2, 200);
+        let field = |key: &str| match wide.a8_json() {
+            Value::Object(fields) => fields.into_iter().find(|(k, _)| k == key).unwrap().1,
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            matches!(field("hazards"), Value::Array(listed) if listed.len() == SUMMARY_HAZARDS)
+        );
+        assert_eq!(field("records"), Value::Int(200));
+        assert_eq!(field("records_omitted"), Value::Int(200 - 64));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn dummy_arm() -> Arm {

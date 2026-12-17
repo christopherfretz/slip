@@ -57,7 +57,7 @@ use crate::args::{MigrateRunArgs, PlanSource};
 use crate::commands::{self, Failure, Result};
 use crate::migrate_survey::{
     DiskFileSource, StoreFactBlobs, WorkerPeaks, remove_survey_meta, round0_shards, run_survey_map,
-    selected_indices, write_store_file_atomic,
+    selected_indices, write_store_file_atomic, write_store_file_streamed,
 };
 use crate::status;
 use crate::survey_key::{self, Key, KeyedShards};
@@ -415,11 +415,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 survey_round = 1 << 61;
                 let expected = survey(survey_round, &sites, &selected)?;
                 placement_report.validate_plan(&sites, &selected, &fact_placement)?;
-                write_store_file_atomic(
-                    &store,
-                    "placement-hazards.0",
-                    placement_report.plan_hazards_text().as_bytes(),
-                )?;
+                write_store_file_streamed(&store, "placement-hazards.0", |out| {
+                    placement_report.write_plan_hazards(&sites, &selected, out)
+                })?;
                 if expected.iter().any(Option::is_none) {
                     return Err(Failure::Input(
                         "migrate run: a qualified survey shard is missing".to_owned(),
@@ -656,11 +654,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let summary = map(round, &sites_dir, a.judge_rounds > 0, &selected)?;
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
             if placement_report.enabled() {
-                write_store_file_atomic(
-                    &store,
-                    &format!("placement-hazards.{round}"),
-                    placement_report.plan_hazards_text().as_bytes(),
-                )?;
+                write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
+                    placement_report.write_plan_hazards(&sites_dir, &selected, out)
+                })?;
             }
             Ok(summary)
         })();

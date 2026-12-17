@@ -107,8 +107,8 @@ pub struct PlacementDiscovery {
     pub checks: crate::placement_checks::Checks,
     pub groups: BTreeSet<crate::placement_checks::Group>,
     /// Waived finding (`placement_checks::hazard_record`) -> the keys whose
-    /// admitted A8 answer carries it.
-    pub hazards: BTreeMap<String, BTreeSet<Digest>>,
+    /// admitted A8 answer carries it, and this command's instances in it.
+    pub hazards: crate::placement_checks::Hazards,
     /// Keys whose findings were collected.
     pub hazard_keys: BTreeSet<Digest>,
 }
@@ -821,11 +821,7 @@ impl<'r> Unit<'r> {
                 return None;
             }
             for hazard in report.waived_hazards() {
-                evidence
-                    .hazards
-                    .entry(crate::placement_checks::hazard_record(self, hazard))
-                    .or_default()
-                    .insert(key);
+                crate::placement_checks::record_hazard(&mut evidence.hazards, self, hazard, key);
             }
         }
         Some(answer)
@@ -923,11 +919,12 @@ impl<'r> Unit<'r> {
                         return false;
                     }
                     for hazard in report.waived_hazards() {
-                        evidence
-                            .hazards
-                            .entry(crate::placement_checks::hazard_record(self, hazard))
-                            .or_default()
-                            .insert(*key);
+                        crate::placement_checks::record_hazard(
+                            &mut evidence.hazards,
+                            self,
+                            hazard,
+                            *key,
+                        );
                     }
                 }
             }

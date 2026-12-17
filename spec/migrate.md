@@ -3177,13 +3177,19 @@ assumption sets are empty, so it is never certified by them. For each
 admitted A8 cut Slip asks Kiln's step-7 report under A8
 (`placement_hazards`): a blocking finding refuses the cut, and each waived
 finding becomes a record, with Kiln's observed part of it as Kiln states it
-(`PlacementHazard::observed`: the raising instance, its order to the cut,
-the obligation, `ChainState` or `Agreement`, and whether fleet scope would
-refuse on it). A waived finding without that part refuses the cut. The run writes the records of each planning
-round, with their cut and command counts, to `placement-hazards.N` in the
-store (`N` 0 for the survey). The summary's `assumptions.a8` gives the
-closed and refused cuts with reasons, the closed and refused groups and
-the records.
+(`PlacementHazard::observed`: the raising site's order to the cut, the
+obligation, `ChainState`, `IncludeState` or `Agreement`, and whether fleet
+scope would refuse on it). A waived finding without that part refuses the
+cut. A record names no command: the instances it involves (Kiln's instance
+keys, whose include paths start in each command's own main file) are kept
+apart, so one finding read by many commands is one record. The run writes
+each planning round's records to `placement-hazards.N` in the store (`N` 0
+for the survey), one line each with its cut, command and instance counts,
+then each command's instances in them, streamed one command at a time. The
+summary's `assumptions.a8` gives the closed and refused cuts with reasons,
+the closed and refused groups, the number of records and their bytes, and
+at most 64 records (those read by the most commands), with the number left
+out.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
