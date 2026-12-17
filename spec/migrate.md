@@ -1378,6 +1378,7 @@ as specified in §2.2.
 ```
 DirectivesFact := entries: list<DirectiveEntry>,  non-empty; strictly ascending by (file_offset, unit_pos)
                   before_nested: DirectiveBeforeNested[entries.len()]  one per entry in order
+                  witnesses: DirectiveWitnessRecord[entries.len()]  one per entry in order
 DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   nominated: list<bytes>, reached: list<digest>,
                   reached_unkeyed: bool,
@@ -1386,13 +1387,32 @@ DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
 DirectiveBeforeNested := before_nested_sample: list<digest> (<= 8),
                          has_more_before_nested: bool, before_nested_unkeyed: bool
 DirectiveScope := namespace(list<bytes>) = 1 | block(end_unit_pos: uv >= unit_pos) = 2
+DirectiveWitnessRecord := exact(keys: list<digest> strictly ascending,
+                                namespaces: list<list<bytes>> strictly ascending, each non-empty,
+                                unkeyed: bool) = 1
+                        | unknown(reasons: list<uv> non-empty, strictly ascending) = 2
+reason := not_using_directive = 1 | not_recorded = 2 | unrecorded_source = 3
+        | incomplete_routes = 4 | fail_closed_path = 5 | no_route_evidence = 6
+        | dependent_name = 7 | unresolved_name = 8 | unkeyable = 9
+        | implicit_lookup = 10 | unrecorded_candidates = 11
 ```
 
 Each `has_more` flag requires its sample to hold eight keys.
 
-*Version rule (WP-192 fix round 1, WP-320).* This unreleased fact uses
-`FACT_BLOB_FORMAT` 1. The earlier unkeyed flags and the nested-member
-trailer are required. A blob without either fails to decode.
+`witnesses` is Kiln's answer for the directive (Kiln `spec/ast.md`
+§18.16.7), with every declaration under `--from` as the moved set
+(namespaces included). `exact` lists what each witness found, by the
+moved declaration it denotes: its unit key, the canonical path of a
+namespace, or `unkeyed` for one with neither. An empty `exact` means no
+lookup through the directive found a declaration under `--from`.
+`unknown` carries the reasons of Kiln's gaps, by the codes above (the
+reason's own declaration is not kept). A reason code outside the list
+fails to decode.
+
+*Version rule (WP-192 fix round 1, WP-320, WP-255).* This unreleased fact uses
+`FACT_BLOB_FORMAT` 1. The earlier unkeyed flags, the nested-member
+trailer and the witness trailer are required. A blob without any of them
+fails to decode.
 
 #### Kind 22 — `directive_table` (`FACT_KIND_DIRECTIVE_TABLE`)
 
@@ -3309,9 +3329,14 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    - `m4.s0.directive_table_passes`: number of passes made to build the TU's
      directive table (always `1`),
    - `m4.survey.owned_refs_bytes`: total encoded payload bytes of kind `29`
-     emitted for the observer.
+     emitted for the observer,
+   - `m4.survey.udir_witness.exact` and `m4.survey.udir_witness.unknown`: the
+     directives kind 21 records by Kiln's witness answer, and
+     `m4.survey.udir_witness.gap.<reason>`: the unknown ones by each reason of
+     Kiln's gaps (WP-255; each only when not 0).
 4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
-   matching WP-166), folds raw facts with `SurveyCollector` (passing
+   matching WP-166, plus `udir_witness`: the `m4.survey.udir_witness.*` counters
+   summed over observers, by the name after that prefix; WP-255), folds raw facts with `SurveyCollector` (passing
    `Derived::Unwired`) into `<store>/basis.0`
    (failing with status 3 on any unlisted declaring file under `--from` — a
    file in none of `--owned`, `--readonly`, or `--rebuilt` that declares an

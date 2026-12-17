@@ -128,6 +128,23 @@ pub fn nominations(
     findings.iter().filter(|f| nomination(f, pre, post).is_some()).count() as u64
 }
 
+/// The keys of the `changed` findings on a using-directive key in both
+/// images (WP-255): the dropped nominations of `spec/verify.md` §2.1 that
+/// Kiln's directive witnesses can clear. A `removed` or `added` directive
+/// (the nominee's key changed) and a namespace alias are not among them.
+pub fn changed_directives<'a>(
+    findings: &'a [Finding],
+    pre: &'a [(Digest, KeyKind)],
+    post: &'a [(Digest, KeyKind)],
+) -> impl Iterator<Item = Digest> + 'a {
+    findings.iter().filter_map(move |f| {
+        (f.kind == FindingKind::Changed
+            && nomination(f, pre, post) == Some(KeyKind::UsingDirective))
+        .then_some(f.key)
+        .flatten()
+    })
+}
+
 /// Why an observer is not `verified-by-outcome`: the first rule that
 /// fails, in the order R5, R1, R2, R3, R4.
 #[derive(Clone, Debug, PartialEq, Eq)]

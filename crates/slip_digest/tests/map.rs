@@ -331,6 +331,7 @@ fn s8_5_cause_counters() {
         ],
         outcome_keys: Vec::new(),
         nomination_keys: Vec::new(),
+        nomination_witnesses: Vec::new(),
         names: Vec::new(),
         rule_use: Vec::new(),
         kept: Vec::new(),

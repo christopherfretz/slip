@@ -203,6 +203,9 @@ struct UnitTrack {
     survey_indeterminate: BTreeMap<String, u64>,
     /// The round-0 survey's `m4.survey.paired_routes` (WP-406).
     paired_routes: u64,
+    /// The round-0 survey's `m4.survey.udir_witness.*` (WP-255), by the name after
+    /// that prefix.
+    udir_witness: BTreeMap<String, u64>,
     rounds: Vec<UnitRound>,
 }
 
@@ -360,6 +363,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
             paired_routes: 0,
+            udir_witness: BTreeMap::new(),
             rounds: Vec::new(),
         };
         track.inputs.insert(obs.main.path.clone());
@@ -379,6 +383,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .filter(|c| c.name == "m4.survey.paired_routes")
                 .map(|c| c.value)
                 .sum();
+            for c in &shard.counters {
+                if let Some(name) = c.name.strip_prefix("m4.survey.udir_witness.") {
+                    *track.udir_witness.entry(name.to_owned()).or_default() += c.value;
+                }
+            }
         }
         tracks.push(track);
     }
@@ -2761,6 +2770,7 @@ fn render_summary_json(
         ("line_directives", json_u64(line_counts.directives)),
         ("line_shifting_edits", json_u64(line_counts.shifted_edits)),
         ("paired_routes", json_u64(tracks.iter().map(|t| t.paired_routes).sum())),
+        ("udir_witness", map_to_json(&udir_witness_totals(tracks))),
         (
             "phases",
             json_obj(vec![
@@ -3056,6 +3066,16 @@ fn opt_str(s: Option<&str>) -> Value {
     }
 }
 
+/// WP-255: the round-0 surveys' directive witness answers summed over observers:
+/// `exact`, `unknown`, and `gap.<reason>` per reason of Kiln's gaps.
+fn udir_witness_totals(tracks: &[UnitTrack]) -> BTreeMap<String, u64> {
+    let mut out: BTreeMap<String, u64> = BTreeMap::new();
+    for (name, value) in tracks.iter().flat_map(|t| &t.udir_witness) {
+        *out.entry(name.clone()).or_default() += value;
+    }
+    out
+}
+
 fn map_to_json(m: &BTreeMap<String, u64>) -> Value {
     Value::Object(m.iter().map(|(k, &v)| (k.clone(), json_u64(v))).collect())
 }
@@ -3106,6 +3126,7 @@ mod tests {
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
             paired_routes: 0,
+            udir_witness: BTreeMap::new(),
             rounds: vec![UnitRound { round: 1, ..UnitRound::default() }],
         }
     }

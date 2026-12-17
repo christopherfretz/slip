@@ -28,8 +28,9 @@ use slip_digest::spelling::{
     check_spellings_and_heads_with_requirements,
 };
 use slip_digest::{
-    Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
-    RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
+    Detail, MarkableEdit, NamesUnit, NominationWitnesses, Options, Output, ReadOnly, ReadOnlyFiles,
+    Relax, RelaxScope, RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed,
+    markable_edits_from_overlay,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
@@ -341,6 +342,15 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         let name = slip_verify::run::NOMINATIONS_COUNTER.to_owned();
         post.counters.push(Counter { name, value: nominated });
     }
+    // WP-255: Kiln's witnesses of each dropped nomination's directives.
+    post.counters.extend(nomination_witness_counters(
+        outcome::changed_directives(
+            &comparison.findings,
+            &pre_image.nominations,
+            &post.nominations,
+        ),
+        &post.nomination_witnesses,
+    ));
     drop(pre_image);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
@@ -1259,9 +1269,45 @@ struct Post {
     outcome_keys: Vec<outcome::KeyFacts>,
     /// `slip_digest::Output::nomination_keys` of the post-image (WP-250).
     nominations: Vec<(Digest, KeyKind)>,
+    /// `slip_digest::Output::nomination_witnesses` of the post-image (WP-255).
+    nomination_witnesses: Vec<(Digest, NominationWitnesses)>,
     /// The tier of §4 step 5 (WP-342): section 49 when the observer is
     /// in it, else the rule that kept it out.
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
+}
+
+/// The counters of WP-255 (`spec/verify.md` §7.2) for the `changed`
+/// using-directive findings `keys`: `nominations_clear` for one whose
+/// post-image directives Kiln answers with no witness reaching a moved
+/// declaration, `nominations_witnessed` for one with witnesses, and
+/// `nomination_gap.<reason>` per reason of an inexact answer. A key the walk
+/// did not answer (its reading is whole) is neither. Each only when not 0.
+fn nomination_witness_counters(
+    keys: impl Iterator<Item = Digest>,
+    answers: &[(Digest, NominationWitnesses)],
+) -> Vec<Counter> {
+    use slip_verify::run::{
+        NOMINATION_GAP_COUNTER_PREFIX, NOMINATIONS_CLEAR_COUNTER, NOMINATIONS_WITNESSED_COUNTER,
+    };
+    let mut by_name: BTreeMap<String, u64> = BTreeMap::new();
+    for key in keys {
+        let Ok(at) = answers.binary_search_by(|(k, _)| k.cmp(&key)) else { continue };
+        match &answers[at].1 {
+            NominationWitnesses::Clear => {
+                *by_name.entry(NOMINATIONS_CLEAR_COUNTER.to_owned()).or_default() += 1;
+            }
+            NominationWitnesses::Witnessed(_) => {
+                *by_name.entry(NOMINATIONS_WITNESSED_COUNTER.to_owned()).or_default() += 1;
+            }
+            NominationWitnesses::Unknown(reasons) => {
+                for reason in reasons {
+                    let name = format!("{NOMINATION_GAP_COUNTER_PREFIX}{}", reason.name());
+                    *by_name.entry(name).or_default() += 1;
+                }
+            }
+        }
+    }
+    by_name.into_iter().map(|(name, value)| Counter { name, value }).collect()
 }
 
 /// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
@@ -1287,6 +1333,7 @@ impl Post {
         counters.extend(walk_counters(&output));
         let outcome_keys = key_facts(&output);
         let nominations = output.nomination_keys.clone();
+        let nomination_witnesses = output.nomination_witnesses.clone();
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         let ownership_pending =
@@ -1344,6 +1391,7 @@ impl Post {
             read_only_cuts: None,
             outcome_keys,
             nominations,
+            nomination_witnesses,
             outcome: None,
         }
     }
@@ -1397,6 +1445,7 @@ impl Post {
             read_only_cuts,
             outcome_keys: _,
             nominations: _,
+            nomination_witnesses: _,
             outcome,
         } = self;
         let by_name = [

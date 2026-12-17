@@ -373,6 +373,21 @@ pub struct Options<'a> {
     pub owned_lists: bool,
 }
 
+/// Kiln's witness answer for the directives of one using-directive key
+/// (WP-255, Kiln `spec/ast.md` §18.16.7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NominationWitnesses {
+    /// Every directive of the key answers exactly, and no lookup found a
+    /// moved declaration through any of them.
+    Clear,
+    /// Every directive answers exactly, and lookups found moved declarations
+    /// through them: this many witnesses.
+    Witnessed(u64),
+    /// Some directive's answer is not exact: the reasons, ascending and
+    /// unique. Empty for a key with a unit that is not a using-directive.
+    Unknown(Vec<slip_model::migrate::DirectiveWitnessGap>),
+}
+
 /// What a walk produces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
@@ -397,6 +412,12 @@ pub struct Output {
     /// verified-by-outcome tier reads a difference on them as a nomination
     /// (`spec/verify.md` §4 step 5 R1, WP-250).
     pub nomination_keys: Vec<(Digest, slip_model::keys::KeyKind)>,
+    /// WP-255: for each using-directive key whose reading is not whole (a
+    /// unit of `namespace_parts`, the dropped nomination of `spec/verify.md`
+    /// §2.1), Kiln's witnesses of its directives with this image's moved
+    /// declarations (the owned entities whose key a rule made); sorted by
+    /// key. Only under a rule table.
+    pub nomination_witnesses: Vec<(Digest, NominationWitnesses)>,
     /// For every unit, the entity as a person would write it
     /// (`verify.md` §6 `name`); sorted by key; empty unless asked.
     pub names: Vec<(Digest, String)>,

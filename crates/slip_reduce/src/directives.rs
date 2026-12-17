@@ -41,7 +41,13 @@
 //!   on a corpus-wide nested stayer or the observer reaches a nested mover but has
 //!   no prior direct member recorded. The nested sample is capped independently;
 //!   a truncated sample without a stayer cannot establish the old view.
-//!   The reached moving keys are the refusal pins.
+//!   Kiln's witnesses decide such a directive first (WP-255): where the movers'
+//!   view precedes it and, in every observer, Kiln's exact list shows that every
+//!   lookup through it found a declaration that moves, it is retargeted (it then
+//!   names only the movers' part, which is all any lookup used). Otherwise (a
+//!   stayer or unkeyed declaration found through it, or a list Kiln cannot give
+//!   exactly) it is refused. The reached moving keys and the moving keys of the
+//!   exact witnesses are the refusal pins.
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise (no movers' view outside translation-unit scope, or no
 //!   stayers' part and no view to retarget into), and whenever observers disagree
@@ -54,7 +60,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::Digest;
 use slip_model::migrate::{
     BASIS_EXT_DIRECTIVES, DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectiveScope,
-    DirectivesFact, FACT_KIND_DIRECTIVES, FactRow, StayReason, local_unit_key,
+    DirectiveWitnessRecord, DirectivesFact, FACT_KIND_DIRECTIVES, FactRow, StayReason,
+    local_unit_key,
 };
 
 use crate::fold::{FoldContext, FoldRule};
@@ -75,6 +82,8 @@ struct Seen {
     before_nested_unkeyed: bool,
     block: bool,
     tu_scope: bool,
+    /// Kiln's witnesses of the directive in this observer (WP-255).
+    witnesses: DirectiveWitnessRecord,
 }
 
 /// The most units a pair that reaches no mover names as its subjects from the
@@ -160,7 +169,19 @@ pub fn decide(
         && !stayer_seen
         && ((view && nested && !prior_stayer_in_all) || (!view && missing_nested_view))
     {
-        return DirectiveAfter::RefuseVisibility;
+        // WP-255: the samples do not show the stayers' view before the directive, so it
+        // cannot stay; Kiln's witnesses decide whether it can name the movers' part
+        // alone. Every lookup through it, in every observer, found a declaration that
+        // moves, and the movers' view precedes it: retarget. Otherwise (a stayer or
+        // an unkeyed declaration found through it, or a list Kiln cannot give
+        // exactly) refuse, pinning the moving declarations found through it.
+        let all_move =
+            seen.iter().all(|s| matches!(s.witnesses, Witnesses::Exact { all_move: true }));
+        return if view && all_move {
+            DirectiveAfter::Retarget
+        } else {
+            DirectiveAfter::RefuseVisibility
+        };
     }
     // WP-343: the stayers' part of the nominee is evidenced (the old directive keeps
     // naming it) and so is a movers' part: the image must name both parts, or the
@@ -210,6 +231,21 @@ pub struct SeenDirective<'a> {
     /// This observer reaches a moving unit below the nominee, with no direct
     /// prior member in its record. This does not prove a prior opening.
     pub nested_mover_without_prior_member: bool,
+    /// Kiln's witnesses of the directive in this observer under the converged
+    /// stay set (WP-255).
+    pub witnesses: Witnesses,
+}
+
+/// Kiln's witnesses of a directive in one observer, under the converged stay set
+/// (WP-255): which side of the edit each declaration found through it is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Witnesses {
+    /// Kiln's list is exact, and every declaration found through the directive
+    /// moves (a key that moves, a namespace whose members all move): `true`
+    /// also for an empty list. `false` when one stays or is unkeyed.
+    Exact { all_move: bool },
+    /// Kiln's list is not exact.
+    Unknown,
 }
 
 impl FoldRule for U1Directives {
@@ -254,6 +290,7 @@ impl FoldRule for U1Directives {
                 before_nested_unkeyed: e.before_nested_unkeyed,
                 block: matches!(e.scope, DirectiveScope::Block { .. }),
                 tu_scope: matches!(&e.scope, DirectiveScope::Namespace(p) if p.is_empty()),
+                witnesses: e.witnesses,
             });
         }
         Ok(())
@@ -325,6 +362,19 @@ impl FoldRule for U1Directives {
             }
             (direct, nested)
         };
+        // WP-255: which side of the edit Kiln's witnesses are on, under the converged
+        // stay set: a key that moves; a namespace with a mover and no stayer in it or
+        // below it. An unkeyed declaration is never shown to move.
+        let witnesses = |w: &DirectiveWitnessRecord| match w {
+            DirectiveWitnessRecord::Unknown { .. } => Witnesses::Unknown,
+            DirectiveWitnessRecord::Exact { keys, namespaces, unkeyed } => Witnesses::Exact {
+                all_move: !unkeyed
+                    && keys.iter().all(|k| !stays(k))
+                    && namespaces
+                        .iter()
+                        .all(|p| ns_stays(p) == (false, false) && !movers_below(p, 1).is_empty()),
+            },
+        };
         let mut entries = Vec::new();
         for (&file_offset, seen) in by_offset {
             let views: Vec<SeenDirective<'_>> = seen
@@ -345,6 +395,7 @@ impl FoldRule for U1Directives {
                                                 && path.starts_with(&s.nominated)
                                         })
                             }),
+                        witnesses(&s.witnesses),
                     )
                 })
                 .collect();
@@ -378,7 +429,11 @@ impl FoldRule for U1Directives {
 
 impl Seen {
     /// The decision's view of this observer.
-    fn view(&self, nested_mover_without_prior_member: bool) -> SeenDirective<'_> {
+    fn view(
+        &self,
+        nested_mover_without_prior_member: bool,
+        witnesses: Witnesses,
+    ) -> SeenDirective<'_> {
         SeenDirective {
             nominated: &self.nominated,
             reached: &self.reached,
@@ -392,6 +447,7 @@ impl Seen {
             block: self.block,
             tu_scope: self.tu_scope,
             nested_mover_without_prior_member,
+            witnesses,
         }
     }
 }
@@ -399,7 +455,9 @@ impl Seen {
 /// The units a pair or a refusal names: the moving units reached through the
 /// directive. A pair that reaches none names the movers declared before it in the
 /// observers' samples, else `below`, the least movers declared in its nominee
-/// (WP-343): the image directive serves the movers' part as a whole.
+/// (WP-343): the image directive serves the movers' part as a whole. A refusal also
+/// names the moving units Kiln's exact witnesses found through it (WP-255): the
+/// declarations that disagree with a directive that keeps naming the stayers.
 fn subjects_of(
     seen: &[Seen],
     after: DirectiveAfter,
@@ -407,8 +465,15 @@ fn subjects_of(
     stays: &impl Fn(&Digest) -> bool,
     ctx: &FoldContext<'_>,
 ) -> Vec<(Digest, String)> {
-    let reached: BTreeSet<Digest> =
+    let mut reached: BTreeSet<Digest> =
         seen.iter().flat_map(|s| &s.reached).filter(|k| !stays(k)).copied().collect();
+    if after == DirectiveAfter::RefuseVisibility {
+        for s in seen {
+            if let DirectiveWitnessRecord::Exact { keys, .. } = &s.witnesses {
+                reached.extend(keys.iter().filter(|k| !stays(k)));
+            }
+        }
+    }
     let movers = if !reached.is_empty() || !after.is_pair() {
         reached
     } else {
@@ -453,6 +518,7 @@ mod tests {
             block: false,
             tu_scope: false,
             nested_mover_without_prior_member: false,
+            witnesses: Witnesses::Exact { all_move: false },
         }
     }
 
@@ -523,6 +589,7 @@ mod tests {
                 before_nested_sample: Vec::new(),
                 has_more_before_nested: false,
                 before_nested_unkeyed: false,
+                witnesses: DirectiveWitnessRecord::none(),
             }],
         }
         .into_row();

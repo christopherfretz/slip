@@ -19,6 +19,9 @@ use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RefUdirPath, WrittenRefId};
+use slip_kiln::kiln::directive_witnesses::{
+    MovedDeclarations, UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
+};
 use slip_kiln::kiln::pp::{Origin, PpRecord};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::ranges::unit_order;
@@ -26,8 +29,8 @@ use slip_kiln::written::{DetailedRef, DirectivePath, Lookup, all_dependent_names
 use slip_model::Digest;
 use slip_model::migrate::{
     AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX, DirectiveEntry, DirectiveScope,
-    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact, MigrateRule,
-    TokenTier,
+    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectiveWitnessRecord,
+    DirectivesFact, MigrateRule, TokenTier,
 };
 use slip_model::transform::FileClass;
 
@@ -44,6 +47,98 @@ pub(super) struct DirectivesSurveyOutput {
     pub aliases: BTreeMap<Vec<u8>, AliasesFact>,
     /// Number of token-table passes made for this translation unit (must always be 1).
     pub directive_table_passes: u64,
+    /// WP-255: the recorded directives by Kiln's witness answer, `exact` or
+    /// `unknown`, and the unknown ones by each reason of their gaps
+    /// (`m4.survey.udir_witness.*`).
+    pub witness_counts: BTreeMap<String, u64>,
+}
+
+/// WP-255: the moved set of Kiln's witness index, every declaration under `--from`,
+/// namespaces included (Kiln compares by first declaration); empty when the unit
+/// records no directive.
+fn witness_moved_set(
+    ast: &Ast,
+    udir_decls: &[UdirDeclEntry],
+    ns_cache: &mut NsCache<'_>,
+) -> Vec<DeclId> {
+    if udir_decls.is_empty() {
+        return Vec::new();
+    }
+    ast.decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() != DeclKind::TranslationUnit && ns_cache.under_from(ast, d)
+        })
+        .collect()
+}
+
+/// Kiln's answer for directive `d` (WP-255), each witness by the unit key or the
+/// canonical namespace path of the moved declaration it denotes (`unkeyed` for
+/// neither).
+fn witness_record(
+    index: &mut UsingDirectiveWitnessIndex<'_>,
+    unit: &Unit<'_>,
+    d: DeclId,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> DirectiveWitnessRecord {
+    let ast = unit.ast();
+    let list = match index.query(d) {
+        UsingDirectiveWitnesses::Exact(list) => list,
+        unknown @ UsingDirectiveWitnesses::Unknown(_) => {
+            let reasons = slip_kiln::directive_witnesses::gap_reasons(&unknown);
+            return DirectiveWitnessRecord::Unknown { reasons };
+        }
+    };
+    let mut found_keys: BTreeSet<Digest> = BTreeSet::new();
+    let mut namespaces: BTreeSet<Vec<Vec<u8>>> = BTreeSet::new();
+    let mut unkeyed = false;
+    for w in list {
+        let m = w.moved;
+        match ast.decls.get(m).kind() {
+            DeclKind::Namespace => {
+                let path = ns_cache
+                    .canonical_path(ast, m)
+                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, m));
+                if path.is_empty() {
+                    unkeyed = true;
+                } else {
+                    namespaces.insert(path);
+                }
+            }
+            DeclKind::NamespaceAlias => unkeyed = true,
+            _ => match unit_holding(ast, keys, params, m) {
+                Holder::Unit(u) => match unit_key_why(ast, unit.sm(), keys, file_cache, u) {
+                    Ok(key) => {
+                        found_keys.insert(key);
+                    }
+                    Err(_) => unkeyed = true,
+                },
+                Holder::Text | Holder::Outside => unkeyed = true,
+            },
+        }
+    }
+    DirectiveWitnessRecord::Exact {
+        keys: found_keys.into_iter().collect(),
+        namespaces: namespaces.into_iter().collect(),
+        unkeyed,
+    }
+}
+
+/// `m4.survey.udir_witness.{exact,unknown}` and `m4.survey.udir_witness.gap.<reason>`.
+fn count_witnesses(record: &DirectiveWitnessRecord, counts: &mut BTreeMap<String, u64>) {
+    let mut bump = |name: String| *counts.entry(name).or_default() += 1;
+    match record {
+        DirectiveWitnessRecord::Exact { .. } => bump("m4.survey.udir_witness.exact".to_owned()),
+        DirectiveWitnessRecord::Unknown { reasons } => {
+            bump("m4.survey.udir_witness.unknown".to_owned());
+            for r in reasons {
+                bump(format!("m4.survey.udir_witness.gap.{}", r.name()));
+            }
+        }
+    }
 }
 
 /// The first row whose directive path Kiln could not verify (`FailClosed`, Kiln
@@ -540,9 +635,20 @@ pub(super) fn collect(
         ));
     }
 
+    // 3c. WP-255: Kiln's witnesses of each recorded directive, with every declaration
+    //     under `--from` as the moved set: U1 reads which of them move once the stay
+    //     set has converged.
+    let mut witness_counts: BTreeMap<String, u64> = BTreeMap::new();
+    let moved = witness_moved_set(ast, &udir_decls, ns_cache);
+    let mut witness_index = (!udir_decls.is_empty())
+        .then(|| UsingDirectiveWitnessIndex::new(ast, sm, MovedDeclarations::Decls(&moved)));
+
     // 4. Build `DirectivesFact` per owned file (O(D_dir log T) via binary search on `table_locs`).
     let mut dirs_by_file: BTreeMap<Vec<u8>, BTreeMap<(u64, u64), DirectiveEntry>> = BTreeMap::new();
     for (d, target_path, file, file_offset) in udir_decls {
+        let Some(index) = witness_index.as_mut() else { break };
+        let witnesses = witness_record(index, unit, d, keys, &mut params, ns_cache, file_cache);
+        count_witnesses(&witnesses, &mut witness_counts);
         let loc = ast.decls.get(d).loc();
         let unit_pos = table_locs.partition_point(|&tl| unit_order(sm, tl, loc).is_lt()) as u64;
         let nominated =
@@ -573,6 +679,7 @@ pub(super) fn collect(
                 before_nested_sample,
                 has_more_before_nested,
                 before_nested_unkeyed,
+                witnesses,
             },
         );
     }
@@ -639,7 +746,13 @@ pub(super) fn collect(
         })
         .collect();
 
-    Ok(DirectivesSurveyOutput { directives, directive_table, aliases, directive_table_passes })
+    Ok(DirectivesSurveyOutput {
+        directives,
+        directive_table,
+        aliases,
+        directive_table_passes,
+        witness_counts,
+    })
 }
 
 fn push_unique(map: &mut HashMap<DeclId, Vec<DeclId>>, key: DeclId, val: DeclId) {

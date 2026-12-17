@@ -406,6 +406,10 @@ pub struct SurveyCensus {
     pub max_directive_table_passes: u64,
     /// Per canonical file path: number of `Ok` observers whose `shard.inputs` read that file.
     pub observer_file_counts: BTreeMap<Vec<u8>, u64>,
+    /// WP-255: the owned directives under `--from` by Kiln's witness answer,
+    /// summed over observers (`m4.survey.udir_witness.*`, by the name after that
+    /// prefix): `exact`, `unknown`, and `gap.<reason>` per reason of Kiln's gaps.
+    pub udir_witness: BTreeMap<String, u64>,
 }
 
 impl SurveyCensus {
@@ -493,6 +497,7 @@ impl SurveyCensus {
             ("indeterminate_observers".to_owned(), ju64(self.indeterminate_observers)),
             ("causes".to_owned(), Value::Array(causes)),
             ("cause_texts".to_owned(), Value::Array(cause_texts)),
+            ("udir_witness".to_owned(), map_obj(&self.udir_witness)),
         ])
     }
 
@@ -545,6 +550,10 @@ fn tally_ok_shard_counters(
             continue;
         }
         if c.value == 0 {
+            continue;
+        }
+        if let Some(name) = c.name.strip_prefix("m4.survey.udir_witness.") {
+            *census.udir_witness.entry(name.to_owned()).or_default() += c.value;
             continue;
         }
         if c.name == "digest.indeterminate" {
