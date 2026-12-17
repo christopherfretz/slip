@@ -412,6 +412,10 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// ::legacy::sys;`, [`Self::rooted_view`]): their target walks through no
     /// directive.
     rooted: HashSet<DeclId>,
+    /// The `--from`-rooted canonical paths of every `Pair`/`PairGuarded` directive
+    /// in `udirs`: each declares (via its guard) or requires (via its image
+    /// directive) the destination namespace and every prefix under `--from` on `M`.
+    pair_paths: Vec<Vec<Vec<u8>>>,
     /// WP-361: the directives of the plan's directive fallback set (a contest
     /// between includers over one of them, [`super::udir::fallback_set`]): a kept
     /// one is never written from the global namespace ([`Self::kept_rooted_view`]).
@@ -614,6 +618,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         rule: &'c MigrateRule,
         udirs: HashMap<DeclId, DirectiveAfter>,
         rooted: HashSet<DeclId>,
+        pair_paths: Vec<Vec<Vec<u8>>>,
         fallback: HashSet<DeclId>,
     ) -> Classifier<'u, 'c> {
         let ast = unit.ast();
@@ -630,6 +635,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             declarators,
             udirs,
             rooted,
+            pair_paths,
             fallback,
         }
     }
@@ -1538,6 +1544,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 e.0 |= s;
                 e.1 |= m;
             }
+            add_pair_presence(&mut map, &self.rule.from, &self.pair_paths);
             cx.presence = Some(map);
         }
         cx.presence.as_ref().and_then(|m| m.get(path).copied()).unwrap_or((false, false))
@@ -2322,6 +2329,20 @@ pub(super) fn leader_namespace(ast: &Ast, id: WrittenRefId) -> Leader {
     match lr.found.or(lr.entity) {
         Some(d) if ast.decls.get(d).kind() == DeclKind::Namespace => Leader::Namespace(d),
         _ => Leader::Other,
+    }
+}
+
+/// Marks the movers' side (`m`) present for each paired directive's destination
+/// namespace and every prefix down to `from`, leaving stayers' presence (`s`)
+/// untouched.
+fn add_pair_presence(map: &mut NsPresence, from: &[Vec<u8>], pair_paths: &[Vec<Vec<u8>>]) {
+    for p in pair_paths {
+        if !p.starts_with(from) {
+            continue;
+        }
+        for len in from.len()..=p.len() {
+            map.entry(p[..len].to_vec()).or_default().1 = true;
+        }
     }
 }
 
@@ -4373,5 +4394,37 @@ mod tests {
         assert!(!own(&[(d, tu)], false));
         assert!(own(&[(d, tu)], true));
         assert!(!own(&[], false));
+    }
+
+    #[test]
+    fn pair_presence_marks_nominee_and_prefixes_under_from_on_side_m_only() {
+        use std::collections::HashMap;
+
+        use super::{NsPresence, add_pair_presence};
+
+        let from = vec![b"legacy".to_vec()];
+        let a = vec![b"legacy".to_vec(), b"a".to_vec()];
+        let ab = vec![b"legacy".to_vec(), b"a".to_vec(), b"b".to_vec()];
+        let ac = vec![b"legacy".to_vec(), b"a".to_vec(), b"c".to_vec()];
+        let outside = vec![b"other".to_vec(), b"a".to_vec()];
+        let mut map: NsPresence = HashMap::from([
+            (from.clone(), (true, false)),
+            (a.clone(), (true, false)),
+            (ab.clone(), (true, false)),
+            (ac.clone(), (true, false)),
+        ]);
+        add_pair_presence(&mut map, &from, &[ab.clone(), outside.clone()]);
+        assert_eq!(map.get(&from), Some(&(true, true)));
+        assert_eq!(map.get(&a), Some(&(true, true)));
+        assert_eq!(map.get(&ab), Some(&(true, true)));
+        assert_eq!(map.get(&ac), Some(&(true, false)));
+        assert_eq!(map.get(&outside), None);
+
+        // Missing entries gain only `m = true` (`s` stays `false`).
+        let mut empty = HashMap::new();
+        add_pair_presence(&mut empty, &from, std::slice::from_ref(&ab));
+        assert_eq!(empty.get(&from), Some(&(false, true)));
+        assert_eq!(empty.get(&a), Some(&(false, true)));
+        assert_eq!(empty.get(&ab), Some(&(false, true)));
     }
 }
