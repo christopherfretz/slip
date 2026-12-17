@@ -56,10 +56,8 @@ owned = [
     "src/llvm/include/llvm/Config",
     "src/llvm/include/llvm/Demangle",
     "src/llvm/include/llvm/Support",
-    "src/llvm/include/llvm/TableGen",
     "src/llvm/lib/Demangle",
     "src/llvm/lib/Support",
-    "src/llvm/lib/TableGen",
 ]
 readonly = [
     "src/llvm/lib/Support/BLAKE3",
@@ -99,6 +97,7 @@ owned = [
     "src/llvm/include/llvm/Object",
     "src/llvm/include/llvm/Remarks",
     "src/llvm/include/llvm/Support",
+    "src/llvm/include/llvm/TableGen",
     "src/llvm/include/llvm/TargetParser",
     "src/llvm/include/llvm/Testing/Support",
     "src/llvm/include/llvm/InitializePasses.h",
@@ -113,6 +112,7 @@ owned = [
     "src/llvm/lib/IR",
     "src/llvm/lib/Remarks",
     "src/llvm/lib/Support",
+    "src/llvm/lib/TableGen",
     "src/llvm/lib/TargetParser",
     "src/llvm/lib/Testing/Support",
     "src/llvm/utils/TableGen/Basic",
