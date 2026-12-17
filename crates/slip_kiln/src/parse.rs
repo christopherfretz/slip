@@ -654,6 +654,26 @@ impl<'r> Unit<'r> {
     ) -> Result<crate::openings::Placement, crate::openings::PlacementReason> {
         crate::openings::placement_admissible(self.ast, self.sm, self.pp_record, file, offset)
     }
+
+    /// The paste position and the assumptions Kiln used to certify it.
+    ///
+    /// # Errors
+    /// The same conditions as [`Self::placement_admissible`].
+    pub fn placement_admissible_with_evidence(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Result<kiln_driver::PlacementEvidence, kiln_driver::PlacementReason> {
+        let pp = self.pp_record.ok_or(kiln_driver::PlacementReason::NoRecord)?;
+        kiln_driver::placement_admissible_with_options(
+            self.ast,
+            self.sm,
+            pp,
+            file,
+            offset,
+            &crate::openings::probe_placement_options(),
+        )
+    }
 }
 
 impl std::fmt::Debug for Unit<'_> {
@@ -1523,11 +1543,16 @@ mod tests {
     // provenance), WP-5183 (326, skipped include guard proofs), and
     // WP-5013 (327, selected-constructor rows), WP-4977 (328, immediate
     // escalation diagnostic), WP-5197 (329, converted dependent alias arguments),
-    // WP-5196 (330, skipped probes in the include lookup log), and WP-5249
-    // (331, ADL reach on dependent written-reference patterns).
+    // WP-5196 (330, skipped probes in the include lookup log), WP-5249
+    // (331, ADL reach on dependent patterns), WP-5243 (332, template-id
+    // recognition), WP-5217 (333, conditional placement checks), and
+    // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
+    // (335, selection coverage), WP-5232 (336, deduction input provenance),
+    // and WP-5094/WP-5084/WP-5301/WP-5380 (337..345, satisfaction/constexpr
+    // evidence and transitive skipped-include closure).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-331");
+        let base = test_dir("pch-345");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1546,8 +1571,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &331u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x8611_b3a6_b44e_0ccau64.to_le_bytes());
+        assert_eq!(&header[..4], &345u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xe3a7_898f_14d4_490du64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1596,7 +1621,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &212u32.to_le_bytes(), "expected current image format 212");
+        assert_eq!(&img.bytes[..4], &223u32.to_le_bytes(), "expected current image format 223");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1609,8 +1634,23 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln WP-5249 adds ADL reach to dependent written-reference patterns.
-        img.bytes[..4].copy_from_slice(&211u32.to_le_bytes());
+        // Kiln image format advanced through WP-5380 to 223. Since Kiln
+        // WP-5111, a source capsule with an incompatible declaration image
+        // replays its source instead of diagnosing, while a truncated image
+        // section that bypasses the header gate still fails in sema with
+        // `unsupported version`.
+        img.bytes[..4].copy_from_slice(&222u32.to_le_bytes());
+        std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
+        let replayed = parse_with_pcm(&old_pcm);
+        assert_eq!(replayed.outcome.status, Status::Ok, "{:?}", replayed.outcome);
+        assert_eq!(replayed.outcome.errors, 0, "{:?}", replayed.outcome);
+
+        let img = capsule
+            .sections
+            .iter_mut()
+            .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
+            .expect("precompiled module carries SECTION_IMAGE");
+        img.bytes = 222u32.to_le_bytes().to_vec();
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

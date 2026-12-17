@@ -33,7 +33,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::CondKind;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
-use slip_kiln::openings::{self, MacroClear, PlacementReason};
+use slip_kiln::openings::{self, MacroClear, PlacementAssumptions, PlacementReason};
 use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
 use slip_model::migrate::{
@@ -182,6 +182,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     names: (&[u8], &[u8]),
     macro_cut: Option<&BasisMacroRootCut>,
     basis: &mut BasisLookup<'_, L>,
+    assumptions: &mut PlacementAssumptions,
 ) -> Result<WrapPlan, String> {
     let (from_ident, to_ident) = names;
     let site = || format!("{}+{}", String::from_utf8_lossy(root.path), root.open_offset);
@@ -206,7 +207,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     let mut halves = Vec::new();
     let mut runs: Vec<WrapRun> = Vec::new();
     let first_cut = if let Some(cut) = first_mover {
-        match leading_cut(unit, root, offset32(cut)?, to_ident, &pins) {
+        match leading_cut(unit, root, offset32(cut)?, to_ident, &pins, assumptions) {
             Ok((cut, half)) => {
                 halves.push((root.file, half));
                 Some(cut)
@@ -249,13 +250,12 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                     return refuse("placement:stayer_crosses_first_cut".to_owned());
                 }
             }
-            let cert = match certify_run(unit, root.file, inner, run.lo, run.hi)? {
+            let cert = match certify_run(unit, root.file, inner, run.lo, run.hi, assumptions)? {
                 Ok(c) => c,
                 Err(note) => return refuse(note),
             };
-            let extent = cert.extent;
-            let trail =
-                insert_claim(run.hi, TRAIL_ORDER, cert.trail, &trail_pieces, &pins, cert.directive);
+            let Certified { lead, trail, extent, directive } = cert;
+            let trail = insert_claim(run.hi, TRAIL_ORDER, trail, &trail_pieces, &pins, directive);
             if previous_directive_trail
                 && let Some(previous) = runs.last_mut().filter(|r| r.extent.hi == extent.lo)
                 && let Some(last_half) = halves.last_mut()
@@ -268,18 +268,11 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 previous.extent.hi = extent.hi;
                 *last_half = (root.file, trail);
             } else {
-                let lead = insert_claim(
-                    run.lo,
-                    LEAD_ORDER,
-                    cert.lead,
-                    &lead_pieces,
-                    &pins,
-                    cert.directive,
-                );
+                let lead = insert_claim(run.lo, LEAD_ORDER, lead, &lead_pieces, &pins, directive);
                 halves.extend([(root.file, lead), (root.file, trail)]);
                 runs.push(WrapRun { lo: run.lo, hi: run.hi, extent, openings: openings.clone() });
             }
-            previous_directive_trail = cert.directive;
+            previous_directive_trail = directive;
         }
     }
     if let Err(refusal) = certify_anonymous_wraps(unit, root.decl, to_ident, &runs) {
@@ -314,8 +307,12 @@ fn leading_cut(
     offset: u32,
     to: &[u8],
     pins: &[Digest],
+    assumptions: &mut PlacementAssumptions,
 ) -> Result<(MacroRootCut, InsertClaim), String> {
-    let placement = unit.placement_admissible(root.file, offset).map_err(placement_note)?;
+    let evidence =
+        unit.placement_admissible_with_evidence(root.file, offset).map_err(placement_note)?;
+    let placement = evidence.placement;
+    assumptions.insert(evidence.assumptions);
     let ast = unit.ast();
     let sm = unit.sm();
     // The extent belongs to the live entry Kiln certified. Its file position
@@ -383,10 +380,11 @@ fn certify_run(
     inner: DeclId,
     lo: u64,
     hi: u64,
+    assumptions: &mut PlacementAssumptions,
 ) -> Result<Result<Certified, String>, String> {
-    Ok(match certify_member_run(unit, file, inner, lo, hi)? {
+    Ok(match certify_member_run(unit, file, inner, lo, hi, assumptions)? {
         Ok(cert) => Ok(cert),
-        Err(note) => certify_directive_run(unit, file, inner, lo, hi).ok_or(note),
+        Err(note) => certify_directive_run(unit, file, inner, lo, hi, assumptions).ok_or(note),
     })
 }
 
@@ -396,14 +394,18 @@ fn certify_member_run(
     inner: DeclId,
     lo: u64,
     hi: u64,
+    assumptions: &mut PlacementAssumptions,
 ) -> Result<Result<Certified, String>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     // P-place, at both ends, in the run's innermost opening.
     let mut ends = Vec::with_capacity(2);
     for at in [lo, hi] {
-        match unit.placement_admissible(file, offset32(at)?) {
-            Ok(p) if p.opening == inner => ends.push(p),
+        match unit.placement_admissible_with_evidence(file, offset32(at)?) {
+            Ok(evidence) if evidence.placement.opening == inner => {
+                assumptions.insert(evidence.assumptions);
+                ends.push(evidence.placement);
+            }
             Ok(_) => return Ok(Err("placement:opening_mismatch".to_owned())),
             Err(why) => return Ok(Err(placement_note(why))),
         }
@@ -448,6 +450,7 @@ fn certify_directive_run(
     inner: DeclId,
     lo: u64,
     hi: u64,
+    assumptions: &mut PlacementAssumptions,
 ) -> Option<Certified> {
     let pp = unit.pp_record()?;
     let sm = unit.sm();
@@ -461,7 +464,9 @@ fn certify_directive_run(
         if raw_lo < lo || raw_lo - lo > 1 {
             continue;
         }
-        let Some(extent) = checked_cuts(unit, file, inner, wrap.directive) else { continue };
+        let Some((extent, evidence)) = checked_cuts(unit, file, inner, wrap.directive) else {
+            continue;
+        };
         if offset(extent.lo) != Some(lo) || offset(extent.hi) != Some(hi) {
             continue;
         }
@@ -472,6 +477,7 @@ fn certify_directive_run(
         let last = unit.tokens().token_before(wrap.directive.hi)?;
         let trail = TokenRange { lo: offset(last.lo)?, hi: offset(last.hi)? };
         if wrap.last_hash <= last.lo && trail.hi <= hi {
+            assumptions.insert(evidence);
             return Some(Certified { lead, trail, extent, directive: true });
         }
     }
@@ -679,6 +685,10 @@ pub(super) fn placement_note(why: PlacementReason) -> String {
         PlacementReason::InsideLinkageOrExport => "inside_linkage_or_export",
         PlacementReason::OpeningSpansFiles => "opening_spans_files",
         PlacementReason::UnknownText => "unknown_text",
+        PlacementReason::ConditionalArmChangesScope { .. } => "conditional_arm_changes_scope",
+        PlacementReason::OuterNotEnclosing => "outer_not_enclosing",
+        PlacementReason::ConditionalEntry { .. } => "conditional_entry",
+        PlacementReason::SystemIncludesUserText => "system_includes_user_text",
         PlacementReason::NoRecord => "no_record",
     };
     format!("placement:{name}")
@@ -733,7 +743,15 @@ CLOSE
                     path: b"body.h",
                     open_offset: u64::from(open_offset),
                 };
-                let (cut, claim) = leading_cut(unit, &root, offset, b"acme", &[]).unwrap();
+                let (cut, claim) = leading_cut(
+                    unit,
+                    &root,
+                    offset,
+                    b"acme",
+                    &[],
+                    &mut PlacementAssumptions::default(),
+                )
+                .unwrap();
                 assert_eq!(cut.at, at);
                 assert_eq!(cut.openings, [opening.decl, placement.opening]);
                 assert_eq!(

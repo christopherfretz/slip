@@ -18,6 +18,7 @@ use slip_kiln::kiln::requal::{
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
+use slip_kiln::openings::probe_placement_options;
 use slip_kiln::ranges::{FileRange, Tier, token_range_or_why};
 use slip_model::migrate::MigrateRule;
 
@@ -163,7 +164,7 @@ pub(in crate::relocate) fn check_root_cut(
     let projection = Projection::from_openings(unit, &[(root, Some(segments))])
         .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
     check_coverage(&projection.edited, &projection.segments)?;
-    RequalSession::with_split_segments(
+    RequalSession::with_split_segments_options(
         ast,
         unit.sm(),
         pp,
@@ -171,6 +172,7 @@ pub(in crate::relocate) fn check_root_cut(
         &projection.segments,
         ast.symbols().intern(name),
         &[],
+        &probe_placement_options(),
     )
     .and_then(|session| require_placed_members(session.unplaced_members()))
     .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))
@@ -201,7 +203,7 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
     let path = std::str::from_utf8(new_root).map_err(|_| missing())?;
     let record = unit.pp_record().ok_or_else(missing)?;
     let projection = Projection::from_plan(unit, [(root, runs, None)])?;
-    let session = RequalSession::with_split_segments(
+    let session = RequalSession::with_split_segments_options(
         ast,
         unit.sm(),
         record,
@@ -209,6 +211,7 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
         &projection.segments,
         ast.symbols().intern(path),
         &[],
+        &probe_placement_options(),
     )?;
     require_placed_members(session.unplaced_members())
 }
@@ -324,8 +327,9 @@ fn project<'u>(
 ) -> Result<RequalSession<'u, 'static>, SplitSegmentRefusal> {
     let ast = unit.ast();
     let sm = unit.sm();
+    let options = probe_placement_options();
     if let Some(projection) = projection {
-        return RequalSession::with_split_segments(
+        return RequalSession::with_split_segments_options(
             ast,
             sm,
             pp,
@@ -333,19 +337,21 @@ fn project<'u>(
             &projection.segments,
             new_root,
             additions,
+            &options,
         );
     }
     let mut roots: Vec<_> = openings.iter().map(|&(root, _)| root).collect();
     roots.sort_unstable();
-    RequalSession::with_retained_openings(ast, sm, pp, &roots, new_root, additions).map_err(
-        |reason| SplitSegmentRefusal {
-            segment: None,
-            opening: None,
-            boundary: None,
-            decl: None,
-            reason,
-        },
+    RequalSession::with_retained_openings_options(
+        ast, sm, pp, &roots, new_root, additions, &options,
     )
+    .map_err(|reason| SplitSegmentRefusal {
+        segment: None,
+        opening: None,
+        boundary: None,
+        decl: None,
+        reason,
+    })
 }
 
 pub(super) struct PlanSession<'u> {
