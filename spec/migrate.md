@@ -759,10 +759,27 @@ keyless name. `09` §7:
   depend on the existence of a nested stayer, or a nested mover may be
   reached without any recorded prior direct member. The nested sample has
   its own eight-key cap. A truncated sample without a recorded stayer
-  supplies no opening witness and fails closed. The per-file decision is
-  `refuse_visibility` (code 3), with the reached moving units as subjects.
-  P0 records `directive_visibility_unknown` at the directive and pins
-  those units.
+  supplies no opening witness and fails closed. WP-255: before refusing,
+  U1 reads Kiln's witnesses of the directive (kind 21 `witnesses`, Kiln
+  `spec/ast.md` §18.16.7). When the movers' view precedes the directive
+  and, in every observer, Kiln's list is exact and every declaration it
+  found through the directive is on the movers' side under the converged
+  stay set (a key that moves; a namespace with a mover and no stayer in
+  it or below it), the directive is retargeted: every lookup through it
+  used the movers' part, and the image directive names that part. An
+  unkeyed witness is never shown to move. Otherwise the per-file decision
+  is `refuse_visibility` (code 3), with the reached moving units and the
+  moving keys of the exact witnesses as subjects: a list Kiln cannot give
+  exactly (`unknown`) refuses as before, and a stayer found through the
+  directive (an unselected candidate included) keeps it from naming the
+  movers' part alone. The witness list does not show which openings
+  precede the directive, so the nested sample still decides whether the
+  old directive can stay (`pair`, `pair_guarded`). P0 records
+  `directive_visibility_unknown` at the directive and pins those units.
+  A retargeted directive whose translation unit also declares a stayers'
+  part of the nominee names only the movers' part: verify reports it
+  (`(the part the rule moves)`), and the publication gate reads its
+  post-image witnesses as below.
 
 The U1 basis decision marks a pair shared when more than one survey
 reading contributes at the directive's physical offset. Identical fact
@@ -1378,6 +1395,7 @@ as specified in §2.2.
 ```
 DirectivesFact := entries: list<DirectiveEntry>,  non-empty; strictly ascending by (file_offset, unit_pos)
                   before_nested: DirectiveBeforeNested[entries.len()]  one per entry in order
+                  witnesses: DirectiveWitnessRecord[entries.len()]  one per entry in order
 DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   nominated: list<bytes>, reached: list<digest>,
                   reached_unkeyed: bool,
@@ -1386,13 +1404,32 @@ DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
 DirectiveBeforeNested := before_nested_sample: list<digest> (<= 8),
                          has_more_before_nested: bool, before_nested_unkeyed: bool
 DirectiveScope := namespace(list<bytes>) = 1 | block(end_unit_pos: uv >= unit_pos) = 2
+DirectiveWitnessRecord := exact(keys: list<digest> strictly ascending,
+                                namespaces: list<list<bytes>> strictly ascending, each non-empty,
+                                unkeyed: bool) = 1
+                        | unknown(reasons: list<uv> non-empty, strictly ascending) = 2
+reason := not_using_directive = 1 | not_recorded = 2 | unrecorded_source = 3
+        | incomplete_routes = 4 | fail_closed_path = 5 | no_route_evidence = 6
+        | dependent_name = 7 | unresolved_name = 8 | unkeyable = 9
+        | implicit_lookup = 10 | unrecorded_candidates = 11
 ```
 
 Each `has_more` flag requires its sample to hold eight keys.
 
-*Version rule (WP-192 fix round 1, WP-320).* This unreleased fact uses
-`FACT_BLOB_FORMAT` 1. The earlier unkeyed flags and the nested-member
-trailer are required. A blob without either fails to decode.
+`witnesses` is Kiln's answer for the directive (Kiln `spec/ast.md`
+§18.16.7), with every declaration under `--from` as the moved set
+(namespaces included). `exact` lists what each witness found, by the
+moved declaration it denotes: its unit key, the canonical path of a
+namespace, or `unkeyed` for one with neither. An empty `exact` means no
+lookup through the directive found a declaration under `--from`.
+`unknown` carries the reasons of Kiln's gaps, by the codes above (the
+reason's own declaration is not kept). A reason code outside the list
+fails to decode.
+
+*Version rule (WP-192 fix round 1, WP-320, WP-255).* This unreleased fact uses
+`FACT_BLOB_FORMAT` 1. The earlier unkeyed flags, the nested-member
+trailer and the witness trailer are required. A blob without any of them
+fails to decode.
 
 #### Kind 22 — `directive_table` (`FACT_KIND_DIRECTIVE_TABLE`)
 
@@ -2822,13 +2859,23 @@ indeterminate findings, ownership and residue are evidence: they are reported,
 not gated. A difference on a nomination (a using-directive or a namespace
 alias, by Kiln's key kind) is never waived by verify: what a nomination brings
 into lookup reaches readers the comparison does not see
-(`revisit7/s2-using-directive`). A reader whose only direct findings are
-nominations is not verified, but it is not rejected either: the gate cannot
-yet tell the planner's designed dropped nomination (WP-361's directive kept
-without its pair) from one that changes a lookup. It is published unverified,
-as before this gate, and counted as `nomination_only` (`verify.md` §7.1
-`nominations`), until Kiln's exact directive-witness query separates the two.
-For each rejected reader, in order:
+(`revisit7/s2-using-directive`). WP-255: Kiln's directive witnesses
+separate the planner's designed dropped nomination (WP-361's directive kept
+without its pair) from one that changes a lookup. A dropped nomination is
+one using-directive whose post-image reading names only a part of its
+namespace (`verify.md` §2.1): its removed pre-image key and added
+post-image key, paired by scope and nominee (`verify.md` §4 step 5 R1).
+Its findings are *cleared* when Kiln's answer for every post-image
+directive of the key is exact and has no witness reaching a moved
+declaration (an owned entity whose key a declared rule made): nothing in
+the reader looks a moved declaration up through it.
+A reader whose only direct findings are cleared nominations is not verified,
+but it is not rejected: it is published unverified, and counted as
+`nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
+nomination is rejected like any other finding: a directive whose nominee
+changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses
+reaching a moved declaration, and one Kiln cannot answer exactly
+(`revisit7/s2`..`s9`). For each rejected reader, in order:
 
 1. The edits whose applied spans hold one of its primary error points name the
    subjects to pin, except those already pinned or staying.
@@ -3364,9 +3411,14 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    - `m4.s0.directive_table_passes`: number of passes made to build the TU's
      directive table (always `1`),
    - `m4.survey.owned_refs_bytes`: total encoded payload bytes of kind `29`
-     emitted for the observer.
+     emitted for the observer,
+   - `m4.survey.udir_witness.exact` and `m4.survey.udir_witness.unknown`: the
+     directives kind 21 records by Kiln's witness answer, and
+     `m4.survey.udir_witness.gap.<reason>`: the unknown ones by each reason of
+     Kiln's gaps (WP-255; each only when not 0).
 4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
-   matching WP-166), folds raw facts with `SurveyCollector` (passing
+   matching WP-166, plus `udir_witness`: the `m4.survey.udir_witness.*` counters
+   summed over observers, by the name after that prefix; WP-255), folds raw facts with `SurveyCollector` (passing
    `Derived::Unwired`) into `<store>/basis.0`
    (failing with status 3 on any unlisted declaring file under `--from` — a
    file in none of `--owned`, `--readonly`, or `--rebuilt` that declares an
