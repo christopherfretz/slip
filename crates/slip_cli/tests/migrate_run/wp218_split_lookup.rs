@@ -332,7 +332,7 @@ fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
     // WP-266 review (F3): the second round's pins are the stringized argument's
     // subjects, each with an `adopted` line of that source (`spec/harness.md` §6.6).
     let explain = fs::read_to_string(root.join("store/pins-explain.2")).unwrap();
-    let rows = super::pin_adoption::adopted(&[explain]);
+    let rows = pin_adoption::adopted(&[explain]);
     let keys: BTreeSet<&str> = rows.iter().map(|r| r[1].as_str()).collect();
     assert_eq!(keys.len(), 2, "{rows:?}");
     for key in keys {
