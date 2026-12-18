@@ -16,6 +16,7 @@ use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::requal::{
     AddedUsingDirective, BoundarySide, OpeningWrapSegment, RequalReason, RequalSession,
     SplitSegmentRefusal, SplitSide, UnplacedMember, respell_admissible,
+    respell_admissible_projected,
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
@@ -696,7 +697,8 @@ pub(super) fn session<'u>(
         })
         .collect();
     // A split projection may assume that an existing nomination is rooted.
-    // An active rooted pair or a rooted follower can supply that edit. The
+    // An active rooted pair, a rooted follower, or the whole respelling of a
+    // wholly moved nominee (WP-263) can supply that edit. The
     // caller checks its exact replacement claim before using this pass's
     // declarator spellings.
     if let Some(directive) = retained_nominations.iter().copied().find(|&id| {
@@ -815,33 +817,83 @@ pub(super) fn required_nomination(
     kept_rooted: &[(DeclId, Vec<DeclId>)],
     id: WrittenRefId,
 ) -> Option<(Site, Vec<u8>)> {
+    if let Some((site, path)) = moved_nomination(unit, session, image, kept_rooted, id) {
+        return Some((site, rooted_spelling(unit, &path)?));
+    }
     let ast = unit.ast();
     let row = ast.written_refs.get(id);
     let decl = row.enclosing?;
-    let (file, lo, hi) = plain_nomination_site(unit, row)?;
     let target = ast.using_target(decl)?;
     match image.get(&decl).map(|a| &a.edit) {
         Some(UdirEdit::Pair { file: pair_file, rooted: true, old_site: None, .. })
-            if *pair_file == file => {}
-        // A follower has no second leg. Its retained spelling must keep all
-        // contents the directive nominated before the split.
-        None if kept_rooted.iter().any(|(directive, _)| *directive == decl)
-            && matches!(
-                session.split_nominee_emptiness(target),
-                Ok(SplitNomineeEmptiness::Empty)
-            ) => {}
+            if plain_nomination_site(unit, row).is_some_and(|(file, ..)| file == *pair_file) => {}
+        None if rooted_follower(session, kept_rooted, decl, target) => {}
         _ => return None,
     }
+    let site = plain_nomination_site(unit, row)?;
     let path = respell_admissible(session, id, 1, NsRef::Real(target), true).ok()?;
+    Some((site, rooted_spelling(unit, &path)?))
+}
+
+/// A follower has no second leg. Its retained spelling must keep all
+/// contents the directive nominated before the split.
+fn rooted_follower(
+    session: &RequalSession<'_, '_>,
+    kept_rooted: &[(DeclId, Vec<DeclId>)],
+    decl: DeclId,
+    target: DeclId,
+) -> bool {
+    kept_rooted.iter().any(|(directive, _)| *directive == decl)
+        && matches!(session.split_nominee_emptiness(target), Ok(SplitNomineeEmptiness::Empty))
+}
+
+/// WP-263: a written directive with no edit in the plan (neither a pair nor
+/// a rooted follower) whose nominee moves whole. The session reads it as
+/// nominating the moved namespace, so its required edit is the whole written
+/// nomination respelled to that namespace (`using namespace sys::fs;` to
+/// `using namespace ::acme::sys::fs;`). Only Kiln's proof that nothing of the
+/// nominee stays in the retained part (`split_retained_emptiness` is
+/// `Ok(Empty)`) admits it, and only Kiln's certified spelling of the whole
+/// nomination is written. A nomination not written as contiguous tier-0 file
+/// text ([`udir::written_nomination`]) has no such edit. Answers the edit's
+/// site and the rooted path; the claim for the site writes the same path
+/// ([`super::spell::moved_nomination_spelling`]).
+pub(super) fn moved_nomination(
+    unit: &Unit<'_>,
+    session: &RequalSession<'_, '_>,
+    image: &AfterImage,
+    kept_rooted: &[(DeclId, Vec<DeclId>)],
+    id: WrittenRefId,
+) -> Option<(Site, Vec<Symbol>)> {
+    let ast = unit.ast();
+    let row = ast.written_refs.get(id);
+    let decl = row.enclosing?;
+    let nominee = ast.using_target(decl)?;
+    if row.role != RefRole::UsingDirective
+        || image.contains_key(&decl)
+        || rooted_follower(session, kept_rooted, decl, nominee)
+        || !matches!(session.split_retained_emptiness(nominee), Ok(SplitNomineeEmptiness::Empty))
+    {
+        return None;
+    }
+    let written = udir::written_nomination(unit, id)?;
+    let replaced = u8::try_from(written.names.len()).ok()?;
+    let path = respell_admissible_projected(session, id, replaced, true).ok()?;
+    let FileRange { file, lo, hi, .. } = written.whole;
+    (!path.is_empty()).then_some(((file, lo, hi), path))
+}
+
+/// `::a::b` for a non-empty path.
+fn rooted_spelling(unit: &Unit<'_>, path: &[Symbol]) -> Option<Vec<u8>> {
     if path.is_empty() {
         return None;
     }
     let mut spelling = Vec::new();
     for component in path {
         spelling.extend_from_slice(b"::");
-        spelling.extend_from_slice(component.as_str(ast.symbols()).as_bytes());
+        spelling.extend_from_slice(component.as_str(unit.ast().symbols()).as_bytes());
     }
-    Some(((file, lo, hi), spelling))
+    Some(spelling)
 }
 
 #[cfg(test)]

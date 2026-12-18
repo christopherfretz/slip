@@ -397,6 +397,44 @@ pub(super) fn split_lookup_spelling(
     checked(ask, candidate.candidate).map(|candidate| (candidate.spelling, stringized))
 }
 
+/// WP-263: the claim for a written using-directive nomination whose
+/// required edit is the whole respelling to the moved nominee
+/// ([`super::retained::moved_nomination`]). It writes exactly that rooted
+/// path over exactly that site, keeping the written terminal, so the claim
+/// and the requirement the session checks are one answer from Kiln.
+pub(super) fn moved_nomination_spelling(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    session: &RequalSession<'_, '_>,
+    (image, kept_rooted): (&super::udir::AfterImage, &[(DeclId, Vec<DeclId>)]),
+) -> Option<Spelled> {
+    let refs = &ask.unit.ast().written_refs;
+    if ask.head
+        || ask.tier != Tier::File
+        || ask.anchor != ask.terminal
+        || refs.get(ask.terminal).role != RefRole::UsingDirective
+    {
+        return None;
+    }
+    let (site, path) =
+        super::retained::moved_nomination(ask.unit, session, image, kept_rooted, ask.anchor)?;
+    let anchor = anchor_piece(ask, keys, false).ok()?;
+    let symbols = ask.unit.ast().symbols();
+    let (terminal, prefix) = path.split_last()?;
+    let (Piece::Identifier { text, .. } | Piece::Spelled { text, .. }) = &anchor.piece else {
+        return None;
+    };
+    if site != ask.site || text.as_slice() != terminal.as_str(symbols).as_bytes() {
+        return None;
+    }
+    let prefix = prefix.iter().map(|part| part.as_str(symbols).as_bytes().to_vec()).collect();
+    let candidate = BuiltSpelling::certified(
+        Spelled::Replace(spelled(true, prefix, anchor, 3)),
+        JudgeRung::Rooted,
+    );
+    checked(ask, candidate.candidate).ok().map(|candidate| candidate.spelling)
+}
+
 /// Produce P0's candidate and the later rungs for one reader. A refused
 /// rung carries the existing reason. A `Post` candidate is geometry-checked
 /// and may be written only to the judge overlay.

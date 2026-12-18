@@ -4501,6 +4501,36 @@ in the same session as any added directives. Slip requires the certificate
 to match the written range, root qualification and components of the planned
 edit. An uncertified retarget prevents this projection.
 
+The projection can read an existing written using-directive by a
+respelling (Kiln's `respelled_directives`). Each such directive needs an
+exact tier-0 edit in the plan: a rooted pair, a rooted follower whose
+nominee's moved counterpart is empty (`split_nominee_emptiness` is
+`Empty`), or, when the plan writes no edit for the directive, a whole
+respelling to the moved namespace (WP-263; `using namespace sys::fs;` to
+`using namespace ::acme::sys::fs;`). That last case is admitted only when
+Kiln's `split_retained_emptiness` of the nominee is `Ok(Empty)`. The other
+answers (`Declaration`, `AddedDirective`, `Forwarder`) or a refusal leave the
+directive without a required edit, and the projection refuses with
+`DirectiveNomination`.
+
+`Ok(Empty)` means that, across the observing unit, nothing of the nominee
+stays in its retained part. That rules out a declaration of any kind, a
+nested namespace opening, an alias, a directive, a forwarder, and a retained
+opening, segment or reopening of the nominee itself, so the edited unit has
+no retained namespace that a lookup could find. Kiln reads a directive as
+nominating the moved namespace by this same proof. Slip makes no emptiness
+or visibility decision of its own.
+
+The edit replaces the whole written nomination, from its leading `::` or
+first component to its last, with Kiln's certified spelling for the whole
+nomination (`respell_admissible_projected` over all written components),
+rooted. A nomination that is not contiguous tier-0 file text has no such
+edit, for example one written by a macro. The plan must also deliver the edit
+as this directive's own claim, which excludes a directive in a read-only
+file. When the nominal image lookup refuses the nomination, the claim writer
+asks for the same answer in the session and writes the same certified path
+over the same range, keeping the written terminal.
+
 Kiln WP-4731 can certify that an unqualified function or variable
 redeclaration with C language linkage denotes the same entity in the
 projection. The writer keeps the identifier when the certificate's

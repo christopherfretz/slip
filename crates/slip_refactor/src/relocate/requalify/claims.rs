@@ -539,6 +539,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             spell::split_lookup_spelling(ask, keys, session, judge_enabled).ok()
                         );
                     }
+                    if ask.terminal == ask.anchor
+                        && ast.written_refs.get(ask.terminal).role == RefRole::UsingDirective
+                        && let Some(Ok(session)) = retained_session(false)?
+                    {
+                        let image = (after_image, kept_rooted.as_slice());
+                        return Ok(spell::moved_nomination_spelling(ask, keys, session, image)
+                            .map(|spelling| (spelling, false)));
+                    }
                     Ok(None)
                 })
             };
