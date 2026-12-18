@@ -2450,6 +2450,10 @@ mod wp438_diagnostics;
 mod wp259_image_lookup;
 #[path = "migrate_run/wp263_unpaired_directive.rs"]
 mod wp263_unpaired_directive;
+#[path = "migrate_run/zz_review263.rs"]
+mod zz_review263;
+#[path = "migrate_run/zz_review263r2.rs"]
+mod zz_review263r2;
 
 /// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
 /// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each
