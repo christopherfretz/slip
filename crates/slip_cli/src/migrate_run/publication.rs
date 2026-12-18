@@ -274,8 +274,7 @@ pub(super) fn repairs(
     verdict: &Verdict,
     settled: (&BTreeSet<Digest>, &StaySetPart),
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
-    mains: &BTreeMap<Digest, Vec<u8>>,
-    brought: &BroughtKeeps,
+    (mains, brought): (&BTreeMap<Digest, Vec<u8>>, &BroughtKeeps),
     (round, last_round): (u64, bool),
 ) -> Repairs {
     let (adopted, stay_set) = settled;
@@ -433,8 +432,7 @@ mod tests {
             &at,
             (&BTreeSet::new(), &stay),
             &BTreeMap::new(),
-            &mains(),
-            &BroughtKeeps::new(),
+            (&mains(), &BroughtKeeps::new()),
             (2, false),
         );
         assert_eq!(out.pins, set.edits[0].subjects.iter().copied().collect());
@@ -452,8 +450,7 @@ mod tests {
             &at,
             (&BTreeSet::new(), &stay),
             &BTreeMap::new(),
-            &mains(),
-            &BroughtKeeps::new(),
+            (&mains(), &BroughtKeeps::new()),
             (4, true),
         );
         assert!(out.pins.is_empty());
@@ -474,8 +471,7 @@ mod tests {
             &at,
             (&BTreeSet::new(), &stay),
             &BTreeMap::new(),
-            &mains(),
-            &BroughtKeeps::new(),
+            (&mains(), &BroughtKeeps::new()),
             (1, false),
         );
         assert!(out.pins.is_empty());
@@ -502,8 +498,7 @@ mod tests {
                 at,
                 (&BTreeSet::new(), &stay),
                 &BTreeMap::new(),
-                &mains(),
-                brought,
+                (&mains(), brought),
                 (2, last_round),
             )
         };
@@ -556,8 +551,7 @@ mod tests {
             &no_pre,
             (&BTreeSet::new(), &stay),
             &frozen,
-            &mains,
-            &BroughtKeeps::new(),
+            (&mains, &BroughtKeeps::new()),
             (3, false),
         );
         assert!(out.pins.is_empty());
@@ -574,8 +568,7 @@ mod tests {
             &no_pre,
             (&BTreeSet::new(), &stay),
             &frozen,
-            &BTreeMap::new(),
-            &BroughtKeeps::new(),
+            (&BTreeMap::new(), &BroughtKeeps::new()),
             (3, false),
         );
         assert!(out.is_empty());
@@ -626,8 +619,7 @@ mod tests {
                 &at,
                 (&BTreeSet::new(), &stay),
                 &frozen,
-                &mains(),
-                &BroughtKeeps::new(),
+                (&mains(), &BroughtKeeps::new()),
                 (2, last_round),
             );
             assert!(out.frozen.is_empty());
@@ -640,8 +632,7 @@ mod tests {
             &at,
             (&subjects(&set), &stay),
             &frozen,
-            &mains(),
-            &BroughtKeeps::new(),
+            (&mains(), &BroughtKeeps::new()),
             (3, false),
         );
         assert!(out.is_empty());

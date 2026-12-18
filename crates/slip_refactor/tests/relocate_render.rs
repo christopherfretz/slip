@@ -18273,6 +18273,45 @@ int g() { R r; S s; return f(r, s) + mover(); }
     }
 }
 
+/// WP-398 with WP-264, a refusal that pins the routes read pins a moving
+/// bringer (review finding F3): `f(r, s)` in `legacy::g` selects `f` of a
+/// read-only header's inline namespace `v1`, found by ordinary lookup from `g`'s
+/// namespace and by argument-dependent lookup through `R` (read-only, stays) and
+/// `S`, which moves. `g` moves too, so the ordinary route dies at `g` (not at a
+/// bringer) and the route through `S` dies at its bringer: no route holds and P0
+/// spells the call, and the direct spelling would pass over `v1` unwritten
+/// (`inline_view`). The refusal pins every declaration on the routes read: `S`,
+/// the argument-dependent route's bringer, and the holder `g`. Staying `g` cures
+/// it: the ordinary route holds, the route dead at `S` no longer kills the
+/// anchor, and the call is kept as written.
+#[test]
+fn wp264_moving_holder_inline_view_pins_its_bringer() {
+    let h = "#pragma once
+namespace legacy { struct R {}; inline namespace v1 { template <class A, class B> int f(A &, B &) { return 1; } } }
+";
+    let a = "#include \"dep/h.h\"
+namespace legacy { struct S {}; int g() { R r; S s; return f(r, s); } }
+";
+    let m = "namespace legacy { int g(); }\nint main() { return legacy::g() - 1; }\n";
+    let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
+    let done = converge("wp264_holder_inline_bringer", &files, &obs, "");
+    let run = engine(&done);
+    let lo = a.find("f(r, s)").unwrap();
+    assert_eq!(run.refusals, [format!("inline_view a.cpp+{lo}..{}", lo + 1)], "{}", done.summary());
+    assert_eq!(run.pins, ["legacy::S", "legacy::g()"], "{}", done.summary());
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let done = converge("wp264_holder_inline_bringer_cured", &files, &obs, "stay legacy::g");
+    let run = engine(&done);
+    assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert!(run.refusals.is_empty(), "{:?}", run.refusals);
+    assert!(engine_text(&done, "a.cpp").contains("return f(r, s);"));
+    assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
 /// WP-398, an instance bringer whose own opening differs by observer: clang puts
 /// an implicit instantiation in the opening of the template's declaration the
 /// lookup found, the latest one seen. `a.cpp` sees `fwd.h`'s redeclaration of
@@ -18429,7 +18468,7 @@ int g() { det::Q q; return f(q, 0) + mover(); }
 /// found through the directive, so its dead route through the moving `R` does
 /// not kill it (kept). `CALL(q)` selects `det::f`, a better match found only
 /// through the moving `Q` (as in
-/// [`wp264_better_candidate_only_through_dead_bringer_spelled`]), so it needs a
+/// [`wp264_better_candidate_only_through_bringer_keeps_bringer`]), so it needs a
 /// spelling, which would disagree with `CALL(r)`'s keep on the one body token.
 /// S4 keeps `Q` with `det::f` (`adl`), so only `R` moves: one body token, kept
 /// for both expansions, and each call selects what it did.

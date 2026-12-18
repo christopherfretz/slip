@@ -949,8 +949,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     &verdict,
                     (&pins.adopted, &fold_out.stay_set),
                     &frozen,
-                    &mains_of(&tracks),
-                    &brought,
+                    (&mains_of(&tracks), &brought),
                     (round, last_round),
                 );
                 let record = gate_record(&verdict, &mut tracks);
@@ -1169,8 +1168,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     verdict,
                     (&pins.adopted, &fold_out.stay_set),
                     &frozen,
-                    &mains_of(&tracks),
-                    &brought,
+                    (&mains_of(&tracks), &brought),
                     (round, last_round),
                 );
                 pending = Some((gate_record(verdict, &mut tracks), repairs, true));
