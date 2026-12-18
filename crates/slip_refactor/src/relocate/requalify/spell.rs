@@ -2433,9 +2433,9 @@ mod wp404_tests {
             NsViewError::SplitRedeclaration(elsewhere),
             NsViewError::InvalidAddedDirective(Loc::INVALID),
             NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty),
-            NsViewError::InvalidDirectiveRespelling(SplitDirectiveRespellingConflict::WrongTarget(
-                elsewhere,
-            )),
+            NsViewError::InvalidDirectiveRespelling(
+                SplitDirectiveRespellingConflict::NotADirective(elsewhere),
+            ),
             NsViewError::InvalidSynthetic(1),
             NsViewError::Forwarder(1),
             NsViewError::UsingNamesNothing(elsewhere),
