@@ -141,9 +141,45 @@ fn empty(round: &Value, key: &str) -> bool {
     matches!(get_field(round, key), Some(Value::Object(o)) if o.is_empty())
 }
 
+/// A round's `macro_certificates` counter, 0 when absent.
+fn certificates(round: &Value, name: &str) -> u64 {
+    get_field(round, "macro_certificates").and_then(|c| get_u64(c, name)).unwrap_or(0)
+}
+
+/// A round's `macro_certificates` family (`m4.renamed_header` or
+/// `m4.macro_cert`): every attempt has one answer, and its counters.
+fn family(round: &Value, family: &str) -> Vec<(String, u64)> {
+    let Some(Value::Object(fields)) = get_field(round, "macro_certificates") else {
+        panic!("{family}: no macro_certificates: {round:?}")
+    };
+    let counters: Vec<(String, u64)> = fields
+        .iter()
+        .filter_map(|(k, v)| {
+            let name = k.strip_prefix(family)?.strip_prefix('.')?;
+            Some((name.to_owned(), get_count(v)?))
+        })
+        .collect();
+    let answers: u64 = counters
+        .iter()
+        .filter(|(k, _)| k == "certified" || k.starts_with("refused.") || k.starts_with("unknown."))
+        .map(|(_, v)| v)
+        .sum();
+    assert_eq!(certificates(round, &format!("{family}.attempt")), answers, "{family}: {round:?}");
+    counters
+}
+
+fn get_count(v: &Value) -> Option<u64> {
+    if let Value::Int(n) = v { u64::try_from(*n).ok() } else { None }
+}
+
 /// The shape converges in its first round, with no refusal, writing
 /// `t2` edits in replacement lists; the image compiles and verifies strictly.
 fn admitted(tag: &str, files: &[(&str, &str)], tus: &[&str], t2: u64) -> String {
+    admitted_with(tag, files, tus, t2).0
+}
+
+/// [`admitted`], with the summary.
+fn admitted_with(tag: &str, files: &[(&str, &str)], tus: &[&str], t2: u64) -> (String, Value) {
     let (patch, report, summary) = wp343_run_edited(tag, files, tus, true);
     let rounds = rounds(&summary);
     let first = rounds.first().unwrap_or_else(|| panic!("{tag}: {summary:?}"));
@@ -152,7 +188,7 @@ fn admitted(tag: &str, files: &[(&str, &str)], tus: &[&str], t2: u64) -> String 
     }
     assert_eq!(get_u64(first, "macro_edited_t2"), Some(t2), "{tag}: {summary:?}\n{patch}");
     wp343_verified(tag, &report, &patch);
-    patch
+    (patch, summary)
 }
 
 /// The first round refuses `macro_body` at an invocation of `LEGACY_DEF`, and
@@ -188,13 +224,22 @@ fn no_t2(summary: &Value) {
 
 /// `Registry.h`: `namespace legacy {` written in the body of
 /// `LEGACY_INSTANTIATE_REGISTRY`, with out-of-line member definitions inside.
+///
+/// The run summary counts Kiln's answer: the header certificate is asked and
+/// certified (`macro_certificates`, `m4.renamed_header.*`).
 #[test]
 fn wp258_registry_body_opening_is_renamed_at_its_definition() {
-    let patch = admitted(
+    let (patch, summary) = admitted_with(
         "wp258-registry",
         &[("registry.h", REGISTRY), ("a.cpp", REGISTRY_USE)],
         &["a.cpp"],
         1,
+    );
+    let first = &rounds(&summary)[0];
+    assert_eq!(
+        family(first, "m4.renamed_header"),
+        [("asked".to_owned(), 1), ("attempt".to_owned(), 1), ("certified".to_owned(), 1)],
+        "{summary:?}"
     );
     assert!(patch.contains("\n+namespace acme { \\\n"), "{patch}");
     assert!(patch.contains("return acme::Registry<int>::bump();"), "{patch}");
@@ -236,13 +281,22 @@ fn wp258_demangle_namespace_begin_keeps_its_definition_under_rule_m() {
 
 /// `PassSupport.h`: `legacy::` before a pasted declarator-id. Kiln certifies
 /// the unrooted spelling for both expansions.
+///
+/// The run summary counts Kiln's answers: each expansion's landing asks the
+/// placement certificate and is certified (`m4.macro_cert.*`).
 #[test]
 fn wp258_init_pass_declarator_qualifier_is_respelled_in_the_body() {
-    let patch = admitted(
+    let (patch, summary) = admitted_with(
         "wp258-initpass",
         &[("pass.h", INIT_PASS), ("a.cpp", INIT_PASS_USE)],
         &["a.cpp"],
         1,
+    );
+    let first = &rounds(&summary)[0];
+    assert_eq!(
+        family(first, "m4.macro_cert"),
+        [("asked".to_owned(), 2), ("attempt".to_owned(), 2), ("certified".to_owned(), 2)],
+        "{summary:?}"
     );
     assert!(
         patch.contains("\n+#define INIT_PASS(name) void acme::initialize##name##Pass(int) {}\n"),
@@ -266,6 +320,16 @@ fn wp258_a_redefined_init_pass_stays_refused() {
     let first = rounds.first().unwrap_or_else(|| panic!("{summary:?}"));
     let rq = get_field(first, "requalify_refusals").map(|v| format!("{v:?}")).unwrap_or_default();
     assert!(rq.contains("m4.rq.t2.declarative"), "{summary:?}\n{patch}");
+    // Kiln is asked, and refuses each landing under its reason.
+    assert_eq!(
+        family(first, "m4.macro_cert"),
+        [
+            ("asked".to_owned(), 2),
+            ("attempt".to_owned(), 2),
+            ("refused.landing.macro_redefined".to_owned(), 2)
+        ],
+        "{summary:?}"
+    );
     assert!(!patch.contains("+#define INIT_PASS(name) void acme::"), "{patch}");
 }
 
@@ -334,6 +398,47 @@ fn wp258_an_expansion_outside_the_root_refuses_the_rename() {
         DEF_RENAMED,
     );
     no_t2(&summary);
+}
+
+/// A unit holding a refused opening (`LEGACY_DEF`, expanded outside the root
+/// in `b.cpp`) builds no plan session, so the requalifier cannot ask Kiln for
+/// the `INIT_PASS` placement certificate in it. The summary says so: each
+/// landing is counted `unknown.no_session.refused_openings`, and none is asked.
+/// The header certificate is asked in `a.cpp`, where the token opens the root.
+#[test]
+fn wp258_a_refused_opening_leaves_the_placement_certificate_unasked() {
+    let header = def_header("");
+    let (_, summary) = refused(
+        "wp258-refused-opening-cert",
+        &[
+            ("m.h", &header),
+            ("pass.h", INIT_PASS),
+            (
+                "a.cpp",
+                "#include \"m.h\"\nLEGACY_DEF(one)\nint a() { return legacy::d::one(); }\n\
+                 #include \"pass.h\"\nINIT_PASS(Foo)\nINIT_PASS(Bar)\n\
+                 void init_all() { legacy::initializeFooPass(0); legacy::initializeBarPass(0); }\n",
+            ),
+            (
+                "b.cpp",
+                "#include \"m.h\"\nnamespace other { LEGACY_DEF(two) }\n\
+                 int b() { return other::legacy::d::two(); }\n",
+            ),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+        DEF_RENAMED,
+    );
+    let first = &rounds(&summary)[0];
+    assert_eq!(
+        family(first, "m4.macro_cert"),
+        [("attempt".to_owned(), 2), ("unknown.no_session.refused_openings".to_owned(), 2)],
+        "{summary:?}"
+    );
+    assert_eq!(
+        family(first, "m4.renamed_header"),
+        [("asked".to_owned(), 1), ("attempt".to_owned(), 1), ("certified".to_owned(), 1)],
+        "{summary:?}"
+    );
 }
 
 /// A conditional definition of a helper macro makes the same token open a

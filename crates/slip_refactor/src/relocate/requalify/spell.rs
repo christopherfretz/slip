@@ -66,6 +66,7 @@ use slip_model::migrate::MigrateRule;
 
 use super::rows::Site;
 use super::world::{Side, World};
+use crate::relocate::certificate_counts::Miss;
 
 /// Bound on a namespace's depth and on a qualifier chain's length.
 const MAX_DEPTH: usize = 256;
@@ -1063,41 +1064,57 @@ fn checked_using_spelling(
     Ok(Spelled::Replace(spelled(true, path, anchor, 3)))
 }
 
+/// WP-258: whether the landing `site` of `row` is a declarator's root qualifier,
+/// the migration root's bytes, which [`certified_body_declarator`] asks about.
+pub(super) fn body_declarator_root(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    row: &super::rows::Row,
+    site: Site,
+) -> bool {
+    let ([from], [_]) = (rule.from.as_slice(), rule.to.as_slice()) else { return false };
+    let (file, lo, hi) = site;
+    unit.sm().text(file).as_bytes().get(lo as usize..hi as usize) == Some(from.as_slice())
+        && unit.ast().written_refs.get(row.terminal).role == RefRole::Redecl
+}
+
 /// WP-258: the unrooted spelling of a declarator's root qualifier written in a
 /// replacement list (`#define INIT(n) void legacy::init##n() {}`), when Kiln's
 /// placement certificate in the plan's session admits every copy of the bytes
 /// `legacy::`, starts at the claim site, and names the `#define` in the site's
-/// own file before the site. `None` otherwise (the landing stays refused).
+/// own file before the site. Otherwise why not (the landing stays refused);
+/// `asked` is set once the certificate is asked.
 pub(super) fn certified_body_declarator(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     session: &RequalSession<'_, '_>,
     row: &super::rows::Row,
-    site: Site,
-    site_path: &[u8],
-) -> Option<Vec<Piece>> {
-    let ([from], [_]) = (rule.from.as_slice(), rule.to.as_slice()) else { return None };
+    (site, site_path): (Site, &[u8]),
+    asked: &mut bool,
+) -> Result<Vec<Piece>, Miss> {
+    if !body_declarator_root(unit, rule, row, site) {
+        return Err(Miss::Unknown("not_root_qualifier"));
+    }
     let ast = unit.ast();
     let (file, lo, hi) = site;
-    if unit.sm().text(file).as_bytes().get(lo as usize..hi as usize)? != from.as_slice()
-        || ast.written_refs.get(row.terminal).role != RefRole::Redecl
-    {
-        return None;
-    }
-    let target = session.projected_ref_owner(row.terminal).ok()?;
-    let cert = placement_certificate(session, row.terminal, 1, target, false).ok()?;
-    cert.admissible().ok()?;
-    let witness = cert.definition.as_ref()?;
+    let target = session.projected_ref_owner(row.terminal)?;
+    *asked = true;
+    let cert = placement_certificate(session, row.terminal, 1, target, false)?;
+    cert.admissible()?;
+    let witness = cert.definition.as_ref().ok_or(Miss::Unknown("no_definition"))?;
     if cert.site.file != file
         || u64::from(cert.site.lo) != u64::from(lo)
         || u64::from(cert.site.hi) != u64::from(hi) + 2
         || !matches!(cert.site.place, Place::Body { .. })
-        || witness.path.as_os_str().as_encoded_bytes() != site_path
+    {
+        return Err(Miss::Unknown("site"));
+    }
+    if witness.path.as_os_str().as_encoded_bytes() != site_path
         || u64::from(witness.name_offset) >= u64::from(lo)
     {
-        return None;
+        return Err(Miss::Unknown("witness"));
     }
-    let path = respell_admissible(session, row.terminal, 1, target, false).ok()?;
+    let path = respell_admissible(session, row.terminal, 1, target, false)?;
     let mut pieces = Vec::with_capacity(path.len() * 2);
     for (i, part) in path.into_iter().enumerate() {
         if i > 0 {
@@ -1108,7 +1125,10 @@ pub(super) fn certified_body_declarator(
             key: None,
         });
     }
-    (!pieces.is_empty()).then_some(pieces)
+    if pieces.is_empty() {
+        return Err(Miss::Unknown("empty"));
+    }
+    Ok(pieces)
 }
 
 /// Require the placement certificate's recorded body site to match the edit

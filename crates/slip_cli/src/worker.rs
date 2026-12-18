@@ -551,7 +551,9 @@ impl BlobSink for StoreBlobSink<'_> {
     }
 }
 
-fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
+/// The survey's counters, and the unit's WP-258 header-certificate answers
+/// (`m4.renamed_header.*`).
+fn survey_counters(facts: &ObserverFacts) -> Vec<Counter> {
     [
         ("m4.s0.fact_bytes", facts.survey_fact_bytes),
         ("m4.s0.directive_table_passes", facts.directive_table_passes),
@@ -559,6 +561,11 @@ fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
         ("m4.survey.paired_routes", facts.paired_routes),
     ]
     .map(|(name, value)| Counter { name: name.to_owned(), value })
+    .into_iter()
+    .chain(
+        facts.certificate_counts.iter().map(|(name, &value)| Counter { name: name.clone(), value }),
+    )
+    .collect()
 }
 
 /// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
@@ -976,7 +983,9 @@ fn map_shard_migrate_plan(
         for c in rq.counters {
             by_name.insert(c.name, c.value);
         }
-        by_name.extend(survey_counters(&obs_facts).map(|Counter { name, value }| (name, value)));
+        by_name.extend(
+            survey_counters(&obs_facts).into_iter().map(|Counter { name, value }| (name, value)),
+        );
         if obs_facts.bqual_unattributed > 0 {
             by_name.insert("m4.own.bqual_unattributed".to_owned(), obs_facts.bqual_unattributed);
         }

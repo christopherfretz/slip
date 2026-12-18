@@ -13,6 +13,7 @@ use slip_model::migrate::{MacroOpeningFate, MacroOpeningUse, MacroWitness};
 use slip_model::transform::FileClass;
 
 use super::blocks::{opening_file_span, opening_start};
+use super::certificate_counts::{self, Miss, RENAMED_HEADER};
 use super::{FileCache, NsCache};
 
 pub(super) fn collect(
@@ -20,6 +21,7 @@ pub(super) fn collect(
     root_name: &[u8],
     namespaces: &mut NsCache<'_>,
     files: &mut FileCache<'_>,
+    counts: &mut BTreeMap<String, u64>,
 ) -> BTreeMap<Vec<u8>, BTreeSet<MacroOpeningUse>> {
     let Some(pp) = unit.pp_record() else { return BTreeMap::new() };
     let ast = unit.ast();
@@ -87,11 +89,19 @@ pub(super) fn collect(
                     Fate::Unrecorded => MacroOpeningFate::Unrecorded,
                 })
                 .collect();
-            if !roots.is_empty()
-                && let Some(witness) =
-                    certify_header(unit, &namespaces.rule.to, &roots, token.span.lo, &path)
-            {
-                certify_roots(&mut fates, &witness);
+            if !roots.is_empty() {
+                let mut asked = false;
+                let answer = certify_header(
+                    unit,
+                    &namespaces.rule.to,
+                    &roots,
+                    (token.span.lo, &path),
+                    &mut asked,
+                );
+                certificate_counts::record(counts, RENAMED_HEADER, asked, &answer);
+                if let Ok(witness) = answer {
+                    certify_roots(&mut fates, &witness);
+                }
             }
             let uses = by_file.entry(path).or_default();
             let (lo, hi) = (u64::from(lo), u64::from(hi));
@@ -158,17 +168,19 @@ fn certify_roots(fates: &mut [MacroOpeningFate], witness: &MacroWitness) {
 /// file `path`, where this unit delivers it at the root openings `roots` (WP-258):
 /// a whole-root rename of exactly those openings must certify the header site for
 /// every delivered copy, and every renamed header must be that site, in one
-/// definition, which Kiln names. `None` when Kiln gives no such answer.
+/// definition, which Kiln names. Otherwise why not; `asked` is set once the
+/// header site is asked.
 fn certify_header(
     unit: &Unit<'_>,
     to: &[Vec<u8>],
     roots: &[DeclId],
-    site: Loc,
-    path: &[u8],
-) -> Option<MacroWitness> {
-    let ([to], Some(pp)) = (to, unit.pp_record()) else { return None };
+    (site, path): (Loc, &[u8]),
+    asked: &mut bool,
+) -> Result<MacroWitness, Miss> {
+    let ([to], Some(pp)) = (to, unit.pp_record()) else { return Err(Miss::Unknown("no_record")) };
     let (ast, sm) = (unit.ast(), unit.sm());
-    let new_root = ast.symbols().intern(std::str::from_utf8(to).ok()?);
+    let to = std::str::from_utf8(to).map_err(|_| Miss::Unknown("rule"))?;
+    let new_root = ast.symbols().intern(to);
     let mut openings = roots.to_vec();
     openings.sort_unstable();
     openings.dedup();
@@ -180,25 +192,28 @@ fn certify_header(
         new_root,
         &[],
         unit.placement_options(),
-    )
-    .ok()?;
-    if session.header_site(site).ok()? != roots.len() {
-        return None;
+    )?;
+    *asked = true;
+    if session.header_site(site)? != roots.len() {
+        return Err(Miss::Unknown("count"));
     }
     let headers: Vec<_> =
         session.renamed_headers().iter().filter(|h| openings.contains(&h.opening)).collect();
     if headers.len() != openings.len() {
-        return None;
+        return Err(Miss::Unknown("headers"));
     }
     let mut witness: Option<&MacroDefinitionWitness> = None;
     for header in headers {
-        let definition = header.definition.as_ref()?;
-        if header.site != site || witness.is_some_and(|w| w != definition) {
-            return None;
+        let definition = header.definition.as_ref().ok_or(Miss::Unknown("no_definition"))?;
+        if header.site != site {
+            return Err(Miss::Unknown("site"));
+        }
+        if witness.is_some_and(|w| w != definition) {
+            return Err(Miss::Unknown("definitions"));
         }
         witness = Some(definition);
     }
-    let w = witness?;
+    let w = witness.ok_or(Miss::Unknown("headers"))?;
     let witness = MacroWitness {
         path: w.path.as_os_str().as_encoded_bytes().to_vec(),
         file_len: u64::from(w.file_len),
@@ -207,5 +222,8 @@ fn certify_header(
         name_offset: u64::from(w.name_offset),
         content_id: w.content_id,
     };
-    (witness.path == path).then_some(witness)
+    if witness.path != path {
+        return Err(Miss::Unknown("path"));
+    }
+    Ok(witness)
 }

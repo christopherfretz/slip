@@ -93,6 +93,7 @@ use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
+use crate::relocate::certificate_counts::{self, MACRO_CERT, Miss};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
@@ -621,14 +622,44 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         // for every copy of the replacement-list bytes, in the
                         // plan's session, and names the `#define`: the landing
                         // votes that unrooted spelling.
-                        if guard.is_some()
-                            && propose::proposes_edit(row.proposal)
-                            && let Some(Ok(session)) = retained_session(true)?
-                            && let Some(path) = file_cache.path(file)
-                            && let Some(pieces) = spell::certified_body_declarator(
-                                unit, rule, session, row, site, path,
-                            )
-                        {
+                        // Every such landing counts its answer (`m4.macro_cert.*`).
+                        let certified = if guard.is_some() && propose::proposes_edit(row.proposal) {
+                            let mut asked = false;
+                            let answer = if spell::body_declarator_root(unit, rule, row, site) {
+                                match retained_session(true)? {
+                                    // A refused opening in the unit leaves no plan
+                                    // session (`World::retained_openings`).
+                                    None if world.has_refused_openings() => {
+                                        Err(Miss::Unknown("no_session.refused_openings"))
+                                    }
+                                    None => Err(Miss::Unknown("no_session")),
+                                    Some(Err(_)) => Err(Miss::Unknown("session_refused")),
+                                    Some(Ok(session)) => match file_cache.path(file) {
+                                        None => Err(Miss::Unknown("no_path")),
+                                        Some(path) => spell::certified_body_declarator(
+                                            unit,
+                                            rule,
+                                            session,
+                                            row,
+                                            (site, path),
+                                            &mut asked,
+                                        ),
+                                    },
+                                }
+                            } else {
+                                Err(Miss::Unknown("not_root_qualifier"))
+                            };
+                            certificate_counts::record(
+                                &mut t1_counters,
+                                MACRO_CERT,
+                                asked,
+                                &answer,
+                            );
+                            answer.ok()
+                        } else {
+                            None
+                        };
+                        if let Some(pieces) = certified {
                             *t1_counters
                                 .entry("m4.rq.t2.certified_declarator".to_owned())
                                 .or_default() += 1;

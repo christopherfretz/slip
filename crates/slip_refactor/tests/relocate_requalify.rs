@@ -6081,6 +6081,7 @@ fn rq_wp258_body_declarator_witness_must_name_the_sites_file() {
     assert_eq!((c.stance, c.image.as_str(), c.tiers), (Stance::Replace, "acme", 4), "{c:?}\n{d}");
     assert_eq!(s.claim_counters().get("m4.rq.t2.certified_declarator"), Some(&1), "{d}");
     assert_eq!(s.claim_counters().get("m4.rq.t2.declarative"), None, "{d}");
+    assert_eq!(macro_cert(&s), [("asked", 1), ("attempt", 1), ("certified", 1)], "{d}");
 
     let s = run(&case("rq-wp258-declarator-elsewhere", Some(("def.h", "elsewhere/def.h"))))
         .pop()
@@ -6090,6 +6091,16 @@ fn rq_wp258_body_declarator_witness_must_name_the_sites_file() {
     assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{d}");
     assert_eq!(s.claim_counters().get("m4.rq.t2.certified_declarator"), None, "{d}");
     assert_eq!(s.claim_counters().get("m4.rq.t2.declarative"), Some(&1), "{d}");
+    // Kiln certifies, but its witness names another file: counted, not certified.
+    assert_eq!(macro_cert(&s), [("asked", 1), ("attempt", 1), ("unknown.witness", 1)], "{d}");
+}
+
+/// The claim pass's `m4.macro_cert.*` counters (WP-258), by name after the family.
+fn macro_cert(s: &Seen) -> Vec<(&str, u64)> {
+    s.claim_counters()
+        .iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix("m4.macro_cert.")?, *v)))
+        .collect()
 }
 
 /// The owned twin of `rq_t2_macro_body_rooted_refusal_pins_found_only`: the

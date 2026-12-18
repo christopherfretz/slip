@@ -148,6 +148,10 @@ struct RoundSummary {
     macro_pin_none: BTreeMap<String, u64>,
     macro_edited_t1: u64,
     macro_edited_t2: u64,
+    /// WP-258: Kiln's answers to the macro certificates the round's units asked
+    /// for, summed over observers (`m4.renamed_header.*` and `m4.macro_cert.*`:
+    /// `attempt`, `asked`, `certified`, `refused.<reason>`, `unknown.<why>`).
+    macro_certificates: BTreeMap<String, u64>,
     block_refusals: BTreeMap<String, u64>,
     requalify_refusals: BTreeMap<String, u64>,
     contested: BTreeMap<String, u64>,
@@ -594,6 +598,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     macro_pin_none: BTreeMap::new(),
                     macro_edited_t1: 0,
                     macro_edited_t2: 0,
+                    macro_certificates: BTreeMap::new(),
                     block_refusals: BTreeMap::from([(reason.clone(), tracks.len() as u64)]),
                     requalify_refusals: BTreeMap::new(),
                     contested: BTreeMap::new(),
@@ -708,6 +713,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut h_violation = 0u64;
         let mut indeterminate: BTreeMap<String, u64> = BTreeMap::new();
         let mut requalify_refusals: BTreeMap<String, u64> = BTreeMap::new();
+        let mut macro_certificates: BTreeMap<String, u64> = BTreeMap::new();
         let mut placement_assumptions = BTreeMap::new();
         let mut t2_sites = BTreeSet::new();
         let mut residue_proposals =
@@ -793,6 +799,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         _ => name,
                     };
                     *placement_assumptions.entry(tag.to_owned()).or_insert(0) += c.value;
+                } else if c.name.starts_with("m4.renamed_header.")
+                    || c.name.starts_with("m4.macro_cert.")
+                {
+                    *macro_certificates.entry(c.name.clone()).or_insert(0) += c.value;
                 } else if c.name == "m4.rq.h_violation" {
                     h_violation += c.value;
                     if let Some(evidence) = track.rounds.last_mut() {
@@ -1234,6 +1244,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             macro_pin_none: by_class.macro_pin_none.clone(),
             macro_edited_t1: macro_edits.tier1,
             macro_edited_t2: macro_edits.tier2,
+            macro_certificates,
             block_refusals: counts.block_refusals,
             requalify_refusals: counts.requalify_refusals,
             contested: counts.contested,
@@ -2598,6 +2609,7 @@ fn round_to_json(rs: &RoundSummary) -> Value {
         ("macro_pin_none_by_reason", map_to_json(&rs.macro_pin_none)),
         ("macro_edited_t1", json_u64(rs.macro_edited_t1)),
         ("macro_edited_t2", json_u64(rs.macro_edited_t2)),
+        ("macro_certificates", map_to_json(&rs.macro_certificates)),
         ("block_refusals", map_to_json(&rs.block_refusals)),
         ("requalify_refusals", map_to_json(&rs.requalify_refusals)),
         ("contested", map_to_json(&rs.contested)),
