@@ -565,6 +565,17 @@ struct NotVerified {
     independent: Option<(State, String)>,
 }
 
+impl NotVerified {
+    /// WP-255: a `mismatch` (its own, or the independent one residue
+    /// supplies) whose direct findings are all dropped nominations Kiln
+    /// clears. The publication gate publishes such a reader unverified and
+    /// counts it `nomination_only`, outside the outcome tier (§7.1).
+    fn nomination_only(&self) -> bool {
+        let state = self.independent.as_ref().map_or(self.state, |(state, _)| *state);
+        state == State::Mismatch && self.direct > 0 && self.direct <= self.nominations_clear
+    }
+}
+
 /// §9.3 (WP-220 fix round 2): the entities `rule_use.named` lists agree
 /// with its counts. Per how, the rows and `named_more` add up to the
 /// counts (`direct` and `kept_via` of `uses`, `unfit` of `kept`); per rule
@@ -2820,7 +2831,17 @@ impl Report {
             .collect()
     }
 
-    fn observers_json(&self, outcome_count: u64) -> Value {
+    /// The positions of `not_verified` outside the outcome tier whose entry is
+    /// [`NotVerified::nomination_only`] (WP-255), in plan order.
+    fn nomination_only(&self, outcome: &OutcomeObservers<'_>) -> Vec<u64> {
+        self.not_verified
+            .iter()
+            .filter(|(pos, entry)| !outcome.contains_key(pos) && entry.nomination_only())
+            .map(|(&pos, _)| pos)
+            .collect()
+    }
+
+    fn observers_json(&self, outcome_count: u64, nomination_only: u64) -> Value {
         let mut observers =
             vec![("plan", uv(self.header.plan_observers)), ("selected", uv(self.selected))];
         for s in State::ALL {
@@ -2828,6 +2849,9 @@ impl Report {
         }
         observers.push(("indeterminate_only", uv(self.indeterminate_only)));
         observers.push(("verified_by_outcome", uv(outcome_count)));
+        if nomination_only > 0 {
+            observers.push(("nomination_only", uv(nomination_only)));
+        }
         if self.pattern_premise.requested {
             let residue = self
                 .pattern_residue()
@@ -2881,7 +2905,7 @@ impl Report {
             .map(|(s, p)| obj(vec![("subject", bytes(s)), ("post", bytes(p))]))
             .collect();
         let outcome = self.outcome_observers();
-        let not_verified = self.not_verified_json();
+        let not_verified = self.not_verified_json(&self.nomination_only(&outcome));
         let exemptions = self
             .exemptions()
             .into_iter()
@@ -2912,7 +2936,13 @@ impl Report {
             ("limit", uv(h.limit)),
             ("locate", uv(h.locate)),
             ("verdict", Value::Str(self.verdict().name().to_owned())),
-            ("observers", self.observers_json(outcome.len() as u64)),
+            (
+                "observers",
+                self.observers_json(
+                    outcome.len() as u64,
+                    self.nomination_only(&outcome).len() as u64,
+                ),
+            ),
             ("findings", self.findings_json()),
             ("not_verified", Value::Array(not_verified)),
             ("exemptions", Value::Array(exemptions)),
@@ -3116,10 +3146,10 @@ impl Report {
         }
     }
 
-    fn not_verified_json(&self) -> Vec<Value> {
+    fn not_verified_json(&self, nomination_only: &[u64]) -> Vec<Value> {
         self.not_verified
-            .values()
-            .map(|n| {
+            .iter()
+            .map(|(pos, n)| {
                 let mut fields = vec![
                     ("observer", digest(&n.observer)),
                     ("main", bytes(&n.main)),
@@ -3134,6 +3164,9 @@ impl Report {
                 }
                 if n.nominations_clear > 0 {
                     fields.push(("nominations_clear", uv(n.nominations_clear)));
+                }
+                if nomination_only.contains(pos) {
+                    fields.push(("nomination_only", Value::Bool(true)));
                 }
                 if let Some((state, message)) = &n.independent {
                     fields.push((
@@ -3615,6 +3648,10 @@ impl Report {
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
+        let nomination_only = self.nomination_only(&outcome).len();
+        if nomination_only > 0 {
+            let _ = writeln!(out, "mismatch nomination_only {nomination_only}");
+        }
         if self.pattern_premise.declared {
             let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict(&outcome));
         }

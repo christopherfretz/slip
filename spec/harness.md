@@ -2152,7 +2152,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     neither was due to run. A unit held unedited by a pin that resolved a
     prior refusal reports that refusal.
   - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
-    cause).
+    cause). A `mismatch` row verify marks `nomination_only` (`spec/verify.md`
+    §7.1, WP-267) has cause `nomination_only`; the outcome line prints their
+    count as `nomination_only=<n>` after `verify_rejected=<n>` (a part of it,
+    never added to it), and the result and history carry it.
   - `clang_rejected`: `verify` did not accept and `clang` rejects an image
     whose plan claimed completeness.
   - `unchanged`: unedited with no refusal and clean round-0 parse.
