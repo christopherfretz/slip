@@ -350,6 +350,54 @@ fn requal_chain_blocked_by_names_the_refused_step() {
     );
 }
 
+/// A plain root the fold refuses at its block (an opaque `#embed` reading of
+/// the header: `include_split`; its stayer then uncovered: `stay_not_honoured`)
+/// with no member refusal: the basis holds no root movers row for it, so the
+/// wrap cannot be planned, and the chain records `wrap=blocked_by:block`
+/// rather than a guess.
+#[test]
+fn requal_chain_fold_refused_root_without_member_refusal_is_blocked_by_block() {
+    let h =
+        "#pragma once\nnamespace legacy {\nint moves() { return 1; }\nint s() { return 2; }\n}\n";
+    let files = [
+        ("a.h", h),
+        ("a.cpp", "#include \"a.h\"\nint main() { return legacy::moves() + legacy::s(); }\n"),
+        (
+            "e.cpp",
+            "const unsigned char data[] = {\n#embed \"a.h\"\n};\nint main() { return data[0]; }\n",
+        ),
+    ];
+    let case = assert_census_inert("embed", &files, &["a.cpp", "e.cpp"], "stay legacy::s()\n");
+    let round1 = case.on.chains(1);
+    assert_eq!(
+        links(chain_at(&round1, "a.h", offset(h, "namespace legacy"))),
+        [
+            "block=refused:include_split",
+            "block=refused:stay_not_honoured",
+            "located=admitted",
+            "wrap=blocked_by:block"
+        ]
+    );
+}
+
+/// An observer that records one chain twice (two references in one expansion
+/// of a read-only macro, one site) counts once: `obs` is the number of
+/// observers, not of the rows they walked.
+#[test]
+fn requal_chain_counts_an_observer_once() {
+    let src = "#include \"a.h\"\n#include \"dep/ro.h\"\nint legacy::moves() { return 1; }\nint a() { return TWO(); }\nint main() { return a(); }\n";
+    let files = [
+        ("a.h", "#pragma once\nnamespace legacy { int moves(); }\n"),
+        ("dep/ro.h", "#define TWO() legacy::moves() + legacy::moves()\n"),
+        ("a.cpp", src),
+    ];
+    let case = assert_census_inert("observer-once", &files, &["a.cpp"], "");
+    let round1 = case.on.chains(1);
+    let chain = chain_at(&round1, "a.cpp", offset(src, "TWO();"));
+    assert_eq!(links(chain), ["p0=admitted", "located=refused:macro_body"]);
+    assert_eq!(chain[5], "obs=1", "{chain:?}");
+}
+
 /// A directive's U1 refusal (`spec/harness.md` §6.6 `old_leg_unrenamed`) pins
 /// two movers through one site: the chain carries both keys, and they are the
 /// stay explanation's S6 pins, which `scripts/requal_chains.py` joins on.
