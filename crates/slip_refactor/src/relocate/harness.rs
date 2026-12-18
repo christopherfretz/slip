@@ -503,6 +503,7 @@ pub fn pins_by_class_deferring(
     }
     // WP-404: the `spell_rejected` sites by code, and the codes that pin each key.
     let codes = spell_rejected_codes(edit_set);
+    let arms = visibility_arms(edit_set);
     let mut note = |cause: Cause,
                     reason: Reason,
                     site: Option<PinSite>,
@@ -545,14 +546,20 @@ pub fn pins_by_class_deferring(
         }
         let held_by = if in_macro { &mut out.macro_keys } else { &mut out.other_keys };
         held_by.extend(pins.iter().copied());
-        // A `spell_rejected` site's class names its codes, as `key_classes` does.
-        let origin_class = if cause == Cause::SiteRefused && reason == Reason::SpellRejected {
-            spell_class(match site {
-                Some(PinSite::Range(at)) => codes.get(&at),
-                _ => None,
-            })
-        } else {
-            class.clone()
+        // A `spell_rejected` site's class names its codes, as `key_classes` does, and a
+        // `directive_visibility_unknown` site's the rules that refused it.
+        let at = match site {
+            Some(PinSite::Range(at)) => Some(at),
+            _ => None,
+        };
+        let origin_class = match (cause, reason) {
+            (Cause::SiteRefused, Reason::SpellRejected) => {
+                spell_class(at.and_then(|at| codes.get(&at)))
+            }
+            (Cause::SiteRefused, Reason::DirectiveVisibilityUnknown) => {
+                visibility_class(at.and_then(|at| arms.get(&at)))
+            }
+            _ => class.clone(),
         };
         for k in pins {
             e.2.insert(*k);
@@ -614,6 +621,35 @@ fn can_defer(cause: Cause, reason: Reason) -> bool {
         (Cause::SiteRefused, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
             | (Cause::Divergent, _)
     )
+}
+
+/// The rules that refused each `directive_visibility_unknown` site of a reduced
+/// [`EditSet`], from the note each such refusal carries at its site
+/// ([`requalify::VISIBILITY_NOTE`]); a site observers refuse by different rules has
+/// each.
+pub fn visibility_arms(edit_set: &EditSet) -> BTreeMap<Place, BTreeSet<String>> {
+    let mut out: BTreeMap<Place, BTreeSet<String>> = BTreeMap::new();
+    for r in &edit_set.reports {
+        let Some(place) = r.report.place else { continue };
+        let Some(arm) = r.report.message.strip_prefix(requalify::VISIBILITY_NOTE.as_bytes()) else {
+            continue;
+        };
+        out.entry(place).or_default().insert(String::from_utf8_lossy(arm).into_owned());
+    }
+    out
+}
+
+/// A `directive_visibility_unknown` site's class in the pin explanation's `adopted`
+/// lines: `directive_visibility_unknown:<arms>` (comma-separated), or
+/// `directive_visibility_unknown:unnoted` for a site with no note.
+pub fn visibility_class(arms: Option<&BTreeSet<String>>) -> String {
+    let name = Reason::DirectiveVisibilityUnknown.name();
+    match arms {
+        Some(a) if !a.is_empty() => {
+            format!("{name}:{}", a.iter().map(String::as_str).collect::<Vec<_>>().join(","))
+        }
+        _ => format!("{name}:unnoted"),
+    }
 }
 
 /// WP-404: the `spell_rejected` codes of a reduced [`EditSet`]'s refused sites, from
@@ -1175,6 +1211,29 @@ mod tests {
         let deferred = BTreeSet::from([Place { file: 0, lo: 20, hi: 22 }]);
         let p = pins_by_class_deferring(&set, &DirectiveContests::default(), &deferred);
         assert_eq!(p.origins[&key(b"b")].keys().collect::<Vec<_>>(), ["macro_body"], "{p:?}");
+
+        // A refused directive's class names the rule its note gives, else `unnoted`.
+        set.refusals[0].reason = Reason::DirectiveVisibilityUnknown;
+        let a_class = |set: &EditSet| -> Vec<String> {
+            pins_by_class(set).origins[&key(b"a")].keys().cloned().collect()
+        };
+        assert_eq!(a_class(&set), ["directive_visibility_unknown:unnoted"]);
+        set.reports.push(Reported {
+            report: Report {
+                place: Some(Place { file: 0, lo: 10, hi: 12 }),
+                severity: Severity::Note,
+                message: requalify::VisibilityArm::FallbackUnseen.note(),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        });
+        assert_eq!(a_class(&set), ["directive_visibility_unknown:fallback_unseen"]);
+        // The `pin` lines' class is the reason alone.
+        assert_eq!(
+            pins_by_class(&set).keys[&key(b"a")].0,
+            BTreeSet::from(["directive_visibility_unknown".to_owned()])
+        );
     }
 
     /// M-0: `macro_pin_none` counts the `pin none` refusals with a macro only, by

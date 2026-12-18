@@ -1997,7 +1997,16 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   TAB sites=<n>` per pin the round adopts, by key, so every pin in force
   names where it came from by key, not by display name. A pin of refused
   sites (`source=site`) has a line per class of those sites (a
-  `spell_rejected` site's class naming its codes, `spell_rejected:<codes>`),
+  `spell_rejected` site's class naming its codes, `spell_rejected:<codes>`,
+  and a `directive_visibility_unknown` site's the rules that refused it, from
+  the note it carries, `directive_visibility_unknown:<arms>`: `u1_basis` the
+  fold's U1 `refuse_visibility`, `old_leg_unproved` a pair whose old leg
+  Kiln's projected lookup does not answer, `old_leg_absent` one whose old
+  leg is absent with no certified new-only nomination, `fallback_unseen` a
+  pair withheld for the fallback set whose nominee has no stayers' opening in
+  the unit's image, `moved_target` a directive carried into the new root
+  whose target neither the plan writes nor Kiln proves; `unnoted` without a
+  note),
   naming the first such site in the edit set's order (its subject's key and
   display name, which need not be the pinned key: a site pins the units the
   refusal needs held) and counting the class's sites that pin the key. A pin

@@ -69,6 +69,47 @@ const MAX_CHAIN: usize = 256;
 /// Pairs bind after the original directive's semicolon at rank 2.
 pub(super) const PAIR_ORDER: (InsertSide, u32) = (InsertSide::After, 2);
 
+/// The prefix of the note a `directive_visibility_unknown` refusal carries at its
+/// site, followed by its [`VisibilityArm::name`] (diagnostic only: the run's pin
+/// explanation reads it, `spec/harness.md` §6.6).
+pub const VISIBILITY_NOTE: &str = "directive_visibility_unknown: ";
+
+/// Which rule refused a directive `directive_visibility_unknown` (the note's code).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisibilityArm {
+    /// The fold's U1 decision `refuse_visibility` (`spec/migrate.md` §2.2 U1).
+    U1Basis,
+    /// A pair whose old leg Kiln's projected lookup does not answer.
+    OldLegUnproved,
+    /// A pair whose old leg the projection shows absent, with no certified
+    /// new-only nomination.
+    OldLegAbsent,
+    /// A pair withheld for the fallback set whose nominee has no stayers' opening
+    /// in the unit's image (WP-361).
+    FallbackUnseen,
+    /// A directive carried into the new root whose written target the plan neither
+    /// writes nor Kiln proves still binds.
+    MovedTarget,
+}
+
+impl VisibilityArm {
+    /// The arm's name in the note.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::U1Basis => "u1_basis",
+            Self::OldLegUnproved => "old_leg_unproved",
+            Self::OldLegAbsent => "old_leg_absent",
+            Self::FallbackUnseen => "fallback_unseen",
+            Self::MovedTarget => "moved_target",
+        }
+    }
+
+    /// The note `directive_visibility_unknown: <name>`.
+    pub fn note(self) -> Vec<u8> {
+        format!("{VISIBILITY_NOTE}{}", self.name()).into_bytes()
+    }
+}
+
 /// The edit that writes one directive's decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum UdirEdit {
@@ -82,7 +123,14 @@ pub(super) enum UdirEdit {
         pair: Option<PairRetarget>,
     },
     /// Refuse on the recorded directive token and pin its reached movers.
-    RefuseVisibility { file: FileId, lo: u64, hi: u64, subjects: Vec<(Digest, String)> },
+    RefuseVisibility {
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        subjects: Vec<(Digest, String)>,
+        /// Which rule refused it (diagnostic only).
+        arm: VisibilityArm,
+    },
     /// Insert after the directive's `;` (`[semi_lo, at)`); apply writes it as its own line.
     Pair {
         file: FileId,
@@ -153,6 +201,7 @@ fn visibility_refusal(
         lo: u64::from(range.lo),
         hi: u64::from(range.hi),
         subjects: subjects.to_vec(),
+        arm: VisibilityArm::U1Basis,
     })
 }
 
@@ -252,6 +301,7 @@ pub(super) fn refuse_unwritten_moved_targets(
             None,
             files,
         )?;
+        builder.push_note(file, u64::from(lo), u64::from(hi), VisibilityArm::MovedTarget.note());
         builder.add_counter("m4.rq.refused.directive_visibility_unknown", 1);
     }
     Ok(())
@@ -926,6 +976,11 @@ fn projected_pairs(
                 }),
             })
         };
+        let arm = if known.is_some() {
+            VisibilityArm::OldLegAbsent
+        } else {
+            VisibilityArm::OldLegUnproved
+        };
         *applied = if let Some(OldLeg::Absent { range, renamed }) = known
             && let Some(edit) = retarget(range, renamed)
         {
@@ -936,6 +991,7 @@ fn projected_pairs(
                 lo: *semi_lo,
                 hi: *at,
                 subjects: subjects.clone(),
+                arm,
             };
             Applied { after: DirectiveAfter::RefuseVisibility, edit }
         };

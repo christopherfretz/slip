@@ -5,6 +5,9 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// The rule that refuses this file's directive (`VisibilityArm::name`).
+const DVU_ARM: &str = "?";
+
 /// Runs `slip migrate run` (`legacy` to `acme`) over `files` (`dep/` read-only),
 /// with `tus` the translation units; returns the summary, each round's pin
 /// explanation, and the last round's stay explanation.
@@ -49,19 +52,20 @@ fn adopted(pins: &[String]) -> Vec<Vec<String>> {
 }
 
 /// A late reopening of the directive's namespace in a read-only header makes the
-/// directive's visibility unknown (`directive_visibility_unknown`, a site whose
-/// subject is not what it pins). Each stayer pinned by S6 has an `adopted` line for
-/// its key, in the round that adopted it, naming the class, the site's subject key and
-/// display name, its file and the class's sites; the key's own stay-explain name is
-/// not the site's display name, so a join by name would leave it unexplained.
+/// directive's visibility unknown (`directive_visibility_unknown`): the one refused
+/// site pins both movers it reaches, and its subject is one of them. Each stayer
+/// pinned by S6 has an `adopted` line for its key naming the class, the site's
+/// subject key and display name, its file and the class's sites; the other mover's
+/// own name is no site line's name, so a join by name leaves it unexplained.
 #[test]
 fn adopted_line_names_the_class_and_subject_of_a_block_level_pin() {
     let files = [
         ("dep/late.h", "namespace legacy { inline int stays() { return 2; } }\n"),
         (
             "a.cpp",
-            "namespace legacy { int moves() { return 1; } }\nusing namespace legacy;\n\
-             #include \"dep/late.h\"\nint user() { return moves() + stays(); }\n",
+            "namespace legacy { int moves() { return 1; } int other() { return 3; } }\n\
+             using namespace legacy;\n#include \"dep/late.h\"\n\
+             int user() { return moves() + other() + stays(); }\n",
         ),
     ];
     let (summary, pins, stay) = adoption_run("dvu", &files, &["a.cpp"]);
@@ -81,22 +85,35 @@ fn adopted_line_names_the_class_and_subject_of_a_block_level_pin() {
         .filter(|l| l.starts_with("site\t"))
         .map(|l| l.split('\t').nth(6).unwrap())
         .collect();
+    assert_eq!(s6.len(), 2, "{stay}");
+    let mut subjects = BTreeSet::new();
+    let mut unjoined = 0;
     for (name, key) in &s6 {
         let mine: Vec<&Vec<String>> = rows.iter().filter(|r| &r[1] == key).collect();
         assert_eq!(mine.len(), 1, "{name} ({key}): {rows:?}\n{pins:?}");
         let r = mine[0];
         assert_eq!(r.len(), 8, "{r:?}");
-        assert_eq!(r[2], "directive_visibility_unknown", "{r:?}");
+        // The class names the rule that refused the directive (its note).
+        let arm =
+            r[2].strip_prefix("directive_visibility_unknown:").unwrap_or_else(|| panic!("{r:?}"));
+        assert_eq!(arm, DVU_ARM, "{r:?}");
         assert_eq!(r[3], "source=site", "{r:?}");
         let subject = r[4].strip_prefix("subject=").unwrap();
-        assert_eq!(subject.len(), 64, "{r:?}");
-        assert_ne!(subject, key, "the site's subject is not the pinned unit: {r:?}");
         let display = r[5].strip_prefix("name=").unwrap();
+        // The subject is a stayer: its name is the stay explanation's for its key.
+        assert!(s6.iter().any(|(n, k)| k == subject && n == display), "{r:?}: {s6:?}");
         assert!(site_names.contains(display), "{display}: {site_names:?}");
-        assert!(!site_names.contains(name.as_str()), "{name} joins by name: {site_names:?}");
+        subjects.insert(subject.to_owned());
+        if !site_names.contains(name.as_str()) {
+            assert_ne!(subject, key, "{r:?}");
+            unjoined += 1;
+        }
         assert!(r[6].starts_with("at=") && r[6].contains("a.cpp@"), "{r:?}");
         assert_eq!(r[7], "sites=1", "{r:?}");
     }
+    // One site, one subject, and the other pin is the one a join by name misses.
+    assert_eq!(subjects.len(), 1, "{rows:?}");
+    assert_eq!(unjoined, 1, "{rows:?}\n{site_names:?}");
     // A key some round adopts is a pin in force: no line names a key twice in one class.
     let mut seen = BTreeSet::new();
     assert!(rows.iter().all(|r| seen.insert((r[1].clone(), r[2].clone()))), "{rows:?}");
