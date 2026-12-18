@@ -35,6 +35,8 @@
 //! Kiln supplies the names. The source range checks only confirm their exact
 //! spelling and that the edit can be placed.
 
+use std::cell::Cell;
+
 use slip_digest::query::Keys;
 use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
 use slip_kiln::Unit;
@@ -317,6 +319,20 @@ pub(super) struct Ask<'a> {
     /// without the `::` before the anchor. The spelling is the rooted path
     /// of the view alone ([`head_pieces`]); the anchor is not written.
     pub(super) head: bool,
+    /// Diagnostic only: the last step at which a moving declarator was
+    /// refused `declarator_placement_unknown`, for the site's note. Never read
+    /// by a decision.
+    pub(super) declarator_step: Option<&'a Cell<&'static str>>,
+}
+
+impl Ask<'_> {
+    /// Records `step` as the reason a declarator is refused (diagnostic only).
+    fn declarator_refused(&self, step: &'static str) -> Reason {
+        if let Some(cell) = self.declarator_step {
+            cell.set(step);
+        }
+        Reason::DeclaratorPlacementUnknown
+    }
 }
 
 /// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
@@ -658,10 +674,11 @@ fn pieces_of(
     }
     if lead && !global {
         if ask.refuse_wrapped_retained {
-            return Err(Reason::DeclaratorPlacementUnknown.into());
+            return Err(ask.declarator_refused("wrapped_retained").into());
         }
         if let Some(retained) = ask.retained {
-            let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
+            let session =
+                retained.map_err(|_| Why::from(ask.declarator_refused("split_session")))?;
             return split_declarator(ask, session, side, view, components.len() - 1, anchor)
                 .map(BuiltSpelling::declarator)
                 .map_err(Why::from);
@@ -717,7 +734,7 @@ fn exact_declarator_spelling(
     needs_declarator_proof: bool,
 ) -> Result<Spelled, Why> {
     if is_moving_declarator && let Some(retained) = ask.retained {
-        let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
+        let session = retained.map_err(|_| Why::from(ask.declarator_refused("split_session")))?;
         return split_declarator(ask, session, Side::M, view, components.len() - 1, anchor)
             .map_err(Why::from);
     }
@@ -731,7 +748,7 @@ fn exact_declarator_spelling(
         Ok(path) => Ok(Spelled::Replace(spelled(true, path, anchor, 3))),
         Err(why) => {
             if needs_declarator_proof {
-                Err(Reason::DeclaratorPlacementUnknown.into())
+                Err(ask.declarator_refused("in_place_path").into())
             } else {
                 Err(why)
             }
@@ -823,25 +840,28 @@ fn split_declarator(
     replaced: usize,
     anchor: AnchorPiece,
 ) -> Result<Spelled, Reason> {
-    let refuse = Reason::DeclaratorPlacementUnknown;
     let ast = ask.unit.ast();
-    let replaced = u8::try_from(replaced).map_err(|_| refuse)?;
-    let declaration = ast.written_refs.declared(ask.terminal).ok_or(refuse)?;
+    let replaced = u8::try_from(replaced).map_err(|_| ask.declarator_refused("too_deep"))?;
+    let declaration = ast
+        .written_refs
+        .declared(ask.terminal)
+        .ok_or_else(|| ask.declarator_refused("undeclared"))?;
     let member = ast.decls.get(declaration).ctx().is_some_and(|c| ast.decls.record(c).is_some());
     let target = match side {
         Side::S => NsRef::Real(ast.primary_context(view)),
         Side::M => {
             let target_row = if member { ask.anchor } else { ask.terminal };
-            let target =
-                projected_respell_target(session, target_row, replaced).map_err(|_| refuse)?;
-            if target == NsRef::Real(ast.primary_context(view))
-                || !projected_path_matches_moved_view(ast, ask.rule, session, view, target)
-            {
-                return Err(refuse);
+            let target = projected_respell_target(session, target_row, replaced)
+                .map_err(|_| ask.declarator_refused("projected_target"))?;
+            if target == NsRef::Real(ast.primary_context(view)) {
+                return Err(ask.declarator_refused("target_unmoved"));
+            }
+            if !projected_path_matches_moved_view(ast, ask.rule, session, view, target) {
+                return Err(ask.declarator_refused("target_not_view"));
             }
             target
         }
-        Side::Out => return Err(refuse),
+        Side::Out => return Err(ask.declarator_refused("side_out")),
     };
     let names = |prefix: Vec<Symbol>| {
         prefix.iter().map(|s| s.as_str(ast.symbols()).as_bytes().to_vec()).collect()
@@ -870,7 +890,7 @@ fn split_declarator(
             {
                 Ok(Spelled::KeepCertified(key))
             }
-            _ => Err(refuse),
+            _ => Err(ask.declarator_refused("c_linkage_site")),
         };
     }
     if let Ok(prefix) = respell_admissible(session, ask.terminal, replaced, target, true) {
@@ -889,12 +909,14 @@ fn split_declarator(
         && sm.offset_of(edit.declarator_id.hi) == Some((file, hi))
     {
         let mut out = spelled(true, names(edit.namespace_prefix), anchor, 3);
-        let Some(Piece::Literal(leading)) = out.pieces.first_mut() else { return Err(refuse) };
+        let Some(Piece::Literal(leading)) = out.pieces.first_mut() else {
+            return Err(ask.declarator_refused("parenthesized_pieces"));
+        };
         leading.insert(0, b'(');
         out.pieces.push(Piece::Literal(b")".to_vec()));
         return Ok(Spelled::Replace(out));
     }
-    Err(refuse)
+    Err(ask.declarator_refused("no_certified_form"))
 }
 
 fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Replacement {
@@ -1707,6 +1729,7 @@ mod judge_tests {
                     tier: Tier::File,
                     qualifiers,
                     head: false,
+                    declarator_step: None,
                 };
                 let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
                 let input = slip_digest::Input {
@@ -2080,6 +2103,7 @@ mod wp404_tests {
             tier: Tier::File,
             qualifiers: vec![vec![moving.decl]],
             head: false,
+            declarator_step: None,
         };
         let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
         let expected = if argument {
@@ -2423,6 +2447,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![vec![]; comps.len() - 1],
                         head: false,
+                        declarator_step: None,
                     };
                     let anchor_text =
                         sm.text(file).as_bytes()[anchor_lo as usize..hi as usize].to_vec();
@@ -2607,6 +2632,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![],
                         head: false,
+                        declarator_step: None,
                     };
                     let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
                     let piece = AnchorPiece { piece: Piece::Identifier { text, key: None }, lo };

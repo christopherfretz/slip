@@ -61,7 +61,7 @@
 //! the looked-up names) as its subjects (§11.8; WP-295 D-A), so that the
 //! `contested` refusal a `keep` elsewhere makes of it pins them (§8.3, WD4).
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::query::Keys;
@@ -72,6 +72,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::pp::{NoWritten, Place, SpelledIn};
+use slip_kiln::kiln::requal::{RequalSession, SplitSegmentRefusal};
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
@@ -401,12 +402,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // Plain `RequalSession::new` uses `NsCounterfactual::NONE` (no split cuts or
         // added directives), so Kiln never reads placement options on this session.
         let requal = unit.pp_record().map(|pp| {
-            slip_kiln::kiln::requal::RequalSession::new(
-                ast,
-                unit.sm(),
-                pp,
-                &slip_kiln::kiln::ast::NsCounterfactual::NONE,
-            )
+            RequalSession::new(ast, unit.sm(), pp, &slip_kiln::kiln::ast::NsCounterfactual::NONE)
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
@@ -527,6 +523,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     proof.as_ref().and_then(|projection| projection.for_spelling(checked_using))
                 })
         };
+        // Diagnostic only (`DECLARATOR_REFUSAL_NOTE`).
+        let declarator_step = Cell::new("unrecorded");
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
             |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view, notes: &mut Vec<_>| {
@@ -684,6 +682,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     tier,
                                     qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: false,
+                                    declarator_step: None,
                                 };
                                 offer = spell::judge_binding(&ask, keys).map(|expected| {
                                     let alternatives = target.and_then(|target| {
@@ -750,6 +749,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             } else {
                                 Some((view_side, view))
                             };
+                            declarator_step.set("unrecorded");
                             let mut ask = Ask {
                                 unit,
                                 rule,
@@ -767,9 +767,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 tier,
                                 qualifiers,
                                 head: row.head.is_some(),
+                                declarator_step: Some(&declarator_step),
                             };
                             let mut planned =
                                 spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
+                            let first_step = declarator_step.replace("none");
                             if moving_declarator
                                 && ask.retained.is_none()
                                 && !has_refused_openings
@@ -796,6 +798,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && has_refused_openings;
                             if lookup_deferred || declarator_deferred {
                                 lookup_blockers.clone_from(&split_blockers);
+                            }
+                            if moving_declarator
+                                && matches!(
+                                    planned,
+                                    Err(Why::Other(Reason::DeclaratorPlacementUnknown))
+                                )
+                            {
+                                notes.push((
+                                    file,
+                                    u64::from(lo),
+                                    u64::from(hi),
+                                    declarator_refusal_note(
+                                        first_step,
+                                        declarator_step.get(),
+                                        ask.retained,
+                                        has_refused_openings,
+                                    ),
+                                ));
                             }
                             if collect {
                                 offer = if matches!(
@@ -979,6 +999,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     tier,
                                     qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: row.head.is_some(),
+                                    declarator_step: None,
                                 };
                                 let rung = head_rung(row, spell::Rung::Full);
                                 let planned = spell_reference(
@@ -1887,6 +1908,29 @@ fn retry_split_lookup(
         return Ok(Ok(spelling));
     }
     Ok(planned)
+}
+
+/// Prefix of the diagnostic note a moving declarator refused
+/// `declarator_placement_unknown` carries at its site: the step that refused
+/// it, first without and then with the split session, and that session's
+/// state. No decision reads it.
+pub const DECLARATOR_REFUSAL_NOTE: &str = "declarator_refusal: ";
+
+fn declarator_refusal_note(
+    first: &str,
+    retried: &str,
+    retained: Option<Result<&RequalSession<'_, 'static>, &SplitSegmentRefusal>>,
+    refused_openings: bool,
+) -> Vec<u8> {
+    let session = match retained {
+        None => "none".to_owned(),
+        Some(Ok(_)) => "ok".to_owned(),
+        Some(Err(refusal)) => format!("refused {refusal:?}"),
+    };
+    format!(
+        "{DECLARATOR_REFUSAL_NOTE}first={first} retried={retried} session={session} refused_openings={refused_openings}"
+    )
+    .into_bytes()
 }
 
 fn lookup_blocker_note(why: Why, blockers: &[Digest], taken: bool) -> Option<Vec<u8>> {

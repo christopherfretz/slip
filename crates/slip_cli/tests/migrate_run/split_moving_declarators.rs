@@ -365,6 +365,23 @@ int main() { yaml::IO io; io.set(1); return 0; }
     );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("acme::yaml::IO"), "never publishes uncertified edit:\n{patch}");
+    // Diagnostic only: the refused declarator's note names the step and
+    // the split session's state.
+    let notes: Vec<String> = fs::read_dir(root.join("store").join("edits"))
+        .unwrap()
+        .map(|e| {
+            let (code, out, err) =
+                run_slip_env(&[OsString::from("dump"), e.unwrap().path().into()], None);
+            assert_eq!(code, 0, "{err}");
+            out
+        })
+        .flat_map(|out| out.lines().map(str::to_owned).collect::<Vec<_>>())
+        .filter(|l| l.contains("declarator_refusal: "))
+        .collect();
+    assert!(
+        notes.iter().any(|n| n.contains("first=split_session") && n.contains("session=refused")),
+        "{notes:#?}"
+    );
 }
 
 #[test]
