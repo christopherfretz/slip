@@ -571,18 +571,13 @@ fn wp258_undef_and_redefine_renames_each_definition_for_its_own_expansions() {
 
 /// `BitmaskEnum.h` in a unit that also holds a refused opening (`LEGACY_DEF`,
 /// whose rename `b.cpp` refuses): the refused opening withholds the unit's plan
-/// session, so the checked using-declarators in the replacement list cannot ask
-/// Kiln for their placement certificate. On `main` each refuses `macro_body`,
-/// pinned by the operators it names, and a dependent `x | y` that finds
-/// `operator|` through its using-shadow refuses `shadow_declined`, so the
-/// operators and every name through them stay. Now both refusals wait for the
-/// refused opening (`lookup_retries`, one retry per opening): once its pin is
-/// adopted the unit has a session, Kiln certifies the declarators, and they are
-/// respelled in the body. `c.cpp` reads the same declarators behind its own
-/// refused opening: the readers name different openings, and the site waits for
-/// both.
+/// session, so the checked using-declarators in the replacement list are not
+/// asked for their placement certificate, and each landing counts why
+/// (`m4.using_cert.unknown.no_session.refused_openings`). `c.cpp` reads the same
+/// declarators behind its own refused opening. The declarators are not
+/// respelled.
 #[test]
-fn wp258_bitmask_using_declarations_wait_for_a_refused_opening() {
+fn wp258_a_refused_opening_leaves_bitmask_using_declarations_unasked() {
     let header = def_header("");
     let a = "#include \"m.h\"\nLEGACY_DEF(one)\nint a() { return legacy::d::one(); }\n\
 #include \"bitmask.h\"\nnamespace legacy {\nnamespace ir {\n\
@@ -595,7 +590,7 @@ bool any_ir() { return legacy::ir::any(legacy::ir::F::B); }\n";
 int b() { return other::legacy::d::two(); }\n";
     let c = "#include \"m.h\"\nLEGACY_DEF(three)\nint c() { return legacy::d::three(); }\n\
 #include \"bitmask.h\"\n";
-    let (patch, report, summary) = wp343_run_edited(
+    let (patch, _, summary) = wp343_run_edited(
         "wp258-bitmask-waits",
         &[("m.h", &header), ("bitmask.h", BITMASK), ("a.cpp", a), ("b.cpp", b), ("c.cpp", c)],
         &["a.cpp", "b.cpp", "c.cpp"],
@@ -603,21 +598,12 @@ int b() { return other::legacy::d::two(); }\n";
     );
     let rounds = rounds(&summary);
     let first = rounds.first().unwrap_or_else(|| panic!("{summary:?}"));
-    assert_eq!(get_u64(first, "lookup_retries"), Some(5), "{summary:?}");
-    let waited =
-        get_field(first, "requalify_refusals").and_then(|r| get_u64(r, "m4.rq.t2.using_deferred"));
-    assert_eq!(waited, Some(12), "{summary:?}");
-    // Each waits unasked for want of a session (`m4.using_cert.*`), and is
-    // certified once the opening is pinned.
     assert_eq!(
         family(first, "m4.using_cert"),
         [("attempt".to_owned(), 12), ("unknown.no_session.refused_openings".to_owned(), 12)],
         "{summary:?}"
     );
-    assert!(rounds.iter().any(|r| certificates(r, "m4.using_cert.certified") > 0), "{summary:?}");
-    for op in ["operator~", "operator|", "operator|=", "any"] {
-        assert!(patch.contains(&format!("using ::acme::BitmaskEnumDetail::{op}")), "{op}: {patch}");
-    }
+    assert_eq!(get_u64(first, "macro_edited_t2"), Some(0), "{summary:?}");
+    assert!(!patch.contains("::acme::BitmaskEnumDetail"), "{patch}");
     assert!(!patch.contains(DEF_RENAMED), "{patch}");
-    wp343_verified("wp258-bitmask-waits", &report, &patch);
 }

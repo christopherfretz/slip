@@ -4610,18 +4610,6 @@ in the site's own file before the site (WP-258). The landing votes the path
 `respell_admissible` gives, counted `m4.rq.t2.certified_declarator` (a
 tally, like `m4.rq.t2.landings`, not a refusal cause); the landings of the
 site and the observers then join as for any tier-2 site.
-Both certificates need the plan's session, and a refused opening anywhere in
-the unit withholds it (`World::retained_openings`). A checked
-using-declarator in a replacement list refused `macro_body` there, and a name
-refused `shadow_declined` through it (A-applied), wait for those openings
-(WP-258) as a file-text lookup does (`spec/landed/migrate/WP-450.md`): the
-claim notes the unit's refused openings (`lookup waits for opening: `),
-counted `m4.rq.t2.using_deferred` per landing, and its pins are postponed for
-one fold when every reader of the site names openings and every opening in
-the union of their sets adopts a fresh pin and was not retried. Readers of
-such a site may name different openings (each unit its own); a file-text
-lookup still needs one set. An opening some reader waits for never waits
-itself. The image stays refused; the next map asks again.
 A name whose anchor is an argument or a `##` result and whose namespace
 qualifier is written in one owned replacement list is a head site: the
 qualifier alone is respelled rooted, every landing agreeing, and carries a

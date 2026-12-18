@@ -309,7 +309,7 @@ pub fn collect_refusal_pins_deferring(
         blocking_sites += 1;
         if let Some(fi) = r.file {
             let at = Place { file: fi, lo: r.lo, hi: r.hi };
-            if can_defer(r.cause, r.reason, r.macro_site.is_some()) && deferred.contains(&at) {
+            if r.macro_site.is_none() && can_defer(r.cause, r.reason) && deferred.contains(&at) {
                 continue;
             }
             if r.cause == Cause::Contested && cured.ranges.contains(&at) {
@@ -459,7 +459,8 @@ pub fn pins_by_class_deferring(
         return out;
     }
     let mut note = |cause: Cause, reason: Reason, site: Option<PinSite>, in_macro: bool| {
-        if can_defer(cause, reason, in_macro)
+        if !in_macro
+            && can_defer(cause, reason)
             && matches!(site, Some(PinSite::Range(at)) if deferred.contains(&at))
         {
             return;
@@ -530,16 +531,12 @@ pub fn pins_by_class_deferring(
     out
 }
 
-fn can_defer(cause: Cause, reason: Reason, in_macro: bool) -> bool {
-    match (cause, reason) {
+fn can_defer(cause: Cause, reason: Reason) -> bool {
+    matches!(
+        (cause, reason),
         (Cause::SiteRefused, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
-        | (Cause::Divergent, _) => !in_macro,
-        // WP-258 ([`lookup_retries`]): a tier-2 using-declarator, and the
-        // names through its shadows.
-        (Cause::SiteRefused, Reason::MacroBody) => in_macro,
-        (Cause::SiteRefused, Reason::ShadowDeclined) => true,
-        _ => false,
-    }
+            | (Cause::Divergent, _)
+    )
 }
 
 /// WP-404: the `spell_rejected` codes of a reduced [`EditSet`]'s refused sites, from
@@ -575,18 +572,6 @@ pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
 /// record the same exact blocker set, and every blocker opening must adopt at
 /// least one fresh pin and not have been retried already. The refusal still
 /// prevents publishing the current image.
-///
-/// WP-258: a checked using-declarator in a replacement list refused
-/// `macro_body` for want of the plan session, and a name refused
-/// `shadow_declined` through it, wait the same way, except that their readers
-/// may name different openings (each unit's own refused openings): every
-/// reader must still record a blocker set, and every opening in their union
-/// must adopt a fresh pin and not have been retried.
-/// Per place: the one blocker set every reader names (`None` when they
-/// differ), the union of the sets (`None` when a note does not parse), and the
-/// readers ([`lookup_retries`]).
-type Receipt = (Option<Vec<Digest>>, Option<BTreeSet<Digest>>, u64);
-
 pub fn lookup_retries(
     edit_set: &EditSet,
     adopted: &BTreeSet<Digest>,
@@ -613,7 +598,7 @@ pub fn lookup_retries(
     if opening_ids.is_empty() {
         return BTreeMap::new();
     }
-    let mut receipts: BTreeMap<Place, Receipt> = BTreeMap::new();
+    let mut receipts: BTreeMap<Place, (Option<Vec<Digest>>, u64)> = BTreeMap::new();
     for report in &edit_set.reports {
         let Some(place) = report.report.place else { continue };
         let Some(raw) = report.report.message.strip_prefix(LOOKUP_BLOCKER_NOTE.as_bytes()) else {
@@ -628,57 +613,32 @@ pub fn lookup_retries(
             ids.dedup();
             Some(ids)
         });
-        let union = openings.as_ref().map(|ids| ids.iter().copied().collect::<BTreeSet<_>>());
         receipts
             .entry(place)
-            .and_modify(|(ids, all, readers)| {
+            .and_modify(|(ids, readers)| {
                 if *ids != openings {
                     *ids = None;
                 }
-                match (all.as_mut(), &union) {
-                    (Some(all), Some(more)) => all.extend(more),
-                    _ => *all = None,
-                }
                 *readers += report.observers;
             })
-            .or_insert((openings, union, report.observers));
+            .or_insert((openings, report.observers));
     }
-    let waited_for: BTreeSet<Digest> =
-        receipts.values().filter_map(|(_, all, _)| all.as_ref()).flatten().copied().collect();
     edit_set
         .refusals
         .iter()
         .filter_map(|r| {
-            // WP-258: tier-2 using-declarators and the names through their shadows.
-            let union = match r.reason {
-                Reason::SpellRejected | Reason::DeclaratorPlacementUnknown
-                    if r.macro_site.is_none() =>
-                {
-                    false
-                }
-                Reason::MacroBody if r.macro_site.is_some() => true,
-                Reason::ShadowDeclined => true,
-                _ => return None,
-            };
-            if r.cause != Cause::SiteRefused {
+            if r.cause != Cause::SiteRefused
+                || !matches!(r.reason, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
+                || r.macro_site.is_some()
+            {
                 return None;
             }
             let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
-            let (same, all, readers) = receipts.get(&place)?;
-            // An opening some reader waits for never waits itself.
-            let file = edit_set.files.get(usize::try_from(place.file).ok()?)?;
-            if waited_for.contains(&lookup_blocker_id(&file.path, r.lo, r.hi)) {
-                return None;
-            }
-            let openings = if union {
-                all.as_ref()?.iter().copied().collect::<Vec<_>>()
-            } else {
-                same.clone()?
-            };
+            let (Some(openings), readers) = receipts.get(&place)? else { return None };
             (*readers == r.observers
                 && !openings.is_empty()
                 && openings.iter().all(|id| opening_ids.contains(id)))
-            .then_some((place, openings))
+            .then(|| (place, openings.clone()))
         })
         .collect()
 }
@@ -1014,90 +974,6 @@ mod tests {
             first: vec![],
         });
         assert!(lookup_retries(&set, &empty, &empty).is_empty());
-    }
-
-    /// WP-258: a tier-2 using-declarator refused `macro_body` (a macro site), and
-    /// a name refused `shadow_declined` through it, wait for the union of the
-    /// openings their readers name; a file-text lookup keeps the one-set rule.
-    #[test]
-    fn wp258_tier2_using_refusals_wait_for_every_readers_openings() {
-        let mut set = refused();
-        // [0] and [2]: refused macro-body openings, each with a fresh pin.
-        set.refusals[2].reason = Reason::MacroBody;
-        set.pins[2].pins = vec![key(b"d")];
-        set.refusals[1].reason = Reason::MacroBody;
-        set.refusals[1].macro_site = in_macro(true);
-        set.refusals[1].observers = 2;
-        let site = Place { file: 0, lo: 20, hi: 22 };
-        let o1 = lookup_blocker_id(b"/a.h", 10, 12);
-        let o2 = lookup_blocker_id(b"/a.h", 30, 32);
-        let note = |place: Place, blocker: Digest| Reported {
-            report: Report {
-                place: Some(place),
-                severity: Severity::Note,
-                message: format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes(),
-                attached: false,
-            },
-            observers: 1,
-            first: vec![],
-        };
-        set.reports = vec![note(site, o1), note(site, o2)];
-        let mut both = vec![o1, o2];
-        both.sort_unstable();
-        let empty = BTreeSet::new();
-        let retries = lookup_retries(&set, &empty, &empty);
-        assert_eq!(retries, BTreeMap::from([(site, both.clone())]));
-        let deferred: BTreeSet<Place> = retries.keys().copied().collect();
-        let pins = collect_refusal_pins_deferring(&set, &DirectiveContests::default(), &deferred);
-        assert!(pins.has_blocking_refusal, "a waiting refusal still blocks publication");
-        let by_class = pins_by_class_deferring(&set, &DirectiveContests::default(), &deferred);
-        assert_eq!(by_class.classes.get(Reason::MacroBody.name()).map(|c| c.0), Some(2));
-
-        set.refusals[1].reason = Reason::ShadowDeclined;
-        set.refusals[1].macro_site = None;
-        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(site, both)]));
-
-        // Every reader names its openings.
-        set.refusals[1].observers = 3;
-        assert!(lookup_retries(&set, &empty, &empty).is_empty());
-        set.refusals[1].observers = 2;
-        // Every opening adopts a fresh pin and was not retried.
-        assert!(lookup_retries(&set, &BTreeSet::from([key(b"d")]), &empty).is_empty());
-        assert!(lookup_retries(&set, &empty, &BTreeSet::from([o1])).is_empty());
-
-        // A file-text lookup whose readers name different openings does not wait.
-        set.refusals[1].reason = Reason::SpellRejected;
-        assert!(lookup_retries(&set, &empty, &empty).is_empty());
-        // A `macro_body` refusal outside a macro site is no tier-2 using-declarator.
-        set.refusals[1].reason = Reason::MacroBody;
-        assert!(lookup_retries(&set, &empty, &empty).is_empty());
-    }
-
-    /// WP-258: an opening some reader waits for never waits itself, even when a
-    /// note at its own place names another opening.
-    #[test]
-    fn wp258_an_opening_waited_for_does_not_wait() {
-        let mut set = refused();
-        set.refusals[2].reason = Reason::MacroBody;
-        set.pins[2].pins = vec![key(b"d")];
-        set.refusals[1].reason = Reason::ShadowDeclined;
-        let site = Place { file: 0, lo: 20, hi: 22 };
-        let opening = Place { file: 0, lo: 10, hi: 12 };
-        let o1 = lookup_blocker_id(b"/a.h", 10, 12);
-        let o2 = lookup_blocker_id(b"/a.h", 30, 32);
-        let note = |place: Place, blocker: Digest| Reported {
-            report: Report {
-                place: Some(place),
-                severity: Severity::Note,
-                message: format!("{LOOKUP_BLOCKER_NOTE}{blocker}").into_bytes(),
-                attached: false,
-            },
-            observers: 1,
-            first: vec![],
-        };
-        set.reports = vec![note(site, o1), note(opening, o2)];
-        let empty = BTreeSet::new();
-        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(site, vec![o1])]));
     }
 
     /// A refused set (macro viability §3.5, M-0): `a` is pinned by a macro site
