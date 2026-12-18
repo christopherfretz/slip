@@ -1111,7 +1111,13 @@ the failure point for `Failed` (`subst_fail`), not-reached entries and
 after-failure suffix, delegation identities and linked outcomes, and
 each reached row's lookup method, found declaration, naming class,
 using-directive, ADL set and routes (Kiln §18.14.12). References and child
-arguments use mapped entity keys. Region entries use the ordinal, kind
+arguments use mapped entity keys. The ADL set's associated namespaces are
+written one entry per mapped scope: two namespaces a rule maps to one key
+(a namespace the edit split) are one entry, with their bringers united, so
+the split alone does not change the attempt. The routes still name each
+candidate lookup found and the namespace it was found in, so a candidate
+the moved half adds changes the attempt
+(`subst_partial_match` `attempt_adl`). Region entries use the ordinal, kind
 and parameter position from `subst_region`. An entry outside the region
 refuses with `substitution/attempt-entry`. A missing failure point or a
 failed-child index without a linked key refuses with `substitution/failure`.
@@ -3641,6 +3647,11 @@ is recorded, so WP-327 retains that scheme.
 WP-336 reads the instantiation-dependent type written in a
 conversion-function-id from Kiln WP-4704's `conv_written_type` record.
 No baseline of scheme 4 is recorded, so WP-336 retains that scheme.
+
+A failed attempt's ADL set is written one entry per mapped scope
+(§2.5). A set whose namespaces map to distinct keys writes the same bytes
+as before. No baseline of scheme 4 is recorded, so the change retains
+that scheme.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
