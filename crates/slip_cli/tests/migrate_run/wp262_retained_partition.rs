@@ -428,7 +428,7 @@ int main() { legacy::Tag t; (void)t; return k() - 1 + legacy::hold() - 7; }
 #[test]
 fn wp262_c_linkage_keep_verdict_answers_in_a_round_with_a_refused_opening() {
     let root = test_root("wp262-keep-verdict");
-    let (patch, report, summary) = super::split_moving_declarators::run_with_policy_and_verify_at(
+    let (patch, report, summary) = split_moving_declarators::run_with_policy_and_verify_at(
         &root,
         "wp262-keep-verdict",
         &[("memory.h", MIXED), ("dep/dep.h", C_DEP), ("main.cpp", C_LINKAGE)],
