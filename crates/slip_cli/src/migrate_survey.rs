@@ -344,6 +344,37 @@ pub(crate) fn write_store_file_atomic(store: &Store, name: &str, bytes: &[u8]) -
     Ok(())
 }
 
+/// Like [`write_store_file_atomic`], for content written as it is produced
+/// rather than held whole.
+pub(crate) fn write_store_file_streamed(
+    store: &Store,
+    name: &str,
+    write: impl FnOnce(&mut dyn Write) -> Result<()>,
+) -> Result<()> {
+    let tmp_dir = store.root().join("tmp");
+    if !tmp_dir.exists() {
+        fs::create_dir_all(&tmp_dir)
+            .map_err(|e| Failure::Input(format!("{}: {e}", tmp_dir.display())))?;
+    }
+    let tmp_path = tmp_dir.join(format!("{}.{name}", std::process::id()));
+    let final_path = store.root().join(name);
+    let written = (|| {
+        let file = fs::File::create(&tmp_path)
+            .map_err(|e| Failure::Input(format!("{}: {e}", tmp_path.display())))?;
+        let mut out = std::io::BufWriter::new(file);
+        write(&mut out)?;
+        out.flush().map_err(|e| Failure::Input(format!("{}: {e}", tmp_path.display())))
+    })();
+    if let Err(err) = written.and_then(|()| {
+        fs::rename(&tmp_path, &final_path)
+            .map_err(|e| Failure::Input(format!("{}: {e}", final_path.display())))
+    }) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Store adapters for `slip_reduce::fold::fold`
 
