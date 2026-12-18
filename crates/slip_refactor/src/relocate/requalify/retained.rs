@@ -27,7 +27,7 @@ use slip_model::migrate::{DirectiveAfter, MigrateRule};
 use super::rows::{Proposal, Row, Site};
 use super::spell;
 use super::udir::{self, AfterImage, PAIR_ORDER, UdirEdit};
-use super::world::World;
+use super::world::{Side, World};
 use crate::relocate::blocks::{MacroRootCut, RootSegments};
 use crate::relocate::wrap::{LEAD_ORDER, TRAIL_ORDER, WrapRun};
 
@@ -532,6 +532,13 @@ impl<'u> PlanSession<'u> {
     ) -> Option<Result<&RequalSession<'u, 'static>, &SplitSegmentRefusal>> {
         (!self.using_only || checked_using).then_some(self.proof.as_ref())
     }
+
+    /// The projection a retained declarator asks for Kiln's keep-as-written
+    /// verdict alone (WP-252): one with directive retargets, which
+    /// [`Self::for_spelling`] gives a using-declarator only.
+    pub(super) fn for_keep_verdict(&self) -> Option<&RequalSession<'u, 'static>> {
+        self.proof.as_ref().ok().filter(|_| self.using_only)
+    }
 }
 
 /// A replacement of one unqualified nomination identifier must cover its
@@ -564,8 +571,10 @@ fn collect_retargets<'a>(
     let using_only = !retargets.is_empty();
     if using_only
         && !rows.iter().any(|row| {
-            row.id == row.terminal
-                && spell::checked_using(ast, ast.written_refs.get(row.id), row.body.is_some())
+            (row.id == row.terminal
+                && spell::checked_using(ast, ast.written_refs.get(row.id), row.body.is_some()))
+                || (matches!(row.proposal, Proposal::Spell { side: Side::S, .. })
+                    && spell::function_or_variable_declarator(ast, row.terminal))
         })
     {
         return None;
@@ -831,6 +840,8 @@ pub(super) fn required_nomination(
         _ => return None,
     }
     let site = plain_nomination_site(unit, row)?;
+    // One replaced component: Kiln's keep-as-written verdict (WP-5408) is
+    // given only for `replaced == 0`, so every `Err` is no nomination.
     let path = respell_admissible(session, id, 1, NsRef::Real(target), true).ok()?;
     Some((site, rooted_spelling(unit, &path)?))
 }
@@ -876,6 +887,8 @@ pub(super) fn moved_nomination(
     {
         return None;
     }
+    // Every written component is replaced (at least one), so Kiln's
+    // keep-as-written verdict (`replaced == 0`) cannot answer here.
     let written = udir::written_nomination(unit, id)?;
     let replaced = u8::try_from(written.names.len()).ok()?;
     let path = respell_admissible_projected(session, id, replaced, true).ok()?;
