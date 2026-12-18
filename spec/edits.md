@@ -642,8 +642,9 @@ version. Code 49, `directive_visibility_unknown`, is WP-319's refusal
 at a using-directive whose observer facts do not establish the prior openings
 needed to choose an image (`migrate.md` §2.2 U1).
 Code 50, `declarator_placement_unknown`, refuses a new leading
-`::` on a moving function or variable declarator without an exact-site
-placement certificate (WP-323, `migrate.md` §11.5).
+`::` on a function or variable declarator without an exact-site
+placement certificate (WP-323 for a moving one, WP-252 for a retained one
+or a head site, `migrate.md` §11.5).
 Code 51, `uses_disagree`, refuses a name written in a macro argument
 whose landings in one observer need different text: one is never edited
 (a local, an operator, an argument-dependent call, a declaring tag) while

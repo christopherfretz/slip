@@ -13559,6 +13559,75 @@ fn rq_c1b_clinkage_unqualified_redecl_kept() {
     }
 }
 
+/// The verify target's outcome for `done` is exactly the rejection of a
+/// C-linkage stayer `name` (`c_linkage_stayer`, `spec/verify.md` §2.3): `kept
+/// unfit` (and `kept unheld`) of that key, every observer verified, nothing
+/// else. A C-linkage entity a declaration of which stays is kept by the plan,
+/// and verify cannot yet say where its declarations lie, so it never accepts
+/// such a run, right or wrong.
+fn only_c_linkage_stayer(done: &Done, name: &str) -> Result<(), String> {
+    let e = engine(done);
+    let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
+    let Some(verify_cli::Outcome::Rejected(r)) = outcome else {
+        return Err(format!("not a rejection: {outcome:?}"));
+    };
+    let kept = |line: &str, how: &str| {
+        line.strip_prefix(how).and_then(|l| l.split_once(' ')).is_some_and(|(_, n)| n == name)
+    };
+    let ok = r.lines.iter().all(|l| {
+        kept(l, "kept unfit ")
+            || kept(l, "kept unheld ")
+            || l == "verdict not_verified"
+            || l.strip_prefix("observers verified=").is_some_and(|n| n.parse::<u64>().is_ok())
+    });
+    if ok && r.lines.iter().any(|l| kept(l, "kept unfit ")) { Ok(()) } else { Err(r.text.clone()) }
+}
+
+/// WP-252 (`spec/migrate.md` §11.5; Kiln WP-5408): the wp406 C-linkage case
+/// with `legacy::c_var` declared only in a dependency, so the file's own
+/// `legacy` opening moves whole. The directive retarget asks the global
+/// unqualified definition again; a rooted declarator-id (`int
+/// ::legacy::c_var = 1;`) would drop the global binding `::c_var`. Kiln's
+/// in-place query does not certify a path for it, and the plan's projection
+/// with its certified retarget gives the keep-as-written verdict, so the
+/// definition keeps its bytes with no edit and the image keeps the program.
+/// The only namespace declaration is in the read-only dependency, so the plan
+/// takes no C-linkage stayer (unlike the wp406 case, whose own opening keeps
+/// one) and verify accepts the image.
+#[test]
+fn wp252_c_linkage_definition_outside_the_moving_opening_is_kept() {
+    let main = r#"#include "dep/dep.h"
+namespace legacy {
+struct M {
+  unsigned long long v;
+};
+namespace literals {
+constexpr M operator""_m(unsigned long long v) { return {v}; }
+}
+}
+using namespace legacy::literals;
+static_assert((5_m).v == 5);
+inline int k() { return legacy::c_var; }
+extern "C" { int c_var = 1; }
+int main() { return k() - 1; }
+"#;
+    let dep = "#pragma once\nnamespace legacy {\nextern \"C\" { extern int c_var; }\n}\n";
+    let tag = "wp252_c_linkage_in_place";
+    let done = converge(tag, &[("a.cpp", main), ("dep/dep.h", dep)], &one("a.cpp"), "");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{}", e.refusals, done.summary());
+    assert!(e.refusals.is_empty(), "{tag}: {:?}", e.refusals);
+    assert_eq!(e.pin_none, 0, "{tag}: {}", done.summary());
+    let m = engine_text(&done, "a.cpp");
+    assert!(m.contains("using namespace acme::literals;"), "{tag}:\n{m}");
+    assert!(m.contains("\nextern \"C\" { int c_var = 1; }\n"), "{tag}:\n{m}");
+    let (pre, post) = case_exits(&done, &["a.cpp"]);
+    assert!(pre.is_some() && post == pre, "{tag}: exits {pre:?} -> {post:?}\n{m}");
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{tag}:\n{m}");
+    }
+}
+
 /// `spec/migrate.md` §11.3 (WP-249 fix round 4; re-check 3 probe
 /// `zz249r3_e_unq_redecl_nested`): an unqualified redeclaration (a `redecl` row, class
 /// D) whose prior declaration moves with it is kept. The image renames the root
@@ -17102,16 +17171,19 @@ fn rq_t1_raised_keep_va_opt_refuses_crossing() {
 }
 
 /// The raised keep is class D (the declarator-id of a redeclaration, `int
-/// n();`): `refuse(crossing)`, cause `declarative`, never `int
-/// ::legacy::dep_anchor();` inside `namespace legacy`.
+/// n();`): never `int ::legacy::dep_anchor();` inside `namespace legacy`.
+/// WP-252: Kiln gives that declarator landing no rooted spelling, so the site
+/// refuses `uses_disagree` before the `crossing` (cause `declarative`) guard
+/// is reached (`relocate_requalify`'s `rq_t1_claim_raised_keep_declarative`).
 #[test]
-fn rq_t1_raised_keep_declarative_refuses_crossing() {
+fn rq_t1_raised_keep_declarative_refuses() {
     let cpp = raised_cpp("", "int n();", "legacy::local_mover() - 1");
     let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
     let done = converge("rq_t1_raised_decl", &files, &one("m.cpp"), "stay legacy::dep_anchor\n");
-    assert_t1_refused("rq_t1_raised_decl", &done, "crossing");
+    assert_t1_refused("rq_t1_raised_decl", &done, "uses_disagree");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
-    assert_eq!(t1_count(&done, "m4.rq.t1.declarative"), 1);
+    assert_eq!(t1_count(&done, "m4.rq.refused.uses_disagree"), 1);
+    assert_eq!(t1_count(&done, "m4.rq.pin_none"), 0);
 }
 
 /// The raised keep's chain stringizes the argument (`#n`): legal (design
