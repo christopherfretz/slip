@@ -149,8 +149,9 @@ struct RoundSummary {
     macro_edited_t1: u64,
     macro_edited_t2: u64,
     /// WP-258: Kiln's answers to the macro certificates the round's units asked
-    /// for, summed over observers (`m4.renamed_header.*` and `m4.macro_cert.*`:
-    /// `attempt`, `asked`, `certified`, `refused.<reason>`, `unknown.<why>`).
+    /// for, summed over observers (`m4.renamed_header.*`, `m4.macro_cert.*` and
+    /// `m4.using_cert.*`: `attempt`, `asked`, `certified`, `refused.<reason>`,
+    /// `unknown.<why>`).
     macro_certificates: BTreeMap<String, u64>,
     block_refusals: BTreeMap<String, u64>,
     requalify_refusals: BTreeMap<String, u64>,
@@ -801,6 +802,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     *placement_assumptions.entry(tag.to_owned()).or_insert(0) += c.value;
                 } else if c.name.starts_with("m4.renamed_header.")
                     || c.name.starts_with("m4.macro_cert.")
+                    || c.name.starts_with("m4.using_cert.")
                 {
                     *macro_certificates.entry(c.name.clone()).or_insert(0) += c.value;
                 } else if c.name == "m4.rq.h_violation" {

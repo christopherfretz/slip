@@ -611,6 +611,26 @@ fn plan_session<'u>(
     (session, observed, required.into_inner())
 }
 
+/// Why a unit has no plan session for its spelling queries (WP-258,
+/// `m4.using_cert.unknown.no_session.*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoSession {
+    /// The session was not built, for this reason.
+    Why(&'static str),
+    /// Kiln refused the session of a unit whose only directive edits are
+    /// retargets, for this reason.
+    Refused(RequalReason),
+}
+
+/// Why `collect_retargets` gave no retargets: a directive that refuses
+/// visibility, or a retarget-only image without a checked using-declarator.
+fn no_retargets(after_image: &AfterImage) -> NoSession {
+    let refused = after_image
+        .values()
+        .any(|applied| matches!(applied.edit, UdirEdit::RefuseVisibility { .. }));
+    NoSession::Why(if refused { "refuse_visibility" } else { "retargets_unchecked" })
+}
+
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
@@ -618,36 +638,41 @@ pub(super) fn session<'u>(
     rows: &[Row],
     (after_image, kept_rooted): (&AfterImage, &[(DeclId, Vec<DeclId>)]),
     allow_covered_nominations: bool,
-) -> Result<Option<PlanSession<'u>>, String> {
+) -> Result<Result<PlanSession<'u>, NoSession>, String> {
     let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
-        return Ok(None);
+        return Ok(Err(NoSession::Why("rule")));
     };
-    let (Some(openings), Some(pp), Ok(old_root), Ok(new_root)) = (
-        world.retained_openings(),
-        unit.pp_record(),
-        std::str::from_utf8(old_root),
-        std::str::from_utf8(new_root),
-    ) else {
-        return Ok(None);
+    // `None` exactly when the unit has a refused opening.
+    let Some(openings) = world.retained_openings() else {
+        return Ok(Err(NoSession::Why("refused_openings")));
+    };
+    let (Some(pp), Ok(old_root), Ok(new_root)) =
+        (unit.pp_record(), std::str::from_utf8(old_root), std::str::from_utf8(new_root))
+    else {
+        return Ok(Err(NoSession::Why("record")));
     };
     let ast = unit.ast();
     if rows.iter().any(|row| {
         matches!(row.proposal, Proposal::Reroot | Proposal::Spell { .. })
             && ast.written_refs.get(row.terminal).role == RefRole::NamespaceAlias
     }) {
-        return Ok(None);
+        return Ok(Err(NoSession::Why("namespace_alias")));
     }
     let old_root = ast.symbols().intern(old_root);
     let Some((retargets, using_only)) = collect_retargets(unit, rows, after_image) else {
-        return Ok(None);
+        return Ok(Err(no_retargets(after_image)));
     };
-    let refuse = |reason| {
-        (!using_only).then_some(PlanSession {
-            proof: Err(reason),
-            using_only,
-            retained_nominations: Vec::new(),
-            guarded_pair: None,
-        })
+    let refuse = |refusal: SplitSegmentRefusal| {
+        if using_only {
+            Err(NoSession::Refused(refusal.reason))
+        } else {
+            Ok(PlanSession {
+                proof: Err(refusal),
+                using_only,
+                retained_nominations: Vec::new(),
+                guarded_pair: None,
+            })
+        }
     };
     let new_root = ast.symbols().intern(new_root);
     let guarded =
@@ -684,7 +709,7 @@ pub(super) fn session<'u>(
         Err(refusal) => return Ok(refuse(refusal)),
     };
     let Some(retargeted) = udir::certified_retargets(unit, &session, &retargets) else {
-        return Ok(None);
+        return Ok(Err(NoSession::Why("retargets_uncertified")));
     };
     // The directive writer emits certified retargets directly from this image.
     // The remaining rows depend on exact replacement claims from the caller.
@@ -720,7 +745,7 @@ pub(super) fn session<'u>(
             reason: RequalReason::NoEvidence,
         }));
     }
-    Ok(Some(PlanSession { proof: Ok(session), using_only, retained_nominations, guarded_pair }))
+    Ok(Ok(PlanSession { proof: Ok(session), using_only, retained_nominations, guarded_pair }))
 }
 
 fn certify_session(
@@ -1137,7 +1162,10 @@ namespace api { using ::legacy::detail::operator~; }
 
             // Without a checked using-declarator row, a retarget-bearing image
             // supplies no retained session.
-            assert!(session(unit, rule, world, &[], (&image, &[]), true).unwrap().is_none());
+            assert_eq!(
+                session(unit, rule, world, &[], (&image, &[]), true).unwrap().err(),
+                Some(NoSession::Why("retargets_unchecked"))
+            );
 
             let using_id = ast
                 .written_refs

@@ -35,6 +35,8 @@
 //! Kiln supplies the names. The source range checks only confirm their exact
 //! spelling and that the edit can be placed.
 
+use std::cell::Cell;
+
 use slip_digest::query::Keys;
 use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
 use slip_kiln::Unit;
@@ -318,7 +320,14 @@ pub(super) struct Ask<'a> {
     /// without the `::` before the anchor. The spelling is the rooted path
     /// of the view alone ([`head_pieces`]); the anchor is not written.
     pub(super) head: bool,
+    /// WP-258: where a checked using-declarator in a replacement list records
+    /// whether Kiln was asked and its answer (`m4.using_cert.*`).
+    pub(super) using_answer: Option<&'a UsingAnswer>,
 }
+
+/// Whether a checked body using-declarator reached Kiln's certificate, and the
+/// answer (unset until the spelling is asked for).
+pub(super) type UsingAnswer = Cell<Option<(bool, Result<(), Miss>)>>;
 
 /// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
 /// `Full`), or of a `Reroot` (`Rung::Reroot`, `view` unread).
@@ -1047,18 +1056,33 @@ fn checked_using_spelling(
     };
     let ast = ask.unit.ast();
     let row = ast.written_refs.get(ask.anchor);
+    // The step that refuses, for `m4.using_cert.*` (the caller names a missing
+    // session).
+    let answer = |asked: bool, miss: Option<Miss>| {
+        if let Some(cell) = ask.using_answer {
+            cell.set(Some((asked, miss.map_or(Ok(()), Err))));
+        }
+        Why::from(refuse)
+    };
     let session = ask.retained.and_then(Result::ok).ok_or(refuse)?;
-    let named = ast.strip_shadow(row.found.or(row.entity).ok_or(refuse)?);
-    let target = session.projected_owner(named).map_err(|_| refuse)?;
-    let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
+    let named = ast.strip_shadow(
+        row.found.or(row.entity).ok_or_else(|| answer(false, Some(Miss::Unknown("unnamed"))))?,
+    );
+    let target = session
+        .projected_owner(named)
+        .map_err(|reason| answer(false, Some(Miss::Refused(reason))))?;
+    let replaced =
+        u8::try_from(qualifiers).map_err(|_| answer(false, Some(Miss::Unknown("qualifiers"))))?;
     if ask.tier == Tier::MacroBody {
         if !matches!(anchor.piece, Piece::Spelled { .. }) {
-            return Err(refuse.into());
+            return Err(answer(false, Some(Miss::Unknown("anchor_unspelled"))));
         }
-        check_using_body(session, ask.anchor, replaced, target, ask.site)?;
+        check_using_body(session, ask.anchor, replaced, target, ask.site)
+            .map_err(|miss| answer(true, Some(miss)))?;
     }
-    let prefix =
-        respell_admissible(session, ask.anchor, replaced, target, true).map_err(|_| refuse)?;
+    let prefix = respell_admissible(session, ask.anchor, replaced, target, true)
+        .map_err(|reason| answer(ask.tier == Tier::MacroBody, Some(Miss::Refused(reason))))?;
+    answer(ask.tier == Tier::MacroBody, None);
     let path =
         prefix.into_iter().map(|sym| ast.symbols().as_str(sym).as_bytes().to_vec()).collect();
     Ok(Spelled::Replace(spelled(true, path, anchor, 3)))
@@ -1140,13 +1164,12 @@ fn check_using_body(
     replaced: u8,
     target: NsRef,
     site: Site,
-) -> Result<(), Reason> {
-    let cert = placement_certificate(session, row, replaced, target, true)
-        .map_err(|_| Reason::MacroBody)?;
+) -> Result<(), Miss> {
+    let cert = placement_certificate(session, row, replaced, target, true)?;
     if (cert.site.file, cert.site.lo, cert.site.hi) != site
         || !matches!(cert.site.place, Place::Body { .. })
     {
-        return Err(Reason::MacroBody);
+        return Err(Miss::Unknown("site"));
     }
     Ok(())
 }
@@ -1775,6 +1798,7 @@ mod judge_tests {
                     tier: Tier::File,
                     qualifiers,
                     head: false,
+                    using_answer: None,
                 };
                 let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
                 let input = slip_digest::Input {
@@ -1838,7 +1862,7 @@ namespace use_site { ENABLE() }
                 );
                 assert_eq!(
                     check_using_body(&session, id, replaced, target, (file, lo + 1, hi)),
-                    Err(Reason::MacroBody)
+                    Err(Miss::Unknown("site"))
                 );
             })
             .unwrap();
@@ -2148,6 +2172,7 @@ mod wp404_tests {
             tier: Tier::File,
             qualifiers: vec![vec![moving.decl]],
             head: false,
+            using_answer: None,
         };
         let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
         let expected = if argument {
@@ -2491,6 +2516,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![vec![]; comps.len() - 1],
                         head: false,
+                        using_answer: None,
                     };
                     let anchor_text =
                         sm.text(file).as_bytes()[anchor_lo as usize..hi as usize].to_vec();
@@ -2675,6 +2701,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![],
                         head: false,
+                        using_answer: None,
                     };
                     let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
                     let piece = AnchorPiece { piece: Piece::Identifier { text, key: None }, lo };

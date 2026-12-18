@@ -146,8 +146,8 @@ fn certificates(round: &Value, name: &str) -> u64 {
     get_field(round, "macro_certificates").and_then(|c| get_u64(c, name)).unwrap_or(0)
 }
 
-/// A round's `macro_certificates` family (`m4.renamed_header` or
-/// `m4.macro_cert`): every attempt has one answer, and its counters.
+/// A round's `macro_certificates` family (`m4.renamed_header`, `m4.macro_cert`
+/// or `m4.using_cert`): every attempt has one answer, and its counters.
 fn family(round: &Value, family: &str) -> Vec<(String, u64)> {
     let Some(Value::Object(fields)) = get_field(round, "macro_certificates") else {
         panic!("{family}: no macro_certificates: {round:?}")
@@ -341,9 +341,21 @@ fn wp258_a_redefined_init_pass_stays_refused() {
 /// this package does not change.)
 #[test]
 fn wp258_bitmask_using_declarations_are_respelled_in_the_body() {
-    let patch =
-        admitted("wp258-bitmask", &[("bitmask.h", BITMASK), ("a.cpp", BITMASK_USE)], &["a.cpp"], 4);
+    let (patch, summary) = admitted_with(
+        "wp258-bitmask",
+        &[("bitmask.h", BITMASK), ("a.cpp", BITMASK_USE)],
+        &["a.cpp"],
+        4,
+    );
     assert!(patch.contains("using ::acme::BitmaskEnumDetail::operator~;"), "{patch}");
+    // Each landing of a body using-declarator counts Kiln's answer
+    // (`m4.using_cert.*`): four declarators, each expanded twice.
+    let first = &rounds(&summary)[0];
+    assert_eq!(
+        family(first, "m4.using_cert"),
+        [("asked".to_owned(), 8), ("attempt".to_owned(), 8), ("certified".to_owned(), 8)],
+        "{summary:?}"
+    );
 }
 
 /// A definition whose root is written whole in its replacement list (Rule M
@@ -595,6 +607,14 @@ int b() { return other::legacy::d::two(); }\n";
     let waited =
         get_field(first, "requalify_refusals").and_then(|r| get_u64(r, "m4.rq.t2.using_deferred"));
     assert_eq!(waited, Some(12), "{summary:?}");
+    // Each waits unasked for want of a session (`m4.using_cert.*`), and is
+    // certified once the opening is pinned.
+    assert_eq!(
+        family(first, "m4.using_cert"),
+        [("attempt".to_owned(), 12), ("unknown.no_session.refused_openings".to_owned(), 12)],
+        "{summary:?}"
+    );
+    assert!(rounds.iter().any(|r| certificates(r, "m4.using_cert.certified") > 0), "{summary:?}");
     for op in ["operator~", "operator|", "operator|=", "any"] {
         assert!(patch.contains(&format!("using ::acme::BitmaskEnumDetail::{op}")), "{op}: {patch}");
     }

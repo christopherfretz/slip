@@ -7,6 +7,10 @@
 //! `m4.macro_cert.*` counts the declarative replacement-list landings the
 //! requalifier would edit, each one asked for a placement certificate of its root
 //! qualifier (`placement_certificate`).
+//! `m4.using_cert.*` counts the checked using-declarators written in a
+//! replacement list that the requalifier would respell, each one asked for the
+//! placement certificate of its body site and for its landings
+//! (`checked_using_spelling`).
 //!
 //! For each family, `attempt` is the number of candidates, and each candidate
 //! gets exactly one answer: `certified`, `refused.<reason>` (Kiln refused, under
@@ -24,6 +28,8 @@ use slip_kiln::kiln::requal::RequalReason;
 pub(crate) const RENAMED_HEADER: &str = "m4.renamed_header";
 /// The `m4.macro_cert` family (a declarator's root qualifier in a body).
 pub(crate) const MACRO_CERT: &str = "m4.macro_cert";
+/// The `m4.using_cert` family (a checked using-declarator in a body).
+pub(crate) const USING_CERT: &str = "m4.using_cert";
 
 /// Why a candidate was not certified.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +39,12 @@ pub(crate) enum Miss {
     /// No usable answer: the question was not asked, or the answer does not
     /// name the candidate.
     Unknown(&'static str),
+    /// Not asked: the unit has no plan session, for this reason
+    /// (`unknown.no_session.<why>`).
+    NoSession(&'static str),
+    /// Not asked: Kiln refused the unit's plan session, for this reason
+    /// (`unknown.session_refused.<reason>`).
+    SessionRefused(RequalReason),
 }
 
 impl From<RequalReason> for Miss {
@@ -58,6 +70,10 @@ pub(crate) fn record<T>(
         Ok(_) => bump("certified"),
         Err(Miss::Refused(reason)) => bump(&format!("refused.{}", reason_name(*reason))),
         Err(Miss::Unknown(why)) => bump(&format!("unknown.{why}")),
+        Err(Miss::NoSession(why)) => bump(&format!("unknown.no_session.{why}")),
+        Err(Miss::SessionRefused(reason)) => {
+            bump(&format!("unknown.session_refused.{}", reason_name(*reason)));
+        }
     }
 }
 
@@ -109,16 +125,21 @@ mod tests {
         let mut counts = BTreeMap::new();
         record::<()>(&mut counts, MACRO_CERT, true, &Ok(()));
         record::<()>(&mut counts, MACRO_CERT, true, &Err(RequalReason::UnsupportedForm.into()));
-        record::<()>(&mut counts, MACRO_CERT, false, &Err(Miss::Unknown("no_session")));
+        record::<()>(&mut counts, MACRO_CERT, false, &Err(Miss::Unknown("no_path")));
+        record::<()>(&mut counts, MACRO_CERT, false, &Err(Miss::NoSession("refuse_visibility")));
+        let refused = Miss::SessionRefused(RequalReason::NoEvidence);
+        record::<()>(&mut counts, MACRO_CERT, false, &Err(refused));
         let got: Vec<_> = counts.iter().map(|(k, v)| (k.as_str(), *v)).collect();
         assert_eq!(
             got,
             [
                 ("m4.macro_cert.asked", 2),
-                ("m4.macro_cert.attempt", 3),
+                ("m4.macro_cert.attempt", 5),
                 ("m4.macro_cert.certified", 1),
                 ("m4.macro_cert.refused.unsupported_form", 1),
-                ("m4.macro_cert.unknown.no_session", 1),
+                ("m4.macro_cert.unknown.no_path", 1),
+                ("m4.macro_cert.unknown.no_session.refuse_visibility", 1),
+                ("m4.macro_cert.unknown.session_refused.no_evidence", 1),
             ]
         );
     }
