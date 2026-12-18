@@ -188,3 +188,18 @@ fn zz_review263r2_transitive_nomination() {
     );
     compiles("zz263r2-transitive", &root, &patch, &["m.cpp"]);
 }
+
+/// The file-scope respelling with the judge-offer gate on (`--judge-rounds 2`):
+/// the directive's keep offer must not survive its replacement by the
+/// required respelling. The image compiles and verifies.
+#[test]
+fn zz_review263r2_file_scope_with_judge() {
+    let source = REPRO_A.replace(FUNCTION_SCOPE, "using namespace sys::fs; int use() { return h(); }");
+    let root = test_root("zz263r2-judge");
+    let summary = run_with_options(&root, "2", &source, POLICY, &[], &[]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let judge = (get_field(&summary, "judge_passes").cloned(), get_field(&summary, "judge_unattributed").cloned());
+    eprintln!("ZZ263R2J stop={:?} judge={judge:?}\n{patch}", get_str(&summary, "stop_reason"));
+    assert!(patch.lines().any(|l| l.starts_with("+using namespace ::acme::sys::fs;")), "{patch}");
+    compiles("zz263r2-judge", &root, &patch, &["m.cpp"]);
+}
