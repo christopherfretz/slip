@@ -334,6 +334,36 @@ pub use kiln_driver::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
 };
 
+/// Why a unit's placement query refused a position: Kiln's own reason, or a
+/// Slip-side policy that refused a position Kiln admitted. A Kiln reason
+/// means Kiln answered it; Slip never reports its own refusal as one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PlacementRefusal {
+    /// Kiln refused the position.
+    Kiln(PlacementReason),
+    /// Kiln admitted the position on A6 observed arms (or A5 macros' arms)
+    /// that the database has not closed for its key: the arms are unknown,
+    /// the key was not seen in discovery, or another command reads an arm
+    /// this one waived.
+    ArmsUnclosed,
+}
+
+impl From<PlacementReason> for PlacementRefusal {
+    fn from(reason: PlacementReason) -> Self {
+        Self::Kiln(reason)
+    }
+}
+
+/// Kiln's reason prints as Kiln prints it.
+impl std::fmt::Debug for PlacementRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Kiln(reason) => reason.fmt(f),
+            Self::ArmsUnclosed => f.write_str("ArmsUnclosed"),
+        }
+    }
+}
+
 /// Whether a macro of the unit is named like an identifier
 /// ([`macro_clear`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
