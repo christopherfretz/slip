@@ -2370,7 +2370,9 @@ mod wp404_tests {
     /// classified here.
     #[test]
     fn wp259_admit_moved_verdicts() {
-        use slip_kiln::kiln::ast::ns_lookup::SplitDirectivePairConflict;
+        use slip_kiln::kiln::ast::ns_lookup::{
+            SplitDirectivePairConflict, SplitDirectiveRespellingConflict,
+        };
         use slip_kiln::kiln::source::Loc;
         let (want, other) = (NsRef::New(0), NsRef::New(1));
         let (child, elsewhere) = (DeclId::new(3), DeclId::new(4));
@@ -2401,6 +2403,7 @@ mod wp404_tests {
             | NsViewError::SplitRedeclaration(_)
             | NsViewError::InvalidAddedDirective(_)
             | NsViewError::InvalidDirectivePairs(_)
+            | NsViewError::InvalidDirectiveRespelling(_)
             | NsViewError::InvalidSynthetic(_)
             | NsViewError::Forwarder(_)
             | NsViewError::UsingNamesNothing(_) => structure,
@@ -2430,6 +2433,9 @@ mod wp404_tests {
             NsViewError::SplitRedeclaration(elsewhere),
             NsViewError::InvalidAddedDirective(Loc::INVALID),
             NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty),
+            NsViewError::InvalidDirectiveRespelling(
+                SplitDirectiveRespellingConflict::NotADirective(elsewhere),
+            ),
             NsViewError::InvalidSynthetic(1),
             NsViewError::Forwarder(1),
             NsViewError::UsingNamesNothing(elsewhere),
