@@ -24,6 +24,7 @@ use slip_model::FileRef;
 use slip_model::edits::{Reason, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule, StayReason};
 
+use super::super::chains::{Link, Step};
 use super::super::blocks::{MigrateClaimBuilder, opening_anchor, opening_file_span, opening_start};
 use super::super::defined;
 use super::super::{FileCache, is_synthetic_or_invalid, namespace_scope_unit};
@@ -132,6 +133,24 @@ pub(super) fn check<L: BasisPartLoader>(
             None,
             files,
         )?;
+        if builder.census() {
+            // Kiln's declaration key before and after the move: unknown before,
+            // no identity plan for the whole move, or a key that changes.
+            let cause = match (&pre, &full_plan) {
+                (Err(_), _) => "key_unknown",
+                (Ok(_), None) => "move_refused",
+                (Ok(_), Some(_)) => "key_changed",
+            };
+            builder.record_chain(
+                (file, lo, hi),
+                display_name(ast, first),
+                vec![Link::refused(
+                    Step::Linkage,
+                    format!("{}:{cause}", Reason::LinkageIdentity.name()),
+                )],
+                files,
+            );
+        }
         *counters
             .entry(format!("m4.rq.refused.{}", Reason::LinkageIdentity.name()))
             .or_default() += 1;
