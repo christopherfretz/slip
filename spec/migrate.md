@@ -777,7 +777,15 @@ keyless name. `09` §7:
   image. Each observer is one command, and an opening in a conditional arm
   that a command does not take is not in its samples; the evidence is needed
   in every observer. A nested member that stays, or one declared after the
-  directive, is no evidence. An unkeyed witness is never shown to move.
+  directive, is no evidence. The nested evidence counts only when no unit
+  in or below the nominee stays, corpus-wide: the samples cannot show a
+  stayer declared after the directive or beyond the nested sample's cut, a
+  part of the nominee the retargeted directive would no longer name (verify:
+  `removed <using_directive …>`). No Kiln record yet answers, per
+  translation unit, whether a staying member of the nominee is declared
+  there, before or after the directive; such a complete answer would relax
+  this condition to the units that declare one. An unkeyed witness is never
+  shown to move.
   Otherwise the per-file decision is `refuse_visibility` (code 3), with
   the reached moving units and the moving keys of the exact witnesses as
   subjects: a list Kiln cannot give exactly (`unknown`) refuses as before,

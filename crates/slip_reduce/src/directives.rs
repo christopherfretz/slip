@@ -50,7 +50,13 @@
 //!   below it: a moving unit's declarations all sit in openings the plan writes
 //!   to the new root, and the sample is cut at the directive in Kiln's
 //!   translation-unit order. Each observer is one command, so an opening in an
-//!   arm that one command does not take gives that observer no evidence.
+//!   arm that one command does not take gives that observer no evidence. The
+//!   nested evidence counts only when no unit in or below the nominee stays,
+//!   corpus-wide: the samples cannot show a stayer declared after the directive
+//!   or beyond the nested sample's cut, and the retargeted directive would no
+//!   longer name it. No Kiln record says yet whether a unit declares a staying
+//!   member of the nominee, before or after the directive; one would relax this
+//!   per unit.
 //!   Otherwise (a stayer or unkeyed declaration found through it, a list Kiln
 //!   cannot give exactly, or an observer with no moving member before it) it is
 //!   refused. The reached moving keys and the moving keys of the exact witnesses
@@ -165,8 +171,15 @@ pub fn decide(
         // WP-269: the new root is open before the directive in this observer's image:
         // a moving member declared before it, directly in the nominee or nested below
         // it. A moving unit's every declaration is in an opening the plan writes to
-        // the new root, and Kiln's translation-unit order puts this one first.
-        opened &= direct_mover || s.before_nested_sample.iter().any(|k| !stays(k));
+        // the new root, and Kiln's translation-unit order puts this one first. The
+        // nested evidence counts only when nothing in or below the nominee stays,
+        // corpus-wide: a stayer the samples miss (declared after the directive, or
+        // beyond the nested sample's cut) is a part the retargeted directive would no
+        // longer name. A Kiln answer to "does this unit declare a staying member of
+        // the nominee, before or after the directive" would relax this per unit.
+        let nested_evidence = !direct && !nested;
+        opened &=
+            direct_mover || (nested_evidence && s.before_nested_sample.iter().any(|k| !stays(k)));
         let sampled_direct_stayer = s.before_sample.iter().any(stays);
         sample_stay |= sampled_direct_stayer || (s.has_more_before && direct);
         let nested_stayer = s.before_nested_unkeyed || s.before_nested_sample.iter().any(stays);
@@ -966,5 +979,13 @@ mod tests {
             "(a)"
         );
         assert_eq!(decide(&[opened, opened], false, true, &stays, &no_stayer), Retarget);
+
+        // A unit in or below the nominee stays somewhere: the samples may miss its
+        // declaration in this unit (after the directive, or beyond the cut), so the
+        // nested evidence does not count.
+        let direct_stayer = |_: &[Vec<u8>]| (true, false);
+        for ns in [&below as &NsStays<'_>, &direct_stayer] {
+            assert_eq!(decide(&[opened], false, true, &stays, ns), RefuseVisibility, "(ns)");
+        }
     }
 }
