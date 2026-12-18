@@ -28,6 +28,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::openings::{self, WrittenInline};
 use slip_kiln::ranges;
@@ -1407,31 +1408,8 @@ fn refuse_receipt_movers<L: BasisPartLoader>(
     }
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
-    // The units a receipt name names, and the namespaces under `--from` it names.
-    let mut named_units: BTreeSet<Digest> = BTreeSet::new();
-    let mut named_namespaces: Vec<DeclId> = Vec::new();
-    for d in ast.decls.ids() {
-        if is_synthetic_or_invalid(ast, d) {
-            continue;
-        }
-        let node = ast.decls.get(d);
-        if !node.name().as_ident().is_some_and(|sym| named.contains(&sym)) {
-            continue;
-        }
-        if node.kind() == DeclKind::Namespace {
-            if ns_cache.under_from(ast, d) {
-                named_namespaces.push(d);
-            }
-            continue;
-        }
-        if !names_by_scope(ast, d) {
-            continue;
-        }
-        let unit_ent = namespace_scope_unit(ast, keys, d);
-        if let Some(k) = unit_key(ast, sm, keys, &mut file_cache, unit_ent) {
-            named_units.insert(k);
-        }
-    }
+    let (mut named_units, named_namespaces) =
+        receipt_named(unit, keys, &mut ns_cache, &mut file_cache, &named);
     if named_units.is_empty() && named_namespaces.is_empty() && !root_named {
         return Ok(());
     }
@@ -1487,7 +1465,7 @@ fn refuse_receipt_movers<L: BasisPartLoader>(
             builder.ensure_subject(*k, movers[k].clone());
         }
         let close_offset = opening_file_span(sm, ext.full).map(|(_, _, hi)| hi);
-        let (file, lo, hi, tier, macro_site) =
+        let (file, lo, hi, anchor_tier, macro_site) =
             opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
         builder.push_refuse(
             file,
@@ -1496,12 +1474,49 @@ fn refuse_receipt_movers<L: BasisPartLoader>(
             Reason::Pasted,
             pins.clone(),
             pins,
-            tier,
+            anchor_tier,
             macro_site,
             files,
         )?;
     }
     Ok(())
+}
+
+/// The units a receipt name in `named` names (as [`names_by_scope`] reads a
+/// declaration's name) and the namespaces under `--from` it names.
+fn receipt_named(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    named: &HashSet<Symbol>,
+) -> (BTreeSet<Digest>, Vec<DeclId>) {
+    let ast = unit.ast();
+    let mut units = BTreeSet::new();
+    let mut namespaces = Vec::new();
+    for d in ast.decls.ids() {
+        if is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        let node = ast.decls.get(d);
+        if !node.name().as_ident().is_some_and(|sym| named.contains(&sym)) {
+            continue;
+        }
+        if node.kind() == DeclKind::Namespace {
+            if ns_cache.under_from(ast, d) {
+                namespaces.push(d);
+            }
+            continue;
+        }
+        if !names_by_scope(ast, d) {
+            continue;
+        }
+        let unit_ent = namespace_scope_unit(ast, keys, d);
+        if let Some(k) = unit_key(ast, unit.sm(), keys, file_cache, unit_ent) {
+            units.insert(k);
+        }
+    }
+    (units, namespaces)
 }
 
 /// Whether `d`'s name is one a reference names it by from its namespace: it

@@ -540,7 +540,7 @@ fn placement_nested_paste_product_of_a_mover_is_refused_and_kept() {
             assert_eq!(refused, ["macro_body"], "{label}: {first:?}");
         }
         // `macro_held` counts the movers only a macro refusal pins.
-        let held = if a7 { 0 } else { 1 };
+        let held = u64::from(!a7);
         assert_eq!(get_field(report, "macro_held").and_then(Value::as_u64), Some(held), "{label}");
         let site = run.pins.lines().find(|l| l.starts_with("site\tsite_refused\tmacro_body\t"));
         let site = site.unwrap_or_else(|| panic!("{label}: {}", run.pins));
