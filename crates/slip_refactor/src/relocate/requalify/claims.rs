@@ -771,7 +771,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             };
                             let mut planned =
                                 spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
-                            let first_step = declarator_step.replace("none");
+                            let first_step = declarator_step.replace("not_run");
                             if moving_declarator
                                 && ask.retained.is_none()
                                 && !has_refused_openings
@@ -782,6 +782,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && let Some(session) = retained_session(false)?
                             {
                                 ask.retained = Some(session);
+                                declarator_step.set("unrecorded");
                                 planned =
                                     spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
                             }
@@ -1913,7 +1914,9 @@ fn retry_split_lookup(
 /// Prefix of the diagnostic note a moving declarator refused
 /// `declarator_placement_unknown` carries at its site: the step that refused
 /// it, first without and then with the split session, and that session's
-/// state. No decision reads it.
+/// state. A step is `unrecorded` when the attempt ran but refused at no named
+/// step; `retried=not_run` means no retry with the split session ran. No
+/// decision reads it.
 pub const DECLARATOR_REFUSAL_NOTE: &str = "declarator_refusal: ";
 
 fn declarator_refusal_note(

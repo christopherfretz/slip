@@ -977,15 +977,16 @@ fn in_place_member_path(
     components: &[WrittenRefId],
     anchor_lo: u32,
 ) -> Result<Vec<Vec<u8>>, Reason> {
-    let refusal = Reason::DeclaratorPlacementUnknown;
+    let refusal = |step| ask.declarator_refused(step);
     let ast = ask.unit.ast();
     let refs = &ast.written_refs;
     let ([_], [new_root]) = (ask.rule.from.as_slice(), ask.rule.to.as_slice()) else {
-        return Err(refusal);
+        return Err(refusal("member_in_place_rule_shape"));
     };
-    let session = ask.requal.ok_or(refusal)?;
-    let openings = ask.world.in_place_openings(view).ok_or(refusal)?;
-    let name = std::str::from_utf8(new_root).map_err(|_| refusal)?;
+    let session = ask.requal.ok_or_else(|| refusal("member_in_place_no_session"))?;
+    let openings =
+        ask.world.in_place_openings(view).ok_or_else(|| refusal("member_in_place_no_openings"))?;
+    let name = std::str::from_utf8(new_root).map_err(|_| refusal("member_in_place_root_name"))?;
     let edit = respell_member_declarator_in_place(
         session,
         ask.terminal,
@@ -993,7 +994,7 @@ fn in_place_member_path(
         ast.symbols().intern(name),
         MemberDeclaratorForm::Unrooted,
     )
-    .map_err(|_| refusal)?;
+    .map_err(|_| refusal("member_in_place_kiln_refused"))?;
 
     // The block plan is fixed here. Reference edits in other macro arguments
     // have not been joined, so their coverage cannot certify this declarator.
@@ -1003,19 +1004,20 @@ fn in_place_member_path(
             .iter()
             .any(|header| !ask.world.renames_at(header.opening, header.site))
     {
-        return Err(refusal);
+        return Err(refusal("member_in_place_uncovered_edits"));
     }
 
     let prefix = edit.replace_namespace;
     let (file, lo, _) = ask.site;
-    let first = refs.get(*components.first().ok_or(refusal)?);
+    let first =
+        refs.get(*components.first().ok_or_else(|| refusal("member_in_place_no_components"))?);
     let class = refs.get(ask.anchor);
     if prefix.lo != first.range.lo
         || prefix.hi != class.range.lo
         || ask.unit.sm().offset_of(prefix.lo) != Some((file, lo))
         || ask.unit.sm().offset_of(prefix.hi) != Some((file, anchor_lo))
     {
-        return Err(refusal);
+        return Err(refusal("member_in_place_prefix_mismatch"));
     }
     Ok(edit
         .declarator
@@ -1061,25 +1063,26 @@ fn checked_using_spelling(
     qualifiers: usize,
     anchor: AnchorPiece,
 ) -> Result<Spelled, Why> {
-    let refuse = if ask.tier == Tier::MacroBody {
-        Reason::MacroBody
-    } else {
-        Reason::DeclaratorPlacementUnknown
+    let refuse = |step| {
+        if ask.tier == Tier::MacroBody { Reason::MacroBody } else { ask.declarator_refused(step) }
     };
     let ast = ask.unit.ast();
     let row = ast.written_refs.get(ask.anchor);
-    let session = ask.retained.and_then(Result::ok).ok_or(refuse)?;
-    let named = ast.strip_shadow(row.found.or(row.entity).ok_or(refuse)?);
-    let target = session.projected_owner(named).map_err(|_| refuse)?;
-    let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
+    let session =
+        ask.retained.and_then(Result::ok).ok_or_else(|| refuse("checked_using_no_session"))?;
+    let named =
+        ast.strip_shadow(row.found.or(row.entity).ok_or_else(|| refuse("checked_using_unnamed"))?);
+    let target =
+        session.projected_owner(named).map_err(|_| refuse("checked_using_projected_owner"))?;
+    let replaced = u8::try_from(qualifiers).map_err(|_| refuse("checked_using_too_deep"))?;
     if ask.tier == Tier::MacroBody {
         if !matches!(anchor.piece, Piece::Spelled { .. }) {
-            return Err(refuse.into());
+            return Err(Reason::MacroBody.into());
         }
         check_using_body(session, ask.anchor, replaced, target, ask.site)?;
     }
-    let prefix =
-        respell_admissible(session, ask.anchor, replaced, target, true).map_err(|_| refuse)?;
+    let prefix = respell_admissible(session, ask.anchor, replaced, target, true)
+        .map_err(|_| refuse("checked_using_kiln_refused"))?;
     let path =
         prefix.into_iter().map(|sym| ast.symbols().as_str(sym).as_bytes().to_vec()).collect();
     Ok(Spelled::Replace(spelled(true, path, anchor, 3)))

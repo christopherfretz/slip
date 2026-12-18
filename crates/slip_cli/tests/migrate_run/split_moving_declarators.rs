@@ -382,6 +382,13 @@ int main() { yaml::IO io; io.set(1); return 0; }
         notes.iter().any(|n| n.contains("first=split_session") && n.contains("session=refused")),
         "{notes:#?}"
     );
+    // The member declarator behind the refused opening: no split session, so
+    // the in-place member query refuses for want of certified openings, and
+    // no retry runs.
+    assert!(
+        notes.iter().any(|n| n.contains("first=member_in_place_no_openings retried=not_run")),
+        "{notes:#?}"
+    );
 }
 
 #[test]
