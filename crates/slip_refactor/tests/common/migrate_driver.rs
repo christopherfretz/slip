@@ -1600,8 +1600,9 @@ pub struct EngineImage {
     /// Each refusal's subject, by display name (empty when it has none), in
     /// the order of `refusals`.
     pub refusal_subjects: Vec<String>,
-    /// WP-404: each refusal's `spell_rejected` codes, comma-separated (empty for
-    /// another reason), in the order of `refusals`.
+    /// Each refusal's codes, comma-separated, in the order of `refusals`: its
+    /// `spell_rejected` codes (WP-404) or its `directive_visibility_unknown` rule
+    /// (WP-266); empty for another reason.
     pub refusal_codes: Vec<String>,
     /// Every pin of the set's site refusals, by display name: sorted, no two equal.
     pub pins: Vec<String>,
@@ -1714,7 +1715,9 @@ pub fn engine_image(
     let mut refusals = Vec::new();
     let mut refusal_subjects = Vec::new();
     let mut refusal_codes = Vec::new();
-    let codes = slip_refactor::relocate::harness::spell_rejected_codes(&edit_set);
+    // WP-404's spell codes, and the `directive_visibility_unknown` rules (WP-266).
+    let mut codes = slip_refactor::relocate::harness::spell_rejected_codes(&edit_set);
+    codes.extend(slip_refactor::relocate::harness::visibility_arms(&edit_set));
     for r in &edit_set.refusals {
         refusal_subjects.push(r.display.clone().unwrap_or_default());
         let place = r.file.map(|file| Place { file, lo: r.lo, hi: r.hi });

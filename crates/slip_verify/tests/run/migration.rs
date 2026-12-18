@@ -809,7 +809,23 @@ fn wp255_the_gate_admits_only_cleared_dropped_nominations() {
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         add_parse(&mut report, 0, shard);
         let out = report.migration_definite_rejections();
-        (out.rejected.contains(&d(1)), out.nomination_only.contains(&d(1)))
+        // WP-267: the report counts the gate's `nomination_only` readers, so they
+        // are never hidden: `observers.nomination_only` (only when not 0), the
+        // reader's `not_verified` row, and the text line.
+        let json = report.to_json();
+        let counted = json.get("observers").and_then(|o| o.get("nomination_only"));
+        let rows = json.get("not_verified").and_then(|v| v.as_array()).unwrap();
+        let marked = rows
+            .iter()
+            .filter(|r| r.get("nomination_only").is_some_and(|m| m.as_bool() == Some(true)))
+            .count();
+        let text = report.to_text().contains("mismatch nomination_only 1\n");
+        let only = out.nomination_only.contains(&d(1));
+        assert_eq!(
+            (counted.and_then(slip_model::json::Value::as_u64), marked, text),
+            if only { (Some(1), 1, true) } else { (None, 0, false) }
+        );
+        (out.rejected.contains(&d(1)), only)
     };
     // Every direct finding a cleared dropped nomination: not rejected.
     assert_eq!(gate(vec![directive(3)], 1, 1), (false, true));

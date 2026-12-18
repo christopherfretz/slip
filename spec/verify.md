@@ -3877,11 +3877,13 @@ only when it applies.
   "observers": { "plan": <n>, "selected": <n>,
                  "verified": <n>, "unchanged": <n>, "mismatch": <n>, "not_parsed": <n>,
                  "unverifiable": <n>, "never_parsed": <n>, "failed": <n>,
-                 "indeterminate_only": <n>, "verified_by_outcome": <n> },
+                 "indeterminate_only": <n>, "verified_by_outcome": <n>,
+                 "nomination_only": <n> /* only when not 0; WP-267 */ },
   "findings": { "total": <n>, "listed": <n>, "groups": [ <FindingGroup>, … ] },
   "not_verified": [ { "observer": <id>, "main": <path>, "state": <state>, "message": <str>,
                       "findings": <n>, "indeterminate": <n>, "listed": <n>,
-                      "nominations": <n> /* only when not 0; WP-250 */ }, … ],
+                      "nominations": <n> /* only when not 0; WP-250 */,
+                      "nomination_only": true /* only when so; WP-267 */ }, … ],
   "exemptions": [ { "list": "changed" | "created" | "removed", "key": <id>, "observers": <n> }, … ],
   "names_changed": { "total": <n>, "listed": [ <NameNote>, … ] },     only with a note
   "strings": { "changed": <n>, "markers": <n>, "listed": [ <StringNote>, … ] },   only with a string note (WP-188)
@@ -3938,7 +3940,15 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   counts the `mismatch` observers whose shard has a `by_outcome` section;
   the member lists them in plan order with the section. They stay in
   `mismatch`, in `indeterminate_only` and in `not_verified`, and are never
-  in `verified`: the two counts are apart and never summed. A shard whose
+  in `verified`: the two counts are apart and never summed.
+- `nomination_only` (WP-267): a `mismatch` observer outside the outcome
+  tier whose every finding is a dropped nomination Kiln's witnesses clear
+  (`findings` not 0 and at most `nominations_clear`, read from its
+  independent state when it has one). Its `not_verified` row carries
+  `nomination_only: true`, and `observers.nomination_only` counts them. It
+  stays `mismatch` and `not_verified`: the count makes a reader the
+  publication gate admits on its nominations alone visible, never hidden in
+  `verified`, and never summed with it. A shard whose
   section waives findings its counters say are not all
   `derived_indeterminate`, or whose `verify.outcome.waived` is not the
   section's `keys`, or that has the counter without the section, is not
@@ -3988,6 +3998,7 @@ selected <n> of <observers of the plan>
 observer <state> <n>                             one line per state in the order of the table, zeros included
 mismatch indeterminate_only <n>
 mismatch verified_by_outcome <n>                 WP-342: counted apart from `observer verified`
+mismatch nomination_only <n>                     WP-267: only when not 0, counted apart likewise
 finding <kind> <key, first 16 digits> observers <n> <name>          at most 100 groups, in report order
                                                  (under --strict-names, `finding names_changed …`
                                                  and its `first` line, after the other groups)

@@ -2007,8 +2007,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   with no certified new-only nomination, `fallback_unseen` a
   pair withheld for the fallback set whose nominee has no stayers' opening in
   the unit's image, `moved_target` a directive carried into the new root
-  whose target neither the plan writes nor Kiln proves; `unnoted` without a
-  note),
+  whose target neither the plan writes nor Kiln proves, `stub_unproved` a
+  `pair_stubbed` directive whose stub Kiln does not certify or whose pair is
+  not written, `dropped_nomination` the fold's `refuse_dropped`, a retarget
+  that would drop a later stayers' part; `unnoted` without a note),
   naming the first such site in the edit set's order (its subject's key and
   display name, which need not be the pinned key: a site pins the units the
   refusal needs held) and counting the class's sites that pin the key. A pin
@@ -2182,7 +2184,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
     neither was due to run. A unit held unedited by a pin that resolved a
     prior refusal reports that refusal.
   - `verify_rejected`: `clang` accepts and `verify` rejects (with verify's
-    cause).
+    cause). A `mismatch` row verify marks `nomination_only` (`spec/verify.md`
+    §7.1, WP-267) has cause `nomination_only`; the outcome line prints their
+    count as `nomination_only=<n>` after `verify_rejected=<n>` (a part of it,
+    never added to it), and the result and history carry it.
   - `clang_rejected`: `verify` did not accept and `clang` rejects an image
     whose plan claimed completeness.
   - `unchanged`: unedited with no refusal and clean round-0 parse.

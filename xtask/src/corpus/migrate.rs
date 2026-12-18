@@ -432,6 +432,20 @@ pub fn wrong_by_outcome(units: &[UnitResult]) -> u64 {
 /// The cause prefix of a `wrong` unit that verify accepted only by outcome.
 pub const WRONG_BY_OUTCOME: &str = "verified_by_outcome:";
 
+/// The cause of a `verify_rejected` unit whose only direct findings are dropped
+/// nominations Kiln clears (WP-255, the report's `nomination_only` reader).
+pub const NOMINATION_ONLY: &str = "nomination_only";
+
+/// How many `verify_rejected` units are `nomination_only` readers: a part of
+/// `verify_rejected`, reported beside it (WP-255).
+pub fn nomination_only(units: &[UnitResult]) -> u64 {
+    units
+        .iter()
+        .filter(|u| u.outcome == UnitOutcome::VerifyRejected)
+        .filter(|u| u.cause.as_deref() == Some(NOMINATION_ONLY))
+        .count() as u64
+}
+
 fn needs_judges(edited: bool, round0_status: &str) -> bool {
     edited || round0_status != "ok"
 }
@@ -1582,6 +1596,7 @@ fn execute_run(
         }
     }
     let wrong_by_outcome = wrong_by_outcome(&unit_results);
+    let nomination_only = nomination_only(&unit_results);
     say(out, &format!("BROKEN: {} unit(s)", totals.broken));
     for u in unit_results.iter().filter(|u| u.outcome == UnitOutcome::Broken).take(20) {
         let detail = u.cause.as_deref().unwrap_or("");
@@ -1591,8 +1606,9 @@ fn execute_run(
         out,
         &format!(
             "outcomes (total={}): moved={} wrong={} broken={} frozen={} verified={} verified_by_outcome={} \
-             refused={} verify_rejected={} clang_rejected={} unchanged={} indeterminate={} \
-             clang_failed={clang_failed} wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}",
+             refused={} verify_rejected={} nomination_only={nomination_only} clang_rejected={} \
+             unchanged={} indeterminate={} clang_failed={clang_failed} \
+             wrong_by_outcome={wrong_by_outcome} unobserved={} unread_headers={} {}",
             totals.total,
             moved_text(summary.pins.movers, summary.pins.stayers),
             totals.wrong,
@@ -1706,6 +1722,7 @@ fn execute_run(
         ("rounds", relative_json(&summary.rounds_raw, &prefixes)),
         ("totals", totals_json(&totals)),
         ("wrong_by_outcome", u64_val(wrong_by_outcome)),
+        ("nomination_only", u64_val(nomination_only)),
         ("policy", policy.as_ref().map_or(Value::Null, |(p, _)| p.clone())),
         ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
@@ -1859,6 +1876,7 @@ fn execute_run(
         ("judged", u64_val(judged)),
         ("judged_by_outcome", u64_val(judged_by_outcome)),
         ("wrong_by_outcome", u64_val(wrong_by_outcome)),
+        ("nomination_only", u64_val(nomination_only)),
         ("top_causes", top_causes_json(&top_causes)),
         ("wall_ns", u64_val(total_wall_ns)),
         ("peak_rss", u64_val(rss.max)),
@@ -2564,6 +2582,12 @@ fn parse_not_verified(item: &Value) -> Option<(VerifyVerdict, bool)> {
     match state {
         "mismatch" if findings > 0 && findings == indeterminate => {
             Some((VerifyVerdict::Indeterminate { cause }, true))
+        }
+        // WP-255: the direct findings are all dropped nominations Kiln clears; the
+        // publication gate published the reader unverified. Rejected, under a cause
+        // of its own that the outcome line counts (`nomination_only`).
+        "mismatch" if get_field(item, "nomination_only") == Some(&Value::Bool(true)) => {
+            Some((VerifyVerdict::Rejected { cause: NOMINATION_ONLY.to_owned() }, true))
         }
         "mismatch" | "not_parsed" => Some((VerifyVerdict::Rejected { cause }, true)),
         "failed" | "unverifiable" | "never_parsed" => {

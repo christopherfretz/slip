@@ -1849,6 +1849,31 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     Ok(())
 }
 
+/// A directive's `directive_visibility_unknown` refusal at its `using`, pinning
+/// its subjects; `arm` names the rule that refused it (pin explanation, census).
+fn write_visibility_refusal(
+    builder: &mut MigrateClaimBuilder,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    counters: &mut BTreeMap<String, u64>,
+    (file, lo, hi): (FileId, u64, u64),
+    subjects: &[(Digest, String)],
+    arm: udir::VisibilityArm,
+) -> Result<(), String> {
+    for (key, name) in subjects {
+        builder.ensure_subject(*key, name.clone());
+    }
+    let pins: Vec<_> = subjects.iter().map(|(key, _)| *key).collect();
+    let reason = Reason::DirectiveVisibilityUnknown;
+    builder.push_refuse(file, lo, hi, reason, pins.clone(), pins, tiers::T0, None, files)?;
+    // Which rule refused it, for the pin explanation (diagnostic only).
+    builder.push_note(file, lo, hi, arm.note());
+    if builder.census() {
+        builder.record_chain((file, lo, hi), subject_names(subjects), vec![dvu_link(arm)], files);
+    }
+    *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
+    Ok(())
+}
+
 /// U1's directive edits (WP-305, [`udir`]), in declaration order: a `retarget` is a
 /// `replace` of the target's root components; a `pair` is an insertion after the
 /// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` whose range the
@@ -1910,35 +1935,18 @@ fn write_directive_edits(
                 *counters.entry("m4.rq.udir.edits.retarget".to_owned()).or_default() += 1;
             }
             udir::UdirEdit::RefuseVisibility { file, lo, hi, subjects, arm } => {
-                for (key, name) in subjects {
-                    builder.ensure_subject(*key, name.clone());
-                }
-                let pins: Vec<_> = subjects.iter().map(|(key, _)| *key).collect();
-                let reason = Reason::DirectiveVisibilityUnknown;
-                builder.push_refuse(
-                    *file,
-                    *lo,
-                    *hi,
-                    reason,
-                    pins.clone(),
-                    pins,
-                    tiers::T0,
-                    None,
+                write_visibility_refusal(
+                    builder,
                     files,
+                    counters,
+                    (*file, *lo, *hi),
+                    subjects,
+                    *arm,
                 )?;
-                // Which rule refused it, for the pin explanation (diagnostic only).
-                builder.push_note(*file, *lo, *hi, arm.note());
-                if builder.census() {
-                    builder.record_chain(
-                        (*file, *lo, *hi),
-                        subject_names(subjects),
-                        vec![dvu_link(*arm)],
-                        files,
-                    );
-                }
-                *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
             }
-            udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, old_site, .. } => {
+            udir::UdirEdit::Pair {
+                file, at, semi_lo, pieces, subjects, old_site, stub, ..
+            } => {
                 keep_old_leg(builder, files, *old_site)?;
                 for (k, name) in subjects {
                     builder.ensure_subject(*k, name.clone());
@@ -1966,6 +1974,10 @@ fn write_directive_edits(
                     notes,
                 };
                 builder.push_insertion(*file, claim, None, files)?;
+                if let Some(stub) = stub {
+                    builder.push_insertion(stub.file, stub_claim(stub, subjects), None, files)?;
+                    *counters.entry("m4.rq.udir.edits.stub".to_owned()).or_default() += 1;
+                }
                 if rooted_via.contains(d)
                     && let Some((_, off)) = sites.get(d)
                 {
@@ -2092,6 +2104,27 @@ fn keep_old_leg(
         }
     }
     Ok(())
+}
+
+/// WP-267: the old-root stub Kiln certified for a `pair_stubbed` directive, an
+/// insertion before the first token of the directive's outermost declaration.
+fn stub_claim(stub: &udir::StubEdit, subjects: &[(Digest, String)]) -> InsertClaim {
+    let (side, rank) = udir::STUB_ORDER;
+    InsertClaim {
+        file: 0,
+        at: stub.at,
+        side,
+        rank,
+        stance: InsertStance::Insert,
+        token: Some(TokenRange { lo: stub.at, hi: stub.hi }),
+        pieces: stub.pieces.clone(),
+        subjects: subjects.iter().map(|(k, _)| *k).collect(),
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: Vec::new(),
+    }
 }
 
 /// WP-361: the note on a claim whose contest adds the directive at `offset` of

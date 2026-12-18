@@ -54,7 +54,19 @@
 //! - WP-266: no directive that reaches a mover is retargeted, by either rule above,
 //!   where some observer declares a stayers' part of the nominee after it (a later
 //!   member in or below the nominee that stays or has no key, or a truncated later
-//!   sample where a stayer is declared in or below it): it is `refuse_visibility`.
+//!   sample where a stayer is declared in or below it): it is `refuse_visibility`,
+//!   except as below.
+//! - `pair_stubbed` (WP-267) for such a directive outside a block, where the movers'
+//!   view precedes it and no stayers' part is evidenced before it: the old directive
+//!   is kept and paired, and P0 writes an old-root stub before it (an empty opening
+//!   of the old nominee, which the movers' openings leave undeclared there) only
+//!   when Kiln certifies it; otherwise P0 refuses it. Its subjects are as for `pair`.
+//! - `refuse_dropped` (WP-267) for a directive that reaches nothing where some
+//!   observer declares a stayers' part of the nominee after it, and the rules above
+//!   would retarget it: the retarget writes a new nominee, which verify cannot pair
+//!   with the old one, so the reader would be a dropped nomination verify rejects.
+//!   P0 refuses it at its `using` (arm `dropped_nomination`). Its subjects are as
+//!   for a `pair` that reaches nothing: the movers' part the retarget would name.
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise (no movers' view outside translation-unit scope, or no
 //!   stayers' part and no view to retarget into), and whenever observers disagree
@@ -185,17 +197,20 @@ pub fn decide(
     // sample where one could). A directive retargeted there would name only the
     // movers' part while the translation unit declares the stayers' part, which verify
     // reports as a dropped nomination: one that reaches a mover is refused instead,
-    // pinning the movers (one that reaches none is left to the publication gate,
-    // which reads its post-image witnesses).
+    // pinning the movers, unless WP-267 pairs it behind a stub below.
     let later_stayer = seen.iter().any(|s| {
         s.after_unkeyed
             || s.after_sample.iter().any(stays)
             || (s.has_more_after && (direct || nested))
     });
-    let retarget = if later_stayer && moves {
-        DirectiveAfter::RefuseVisibility
-    } else {
-        DirectiveAfter::Retarget
+    // WP-267: one that reaches nothing is refused too (`refuse_dropped`): its
+    // retarget writes a new nominee, so verify cannot pair the dropped nomination
+    // with the old one and rejects the reader. The movers' part it would name is
+    // pinned instead. It never takes `pair_stubbed`'s directive, which reaches a mover.
+    let retarget = match (later_stayer, moves) {
+        (true, true) => DirectiveAfter::RefuseVisibility,
+        (true, false) => DirectiveAfter::RefuseDropped,
+        (false, _) => DirectiveAfter::Retarget,
     };
     let block = seen.iter().any(|s| s.block);
     let stayer_seen = stay || before_unkeyed || sample_stay;
@@ -241,6 +256,11 @@ pub fn decide(
         // declared before it (`view`: a moving member precedes it in every
         // observer), so the nominee has a part on each side (WP-343).
         (_, true) => DirectiveAfter::Pair,
+        // WP-267: movers reached, and the stayers' part is declared only after the
+        // directive. A retarget would drop that part from the nomination; the pair keeps
+        // it, behind an old-root stub that declares the old nominee at the directive
+        // (Kiln certifies the stub at P0, which refuses the directive otherwise).
+        (true, false) if later_stayer && !block => DirectiveAfter::PairStubbed,
         // Movers only, or reaches nothing and the image lacks the stayers' view.
         (_, false) => retarget,
     }
@@ -501,7 +521,8 @@ impl Seen {
 /// The units a pair or a refusal names: the moving units reached through the
 /// directive. A pair that reaches none names the movers declared before it in the
 /// observers' samples, else `below`, the least movers declared in its nominee
-/// (WP-343): the image directive serves the movers' part as a whole. A refusal also
+/// (WP-343): the image directive serves the movers' part as a whole; so does a
+/// `refuse_dropped` refusal, for the part its retarget would name. A refusal also
 /// names the moving units Kiln's exact witnesses found through it (WP-255): the
 /// declarations that disagree with a directive that keeps naming the stayers.
 fn subjects_of(
@@ -520,7 +541,8 @@ fn subjects_of(
             }
         }
     }
-    let movers = if !reached.is_empty() || !after.is_pair() {
+    let names_part = after.is_pair() || after == DirectiveAfter::RefuseDropped;
+    let movers = if !reached.is_empty() || !names_part {
         reached
     } else {
         let sampled: BTreeSet<Digest> = seen
@@ -833,11 +855,13 @@ mod tests {
     /// WP-266: a retarget names only the movers' part, so no observer may declare a
     /// stayers' part of the nominee after the directive: a later member in or below
     /// it that stays, has no key, or may be past a truncated sample where a stayer
-    /// is declared. Such a directive that reaches a mover is refused; one that
-    /// reaches none is still retargeted.
+    /// is declared. Such a directive that reaches a mover is not retargeted: WP-267
+    /// pairs it behind an old-root stub (`pair_stubbed`), and refuses it in a block
+    /// or where only the witnesses' rule applies; one that reaches none is still
+    /// retargeted.
     #[test]
     fn wp266_a_later_stayers_part_refuses_a_retarget() {
-        use DirectiveAfter::{RefuseVisibility, Retarget};
+        use DirectiveAfter::{PairStubbed, RefuseDropped, RefuseVisibility, Retarget};
         let legacy = vec![b"legacy".to_vec()];
         let stays = |key: &Digest| *key == k(9);
         let direct = |_: &[Vec<u8>]| (true, false);
@@ -849,20 +873,24 @@ mod tests {
         assert_eq!(decide(&[plain], false, false, &stays, &none_below), Retarget);
         let mut stayer = plain;
         stayer.after_sample = &later;
-        assert_eq!(decide(&[stayer], false, false, &stays, &direct), RefuseVisibility);
+        assert_eq!(decide(&[stayer], false, false, &stays, &direct), PairStubbed);
         // In any observer.
-        assert_eq!(decide(&[plain, stayer], false, false, &stays, &direct), RefuseVisibility);
+        assert_eq!(decide(&[plain, stayer], false, false, &stays, &direct), PairStubbed);
+        // Not in a block, where a pair would change a body: refused.
+        let mut block = stayer;
+        block.block = true;
+        assert_eq!(decide(&[block], false, false, &stays, &direct), RefuseVisibility);
         // A later keyless member.
         let mut keyless = plain;
         keyless.after_unkeyed = true;
-        assert_eq!(decide(&[keyless], false, false, &stays, &none_below), RefuseVisibility);
+        assert_eq!(decide(&[keyless], false, false, &stays, &none_below), PairStubbed);
         // A truncated later sample: only where a stayer is declared in or below it.
         let eight = [k(2), k(3), k(4), k(5), k(6), k(7), k(8), k(10)];
         let mut truncated = plain;
         truncated.after_sample = &eight;
         truncated.has_more_after = true;
         assert_eq!(decide(&[truncated], false, false, &stays, &none_below), Retarget);
-        assert_eq!(decide(&[truncated], false, false, &stays, &direct), RefuseVisibility);
+        assert_eq!(decide(&[truncated], false, false, &stays, &direct), PairStubbed);
         // Later movers only: retarget.
         let mut movers = plain;
         movers.after_sample = &eight;
@@ -875,10 +903,15 @@ mod tests {
         assert_eq!(decide(&[nested_view], false, false, &stays, &none_below), Retarget);
         nested_view.after_sample = &later;
         assert_eq!(decide(&[nested_view], false, false, &stays, &none_below), RefuseVisibility);
-        // A directive that reaches nothing is left to the publication gate.
+        // WP-267: a directive that reaches nothing is refused too (`refuse_dropped`):
+        // its retarget would drop the later stayers' part, which verify rejects.
         let mut nothing = seen(&legacy, &none, &mv);
         nothing.after_sample = &later;
-        assert_eq!(decide(&[nothing], false, false, &stays, &none_below), Retarget);
+        assert_eq!(decide(&[nothing], false, false, &stays, &none_below), RefuseDropped);
+        // Without a later stayers' part it is still retargeted.
+        let mut whole = seen(&legacy, &none, &mv);
+        whole.after_sample = &[];
+        assert_eq!(decide(&[whole], false, false, &stays, &none_below), Retarget);
     }
 
     /// WP-255: under the converged stay set, a witness is on the movers' side when

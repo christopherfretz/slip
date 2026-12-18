@@ -5001,6 +5001,62 @@ fn by_outcome_is_a_bucket_of_its_own_never_summed_with_verified() {
     assert_eq!(last.sum(), last.total);
 }
 
+/// WP-255 (WP-267's condition): a reader whose only direct findings are
+/// dropped nominations Kiln clears is published unverified by the gate. Its
+/// verify row says `nomination_only`; the hub counts it, not hides it: it stays
+/// `verify_rejected` (never `verified`), with the cause `nomination_only`, and
+/// the outcome line, the result and the history point count it beside
+/// `verify_rejected`.
+#[test]
+fn a_nomination_only_reader_is_counted_on_the_outcome_line() {
+    let fx = MigrateFixture::new(false);
+    let path = fx.stage.join("verify-report.json");
+    let mut report = read_json(&path);
+    let Value::Array(rows) = edit_field(&mut report, "not_verified") else { unreachable!() };
+    let mut marked = 0;
+    for row in rows.iter_mut() {
+        let main = get_field(row, "main").and_then(Value::as_str).unwrap_or("").to_owned();
+        if main.ends_with("verify_rejected_tu.cpp") {
+            *edit_field(row, "nominations") = Value::Int(1);
+            *edit_field(row, "nominations_clear") = Value::Int(1);
+            *edit_field(row, "nomination_only") = Value::Bool(true);
+            marked += 1;
+        }
+    }
+    assert_eq!(marked, 1);
+    *edit_field(edit_field(&mut report, "observers"), "nomination_only") = Value::Int(1);
+    write_json(&path, &report);
+    let mut out = Vec::new();
+    migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap();
+    let transcript = String::from_utf8_lossy(&out);
+    assert!(transcript.contains(" verify_rejected=1 nomination_only=1 "), "{transcript}");
+    let res = fixture_result(&fx);
+    let row = row_named(&res, "main", "verify_rejected_tu.cpp");
+    assert_eq!(get_field(row, "outcome").and_then(Value::as_str), Some("verify_rejected"));
+    assert_eq!(get_field(row, "cause").and_then(Value::as_str), Some(migrate::NOMINATION_ONLY));
+    let totals = get_field(&res, "totals").unwrap();
+    assert_eq!(get_u64(totals, "verified"), Some(1), "{transcript}");
+    assert_eq!(get_u64(totals, "verify_rejected"), Some(1));
+    assert_eq!(get_u64(&res, "nomination_only"), Some(1));
+    let history = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    let point = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+    assert_eq!(get_u64(&point, "nomination_only"), Some(1));
+}
+
+/// A `mismatch` row without the mark is an ordinary rejection: the count is 0.
+#[test]
+fn an_unmarked_mismatch_is_not_nomination_only() {
+    let fx = MigrateFixture::new(false);
+    let mut out = Vec::new();
+    migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap();
+    let transcript = String::from_utf8_lossy(&out);
+    assert!(transcript.contains(" verify_rejected=1 nomination_only=0 "), "{transcript}");
+    let res = fixture_result(&fx);
+    let row = row_named(&res, "main", "verify_rejected_tu.cpp");
+    assert_ne!(get_field(row, "cause").and_then(Value::as_str), Some(migrate::NOMINATION_ONLY));
+    assert_eq!(get_u64(&res, "nomination_only"), Some(0));
+}
+
 /// `spec/harness.md` §6.6 (WP-342): `wrong` is counted over both tiers. An
 /// observer verify accepts by outcome and clang rejects is `wrong`, named as
 /// a wrong in the tier, and fails the command like any wrong.

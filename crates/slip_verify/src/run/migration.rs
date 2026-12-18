@@ -398,15 +398,16 @@ impl Report {
             if outcome.contains_key(position) {
                 continue;
             }
+            if entry.nomination_only() {
+                out.nomination_only.insert(entry.observer);
+                continue;
+            }
             match entry.independent.as_ref().map_or(entry.state, |(state, _)| *state) {
                 State::NotParsed => {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch if entry.direct > entry.nominations_clear => {
-                    out.rejected.insert(entry.observer);
-                }
                 State::Mismatch if entry.direct > 0 => {
-                    out.nomination_only.insert(entry.observer);
+                    out.rejected.insert(entry.observer);
                 }
                 _ => {}
             }

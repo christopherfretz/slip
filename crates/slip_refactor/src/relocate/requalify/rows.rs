@@ -1356,7 +1356,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 Ok(t) if t.side() == Side::S && self.udirs.contains_key(&d) => {
                     cx.applied.push(d);
                     match self.udirs[&d] {
-                        DirectiveAfter::Pair | DirectiveAfter::PairGuarded => {
+                        DirectiveAfter::Pair
+                        | DirectiveAfter::PairGuarded
+                        | DirectiveAfter::PairStubbed => {
                             route.push(Event::EnterPair {
                                 home: (unqualified && side != Side::Out).then_some(side),
                             });
@@ -1369,7 +1371,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
                             }
                             route.push(Event::Enter(View::after_image()));
                         }
-                        DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => {
+                        DirectiveAfter::Keep
+                        | DirectiveAfter::RefuseVisibility
+                        | DirectiveAfter::RefuseDropped => {
                             route.push(Event::Enter(t));
                         }
                     }
