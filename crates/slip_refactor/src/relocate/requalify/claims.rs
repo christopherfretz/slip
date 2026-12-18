@@ -525,6 +525,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         };
         // Diagnostic only (`DECLARATOR_REFUSAL_NOTE`).
         let declarator_step = Cell::new("unrecorded");
+        let retained_keep_session = || {
+            retained_requal
+                .get_or_init(|| {
+                    retained::session(
+                        unit,
+                        rule,
+                        &world,
+                        &rows,
+                        (after_image, &kept_rooted),
+                        allow_covered_nominations,
+                    )
+                })
+                .as_ref()
+                .map_err(|defect| format!("requalify: {defect}"))
+                .map(|proof| proof.as_ref().and_then(retained::PlanSession::for_keep_verdict))
+        };
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
             |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view, notes: &mut Vec<_>| {
@@ -674,6 +690,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     partial_move: partial_move.as_ref(),
                                     requal: requal.as_ref(),
                                     retained: None,
+                                    keep_verdict: None,
                                     split_reference: false,
                                     refuse_wrapped_retained: false,
                                     anchor: row.id,
@@ -758,6 +775,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 partial_move: partial_move.as_ref(),
                                 requal: requal.as_ref(),
                                 retained: if wrapped_fallback { None } else { retained },
+                                keep_verdict: None,
                                 split_reference,
                                 refuse_wrapped_retained: wrapped_fallback
                                     && !wrapped_cures.is_empty(),
@@ -786,6 +804,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 planned =
                                     spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
                             }
+                            // WP-252: a retained declarator with no projection for
+                            // its spelling asks the plan's projection with its
+                            // directive retargets for Kiln's keep-as-written
+                            // verdict alone.
+                            if retained_declarator
+                                && ask.retained.is_none()
+                                && matches!(
+                                    planned,
+                                    Err(Why::Other(Reason::DeclaratorPlacementUnknown))
+                                )
+                                && let Some(session) = retained_keep_session()?
+                            {
+                                ask.keep_verdict = Some(session);
+                                planned =
+                                    spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
+                            }
                             let lookup_deferred = matches!(
                                 planned,
                                 Err(Why::Spell(SpellRejected::AdmitImageLookupFailed))
@@ -793,7 +827,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             let declarator_deferred = matches!(
                                 planned,
                                 Err(Why::Other(Reason::DeclaratorPlacementUnknown))
-                            ) && moving_declarator
+                            ) && is_declarator
                                 && tier == Tier::File
                                 && row.head.is_none()
                                 && has_refused_openings;
@@ -992,6 +1026,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     partial_move: None,
                                     requal: requal.as_ref(),
                                     retained,
+                                    keep_verdict: None,
                                     split_reference: false,
                                     refuse_wrapped_retained: false,
                                     anchor: row.id,
