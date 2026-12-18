@@ -175,8 +175,9 @@ mod tests {
 
     /// `blocking` is a refusal of the edit set at the chain's site, and a
     /// `no_edit` refusal is never one. A reduced set's `no_edit` refusal names
-    /// no file (it is not of a site, §6.1 row 17), so this set, which the
-    /// format would reject, is the only way to put one at a chain's site.
+    /// no file (it is not of a site, `spec/edits.md` §6.1 row 17), so this
+    /// set, which the format would reject, is the only way to put one at a
+    /// chain's site.
     #[test]
     fn requal_census_blocking_ignores_no_edit() {
         let mut census = Census::default();
