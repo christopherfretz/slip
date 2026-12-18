@@ -2997,6 +2997,9 @@ mod pair_presence;
 #[path = "migrate_run/s2_linkage_identity.rs"]
 mod s2_linkage_identity;
 
+#[path = "migrate_run/wp264_adl_bringer.rs"]
+mod wp264_adl_bringer;
+
 /// M-4 writes one keyed body edit. Overlay verification must observe the
 /// operator at both expansions of that edit.
 #[test]

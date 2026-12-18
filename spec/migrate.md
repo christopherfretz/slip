@@ -3793,9 +3793,12 @@ for each component c, leader through anchor:
         the route is argument-dependent (Kiln `AdlNamespace { ns }`) and Kiln records bringers of ns (WP-398):
             for each bringer b of ns, c(b) its namespace-scope carrier:
                                               cur := θ(c(b));  need(θ(f))               (no θ(c(b)) → Unseen (placement))
+            a need that fails there, on a selected route, is Dead at a bringer (WP-264)
     the component, by the first rule that matches (RQ-26):
         some route is Unseen                                   → Unseen (the first such route's cause, in Kiln's route order)
         c is a step and two alive routes left different views  → Unseen (step_disagree)
+        c is the anchor, some route is Alive and every Dead
+          route is Dead at a bringer                           → cur unchanged (WP-264)
         some route is Dead                                     → Dead
         c is a step                                            → cur := the alive routes' one view
 need(p):  alive iff p == Out or p == cur;  else Dead
@@ -3816,17 +3819,46 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   nested class's outermost class; a local class's or a lambda's closure type's
   enclosing function or class; an instantiation's template, W4), since a
   class's associated namespace is the innermost namespace enclosing it.
-  Every bringer must hold (a conjunction, stricter than the lookup hold's
-  `adl_ns`, §4). A refusal of the name pins the carriers' units: on the routes
+  A route holds when every bringer does (a conjunction, stricter than the
+  lookup hold's `adl_ns`, §4).
+- **A route dead at a bringer does not kill an anchor another route holds**
+  (WP-264). On the anchor's selected routes, a `need` that fails after a
+  bringer's view is a death at a bringer; when every dead route of the
+  anchor died so and some route is alive, the anchor holds (RQ-26's table
+  above). It is sound because the routes read are the selected declaration's
+  (Kiln §5 K-a): (1) the alive route proves the selected declaration is
+  still found in the image, through the same declarations Kiln recorded
+  (T1, design note 253r2 §2.1); (2) the dead route only takes candidates
+  away: overload resolution's best viable function is better than every
+  other viable candidate ([over.match.best]), so removing candidates other
+  than it cannot change it, and the selected one is not removed, by (1);
+  (3) a candidate the image adds (the moved bringer's namespace in `--to`,
+  a resident or an arrival) is not P0's: it is the judge's, as for every
+  kept name, and `slip verify` compares the callee of every call, so a
+  kept call that selects another function is rejected, never accepted
+  (`wp398_kept_adl_call_resolving_elsewhere_is_seen`). A `--to` resident the
+  moved bringer brings in is that case: verify freezes the observer, where
+  the spelling used to move it (`wp264_resident_candidate_rejected_by_verify`).
+  A mover the bringer's new namespace holds was a candidate before too, and
+  lost. A route that died
+  otherwise (a `need` from the holder, a directive, a `Shift`) still kills
+  the anchor, as does a dead route at a step, and so does a dead
+  argument-dependent route of a row that selected nothing (a dependent
+  row): its routes are every candidate's, and (1) does not hold for the
+  one instantiation selects. A call whose selected declaration only the dead
+  route reaches is spelled (`rq_walk_adl_route_from_bringer`; through the pipeline S4 keeps that bringer, `wp264_better_candidate_only_through_bringer_keeps_bringer`).
+  LLVM's `INITIALIZE_PASS_DEPENDENCY(DominatorTreeWrapperPass)` in
+  `SafepointIRVerifier.cpp` is the shape: the pasted call is found through
+  `using namespace llvm;` and through `PassRegistry`; before, `PassRegistry`
+  moving killed the anchor, the pasted name refused `crossing`, and its pin
+  kept `PassRegistry` and every pass initializer with it
+  (`wp264_pass_dependency_kept_while_registry_moves`).
+- A refusal of the name pins the carriers' units: on the routes
   read (§11.9 (1), `shadow_dead`, `step_disagree`, `inline_view`), and with
   the holder and found units for a name that cannot be edited where it is
   written (`crossing`, `pasted`), since staying a moving bringer keeps its
   route. With no bringer recorded the route is read as before: the
-  found declaration alone, from `cur`. The route's other effects on the image
-  (a candidate a moved namespace adds or loses) are not P0's: `slip verify`
-  compares the callee of every call, so a kept call that selects another
-  function is rejected, never accepted
-  (`wp398_kept_adl_call_resolving_elsewhere_is_seen`).
+  found declaration alone, from `cur`.
 - **Placement and view agree.** A found declaration whose θ (§11.2) is `Out`
   while the namespace holding it is under the root, or `S`/`M` while it is
   not, and an alias, directive or shadow whose π parts from its holding

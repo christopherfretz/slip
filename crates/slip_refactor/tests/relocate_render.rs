@@ -17605,7 +17605,7 @@ INITIALIZE_PASS_END(Ver)
 int ver_moving() { return moving(); }
 ";
 /// `PassRegistry` stays by the policy: since WP-407 a staying function no longer holds
-/// its parameter types, and `wp398_pasted_moving_bringer_refuses_with_its_pin` shows
+/// its parameter types, and `wp264_pasted_call_kept_while_its_bringer_moves` shows
 /// the round without it.
 const WP398_PASS_POLICY: &str =
     "stay legacy::initializeDomPass\nstay legacy::initializeVerPass\nstay legacy::PassRegistry";
@@ -17637,26 +17637,34 @@ fn wp398_pasted_call_kept_adl_route_from_bringers() {
     }
 }
 
-/// WP-407: without the policy's `PassRegistry` the staying callees no longer hold it
+/// WP-407 and WP-264 (formerly `wp398_pasted_moving_bringer_refuses_with_its_pin`):
+/// without the policy's `PassRegistry` the staying callees no longer hold it
 /// (their potential reach is forward-only), so it moves and the pasted call's
-/// argument-dependent route dies. The ordinary route keeps the fold's hold row alive;
-/// the pasted name cannot take the direct spelling and refuses `crossing`, with
-/// `PassRegistry` as its pin, so the next round keeps it and the name.
+/// argument-dependent route dies at its bringer. The ordinary route through
+/// `using namespace legacy;` still finds the staying callee, so the anchor holds
+/// (`spec/migrate.md` §11.3, RQ-26) and the pasted call is kept: no `crossing`,
+/// no pin on `PassRegistry`.
 #[test]
-fn wp398_pasted_moving_bringer_refuses_with_its_pin() {
+fn wp264_pasted_call_kept_while_its_bringer_moves() {
     let files = [("ps.h", WP398_PS), ("dom.cpp", WP398_DOM), ("ver.cpp", WP398_VER_PASTED)];
     let obs: Vec<(&str, &[&str])> = vec![("dom.cpp", &[][..]), ("ver.cpp", &[][..])];
     let done = converge(
-        "wp407_pasted_moving",
+        "wp264_pasted_moving",
         &files,
         &obs,
         "stay legacy::initializeDomPass\nstay legacy::initializeVerPass",
     );
     assert!(!done.stays("legacy::PassRegistry"), "{}", done.summary());
     let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert!(run.refusals.is_empty(), "{:?}", run.refusals);
     assert_eq!(run.pin_none, 0, "{}", done.summary());
-    assert!(run.refusals.iter().any(|r| r.starts_with("crossing ver.cpp")), "{:?}", run.refusals);
-    assert!(run.pins.iter().any(|p| p == "legacy::PassRegistry"), "{:?}", run.pins);
+    let ver = engine_text(&done, "ver.cpp");
+    assert!(ver.contains("\nINITIALIZE_PASS_DEPENDENCY(Dom)\n"), "{ver}");
+    assert_eq!(case_exits(&done, &["dom.cpp", "ver.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
 }
 
 /// WP-398: the same call written in text is kept for the same reason (before
@@ -17676,18 +17684,20 @@ fn wp398_written_call_kept_adl_route_from_bringers() {
     }
 }
 
-/// WP-398, the bringer that moves away: `f(r, 0)` selects the template
-/// `f(T &, int)` of a read-only header (it stays), found by ordinary lookup through
-/// `using namespace legacy;` and by argument-dependent lookup through `R`, which
-/// moves with its hidden friend `f(R &, long)`. The argument-dependent route
-/// enters `R`'s view (`M`) and needs the template's (`S`): it is dead, so the call
-/// is spelled, although here the ordinary route alone would still select the
-/// template. Were the route kept alive while its namespace is lost, a call found
-/// only through it would select the friend; the planner never forms that image
-/// (S4 keeps `R` with the template), and verify rejects it
+/// WP-264 (formerly `wp398_bringer_moving_away_spells_call`), the bringer that
+/// moves away: `f(r, 0)` selects the template `f(T &, int)` of a read-only header
+/// (it stays), found by ordinary lookup through `using namespace legacy;` and by
+/// argument-dependent lookup through `R`, which moves with its hidden friend
+/// `f(R &, long)`. The argument-dependent route enters `R`'s view (`M`) and needs
+/// the template's (`S`): it dies at its bringer, but the ordinary route still
+/// finds the template, so the call is kept (`spec/migrate.md` §11.3, RQ-26). In
+/// the image the friend is a candidate through `R` as before and still loses to
+/// the template (an exact `int` against a conversion to `long`). Were the call
+/// found only through `R`, it would select the friend: S4 keeps `R` with the
+/// template its lookup needs, and verify rejects that call kept
 /// (`wp398_kept_adl_call_resolving_elsewhere_is_seen`).
 #[test]
-fn wp398_bringer_moving_away_spells_call() {
+fn wp264_bringer_moving_away_keeps_call() {
     let h = "#pragma once\nnamespace legacy { template <class T> int f(T &, int) { return 1; } }\n";
     let a = "#include \"dep/h.h\"
 namespace legacy { struct R { friend int f(R &, long) { return 2; } }; }
@@ -17697,23 +17707,28 @@ int g() { R r; return f(r, 0); }
     let m = "int g();\nint main() { return g() - 1; }\n";
     let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
-    let done = converge("wp398_bringer_away", &files, &obs, "");
+    let done = converge("wp264_bringer_away", &files, &obs, "");
+    assert!(!done.stays("legacy::R"), "{}", done.summary());
     let run = engine(&done);
     assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     let text = engine_text(&done, "a.cpp");
-    assert!(text.contains("return ::legacy::f(r, 0);"), "{text}");
+    assert!(text.contains("return f(r, 0);"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
     }
 }
 
-/// WP-398: every entity that brings the namespace must hold. `f(r, s)` and
-/// `f(s, r)` select a template of a read-only header (it stays); `legacy` is
-/// brought by `R` (read-only, stays) and by `S`, which moves. The route through
-/// `S` is dead, so both calls are spelled, whichever argument brings `S`.
+/// WP-264 (formerly `wp398_every_bringer_must_hold`): `f(r, s)` and `f(s, r)`
+/// select a template of a read-only header (it stays); `legacy` is brought by
+/// `R` (read-only, stays) and by `S`, which moves. The argument-dependent route
+/// needs every bringer and dies at `S`, whichever argument brings it; the
+/// ordinary route through `using namespace legacy;` finds the template, so both
+/// calls are kept (`spec/migrate.md` §11.3, RQ-26). Before WP-264 both were
+/// spelled. A route with no other beside it still needs every bringer:
+/// `wp398_pasted_call_pins_its_moving_bringer`, `rq_walk_adl_route_from_bringer`.
 #[test]
-fn wp398_every_bringer_must_hold() {
+fn wp264_second_bringer_moves_either_argument_kept() {
     let h = "#pragma once
 namespace legacy { struct R {}; template <class A, class B> int f(A &, B &) { return 1; } }
 ";
@@ -17725,11 +17740,12 @@ int g() { R r; S s; return f(r, s) + f(s, r); }
     let m = "int g();\nint main() { return g() - 2; }\n";
     let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
-    let done = converge("wp398_every_bringer", &files, &obs, "");
+    let done = converge("wp264_either_bringer", &files, &obs, "");
+    assert!(!done.stays("legacy::S"), "{}", done.summary());
     let run = engine(&done);
     assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     let text = engine_text(&done, "a.cpp");
-    assert!(text.contains("return ::legacy::f(r, s) + ::legacy::f(s, r);"), "{text}");
+    assert!(text.contains("return f(r, s) + f(s, r);"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
@@ -18078,14 +18094,55 @@ int user() { char c = 0; return h<char>(&c) + k(); }
 }
 
 /// WP-398, a refusal through a moving bringer pins it: `fun(r, s)` is pasted
-/// (`CALL(un, r, s)`) in the staying `legacy::g`, found by ordinary lookup and by
-/// argument-dependent lookup through `R` (read-only, stays) and `S`, which
-/// moves. The route through `S` is dead, so P0 would spell the pasted name: it is
-/// refused (`crossing`) with a pin on `S` (the bringer's unit), and with `S`
-/// staying every route holds and the call is kept. Before, the refusal pinned
-/// the holder and the found declaration, which stay (`pin_none`).
+/// (`CALL(un, r, s)`) in `other::g`, outside the root, where only
+/// argument-dependent lookup finds it, through `R` (read-only, stays) and `S`,
+/// which moves. The route through `S` is dead and the call has no other, so P0
+/// would spell the pasted name: it is refused (`crossing`) with a pin on `S`
+/// (the bringer's unit), and with `S` staying every route holds and the call is
+/// kept. Before WP-398, the refusal pinned the holder and the found declaration,
+/// which stay (`pin_none`). WP-264: the call this test had, in the staying
+/// `legacy::g`, is found by ordinary lookup as well and is kept
+/// (`wp264_pasted_call_second_bringer_moves_kept`).
 #[test]
 fn wp398_pasted_call_pins_its_moving_bringer() {
+    let h = "#pragma once
+namespace legacy { struct R {}; template <class A, class B> int fun(A &, B &) { return 1; } }
+#define CALL(x, a, b) f##x(a, b)
+";
+    let a = "#include \"dep/h.h\"
+namespace legacy { struct S {}; int mover() { return 0; } }
+namespace other { int g() { legacy::R r; legacy::S s; return CALL(un, r, s); } }
+";
+    let m = "namespace legacy { int mover(); }
+namespace other { int g(); }
+int main() { return other::g() + legacy::mover() - 1; }
+";
+    let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
+    let done = converge("wp398_pasted_bringer", &files, &obs, "");
+    let run = engine(&done);
+    let lo = a.find("CALL(un").unwrap();
+    assert_eq!(run.refusals, [format!("crossing a.cpp+{lo}..{}", lo + 4)], "{}", done.summary());
+    assert_eq!(run.refusal_subjects, ["legacy::S"]);
+    assert_eq!(run.pin_none, 0, "{}", done.summary());
+    let done = converge("wp398_pasted_bringer_cured", &files, &obs, "stay legacy::S");
+    let run = engine(&done);
+    assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert!(engine_text(&done, "a.cpp").contains("return CALL(un, r, s);"));
+    assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-264: the pasted `fun(r, s)` (`CALL(un, r, s)`) in the staying `legacy::g`
+/// is found by ordinary lookup and by argument-dependent lookup through `R`
+/// (read-only, stays) and `S`, which moves. The route through `S` dies at its
+/// bringer; the ordinary route still finds `fun`, so the call is kept with no
+/// refusal and no pin on `S` (`spec/migrate.md` §11.3, RQ-26). Before WP-264 it
+/// was refused (`crossing`) and pinned `S`.
+#[test]
+fn wp264_pasted_call_second_bringer_moves_kept() {
     let h = "#pragma once
 namespace legacy { struct R {}; template <class A, class B> int fun(A &, B &) { return 1; } }
 #define CALL(x, a, b) f##x(a, b)
@@ -18098,16 +18155,11 @@ int main() { return legacy::g() + legacy::mover() - 1; }
 ";
     let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
-    let done = converge("wp398_pasted_bringer", &files, &obs, "stay legacy::g");
-    let run = engine(&done);
-    let lo = a.find("CALL(un").unwrap();
-    assert_eq!(run.refusals, [format!("crossing a.cpp+{lo}..{}", lo + 4)], "{}", done.summary());
-    assert_eq!(run.refusal_subjects, ["legacy::S"]);
-    assert_eq!(run.pin_none, 0, "{}", done.summary());
-    let done =
-        converge("wp398_pasted_bringer_cured", &files, &obs, "stay legacy::g\nstay legacy::S");
+    let done = converge("wp264_pasted_bringer", &files, &obs, "stay legacy::g");
+    assert!(!done.stays("legacy::S"), "{}", done.summary());
     let run = engine(&done);
     assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert!(run.refusals.is_empty(), "{:?}", run.refusals);
     assert!(engine_text(&done, "a.cpp").contains("return CALL(un, r, s);"));
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
     if verify_target() {
@@ -18115,15 +18167,16 @@ int main() { return legacy::g() + legacy::mover() - 1; }
     }
 }
 
-/// WP-398, a moving bringer on a route [`route_pins`] reads: `f(r, s)` selects
-/// `f` of a read-only header's inline namespace `v1`, found by ordinary lookup
-/// through `using namespace legacy;` and by argument-dependent lookup through `R`
-/// (read-only, stays) and `S`, which moves. The route through `S` is dead and
-/// the direct spelling would pass over `v1` unwritten (`inline_view`): the
-/// refusal pins every declaration on the routes read, `S`'s unit among them, and
-/// with `S` staying the call is kept.
+/// WP-264 (formerly `wp398_inline_view_pins_its_moving_bringer`): `f(r, s)`
+/// selects `f` of a read-only header's inline namespace `v1`, found by ordinary
+/// lookup through `using namespace legacy;` and by argument-dependent lookup
+/// through `R` (read-only, stays) and `S`, which moves. The route through `S`
+/// dies at its bringer and the ordinary route holds, so the call is kept as
+/// written (`spec/migrate.md` §11.3, RQ-26): no spelling, so no `inline_view`
+/// refusal and no pin on `S`. Before WP-264 the direct spelling would have passed
+/// over `v1` unwritten, and the refusal pinned `S` among the routes' declarations.
 #[test]
-fn wp398_inline_view_pins_its_moving_bringer() {
+fn wp264_inline_view_call_kept_while_bringer_moves() {
     let h = "#pragma once
 namespace legacy { struct R {}; inline namespace v1 { template <class A, class B> int f(A &, B &) { return 1; } } }
 ";
@@ -18135,15 +18188,11 @@ int g() { R r; S s; return f(r, s) + mover(); }
     let m = "int g();\nint main() { return g() - 1; }\n";
     let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
-    let done = converge("wp398_inline_bringer", &files, &obs, "");
+    let done = converge("wp264_inline_bringer", &files, &obs, "");
+    assert!(!done.stays("legacy::S"), "{}", done.summary());
     let run = engine(&done);
-    let lo = a.find("f(r, s)").unwrap();
-    assert_eq!(run.refusals, [format!("inline_view a.cpp+{lo}..{}", lo + 1)], "{}", done.summary());
-    assert_eq!(run.refusal_subjects, ["legacy::S"]);
-    assert_eq!(run.pin_none, 0, "{}", done.summary());
-    let done = converge("wp398_inline_bringer_cured", &files, &obs, "stay legacy::S");
-    let run = engine(&done);
-    assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert!(run.refusals.is_empty(), "{:?}", run.refusals);
     let text = engine_text(&done, "a.cpp");
     assert!(text.contains("return f(r, s) + "), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
@@ -18195,10 +18244,13 @@ namespace legacy { int mover() { return g() + 1; } }
     }
 }
 
-/// WP-398, the written form of [`wp398_pasted_call_pins_its_moving_bringer`]'s
-/// call: the route through the moving `S` is dead, so the call is spelled.
+/// WP-264 (formerly `wp398_written_call_second_bringer_moves_spelled`), the
+/// written form of [`wp264_pasted_call_second_bringer_moves_kept`]'s call: the
+/// route through the moving `S` dies at its bringer, the ordinary route holds,
+/// so the call is kept as written (before WP-264 it was spelled
+/// `::legacy::fun(r, s)`).
 #[test]
-fn wp398_written_call_second_bringer_moves_spelled() {
+fn wp264_written_call_second_bringer_moves_kept() {
     let h = "#pragma once
 namespace legacy { struct R {}; template <class A, class B> int fun(A &, B &) { return 1; } }
 ";
@@ -18208,11 +18260,126 @@ namespace legacy { struct S {}; int g() { R r; S s; return fun(r, s); } }
     let m = "namespace legacy { int g(); }\nint main() { return legacy::g() - 1; }\n";
     let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
     let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
-    let done = converge("wp398_written_bringer", &files, &obs, "stay legacy::g");
+    let done = converge("wp264_written_bringer", &files, &obs, "stay legacy::g");
+    assert!(!done.stays("legacy::S"), "{}", done.summary());
     let run = engine(&done);
     assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
     let text = engine_text(&done, "a.cpp");
-    assert!(text.contains("return ::legacy::fun(r, s);"), "{text}");
+    assert!(text.contains("return fun(r, s);"), "{text}");
+    assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-264, LLVM's `SafepointIRVerifier.cpp` shape: `INIT_DEP(Dom)` pastes
+/// `initializeDomPass(Registry)` into the file-scope static `initializeFooOnce`,
+/// under `using namespace legacy;`. Both initializers stay by the policy and
+/// `PassRegistry` moves. The argument-dependent route through `PassRegistry`
+/// dies at its bringer; the ordinary route through the directive finds the
+/// staying callee, so the pasted call is kept (`spec/migrate.md` §11.3, RQ-26).
+/// Before WP-264 it was refused (`crossing`) with `PassRegistry` as its pin, and
+/// on LLVM that pin kept every pass initializer with it.
+#[test]
+fn wp264_pass_dependency_kept_while_registry_moves() {
+    let src = "namespace legacy {
+class PassRegistry { public: int n = 0; };
+void initializeDomPass(PassRegistry &);
+void initializeFooPass(PassRegistry &);
+}
+using namespace legacy;
+#define INIT_BEGIN(passName) static void initialize##passName##Once(PassRegistry &Registry) {
+#define INIT_DEP(depName) initialize##depName##Pass(Registry);
+#define INIT_END(passName) \\
+  } \\
+  void legacy::initialize##passName##Pass(PassRegistry &Registry) { \\
+    initialize##passName##Once(Registry); \\
+  }
+void legacy::initializeDomPass(PassRegistry &R) { R.n++; }
+INIT_BEGIN(Foo)
+INIT_DEP(Dom)
+INIT_END(Foo)
+int main() { PassRegistry r; initializeFooPass(r); return r.n - 1; }
+";
+    let files = [("m.cpp", src)];
+    let obs: Vec<(&str, &[&str])> = vec![("m.cpp", &[][..])];
+    let done = converge(
+        "wp264_pass_dependency",
+        &files,
+        &obs,
+        "stay legacy::initializeDomPass\nstay legacy::initializeFooPass",
+    );
+    assert!(!done.stays("legacy::PassRegistry"), "{}", done.summary());
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    assert!(run.refusals.is_empty(), "{:?}", run.refusals);
+    let text = engine_text(&done, "m.cpp");
+    assert!(text.contains("\nINIT_DEP(Dom)\n"), "{text}");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-264, a better candidate only a bringer's route reaches: `f(q, 0)` selects
+/// `det::f(Q &, int)`, an exact match found only by argument-dependent lookup
+/// through `Q`, over the template `f(T &, int)` the directive finds; `det::f`
+/// stays by the policy. Were `Q` to move, the selected declaration's only route
+/// would die at its bringer and the template's route is not the selected one,
+/// so P0 would spell the call (`rq_walk_adl_route_from_bringer`): kept, the image
+/// would select the template. S4 keeps `Q` with the staying callee its lookup
+/// needs (`adl`), so the plan never asks; the call is kept and selects `det::f`.
+#[test]
+fn wp264_better_candidate_only_through_bringer_keeps_bringer() {
+    let h = "#pragma once\nnamespace legacy { template <class T> int f(T &, int) { return 1; } }\n";
+    let a = "#include \"dep/h.h\"
+namespace legacy { namespace det { struct Q {}; int f(Q &, int) { return 3; } } int mover() { return 0; } }
+using namespace legacy;
+int g() { det::Q q; return f(q, 0) + mover(); }
+";
+    let m = "int g();\nint main() { return g() - 3; }\n";
+    let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
+    let done = converge("wp264_better_bringer", &files, &obs, "stay legacy::det::f");
+    assert_eq!(done.reasons("legacy::det::Q"), [StayReason::S4Adl], "{}", done.summary());
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    let text = engine_text(&done, "a.cpp");
+    assert!(text.contains("return f(q, 0) + "), "{text}");
+    assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+}
+
+/// WP-264, two calls sharing one written anchor: the body of `CALL` names `f`
+/// once and two expansions read it. `CALL(r)` selects the staying template,
+/// found through the directive, so its dead route through the moving `R` does
+/// not kill it (kept). `CALL(q)` selects `det::f`, a better match found only
+/// through the moving `Q` (as in
+/// [`wp264_better_candidate_only_through_dead_bringer_spelled`]), so it needs a
+/// spelling, which would disagree with `CALL(r)`'s keep on the one body token.
+/// S4 keeps `Q` with `det::f` (`adl`), so only `R` moves: one body token, kept
+/// for both expansions, and each call selects what it did.
+#[test]
+fn wp264_shared_body_anchor_dead_route_best_for_other_expansion() {
+    let h = "#pragma once\nnamespace legacy { template <class T> int f(T &, int) { return 1; } }\n";
+    let a = "#include \"dep/h.h\"
+namespace legacy { struct R {}; namespace det { struct Q {}; int f(Q &, int) { return 3; } } }
+#define CALL(x) f(x, 0)
+using namespace legacy;
+int g() { R r; det::Q q; return CALL(r) * 10 + CALL(q); }
+";
+    let m = "int g();\nint main() { return g() - 13; }\n";
+    let files = [("dep/h.h", h), ("a.cpp", a), ("m.cpp", m)];
+    let obs: Vec<(&str, &[&str])> = vec![("a.cpp", &[][..]), ("m.cpp", &[][..])];
+    let done = converge("wp264_shared_anchor", &files, &obs, "stay legacy::det::f");
+    assert_eq!(done.reasons("legacy::det::Q"), [StayReason::S4Adl], "{}", done.summary());
+    assert!(!done.stays("legacy::R"), "{}", done.summary());
+    let run = engine(&done);
+    assert!(run.accepted && run.edited && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    let text = engine_text(&done, "a.cpp");
+    assert!(text.contains("return CALL(r) * 10 + CALL(q);"), "{text}");
     assert_eq!(case_exits(&done, &["a.cpp", "m.cpp"]), (Some(0), Some(0)));
     if verify_target() {
         assert_eq!(run.verified, Some(true), "{}", done.summary());
