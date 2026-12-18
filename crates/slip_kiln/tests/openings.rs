@@ -19,8 +19,8 @@ use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::openings::{
-    NotPlain, NotPlainAt, Placement, PlacementReason, WrittenInline, plain_chain, plain_opening,
-    written_inline,
+    NotPlain, NotPlainAt, Placement, PlacementReason, PlacementRefusal, WrittenInline, plain_chain,
+    plain_opening, written_inline,
 };
 use slip_kiln::tree::Tree;
 use slip_model::Phase;
@@ -538,7 +538,7 @@ fn placements(unit: &Unit<'_>) -> Vec<String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut out = Vec::new();
-    let show = |r: Result<Placement, PlacementReason>| match r {
+    let show = |r: Result<Placement, PlacementRefusal>| match r {
         Ok(p) => {
             let nm = |x: Option<DeclId>| x.map_or("-".to_owned(), |x| name(unit, x));
             format!("Ok({} {} {})", name(unit, p.opening), nm(p.prev), nm(p.next))
@@ -722,7 +722,7 @@ fn placement_without_a_record() {
         unit.placement_admissible(f, 19)
     })
     .unwrap();
-    assert_eq!(r.unwrap(), Err(PlacementReason::NoRecord));
+    assert_eq!(r.unwrap(), Err(PlacementRefusal::Kiln(PlacementReason::NoRecord)));
 }
 
 // ---------------------------------------------------------------------
