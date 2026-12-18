@@ -485,12 +485,12 @@ impl<'u> World<'u> {
         Some(blockers)
     }
 
-    /// Every opening the plan renames, along with its W1 runs when it wraps.
-    /// A refused opening leaves the planned partition unknown.
+    /// Every opening the plan renames, along with its W1 runs when it wraps:
+    /// this round's provisional partition (`spec/migrate.md` §11.13). A refused
+    /// opening is not among them, so a session built from them answers for the
+    /// round's own image, where that opening keeps its bytes. Such a round never
+    /// publishes, and the next round answers again against its own partition.
     pub(super) fn retained_openings(&self) -> Option<Vec<(DeclId, Option<&RootSegments>)>> {
-        if self.has_refused_openings() {
-            return None;
-        }
         let openings: Vec<_> = self
             .roots
             .iter()

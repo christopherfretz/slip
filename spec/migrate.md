@@ -4487,8 +4487,9 @@ form whose edit fits the recorded claim.
 When a wrapped plan cannot supply a projection, the renderer refuses and pins
 the movers of a paired directive on the declarator's recorded route when that
 pair can be removed by a stay. Without those pins it uses row 111 and leaves
-the image to verification. A refused opening defers the declarator's projection
-and its paired-mover pins until the opening's own refusal is cured. When
+the image to verification. A refused opening defers the declarator's
+paired-mover pins until the opening's own refusal is cured. The projection
+itself answers for the round's own partition (§11.13). When
 another site in the observer can already cure the round, defer paired-mover
 pins and keep any independent pins at the declarator. A namespace-alias
 respelling still prevents the projection.
@@ -4695,6 +4696,109 @@ namespace and the capture set; it calls no lookup and rebuilds no link.
 The reference render (`relocate_render.rs`) applies it to every unmarked name
 with a path. No engine path calls it yet: it is the R2(c) arm design 195-K's
 requalifier is to call.
+
+### 11.13 Sessions in a round with a refused opening (WP-262)
+
+Kiln's in-place projection of the plan is built from `World::retained_openings`:
+the root openings that this round's block plan renames, each with its W1
+segments when it wraps. That projection backs the split and retained-openings
+session (`retained::session`, §11.5), the exact-site namespace view
+(`retained::namespace_projection`) and U1's projected pairs. Before WP-262, a
+round in which this reader's block plan refused any opening (a `refuse` at the
+opening's anchor, the world's refused set, WP-253) built no projection at all.
+The stated reason was that a refused opening leaves the planned partition
+unknown. Now the projection is built in that round as well. This section
+gives the argument that its answers cannot reach a published image.
+
+**Terms.** Round k folds the basis B(k): the policy, the adopted pins P(k),
+the frozen readers and the directive fallback set. Each reader's map plans its
+unit under B(k), and π(k) is that plan's placement (§11.2). A refused opening R
+is not renamed in round k. A refused root opening gets no `replace` (π = `S`),
+and a refused nested opening is written only by its root's rename. Its refusal
+offers the pin set Q(R), which is the block's movers. Q(R) is never empty
+(§8.3), and it is not in P(k).
+
+**1. A session answers for π(k).** The session's openings are exactly the
+renames and wraps that the plan writes in round k. A refused opening is not one
+of them, so Kiln projects it as written, which is what round k's image holds at
+that opening. A refused root keeps `--from`, and a refused nested opening moves
+with its renamed root and nothing else. A certificate from the session (C-plan,
+§11.4) is therefore a statement about round k's provisional image and nothing
+else. Q(R) is not yet adopted, so π(k+1) may differ from π(k) anywhere.
+Staying R's movers can turn another opening that declares one of them `Mixed`
+(wrapped or refused), and it changes the side of every name that finds them. A
+round-k certificate can therefore be false under π(k+1).
+
+This was already true before WP-262, for every reader without a refused opening
+of its own. Any pin a round adds, from any reader's refusal at an opening or at
+a site, changes the next partition, and such a reader's session still answered
+for π(k). The guard never kept a certificate from crossing rounds. What keeps it
+is 2 and 3.
+
+**2. A certificate never leaves its round.**
+
+- Every round maps every selected reader again under B(k) (`run_plan_map`).
+  Shards are stored by round, and the round's sites directory is removed once
+  it has been read.
+- A map job builds one world and keeps its session in a cell local to that
+  `write_claims` call. Nothing in the map keeps a session, a claim or a
+  spelling across jobs.
+- The round's retained spellings, head obligations, residue proposals and
+  judge offers are rebuilt from the round's own shards.
+- The judge's confirmed choices are local to one judge basis (one round). Its
+  driver carries only verify round numbers, the readers without a pre-image
+  and the pending directive-pair fallbacks.
+- A judge deferral (`pre_pin`, a rejected judged image) and a lookup retry
+  (§11.9) defer a site's pins, not its spelling. The site still blocks its
+  round, and it is planned again in the next.
+- Only these cross rounds: the adopted pins, the frozen readers, the retried
+  openings, the directive fallback set and the pending pair fallbacks. Each is
+  an input of the next fold or plan, and each only grows. None of them is a
+  spelling or a certificate.
+
+**3. A round in which a contributing reader has a refused opening publishes
+nothing.**
+
+- The reader's `refuse` at R's anchor reaches the reduce. Its subjects are
+  seeds, so selection never drops it (`spec/edits.md` §5.2), and a `refuse`
+  wins its site (§5.4).
+- The set is refused, so the round has a blocking refusal and never stops
+  `refusal_free`.
+- Residue (§8.3) is never admitted beside a refusal whose pin set is not
+  empty, and Q(R) is not empty.
+- The judge does not parse in that round. The opening's refusal class is not
+  a candidate site, so `pre_pin` is not empty, and a judged set must be
+  accepted in any case.
+- A reader that the publication gate withholds claims nothing, so its
+  certificates are withheld along with its refusal.
+
+So no reader that contributes claims to the published round has a refused
+opening. In that round `retained_openings` returns what it returned before
+WP-262, so the change is inert in the round that ships, and that round's
+sessions answered against its own basis. Even if the refused anchor were
+admitted, the image would agree with the projection: residue keeps the
+anchor's bytes, and the refused opening's own edits are not written.
+
+**What the change does.** It acts across rounds only through the pins that a
+round takes. A site that the round-k session certifies makes no refusal in
+round k, so it offers no pin and no judge candidate in round k. If π(k+1)
+breaks that spelling, round k+1 plans the site again and refuses or certifies
+it there. Pins stay monotone, so the run still ends, though it can take more
+rounds. A pin that is not taken leaves more to move. It never weakens a check,
+because every check runs again in the round that ships.
+
+Kiln stays the only source of the session's answers. When Kiln refuses the
+session (`SplitSegmentRefusal`), or refuses a site within it, the site falls
+back to its earlier route: the judge offer, or the refusal and its pins.
+
+**Unchanged.** The other guards on refused openings are kept:
+`in_place_openings` (WP-4645's whole-opening query), `whole_namespace_renamed`
+(WP-5210's prefix rule), the moving-declarator retry, and the deferral of
+paired-mover pins (§11.5). This argument does not need them for soundness
+either, but lifting each one is a separate measurement.
+
+Tests (`crates/slip_cli/tests/migrate_run/wp262_retained_partition.rs`):
+`wp262_*`.
 
 ## Tests
 
