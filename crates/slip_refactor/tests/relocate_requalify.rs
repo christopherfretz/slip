@@ -6823,15 +6823,21 @@ fn rq_t1_claim_raised_keep_va_opt() {
 }
 
 /// F1: a raised keep of class D (the argument is the declarator-id of a
-/// redeclaration, `int n();`) refuses `crossing`, cause `declarative`, until
-/// Kiln certifies placement inside an invocation (KM-3): the rooted text would
-/// declare `int ::legacy::dep_anchor();` inside `namespace legacy`.
+/// redeclaration, `int n();`) is never written rooted: the text would declare
+/// `int ::legacy::dep_anchor();` inside `namespace legacy`. WP-252: a rooted
+/// declarator needs Kiln's exact-site proof, and Kiln's in-place query gives
+/// none for a declarator in argument text that is no member written at file
+/// scope, so this landing has no rooted spelling. Rule 3 finds no text both
+/// landings take, and the site refuses `uses_disagree` (rule 4) before the
+/// `crossing` (cause `declarative`) guard of a written-through landing is
+/// reached; that guard's own cases are `rq-t1-declarative` above.
 #[test]
 fn rq_t1_claim_raised_keep_declarative() {
     let s = rq_t1_raised("rq-t1-raised-declarative", "", "int n();", "stay legacy::dep_anchor\n");
     let c = s.claim("names.def", "dep_anchor");
-    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::Crossing), "{c:?}\n{}", dump(&s));
-    assert_eq!(c.notes, ["cause declarative"], "{c:?}");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::UsesDisagree), "{c:?}\n{}", dump(&s));
+    assert_eq!(c.pins, ["legacy::local_mover()"], "{c:?}");
+    assert_eq!(c.votes, 2, "{c:?}");
 }
 
 /// F1, the variant that stays legal: a raised keep whose chain stringizes the

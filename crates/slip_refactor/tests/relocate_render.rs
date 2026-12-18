@@ -13559,6 +13559,75 @@ fn rq_c1b_clinkage_unqualified_redecl_kept() {
     }
 }
 
+/// The verify target's outcome for `done` is exactly the rejection of a
+/// C-linkage stayer `name` (`c_linkage_stayer`, `spec/verify.md` §2.3): `kept
+/// unfit` (and `kept unheld`) of that key, every observer verified, nothing
+/// else. A C-linkage entity a declaration of which stays is kept by the plan,
+/// and verify cannot yet say where its declarations lie, so it never accepts
+/// such a run, right or wrong.
+fn only_c_linkage_stayer(done: &Done, name: &str) -> Result<(), String> {
+    let e = engine(done);
+    let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
+    let Some(verify_cli::Outcome::Rejected(r)) = outcome else {
+        return Err(format!("not a rejection: {outcome:?}"));
+    };
+    let kept = |line: &str, how: &str| {
+        line.strip_prefix(how).and_then(|l| l.split_once(' ')).is_some_and(|(_, n)| n == name)
+    };
+    let ok = r.lines.iter().all(|l| {
+        kept(l, "kept unfit ")
+            || kept(l, "kept unheld ")
+            || l == "verdict not_verified"
+            || l.strip_prefix("observers verified=").is_some_and(|n| n.parse::<u64>().is_ok())
+    });
+    if ok && r.lines.iter().any(|l| kept(l, "kept unfit ")) { Ok(()) } else { Err(r.text.clone()) }
+}
+
+/// WP-252 (`spec/migrate.md` §11.5; Kiln WP-5408): the wp406 C-linkage case
+/// with `legacy::c_var` declared only in a dependency, so the file's own
+/// `legacy` opening moves whole. The directive retarget asks the global
+/// unqualified definition again; a rooted declarator-id (`int
+/// ::legacy::c_var = 1;`) would drop the global binding `::c_var`. Kiln's
+/// in-place query does not certify a path for it, and the plan's projection
+/// with its certified retarget gives the keep-as-written verdict, so the
+/// definition keeps its bytes with no edit and the image keeps the program.
+/// The only namespace declaration is in the read-only dependency, so the plan
+/// takes no C-linkage stayer (unlike the wp406 case, whose own opening keeps
+/// one) and verify accepts the image.
+#[test]
+fn wp252_c_linkage_definition_outside_the_moving_opening_is_kept() {
+    let main = r#"#include "dep/dep.h"
+namespace legacy {
+struct M {
+  unsigned long long v;
+};
+namespace literals {
+constexpr M operator""_m(unsigned long long v) { return {v}; }
+}
+}
+using namespace legacy::literals;
+static_assert((5_m).v == 5);
+inline int k() { return legacy::c_var; }
+extern "C" { int c_var = 1; }
+int main() { return k() - 1; }
+"#;
+    let dep = "#pragma once\nnamespace legacy {\nextern \"C\" { extern int c_var; }\n}\n";
+    let tag = "wp252_c_linkage_in_place";
+    let done = converge(tag, &[("a.cpp", main), ("dep/dep.h", dep)], &one("a.cpp"), "");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{}", e.refusals, done.summary());
+    assert!(e.refusals.is_empty(), "{tag}: {:?}", e.refusals);
+    assert_eq!(e.pin_none, 0, "{tag}: {}", done.summary());
+    let m = engine_text(&done, "a.cpp");
+    assert!(m.contains("using namespace acme::literals;"), "{tag}:\n{m}");
+    assert!(m.contains("\nextern \"C\" { int c_var = 1; }\n"), "{tag}:\n{m}");
+    let (pre, post) = case_exits(&done, &["a.cpp"]);
+    assert!(pre.is_some() && post == pre, "{tag}: exits {pre:?} -> {post:?}\n{m}");
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{tag}:\n{m}");
+    }
+}
+
 /// `spec/migrate.md` §11.3 (WP-249 fix round 4; re-check 3 probe
 /// `zz249r3_e_unq_redecl_nested`): an unqualified redeclaration (a `redecl` row, class
 /// D) whose prior declaration moves with it is kept. The image renames the root
@@ -15893,9 +15962,11 @@ fn wp319_assert_directive_visibility_refused(done: &Done, source: &str) {
 }
 
 /// `DeltaAlgorithm`: the other observer's nested stayer cannot witness this
-/// directive's old view.
+/// directive's old view. WP-255: Kiln's exact witnesses show that the one
+/// lookup through it found `task`, which moves, so it is retargeted (it was
+/// refused before Kiln's witnesses).
 #[test]
-fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
+fn wp319_directive_with_a_nested_stayer_in_another_observer_retargets() {
     let source = "#include \"shared.h\"\nusing namespace legacy;\nstatic_assert(task() == 7);\n";
     let files = [
         ("shared.h", "#pragma once\nnamespace legacy { constexpr int task() { return 7; } }\n"),
@@ -15910,6 +15981,115 @@ fn wp319_directive_refuses_a_nested_stayer_in_another_observer() {
     );
     assert!(done.stays("legacy::other::stays"));
     assert!(!done.stays("legacy::task()"));
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("\nusing namespace acme;\n"), "{image}");
+    assert!(!image.contains("using namespace legacy;"), "{image}");
+}
+
+/// WP-255 (`KnownBitsTest.cpp:20`): the samples cannot show the stayers' view
+/// before a translation-unit directive (the nested stayer is another observer's),
+/// but Kiln's exact witnesses show that every lookup through it, the overloaded
+/// operator's and the calls' included, found a declaration that moves: it is
+/// retargeted, and the image compiles and runs as the pre-image does.
+#[test]
+fn wp255_known_bits_directive_retargets_on_exact_moving_witnesses() {
+    let kb = "#pragma once
+namespace legacy {
+struct KnownBits { int v; };
+constexpr KnownBits operator&(KnownBits a, KnownBits b) { return {a.v & b.v}; }
+constexpr int width(KnownBits k) { return k.v; }
+}
+";
+    let header = "#pragma once
+#include \"kb.h\"
+namespace {
+using namespace legacy;
+template <typename F> constexpr int forEach(F f) { return f(KnownBits{3}); }
+}
+";
+    let source = "#include \"kbtest.h\"
+using namespace legacy;
+static_assert((KnownBits{6} & KnownBits{3}).v == 2);
+static_assert(forEach([](KnownBits k) { return width(k); }) == 3);
+int main() { return (KnownBits{6} & KnownBits{3}).v - 2; }
+";
+    let files = [
+        ("kb.h", kb),
+        ("kbtest.h", header),
+        ("use.cpp", source),
+        ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
+    ];
+    let done = converge(
+        "wp255_known_bits",
+        &files,
+        &[("use.cpp", &[]), ("other.cpp", &[])],
+        "stay legacy::other::stays",
+    );
+    assert!(done.stays("legacy::other::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::KnownBits"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("\nusing namespace ::acme;\n"), "{image}");
+    assert!(!image.contains("using namespace legacy;"), "{image}");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+}
+
+/// WP-255 review attack: a candidate the call did not select, a stayer declared
+/// after the directive, is found through it. The directive cannot name the movers'
+/// part alone, and the samples cannot show the stayers' view before it: refused.
+#[test]
+fn wp255_an_unselected_staying_candidate_keeps_the_refusal() {
+    let source = "namespace legacy { constexpr int f(int) { return 7; } }
+using namespace legacy;
+namespace legacy { constexpr int f(long) { return 8; } }
+static_assert(f(1) == 7);
+";
+    let files = [
+        ("use.cpp", source),
+        ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
+    ];
+    let done = converge(
+        "wp255_unselected_stayer",
+        &files,
+        &[("use.cpp", &[]), ("other.cpp", &[])],
+        "stay legacy::other::stays\nstay legacy::f(long)\n",
+    );
+    assert!(done.stays("legacy::f(long)"), "{}", done.summary());
+    assert!(!done.stays("legacy::f(int)"), "{}", done.summary());
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
+/// WP-255 review finding: a lookup through the directive finds a namespace alias
+/// declared under `--from` (`ls`). The movers' view precedes the directive (`g`),
+/// and the samples cannot show the stayers' view before it (the nested stayer is
+/// another observer's), so Kiln's witnesses decide. The exact witness is the alias,
+/// which has no unit key (`spec/migrate.md` kind 21, `unkeyed`): the witnesses
+/// cannot show that every lookup through the directive moves, and it is refused.
+#[test]
+fn wp255_a_witness_alias_keeps_the_refusal() {
+    let source = "namespace legacy {
+constexpr int g() { return 1; }
+namespace sub { constexpr int f() { return 7; } }
+namespace ls = legacy::sub;
+}
+using namespace legacy;
+static_assert(ls::f() == 7);
+";
+    let files = [
+        ("use.cpp", source),
+        ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
+    ];
+    let done = converge(
+        "wp255_witness_alias",
+        &files,
+        &[("use.cpp", &[]), ("other.cpp", &[])],
+        "stay legacy::other::stays",
+    );
+    assert!(done.stays("legacy::other::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::sub::f()"), "{}", done.summary());
     wp319_assert_directive_visibility_refused(&done, source);
 }
 
@@ -17102,16 +17282,19 @@ fn rq_t1_raised_keep_va_opt_refuses_crossing() {
 }
 
 /// The raised keep is class D (the declarator-id of a redeclaration, `int
-/// n();`): `refuse(crossing)`, cause `declarative`, never `int
-/// ::legacy::dep_anchor();` inside `namespace legacy`.
+/// n();`): never `int ::legacy::dep_anchor();` inside `namespace legacy`.
+/// WP-252: Kiln gives that declarator landing no rooted spelling, so the site
+/// refuses `uses_disagree` before the `crossing` (cause `declarative`) guard
+/// is reached (`relocate_requalify`'s `rq_t1_claim_raised_keep_declarative`).
 #[test]
-fn rq_t1_raised_keep_declarative_refuses_crossing() {
+fn rq_t1_raised_keep_declarative_refuses() {
     let cpp = raised_cpp("", "int n();", "legacy::local_mover() - 1");
     let files = [("names.def", RAISED_DEF), ("m.cpp", cpp.as_str())];
     let done = converge("rq_t1_raised_decl", &files, &one("m.cpp"), "stay legacy::dep_anchor\n");
-    assert_t1_refused("rq_t1_raised_decl", &done, "crossing");
+    assert_t1_refused("rq_t1_raised_decl", &done, "uses_disagree");
     assert_eq!(engine_text(&done, "names.def"), RAISED_DEF);
-    assert_eq!(t1_count(&done, "m4.rq.t1.declarative"), 1);
+    assert_eq!(t1_count(&done, "m4.rq.refused.uses_disagree"), 1);
+    assert_eq!(t1_count(&done, "m4.rq.pin_none"), 0);
 }
 
 /// The raised keep's chain stringizes the argument (`#n`): legal (design
