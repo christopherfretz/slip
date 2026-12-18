@@ -989,7 +989,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut contests = directive_contests(&edit_set)
             .new_only(&fallback.iter().chain(judge_driver.pair_origins()).cloned().collect());
         contests.sites.retain(|site| !judge_counts.pair_fallback.contains(site));
-        let retries = lookup_retries(&edit_set, &pins.adopted, &pins.retried_openings);
+        let retries = lookup_retries(&edit_set, &pins.adopted);
         let mut deferred = judge::places(&edit_set, &judge_counts.deferred);
         deferred.extend(retries.keys().copied());
         let mut refusal_pins = collect_refusal_pins_deferring(&edit_set, &contests, &deferred);
@@ -1084,7 +1084,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 if !refusal_pins.fallback_grows {
                     pins.pairs.clear();
                     lookup_retries = retries.len() as u64;
-                    pins.retried_openings.extend(retries.into_values().flatten());
                 }
                 let before = fallback.len();
                 fallback.extend(contests.sites);
@@ -1572,7 +1571,6 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
 #[derive(Default)]
 struct RunPins {
     adopted: BTreeSet<Digest>,
-    retried_openings: BTreeSet<Digest>,
     pairs: BTreeSet<Digest>,
     pair_pin_none: bool,
 }

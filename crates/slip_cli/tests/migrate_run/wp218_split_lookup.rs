@@ -184,13 +184,14 @@ fn wp218_reasks_the_lookup_after_the_openings_pin() {
 }
 
 #[test]
-fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
+fn wp218_repeated_opening_refusal_reasks_the_lookup_again() {
     // Place `#include "memory.h"` before `MOVE`'s `CAT(marker_, __LINE__)` paste
     // so Kiln's A7 paste check does not refuse `memory.h` at the opening on
     // round 1. Round 1 refuses the opening on the first `#if 1` conditional
     // envelope (`hold()` stays, pinning only `Tag`), which makes `adl_on_tag(Tag)`
     // stay by ADL in round 2 and turns the second `#if 1` envelope mixed in the
-    // SAME opening, exercising the per-opening one-retry cap.
+    // SAME opening. Its round-2 refusal adds a fresh pin, so the lookup
+    // waits again, and round 3 spells it.
     const HEADER: &str = "#pragma once\n\
 namespace legacy {\n\
 #if 1\n\
@@ -218,10 +219,18 @@ int move_me() { return 3; }\n\
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
     assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(2), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
-    assert!(get_u64(&rounds[1], "pins_added").is_some_and(|n| n >= 3), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(2), "{summary:?}");
+    assert_eq!(rounds.len(), 3, "{summary:?}");
+    assert_eq!(get_u64(&summary, "pins_added"), Some(2), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("+namespace acme::detail"), "{patch}");
+    assert!(patch.contains("::acme::detail::f(::acme::detail::S{})"), "{patch}");
+    let src = root.join("src");
+    let post = clang_runs_fixture(
+        &src.join("m.cpp"),
+        &root.join("post_bin"),
+        Some(&root.join("vfs.json")),
+    );
+    assert_eq!(post, 0, "{patch}");
 }
 
 /// WP-450: a failed post-image parse has no digest mismatch to attribute.

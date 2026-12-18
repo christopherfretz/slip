@@ -4488,7 +4488,9 @@ When a wrapped plan cannot supply a projection, the renderer refuses and pins
 the movers of a paired directive on the declarator's recorded route when that
 pair can be removed by a stay. Without those pins it uses row 111 and leaves
 the image to verification. A refused opening defers the declarator's projection
-and its paired-mover pins until the opening's own refusal is cured. When
+and its paired-mover pins until the opening's own refusal is cured. The
+declarator waits again in every later round whose refusal of that opening
+adds a fresh pin (`spec/landed/migrate/WP-450.md`). When
 another site in the observer can already cure the round, defer paired-mover
 pins and keep any independent pins at the declarator. A namespace-alias
 respelling still prevents the projection.

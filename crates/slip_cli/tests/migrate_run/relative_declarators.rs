@@ -357,3 +357,86 @@ int main() { detail::Box<int> b; detail::Stayer s; return b.get() + detail::twic
     assert!(posts[0].contains("T legacy::detail::twice(T x)"), "{posts:#?}");
     assert!(posts[0].contains("acme::detail::Box<T>::get()"), "{posts:#?}");
 }
+
+/// An opening of `legacy` that refuses in two rounds, each time with a fresh
+/// pin: the policy stays `Buffer`, so its conversion functions, written in one
+/// macro expansion, refuse the cut (`stay_not_honoured`). Round 2 pins
+/// `Stream` for its token-pasted reference (`crossing`), and in round 3 the
+/// same opening refuses again for `Stream`'s conversions.
+const CONVERSIONS: &str = "#pragma once
+struct OpaqueB;
+struct OpaqueS;
+#define CONVERSIONS(T, O) \\
+  inline T *unwrap(O *p) { return reinterpret_cast<T *>(p); } \\
+  inline O *wrap(const T *p) { return reinterpret_cast<O *>(const_cast<T *>(p)); }
+namespace legacy {
+struct Buffer {};
+CONVERSIONS(Buffer, OpaqueB)
+struct Stream {};
+CONVERSIONS(Stream, OpaqueS)
+int unrelated();
+namespace yaml {
+struct Other {};
+}
+}
+";
+
+/// The relative member declarator `yaml::IO::set` waits behind the refused
+/// opening each time it refuses with a fresh pin (rounds 1 and 3), and moves
+/// with `IO` once the opening is cut. Under a one-retry cap the round-3
+/// refusal pinned `IO` instead.
+#[test]
+fn relative_declarator_moves_after_its_opening_refuses_twice() {
+    const IO_H: &str = "#pragma once
+#include \"dep/base.h\"
+namespace legacy {
+namespace yaml {
+struct IO { int set(int x); };
+}
+}
+";
+    const CPP: &str = "#include \"persistent.h\"
+#include \"io.h\"
+#define PASTE(a, b) a##b
+using namespace legacy;
+int yaml::IO::set(int x) { return x - 1; }
+int g() { legacy::PASTE(Str, eam) s; (void)s; return 0; }
+int main() { yaml::IO io; return io.set(1) + g(); }
+";
+    let (patch, report, summary) = split_moving_declarators::run_with_policy_and_verify(
+        "rel-opening-refuses-twice",
+        &[
+            ("dep/base.h", "#pragma once\nnamespace legacy {\nint dep_anchor();\n}\n"),
+            ("persistent.h", CONVERSIONS),
+            ("io.h", IO_H),
+            ("main.cpp", CPP),
+        ],
+        &["main.cpp"],
+        "stay legacy::Buffer\n",
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let rounds = get_field(&summary, "rounds").and_then(Value::as_array).unwrap();
+    let refused = |round: &Value, reason: &str| {
+        get_u64(get_field(round, "sites_by_reason").unwrap(), reason).unwrap_or(0)
+    };
+    assert_eq!(rounds.len(), 4, "{summary:?}");
+    for i in [0, 2] {
+        assert_eq!(refused(&rounds[i], "stay_not_honoured"), 1, "round {}: {summary:?}", i + 1);
+        assert_eq!(
+            get_u64(&rounds[i], "lookup_retries"),
+            Some(1),
+            "round {}: the declarator waits for the opening: {summary:?}",
+            i + 1
+        );
+    }
+    assert_eq!(refused(&rounds[1], "crossing"), 1, "{summary:?}");
+    assert!(rounds.iter().all(|r| refused(r, "declarator_placement_unknown") == 0), "{summary:?}");
+    assert!(
+        patch.contains("-namespace legacy {\n+namespace acme {\n namespace yaml {\n struct IO"),
+        "IO moves:\n{patch}"
+    );
+    // `yaml` names only `acme::yaml` after the move, so the written
+    // relative declarator is kept.
+    assert!(!patch.contains("-int yaml::IO::set"), "{patch}");
+    wp343_verified("rel-opening-refuses-twice", &report, &patch);
+}

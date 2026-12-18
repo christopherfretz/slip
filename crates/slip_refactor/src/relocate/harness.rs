@@ -570,12 +570,12 @@ pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
 /// File-text lookup and declarator-placement refusals to revisit after this
 /// round adopts a pin for their refused opening(s). Every refusing reader must
 /// record the same exact blocker set, and every blocker opening must adopt at
-/// least one fresh pin and not have been retried already. The refusal still
-/// prevents publishing the current image.
+/// least one fresh pin. An opening can block again in a later round: each
+/// retry adopts a fresh pin, and pins only grow, so the retries end. The
+/// refusal still prevents publishing the current image.
 pub fn lookup_retries(
     edit_set: &EditSet,
     adopted: &BTreeSet<Digest>,
-    retried: &BTreeSet<Digest>,
 ) -> BTreeMap<Place, Vec<Digest>> {
     let opening_ids: BTreeSet<_> = edit_set
         .refusals
@@ -592,7 +592,7 @@ pub fn lookup_retries(
             let pins = edit_set.pins_of(PinSite::Range(place))?;
             let file = edit_set.files.get(usize::try_from(place.file).ok()?)?;
             let id = lookup_blocker_id(&file.path, r.lo, r.hi);
-            (pins.iter().any(|pin| !adopted.contains(pin)) && !retried.contains(&id)).then_some(id)
+            pins.iter().any(|pin| !adopted.contains(pin)).then_some(id)
         })
         .collect();
     if opening_ids.is_empty() {
@@ -852,21 +852,24 @@ mod tests {
             first: vec![],
         });
         let empty = BTreeSet::new();
-        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, vec![blocker])]));
-        assert!(lookup_retries(&set, &empty, &BTreeSet::from([blocker])).is_empty());
+        assert_eq!(lookup_retries(&set, &empty), BTreeMap::from([(lookup, vec![blocker])]));
 
+        // The opening refuses again in a later round: one fresh pin retries
+        // again; no fresh pin does not.
         let opening_pins = BTreeSet::from([key(b"a"), key(b"b")]);
-        assert!(lookup_retries(&set, &opening_pins, &empty).is_empty());
+        assert!(lookup_retries(&set, &opening_pins).is_empty());
+        assert_eq!(
+            lookup_retries(&set, &BTreeSet::from([key(b"a")])),
+            BTreeMap::from([(lookup, vec![blocker])]),
+            "a repeated opening refusal with a fresh pin retries again",
+        );
         assert!(
             pins_by_class(&set).spell_keys.contains_key(&key(b"b")),
             "the lookup refusal keeps its ordinary pin",
         );
 
         set.refusals[1].observers = 2;
-        assert!(
-            lookup_retries(&set, &empty, &empty).is_empty(),
-            "an uncovered reader blocks retry"
-        );
+        assert!(lookup_retries(&set, &empty).is_empty(), "an uncovered reader blocks retry");
     }
 
     #[test]
@@ -889,30 +892,30 @@ mod tests {
         set.refusals[1].reason = Reason::SpellRejected;
         let empty = BTreeSet::new();
         set.reports = vec![report(&other.to_string())];
-        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        assert!(lookup_retries(&set, &empty).is_empty());
         set.reports = vec![report(&opening.to_string())];
-        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, vec![opening])]));
+        assert_eq!(lookup_retries(&set, &empty), BTreeMap::from([(lookup, vec![opening])]));
 
         set.refusals[1].macro_site = in_macro(true);
-        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        assert!(lookup_retries(&set, &empty).is_empty());
         set.refusals[1].macro_site = None;
 
         // A non-opening refusal is never a blocker.
         set.refusals[0].reason = Reason::NotOwned;
-        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        assert!(lookup_retries(&set, &empty).is_empty());
 
         // A macro-body opening refusal requires a macro site.
         set.refusals[0].reason = Reason::MacroBody;
         set.refusals[0].macro_site = None;
-        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        assert!(lookup_retries(&set, &empty).is_empty());
 
         set.refusals[0].macro_site = in_macro(true);
-        assert_eq!(lookup_retries(&set, &empty, &empty), BTreeMap::from([(lookup, vec![opening])]));
+        assert_eq!(lookup_retries(&set, &empty), BTreeMap::from([(lookup, vec![opening])]));
 
         // DeclaratorPlacementUnknown also defers behind a macro-body opening
         // refusal, while keeping the EditSet refused.
         set.refusals[1].reason = Reason::DeclaratorPlacementUnknown;
-        let retries = lookup_retries(&set, &empty, &empty);
+        let retries = lookup_retries(&set, &empty);
         assert_eq!(retries, BTreeMap::from([(lookup, vec![opening])]));
         let deferred: BTreeSet<Place> = retries.keys().copied().collect();
         let cured = DirectiveContests::default();
@@ -952,15 +955,9 @@ mod tests {
             first: vec![],
         }];
         let empty = BTreeSet::new();
-        assert_eq!(
-            lookup_retries(&set, &empty, &empty),
-            BTreeMap::from([(lookup, sorted.clone())])
-        );
-        // If either opening was already retried, the site is no longer deferred.
-        assert!(lookup_retries(&set, &empty, &BTreeSet::from([o1])).is_empty());
-        assert!(lookup_retries(&set, &empty, &BTreeSet::from([o2])).is_empty());
+        assert_eq!(lookup_retries(&set, &empty), BTreeMap::from([(lookup, sorted.clone())]));
         // If either opening adds no fresh pin, the site is no longer deferred.
-        assert!(lookup_retries(&set, &BTreeSet::from([d_key]), &empty).is_empty());
+        assert!(lookup_retries(&set, &BTreeSet::from([d_key])).is_empty());
         // If observers disagree on the blocker list, fail closed.
         set.refusals[1].observers = 2;
         set.reports.push(Reported {
@@ -973,7 +970,7 @@ mod tests {
             observers: 1,
             first: vec![],
         });
-        assert!(lookup_retries(&set, &empty, &empty).is_empty());
+        assert!(lookup_retries(&set, &empty).is_empty());
     }
 
     /// A refused set (macro viability §3.5, M-0): `a` is pinned by a macro site

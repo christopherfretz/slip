@@ -301,7 +301,7 @@ int main() {
 }
 
 #[test]
-fn repeated_opening_refusal_caps_declarator_retry_at_one() {
+fn repeated_opening_refusal_retries_declarator_again() {
     const PERSISTENT: &str = "#pragma once
 #define namespace namespace
 #undef namespace
@@ -332,7 +332,7 @@ using namespace legacy;
 void yaml::IO::set(int x) { (void)x; }
 int main() { yaml::IO io; io.set(1); return 0; }
 ";
-    let root = test_root("split-moving-retry-cap");
+    let root = test_root("split-moving-retry-again");
     let summary = run_with_options(
         &root,
         "0",
@@ -348,10 +348,20 @@ int main() { yaml::IO io; io.set(1); return 0; }
         get_u64(&rounds[0], "lookup_retries").is_some_and(|n| n >= 1),
         "declarator defers in round 1: {summary:?}"
     );
-    assert_eq!(
-        get_u64(&rounds[1], "lookup_retries"),
-        Some(0),
-        "retry is strictly capped at one per refused opening: {summary:?}"
+    assert!(
+        get_u64(&rounds[1], "lookup_retries").is_some_and(|n| n >= 1),
+        "the opening refuses again with a fresh pin, so the declarator waits again: {summary:?}"
+    );
+    // A macro named `namespace` leaves no inserted cut safe in this unit,
+    // so once the opening stops refusing, the declarator refuses itself and
+    // pins `IO`.
+    assert!(
+        rounds.iter().any(|r| get_u64(
+            get_field(r, "sites_by_reason").unwrap(),
+            "declarator_placement_unknown"
+        )
+        .is_some()),
+        "{summary:?}"
     );
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("acme::yaml::IO"), "never publishes uncertified edit:\n{patch}");
