@@ -1,0 +1,16 @@
+--- t.cpp
++++ t.cpp
+@@ -1,5 +1,5 @@
+ #include <variant>
+-namespace llvm {
++namespace mason {
+ inline int g() { return 1; }
+ }
+ struct Vis {
+@@ -7,5 +7,5 @@
+ };
+ int use() {
+   std::variant<int> v;
+-  return std::visit(Vis{}, v) + llvm::g();
++  return std::visit(Vis{}, v) + mason::g();
+ }
