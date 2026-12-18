@@ -666,6 +666,43 @@ fn check_tier(rel: &str, r: &Run, l: &str, work: &Path) -> bool {
     true
 }
 
+/// WP-255: the publication gate rejects every revisit7 shape. Each wrong image is
+/// a mismatch with direct findings, and none of them is a dropped nomination Kiln's
+/// directive witnesses clear: the removed and added directives of `s2`, `s5` and
+/// `s8` change their nominee's key, and the aliases of `s3`, `s6` and `s9` are
+/// never cleared (`spec/migrate.md`, publication gate; `spec/verify.md` R1).
+#[test]
+fn wp255_revisit7_nominations_are_not_cleared() {
+    for s in [
+        "s2-using-directive",
+        "s3-namespace-alias",
+        "s5-global-using-directive",
+        "s6-global-alias",
+        "s8-dep-using-directive",
+        "s9-dep-alias",
+    ] {
+        let rel = format!("revisit7/{s}");
+        let work = case_scratch::Scratch::from_root(
+            common::work_root,
+            &format!("verify-wrong-images-wp255-{s}"),
+        )
+        .unwrap();
+        let r = run(&rel, &work);
+        assert_eq!(r.states, ["mismatch"], "{rel}: {r:?}");
+        let bytes = std::fs::read(work.join("rep.json")).expect("the report");
+        let report = json::parse(&bytes).expect("a report");
+        let rows = report.get("not_verified").and_then(Value::as_array).expect("not_verified");
+        assert!(!rows.is_empty(), "{rel}: {r:?}");
+        for row in rows {
+            let n = |k: &str| row.get(k).and_then(Value::as_u64).unwrap_or(0);
+            assert!(n("nominations") > 0, "{rel}: no nomination finding: {row:?}");
+            assert!(n("findings") > n("indeterminate"), "{rel}: no direct finding: {row:?}");
+            assert_eq!(n("nominations_clear"), 0, "{rel}: a cleared nomination: {row:?}");
+        }
+        let _ = std::fs::remove_dir_all(&work);
+    }
+}
+
 /// Copies the tree `from` to `to`.
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("a directory");
