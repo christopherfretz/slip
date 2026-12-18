@@ -1010,6 +1010,172 @@ pub struct DirectiveEntry {
     pub has_more_before_nested: bool,
     /// An earlier keyless member strictly below `nominated`.
     pub before_nested_unkeyed: bool,
+    /// Kiln's witnesses of the directive in this TU (WP-255): the lookups that
+    /// found a declaration under `--from` through it, or why that list is not exact.
+    pub witnesses: DirectiveWitnessRecord,
+}
+
+/// Why Kiln's witness list of a using-directive cannot be exact (WP-255): Kiln's
+/// `DirectiveWitnessUnknown`, whose reasons keep their meaning (Kiln `spec/ast.md`
+/// §18.16.7), by a code of its own on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum DirectiveWitnessGap {
+    NotUsingDirective = 1,
+    NotRecorded = 2,
+    UnrecordedSource = 3,
+    IncompleteRoutes = 4,
+    FailClosedPath = 5,
+    NoRouteEvidence = 6,
+    DependentName = 7,
+    UnresolvedName = 8,
+    Unkeyable = 9,
+    ImplicitLookup = 10,
+    UnrecordedCandidates = 11,
+}
+
+impl DirectiveWitnessGap {
+    /// Every reason, in code order.
+    pub const ALL: [DirectiveWitnessGap; 11] = [
+        DirectiveWitnessGap::NotUsingDirective,
+        DirectiveWitnessGap::NotRecorded,
+        DirectiveWitnessGap::UnrecordedSource,
+        DirectiveWitnessGap::IncompleteRoutes,
+        DirectiveWitnessGap::FailClosedPath,
+        DirectiveWitnessGap::NoRouteEvidence,
+        DirectiveWitnessGap::DependentName,
+        DirectiveWitnessGap::UnresolvedName,
+        DirectiveWitnessGap::Unkeyable,
+        DirectiveWitnessGap::ImplicitLookup,
+        DirectiveWitnessGap::UnrecordedCandidates,
+    ];
+
+    /// The reason's name in counters and reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            DirectiveWitnessGap::NotUsingDirective => "not_using_directive",
+            DirectiveWitnessGap::NotRecorded => "not_recorded",
+            DirectiveWitnessGap::UnrecordedSource => "unrecorded_source",
+            DirectiveWitnessGap::IncompleteRoutes => "incomplete_routes",
+            DirectiveWitnessGap::FailClosedPath => "fail_closed_path",
+            DirectiveWitnessGap::NoRouteEvidence => "no_route_evidence",
+            DirectiveWitnessGap::DependentName => "dependent_name",
+            DirectiveWitnessGap::UnresolvedName => "unresolved_name",
+            DirectiveWitnessGap::Unkeyable => "unkeyable",
+            DirectiveWitnessGap::ImplicitLookup => "implicit_lookup",
+            DirectiveWitnessGap::UnrecordedCandidates => "unrecorded_candidates",
+        }
+    }
+
+    /// The reason with wire code `code`.
+    pub fn from_code(code: u64) -> Option<DirectiveWitnessGap> {
+        DirectiveWitnessGap::ALL.into_iter().find(|g| *g as u64 == code)
+    }
+}
+
+/// Kiln's witness answer for one using-directive of one TU (WP-255), with the
+/// moved set "every declaration under `--from`".
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum DirectiveWitnessRecord {
+    /// Every lookup that found a declaration under `--from` through the
+    /// directive, by what it found: the unit keys (strictly ascending), the
+    /// canonical paths of the namespaces (strictly ascending, each non-empty),
+    /// and whether one had neither (a keyless unit, an alias, a text holder).
+    /// All empty: no lookup did.
+    Exact { keys: Vec<Digest>, namespaces: Vec<Vec<Vec<u8>>>, unkeyed: bool },
+    /// The list is not exact: the reasons of its gaps (non-empty, strictly
+    /// ascending).
+    Unknown { reasons: Vec<DirectiveWitnessGap> },
+}
+
+impl DirectiveWitnessRecord {
+    /// An exact answer with no witness.
+    pub fn none() -> DirectiveWitnessRecord {
+        DirectiveWitnessRecord::Exact { keys: Vec::new(), namespaces: Vec::new(), unkeyed: false }
+    }
+
+    fn validate(&self) -> Result<(), &'static str> {
+        match self {
+            DirectiveWitnessRecord::Exact { keys, namespaces, .. } => {
+                if !is_strictly_ascending(keys) {
+                    return Err("DirectiveWitnessRecord keys are not strictly ascending");
+                }
+                if !is_strictly_ascending(namespaces) {
+                    return Err("DirectiveWitnessRecord namespaces are not strictly ascending");
+                }
+                if !namespaces.iter().all(|p| valid_ns_path(p, false)) {
+                    return Err("DirectiveWitnessRecord namespace path is invalid");
+                }
+            }
+            DirectiveWitnessRecord::Unknown { reasons } => {
+                if reasons.is_empty() {
+                    return Err("DirectiveWitnessRecord unknown without a reason");
+                }
+                if !is_strictly_ascending(reasons) {
+                    return Err("DirectiveWitnessRecord reasons are not strictly ascending");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn encode(&self, enc: &mut Encoder) {
+        match self {
+            DirectiveWitnessRecord::Exact { keys, namespaces, unkeyed } => {
+                enc.uv(1);
+                encode_digests(enc, keys);
+                encode_ns_paths(enc, namespaces);
+                encode_bool(enc, *unkeyed);
+            }
+            DirectiveWitnessRecord::Unknown { reasons } => {
+                enc.uv(2);
+                enc.count(reasons.len());
+                for r in reasons {
+                    enc.uv(*r as u64);
+                }
+            }
+        }
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<DirectiveWitnessRecord, Error> {
+        let tag_at = d.offset();
+        match d.uv()? {
+            1 => {
+                let keys = decode_strict_digests(
+                    d,
+                    "DirectiveWitnessRecord keys are not strictly ascending",
+                )?;
+                let namespaces = decode_strict_ns_paths(
+                    d,
+                    false,
+                    "DirectiveWitnessRecord namespaces are not strictly ascending",
+                )?;
+                let unkeyed = decode_bool(d)?;
+                Ok(DirectiveWitnessRecord::Exact { keys, namespaces, unkeyed })
+            }
+            2 => {
+                let at = d.offset();
+                let n = d.count()?;
+                if n == 0 {
+                    return Err(malformed(at, "DirectiveWitnessRecord unknown without a reason"));
+                }
+                let mut reasons: Vec<DirectiveWitnessGap> = Vec::with_capacity(n.min(16));
+                for _ in 0..n {
+                    let at = d.offset();
+                    let reason = DirectiveWitnessGap::from_code(d.uv()?)
+                        .ok_or_else(|| malformed(at, "unlisted DirectiveWitnessGap code"))?;
+                    if reasons.last().is_some_and(|last| *last >= reason) {
+                        return Err(malformed(
+                            at,
+                            "DirectiveWitnessRecord reasons are not strictly ascending",
+                        ));
+                    }
+                    reasons.push(reason);
+                }
+                Ok(DirectiveWitnessRecord::Unknown { reasons })
+            }
+            _ => Err(malformed(tag_at, "unlisted DirectiveWitnessRecord tag")),
+        }
+    }
 }
 
 /// Fact kind 21 (`FACT_KIND_DIRECTIVES`).
@@ -1053,6 +1219,7 @@ impl DirectivesFact {
                 return Err("DirectiveEntry before_sample keys are not strictly ascending");
             }
             validate_nested_directive_sample(&e.before_nested_sample, e.has_more_before_nested)?;
+            e.witnesses.validate()?;
             if i > 0
                 && (self.entries[i - 1].file_offset, self.entries[i - 1].unit_pos)
                     >= (e.file_offset, e.unit_pos)
@@ -1091,6 +1258,9 @@ impl DirectivesFact {
             encode_digests(&mut enc, &e.before_nested_sample);
             encode_bool(&mut enc, e.has_more_before_nested);
             encode_bool(&mut enc, e.before_nested_unkeyed);
+        }
+        for e in &self.entries {
+            e.witnesses.encode(&mut enc);
         }
         enc.into_bytes()
     }
@@ -1167,6 +1337,7 @@ impl DirectivesFact {
                 before_nested_sample: Vec::new(),
                 has_more_before_nested: false,
                 before_nested_unkeyed: false,
+                witnesses: DirectiveWitnessRecord::none(),
             });
         }
         for entry in &mut entries {
@@ -1182,6 +1353,12 @@ impl DirectivesFact {
             entry.before_nested_sample = before_nested_sample;
             entry.has_more_before_nested = has_more_before_nested;
             entry.before_nested_unkeyed = before_nested_unkeyed;
+        }
+        for entry in &mut entries {
+            let at = d.offset();
+            let witnesses = DirectiveWitnessRecord::decode(&mut d)?;
+            witnesses.validate().map_err(|message| malformed(at, message))?;
+            entry.witnesses = witnesses;
         }
         d.finish()?;
         Ok(DirectivesFact { entries })

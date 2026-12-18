@@ -591,6 +591,20 @@ pub(crate) fn made_by(c: &Counting, e: DeclId) -> Option<usize> {
     chain(c, e, false).and_then(|(_, via)| via.first().copied())
 }
 
+/// The owned entities whose key a rule made ([`made_by`]): the moved
+/// declarations of this image (WP-255), ascending.
+pub(crate) fn moved(c: &Counting) -> Vec<DeclId> {
+    let mut out: Vec<DeclId> = c
+        .entries
+        .iter()
+        .filter(|(_, (_, e))| !e.is_empty() && !e.dep_chain)
+        .map(|(&d, _)| d)
+        .filter(|&d| made_by(c, d).is_some())
+        .collect();
+    out.sort_unstable();
+    out
+}
+
 /// Owned entity `e` has `rebuilt` entries `set` on its declarations'
 /// chains and files, and declarations lying in the rebuilt files `lies`
 /// (WP-118 R6.4: `R(e)`, `D(e)`).

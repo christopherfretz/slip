@@ -2103,6 +2103,8 @@ fn run_decided<R>(
     let (causes, all_causes) = causes(&written);
     let outcome_keys = outcome_keys(&w, &written, &all_causes);
     let nomination_keys = nomination_keys(&written);
+    let nomination_witnesses = nomination_witnesses(&w, &written, &namespace_parts);
+    let directive_nominees = crate::ns_refs::directive_nominees(&w, &written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
     extra_counters(&mut w, &mut counters);
     if let Some(nc) = net_counts {
@@ -2167,6 +2169,8 @@ fn run_decided<R>(
         all_causes,
         outcome_keys,
         nomination_keys,
+        nomination_witnesses,
+        directive_nominees,
         names,
         rule_use,
         kept,
@@ -2471,6 +2475,55 @@ fn nomination_keys(written: &[Written]) -> Vec<(Digest, slip_model::keys::KeyKin
             .or_insert(nominates.then_some(u.kind));
     }
     kinds.into_iter().filter_map(|(key, kind)| kind.map(|kind| (key, kind))).collect()
+}
+
+/// `Output::nomination_witnesses` (WP-255): for each using-directive key
+/// whose reading is not whole (`namespace_parts`), Kiln's witnesses of
+/// every unit of the key, with the owned entities whose key a rule made as
+/// the moved declarations. Kiln answers; nothing here reads a lookup.
+fn nomination_witnesses(
+    w: &Walk<'_>,
+    written: &[Written],
+    parts: &[crate::NamespacePart],
+) -> Vec<(Digest, crate::NominationWitnesses)> {
+    use slip_kiln::kiln::directive_witnesses::{
+        MovedDeclarations, UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
+    };
+    use slip_model::keys::KeyKind;
+    let Some(counting) = w.rule_use.as_ref() else { return Vec::new() };
+    let keys: std::collections::BTreeSet<Digest> = parts.iter().map(|p| p.unit).collect();
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let moved = crate::rule_use::moved(counting);
+    let mut index = UsingDirectiveWitnessIndex::new(w.ast, w.sm, MovedDeclarations::Decls(&moved));
+    let mut out = Vec::new();
+    for key in keys {
+        let mut witnesses = 0u64;
+        let mut reasons = std::collections::BTreeSet::new();
+        // A key with no written directive has no answer: it fails closed.
+        let mut directive = written.iter().any(|u| u.key == key);
+        for u in written.iter().filter(|u| u.key == key) {
+            let Some(d) = u.entity.filter(|_| u.kind == KeyKind::UsingDirective) else {
+                directive = false;
+                continue;
+            };
+            let answer = index.query(d);
+            reasons.extend(slip_kiln::directive_witnesses::gap_reasons(&answer));
+            if let UsingDirectiveWitnesses::Exact(list) = answer {
+                witnesses = witnesses.saturating_add(list.len() as u64);
+            }
+        }
+        let answer = if !directive || !reasons.is_empty() {
+            crate::NominationWitnesses::Unknown(reasons.into_iter().collect())
+        } else if witnesses > 0 {
+            crate::NominationWitnesses::Witnessed(witnesses)
+        } else {
+            crate::NominationWitnesses::Clear
+        };
+        out.push((key, answer));
+    }
+    out
 }
 
 /// [`crate::OutcomeKey::subst_kind`] of a key with an operand unit and no

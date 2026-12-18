@@ -855,6 +855,8 @@ fn post_side(
                 rebuilt: RebuiltOutput::default(),
                 namespace_surplus: Vec::new(),
                 existing_use: slip_model::ExistingUse::default(),
+                // WP-255: Kiln's witnesses for the moved set the rules made.
+                nomination_witnesses: Vec::new(),
                 ..first.clone()
             };
             if !off.rule_use.is_empty()
@@ -864,6 +866,7 @@ fn post_side(
                 || off.rebuilt != RebuiltOutput::default()
                 || !off.namespace_surplus.is_empty()
                 || !off.existing_use.is_empty()
+                || !off.nomination_witnesses.is_empty()
                 || cleared != off
             {
                 return Err("the post-image under its table: rule_use on and off differ".into());

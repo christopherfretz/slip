@@ -490,3 +490,63 @@ fn wp250_nomination_differences_are_counted_by_key_kind() {
     let alias_gone = [(d(3), KeyKind::UsingDirective)];
     assert_eq!(outcome::nominations(&[finding(FindingKind::Changed, 3)], &pre, &alias_gone), 0);
 }
+
+/// WP-255: a dropped nomination is one directive whose key changed with its
+/// reading: a removed pre-image directive and an added post-image one of the same
+/// scope and nominee, paired one to one. A removed and added directive whose
+/// nominee changed (`revisit7/s2`, `s5`, `s8`), an added one with no removed
+/// counterpart or whose reading is whole, and a namespace alias (`s3`, `s6`,
+/// `s9`) are not dropped nominations.
+#[test]
+fn wp255_dropped_directives_pair_by_scope_and_nominee() {
+    let pre = [
+        (d(1), KeyKind::UsingDirective),
+        (d(3), KeyKind::NamespaceAlias),
+        (d(4), KeyKind::UsingDirective),
+        (d(5), KeyKind::UsingDirective),
+        (d(9), KeyKind::UsingDirective),
+    ];
+    let post = [
+        (d(2), KeyKind::UsingDirective),
+        (d(3), KeyKind::NamespaceAlias),
+        (d(4), KeyKind::UsingDirective),
+        (d(6), KeyKind::UsingDirective),
+        (d(7), KeyKind::UsingDirective),
+        (d(8), KeyKind::UsingDirective),
+    ];
+    let nominee = |k: u8, n: &str| (d(k), format!("\0{n}"));
+    // 1 -> 2: `legacy`, dropped. 5 -> 6: `acme::detail::v2` -> `acme::v2` (s2).
+    // 7: `legacy`, added with no removed counterpart left. 8: whole reading.
+    // 9: removed, no added counterpart.
+    let pre_nominees = [nominee(1, "legacy"), nominee(5, "acme::detail::v2"), nominee(9, "x")];
+    let post_nominees =
+        [nominee(2, "legacy"), nominee(6, "acme::v2"), nominee(7, "legacy"), nominee(8, "x")];
+    let findings = [
+        finding(FindingKind::Removed, 1),
+        finding(FindingKind::Added, 2),
+        finding(FindingKind::Changed, 3),
+        finding(FindingKind::Changed, 4),
+        finding(FindingKind::DerivedChanged, 4),
+        finding(FindingKind::Removed, 5),
+        finding(FindingKind::Added, 6),
+        finding(FindingKind::Added, 7),
+        finding(FindingKind::Added, 8),
+        finding(FindingKind::Removed, 9),
+    ];
+    let answered = |k: Digest| k != d(8);
+    let got = outcome::dropped_directives(
+        &findings,
+        (&pre, &pre_nominees),
+        (&post, &post_nominees),
+        answered,
+    );
+    assert_eq!(got, [(d(2), 2), (d(4), 1)]);
+    // Unanswered (a whole reading): not a dropped nomination.
+    let none = outcome::dropped_directives(
+        &findings,
+        (&pre, &pre_nominees),
+        (&post, &post_nominees),
+        |_| false,
+    );
+    assert!(none.is_empty(), "{none:?}");
+}

@@ -424,11 +424,13 @@ fn wp351_relative_target_spelled_by_a_macro_is_kept() {
 /// A target that ends in a namespace alias (`using namespace ls;`, `ls` naming
 /// `legacy::sys`) is not written from the root: its terminal does not find the
 /// nominee itself, so spelling it toward the nominee's holder would name the
-/// alias there. It is kept as written (WP-343's behaviour), and Clang accepts
-/// the image.
+/// alias there. It is kept as written (WP-343's behaviour). WP-255: the alias
+/// `ls` then names only the stayers' part of the split `legacy::sys`, a
+/// difference on a nomination no witness clears (`revisit7/s3`): the gate
+/// rejects the reader and freezes it, so the image has no edit.
 #[test]
-fn wp351_relative_target_through_an_alias_is_kept() {
-    let (patch, _report) = wp343_run(
+fn wp351_relative_target_through_an_alias_is_rejected_by_the_gate() {
+    let (patch, _report, summary) = wp343_run_edited(
         "alias",
         &[
             ("dep/keep.h", DEP),
@@ -443,9 +445,15 @@ fn wp351_relative_target_through_an_alias_is_kept() {
             ),
         ],
         &["a.cpp"],
+        false,
     );
-    assert!(!patch.contains("using namespace ::legacy"), "{patch}");
-    assert!(patch.contains("\n using namespace ls;\n"), "{patch}");
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
+    let gate = get_field(&rounds[0], "publication").expect("round 1's stop was gated");
+    let Some(Value::Array(rejected)) = get_field(gate, "rejected") else { panic!("{gate:?}") };
+    let mains: Vec<_> = rejected.iter().filter_map(|r| get_str(r, "main")).collect();
+    assert!(mains.len() == 1 && mains[0].ends_with("/a.cpp"), "{gate:?}");
+    assert_eq!(get_u64(gate, "nomination_only"), Some(0), "{gate:?}");
+    assert!(!patch.contains("a.cpp"), "{patch}");
 }
 
 /// Both directives in a header whose second includer sees only the moving part
