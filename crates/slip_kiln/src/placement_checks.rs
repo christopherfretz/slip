@@ -13,8 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use kiln_driver::WitnessOpening;
 use kiln_driver::{
-    AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, InstanceKey,
-    ObservedObligation, ObservedPlacement, PlacementHazard, PlacementHazardArm, PlacementSite,
+    A7PasteProductPolicy, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts,
+    InstanceKey, ObservedObligation, ObservedPlacement, PlacementHazard, PlacementHazardArm,
+    PlacementSite,
 };
 use kiln_source::{FileId, Loc};
 use slip_model::Digest;
@@ -368,6 +369,20 @@ fn bind_file(unit: &Unit<'_>, enc: &mut Encoder, file: FileId) -> Option<()> {
     Some(())
 }
 
+/// Slip's A7 gate on a Kiln answer: a paste-product receipt is admitted
+/// only under discovery, or when every product is on the closed allowlist.
+/// An answer without plain products needs no allowlist.
+pub(crate) fn paste_products_admitted(
+    policy: &A7PasteProductPolicy,
+    products: &AssumedPasteProducts,
+) -> bool {
+    products.known().is_none_or(|names| match policy {
+        A7PasteProductPolicy::DiscoverAll => true,
+        A7PasteProductPolicy::Allowlist(allowed) => names.is_subset(allowed),
+        A7PasteProductPolicy::Off => false,
+    })
+}
+
 pub(crate) fn admit(
     unit: &Unit<'_>,
     policy: Policy<'_>,
@@ -413,6 +428,26 @@ pub(crate) fn admit(
 
 #[cfg(test)]
 mod tests {
+    /// WP-224: Slip admits an A7 receipt only inside the closed allowlist
+    /// (or while discovering), never with A7 off.
+    #[test]
+    fn a7_receipt_gate_admits_only_allowlisted_products() {
+        let receipt = |names: &[&str]| {
+            AssumedPasteProducts::Known(names.iter().map(|&n| n.to_owned()).collect())
+        };
+        let allow = |names: &[&str]| {
+            A7PasteProductPolicy::Allowlist(names.iter().map(|&n| n.to_owned()).collect())
+        };
+        let none = AssumedPasteProducts::None;
+        assert!(paste_products_admitted(&A7PasteProductPolicy::Off, &none));
+        assert!(paste_products_admitted(&allow(&[]), &none));
+        assert!(!paste_products_admitted(&A7PasteProductPolicy::Off, &receipt(&["P"])));
+        assert!(paste_products_admitted(&A7PasteProductPolicy::DiscoverAll, &receipt(&["P"])));
+        assert!(paste_products_admitted(&allow(&["P", "Q"]), &receipt(&["P"])));
+        assert!(!paste_products_admitted(&allow(&["P"]), &receipt(&["P", "Q"])));
+        assert!(!paste_products_admitted(&allow(&[]), &receipt(&["P"])));
+    }
+
     use kiln_driver::WaivedArmTarget;
     use slip_model::Phase;
 

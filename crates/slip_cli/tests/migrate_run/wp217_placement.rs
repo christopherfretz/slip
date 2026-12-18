@@ -163,97 +163,114 @@ fn placement_a6_rechecks_the_qualified_member_facts() {
     assert_a6_arm_closure(false, true, true, conditional);
 }
 
-/// WP-224, A7 end to end with a gtest-like paste (`suite##_##name##_Test`).
-/// The pasted class name is Kiln's A7 receipt. It is allowed only when
-/// Kiln's `macro_name_status` answers `Absent` in every command, including
-/// `other.cpp`, which never enters `edit.cpp`. Then the cut is admitted on
-/// A7, the edit is published and every configuration compiles on the image.
-/// One command that defines the product, on its command line or in its
-/// text, refuses it for the whole database; without the opt-in the summary
-/// has no `a7` section and nothing relies on A7.
-#[test]
-fn placement_a7_requires_paste_product_absence_in_every_command() {
-    let root = test_root("placement-a7");
-    let source = root.join("edit.cpp");
-    let other = root.join("other.cpp");
+const A7_REST: &str = "namespace legacy {\nint move() { return 1; }\nnamespace {\n\
+                       int stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
+                       int main() { return legacy::move() + legacy::stay() + legacy::other() - 6; }\n";
+
+/// One closed-world run of `edit.cpp` (`source`) and `other.cpp` (`other`,
+/// compiled with `flag`) with `--placement-assumptions`, and A7 when `a7`.
+/// Every configuration must compile on the published image.
+fn a7_run(label: &str, files: &[(&str, &str)], flag: Option<&str>, a7: bool) -> (Value, String) {
+    let root = test_root(&format!("placement-a7-{label}"));
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    for (name, text) in files {
+        fs::write(src.join(name), text).unwrap();
+    }
+    let source = src.join("edit.cpp");
+    let other = src.join("other.cpp");
     let db = root.join("compile_commands.json");
     let policy = root.join("policy");
-    fs::write(
-        &source,
-        "#define WP224_CLASS_NAME_(suite, name) suite##_##name##_Test\n\
-         #define WP224_TEST(suite, name) struct WP224_CLASS_NAME_(suite, name) { int n; }\n\
-         WP224_TEST(Paste, Works);\n\
-         namespace legacy {\nint move() { return 1; }\nnamespace {\n\
-         int stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
-         int main() { return legacy::move() + legacy::stay() + legacy::other() - 6; }\n",
-    )
-    .unwrap();
     fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
-    let product = "Paste_Works_Test";
+    write_commands(&src, &db, [(source.as_path(), None), (other.as_path(), flag)]);
+    let store = root.join("store");
+    let summary = root.join("summary.json");
+    let patch = root.join("change.patch");
+    let vfs = root.join("vfs.json");
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--closed-world",
+        "--placement-assumptions",
+    ]);
+    for (flag, path) in [
+        ("--db", db.as_path()),
+        ("--owned", src.as_path()),
+        ("--policy", policy.as_path()),
+        ("--store", store.as_path()),
+        ("--summary", summary.as_path()),
+        ("--patch", patch.as_path()),
+        ("--vfs", vfs.as_path()),
+    ] {
+        args.extend([flag.into(), path.as_os_str().to_owned()]);
+    }
+    if a7 {
+        args.push("--placement-paste-products".into());
+    }
+    let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
+    let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+    let patch = fs::read_to_string(patch).unwrap_or_default();
+    // Whatever moved, every configuration compiles on the image.
+    for (file, flag) in [(&source, None), (&other, flag)] {
+        let mut clang = oracle::oracle().compile();
+        clang.args(["-std=c++17", "-fsyntax-only"]).args(flag);
+        if vfs.is_file() {
+            clang.arg("-ivfsoverlay").arg(&vfs);
+        }
+        let out = clang.arg(file).output().unwrap();
+        assert!(out.status.success(), "{label}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    (report, patch)
+}
 
+/// Whether some round's published edit relied on Kiln's A7 answer.
+fn used_a7(report: &Value) -> bool {
+    get_field(report, "rounds").unwrap().as_array().unwrap().iter().any(|round| {
+        get_field(round, "placement_assumptions")
+            .is_some_and(|used| get_field(used, "A7-paste-products").is_some())
+    })
+}
+
+/// WP-224, A7 end to end. The pasted name `WP224_FATAL` is Kiln's A7
+/// receipt for the cuts of `edit.cpp`. It is allowed only when Kiln's
+/// `macro_name_status` answers `Absent` in every command, including
+/// `other.cpp`, which never enters `edit.cpp`: then an edit is published
+/// on Kiln's A7 answer and every configuration compiles on the image. One
+/// command that defines the name, on its command line or in its text,
+/// refuses it for the whole database. Without the opt-in the summary has no
+/// `a7` section and nothing relies on A7.
+#[test]
+fn placement_a7_requires_paste_product_absence_in_every_command() {
+    let edit = format!(
+        "#ifndef WP224_PASTE\n#define WP224_PASTE(x) WP224_##x\n#endif\n\
+         int WP224_PASTE(FATAL);\n{A7_REST}"
+    );
+    let product = "WP224_FATAL";
     for (label, a7, flag, defines, allowed) in [
         ("absent", true, None, false, true),
-        ("command-line", true, Some("-DPaste_Works_Test=17"), false, false),
+        ("command-line", true, Some("-DWP224_FATAL=17"), false, false),
         ("defining-command", true, None, true, false),
         ("off", false, None, false, false),
     ] {
-        let text = if defines { "#define Paste_Works_Test 1\n" } else { "" };
-        fs::write(&other, format!("{text}int unrelated();\n")).unwrap();
-        write_commands(&root, &db, [(source.as_path(), None), (other.as_path(), flag)]);
-        let store = root.join(format!("{label}-store"));
-        let summary = root.join(format!("{label}-summary.json"));
-        let patch = root.join(format!("{label}.patch"));
-        let vfs = root.join(format!("{label}-vfs.json"));
-        let mut args = os(&[
-            "migrate",
-            "run",
-            "--from",
-            "legacy",
-            "--to",
-            "acme",
-            "-j",
-            "1",
-            "--closed-world",
-            "--placement-assumptions",
-        ]);
-        for (flag, path) in [
-            ("--db", db.as_path()),
-            ("--owned", root.as_ref()),
-            ("--policy", policy.as_path()),
-            ("--store", store.as_path()),
-            ("--summary", summary.as_path()),
-            ("--patch", patch.as_path()),
-            ("--vfs", vfs.as_path()),
-        ] {
-            args.extend([flag.into(), path.as_os_str().to_owned()]);
-        }
-        if a7 {
-            args.push("--placement-paste-products".into());
-        }
-        let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
-        assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
-        let report = json::parse(&fs::read(summary).unwrap()).unwrap();
-        let assumptions = get_field(&report, "assumptions").unwrap();
-        let used_a7 = get_field(&report, "rounds").unwrap().as_array().unwrap().iter().any(|r| {
-            get_field(r, "placement_assumptions")
-                .is_some_and(|used| get_field(used, "A7-paste-products").is_some())
-        });
-        assert_eq!(used_a7, allowed, "{label}: {}", json::write_pretty(&report).unwrap());
-        let patch = fs::read_to_string(patch).unwrap_or_default();
+        let other = if defines {
+            "#define WP224_FATAL 1\nint unrelated();\n"
+        } else {
+            "int unrelated();\n"
+        };
+        let (report, patch) = a7_run(label, &[("edit.cpp", &edit), ("other.cpp", other)], flag, a7);
+        assert_eq!(used_a7(&report), allowed, "{label}: {}", json::write_pretty(&report).unwrap());
         if allowed {
             assert!(patch.contains("acme::move()"), "{label}: {patch}");
             assert!(patch.contains("namespace legacy { namespace {"), "{label}: {patch}");
         }
-        // Whatever moved, every configuration compiles on the image.
-        for (file, flag) in [(&source, None), (&other, flag)] {
-            let mut clang = oracle::oracle().compile();
-            clang.args(["-std=c++17", "-fsyntax-only"]).args(flag);
-            if vfs.is_file() {
-                clang.arg("-ivfsoverlay").arg(&vfs);
-            }
-            let out = clang.arg(file).output().unwrap();
-            assert!(out.status.success(), "{label}: {}", String::from_utf8_lossy(&out.stderr));
-        }
+        let assumptions = get_field(&report, "assumptions").unwrap();
         let Some(a7_report) = get_field(assumptions, "a7") else {
             assert!(!a7, "{label}: {assumptions:?}");
             continue;
@@ -273,6 +290,40 @@ fn placement_a7_requires_paste_product_absence_in_every_command() {
             assert!(reason.starts_with("present:") && reason.contains(kind), "{label}: {reason}");
         }
     }
+}
+
+/// Known limit, pinned at today's Kiln answer: a paste made inside an inner
+/// macro that the invoked macro's replacement list calls (the gtest shape,
+/// `TEST` -> `GTEST_TEST_` -> `GTEST_TEST_CLASS_NAME_(a, b)` = `a##_##b##_Test`)
+/// gets no A7 receipt even under `DiscoverAll`: Kiln refuses the cut at
+/// step 7 with `R2UnstableMacro` `UnknownText` at the invocation. Pending
+/// Kiln request: an A7 receipt (`Known({"Paste_Test"})`) for the nested
+/// paste. When Kiln closes it this test fails and is flipped to expect the
+/// receipt and an edit published on A7.
+#[test]
+fn placement_a7_nested_paste_gets_no_receipt_yet() {
+    let header = "#ifndef WP224_GTEST_H\n#define WP224_GTEST_H\n#define WP224_CN(s) s##_Test\n\
+                  #define WP224_TEST(s) int WP224_CN(s)\n#endif\n";
+    let edit = format!("#include \"gtest.h\"\nWP224_TEST(Paste);\n{A7_REST}");
+    let (report, _) = a7_run(
+        "nested",
+        &[("gtest.h", header), ("edit.cpp", &edit), ("other.cpp", "int unrelated();\n")],
+        None,
+        true,
+    );
+    let assumptions = get_field(&report, "assumptions").unwrap();
+    let a7 = get_field(assumptions, "a7").unwrap();
+    assert_eq!(get_field(a7, "discovered").unwrap().as_array().unwrap(), &[], "{a7:?}");
+    assert!(!used_a7(&report));
+    // Kiln's step-7 finding at the invocation, as the A8 answer that
+    // admits the cut on `edit.cpp` alone carries it.
+    let hazards = get_field(get_field(assumptions, "a8").unwrap(), "hazards").unwrap();
+    assert!(
+        hazards.as_array().unwrap().iter().any(|row| get_str(row, "record").is_some_and(|r| {
+            r.starts_with("R2UnstableMacro UnknownText ") && r.contains("edit.cpp:2@19-29")
+        })),
+        "{hazards:?}"
+    );
 }
 
 /// Both commands read the same header and cut. The active command executes the

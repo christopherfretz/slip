@@ -975,12 +975,8 @@ impl<'r> Unit<'r> {
         arms: &AssumedObservedArms,
         products: &AssumedPasteProducts,
     ) -> bool {
-        if let Some(names) = products.known() {
-            match &options.a7 {
-                A7PasteProductPolicy::DiscoverAll => {}
-                A7PasteProductPolicy::Allowlist(allowed) if names.is_subset(allowed) => {}
-                _ => return false,
-            }
+        if !crate::placement_checks::paste_products_admitted(&options.a7, products) {
+            return false;
         }
         let discover_a5 = matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll);
         let discover_a7 = matches!(options.a7, A7PasteProductPolicy::DiscoverAll);
