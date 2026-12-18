@@ -227,6 +227,48 @@ fn wp253_shadow_name_pins_when_a_trusted_declarator_refuses_otherwise() {
     assert!(classes.iter().any(|c| c == "shadow_declined"), "{classes:?}");
 }
 
+/// The same `a & b`, its second candidate brought by `using mid::operator&;`,
+/// which trusts the shadow of the captured `ENABLE2` declarator in `mid`. That
+/// declarator refuses `macro_body`, so `using mid::operator&;` is declined in
+/// turn (`shadow_declined`): it is retried itself, its only declarator being
+/// curable, but `a & b`, which trusted it, is not, and pins in round 1
+/// (`spec/migrate.md` §11.4 A-applied).
+#[test]
+fn wp253_shadow_name_pins_when_a_trusted_declarator_is_declined_in_turn() {
+    let root = test_root("wp253-declined-in-turn");
+    let src = "#define ENABLE(acme) using ::legacy::detail::operator&;\n\
+               #define ENABLE2(acme) using ::legacy::other::operator&;\n\
+               namespace legacy {\nnamespace detail {\n\
+               template<class E> E operator&(E a, E b) { return E(int(a) & int(b)); }\n}\n\
+               namespace other {\nstruct Tag { int v; };\n\
+               inline Tag operator&(Tag a, Tag) { return a; }\n}\n\
+               namespace mid {\nENABLE2(x)\n}\n\
+               ENABLE(x)\nusing mid::operator&;\n\
+               enum class Flags { A = 1, B = 2 };\n\
+               template<class T> struct Map {\n  \
+               bool has(T a, T b) const { return int(a & b) != 0; }\n};\n}\n\
+               int main() { legacy::Map<legacy::Flags> m; \
+               return m.has(legacy::Flags::A, legacy::Flags::B); }\n";
+    let summary = run_with_options(&root, "4", src, "", &[], &[]);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let first = &rounds(&summary)[0];
+    let reasons = site_reasons(&root, 1);
+    assert_eq!(
+        reasons,
+        ["macro_body", "macro_body", "shadow_declined", "shadow_declined"],
+        "{reasons:?}"
+    );
+    let declined = sites_of(&root, 1, "shadow_declined");
+    let [declarator, name] = declined.as_slice() else { panic!("{declined:?}") };
+    assert!(declarator.contains("\tlegacy::other::operator&("), "{declarator}");
+    assert!(name.contains("\tlegacy::Map\t"), "{name}");
+    // Only the declarator is retried; the name pins its holder.
+    assert_eq!(get_u64(first, "lookup_retries"), Some(1), "{summary:?}");
+    assert!(get_u64(first, "pins_added").unwrap() > 2, "{summary:?}");
+    let classes = pin_classes(&root, 1);
+    assert!(classes.iter().any(|c| c == "shadow_declined"), "{classes:?}");
+}
+
 /// `legacy::sort(r, lambda)` among four overload templates, in a header two
 /// units read: the planner refuses it `anchor_unnamed`, the hand-off to the
 /// judge's post check.
