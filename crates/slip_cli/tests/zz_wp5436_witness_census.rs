@@ -6,12 +6,12 @@
 //! - `qualified`: `Out` after the qualified declarator-id `P::print`, found in
 //!   `legacy` (was `gap.no_route_evidence`).
 
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
-#[path = "../../../tests/common/scratch.rs"]
-mod case_scratch;
 
 use std::ffi::OsString;
 use std::fs;
