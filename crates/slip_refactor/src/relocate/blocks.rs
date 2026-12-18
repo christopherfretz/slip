@@ -1505,8 +1505,8 @@ fn refuse_receipt_movers<L: BasisPartLoader>(
 }
 
 /// Whether `d`'s name is one a reference names it by from its namespace: it
-/// is declared in a namespace, or in a class or enumeration that is (not a
-/// parameter or a function's local).
+/// is declared in a namespace, or in a class (template) or enumeration that
+/// is, not as a function's parameter or local.
 fn names_by_scope(ast: &Ast, d: DeclId) -> bool {
     let mut cur = d;
     for _ in 0..256 {
@@ -1514,6 +1514,7 @@ fn names_by_scope(ast: &Ast, d: DeclId) -> bool {
         match ast.decls.get(parent).kind() {
             DeclKind::Namespace | DeclKind::TranslationUnit => return true,
             DeclKind::CXXRecord
+            | DeclKind::ClassTemplate
             | DeclKind::ClassTemplateSpecialization
             | DeclKind::ClassTemplatePartialSpecialization
             | DeclKind::Enum

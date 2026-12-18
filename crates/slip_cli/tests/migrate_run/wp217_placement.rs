@@ -370,12 +370,56 @@ fn placement_a7_receipt_naming_a_mover_keeps_it() {
     assert_gate_verified("receipt-mover", report);
 }
 
+/// The receipt check (as `placement_a7_receipt_naming_a_mover_keeps_it`)
+/// reaches past a unit's own name: a receipt name that names a member of a
+/// moved class keeps the class, and one that names a namespace under
+/// `--from` keeps every mover under it. Each is the only refusal of round
+/// one; round two keeps the named mover in `legacy`, moves `other`, and the
+/// gate verifies the image.
+#[test]
+fn placement_a7_receipt_naming_a_member_or_namespace_keeps_its_movers() {
+    let rest = "namespace legacy {\nstruct Box { int get() { return 1; } };\n\
+                namespace inner { int f() { return 2; } }\nnamespace {\n\
+                int stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
+                int main() { return legacy::Box().get() + legacy::inner::f() + legacy::stay() \
+                + legacy::other() - 8; }\n";
+    for (name, kept, moved) in
+        [("get", "legacy::Box", "acme::inner::f()"), ("inner", "legacy::inner::f()", "acme::Box()")]
+    {
+        let (run, a7) = nested_test_run_with(&format!("receipt-{name}"), name, rest);
+        let report = &run.report;
+        let discovered: Vec<_> = get_field(&a7, "discovered")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|r| get_str(r, "name"))
+            .collect();
+        assert_eq!(discovered, [name.to_owned(), format!("{name}_Test")], "{a7:?}");
+        let first = &rounds(report)[0];
+        let refused = get_field(first, "block_refusals").unwrap().as_object().unwrap();
+        let refused: Vec<&str> = refused.iter().map(|(reason, _)| reason.as_str()).collect();
+        assert_eq!(refused, ["pasted"], "{name}: {first:?}");
+        let site = run.pins.lines().find(|l| l.starts_with("site\tsite_refused\tpasted\t"));
+        let site = site.unwrap_or_else(|| panic!("{name}: {}", run.pins));
+        assert!(site.contains(&format!("\t{kept}\t")), "{name}: {site}");
+        assert!(run.patch.contains("acme::other()"), "{name}: {}", run.patch);
+        assert!(run.patch.contains(moved), "{name}: {}", run.patch);
+        assert_gate_verified(name, report);
+    }
+}
+
 /// One [`a7_run`] of the gtest shape (a nested paste forwarding `name`)
 /// before [`A7_REST`], A7 on, and its `a7` report section.
 fn nested_test_run(label: &str, name: &str) -> (A7Run, Value) {
+    nested_test_run_with(label, name, A7_REST)
+}
+
+/// [`nested_test_run`] with `rest` after the invocation.
+fn nested_test_run_with(label: &str, name: &str, rest: &str) -> (A7Run, Value) {
     let header = "#ifndef WP224_GTEST_H\n#define WP224_GTEST_H\n#define WP224_CN(s) s##_Test\n\
                   #define WP224_TEST(s) int WP224_CN(s)\n#endif\n";
-    let edit = format!("#include \"gtest.h\"\nWP224_TEST({name});\n{A7_REST}");
+    let edit = format!("#include \"gtest.h\"\nWP224_TEST({name});\n{rest}");
     let run = a7_run(
         label,
         &[("gtest.h", header), ("edit.cpp", &edit), ("other.cpp", "int unrelated();\n")],
