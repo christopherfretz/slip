@@ -15994,13 +15994,15 @@ static_assert(f(1) == 7);
 }
 
 /// WP-255 review finding: a lookup through the directive finds a namespace alias
-/// declared under `--from` (`ls`). Kiln's exact witness is the alias, which has no
-/// unit key (`spec/migrate.md` kind 21, `unkeyed`), so the witnesses cannot show
-/// that every lookup through the directive moves, and the samples cannot show the
-/// stayers' view before it (the nested stayer is another observer's): refused.
+/// declared under `--from` (`ls`). The movers' view precedes the directive (`g`),
+/// and the samples cannot show the stayers' view before it (the nested stayer is
+/// another observer's), so Kiln's witnesses decide. The exact witness is the alias,
+/// which has no unit key (`spec/migrate.md` kind 21, `unkeyed`): the witnesses
+/// cannot show that every lookup through the directive moves, and it is refused.
 #[test]
 fn wp255_a_witness_alias_keeps_the_refusal() {
     let source = "namespace legacy {
+constexpr int g() { return 1; }
 namespace sub { constexpr int f() { return 7; } }
 namespace ls = legacy::sub;
 }
