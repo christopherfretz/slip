@@ -3,10 +3,11 @@
 use std::path::Path;
 
 use slip_model::Shard;
+use slip_model::overlay::HeadMember;
 
 use super::{
-    Access, BasisRoot, Digest, Phase, Store, Value, fs, get_field, get_str, json, oracle, os,
-    run_slip_env, test_root,
+    Access, BasisRoot, Digest, Object, Overlay, Phase, Store, Value, fs, get_field, get_str, json,
+    oracle, os, run_slip_env, test_root,
 };
 
 #[test]
@@ -167,10 +168,20 @@ const A7_REST: &str = "namespace legacy {\nint move() { return 1; }\nnamespace {
                        int stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
                        int main() { return legacy::move() + legacy::stay() + legacy::other() - 6; }\n";
 
+/// What one [`a7_run`] published: the summary, the patch, the overlay's head
+/// obligations (each the spellings of its members) and the store's first
+/// `pins-explain` (empty when the first round pinned nothing).
+struct A7Run {
+    report: Value,
+    patch: String,
+    heads: Vec<Vec<String>>,
+    pins: String,
+}
+
 /// One closed-world run of `edit.cpp` (`source`) and `other.cpp` (`other`,
 /// compiled with `flag`) with `--placement-assumptions`, and A7 when `a7`.
 /// Every configuration must compile on the published image.
-fn a7_run(label: &str, files: &[(&str, &str)], flag: Option<&str>, a7: bool) -> (Value, String) {
+fn a7_run(label: &str, files: &[(&str, &str)], flag: Option<&str>, a7: bool) -> A7Run {
     let root = test_root(&format!("placement-a7-{label}"));
     let src = root.join("src");
     fs::create_dir(&src).unwrap();
@@ -227,7 +238,16 @@ fn a7_run(label: &str, files: &[(&str, &str)], flag: Option<&str>, a7: bool) -> 
         let out = clang.arg(file).output().unwrap();
         assert!(out.status.success(), "{label}: {}", String::from_utf8_lossy(&out.stderr));
     }
-    (report, patch)
+    let heads = get_str(&report, "overlay").map_or_else(Vec::new, |id| {
+        let id = Digest::from_hex(id).unwrap();
+        let from = Store::open(&store, Access::Shared).unwrap();
+        let bytes = from.read_object(Object::Overlay, &id).unwrap().unwrap();
+        let overlay = Overlay::from_bytes(&bytes).unwrap();
+        let spelled = |m: &HeadMember| String::from_utf8(m.ident.clone()).unwrap();
+        overlay.heads.iter().map(|h| h.members.iter().map(spelled).collect()).collect()
+    });
+    let pins = fs::read_to_string(store.join("pins-explain.1")).unwrap_or_default();
+    A7Run { report, patch, heads, pins }
 }
 
 /// Whether some round's published edit relied on Kiln's A7 answer.
@@ -264,7 +284,8 @@ fn placement_a7_requires_paste_product_absence_in_every_command() {
         } else {
             "int unrelated();\n"
         };
-        let (report, patch) = a7_run(label, &[("edit.cpp", &edit), ("other.cpp", other)], flag, a7);
+        let A7Run { report, patch, .. } =
+            a7_run(label, &[("edit.cpp", &edit), ("other.cpp", other)], flag, a7);
         assert_eq!(used_a7(&report), allowed, "{label}: {}", json::write_pretty(&report).unwrap());
         if allowed {
             assert!(patch.contains("acme::move()"), "{label}: {patch}");
@@ -305,7 +326,7 @@ fn placement_a7_nested_paste_gets_no_receipt_yet() {
     let header = "#ifndef WP224_GTEST_H\n#define WP224_GTEST_H\n#define WP224_CN(s) s##_Test\n\
                   #define WP224_TEST(s) int WP224_CN(s)\n#endif\n";
     let edit = format!("#include \"gtest.h\"\nWP224_TEST(Paste);\n{A7_REST}");
-    let (report, _) = a7_run(
+    let A7Run { report, .. } = a7_run(
         "nested",
         &[("gtest.h", header), ("edit.cpp", &edit), ("other.cpp", "int unrelated();\n")],
         None,
@@ -324,6 +345,155 @@ fn placement_a7_nested_paste_gets_no_receipt_yet() {
         })),
         "{hazards:?}"
     );
+}
+
+/// `legacy::move`, which moves, in an owned header that `edit.cpp` includes.
+const PASTE_LEGACY_H: &str = "#ifndef LEGACY_H\n#define LEGACY_H\nnamespace legacy {\ninline int move() { return 1; }\n}\n#endif\n";
+
+/// The use of a paste product and the cut of [`A7_REST`]'s shape after it.
+const PASTE_USE: &str = "int call() { return CALL(mo); }\nnamespace legacy {\nnamespace {\n\
+                         int stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
+                         int main() { return call() + legacy::stay() + legacy::other() - 6; }\n";
+
+/// One [`a7_run`] of a paste product `legacy::move` formed by `macros`
+/// (written in `edit.cpp`, or in the owned `macros.h` when `in_header`), the
+/// use `CALL(mo)` in `edit.cpp`, and its invocation's `line@lo-hi` in Kiln's
+/// hazard records.
+fn paste_run(label: &str, macros: &str, in_header: bool, a7: bool) -> (A7Run, String) {
+    let header = format!("#ifndef MACROS_H\n#define MACROS_H\n{macros}#endif\n");
+    let head = if in_header { "#include \"macros.h\"\n" } else { macros };
+    let edit = format!("#include \"legacy.h\"\n{head}{PASTE_USE}");
+    let lo = edit.find("CALL(mo)").unwrap();
+    let at = format!("edit.cpp:{}@{lo}-{}", edit[..lo].matches('\n').count() + 1, lo + 4);
+    let mut files = vec![
+        ("legacy.h", PASTE_LEGACY_H),
+        ("edit.cpp", edit.as_str()),
+        ("other.cpp", "int unrelated();\n"),
+    ];
+    if in_header {
+        files.push(("macros.h", header.as_str()));
+    }
+    (a7_run(label, &files, None, a7), at)
+}
+
+/// The rounds of a run's summary.
+fn rounds(report: &Value) -> &[Value] {
+    get_field(report, "rounds").unwrap().as_array().unwrap()
+}
+
+/// The last round published an image that Slip's own publication gate
+/// checked (`slip verify` of the image) and that no reader rejected.
+fn assert_gate_verified(label: &str, report: &Value) {
+    let last = rounds(report).last().unwrap();
+    assert_eq!(get_str(last, "edit_set_state"), Some("accepted"), "{label}: {last:?}");
+    let gate = get_field(last, "publication").unwrap_or_else(|| panic!("{label}: {last:?}"));
+    assert_eq!(get_field(gate, "checked"), Some(&Value::Bool(true)), "{label}: {gate:?}");
+    assert_eq!(get_field(gate, "rejected").unwrap().as_array().unwrap(), &[], "{label}: {gate:?}");
+    assert_eq!(get_str(report, "stop_reason"), Some("refusal_free"), "{label}");
+}
+
+/// No round relied on a placement assumption beyond A8, and the run's A7
+/// section, when requested, discovered no paste product.
+fn assert_no_a7_receipt(label: &str, report: &Value, a7: bool) {
+    assert!(!used_a7(report), "{label}");
+    let assumptions = get_field(report, "assumptions").unwrap();
+    match get_field(assumptions, "a7") {
+        Some(section) => {
+            assert!(a7, "{label}: A7 off writes no a7 section: {section:?}");
+            let discovered = get_field(section, "discovered").unwrap().as_array().unwrap();
+            assert_eq!(discovered, &[], "{label}: {section:?}");
+        }
+        None => assert!(!a7, "{label}: {assumptions:?}"),
+    }
+}
+
+/// The paste-product contract (WP-224): an A7 receipt lists every name a
+/// paste can form, a superset, and Kiln checks none of them against the move
+/// plan. What keeps a moved entity from dangling behind a paste is Slip's own
+/// requalification and verify, never the receipt. Nested paste:
+/// `CALL(mo)` forms `legacy::move` with `CN(s) s##ve` inside `CALL`'s
+/// `legacy::CN(s)()`. The whole name has no single replacement-list range
+/// (Kiln's written range of `move` is made by `##`), so the row is class X
+/// (`Classifier::body_site` gives no site) and requalification refuses it
+/// `macro_body` at the `CALL` invocation (`x_arm`: the leader `legacy` is
+/// replacement-list text). The refusal pins `legacy::move()` in round one,
+/// round two keeps it in `legacy` and moves the rest, and the publication
+/// gate verifies the image: `call()` still resolves. (Without that refusal,
+/// round one moves `legacy::move` past the unchanged macro and the gate's
+/// verify rejects `edit.cpp`, so nothing dangling publishes either way; this
+/// test pins the refusal.) Same with the macros in a header, and A7 changes
+/// nothing: today Kiln gives no receipt for the nested paste
+/// (`R2UnstableMacro` `UnknownText` at the invocation, waived by A8 on
+/// `edit.cpp`, as for `placement_a7_nested_paste_gets_no_receipt_yet`). When
+/// Kiln gives one, the receipt assertions flip; the refusal stays.
+#[test]
+fn placement_nested_paste_product_of_a_mover_is_refused_and_kept() {
+    let macros = "#define CN(s) s##ve\n#define CALL(s) legacy::CN(s)()\n";
+    for (label, in_header, a7) in
+        [("nested-off", false, false), ("nested-on", false, true), ("nested-header", true, true)]
+    {
+        let (run, at) = paste_run(label, macros, in_header, a7);
+        let report = &run.report;
+        assert_no_a7_receipt(label, report, a7);
+        let hazards = get_field(get_field(report, "assumptions").unwrap(), "a8").unwrap();
+        let hazards = get_field(hazards, "hazards").unwrap().as_array().unwrap();
+        assert!(
+            hazards.iter().any(|row| get_str(row, "record").is_some_and(|r| {
+                r.starts_with("R2UnstableMacro UnknownText ") && r.contains(&at)
+            })),
+            "{label}: {at}: {hazards:?}"
+        );
+        let first = &rounds(report)[0];
+        let refused = get_field(first, "block_refusals").unwrap().as_object().unwrap();
+        assert_eq!(refused.len(), 1, "{label}: {first:?}");
+        assert_eq!(refused[0].0, "macro_body", "{label}: {first:?}");
+        assert_eq!(get_field(report, "macro_held").and_then(Value::as_u64), Some(1), "{label}");
+        let site = run.pins.lines().find(|l| l.starts_with("site\tsite_refused\tmacro_body\t"));
+        let site = site.unwrap_or_else(|| panic!("{label}: {}", run.pins));
+        assert!(site.contains("\tlegacy::move()\t") && site.contains("\tmacro=true"), "{site}");
+        assert!(run.pins.lines().any(|l| l.starts_with("macro\tCALL\t")), "{}", run.pins);
+        // `legacy::move` is kept and nothing in the macros changed; the rest moved.
+        let edited = |file| run.patch.contains(&format!("/{file}\n"));
+        assert!(!edited("legacy.h") && !edited("macros.h"), "{label}: {}", run.patch);
+        let changed = |l: &&str| l.starts_with(['+', '-']) && l.contains("CALL(s)");
+        assert!(!run.patch.lines().any(|l| changed(&l)), "{label}: {}", run.patch);
+        assert!(run.patch.contains("acme::other()"), "{label}: {}", run.patch);
+        assert!(run.heads.is_empty(), "{label}: {:?}", run.heads);
+        assert_gate_verified(label, report);
+    }
+}
+
+/// The paste-product contract (see
+/// `placement_nested_paste_product_of_a_mover_is_refused_and_kept`), direct
+/// paste: `CALL(s) legacy::s##ve()` forms `legacy::move` in its own list.
+/// No placement assumption and no A7 receipt, A7 on or off. The qualifier is
+/// a WP-387 head site: requalification respells it `::acme::` and leaves the
+/// paste, and the overlay's head obligation names the product `move`, which
+/// the publication gate's verify holds on the image (`call()` resolves to
+/// `acme::move`). Same with the macro in a header.
+#[test]
+fn placement_direct_paste_product_of_a_mover_is_a_verified_head() {
+    let macros = "#define CALL(s) legacy::s##ve()\n";
+    for (label, in_header, a7) in
+        [("direct-off", false, false), ("direct-on", false, true), ("direct-header", true, true)]
+    {
+        let (run, _) = paste_run(label, macros, in_header, a7);
+        let report = &run.report;
+        assert_no_a7_receipt(label, report, a7);
+        assert!(
+            rounds(report).iter().all(|round| get_field(round, "placement_assumptions")
+                .and_then(Value::as_object)
+                .is_none_or(<[_]>::is_empty)),
+            "{label}: {}",
+            json::write_pretty(report).unwrap()
+        );
+        assert!(run.patch.contains("+#define CALL(s) ::acme::s##ve()\n"), "{label}: {}", run.patch);
+        assert!(run.patch.contains("/legacy.h\n"), "{label}: {}", run.patch);
+        assert!(run.patch.contains("-namespace legacy {\n+namespace acme {\n inline int move()"));
+        assert_eq!(run.heads, [["move"]], "{label}");
+        assert!(run.pins.is_empty(), "{label}: {}", run.pins);
+        assert_gate_verified(label, report);
+    }
 }
 
 /// Both commands read the same header and cut. The active command executes the
