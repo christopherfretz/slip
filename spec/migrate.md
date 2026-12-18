@@ -2832,9 +2832,11 @@ For each rejected reader, in order:
 
 1. The edits whose applied spans hold one of its primary error points name the
    subjects to pin, except those already pinned or staying.
-2. With no such subject, a reader whose listed direct findings name the
-   holder of a name P0 kept past a bringer (§11.3, WP-264) has those
-   bringers pinned, except those already pinned or staying.
+2. With no such subject, a reader whose listed direct findings name a unit
+   holding a name P0 kept past a bringer (§11.3, WP-264), not yet a bringer
+   holder, makes that unit one. The next round walks its names as WP-398
+   did: the name is spelled first, and only a refused spelling pins the
+   bringer, through its refusal.
 3. With no subject left, the reader is frozen with cause `verify_rejected`:
    its shards are read as unparsed, so its own unvouched files keep their text.
 4. A reader that is frozen and still rejected was broken through a file it
@@ -2857,12 +2859,12 @@ again after it. Every other reader is checked as above. A reader that cannot be
 frozen (no main file) leaves no repair. The gate never publishes a reader it
 did not check, and one such reader does not withhold the rest.
 
-Each such round extends the round bound by one. Pins and freezes only grow, so
-the loop ends. When no repair is left, the run stops `verify_rejected` and
-withholds the whole edit set; this is the last resort. The round's
+Each such round extends the round bound by one. Pins, freezes and bringer
+holders only grow, so the loop ends. When no repair is left, the run stops
+`verify_rejected` and withholds the whole edit set; this is the last resort. The round's
 `publication` object reports `checked`, `verify_round`, `rejected` and
-`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added` and
-`frozen_added`. The judge's accepted image (WP-438) is read the same way
+`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
+`frozen_added` and `holders_added` (WP-264). The judge's accepted image (WP-438) is read the same way
 before it is published. One with a rejected reader is repaired by the same
 steps, and its judged sites are deferred, not pinned, so the next judge pass
 offers them again over the repaired basis; when no repair is left, the
@@ -3841,14 +3843,19 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   kept name, and `slip verify` compares the callee of every call, so a
   kept call that selects another function is rejected, never accepted
   (`wp398_kept_adl_call_resolving_elsewhere_is_seen`). A `--to` resident the
-  moved bringer brings in is that case. The keep is recorded with its
-  holder's unit and its bringers' units (Kiln's `adl_set`); when verify
-  rejects the observer for a finding on that holder, the publication gate
-  pins those bringers instead of freezing the observer (WP-250's repair),
-  so the next round keeps the route the keep relied on: the bringer stays
-  and the observer's other units still move
-  (`wp264_resident_candidate_rejected_by_verify`). Before WP-264 the call
-  was spelled and the bringer moved.
+  moved bringer brings in is that case, so the rule is optimistic and
+  verify settles it. Such a keep is recorded with the unit that holds it.
+  When verify rejects the observer with a finding on that unit, the
+  publication gate makes the unit a **bringer holder** (basis root
+  extension 34) instead of freezing the observer. In a bringer holder the
+  next round walks every name as WP-398 did: a route dead at a bringer
+  kills the anchor. So, in order: (a) the call is spelled as before WP-264
+  and the bringer moves (`wp264_resident_candidate_spelled_after_verify`);
+  (b) only if that spelling is refused (a pasted call, `crossing`) does
+  the refusal pin the bringer (WP-398's pin), and the bringer stays
+  (`wp264_resident_pasted_call_pins_its_bringer`). The set only grows, and
+  the input is verify's finding plus Kiln's recorded routes: Slip decides
+  no lookup.
   A mover the bringer's new namespace holds was a candidate before too, and
   lost. A route that died
   otherwise (a `need` from the holder, a directive, a `Shift`) still kills

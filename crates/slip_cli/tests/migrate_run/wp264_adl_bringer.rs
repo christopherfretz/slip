@@ -104,18 +104,38 @@ fn last_stay_explain(root: &Path) -> String {
     fs::read_to_string(&rounds.last().expect("a stay explanation").1).unwrap()
 }
 
+/// Each round's publication gate `holders_added` (WP-264), in round order.
+fn holders_added(summary: &Value) -> Vec<u64> {
+    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else {
+        panic!("rounds: {summary:?}");
+    };
+    rounds
+        .iter()
+        .filter_map(|r| get_field(r, "publication"))
+        .filter_map(|p| get_u64(p, "holders_added"))
+        .collect()
+}
+
+/// The program the run leaves, built by clang (through the run's VFS overlay
+/// when it wrote one) and run: its exit code.
+fn image_exit(o: &Outcome) -> i32 {
+    let vfs = o.root.join("vfs.json");
+    let main = o.root.join("src").join("m.cpp");
+    clang_runs_fixture(&main, &o.root.join("m"), vfs.exists().then_some(vfs.as_path()))
+}
+
 /// A candidate the moved bringer's namespace adds (`spec/migrate.md` §11.3,
-/// WP-264 (3)): `acme` already holds `f(R &, int)`, an exact match the call
-/// cannot see before. `R` moves; the route through it dies at its bringer and
-/// the directive's route to the staying template holds, so P0 keeps the call.
-/// In the image, argument-dependent lookup through `R` finds the resident and
+/// WP-264): `acme` already holds `f(R &, int)`, an exact match the call cannot
+/// see before. `R` moves; the route through it dies at its bringer and the
+/// directive's route to the staying template holds, so P0 keeps the call. In
+/// the image, argument-dependent lookup through `R` finds the resident and
 /// selects it, and verify rejects the reader for a finding on `g`, the unit
-/// that holds the kept call. The gate pins the bringer P0 recorded for that
-/// keep (`R`) rather than freezing the reader: the next round keeps `R` and
-/// the call, nothing is rejected or frozen, and the program still calls
-/// `legacy::f`. Before the gate read the keep's bringers, the reader froze.
+/// holding the kept call. The gate makes `g` a bringer holder instead of
+/// freezing the reader: the next round walks `g` as WP-398 did, spells the
+/// call `::legacy::f(r, 0)` and moves `R`, which is main's result before
+/// WP-264. The program still calls `legacy::f`.
 #[test]
-fn wp264_resident_candidate_rejected_by_verify() {
+fn wp264_resident_candidate_spelled_after_verify() {
     let src = "namespace legacy { template <class T> int f(T &, int) { return 1; } }
 namespace legacy { struct R {}; }
 namespace acme { int f(legacy::R &, int) { return 5; } }
@@ -126,14 +146,33 @@ int main() { return g() - 1; }
     let o = run_case("wp264-resident", src, "stay legacy::f\n");
     assert!(frozen(&o.summary).is_empty(), "{:?}", o.summary);
     assert_eq!(get_str(&o.summary, "stop_reason"), Some("refusal_free"), "{:?}", o.summary);
-    let census = get_field(&o.summary, "stayer_census").unwrap();
-    let pinned = get_field(census, "pinned_by_class").unwrap();
-    assert_eq!(get_u64(pinned, "verify_rejected"), Some(1), "{:?}", o.summary);
+    assert_eq!(get_str(&o.summary, "plan_state"), Some("complete"), "{:?}", o.summary);
+    assert_eq!(holders_added(&o.summary).first(), Some(&1), "{:?}", o.summary);
+    assert!(o.patch.contains("+namespace acme { struct R {}; }"), "{}", o.patch);
+    assert!(o.patch.contains("return ::legacy::f(r, 0);"), "{}", o.patch);
+    assert_eq!(image_exit(&o), 0, "{}", o.patch);
+}
+
+/// As above, but the call's name is pasted (`p##_f`), so the WP-398 walk's
+/// spelling of it is refused (`crossing`), and that refusal pins the bringer:
+/// `R` stays and the call is kept, nothing frozen. The pin comes only after
+/// the gate made `g` a bringer holder, never before the spelling was tried.
+#[test]
+fn wp264_resident_pasted_call_pins_its_bringer() {
+    let src = "namespace legacy { template <class T> int do_f(T &, int) { return 1; } }
+namespace legacy { struct R {}; }
+namespace acme { int do_f(legacy::R &, int) { return 5; } }
+using namespace legacy;
+#define CALL(p) p##_f(r, 0)
+int g() { R r; return CALL(do); }
+int main() { return g() - 1; }
+";
+    let o = run_case("wp264-resident-pasted", src, "stay legacy::do_f\n");
+    assert!(frozen(&o.summary).is_empty(), "{:?}", o.summary);
+    assert_eq!(get_str(&o.summary, "stop_reason"), Some("refusal_free"), "{:?}", o.summary);
+    assert_eq!(holders_added(&o.summary).first(), Some(&1), "{:?}", o.summary);
     let stays = last_stay_explain(&o.root);
     assert!(stays.lines().any(|l| l.starts_with("S6\tpin\tlegacy::R\t")), "{stays}");
-    assert!(!o.patch.contains("f(r, 0)"), "{}", o.patch);
-    let vfs = o.root.join("vfs.json");
-    let main = o.root.join("src").join("m.cpp");
-    let code = clang_runs_fixture(&main, &o.root.join("m"), vfs.exists().then_some(vfs.as_path()));
-    assert_eq!(code, 0, "{}", o.patch);
+    assert!(o.patch.is_empty(), "{}", o.patch);
+    assert_eq!(image_exit(&o), 0);
 }

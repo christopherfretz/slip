@@ -113,17 +113,9 @@ pub(super) struct Rejection {
     pub units: BTreeSet<Digest>,
 }
 
-/// A name P0 kept only because its dead routes died at a bringer (WP-264):
-/// the unit whose text holds it, and the units of the bringers Kiln records
-/// on its argument-dependent routes.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct BroughtKeep {
-    pub holder: Digest,
-    pub bringers: Vec<Digest>,
-}
-
-/// Each reader's [`BroughtKeep`]s of the round.
-pub(super) type BroughtKeeps = BTreeMap<Digest, BTreeSet<BroughtKeep>>;
+/// By reader: the units holding a name P0 kept this round only because its
+/// dead routes died at a bringer (WP-264).
+pub(super) type BroughtKeeps = BTreeMap<Digest, BTreeSet<Digest>>;
 
 impl Basis<'_> {
     /// Build `set`'s image and verify it against the pre-image. A reader with
@@ -252,20 +244,24 @@ pub(super) struct Repairs {
     /// Subjects of the edits under the readers' error points.
     pub pins: BTreeSet<Digest>,
     pub frozen: BTreeMap<Digest, FrozenMapFailure>,
+    /// WP-264: units that become bringer holders, whose names the next round
+    /// walks with every bringer held (basis root extension 34).
+    pub holders: BTreeSet<Digest>,
 }
 
 impl Repairs {
     pub fn is_empty(&self) -> bool {
-        self.pins.is_empty() && self.frozen.is_empty()
+        self.pins.is_empty() && self.frozen.is_empty() && self.holders.is_empty()
     }
 }
 
 /// Each rejected reader's error points name the edits that broke it, and
 /// their subjects not pinned or staying already are pinned. A reader with no
-/// such subject whose findings name the holder of a name P0 kept past a
-/// bringer ([`BroughtKeep`], WP-264) has those bringers pinned, when one is
-/// still open: staying it keeps the route the keep relied on. Else it is
-/// frozen, so its own files keep their text. A reader that
+/// such subject whose findings name a unit holding a name P0 kept past a
+/// bringer ([`BroughtKeeps`], WP-264) makes that unit a bringer holder: the
+/// next round walks its names as WP-398 did, so the name is spelled, or
+/// refused with its bringers pinned. Else it is frozen, so its own files
+/// keep their text. A reader that
 /// is frozen and still rejected was broken through a file it shares: the
 /// subjects of every edit in the files it read are pinned. In the last round
 /// a reader not yet frozen is frozen: one more fold is certain to drop its
@@ -289,9 +285,6 @@ pub(super) fn repairs(
             .filter(|key| !adopted.contains(key) && stay_set.get(key).is_none())
             .collect()
     };
-    let open_keys = |keys: &mut dyn Iterator<Item = Digest>| -> BTreeSet<Digest> {
-        keys.filter(|key| !adopted.contains(key) && stay_set.get(key).is_none()).collect()
-    };
     let mut out = Repairs::default();
     // A reader frozen for a failed round map is frozen again: its recovered
     // map would still contribute claims.
@@ -305,23 +298,23 @@ pub(super) fn repairs(
     }
     for (observer, rejection) in &verdict.rejected {
         let main = mains.get(observer).filter(|_| !frozen.contains_key(observer));
-        let mut under = open(&mut edits_at(set, overlay, &rejection.points));
-        if under.is_empty() {
-            // WP-264: verify's finding names the holder of a name kept past
-            // a bringer; staying the bringer gives the name its route back.
-            let keeps = brought.get(observer).into_iter().flatten();
-            under = open_keys(
-                &mut keeps
-                    .filter(|keep| rejection.units.contains(&keep.holder))
-                    .flat_map(|keep| keep.bringers.iter().copied()),
-            );
-        }
-        if let Some(main) = main.filter(|_| under.is_empty() || last_round) {
+        let under = open(&mut edits_at(set, overlay, &rejection.points));
+        // WP-264: verify's finding names a unit holding a name kept past a
+        // bringer. That keep was optimistic: the unit reverts to WP-398.
+        let revert: BTreeSet<Digest> = if under.is_empty() {
+            let kept = brought.get(observer).into_iter().flatten();
+            kept.filter(|u| rejection.units.contains(*u)).copied().collect()
+        } else {
+            BTreeSet::new()
+        };
+        if let Some(main) = main.filter(|_| (under.is_empty() && revert.is_empty()) || last_round) {
             let failure =
                 FrozenMapFailure { main_file: main.clone(), round, cause: FROZEN_CAUSE.to_owned() };
             out.frozen.insert(*observer, failure);
         } else if !under.is_empty() {
             out.pins.extend(under);
+        } else if !revert.is_empty() {
+            out.holders.extend(revert);
         } else {
             out.pins.extend(open(&mut edits_in(set, overlay, &rejection.files)));
         }
@@ -490,52 +483,46 @@ mod tests {
     }
 
     /// WP-264: a reader whose post-image parsed, rejected for a unit that
-    /// holds a name P0 kept past a bringer, has the bringer pinned, not the
-    /// reader frozen; a finding on another unit, a bringer already settled,
-    /// or the last round freezes it as before.
+    /// holds a name P0 kept past a bringer, makes that unit a bringer holder
+    /// (the next round walks it as WP-398 did) and is not frozen or pinned.
+    /// A finding on another unit, a reader that kept nothing past a bringer
+    /// (as in a unit already a holder), or the last round freezes it as before.
     #[test]
-    fn wp264_a_finding_on_a_brought_keeps_holder_pins_its_bringer() {
+    fn wp264_a_finding_on_a_brought_keeps_holder_reverts_it() {
         let set = golden_set();
-        let (holder, bringer, other) = (Digest([10; 32]), Digest([11; 32]), Digest([12; 32]));
+        let (holder, other) = (Digest([10; 32]), Digest([12; 32]));
         let mut at = rejected(vec![]);
         at.rejected.get_mut(&READER).unwrap().units = BTreeSet::from([holder]);
-        let keep = BroughtKeep { holder, bringers: vec![bringer] };
-        let brought = BTreeMap::from([(READER, BTreeSet::from([keep]))]);
+        let kept = BTreeMap::from([(READER, BTreeSet::from([holder]))]);
         let stay = StaySetPart::default();
-        let run = |at: &Verdict, adopted: &BTreeSet<Digest>, last_round| {
+        let run = |at: &Verdict, brought: &BroughtKeeps, last_round| {
             repairs(
                 &set,
                 &image(&set),
                 at,
-                (adopted, &stay),
+                (&BTreeSet::new(), &stay),
                 &BTreeMap::new(),
                 &mains(),
-                &brought,
+                brought,
                 (2, last_round),
             )
         };
-        let out = run(&at, &BTreeSet::new(), false);
-        assert_eq!(out.pins, BTreeSet::from([bringer]));
-        assert!(out.frozen.is_empty());
+        let out = run(&at, &kept, false);
+        assert_eq!(out.holders, BTreeSet::from([holder]));
+        assert!(out.pins.is_empty() && out.frozen.is_empty());
+        let elsewhere = Verdict {
+            rejected: BTreeMap::from([(
+                READER,
+                Rejection { units: BTreeSet::from([other]), ..at.rejected[&READER].clone() },
+            )]),
+            ..Verdict::default()
+        };
         for out in [
-            run(&at, &BTreeSet::from([bringer]), false),
-            run(&at, &BTreeSet::new(), true),
-            run(
-                &Verdict {
-                    rejected: BTreeMap::from([(
-                        READER,
-                        Rejection {
-                            units: BTreeSet::from([other]),
-                            ..at.rejected[&READER].clone()
-                        },
-                    )]),
-                    ..Verdict::default()
-                },
-                &BTreeSet::new(),
-                false,
-            ),
+            run(&at, &BroughtKeeps::new(), false),
+            run(&at, &kept, true),
+            run(&elsewhere, &kept, false),
         ] {
-            assert!(out.pins.is_empty());
+            assert!(out.pins.is_empty() && out.holders.is_empty());
             assert_eq!(out.frozen.keys().copied().collect::<Vec<_>>(), [READER]);
         }
     }

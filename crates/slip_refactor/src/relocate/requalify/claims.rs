@@ -372,6 +372,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // WP-379: so is a name in a rebuilt file P0 would edit through a pair.
     let mut unpaired: HashSet<DeclId> = HashSet::new();
     let mut allow_covered_nominations = true;
+    // WP-264: the holders whose names are walked with every bringer held.
+    let holders = super::bringer_holders(unit, keys, basis, &mut file_cache)?;
     let (
         classifier,
         rows,
@@ -397,6 +399,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             &mut world,
             (&mut file_cache, &mut ns_cache),
             &unpaired,
+            &holders,
         )?;
         // Plain `RequalSession::new` uses `NsCounterfactual::NONE` (no split cuts or
         // added directives), so Kiln never reads placement options on this session.
@@ -3515,6 +3518,7 @@ mod tests {
                 through: vec![],
                 route_decls: vec![],
                 bringers: vec![],
+                past_bringer: false,
             };
             assert!(independent_nomination(std::slice::from_ref(&row), id));
             row.through.push(DeclId::new(1));
