@@ -70,6 +70,7 @@ mod judge_pairs;
 pub(crate) mod judge_sites;
 pub(crate) mod placement;
 mod publication;
+mod requal_chains;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -663,7 +664,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         fs::create_dir(&sites_dir)
             .map_err(|e| Failure::Input(format!("{}: {e}", sites_dir.display())))?;
 
-        let mut map = |round, dir: &Path, judge, readers: &[Observer]| {
+        // The refusal-chain census (`requal-chains.<round>`, §6.6): only the
+        // round's own map takes it, never a placement probe.
+        let census = requal_chains::enabled();
+        let mut map = |round, dir: &Path, (judge, census), readers: &[Observer]| {
             run_plan_map(
                 &store,
                 &plan_id,
@@ -674,7 +678,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 basis_id,
                 transform_id,
                 dir,
-                judge,
+                (judge, census),
                 &a.run,
                 err,
             )
@@ -682,12 +686,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let planned = (|| {
             let allowed =
                 placement_report.prepare(round, &sites_dir, &selected, |probe, dir, readers| {
-                    map(probe, dir, false, readers).map(drop)
+                    map(probe, dir, (false, false), readers).map(drop)
                 })?;
             if placement_report.enabled() {
                 fact_placement.write_for_map(&sites_dir)?;
             }
-            let summary = map(round, &sites_dir, a.judge_rounds > 0, &selected)?;
+            let summary = map(round, &sites_dir, (a.judge_rounds > 0, census), &selected)?;
             placement_report.validate_plan(&sites_dir, &selected, &allowed)?;
             if placement_report.enabled() {
                 write_store_file_streamed(&store, &format!("placement-hazards.{round}"), |out| {
@@ -722,6 +726,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut residue_proposals =
             (a.residue_budget != 0 || a.judge_rounds > 0).then(ResidueProposals::default);
         let mut judge_offers = (a.judge_rounds > 0).then(judge_sites::Offers::default);
+        let mut chains = census.then(requal_chains::Census::default);
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
@@ -755,6 +760,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     match fs::read(&path) {
                         Ok(raw) => offers.add(&shard, id, &raw).map_err(Failure::Input)?,
                         // This reader remains in the input set but offers no rung.
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
+                    }
+                }
+                if let Some(chains) = &mut chains {
+                    let path = sites_dir.join(format!("{}.chains", obs.id));
+                    match fs::read(&path) {
+                        Ok(raw) => chains.add(&raw).map_err(Failure::Input)?,
                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                         Err(e) => return Err(Failure::Input(format!("{}: {e}", path.display()))),
                     }
@@ -1018,6 +1031,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         };
         let mut pins_explain = pins_explain_text(&edit_set, &by_class);
         write_store_file_atomic(&store, &format!("pins-explain.{round}"), pins_explain.as_bytes())?;
+        if let Some(chains) = &chains {
+            write_store_file_streamed(&store, &format!("requal-chains.{round}"), |out| {
+                chains
+                    .write(&edit_set, out)
+                    .map_err(|e| Failure::Input(format!("requal-chains.{round}: {e}")))
+            })?;
+        }
         // The pins this round adopts, each with where it came from (the `adopted`
         // lines of `pins-explain.<round>`, `spec/harness.md` §6.6).
         let mut adopted_now: Vec<(Digest, PinSource)> = Vec::new();
@@ -1077,19 +1097,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         macro_block_new_pins.insert(cause.to_owned(), held);
                     }
                 }
+                adopted_now.extend(pin_sources(
+                    &new_pins,
+                    |k| by_class.origins.contains_key(k),
+                    &judge_counts.stringized_pins,
+                    &pins.pairs,
+                ));
                 for k in &new_pins {
-                    if by_class.origins.contains_key(k) {
-                        adopted_now.push((*k, PinSource::Site));
-                    }
-                    if judge_counts.stringized_pins.contains(k) {
-                        adopted_now.push((*k, PinSource::Stringized));
-                    }
-                    if pins.pairs.contains(k) {
-                        adopted_now.push((*k, PinSource::JudgePair));
-                    }
-                    if adopted_now.last().is_none_or(|(last, _)| last != k) {
-                        adopted_now.push((*k, PinSource::Unattributed));
-                    }
                     pinned_by.entry(*k).or_insert_with(|| {
                         let mut classes = by_class.key_classes(k);
                         if judge_counts.stringized_pins.contains(k) {
@@ -2156,6 +2170,35 @@ fn pins_explain_text(
     out
 }
 
+/// The sources of the pins a round's ordinary pin step adopts, one entry per key
+/// and source (the `adopted` lines' `source` column): a blocking refused site
+/// (`at_site`), the judge's stringized split, the judge's directive pair, or,
+/// when none of them names the key, [`PinSource::Unattributed`].
+fn pin_sources(
+    new_pins: &[Digest],
+    at_site: impl Fn(&Digest) -> bool,
+    stringized: &BTreeSet<Digest>,
+    pairs: &BTreeSet<Digest>,
+) -> Vec<(Digest, PinSource)> {
+    let mut out = Vec::new();
+    for k in new_pins {
+        let named = out.len();
+        if at_site(k) {
+            out.push((*k, PinSource::Site));
+        }
+        if stringized.contains(k) {
+            out.push((*k, PinSource::Stringized));
+        }
+        if pairs.contains(k) {
+            out.push((*k, PinSource::JudgePair));
+        }
+        if out.len() == named {
+            out.push((*k, PinSource::Unattributed));
+        }
+    }
+    out
+}
+
 /// Where an adopted pin came from (the `source` column of an `adopted` line).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PinSource {
@@ -2295,7 +2338,7 @@ fn run_plan_map(
     basis_id: Digest,
     transform_id: Digest,
     sites_dir: &Path,
-    collect_judge: bool,
+    (collect_judge, census): (bool, bool),
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
@@ -2314,6 +2357,9 @@ fn run_plan_map(
     worker.args.push(sites_dir.as_os_str().to_owned());
     if collect_judge {
         worker.args.push("--migrate-judge-sites".into());
+    }
+    if census {
+        worker.args.push("--migrate-census".into());
     }
 
     let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
@@ -3237,6 +3283,37 @@ mod tests {
             udir_witness: BTreeMap::new(),
             rounds: vec![UnitRound { round: 1, ..UnitRound::default() }],
         }
+    }
+
+    /// WP-266 review: each ordinary pin names every source that names it, in the
+    /// order site, stringized split, judge pair; a pin none names is unattributed.
+    /// The judge-pair source has no end-to-end fixture today: the plan certifies
+    /// guarded pairs, so no fixture's verify reports an ambiguity at one.
+    #[test]
+    fn wp266_each_adopted_pin_names_its_sources() {
+        let [site, string, pair, both, none] =
+            ["site", "string", "pair", "both", "none"].map(|n| content_digest(n.as_bytes()));
+        let sites = BTreeSet::from([site, both]);
+        let stringized = BTreeSet::from([string, both]);
+        let pairs = BTreeSet::from([pair, both]);
+        let got = pin_sources(
+            &[site, string, pair, both, none],
+            |k| sites.contains(k),
+            &stringized,
+            &pairs,
+        );
+        assert_eq!(
+            got,
+            [
+                (site, PinSource::Site),
+                (string, PinSource::Stringized),
+                (pair, PinSource::JudgePair),
+                (both, PinSource::Site),
+                (both, PinSource::Stringized),
+                (both, PinSource::JudgePair),
+                (none, PinSource::Unattributed),
+            ]
+        );
     }
 
     #[test]

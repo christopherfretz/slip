@@ -1116,12 +1116,14 @@ fn execute_run(
             c.name, opts.from, opts.to, opts.max_rounds
         ),
     );
-    let m_out = Command::new(slip)
-        .args(&m_args)
-        .env("SLIP_HARNESS", "1")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
+    let mut m_cmd = Command::new(slip);
+    m_cmd.args(&m_args).env("SLIP_HARNESS", "1").stdin(Stdio::null());
+    // The refusal-chain census (`requal-chains.<round>`, `spec/harness.md` §6.6)
+    // is on in corpus runs unless the caller set it.
+    if std::env::var_os("SLIP_REQUAL_CENSUS").is_none() {
+        m_cmd.env("SLIP_REQUAL_CENSUS", "1");
+    }
+    let m_out = m_cmd.output().map_err(|e| format!("cannot run {}: {e}", slip.display()))?;
     let stderr = String::from_utf8_lossy(&m_out.stderr);
     if m_out.status.code() == Some(2)
         && stderr.starts_with("slip: migrate run: fold: unlisted_declaring_file:")

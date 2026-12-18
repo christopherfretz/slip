@@ -65,6 +65,9 @@ fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, Strin
     let mut cmd = proc::program(slip_bin());
     cmd.args(args);
     cmd.env_remove("SLIP_HARNESS");
+    // The refusal-chain census is off unless a test turns it on
+    // (`migrate_run/requal_chains.rs`).
+    cmd.env_remove("SLIP_REQUAL_CENSUS");
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
     }
@@ -3117,3 +3120,6 @@ int use() { return marker() + keep(); }
 
 #[path = "migrate_run/pin_adoption.rs"]
 mod pin_adoption;
+
+#[path = "migrate_run/requal_chains.rs"]
+mod requal_chains;
