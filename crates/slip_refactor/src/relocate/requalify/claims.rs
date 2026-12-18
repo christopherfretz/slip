@@ -133,6 +133,9 @@ struct Landing {
     /// `family_split` (the landings need different heads). The holder is
     /// [`Pins::holders`]: pinned only when no anchor moves.
     family: Option<Pins>,
+    /// WP-258: the refused openings that withheld this unit's plan session
+    /// from a checked using-declarator it refuses (`lookup_blockers`).
+    blockers: Vec<Digest>,
 }
 
 /// A tier-2 site's body sites (one, or several definitions read from the same
@@ -677,6 +680,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 pins,
                                 guard: None,
                                 family: None,
+                                blockers: Vec::new(),
                             });
                             continue;
                         }
@@ -702,6 +706,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 pins,
                                 guard,
                                 family: None,
+                                blockers: Vec::new(),
                             });
                             continue;
                         }
@@ -857,7 +862,19 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && tier == Tier::File
                                 && row.head.is_none()
                                 && has_refused_openings;
-                            if lookup_deferred || declarator_deferred {
+                            // WP-258: a checked using-declarator in a replacement
+                            // list needs the plan session, which a refused opening
+                            // anywhere in the unit withholds: it waits for them.
+                            let using_deferred = checked_using
+                                && tier == Tier::MacroBody
+                                && has_refused_openings
+                                && matches!(planned, Err(Why::Other(Reason::MacroBody)));
+                            if using_deferred {
+                                *t1_counters
+                                    .entry("m4.rq.t2.using_deferred".to_owned())
+                                    .or_default() += 1;
+                            }
+                            if lookup_deferred || declarator_deferred || using_deferred {
                                 lookup_blockers.clone_from(&split_blockers);
                             }
                             if collect {
@@ -1153,6 +1170,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         pins,
                         guard,
                         family,
+                        blockers: lookup_blockers,
                     });
                 }
                 RowClass::X => {
@@ -1217,6 +1235,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             pins,
                             guard: None,
                             family: None,
+                            blockers: Vec::new(),
                         });
                         continue;
                     }
@@ -1248,6 +1267,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             pins: holder_and_found(&classifier, ast, keys, row.id, false),
                             guard: None,
                             family: None,
+                            blockers: Vec::new(),
                         });
                     }
                 }
@@ -1954,7 +1974,9 @@ fn retry_split_lookup(
 
 fn lookup_blocker_note(why: Why, blockers: &[Digest], taken: bool) -> Option<Vec<u8>> {
     let deferrable = why.spell() == Some(SpellRejected::AdmitImageLookupFailed)
-        || why == Why::Other(Reason::DeclaratorPlacementUnknown);
+        || why == Why::Other(Reason::DeclaratorPlacementUnknown)
+        || why == Why::Other(Reason::MacroBody)
+        || why == Why::Other(Reason::ShadowDeclined);
     if !deferrable || taken || blockers.is_empty() {
         return None;
     }
@@ -3090,6 +3112,7 @@ fn combine_landings(
         Want::Claim(s) => Some(s.clone()),
         Want::Never => None,
     };
+    let mut lookup_blockers = Vec::new();
     let stance = match combined {
         Combined::Nothing => return Ok(None),
         // The edit is refused because it would write through a guarded keep:
@@ -3126,6 +3149,8 @@ fn combine_landings(
             if site_guard.is_some() {
                 note_site(stage, site, counters, &mut notes);
                 pins.union(all);
+            } else {
+                lookup_blockers = waiting_landings(landings);
             }
             Stance::Refuse { reason, pins }
         }
@@ -3173,15 +3198,28 @@ fn combine_landings(
         *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
     }
     *counters.entry(format!("m4.rq.{stage}.sites")).or_default() += 1;
-    Ok(Some(Claim {
-        anchor,
-        at,
-        stance,
-        x_arm: false,
-        votes: n,
-        notes,
-        lookup_blockers: Vec::new(),
-    }))
+    Ok(Some(Claim { anchor, at, stance, x_arm: false, votes: n, notes, lookup_blockers }))
+}
+
+/// WP-258: the refused openings a site's refusal waits for, when every landing
+/// that refuses is a checked using-declarator refused `macro_body` for want of
+/// the plan session, all behind the same openings; otherwise none.
+fn waiting_landings(landings: &[Landing]) -> Vec<Digest> {
+    let mut refusing =
+        landings.iter().filter(|l| matches!(l.want, Want::Claim(Stance::Refuse { .. })));
+    let Some(first) = refusing.next() else { return Vec::new() };
+    let waits = |l: &Landing| {
+        !l.blockers.is_empty()
+            && matches!(
+                l.want,
+                Want::Claim(Stance::Refuse { reason: Why::Other(Reason::MacroBody), .. })
+            )
+    };
+    if waits(first) && refusing.all(|l| waits(l) && l.blockers == first.blockers) {
+        first.blockers.clone()
+    } else {
+        Vec::new()
+    }
 }
 
 /// Every cause a site's fates give, its guard's first (a tier-2 site can give
@@ -3248,6 +3286,38 @@ fn claim_at(landings: &[Landing]) -> Option<At> {
     Some(at)
 }
 
+/// WP-258: records that the names through declarator `u`'s shadows wait for
+/// `blockers` (none when empty); a declarator recorded twice with different
+/// sets waits for none.
+fn wait_with(waiting: &mut HashMap<DeclId, Option<Vec<Digest>>>, u: DeclId, blockers: &[Digest]) {
+    let blockers = (!blockers.is_empty()).then(|| blockers.to_vec());
+    waiting
+        .entry(u)
+        .and_modify(|w| {
+            if *w != blockers {
+                *w = None;
+            }
+        })
+        .or_insert(blockers);
+}
+
+/// WP-258: the openings a name declined through `through` waits for: the one
+/// set every declined declarator it is found through waits for, else none.
+fn common_wait(
+    through: &[DeclId],
+    declined: &HashMap<DeclId, Pins>,
+    waiting: &HashMap<DeclId, Option<Vec<Digest>>>,
+) -> Vec<Digest> {
+    let mut waits = through
+        .iter()
+        .filter(|u| declined.contains_key(u))
+        .map(|u| waiting.get(u).cloned().flatten());
+    match waits.next().flatten() {
+        Some(b) if waits.all(|w| w.as_ref() == Some(&b)) => b,
+        _ => Vec::new(),
+    }
+}
+
 /// A-applied (253r3 §4, RQ-24; WP-249 item 9): every name that trusted a
 /// using-shadow because its using-declarator's edit would be written is
 /// refused `shadow_declined` when that declarator's claim refuses; a refused
@@ -3300,6 +3370,9 @@ fn a_applied(
     // The declined using-declarations, each with its declarator's pins (what
     // cures the declarator cures the names through its shadows).
     let mut declined: HashMap<DeclId, Pins> = HashMap::new();
+    // WP-258: a declarator refusal that waits for refused openings
+    // (`lookup_blockers`) lets the names through its shadows wait with it.
+    let mut waiting: HashMap<DeclId, Option<Vec<Digest>>> = HashMap::new();
     for (anchor, &u) in &declarator_of {
         if let Some(&i) = index.get(anchor)
             && let Stance::Refuse { pins, .. } = &claims[i].stance
@@ -3307,6 +3380,7 @@ fn a_applied(
             let e = declined.entry(u).or_default();
             e.units.extend(pins.units.iter().copied());
             e.names.extend(pins.names.iter().copied());
+            wait_with(&mut waiting, u, &claims[i].lookup_blockers);
         }
     }
     let mut changed = !declined.is_empty();
@@ -3333,9 +3407,11 @@ fn a_applied(
                 }
             }
             let own = pins.clone();
+            let blockers = common_wait(&row.through, &declined, &waiting);
             let stance = Stance::Refuse { reason: Reason::ShadowDeclined.into(), pins };
-            if let Some(&i) = index.get(&row.id) {
+            let i = if let Some(&i) = index.get(&row.id) {
                 claims[i].stance = stance;
+                i
             } else {
                 let at = if let Some(site) = row.site {
                     match row.body.filter(|_| row.landing == Some(site)) {
@@ -3351,11 +3427,16 @@ fn a_applied(
                 };
                 index.insert(row.id, claims.len());
                 claims.push(Claim::one(row.id, at, stance, false));
-            }
+                claims.len() - 1
+            };
+            // A claim that was not refused waited for nothing; it now waits
+            // with the declarators it is declined through.
+            claims[i].lookup_blockers.clone_from(&blockers);
             if let Some(&u) = declarator_of.get(&row.id)
                 && !declined.contains_key(&u)
             {
                 declined.insert(u, own);
+                wait_with(&mut waiting, u, &blockers);
                 changed = true;
             }
         }
@@ -3703,6 +3784,7 @@ mod tests {
                 pins: Pins::default(),
                 guard: None,
                 family: None,
+                blockers: Vec::new(),
             };
             let landings = [
                 landing(0b10, refuse_every_field(1, a, "a", 3)),
@@ -3733,6 +3815,7 @@ mod tests {
                 pins: Pins::default(),
                 guard: None,
                 family: None,
+                blockers: Vec::new(),
             };
             let edit = || Stance::Replace {
                 pieces: Vec::new(),
