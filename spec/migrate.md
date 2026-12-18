@@ -761,21 +761,32 @@ keyless name. `09` §7:
   its own eight-key cap. A truncated sample without a recorded stayer
   supplies no opening witness and fails closed. WP-255: before refusing,
   U1 reads Kiln's witnesses of the directive (kind 21 `witnesses`, Kiln
-  `spec/ast.md` §18.16.7). When the movers' view precedes the directive
+  `spec/ast.md` §18.16.7). When the new root is open before the directive
   and, in every observer, Kiln's list is exact and every declaration it
   found through the directive is on the movers' side under the converged
   stay set (a key that moves; a namespace with a mover and no stayer in
   it or below it), the directive is retargeted: every lookup through it
-  used the movers' part, and the image directive names that part. An
-  unkeyed witness is never shown to move. Otherwise the per-file decision
-  is `refuse_visibility` (code 3), with the reached moving units and the
-  moving keys of the exact witnesses as subjects: a list Kiln cannot give
-  exactly (`unknown`) refuses as before, and a stayer found through the
-  directive (an unselected candidate included) keeps it from naming the
-  movers' part alone. The witness list does not show which openings
-  precede the directive, so the nested sample still decides whether the
-  old directive can stay (`pair`, `pair_guarded`). P0 records
-  `directive_visibility_unknown` at the directive and pins those units.
+  used the movers' part, and the image directive names that part. The new
+  root is open before the directive in an observer when its samples hold a
+  moving member declared before the directive: directly in the nominee (the
+  movers' view) or, WP-269, nested below it. Every declaration of a moving
+  unit is in an opening the plan writes to the new root (a nested opening
+  `namespace old { namespace inner {` becomes `namespace new { namespace
+  inner {`), and the samples are cut at the directive in Kiln's
+  translation-unit order, so that opening precedes the directive in the
+  image. Each observer is one command, and an opening in a conditional arm
+  that a command does not take is not in its samples; the evidence is needed
+  in every observer. A nested member that stays, or one declared after the
+  directive, is no evidence. An unkeyed witness is never shown to move.
+  Otherwise the per-file decision is `refuse_visibility` (code 3), with
+  the reached moving units and the moving keys of the exact witnesses as
+  subjects: a list Kiln cannot give exactly (`unknown`) refuses as before,
+  and a stayer found through the directive (an unselected candidate
+  included) keeps it from naming the movers' part alone. The witness list
+  does not show which openings precede the directive, so the nested sample
+  still decides whether the old directive can stay (`pair`,
+  `pair_guarded`). P0 records `directive_visibility_unknown` at the
+  directive and pins those units.
   A retargeted directive whose translation unit also declares a stayers'
   part of the nominee names only the movers' part: verify reports it
   (`(the part the rule moves)`), and the publication gate reads its
