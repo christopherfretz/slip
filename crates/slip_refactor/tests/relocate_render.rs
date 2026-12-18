@@ -1561,8 +1561,8 @@ struct EngineRun {
     refusals: Vec<String>,
     /// Each refusal's subject by display name (empty: none), as `refusals`.
     refusal_subjects: Vec<String>,
-    /// WP-404: each refusal's `spell_rejected` codes (empty: another reason), as
-    /// `refusals`.
+    /// Each refusal's `spell_rejected` codes (WP-404) or `directive_visibility_unknown`
+    /// rule (WP-266), empty for another reason, as `refusals`.
     refusal_codes: Vec<String>,
     /// Every pin of the set's site refusals, by display name (sorted, no two equal).
     pins: Vec<String>,
@@ -19033,4 +19033,96 @@ fn wp429_unevaluated_sfinae_traits_move_and_verify() {
     assert!(post.contains("decltype(acme::HasTraits<acme::Input>::value)"), "{post}");
     assert!(post.contains("sizeof(acme::HasTraits<acme::Input>)"), "{post}");
     assert_t1_verified("wp429-sfinae", &done, &["u.cpp"]);
+}
+
+/// WP-267: the `KnownBitsTest.h` shape. A directive in an unnamed namespace names
+/// `legacy`, whose only earlier opening (`kb.h`) moves; a later opening (`late.h`)
+/// stays. After the move the old name is not declared at the directive, so its pair
+/// cannot keep the old leg (`old_leg_unrenamed`).
+const WP267_KB: &str = "#pragma once
+namespace legacy {
+struct APInt { int v; };
+constexpr bool operator==(unsigned long, const APInt& a) { return a.v == 1; }
+}
+";
+const WP267_KBTEST: &str = "#pragma once
+#include \"kb.h\"
+namespace {
+using namespace legacy;
+constexpr bool f(APInt a) { return 1ul == a; }
+}
+";
+const WP267_LATE: &str = "#pragma once\nnamespace legacy { constexpr int stays() { return 2; } }\n";
+
+fn wp267_converge(tag: &str, source: &str) -> Done {
+    let files = [
+        ("kb.h", WP267_KB),
+        ("kbtest.h", WP267_KBTEST),
+        ("late.h", WP267_LATE),
+        ("use.cpp", source),
+    ];
+    let done = converge(tag, &files, &[("use.cpp", &[])], "stay legacy::stays\n");
+    assert!(done.stays("legacy::stays()"), "{}", done.summary());
+    assert!(!done.stays("legacy::APInt"), "{}", done.summary());
+    done
+}
+
+/// WP-267 negative: `stays()`, declared in the later staying opening, is found
+/// through the unnamed namespace's directive (by the unnamed namespace's implicit
+/// directive at file scope), and Kiln's exact witnesses of that directive say so.
+/// The pair cannot keep its old leg, and a new-only directive would drop the
+/// stayers' part a lookup used: refused at its `;`, rule `old_leg_unrenamed`, and
+/// nothing is written.
+#[test]
+fn wp267_a_stayer_found_through_an_unnamed_namespace_directive_keeps_the_refusal() {
+    let source = "#include \"kbtest.h\"
+#include \"late.h\"
+int main() { return f(APInt{1}) && stays() == 2 ? 0 : 1; }
+";
+    let done = wp267_converge("wp267_found_stayer", source);
+    let e = engine(&done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    let semi = WP267_KBTEST.find("legacy;").unwrap() + "legacy".len();
+    assert_eq!(e.refusals, [format!("directive_visibility_unknown kbtest.h+{semi}..{}", semi + 1)]);
+    assert_eq!(e.refusal_codes, ["old_leg_unrenamed"], "{}", done.summary());
+}
+
+/// WP-267, a Kiln limit pinned at today's refusals. The unnamed namespace's
+/// directive reaches the movers, and `late.h` reopens `legacy` after it with a
+/// stayer: U1 refuses its retarget (WP-266, a later stayers' part), at its `using`.
+/// The translation unit's own `using namespace legacy;` follows that staying
+/// opening, so its pair would keep the old leg. Kiln's split projection cannot
+/// answer the lookup of `legacy` at it through the written directive in the unnamed
+/// namespace (`Unanswerable`): refused at its `;`, rule `old_leg_unproved`. Kiln
+/// WP-5432 adds written-directive respellings to the split projection, and an
+/// old-root stub opening is requested from Kiln; with them, these refusals are
+/// reopened.
+#[test]
+fn wp267_a_pair_after_an_unnamed_namespace_directive_is_a_kiln_limit() {
+    let source = "#include \"kbtest.h\"
+#include \"late.h\"
+using namespace legacy;
+int main() { return f(APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
+";
+    let done = wp267_converge("wp267_kiln_limit", source);
+    let e = engine(&done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    let using = WP267_KBTEST.find("using namespace").unwrap();
+    let semi = source.find("legacy;").unwrap() + "legacy".len();
+    assert_eq!(
+        e.refusals,
+        [
+            format!("directive_visibility_unknown kbtest.h+{using}..{}", using + "using".len()),
+            format!("directive_visibility_unknown use.cpp+{semi}..{}", semi + 1),
+        ],
+        "{}",
+        done.summary()
+    );
+    assert_eq!(e.refusal_codes, ["u1_basis", "old_leg_unproved"], "{}", done.summary());
+    assert_eq!(
+        e.pins,
+        ["legacy::APInt", "legacy::operator==(unsigned long, const legacy::APInt &)"],
+        "{}",
+        done.summary()
+    );
 }
