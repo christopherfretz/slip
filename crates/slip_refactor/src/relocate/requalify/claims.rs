@@ -93,6 +93,7 @@ use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
+use crate::relocate::certificate_counts::{self, MACRO_CERT, Miss, USING_CERT, USING_CERT_ROOTED};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
@@ -410,6 +411,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
+        // Kiln's answer to a checked body using-declarator (`m4.using_cert.*`).
+        let using_answer = spell::UsingAnswer::default();
         let mut claims: Vec<Claim> = Vec::new();
         let mut notes = Vec::new();
         let mut unpair: Vec<DeclId> = Vec::new();
@@ -524,8 +527,32 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 .as_ref()
                 .map_err(|defect| format!("requalify: {defect}"))
                 .map(|proof| {
-                    proof.as_ref().and_then(|projection| projection.for_spelling(checked_using))
+                    proof
+                        .as_ref()
+                        .ok()
+                        .and_then(|projection| projection.for_spelling(checked_using))
                 })
+        };
+        // WP-258: why a spelling query has no plan session, for the
+        // certificate counters (`m4.macro_cert.*`, `m4.using_cert.*`).
+        let session_miss = |retained: Option<
+            Result<
+                &slip_kiln::kiln::requal::RequalSession<'_, 'static>,
+                &slip_kiln::kiln::requal::SplitSegmentRefusal,
+            >,
+        >| {
+            match retained {
+                Some(Err(refusal)) => Miss::SessionRefused(refusal.reason),
+                _ => match retained_requal.get().and_then(|r| r.as_ref().ok()) {
+                    Some(Err(retained::NoSession::Why(why))) => Miss::NoSession(why),
+                    Some(Err(retained::NoSession::Refused(reason))) => {
+                        Miss::SessionRefused(*reason)
+                    }
+                    // A session this query does not use (a wrapped
+                    // fallback), or none asked for.
+                    _ => Miss::NoSession("withheld"),
+                },
+            }
         };
         let retained_keep_session = || {
             retained_requal
@@ -541,7 +568,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 })
                 .as_ref()
                 .map_err(|defect| format!("requalify: {defect}"))
-                .map(|proof| proof.as_ref().and_then(retained::PlanSession::for_keep_verdict))
+                .map(|proof| proof.as_ref().ok().and_then(retained::PlanSession::for_keep_verdict))
         };
         let judge_enabled = builder.judge_sites.is_some();
         let spell_reference =
@@ -633,6 +660,65 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                         // certificates per landing (KM-3).
                         guard = (row.class == RowClass::D && !checked_using)
                             .then_some(Guard { reason: Reason::MacroBody, cause: "declarative" });
+                        // WP-258: Kiln certifies the declarator's root qualifier
+                        // for every copy of the replacement-list bytes, in the
+                        // plan's session, and names the `#define`: the landing
+                        // votes that unrooted spelling.
+                        // Every such landing counts its answer (`m4.macro_cert.*`).
+                        let certified = if guard.is_some() && propose::proposes_edit(row.proposal) {
+                            let mut asked = false;
+                            let answer = if spell::body_declarator_root(unit, rule, row, site) {
+                                match retained_session(true)? {
+                                    // A refused opening in the unit leaves no plan
+                                    // session (`World::retained_openings`), among
+                                    // other causes.
+                                    no @ (None | Some(Err(_))) => Err(session_miss(no)),
+                                    Some(Ok(session)) => match file_cache.path(file) {
+                                        None => Err(Miss::Unknown("no_path")),
+                                        Some(path) => spell::certified_body_declarator(
+                                            unit,
+                                            rule,
+                                            session,
+                                            row,
+                                            (site, path),
+                                            &mut asked,
+                                        ),
+                                    },
+                                }
+                            } else {
+                                Err(Miss::Unknown("not_root_qualifier"))
+                            };
+                            certificate_counts::record(
+                                &mut t1_counters,
+                                MACRO_CERT,
+                                asked,
+                                &answer,
+                            );
+                            answer.ok()
+                        } else {
+                            None
+                        };
+                        if let Some(pieces) = certified {
+                            *t1_counters
+                                .entry("m4.rq.t2.certified_declarator".to_owned())
+                                .or_default() += 1;
+                            let pins = holder_and_found(&classifier, ast, keys, row.id, false);
+                            landings_at.entry(site).or_default().push(Landing {
+                                anchor: row.id,
+                                at,
+                                want: Want::Claim(Stance::Replace {
+                                    pieces: pieces.clone(),
+                                    rung: 3,
+                                    unkeyed: true,
+                                    pins: pins.clone(),
+                                }),
+                                rooted: Some(pieces),
+                                pins,
+                                guard: None,
+                                family: None,
+                            });
+                            continue;
+                        }
                     }
                     if argument || body.is_some() {
                         // A landing P0 would edit writes through itself: it is
@@ -701,6 +787,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     tier,
                                     qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: false,
+                                    using_answer: None,
                                 };
                                 offer = spell::judge_binding(&ask, keys).map(|expected| {
                                     let alternatives = target.and_then(|target| {
@@ -767,6 +854,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             } else {
                                 Some((view_side, view))
                             };
+                            using_answer.set(None);
                             let mut ask = Ask {
                                 unit,
                                 rule,
@@ -785,6 +873,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 tier,
                                 qualifiers,
                                 head: row.head.is_some(),
+                                using_answer: Some(&using_answer),
                             };
                             let mut planned =
                                 spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
@@ -816,6 +905,26 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 ask.keep_verdict = Some(session);
                                 planned =
                                     spell_reference(&ask, keys, rung, view_side, view, &mut notes)?;
+                            }
+                            // WP-258: each checked using-declarator in a
+                            // replacement list counts Kiln's answer.
+                            if checked_using && tier == Tier::MacroBody {
+                                let (asked, answer) = match ask.retained {
+                                    Some(Ok(_)) => using_answer.get().unwrap_or((
+                                        false,
+                                        Err(Miss::Unknown(match &planned {
+                                            Ok(_) => "not_asked",
+                                            Err(_) => "spell_rejected",
+                                        })),
+                                    )),
+                                    no => (false, Err(session_miss(no))),
+                                };
+                                certificate_counts::record(
+                                    &mut t1_counters,
+                                    USING_CERT,
+                                    asked,
+                                    &answer,
+                                );
                             }
                             let lookup_deferred = matches!(
                                 planned,
@@ -1014,8 +1123,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     tier,
                                     qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: row.head.is_some(),
+                                    using_answer: Some(&using_answer),
                                 };
                                 let rung = head_rung(row, spell::Rung::Full);
+                                using_answer.set(None);
                                 let planned = spell_reference(
                                     &ask,
                                     keys,
@@ -1024,6 +1135,27 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     view,
                                     &mut notes,
                                 )?;
+                                // WP-258: rule 3's rooted spelling of a checked
+                                // using-declarator in a replacement list counts
+                                // Kiln's answer under its own family.
+                                if checked_using && body.is_some() {
+                                    let (asked, answer) = match ask.retained {
+                                        Some(Ok(_)) => using_answer.get().unwrap_or((
+                                            false,
+                                            Err(Miss::Unknown(match &planned {
+                                                Ok(_) => "not_asked",
+                                                Err(_) => "spell_rejected",
+                                            })),
+                                        )),
+                                        no => (false, Err(session_miss(no))),
+                                    };
+                                    certificate_counts::record(
+                                        &mut t1_counters,
+                                        USING_CERT_ROOTED,
+                                        asked,
+                                        &answer,
+                                    );
+                                }
                                 match planned {
                                     // H5, before the pieces join into one.
                                     Ok(spell::Spelled::Replace(s))
@@ -1257,7 +1389,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             unpaired.extend(unpair);
             continue;
         }
-        if let Some(Ok(Some(projection))) = retained_requal.get()
+        if let Some(Ok(Ok(projection))) = retained_requal.get()
             && let Some(Ok(session)) = projection.for_spelling(true)
         {
             let guarded_delivered =

@@ -6,6 +6,7 @@
 //! a basis, or another observer, and nothing here writes edit claims.
 
 pub mod blocks;
+mod certificate_counts;
 mod defined;
 mod destination;
 pub mod directives;
@@ -143,6 +144,9 @@ pub struct ObserverFacts {
     pub directive_witnesses: BTreeMap<String, u64>,
     /// Exact deterministic work counters recorded during fact extraction (WP-229).
     pub work: ExtractWork,
+    /// WP-258: Kiln's answers to the header-rename certificates this unit asked
+    /// for (`m4.renamed_header.*`, by full counter name).
+    pub certificate_counts: BTreeMap<String, u64>,
 }
 
 /// Returns the [`slip_digest::Options`] that produce the `made` and `fixed`
@@ -298,7 +302,14 @@ pub fn extract_facts_from_digest(
     }
 
     let root_name = rule.from.last().expect("validated migration root");
-    for (file, uses) in macro_openings::collect(unit, root_name, &mut ns_cache, &mut file_cache) {
+    let mut certificate_counts = BTreeMap::new();
+    for (file, uses) in macro_openings::collect(
+        unit,
+        root_name,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut certificate_counts,
+    ) {
         let row = slip_model::migrate::MacroOpeningUse::fact_row(&uses);
         by_file.entry(file).or_default().push(row);
     }
@@ -338,6 +349,7 @@ pub fn extract_facts_from_digest(
         paired_routes: paired_reach.routes,
         directive_witnesses,
         work,
+        certificate_counts,
     })
 }
 

@@ -15,22 +15,22 @@ use slip_model::designator::{self, Designator, qualify_display_with_designator};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BASIS_EXT_DESTINATION, BASIS_EXT_DIRECTIVE_FALLBACK, BASIS_FILE_EXT_MACRO_ROOT_CUTS,
-    BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition,
-    BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, DestinationExtension, DestinationFact,
-    DestinationKind, DestinationPrefix, DirectiveFallback, ExistingEntry, ExistingFact,
-    FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_LOOKUP_HOLDS,
-    FACT_KIND_MEMBERS, FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP, FACT_KIND_OWNED_REFS,
-    FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES, FACT_KIND_READING,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass, HoldRoute, HoldRow,
-    LocalResident, LookupHoldsFact, MacroRootCut, MacroRootCuts, MemberBarrier, MemberUnit,
-    MembersFact, MigrateRule, NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ReadingFact,
-    ResidentsPart, RoleGap, RootMoverSet, RootMovers, RouteKind, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, is_wildcard_target,
-    local_unit_key, normalise_signature, parse_namespace_path,
+    BASIS_EXT_DESTINATION, BASIS_EXT_DIRECTIVE_FALLBACK, BASIS_FILE_EXT_MACRO_HEADER_RENAMES,
+    BASIS_FILE_EXT_MACRO_ROOT_CUTS, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
+    BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
+    DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, DirectiveFallback,
+    ExistingEntry, ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING,
+    FACT_KIND_LOOKUP_HOLDS, FACT_KIND_MEMBERS, FACT_KIND_ODR_USES, FACT_KIND_ORDINARY_LOOKUP,
+    FACT_KIND_OWNED_REFS, FACT_KIND_OWNERSHIP, FACT_KIND_PHYSICAL_FRIENDS, FACT_KIND_PRIMARIES,
+    FACT_KIND_READING, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, HoldClass,
+    HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MacroHeaderRename, MacroHeaderRenames,
+    MacroRootCut, MacroRootCuts, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
+    NamespaceOpening, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipFact, PinsPart, Policy,
+    PolicyEntry, PolicyKind, PrimariesFact, ReadingFact, ResidentsPart, RoleGap, RootMoverSet,
+    RootMovers, RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit,
+    UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    is_wildcard_target, local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::migrate::{FACT_KIND_MACRO_OPENINGS, MacroOpeningUse};
 use slip_model::transform::{FileClass, Ownership};
@@ -2531,6 +2531,7 @@ fn fold_from_summary(
         let mut pending_openings: Vec<PendingOpening<'_>> = Vec::new();
         let mut root_movers: Vec<RootMoverSet> = Vec::new();
         let mut macro_cuts = Vec::new();
+        let mut header_renames = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
             // MF2: an opening that no observer sees under `--from` (every view is a
             // context-dependent view outside it) is not a block of the migration.
@@ -2673,12 +2674,29 @@ fn fold_from_summary(
                         || options.rule.to.len() != 1
                         || !matches!(
                             macro_openings.cause(file, open),
-                            "wrap_projection" | "rename_projection"
+                            "wrap_projection" | "rename_projection" | "rename_certified"
                         )
                     {
                         return None;
                     }
                     first_mover[i].filter(|&at| open < at && at < acc.body_hi)
+                })
+                .collect();
+            // WP-258 (Rule H): an all-mover root that Rule M cannot cut, whose header
+            // name is a replacement-list token every observer's Kiln certified under one
+            // definition, is renamed at that token; its macro-written braces refuse
+            // nothing. Rule M keeps the header where it applies.
+            let header_rename: Vec<Option<macro_openings::HeaderToken>> = ordered
+                .iter()
+                .enumerate()
+                .map(|(i, &(open, _))| {
+                    if root_of[i] != i
+                        || dispositions[i] != BlockDisposition::AllMovers
+                        || macro_cut[i].is_some()
+                    {
+                        return None;
+                    }
+                    macro_openings.header_rename(file, open).cloned()
                 })
                 .collect();
             // W1 / W2 / N2 / N3 / WA2 / MF-A: compute block-level and member-level refusals
@@ -2789,6 +2807,7 @@ fn fold_from_summary(
                 // An owned macro header can keep its spelling through a checked
                 // file cut. Without such a cut these braces pin the root's movers.
                 if macro_cut[root_of[i]].is_none()
+                    && header_rename[root_of[i]].is_none()
                     && (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed
                         || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
@@ -2853,6 +2872,17 @@ fn fold_from_summary(
                 }
                 let (open_offset, acc) = ordered[i];
                 let (lo, hi) = (open_offset, acc.close_offset);
+                // WP-258: under a certified header rename (kind 43) the map writes
+                // only the replacement-list token and nothing inside the block, so
+                // a nested opening the same invocation writes whole (its units are
+                // members of this block, `whole_macro_nested`) is not a block the
+                // map writes in: its role row is not asked for.
+                let renamed = header_rename[root_of[i]].is_some();
+                let nested_whole = |x: &RoleKey<'_>| {
+                    renamed
+                        && x.complete == Some(RoleGap::WholeMacroNested)
+                        && x.path.len() > options.rule.from.len()
+                };
                 let mut opaque: Option<String> = None;
                 let mut first: Option<(String, Vec<RoleKey<'_>>)> = None;
                 let mut fault: Option<String> = None;
@@ -2866,8 +2896,12 @@ fn fold_from_summary(
                         if !r.lexes(lo, hi) {
                             continue;
                         }
-                        let list: Vec<RoleKey<'_>> =
-                            r.roles_at(lo).iter().map(|x| RoleKey::of(rf, x)).collect();
+                        let list: Vec<RoleKey<'_>> = r
+                            .roles_at(lo)
+                            .iter()
+                            .map(|x| RoleKey::of(rf, x))
+                            .filter(|x| !nested_whole(x))
+                            .collect();
                         if fault.is_some() {
                             continue;
                         }
@@ -2898,7 +2932,10 @@ fn fold_from_summary(
                     && first.as_ref().is_some_and(|(_, l)| {
                         l.iter().any(|x| x.path == options.rule.from.as_slice() && !x.spelled)
                     });
-                let kind = if unspelled && macro_cut[root_of[i]].is_none() {
+                let kind = if unspelled
+                    && macro_cut[root_of[i]].is_none()
+                    && header_rename[root_of[i]].is_none()
+                {
                     BlockRefusalKind::MacroBody
                 } else if opaque.is_some() || fault.is_some() {
                     BlockRefusalKind::IncludeSplit
@@ -3235,6 +3272,19 @@ fn fold_from_summary(
                 }
             }
 
+            for (i, rename) in header_rename.iter().enumerate() {
+                if let Some((definition, lo, hi)) = rename
+                    && !block_refused[i]
+                {
+                    header_renames.push(MacroHeaderRename {
+                        open_offset: ordered[i].0,
+                        definition: definition.clone(),
+                        lo: *lo,
+                        hi: *hi,
+                    });
+                }
+            }
+
             for (i, runs) in runs_all.into_iter().enumerate() {
                 let (open_offset, acc) = ordered[i];
                 pending_openings.push(PendingOpening {
@@ -3261,6 +3311,11 @@ fn fold_from_summary(
             macro_cuts.sort_by_key(|cut| cut.root.open_offset);
             let row = MacroRootCuts(macro_cuts).into_row();
             ext_map.insert(BASIS_FILE_EXT_MACRO_ROOT_CUTS, row.payload);
+        }
+        if !header_renames.is_empty() {
+            header_renames.sort_by_key(|row: &MacroHeaderRename| row.open_offset);
+            let row = MacroHeaderRenames(header_renames).into_row();
+            ext_map.insert(BASIS_FILE_EXT_MACRO_HEADER_RENAMES, row.payload);
         }
         for rule in &mut options.rules {
             let rows = rule

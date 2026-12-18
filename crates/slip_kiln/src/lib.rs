@@ -103,10 +103,11 @@ pub mod kiln {
 
     pub mod requal {
         pub use kiln_driver::{
-            AddedUsingDirective, BoundarySide, LandingReason, MemberDeclaratorForm,
-            OpeningWrapSegment, RequalReason, RequalSession, SplitSegmentRefusal, SplitSide,
-            UnchangedDeclarator, UnplacedMember, placement_certificate, projected_respell_target,
-            respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
+            AddedUsingDirective, BoundarySide, LandingReason, MacroDefinitionWitness,
+            MemberDeclaratorForm, OpeningWrapSegment, RenamedHeader, RequalReason, RequalSession,
+            SplitSegmentRefusal, SplitSide, UnchangedDeclarator, UnplacedMember,
+            placement_certificate, projected_respell_target, respell_admissible,
+            respell_admissible_projected, respell_member_declarator_admissible,
             respell_member_declarator_in_place, respell_namespace_declarator_admissible,
             respell_out_of_line_in_place, respell_stringized_argument_admissible,
         };

@@ -10,6 +10,18 @@ int dep_anchor();
 }
 ";
 
+/// The macro that reopens `legacy::yaml` to specialize `Seq`, in a read-only
+/// header: its opening needs a rename no edit can make, so it is refused
+/// (`macro_body`, §9.3 row 2). An owned definition every observer's Kiln
+/// certifies is renamed at its `#define` instead (WP-258), which would leave
+/// the member-specialization fixture below no refused opening.
+const SEQ_RO: &str = "#pragma once
+#define REOPEN_SEQ(T) \\
+  namespace legacy { namespace yaml { \\
+    template <> struct Seq<T> { static int tag() { return 1; } }; \\
+  } }
+";
+
 fn run_with_policy_and_verify(
     tag: &str,
     files: &[(&str, &str)],
@@ -103,6 +115,9 @@ fn run_with_policy_and_verify(
     (patch_text, json::parse(&fs::read(&report).unwrap()).unwrap(), summary)
 }
 
+/// WP-258: the last expansion, inside `other`, opens `other::legacy` with the
+/// same token, so Kiln certifies no rename at the `#define` and the openings
+/// stay refused (`macro_body`) for the declarators to defer behind.
 #[test]
 fn yaml_traits_refused_macro_openings_defer_and_move_io_declarators() {
     const HEADER: &str = "#pragma once
@@ -128,6 +143,8 @@ template <class T> struct Seq {};
   } }
 REOPEN_SEQ(int)
 REOPEN_SEQ(long)
+namespace other { namespace legacy { namespace yaml { template <class T> struct Seq {}; } } }
+namespace other { REOPEN_SEQ(int) }
 ";
     const CPP: &str = "#include \"yaml_traits.h\"
 using namespace legacy;
@@ -374,10 +391,7 @@ template <class T> struct ScalarTraits {};
 template <> struct ScalarTraits<int> { static int output(int x); };
 }
 }
-#define REOPEN_SEQ(T) \\
-  namespace legacy { namespace yaml { \\
-    template <> struct Seq<T> { static int tag() { return 1; } }; \\
-  } }
+#include \"dep/seq.h\"
 REOPEN_SEQ(int)
 ";
     const CPP: &str = "#include \"spec.h\"
@@ -392,7 +406,7 @@ int main() {
 ";
     let (patch, report, summary) = run_with_policy_and_verify(
         "member-spec-fail-closed",
-        &[("dep/base.h", BASE_RO), ("spec.h", HEADER), ("spec.cpp", CPP)],
+        &[("dep/base.h", BASE_RO), ("dep/seq.h", SEQ_RO), ("spec.h", HEADER), ("spec.cpp", CPP)],
         &["spec.cpp"],
         "stay legacy::traits::Fixed\n",
     );

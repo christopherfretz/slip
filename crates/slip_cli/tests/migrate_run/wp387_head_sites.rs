@@ -95,8 +95,12 @@ fn run_and_verify(
 fn assert_verified(tag: &str, overlay: &Overlay, report: &Value, posts: &[String]) {
     assert_eq!(get_str(report, "verdict"), Some("verified"), "{tag}: {report:?}\n{posts:#?}");
     let members: usize = overlay.heads.iter().map(|h| h.members.len()).sum();
-    let spellings = get_field(report, "spellings").unwrap();
     let all = (overlay.spellings.len() + members) as u64;
+    // A report without obligations has no `spellings` member.
+    let Some(spellings) = get_field(report, "spellings") else {
+        assert_eq!(all, 0, "{tag}: {report:?}");
+        return;
+    };
     assert_eq!(get_u64(spellings, "obligations"), Some(all), "{tag}: {spellings:?}");
     assert_eq!(get_u64(spellings, "passed"), Some(all), "{tag}: {spellings:?}");
 }
@@ -194,13 +198,17 @@ fn wp387_c2_template_anchor_head_verified() {
 }
 
 /// H1 (a) on WP-378's registry shape: `RC::node` and `Registry<RC::type>`
-/// are no longer class X by their tails; the run pins `legacy::Registry`
-/// alone, completes, and its image verifies.
+/// are no longer class X by their tails. Since WP-258 the macro's root
+/// opening is renamed at its `#define` in round 1 (every observer's Kiln
+/// certifies it), so nothing is pinned; the run completes and its image
+/// verifies.
 #[test]
 fn wp387_h1a_registry_lands_verified() {
     use super::wp378_namespace_pin::{WP378_REGISTRY, WP378_REGISTRY_USER};
     let files = [("a.cpp", WP378_REGISTRY_USER), ("own.h", WP378_REGISTRY)];
-    let (_, posts, overlay, report) = run_and_verify("wp387_h1a_registry", &files, "");
+    let (summary, posts, overlay, report) = run_and_verify("wp387_h1a_registry", &files, "");
+    assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1), "{summary:?}");
+    assert!(posts[1].contains("#define INSTREG(RC) \\\n  namespace acme { \\\n"), "{}", posts[1]);
     assert_verified("wp387_h1a_registry", &overlay, &report, &posts);
 }
 

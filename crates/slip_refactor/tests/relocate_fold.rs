@@ -12,12 +12,13 @@ use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
-    BarrierKind, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, DefinedFact,
-    FACT_KIND_DEFINED, FACT_KIND_MACRO_NAMES, FACT_KIND_MEMBERS, FACT_KIND_ODR_USES,
-    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_UNCOVERED, FactBlob,
-    LocalResident, MacroNamesFact, MembersFact, MigrateRule, OdrUsesFact, OwnershipFact, Policy,
-    PrimariesFact, PrimaryLink, ReadingFact, RoleGap, StayReason, UncoveredCause, UncoveredFact,
-    UnnamedUnit, local_unit_key,
+    BASIS_FILE_EXT_MACRO_HEADER_RENAMES, BarrierKind, BlockDecision, BlockDisposition,
+    BlockRefusal, BlockRefusalKind, DefinedFact, FACT_KIND_DEFINED, FACT_KIND_MACRO_NAMES,
+    FACT_KIND_MEMBERS, FACT_KIND_ODR_USES, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
+    FACT_KIND_READING, FACT_KIND_UNCOVERED, FactBlob, LocalResident, MacroHeaderRenames,
+    MacroNamesFact, MembersFact, MigrateRule, OdrUsesFact, OwnershipFact, Policy, PrimariesFact,
+    PrimaryLink, ReadingFact, RoleGap, StayReason, UncoveredCause, UncoveredFact, UnnamedUnit,
+    local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -5893,6 +5894,10 @@ fn fold_wk2_ties_every_alias_redeclaration() {
 /// incomplete row) and `macro_body` (its name is a macro's token), both pinning
 /// the specialisation. A complete nested row with no block row would be a
 /// malformed blob (`BadBlob`, the cross-check's reverse direction).
+///
+/// WP-258: Kiln certifies renaming `BOTH`'s `legacy`, so the root is renamed
+/// there (kind 43, Rule H) and neither refusal is written: the reading guard
+/// leaves out the nested `whole_macro_nested` row of a renamed root.
 #[test]
 fn fold_k3_a_whole_macro_nested_opening_writes_an_incomplete_role_row() {
     let m = "#pragma once\n#define BOTH(T) namespace legacy { namespace yaml { template <> struct Tr<T> {}; } }\nnamespace legacy { namespace yaml { template <class T> struct Tr; } }\n";
@@ -5921,16 +5926,12 @@ fn fold_k3_a_whole_macro_nested_opening_writes_an_incomplete_role_row() {
     );
     let out = fx.fold_default();
     let fp = out.file_parts.get(&a).unwrap();
-    let spec = fx.key_named("legacy::yaml::Tr<int>");
-    let r: Vec<_> = fp.blocks[0].refusals.iter().map(|r| (r.kind, r.pins.clone())).collect();
-    assert_eq!(
-        r,
-        vec![
-            (BlockRefusalKind::IncludeSplit, vec![spec]),
-            (BlockRefusalKind::MacroBody, vec![spec])
-        ],
-        "{fp:?}"
-    );
+    assert!(fp.blocks[0].refusals.is_empty(), "{fp:?}");
+    let row = fp.extensions.iter().find(|r| r.kind == BASIS_FILE_EXT_MACRO_HEADER_RENAMES);
+    let renames = MacroHeaderRenames::from_bytes(&row.expect("kind 43").payload).unwrap();
+    let lo = m.find("legacy").unwrap() as u64;
+    let at = renames.at(fp.blocks[0].open_offset).expect("the root's rename");
+    assert_eq!((&at.definition, at.lo, at.hi), (&fx.path("m.h"), lo, lo + 6), "{fp:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -8388,16 +8389,25 @@ fn wp426_macro_opening_fates_follow_the_delivered_token_in_each_observer() {
             .map(|bytes| MacroOpeningUse::read_row(bytes).unwrap())
             .unwrap_or_default()
     };
-    assert_eq!(
-        uses(0),
-        a.match_indices("BEGIN")
-            .map(|(offset, _)| MacroOpeningUse {
-                lo,
-                hi,
-                fate: MacroOpeningFate::Root { file: a_path.clone(), offset: offset as u64 },
-            })
-            .collect::<Vec<_>>(),
-    );
+    // WP-258: `a.cpp`'s Kiln certifies renaming the token at both of its root
+    // openings, naming `ROOT`'s `#define` (the other observers' fates still
+    // refuse it in the fold).
+    let delivered: Vec<_> = uses(0)
+        .into_iter()
+        .map(|u| match u.fate {
+            MacroOpeningFate::CertifiedRoot { file, offset, witness } => {
+                assert_eq!((u.lo, u.hi, &file), (lo, hi, &a_path));
+                assert_eq!(witness.path, definition);
+                assert_eq!(witness.file_len, header.len() as u64);
+                assert_eq!((witness.define_offset, witness.name_offset), (0, 8));
+                (offset, witness)
+            }
+            fate => panic!("{fate:?}"),
+        })
+        .collect();
+    let offsets: Vec<u64> = a.match_indices("BEGIN").map(|(offset, _)| offset as u64).collect();
+    assert_eq!(delivered.iter().map(|(offset, _)| *offset).collect::<Vec<_>>(), offsets);
+    assert_eq!(delivered[0].1, delivered[1].1, "one definition, one witness");
     assert_eq!(uses(1), [MacroOpeningUse { lo, hi, fate: MacroOpeningFate::OtherRole }]);
     assert_eq!(uses(2), [MacroOpeningUse { lo, hi, fate: MacroOpeningFate::Stringized }]);
     assert_eq!(uses(3), [MacroOpeningUse { lo, hi, fate: MacroOpeningFate::Unused }]);

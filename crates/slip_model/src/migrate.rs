@@ -93,6 +93,9 @@ pub const BASIS_EXT_DIRECTIVE_FALLBACK: u64 = 33;
 pub const BASIS_FILE_EXT_ROOT_MOVERS: u64 = 41;
 /// Each root that keeps its macro header and begins moving at a file-text cut.
 pub const BASIS_FILE_EXT_MACRO_ROOT_CUTS: u64 = 42;
+/// Each root whose header name is a replacement-list token that every observer's
+/// Kiln certified, under one definition witness, as a whole-root rename (WP-258).
+pub const BASIS_FILE_EXT_MACRO_HEADER_RENAMES: u64 = 43;
 
 pub use crate::migrate_survey::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BASIS_EXT_DIRECTIVES,
@@ -141,6 +144,65 @@ pub enum MacroOpeningFate {
     ReadOnlyDefinition,
     /// The namespace header or its braces involve a macro, with no body-name edit.
     MacroBraces,
+    /// As [`Self::Root`], and Kiln certified renaming the token for every delivered
+    /// copy in this observer, naming the definition that holds it (WP-258).
+    CertifiedRoot {
+        /// Canonical file path of the expansion.
+        file: Vec<u8>,
+        /// Offset of the opening in that file.
+        offset: u64,
+        /// The `#define` whose replacement list holds the token.
+        witness: MacroWitness,
+    },
+}
+
+/// Kiln's identity of one `#define` (its `MacroDefinitionWitness`): two observers
+/// that give equal witnesses read the same directive text in the same file text.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MacroWitness {
+    /// Canonical path of the file holding the `#define`.
+    pub path: Vec<u8>,
+    /// Byte length of that file's text.
+    pub file_len: u64,
+    /// Kiln's content hash of that file's text.
+    pub file_hash: u64,
+    /// Offset of the directive's `#`.
+    pub define_offset: u64,
+    /// Offset of the macro name.
+    pub name_offset: u64,
+    /// Kiln's content hash of the directive's text from the macro name on.
+    pub content_id: u64,
+}
+
+impl MacroWitness {
+    fn encode(&self, e: &mut Encoder) {
+        e.bytes(&self.path)
+            .uv(self.file_len)
+            .uv(self.file_hash)
+            .uv(self.define_offset)
+            .uv(self.name_offset)
+            .uv(self.content_id);
+    }
+
+    fn decode(d: &mut Decoder<'_>) -> Result<Self, Error> {
+        let at = d.offset();
+        let path = d.bytes()?.to_vec();
+        if !is_file_path(&path) {
+            return Err(malformed(at, "macro witness needs a file path"));
+        }
+        let witness = MacroWitness {
+            path,
+            file_len: d.uv()?,
+            file_hash: d.uv()?,
+            define_offset: d.uv()?,
+            name_offset: d.uv()?,
+            content_id: d.uv()?,
+        };
+        if witness.define_offset > witness.name_offset || witness.name_offset >= witness.file_len {
+            return Err(malformed(at, "macro witness offsets are out of order"));
+        }
+        Ok(witness)
+    }
 }
 
 /// One distinct fate at a replacement-list token's name range in the fact blob's file.
@@ -195,6 +257,10 @@ impl MacroOpeningUse {
                 MacroOpeningFate::MacroBraces => {
                     e.u8(10);
                 }
+                MacroOpeningFate::CertifiedRoot { file, offset, witness } => {
+                    e.u8(11).bytes(file).uv(*offset);
+                    witness.encode(&mut e);
+                }
             }
         }
         FactRow { kind: FACT_KIND_MACRO_OPENINGS, payload: e.into_bytes() }
@@ -230,6 +296,18 @@ impl MacroOpeningUse {
                 8 => MacroOpeningFate::Unused,
                 9 => MacroOpeningFate::ReadOnlyDefinition,
                 10 => MacroOpeningFate::MacroBraces,
+                11 => {
+                    let file = d.bytes()?.to_vec();
+                    if !is_file_path(&file) {
+                        return Err(malformed(at, "macro opening expansion needs a file path"));
+                    }
+                    let offset = d.uv()?;
+                    let witness = MacroWitness::decode(&mut d)?;
+                    if witness.name_offset >= lo || hi > witness.file_len {
+                        return Err(malformed(at, "macro witness does not hold the token"));
+                    }
+                    MacroOpeningFate::CertifiedRoot { file, offset, witness }
+                }
                 _ => return Err(malformed(at, "unknown macro opening fate")),
             };
             let row = MacroOpeningUse { lo, hi, fate };
@@ -4249,6 +4327,66 @@ impl MacroRootCuts {
     /// Returns the cut and pins for this root opening.
     pub fn into_cut(self, open_offset: u64) -> Option<MacroRootCut> {
         self.0.into_iter().find(|entry| entry.root.open_offset == open_offset)
+    }
+}
+
+/// One root opening whose macro-written header is renamed at its replacement-list
+/// token (WP-258).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MacroHeaderRename {
+    /// The root opening's `open_offset` in this basis file.
+    pub open_offset: u64,
+    /// Canonical path of the file holding the `#define`.
+    pub definition: Vec<u8>,
+    /// The token's byte range in that file.
+    pub lo: u64,
+    /// See `lo`.
+    pub hi: u64,
+}
+
+/// Kind 43, strictly ascending by `open_offset`.
+#[derive(Debug)]
+pub struct MacroHeaderRenames(pub Vec<MacroHeaderRename>);
+
+impl MacroHeaderRenames {
+    /// Encodes the rows.
+    pub fn into_row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(self.0.len());
+        for row in &self.0 {
+            e.uv(row.open_offset).bytes(&row.definition).uv(row.lo).uv(row.hi);
+        }
+        FactRow { kind: BASIS_FILE_EXT_MACRO_HEADER_RENAMES, payload: e.into_bytes() }
+    }
+
+    /// Decodes the canonical, ascending rows.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        if n == 0 {
+            return Err(malformed(0, "MacroHeaderRenames must have at least one root"));
+        }
+        let mut rows: Vec<MacroHeaderRename> = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            let at = d.offset();
+            let open_offset = d.uv()?;
+            let definition = d.bytes()?.to_vec();
+            let (lo, hi) = (d.uv()?, d.uv()?);
+            if !is_file_path(&definition)
+                || lo >= hi
+                || rows.last().is_some_and(|prev| prev.open_offset >= open_offset)
+            {
+                return Err(malformed(at, "invalid MacroHeaderRenames entry"));
+            }
+            rows.push(MacroHeaderRename { open_offset, definition, lo, hi });
+        }
+        d.finish()?;
+        Ok(Self(rows))
+    }
+
+    /// The row of this root opening.
+    pub fn at(self, open_offset: u64) -> Option<MacroHeaderRename> {
+        self.0.into_iter().find(|row| row.open_offset == open_offset)
     }
 }
 

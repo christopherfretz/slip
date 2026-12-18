@@ -551,6 +551,8 @@ impl BlobSink for StoreBlobSink<'_> {
     }
 }
 
+/// The survey's counters, the unit's WP-258 header-certificate answers
+/// (`m4.renamed_header.*`) and its WP-255 directive witness answers.
 fn survey_counters(facts: &ObserverFacts) -> Vec<Counter> {
     let mut out: Vec<Counter> = [
         ("m4.s0.fact_bytes", facts.survey_fact_bytes),
@@ -566,6 +568,9 @@ fn survey_counters(facts: &ObserverFacts) -> Vec<Counter> {
             .directive_witnesses
             .iter()
             .map(|(name, &value)| Counter { name: name.clone(), value }),
+    );
+    out.extend(
+        facts.certificate_counts.iter().map(|(name, &value)| Counter { name: name.clone(), value }),
     );
     out
 }

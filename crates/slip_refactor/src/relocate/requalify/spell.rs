@@ -35,6 +35,8 @@
 //! Kiln supplies the names. The source range checks only confirm their exact
 //! spelling and that the edit can be placed.
 
+use std::cell::Cell;
+
 use slip_digest::query::Keys;
 use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
 use slip_kiln::Unit;
@@ -66,6 +68,7 @@ use slip_model::migrate::MigrateRule;
 
 use super::rows::Site;
 use super::world::{Side, World};
+use crate::relocate::certificate_counts::Miss;
 
 /// Bound on a namespace's depth and on a qualifier chain's length.
 const MAX_DEPTH: usize = 256;
@@ -322,7 +325,14 @@ pub(super) struct Ask<'a> {
     /// without the `::` before the anchor. The spelling is the rooted path
     /// of the view alone ([`head_pieces`]); the anchor is not written.
     pub(super) head: bool,
+    /// WP-258: where a checked using-declarator in a replacement list records
+    /// whether Kiln was asked and its answer (`m4.using_cert.*`).
+    pub(super) using_answer: Option<&'a UsingAnswer>,
 }
+
+/// Whether a checked body using-declarator reached Kiln's certificate, and the
+/// answer (unset until the spelling is asked for).
+pub(super) type UsingAnswer = Cell<Option<(bool, Result<(), Miss>)>>;
 
 /// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
 /// `Full`), or of a `Reroot` (`Rung::Reroot`, `view` unread).
@@ -1157,23 +1167,105 @@ fn checked_using_spelling(
     };
     let ast = ask.unit.ast();
     let row = ast.written_refs.get(ask.anchor);
+    // The step that refuses, for `m4.using_cert.*` (the caller names a missing
+    // session).
+    let answer = |asked: bool, miss: Option<Miss>| {
+        if let Some(cell) = ask.using_answer {
+            cell.set(Some((asked, miss.map_or(Ok(()), Err))));
+        }
+        Why::from(refuse)
+    };
     let session = ask.retained.and_then(Result::ok).ok_or(refuse)?;
-    let named = ast.strip_shadow(row.found.or(row.entity).ok_or(refuse)?);
-    let target = session.projected_owner(named).map_err(|_| refuse)?;
-    let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
+    let named = ast.strip_shadow(
+        row.found.or(row.entity).ok_or_else(|| answer(false, Some(Miss::Unknown("unnamed"))))?,
+    );
+    let target = session
+        .projected_owner(named)
+        .map_err(|reason| answer(false, Some(Miss::Refused(reason))))?;
+    let replaced =
+        u8::try_from(qualifiers).map_err(|_| answer(false, Some(Miss::Unknown("qualifiers"))))?;
     if ask.tier == Tier::MacroBody {
         if !matches!(anchor.piece, Piece::Spelled { .. }) {
-            return Err(refuse.into());
+            return Err(answer(false, Some(Miss::Unknown("anchor_unspelled"))));
         }
-        check_using_body(session, ask.anchor, replaced, target, ask.site)?;
+        check_using_body(session, ask.anchor, replaced, target, ask.site)
+            .map_err(|miss| answer(true, Some(miss)))?;
     }
     // Kiln's keep-as-written verdict (WP-5408) is for a C-language-linkage
     // definition, never a using-declarator: every `Err` refuses.
-    let prefix =
-        respell_admissible(session, ask.anchor, replaced, target, true).map_err(|_| refuse)?;
+    let prefix = respell_admissible(session, ask.anchor, replaced, target, true)
+        .map_err(|reason| answer(ask.tier == Tier::MacroBody, Some(Miss::Refused(reason))))?;
+    answer(ask.tier == Tier::MacroBody, None);
     let path =
         prefix.into_iter().map(|sym| ast.symbols().as_str(sym).as_bytes().to_vec()).collect();
     Ok(Spelled::Replace(spelled(true, path, anchor, 3)))
+}
+
+/// WP-258: whether the landing `site` of `row` is a declarator's root qualifier,
+/// the migration root's bytes, which [`certified_body_declarator`] asks about.
+pub(super) fn body_declarator_root(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    row: &super::rows::Row,
+    site: Site,
+) -> bool {
+    let ([from], [_]) = (rule.from.as_slice(), rule.to.as_slice()) else { return false };
+    let (file, lo, hi) = site;
+    unit.sm().text(file).as_bytes().get(lo as usize..hi as usize) == Some(from.as_slice())
+        && unit.ast().written_refs.get(row.terminal).role == RefRole::Redecl
+}
+
+/// WP-258: the unrooted spelling of a declarator's root qualifier written in a
+/// replacement list (`#define INIT(n) void legacy::init##n() {}`), when Kiln's
+/// placement certificate in the plan's session admits every copy of the bytes
+/// `legacy::`, starts at the claim site, and names the `#define` in the site's
+/// own file before the site. Otherwise why not (the landing stays refused);
+/// `asked` is set once the certificate is asked.
+pub(super) fn certified_body_declarator(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    session: &RequalSession<'_, '_>,
+    row: &super::rows::Row,
+    (site, site_path): (Site, &[u8]),
+    asked: &mut bool,
+) -> Result<Vec<Piece>, Miss> {
+    if !body_declarator_root(unit, rule, row, site) {
+        return Err(Miss::Unknown("not_root_qualifier"));
+    }
+    let ast = unit.ast();
+    let (file, lo, hi) = site;
+    let target = session.projected_ref_owner(row.terminal)?;
+    *asked = true;
+    let cert = placement_certificate(session, row.terminal, 1, target, false)?;
+    cert.admissible()?;
+    let witness = cert.definition.as_ref().ok_or(Miss::Unknown("no_definition"))?;
+    if cert.site.file != file
+        || u64::from(cert.site.lo) != u64::from(lo)
+        || u64::from(cert.site.hi) != u64::from(hi) + 2
+        || !matches!(cert.site.place, Place::Body { .. })
+    {
+        return Err(Miss::Unknown("site"));
+    }
+    if witness.path.as_os_str().as_encoded_bytes() != site_path
+        || u64::from(witness.name_offset) >= u64::from(lo)
+    {
+        return Err(Miss::Unknown("witness"));
+    }
+    let path = respell_admissible(session, row.terminal, 1, target, false)?;
+    let mut pieces = Vec::with_capacity(path.len() * 2);
+    for (i, part) in path.into_iter().enumerate() {
+        if i > 0 {
+            pieces.push(Piece::Literal(b"::".to_vec()));
+        }
+        pieces.push(Piece::Identifier {
+            text: ast.symbols().as_str(part).as_bytes().to_vec(),
+            key: None,
+        });
+    }
+    if pieces.is_empty() {
+        return Err(Miss::Unknown("empty"));
+    }
+    Ok(pieces)
 }
 
 /// Require the placement certificate's recorded body site to match the edit
@@ -1185,13 +1277,12 @@ fn check_using_body(
     replaced: u8,
     target: NsRef,
     site: Site,
-) -> Result<(), Reason> {
-    let cert = placement_certificate(session, row, replaced, target, true)
-        .map_err(|_| Reason::MacroBody)?;
+) -> Result<(), Miss> {
+    let cert = placement_certificate(session, row, replaced, target, true)?;
     if (cert.site.file, cert.site.lo, cert.site.hi) != site
         || !matches!(cert.site.place, Place::Body { .. })
     {
-        return Err(Reason::MacroBody);
+        return Err(Miss::Unknown("site"));
     }
     Ok(())
 }
@@ -1847,6 +1938,7 @@ mod judge_tests {
                     tier: Tier::File,
                     qualifiers,
                     head: false,
+                    using_answer: None,
                 };
                 let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
                 let input = slip_digest::Input {
@@ -1910,7 +2002,7 @@ namespace use_site { ENABLE() }
                 );
                 assert_eq!(
                     check_using_body(&session, id, replaced, target, (file, lo + 1, hi)),
-                    Err(Reason::MacroBody)
+                    Err(Miss::Unknown("site"))
                 );
             })
             .unwrap();
@@ -2291,6 +2383,7 @@ mod wp404_tests {
             tier: Tier::File,
             qualifiers: vec![vec![moving.decl]],
             head: false,
+            using_answer: None,
         };
         let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
         let expected = if argument {
@@ -2730,6 +2823,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![vec![]; comps.len() - 1],
                         head: false,
+                        using_answer: None,
                     };
                     let anchor_text =
                         sm.text(file).as_bytes()[anchor_lo as usize..hi as usize].to_vec();
@@ -2915,6 +3009,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![],
                         head: false,
+                        using_answer: None,
                     };
                     let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
                     let piece = AnchorPiece { piece: Piece::Identifier { text, key: None }, lo };

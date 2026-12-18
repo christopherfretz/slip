@@ -31,8 +31,8 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
-use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
-use slip_kiln::sites::{Located, Sites};
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
+use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{Stance, tiers};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::Ownership;
@@ -133,6 +133,20 @@ impl std::fmt::Debug for World<'_> {
     }
 }
 
+/// WP-258 (Rule H): the replacement-list token that spells the root name at
+/// `name`, when the plan renames it there under the basis's kind 43 row.
+fn renamed_header(
+    unit: &Unit<'_>,
+    name: Span,
+    builder: &MigrateClaimBuilder,
+) -> Option<(FileId, u64, u64)> {
+    let body = slip_kiln::ranges::body_range(unit, name)?;
+    let (file, lo, hi) = (body.range.file, u64::from(body.range.lo), u64::from(body.range.hi));
+    (builder.renames_header(file, lo, hi)
+        && builder.stances_at(file, lo, hi).contains(&Stance::Replace))
+    .then_some((file, lo, hi))
+}
+
 impl<'u> World<'u> {
     /// Builds π for `unit` from the claims `builder` holds (`plan_blocks`' output
     /// for this unit, `spec/migrate.md` §11.2).
@@ -195,6 +209,18 @@ impl<'u> World<'u> {
                             Planned::Kept
                         } else {
                             Planned::Other
+                        }
+                    }
+                    // WP-258 (Rule H): a header written in an owned replacement list is
+                    // renamed at that token when the plan renames it under the basis's
+                    // kind 43 row; any other `replace` there is caught below.
+                    Located::Refused { reason: SiteReason::MacroBody, .. } => {
+                        match renamed_header(unit, ext.name, builder) {
+                            Some((file, lo, hi)) => {
+                                placed.insert((file, lo, hi));
+                                Planned::Renamed { file, lo }
+                            }
+                            None => Planned::Other,
                         }
                     }
                     // Not a tier-0 file token: on `main` the plan never renames such an

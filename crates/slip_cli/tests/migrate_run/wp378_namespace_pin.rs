@@ -9,26 +9,11 @@
 //! declaration holds those names, so its unit is pinned instead.
 use super::*;
 
-/// Runs `slip migrate run` (`legacy` to `acme`) over `own.h` and `a.cpp`; returns
-/// the summary and the store's pins explanation of each round, in order.
-fn wp378_run(tag: &str, own: &str, a: &str, policy: &str) -> (Value, Vec<String>) {
-    wp378_run_dep(tag, own, a, None, policy)
-}
-
-/// [`wp378_run`] with `dep`, when given, written to `dep/grt.h` beside the owned
-/// tree (read-only: `a.cpp` includes it as `../dep/grt.h`).
-fn wp378_run_dep(
-    tag: &str,
-    own: &str,
-    a: &str,
-    dep: Option<&str>,
-    policy: &str,
-) -> (Value, Vec<String>) {
-    let (_, summary, pins) = wp378_run_in(tag, own, a, dep, policy);
-    (summary, pins)
-}
-
-/// [`wp378_run_dep`], also returning the test root (removed when dropped): the run writes its patch
+/// Runs `slip migrate run` (`legacy` to `acme`) over `own.h` and `a.cpp`, with
+/// `dep`, when given, written to `dep/grt.h` beside the owned tree (read-only:
+/// `a.cpp` includes it as `../dep/grt.h`). Returns the test root (removed when
+/// dropped), the summary and the store's pins explanation of each round, in
+/// order. The run writes its patch
 /// (`final.patch`), its image overlay (`vfs.json`), its declared container
 /// (`declared.decl`) and its store (`store`) there, for [`wp389_judge`].
 fn wp378_run_in(
@@ -157,11 +142,13 @@ fn wp378_none_causes(summary: &Value, n: usize) -> (Option<u64>, Option<u64>) {
 /// The read-only header that defines `GRT` (`dep/grt.h`).
 const WP378_GRT: &str = "#pragma once\n#define GRT GR\n";
 
-/// The macro-body site at `INST(GR)` pins the moving unit its names find
-/// (`legacy::R`), not their holder `legacy`; round 2 folds and the run
-/// completes. Since WP-387 (H1 (a): the tail never decides) `C::node` is the
-/// argument `GR` at tier 1 with its tail in the body, no longer class X, so
-/// `legacy::GR` is no pin.
+/// WP-378's first macro shape: `INST(GR)` opens the namespace and explicitly
+/// instantiates `R<GR>::h`. Its macro-body site pinned the moving unit its
+/// names find (`legacy::R`), never their holder `legacy`. Since WP-258 every
+/// observer's Kiln certifies renaming the `#define`'s `legacy`, so the
+/// opening is renamed there in round 1: no site, no pin, and Clang and
+/// `slip verify` accept the image.
+/// (The name is the pre-WP-258 outcome, kept for the references to it.)
 #[test]
 fn wp378_instantiation_in_a_macro_pins_units_and_the_run_completes() {
     let own = "#pragma once\nnamespace legacy {\n\
@@ -172,13 +159,47 @@ fn wp378_instantiation_in_a_macro_pins_units_and_the_run_completes() {
         template C::node* R<C::type>::h; }\n";
     let a = "#include \"own.h\"\nusing namespace legacy;\nINST(GR)\n\
         int user() { return R<G>::h ? 1 : 0; }\n";
-    let (summary, pins) = wp378_run("wp378-inst", own, a, "");
+    let tag = "wp378-inst";
+    let (root, summary, pins) = wp378_run_in(tag, own, a, None, "");
+    wp378_renamed_at_definition(
+        tag,
+        &root,
+        &summary,
+        &pins,
+        "+#define INST(C) namespace acme { \\\n",
+    );
+}
+
+/// WP-378's coverage on the path WP-258 keeps refused: `INST` is also expanded
+/// inside `other`, where its `legacy` opens `other::legacy`, so no observer's
+/// rename of the `#define` is certified and the macro-written opening refuses
+/// `macro_body`. As before WP-258, round 1 pins `legacy::R` (the unit the
+/// explicit instantiation's names find), never the namespace `legacy`, with no
+/// `pin none`; the run completes refusal-free, the `#define` unedited, and
+/// Clang and `slip verify` accept the image.
+#[test]
+fn wp378_instantiation_in_a_refused_macro_opening_pins_units() {
+    let own = "#pragma once\nnamespace legacy {\n\
+        template<class T> struct R { static T* h; typedef T type; typedef T node; };\n\
+        struct G {};\nusing GR = R<G>;\n}\n\
+        namespace other { namespace legacy {\n\
+        template<class T> struct R { static T* h; typedef T type; typedef T node; }; } }\n\
+        #define INST(C) namespace legacy { \\\n\
+        template<class T> T* R<T>::h = nullptr; \\\n\
+        template C::node* R<C::type>::h; }\n";
+    let a = "#include \"own.h\"\nusing namespace legacy;\nINST(GR)\n\
+        namespace other { INST(::legacy::GR) }\n\
+        int user() { return R<G>::h ? 1 : 0; }\n";
+    let tag = "wp378-inst-refused";
+    let (root, summary, pins) = wp378_run_in(tag, own, a, None, "");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
-    let pins = &pins[0];
-    let pin_lines = pins.lines().filter(|l| l.starts_with("pin\t")).count();
-    assert_eq!(pin_lines, 1, "{pins}");
-    assert!(pins.contains("\tlegacy::R\tpins=1\t"), "{pins}");
+    assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
+    assert_eq!(pins[0].lines().filter(|l| l.starts_with("pin\t")).count(), 1, "{}", pins[0]);
+    let sites: Vec<&str> = pins[0].lines().filter(|l| l.starts_with("site\t")).collect();
+    assert!(sites.iter().any(|l| l.starts_with("site\tsite_refused\tmacro_body\t")), "{}", pins[0]);
+    assert!(sites.iter().all(|l| l.contains("\tlegacy::R\tpins=1\t")), "{}", pins[0]);
+    let patch = wp389_judge(tag, &root);
+    assert!(!patch.contains("+#define INST(C) namespace acme"), "{patch}");
 }
 
 /// The `site` lines of round `n`'s pin explanation that name `unit`, in `file`
@@ -276,71 +297,53 @@ pub(super) const WP378_REGISTRY: &str = "#pragma once\nnamespace legacy {\n\
 pub(super) const WP378_REGISTRY_USER: &str = "#include \"own.h\"\nusing namespace legacy;\n\
     INSTREG(GCRegistry)\nint user() { return Registry<GCS>::Head ? 1 : 0; }\n";
 
-/// The run completes refusal-free with no `pin none` in any round, and round
-/// 1's refused site at the invocation is a `macro_body` site, with `site` its
-/// pin explanation line's tail; the macro's body adds its two tier-2 sites.
-fn wp378_registry_completes(summary: &Value, pins: &[String], unit: &str, site: &str) {
+/// The run completes refusal-free in one round with no pin: the macro's root
+/// opening is renamed at its `#define` (`define`, a line of the patch) at
+/// tier 2 (WP-258), and Clang and `slip verify` accept the image.
+fn wp378_renamed_at_definition(
+    tag: &str,
+    root: &Path,
+    summary: &Value,
+    pins: &[String],
+    define: &str,
+) {
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert_eq!(get_str(summary, "plan_state"), Some("complete"), "{summary:?}");
-    let Some(Value::Array(rounds)) = get_field(summary, "rounds") else { panic!() };
-    for (n, r) in rounds.iter().enumerate() {
-        assert_eq!(get_field(r, "pin_none_by_reason"), Some(&Value::Object(vec![])), "{summary:?}");
-        assert_eq!(wp378_none_causes(summary, n + 1), (None, None), "{summary:?}");
-    }
-    let line = wp378_site(pins, 1, unit);
-    assert!(line.starts_with("site\tsite_refused\tmacro_body\t"), "{line}");
-    assert!(line.ends_with(site), "{line}");
-    // WP-373: `INSTREG` is an owned macro, so the qualifiers `Registry` of its
-    // two out-of-class definitions are tier-2 sites in `own.h`, declarative
-    // (`macro_body`), each pinned by `legacy::Registry` alone; they add no
-    // `pin none`. Since WP-387 (H1 (a)) so are the two `Registry<RC::type>`
-    // of the explicit instantiations: their template argument from `RC` no
-    // longer makes them class X.
-    let body = wp378_sites_in(pins, 1, "legacy::Registry", "own.h");
-    assert_eq!(body.len(), 4, "{}", pins[0]);
-    for l in body {
-        assert!(l.starts_with("site\tsite_refused\tmacro_body\t"), "{l}");
-        assert!(l.ends_with("\tpins=1\tobs=1\tmacro=true\tnone=\tspell="), "{l}");
-    }
+    assert_eq!(get_u64(summary, "rounds_run"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(summary, "pins_added"), Some(0), "{summary:?}");
+    assert_eq!(get_u64(summary, "macro_edited_t2"), Some(1), "{summary:?}");
+    assert!(!pins[0].lines().any(|l| l.starts_with("pin\t")), "{}", pins[0]);
+    let patch = wp389_judge(tag, root);
+    assert!(patch.contains(define), "{define}\n{patch}");
 }
 
-/// Was WP-378's known limit (`units_stay`), cured by Kiln WP-5011 (WP-383).
-/// With the typedef kept by policy (lib/IR's `llvm::GCRegistry`), the
-/// instantiation of `add_node` writes `RC::node` in a parameter Kiln now
-/// adopts onto the directive's written declaration, whose unit is
-/// `legacy::Registry`: the site pins it, and the next round completes.
+/// Was WP-378's known limit (`units_stay`), cured by Kiln WP-5011 (WP-383):
+/// with the typedef kept by policy (lib/IR's `llvm::GCRegistry`), the
+/// instantiation of `add_node` writes `RC::node` in a parameter Kiln adopts
+/// onto the directive's written declaration, whose unit is
+/// `legacy::Registry`, and the macro-body site pinned it. Since WP-258 the
+/// macro's root opening is renamed at its `#define` instead; the kept
+/// typedef is still found through the invocation's `using namespace legacy`.
+/// (The name is the pre-WP-258 outcome, kept for the references to it.)
 #[test]
 fn wp378_registry_instantiation_parameter_pins_the_directive_unit() {
-    let (summary, pins) = wp378_run(
-        "wp378-registry-stay",
-        WP378_REGISTRY,
-        WP378_REGISTRY_USER,
-        "stay legacy::GCRegistry\n",
-    );
-    wp378_registry_completes(
-        &summary,
-        &pins,
-        "legacy::Registry",
-        "\tpins=1\tobs=1\tmacro=true\tnone=\tspell=",
-    );
+    let tag = "wp378-registry-stay";
+    let (root, summary, pins) =
+        wp378_run_in(tag, WP378_REGISTRY, WP378_REGISTRY_USER, None, "stay legacy::GCRegistry\n");
+    wp378_renamed_at_definition(tag, &root, &summary, &pins, "+  namespace acme { \\\n");
 }
 
-/// The registry shape with nothing kept by policy: round 1 pins
-/// `legacy::Registry` (the directive's unit, Kiln WP-5011), and the next
-/// round completes. Before WP-5011 (WP-378) it stopped `pin none`
-/// (`units_stay`) in round 2; no round ever counts `no_unit_holder`. Before
-/// WP-387 `RC::node` was class X and also pinned `legacy::GCRegistry`; its
-/// anchor is now the argument at tier 1 (H1 (a)), and the image verifies
-/// (`wp387_h1a_registry_lands_verified`).
+/// The registry shape with nothing kept by policy. Before WP-5011 (WP-378)
+/// it stopped `pin none` (`units_stay`) in round 2; until WP-258 round 1
+/// pinned `legacy::Registry` (the directive's unit) and the next round
+/// completed. Now the macro's root opening is renamed at its `#define` in
+/// round 1 (`wp387_h1a_registry_lands_verified` checks the head obligations).
+/// (The name is the pre-WP-258 outcome, kept for the references to it.)
 #[test]
 fn wp378_registry_pins_both_units_and_completes() {
-    let (summary, pins) = wp378_run("wp378-registry", WP378_REGISTRY, WP378_REGISTRY_USER, "");
-    wp378_registry_completes(
-        &summary,
-        &pins,
-        "legacy::Registry",
-        "\tpins=1\tobs=1\tmacro=true\tnone=\tspell=",
-    );
+    let tag = "wp378-registry";
+    let (root, summary, pins) = wp378_run_in(tag, WP378_REGISTRY, WP378_REGISTRY_USER, None, "");
+    wp378_renamed_at_definition(tag, &root, &summary, &pins, "+  namespace acme { \\\n");
 }
 
 /// WP-378's §11.9 order shape (RQ-11), flipped by Kiln WP-5011 (WP-383): the
