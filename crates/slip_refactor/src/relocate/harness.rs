@@ -12,7 +12,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::edits::{Edits, PinSite, Place, Reason, tiers};
-use slip_model::editset::{Cause, EditSet, InsertSite, SetState};
+use slip_model::editset::{Cause, EditSet, InsertSite, Refusal, SetState};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
 use slip_model::transform::Ownership;
 
@@ -309,7 +309,7 @@ pub fn collect_refusal_pins_deferring(
         blocking_sites += 1;
         if let Some(fi) = r.file {
             let at = Place { file: fi, lo: r.lo, hi: r.hi };
-            if r.macro_site.is_none() && can_defer(r.cause, r.reason) && deferred.contains(&at) {
+            if defers(r.cause, r.reason, r.macro_site.is_some()) && deferred.contains(&at) {
                 continue;
             }
             if r.cause == Cause::Contested && cured.ranges.contains(&at) {
@@ -459,8 +459,7 @@ pub fn pins_by_class_deferring(
         return out;
     }
     let mut note = |cause: Cause, reason: Reason, site: Option<PinSite>, in_macro: bool| {
-        if !in_macro
-            && can_defer(cause, reason)
+        if defers(cause, reason, in_macro)
             && matches!(site, Some(PinSite::Range(at)) if deferred.contains(&at))
         {
             return;
@@ -534,9 +533,19 @@ pub fn pins_by_class_deferring(
 fn can_defer(cause: Cause, reason: Reason) -> bool {
     matches!(
         (cause, reason),
-        (Cause::SiteRefused, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
-            | (Cause::Divergent, _)
+        (
+            Cause::SiteRefused,
+            Reason::SpellRejected | Reason::DeclaratorPlacementUnknown | Reason::ShadowDeclined
+        ) | (Cause::Divergent, _)
     )
+}
+
+/// Whether a refusal's pins may wait for a deferred site: a `shadow_declined`
+/// name is retried wherever it is written, a macro expansion included
+/// ([`lookup_retries`]); every other deferral is of a site outside a macro.
+fn defers(cause: Cause, reason: Reason, in_macro: bool) -> bool {
+    can_defer(cause, reason)
+        && (!in_macro || (cause == Cause::SiteRefused && reason == Reason::ShadowDeclined))
 }
 
 /// WP-404: the `spell_rejected` codes of a reduced [`EditSet`]'s refused sites, from
@@ -568,34 +577,45 @@ pub(super) fn lookup_blocker_id(path: &[u8], lo: u64, hi: u64) -> Digest {
 }
 
 /// File-text lookup and declarator-placement refusals to revisit after this
-/// round adopts a pin for their refused opening(s). Every refusing reader must
-/// record the same exact blocker set, and every blocker opening must adopt at
-/// least one fresh pin and not have been retried already. The refusal still
-/// prevents publishing the current image.
+/// round adopts a pin for their refused opening(s), and `shadow_declined`
+/// refusals to revisit after it adopts a pin for their declined
+/// using-declarators (A-applied, `spec/migrate.md` §11.4: a declarator
+/// refused `macro_body`, `rebuilt`, `pasted` or `crossing`, the editability
+/// refusals its own pins cure). Every refusing reader must record the same exact
+/// blocker set, and every blocker must adopt at least one fresh pin and not
+/// have been retried already. A lookup or placement refusal is retried outside
+/// a macro only; a `shadow_declined` name also where a macro writes it. The
+/// refusal still prevents publishing the current image.
 pub fn lookup_retries(
     edit_set: &EditSet,
     adopted: &BTreeSet<Digest>,
     retried: &BTreeSet<Digest>,
 ) -> BTreeMap<Place, Vec<Digest>> {
-    let opening_ids: BTreeSet<_> = edit_set
-        .refusals
-        .iter()
-        .filter_map(|r| {
-            let is_opening_refusal = r.cause == Cause::SiteRefused
-                && (r.reason == Reason::StayNotHonoured
-                    || (matches!(r.reason, Reason::MacroBody | Reason::Crossing)
-                        && r.macro_site.is_some()));
-            if !is_opening_refusal {
-                return None;
-            }
-            let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
-            let pins = edit_set.pins_of(PinSite::Range(place))?;
-            let file = edit_set.files.get(usize::try_from(place.file).ok()?)?;
-            let id = lookup_blocker_id(&file.path, r.lo, r.hi);
-            (pins.iter().any(|pin| !adopted.contains(pin)) && !retried.contains(&id)).then_some(id)
-        })
-        .collect();
-    if opening_ids.is_empty() {
+    let blocker_ids = |is_blocker: fn(&Refusal) -> bool| -> BTreeSet<Digest> {
+        edit_set
+            .refusals
+            .iter()
+            .filter_map(|r| {
+                if r.cause != Cause::SiteRefused || !is_blocker(r) {
+                    return None;
+                }
+                let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
+                let pins = edit_set.pins_of(PinSite::Range(place))?;
+                let file = edit_set.files.get(usize::try_from(place.file).ok()?)?;
+                let id = lookup_blocker_id(&file.path, r.lo, r.hi);
+                (pins.iter().any(|pin| !adopted.contains(pin)) && !retried.contains(&id))
+                    .then_some(id)
+            })
+            .collect()
+    };
+    let opening_ids = blocker_ids(|r| {
+        r.reason == Reason::StayNotHonoured
+            || (matches!(r.reason, Reason::MacroBody | Reason::Crossing) && r.macro_site.is_some())
+    });
+    let declarator_ids = blocker_ids(|r| {
+        matches!(r.reason, Reason::MacroBody | Reason::Rebuilt | Reason::Pasted | Reason::Crossing)
+    });
+    if opening_ids.is_empty() && declarator_ids.is_empty() {
         return BTreeMap::new();
     }
     let mut receipts: BTreeMap<Place, (Option<Vec<Digest>>, u64)> = BTreeMap::new();
@@ -627,17 +647,25 @@ pub fn lookup_retries(
         .refusals
         .iter()
         .filter_map(|r| {
-            if r.cause != Cause::SiteRefused
-                || !matches!(r.reason, Reason::SpellRejected | Reason::DeclaratorPlacementUnknown)
-                || r.macro_site.is_some()
-            {
+            if r.cause != Cause::SiteRefused {
                 return None;
             }
+            // A name refused for its own lookup is retried outside a macro only;
+            // a `shadow_declined` name also where a macro writes it (§11.4
+            // A-applied).
+            if r.macro_site.is_some() && r.reason != Reason::ShadowDeclined {
+                return None;
+            }
+            let blockers = match r.reason {
+                Reason::SpellRejected | Reason::DeclaratorPlacementUnknown => &opening_ids,
+                Reason::ShadowDeclined => &declarator_ids,
+                _ => return None,
+            };
             let place = Place { file: r.file?, lo: r.lo, hi: r.hi };
             let (Some(openings), readers) = receipts.get(&place)? else { return None };
             (*readers == r.observers
                 && !openings.is_empty()
-                && openings.iter().all(|id| opening_ids.contains(id)))
+                && openings.iter().all(|id| blockers.contains(id)))
             .then(|| (place, openings.clone()))
         })
         .collect()
@@ -795,7 +823,7 @@ mod tests {
     use super::*;
     use slip_model::FileRef;
     use slip_model::edits::{MacroSite, PinEntry, Report, Severity, Side};
-    use slip_model::editset::{Edit, InsertRefusal, Refusal, Reported, SCHEME, SetInsertions};
+    use slip_model::editset::{Edit, InsertRefusal, Reported, SCHEME, SetInsertions};
 
     fn key(name: &[u8]) -> Digest {
         slip_model::hash::content_digest(name)
@@ -921,6 +949,56 @@ mod tests {
         assert!(pins.pin_keys.contains(&key(b"a")));
         let by_class = pins_by_class_deferring(&set, &cured, &deferred);
         assert!(!by_class.classes.contains_key(Reason::DeclaratorPlacementUnknown.name()));
+    }
+
+    /// A `shadow_declined` name waits for declarators refused for
+    /// editability, `rebuilt`, `pasted` or `crossing` as well as `macro_body`,
+    /// with or without a macro site, and is retried where a macro writes it
+    /// too (`spec/migrate.md` §11.4 A-applied). Its pins wait with it.
+    #[test]
+    fn wp253_shadow_retry_waits_for_every_editability_declarator() {
+        let lookup = Place { file: 0, lo: 20, hi: 22 };
+        let declarator = lookup_blocker_id(b"/a.h", 10, 12);
+        let empty = BTreeSet::new();
+        let cured = DirectiveContests::default();
+        for reason in [Reason::MacroBody, Reason::Rebuilt, Reason::Pasted, Reason::Crossing] {
+            for (declarator_macro, name_macro) in [(false, false), (false, true), (true, true)] {
+                let mut set = refused();
+                set.refusals[0].reason = reason;
+                set.refusals[0].macro_site = in_macro(declarator_macro);
+                set.refusals[1].reason = Reason::ShadowDeclined;
+                set.refusals[1].macro_site = in_macro(name_macro);
+                let own = set.pins.iter_mut().find(|e| e.site == PinSite::Range(lookup)).unwrap();
+                own.pins = vec![key(b"n")];
+                set.reports = vec![Reported {
+                    report: Report {
+                        place: Some(lookup),
+                        severity: Severity::Note,
+                        message: format!("{LOOKUP_BLOCKER_NOTE}{declarator}").into_bytes(),
+                        attached: false,
+                    },
+                    observers: 1,
+                    first: vec![],
+                }];
+                let case = format!(
+                    "{reason:?} declarator_macro={declarator_macro} name_macro={name_macro}"
+                );
+                let retries = lookup_retries(&set, &empty, &empty);
+                assert_eq!(retries, BTreeMap::from([(lookup, vec![declarator])]), "{case}");
+                let deferred: BTreeSet<Place> = retries.keys().copied().collect();
+                let pins = collect_refusal_pins_deferring(&set, &cured, &deferred);
+                assert!(pins.has_blocking_refusal, "{case}");
+                assert!(pins.pin_keys.contains(&key(b"a")), "{case}");
+                assert!(!pins.pin_keys.contains(&key(b"n")), "{case}: the name's pin waits");
+                let by_class = pins_by_class_deferring(&set, &cured, &deferred);
+                assert!(!by_class.classes.contains_key(Reason::ShadowDeclined.name()), "{case}");
+                // A lookup refusal at the same macro site is still not retried.
+                set.refusals[1].reason = Reason::SpellRejected;
+                if name_macro {
+                    assert!(lookup_retries(&set, &empty, &empty).is_empty(), "{case}");
+                }
+            }
+        }
     }
 
     #[test]
