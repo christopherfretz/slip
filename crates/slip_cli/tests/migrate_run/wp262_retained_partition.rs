@@ -82,9 +82,9 @@ fn text(pieces: &[Piece]) -> String {
 type Read = (String, u64, u64, Stance, String);
 
 /// Every claim in round `round`'s own map shard of `observer`.
-fn shard_claims(root: &Path, summary: &Value, round: u64, observer: &Digest) -> Vec<Read> {
+fn shard_claims(store: &Path, summary: &Value, round: u64, observer: &Digest) -> Vec<Read> {
     let plan = Digest::from_hex(get_str(summary, "plan").unwrap()).unwrap();
-    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let store = Store::open(store, Access::Shared).unwrap();
     let bytes = store.read_shard(&plan, Phase::Map, round, observer).unwrap().unwrap();
     let edits = Shard::from_bytes(&bytes).unwrap().edits.unwrap();
     edits
@@ -98,25 +98,34 @@ fn shard_claims(root: &Path, summary: &Value, round: u64, observer: &Digest) -> 
         .collect()
 }
 
-/// Every claim in round `round`'s own map shards on the file ending in
-/// `suffix`: its range, stance and replacement text.
-fn round_claims(
-    root: &Path,
+/// Every claim in round `round`'s own map shards in `store` on the file
+/// ending in `suffix`: its range, stance and replacement text.
+fn store_claims(
+    store: &Path,
     summary: &Value,
     round: u64,
     suffix: &str,
 ) -> Vec<(u64, u64, Stance, String)> {
-    let basis =
-        BasisRoot::from_bytes(&fs::read(root.join("store").join("basis.1")).unwrap()).unwrap();
+    let basis = BasisRoot::from_bytes(&fs::read(store.join("basis.1")).unwrap()).unwrap();
     let mut out = Vec::new();
     for observer in basis.observers {
-        for (path, lo, hi, stance, text) in shard_claims(root, summary, round, &observer) {
+        for (path, lo, hi, stance, text) in shard_claims(store, summary, round, &observer) {
             if path.ends_with(suffix) {
                 out.push((lo, hi, stance, text));
             }
         }
     }
     out
+}
+
+/// [`store_claims`] of a run under `root/store`.
+fn round_claims(
+    root: &Path,
+    summary: &Value,
+    round: u64,
+    suffix: &str,
+) -> Vec<(u64, u64, Stance, String)> {
+    store_claims(&root.join("store"), summary, round, suffix)
 }
 
 /// Round `round`'s claims at `stay()`'s `Base`.
@@ -362,7 +371,7 @@ fn wp262_withheld_reader_refuses_an_opening_in_the_shipped_round() {
     let reader = Digest::from_hex(get_str(&frozen[0], "observer").unwrap()).unwrap();
     let last = rounds(&summary).len() as u64;
     assert!(last >= 2, "{summary:?}");
-    let shipped = shard_claims(&root, &summary, last, &reader);
+    let shipped = shard_claims(&root.join("store"), &summary, last, &reader);
     // The withheld reader refuses `h.h`'s opening in the shipped round, and its
     // session certifies `stay_h()`'s `Base` there.
     let refused = |c: &&Read| c.0.ends_with("/h.h") && c.3 == Stance::Refuse;
@@ -380,4 +389,76 @@ fn wp262_withheld_reader_refuses_an_opening_in_the_shipped_round() {
         &["main.cpp", "other.cpp"],
         &patch,
     );
+}
+
+// WP-252's keep-as-written verdict (`spec/migrate.md` §11.5, Kiln WP-5408) in
+// a round with a refused opening. `legacy::c_var` is declared only in the
+// read-only dependency, and its C-linkage definition is at global scope after
+// `using namespace legacy::literals;`, which the plan retargets (`literals`
+// moves whole). The retarget leaves the declarator no split projection and
+// Kiln's in-place query no certified path, so only the plan's projection with
+// its retarget answers: Kiln keeps the declarator as written (a rooted
+// `int ::legacy::c_var` would drop the global binding `::c_var`). `memory.h`'s
+// mixed `#if 1` envelope makes round 1 refuse its opening.
+const C_DEP: &str = "#pragma once\nnamespace legacy {\nextern \"C\" { extern int c_var; }\n}\n";
+
+const C_LINKAGE: &str = "#include \"memory.h\"
+#include \"dep/dep.h\"
+namespace legacy {
+struct M {
+  unsigned long long v;
+};
+namespace literals {
+constexpr M operator\"\"_m(unsigned long long v) { return {v}; }
+}
+}
+using namespace legacy::literals;
+static_assert((5_m).v == 5);
+inline int k() { return legacy::c_var; }
+extern \"C\" { int c_var = 1; }
+int main() { legacy::Tag t; (void)t; return k() - 1 + legacy::hold() - 7; }
+";
+
+/// The keep-as-written verdict answers in round 1 although `memory.h`'s
+/// opening is refused there: round 1's own map keeps the C-linkage
+/// definition as written instead of deferring it
+/// (`declarator_placement_unknown`) until the opening is cured. The run
+/// converges, the definition keeps its bytes, and the image compiles, runs
+/// and verifies.
+#[test]
+fn wp262_c_linkage_keep_verdict_answers_in_a_round_with_a_refused_opening() {
+    let root = test_root("wp262-keep-verdict");
+    let (patch, report, summary) = super::split_moving_declarators::run_with_policy_and_verify_at(
+        &root,
+        "wp262-keep-verdict",
+        &[("memory.h", MIXED), ("dep/dep.h", C_DEP), ("main.cpp", C_LINKAGE)],
+        &["main.cpp"],
+        "stay legacy::hold()\nstay legacy::later_hold()\n",
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    let rounds = rounds(&summary);
+    assert_eq!(rounds.len(), 2, "{summary:?}");
+    // Round 1 refuses `memory.h`'s opening, and nothing defers.
+    let refused = get_field(&rounds[0], "block_refusals").unwrap();
+    assert_eq!(get_u64(refused, "stay_not_honoured"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(refused, "declarator_placement_unknown"), None, "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(0), "{summary:?}");
+    let store = root.join("migrate-store");
+    assert!(
+        store_claims(&store, &summary, 1, "/memory.h").iter().any(|c| c.2 == Stance::Refuse),
+        "round 1 refuses the opening"
+    );
+    // Round 1's own claim at the definition's `c_var`: kept as written.
+    let lo = C_LINKAGE.find("int c_var = 1").unwrap() as u64 + 4;
+    let site: Vec<_> = store_claims(&store, &summary, 1, "/main.cpp")
+        .into_iter()
+        .filter(|c| c.0 == lo && c.1 == lo + 5)
+        .map(|c| (c.2, c.3))
+        .collect();
+    assert_eq!(site, [(Stance::Keep, String::new())], "round 1 keeps the definition");
+    assert!(patch.contains("+using namespace acme::literals;"), "{patch}");
+    assert!(patch.contains("\n extern \"C\" { int c_var = 1; }\n"), "{patch}");
+    assert!(!patch.contains("::c_var = 1"), "{patch}");
+    wp343_verified("wp262-keep-verdict", &report, &patch);
 }

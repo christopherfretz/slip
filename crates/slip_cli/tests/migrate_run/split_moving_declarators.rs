@@ -17,6 +17,18 @@ fn run_with_policy_and_verify(
     policy_text: &str,
 ) -> (String, Value, Value) {
     let root = test_root(&format!("split-moving-{tag}"));
+    run_with_policy_and_verify_at(&root, tag, files, tus, policy_text)
+}
+
+/// [`run_with_policy_and_verify`] in `root`, which the caller keeps: the
+/// migrate store is `root/migrate-store`.
+pub(super) fn run_with_policy_and_verify_at(
+    root: &Path,
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    policy_text: &str,
+) -> (String, Value, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();

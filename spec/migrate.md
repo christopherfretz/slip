@@ -4893,9 +4893,11 @@ in that round, and none of its claims reach the reduce, the image or the
 patch (`wp262_withheld_reader_refuses_an_opening_in_the_shipped_round`).
 
 Tests (`crates/slip_cli/tests/migrate_run/wp262_retained_partition.rs`):
-`wp262_*`, `wp218_repeated_opening_refusal_session_certifies_the_lookups`
-(`wp218_split_lookup.rs`) and, for the keep-as-written verdict,
-`retained_declarator_behind_refused_opening_certifies_cleanly`
+`wp262_*` (the keep-as-written verdict:
+`wp262_c_linkage_keep_verdict_answers_in_a_round_with_a_refused_opening`),
+`wp218_repeated_opening_refusal_session_certifies_the_lookups`
+(`wp218_split_lookup.rs`) and, for a retained declarator's spelling under the
+round's own session, `retained_declarator_behind_refused_opening_certifies_cleanly`
 (`split_moving_declarators.rs`). The lookup-retry cap keeps its test with a Kiln
 session refusal in place of the guard
 (`wp218_repeated_opening_refusal_pins_lookup_after_one_retry`).
