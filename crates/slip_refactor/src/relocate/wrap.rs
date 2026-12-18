@@ -33,7 +33,9 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::CondKind;
 use slip_kiln::kiln::source::{FileId, Loc, Span};
-use slip_kiln::openings::{self, MacroClear, PlacementAssumptions, PlacementReason};
+use slip_kiln::openings::{
+    self, MacroClear, PlacementAssumptions, PlacementReason, PlacementRefusal,
+};
 use slip_model::Digest;
 use slip_model::edits::{InsertClaim, InsertStance, Piece, Reason, Side, TokenRange, tiers};
 use slip_model::migrate::{
@@ -121,7 +123,7 @@ impl OpeningsAt {
                 };
                 return Err(note);
             }
-            Err(()) => return Err(placement_note(PlacementReason::MultipleInstances)),
+            Err(()) => return Err(placement_note(PlacementReason::MultipleInstances.into())),
         };
         let chain = if macro_opened {
             openings::reopen_chain(unit, root.decl, inner)
@@ -206,9 +208,13 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
 
     let mut halves = Vec::new();
     let mut runs: Vec<WrapRun> = Vec::new();
+    // Every cut Kiln certified for this wrap: one edit (rule C5).
+    let mut cuts = Vec::new();
     let first_cut = if let Some(cut) = first_mover {
-        match leading_cut(unit, root, offset32(cut)?, to_ident, &pins, assumptions) {
+        let at = offset32(cut)?;
+        match leading_cut(unit, root, at, to_ident, &pins, assumptions) {
             Ok((cut, half)) => {
+                cuts.push(at);
                 halves.push((root.file, half));
                 Some(cut)
             }
@@ -254,6 +260,7 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
                 Ok(c) => c,
                 Err(note) => return refuse(note),
             };
+            cuts.extend([offset32(run.lo)?, offset32(run.hi)?]);
             let Certified { lead, trail, extent, directive } = cert;
             let trail = insert_claim(run.hi, TRAIL_ORDER, trail, &trail_pieces, &pins, directive);
             if previous_directive_trail
@@ -277,6 +284,12 @@ pub(super) fn plan_root_wraps<L: BasisPartLoader>(
     }
     if let Err(refusal) = certify_anonymous_wraps(unit, root.decl, to_ident, &runs) {
         return refuse(format!("anonymous_projection:{:?}", refusal.reason));
+    }
+    // A cut admitted on Kiln's observed-unit claim (A8) holds only together
+    // with the database's agreement on every cut of the wrap (rule C5).
+    let observed = assumptions.contains(PlacementAssumptions::A8_OBSERVED_UNIT);
+    if !unit.certify_cut_group(root.file, &cuts, observed) {
+        return refuse("placement:observed_group".to_owned());
     }
     Ok(WrapPlan::Wrap { halves, runs, pins, first_cut })
 }
@@ -673,7 +686,13 @@ fn offset32(at: u64) -> Result<u32, String> {
 }
 
 /// The cause note of a P-place failure (design 194r §2.6): `placement:<reason>`.
-pub(super) fn placement_note(why: PlacementReason) -> String {
+/// A Kiln reason is Kiln's answer; `arms_unclosed` is Slip's arm policy
+/// refusing a position Kiln admitted.
+pub(super) fn placement_note(why: PlacementRefusal) -> String {
+    let why = match why {
+        PlacementRefusal::Kiln(why) => why,
+        PlacementRefusal::ArmsUnclosed => return "placement:arms_unclosed".to_owned(),
+    };
     let name = match why {
         PlacementReason::NotInUnit => "not_in_unit",
         PlacementReason::NotEditable => "not_editable",
@@ -702,6 +721,14 @@ mod tests {
 
     use super::*;
     use crate::case_scratch::Scratch;
+
+    /// A Kiln reason is Kiln's answer; Slip's arm policy refusing a position
+    /// Kiln admitted is a cause of its own.
+    #[test]
+    fn unclosed_arms_are_their_own_cause() {
+        assert_eq!(placement_note(PlacementRefusal::ArmsUnclosed), "placement:arms_unclosed");
+        assert_eq!(placement_note(PlacementReason::UnknownText.into()), "placement:unknown_text");
+    }
 
     #[test]
     fn wp426_rule_m_leading_cut_keeps_the_live_header_location() {
