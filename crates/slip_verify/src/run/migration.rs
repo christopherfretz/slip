@@ -370,7 +370,47 @@ impl MigrationReport {
     }
 }
 
+/// The publication gate's reading of a report (WP-250).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DefiniteRejections {
+    /// Readers whose post-image did not parse, or with a changed, removed or
+    /// added unit that is not a using-directive or namespace alias by Kiln's
+    /// key kind. Derived and indeterminate findings are evidence, not a
+    /// rejection.
+    pub rejected: BTreeSet<Digest>,
+    /// Readers whose only direct findings are differences on a
+    /// using-directive or namespace alias: not verified, and not rejected.
+    /// The gate cannot yet tell a designed dropped nomination from one that
+    /// changes a lookup (`revisit7/s2-using-directive`), so it publishes them
+    /// unverified and counts them.
+    pub nomination_only: BTreeSet<Digest>,
+}
+
 impl Report {
+    /// Definite rejections, outside the outcome tier (WP-250).
+    pub fn migration_definite_rejections(&self) -> DefiniteRejections {
+        let outcome = self.outcome_observers();
+        let mut out = DefiniteRejections::default();
+        for (position, entry) in &self.not_verified {
+            if outcome.contains_key(position) {
+                continue;
+            }
+            match entry.independent.as_ref().map_or(entry.state, |(state, _)| *state) {
+                State::NotParsed => {
+                    out.rejected.insert(entry.observer);
+                }
+                State::Mismatch if entry.direct > entry.nominations => {
+                    out.rejected.insert(entry.observer);
+                }
+                State::Mismatch if entry.direct > 0 => {
+                    out.nomination_only.insert(entry.observer);
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// Readers bound to this file in the recorded post-image.
     pub fn migration_file_readers(&self, path: &[u8]) -> impl Iterator<Item = Digest> + '_ {
         let file = self.overlay.as_ref().and_then(|overlay| {
@@ -383,6 +423,26 @@ impl Report {
                 .filter(move |row| row.post_files.contains(&file))
                 .map(|row| row.id)
         })
+    }
+
+    /// The primary error points, as `(overlay file index, post offset)`, of
+    /// each reader whose post-image did not parse, from its bound parse.
+    pub fn migration_error_points(&self) -> BTreeMap<Digest, Vec<(usize, u64)>> {
+        self.migration_observers
+            .iter()
+            .flat_map(BTreeMap::values)
+            .filter(|row| row.state == State::NotParsed)
+            .filter_map(|row| Some((row.id, row.diagnostics.as_ref()?.points.clone())))
+            .collect()
+    }
+
+    /// The overlay files each reader read with its bound post-image content.
+    pub fn migration_post_files(&self) -> BTreeMap<Digest, BTreeSet<usize>> {
+        self.migration_observers
+            .iter()
+            .flat_map(BTreeMap::values)
+            .map(|row| (row.id, row.post_files.clone()))
+            .collect()
     }
 
     /// Collect the validated states needed for D-1, before adding observers.
