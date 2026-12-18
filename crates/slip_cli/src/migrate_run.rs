@@ -1006,7 +1006,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut deferred: BTreeSet<Place> = judged.iter().chain(retries.keys()).copied().collect();
         let (mut refusal_pins, mut pair_blocked) = collect(&deferred, &mut pins);
         let mut step = step_of(&refusal_pins, &pins.adopted);
-        if !judged.is_empty() && judge_wait_ends_run(&step) {
+        // WP-250: a judged image the publication gate repairs re-folds the
+        // basis by its repairs; its sites wait for the next judge pass.
+        let gate_repairs = judged_gate.as_ref().is_some_and(|(_, repairs)| !repairs.is_empty());
+        if !judged.is_empty() && !gate_repairs && judge_wait_ends_run(&step) {
             // `spec/migrate.md` §11.4 (D-1): a judge site waits only for pins that
             // re-fold its basis. With none to take, it pins now, so that no
             // site ends the run neither judged nor pinned.

@@ -4221,8 +4221,10 @@ candidate. Re-fold before parsing a provisional image so the edits use
 the post-pin dispositions. Defer the candidate sites' pins during this
 step. A candidate site waits only for pins that re-fold its basis: when
 the round's other refusals add no new pin (the run would stop `pin_none` or
-`stuck`), the deferred sites take their ordinary pins in that round, so no
-site ends the run neither judged nor pinned. A preview still preserves the
+`stuck`) and the publication gate repairs no judged image this round
+(WP-250, §8.3: its repairs re-fold the basis, and its judged sites wait for
+the next pass), the deferred sites take their ordinary pins in that round,
+so no site ends the run neither judged nor pinned. A preview still preserves the
 explicit edit groups and overlap checks. It cannot become the final patch
 unless the exact judged image also satisfies the ordinary indivisible
 reduction.
