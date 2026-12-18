@@ -304,7 +304,7 @@ fn parse_link(col: &str) -> Option<Link> {
         match k {
             "step" => step = Step::parse(v),
             "outcome" => outcome = Outcome::parse(v),
-            "subject" => subject = v.to_owned(),
+            "subject" => v.clone_into(&mut subject),
             "record" => {}
             _ => return None,
         }
@@ -382,6 +382,9 @@ mod tests {
     fn requal_chains_kiln_reason_drops_unit_ids() {
         assert_eq!(kiln_reason("Landing(Stringized)"), "Landing/Stringized");
         assert_eq!(kiln_reason("QualifierIsMacro(Symbol(12))"), "QualifierIsMacro");
-        assert_eq!(kiln_reason("Unchanged(CLanguageLinkage(DeclId(3)))"), "Unchanged/CLanguageLinkage");
+        assert_eq!(
+            kiln_reason("Unchanged(CLanguageLinkage(DeclId(3)))"),
+            "Unchanged/CLanguageLinkage"
+        );
     }
 }

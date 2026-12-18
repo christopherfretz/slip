@@ -501,6 +501,7 @@ pub struct MigrateRunArgs {
 
 /// `slip __worker` (§8.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct WorkerArgs {
     pub closed_world: bool,
     pub worker_jobs: u64,

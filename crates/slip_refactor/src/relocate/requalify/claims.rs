@@ -93,8 +93,8 @@ use super::rows::{self, BodyKey, Cause, Classifier, Proposal, Row, RowClass, Row
 use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
-use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
+use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
@@ -267,8 +267,10 @@ fn session_link(
     match retained? {
         Ok(_) => Some(Link::new(Step::SplitSession, Outcome::Admitted)),
         Err(refusal) => {
-            let mut link =
-                Link::refused(Step::SplitSession, chains::kiln_reason(&format!("{:?}", refusal.reason)));
+            let mut link = Link::refused(
+                Step::SplitSession,
+                chains::kiln_reason(&format!("{:?}", refusal.reason)),
+            );
             link.subject =
                 refusal.decl.map(|d| slip_digest::display_name(ast, d)).unwrap_or_default();
             Some(link)
@@ -525,12 +527,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         // Plain `RequalSession::new` uses `NsCounterfactual::NONE` (no split cuts or
         // added directives), so Kiln never reads placement options on this session.
         let requal = unit.pp_record().map(|pp| {
-            RequalSession::new(
-                ast,
-                unit.sm(),
-                pp,
-                &slip_kiln::kiln::ast::NsCounterfactual::NONE,
-            )
+            RequalSession::new(ast, unit.sm(), pp, &slip_kiln::kiln::ast::NsCounterfactual::NONE)
         });
         let after_image = &image.set;
         let retained_requal = OnceCell::new();
@@ -815,7 +812,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                         links: vec![
                                             landing,
                                             Link::new(Step::P0, Outcome::Admitted),
-                                            Link::new(Step::Spell, Outcome::BlockedBy(Step::Landing)),
+                                            Link::new(
+                                                Step::Spell,
+                                                Outcome::BlockedBy(Step::Landing),
+                                            ),
                                         ],
                                     });
                                     continue;
@@ -953,12 +953,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 missing_session: std::cell::Cell::new(false),
                             };
                             let mut planned = row_try!(spell_reference(
-                                &ask,
-                                keys,
-                                rung,
-                                view_side,
-                                view,
-                                &mut notes
+                                &ask, keys, rung, view_side, view, &mut notes
                             ));
                             if moving_declarator
                                 && ask.retained.is_none()
@@ -971,12 +966,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             {
                                 ask.retained = Some(session);
                                 planned = row_try!(spell_reference(
-                                    &ask,
-                                    keys,
-                                    rung,
-                                    view_side,
-                                    view,
-                                    &mut notes
+                                    &ask, keys, rung, view_side, view, &mut notes
                                 ));
                             }
                             // WP-252: a retained declarator with no projection for
@@ -993,12 +983,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             {
                                 ask.keep_verdict = Some(session);
                                 planned = row_try!(spell_reference(
-                                    &ask,
-                                    keys,
-                                    rung,
-                                    view_side,
-                                    view,
-                                    &mut notes
+                                    &ask, keys, rung, view_side, view, &mut notes
                                 ));
                             }
                             if census {
@@ -3589,6 +3574,71 @@ fn a_applied(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `spec/harness.md` §6.6: a written name's census links after its landing.
+    /// A spelling refused for want of the split session it asked for is blocked
+    /// by that session, and a name P0 refuses has no spelling to ask: neither is
+    /// given an answer of its own.
+    #[test]
+    fn requal_chains_written_links_block_on_the_refused_step() {
+        let declarator = || Stance::Refuse {
+            reason: Reason::DeclaratorPlacementUnknown.into(),
+            pins: Pins::default(),
+        };
+        let session = Link::refused(Step::SplitSession, "Landing/Stringized");
+        assert_eq!(
+            written_links(
+                Decision::Keep,
+                false,
+                &declarator(),
+                Some(session.clone()),
+                (true, false)
+            ),
+            [
+                Link::new(Step::P0, Outcome::Admitted),
+                session,
+                Link::new(Step::Declarator, Outcome::BlockedBy(Step::SplitSession)),
+            ]
+        );
+        // No session to name (the exact-site query waits on refused openings).
+        assert_eq!(
+            written_links(Decision::Keep, false, &declarator(), None, (true, false)),
+            [
+                Link::new(Step::P0, Outcome::Admitted),
+                Link::refused(Step::SplitSession, "no_session"),
+                Link::new(Step::Declarator, Outcome::BlockedBy(Step::SplitSession)),
+            ]
+        );
+        // With its session, the declarator's own refusal is the answer.
+        let admitted = Link::new(Step::SplitSession, Outcome::Admitted);
+        assert_eq!(
+            written_links(
+                Decision::Keep,
+                false,
+                &declarator(),
+                Some(admitted.clone()),
+                (false, false)
+            ),
+            [
+                Link::new(Step::P0, Outcome::Admitted),
+                admitted,
+                Link::refused(Step::Declarator, Reason::DeclaratorPlacementUnknown.name()),
+            ]
+        );
+        assert_eq!(
+            written_links(
+                Decision::Refuse(Reason::TagDeclares),
+                false,
+                &declarator(),
+                None,
+                (true, false)
+            ),
+            [
+                Link::refused(Step::P0, Reason::TagDeclares.name()),
+                Link::new(Step::Spell, Outcome::BlockedBy(Step::P0)),
+            ]
+        );
+    }
 
     #[test]
     fn wp218_split_retry_preserves_non_lookup_refusals_without_querying_kiln() {

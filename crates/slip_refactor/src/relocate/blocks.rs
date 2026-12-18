@@ -1100,7 +1100,10 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 if builder.census() {
                     let cause = format!("{}:{}", reason.name(), note_reason(&note));
                     let links = if cut_refused {
-                        vec![Link::new(Step::Wrap, Outcome::Admitted), Link::refused(Step::RootCut, cause)]
+                        vec![
+                            Link::new(Step::Wrap, Outcome::Admitted),
+                            Link::refused(Step::RootCut, cause),
+                        ]
                     } else {
                         vec![
                             Link::refused(Step::Wrap, cause),
@@ -1488,8 +1491,10 @@ fn cut_segments(
     let mut segs = build_root_segments(open_file, cut_offset, decision.body_hi, runs)?;
     let proof = if let Some(first) = first_cut {
         if decision.body_lo < cut_offset {
-            segs.segments
-                .insert(0, RootSegment { lo: decision.body_lo, hi: cut_offset, side: WorldSide::S });
+            segs.segments.insert(
+                0,
+                RootSegment { lo: decision.body_lo, hi: cut_offset, side: WorldSide::S },
+            );
         }
         segs.body_lo = decision.body_lo;
         segs.first_cut = Some(first);
@@ -1559,7 +1564,10 @@ fn census_after_block<L: BasisPartLoader>(
         Ok(WrapPlan::Refuse { note, .. }) => {
             let reason =
                 if first_mover.is_some() { Reason::MacroBody } else { Reason::StayNotHonoured };
-            links.push(Link::refused(Step::Wrap, format!("{}:{}", reason.name(), note_reason(&note))));
+            links.push(Link::refused(
+                Step::Wrap,
+                format!("{}:{}", reason.name(), note_reason(&note)),
+            ));
             links.push(Link::new(Step::RootCut, Outcome::BlockedBy(Step::Wrap)));
         }
         Ok(WrapPlan::Wrap { runs, first_cut, .. }) => {

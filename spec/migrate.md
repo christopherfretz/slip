@@ -3312,7 +3312,10 @@ then each command's instances in them, streamed one command at a time. The
 summary's `assumptions.a8` gives the closed and refused cuts with reasons,
 the closed and refused groups, the number of records and their bytes, and
 at most 64 records (those read by the most commands), with the number left
-out.
+out. Beside it, the refusal-chain census (`requal-chains.N`,
+`spec/harness.md` §6.6) records, per refused site, what each later
+requalification step answers as if the earlier refusal had admitted, and
+changes no decision.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
