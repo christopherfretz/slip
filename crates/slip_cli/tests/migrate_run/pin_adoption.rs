@@ -6,7 +6,9 @@ use super::*;
 use std::collections::BTreeSet;
 
 /// The rule that refuses this file's directive (`VisibilityArm::name`).
-const DVU_ARM: &str = "?";
+/// The directive's old leg is absent where it stands (the only earlier opening
+/// moves) while a later opening stays, so no whole rename is certified.
+const DVU_ARM: &str = "old_leg_unrenamed";
 
 /// Runs `slip migrate run` (`legacy` to `acme`) over `files` (`dep/` read-only),
 /// with `tus` the translation units; returns the summary, each round's pin

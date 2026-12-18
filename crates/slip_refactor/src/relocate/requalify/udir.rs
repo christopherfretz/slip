@@ -81,8 +81,12 @@ pub enum VisibilityArm {
     U1Basis,
     /// A pair whose old leg Kiln's projected lookup does not answer.
     OldLegUnproved,
-    /// A pair whose old leg the projection shows absent, with no certified
-    /// new-only nomination.
+    /// A pair whose old leg the projection shows absent at the directive, with no
+    /// whole rename of its nominee that Kiln certifies (an opening of it stays, or
+    /// the projection cannot read the dangling directive).
+    OldLegUnrenamed,
+    /// A pair whose old leg the projection shows absent under a whole rename, with
+    /// no certified new-only nomination.
     OldLegAbsent,
     /// A pair withheld for the fallback set whose nominee has no stayers' opening
     /// in the unit's image (WP-361).
@@ -98,6 +102,7 @@ impl VisibilityArm {
         match self {
             Self::U1Basis => "u1_basis",
             Self::OldLegUnproved => "old_leg_unproved",
+            Self::OldLegUnrenamed => "old_leg_unrenamed",
             Self::OldLegAbsent => "old_leg_absent",
             Self::FallbackUnseen => "fallback_unseen",
             Self::MovedTarget => "moved_target",
@@ -843,7 +848,13 @@ fn has_follower(
 /// What the exact opening projection proves about the old nomination.
 enum OldLeg {
     Visible,
-    Absent { range: FileRange, renamed: NsRef },
+    Absent {
+        range: FileRange,
+        renamed: NsRef,
+    },
+    /// Absent at the directive, with no whole rename Kiln certifies
+    /// (diagnostic: refused as if unproved).
+    Unrenamed,
 }
 
 /// Check both paths because the written path can lose an import or alias
@@ -886,8 +897,10 @@ fn prove_old_leg(
     }
     // Kiln certifies a whole rename only when every opening and segment
     // moves, including openings after the directive's lookup point.
-    let renamed = view.split_directive_renamed(directive).ok()??;
-    Some(OldLeg::Absent { range, renamed })
+    Some(match view.split_directive_renamed(directive) {
+        Ok(Some(renamed)) => OldLeg::Absent { range, renamed },
+        Ok(None) | Err(_) => OldLeg::Unrenamed,
+    })
 }
 
 /// Rechecks the active pairs and the possible fallback refusals against the
@@ -976,10 +989,10 @@ fn projected_pairs(
                 }),
             })
         };
-        let arm = if known.is_some() {
-            VisibilityArm::OldLegAbsent
-        } else {
-            VisibilityArm::OldLegUnproved
+        let arm = match known {
+            Some(OldLeg::Unrenamed) => VisibilityArm::OldLegUnrenamed,
+            Some(OldLeg::Absent { .. }) => VisibilityArm::OldLegAbsent,
+            Some(OldLeg::Visible) | None => VisibilityArm::OldLegUnproved,
         };
         *applied = if let Some(OldLeg::Absent { range, renamed }) = known
             && let Some(edit) = retarget(range, renamed)

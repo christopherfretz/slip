@@ -2167,9 +2167,14 @@ fn migrate_run_writes_stay_explanation() {
         .collect();
     assert!(entries.windows(2).all(|w| sort_key(&w[0]) < sort_key(&w[1])), "{text}");
     // The round's pins by refusal class sit next to it, well formed and as deterministic.
-    let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
-    // Class lines, then site lines (WP-295, conv-plan-2 §2), then pin lines; the class
-    // and pin lines sorted.
+    assert_pins_explain_well_formed(&root.join("store").join("pins-explain.1"));
+}
+
+/// The lines of a `pins-explain.<round>` (`spec/harness.md` §6.6): class lines, then
+/// site lines (WP-295, conv-plan-2 §2), then pin lines, then adopted lines; all but
+/// the site lines sorted. Each pin line's key has an adopted line.
+fn assert_pins_explain_well_formed(path: &Path) {
+    let pins = fs::read_to_string(path).unwrap();
     let kind = |l: &str| {
         let cols: Vec<&str> = l.split('\t').collect();
         match cols[0] {
@@ -2184,17 +2189,17 @@ fn migrate_run_writes_stay_explanation() {
     let lines: Vec<(usize, &str)> = pins.lines().map(|l| (kind(l), l)).collect();
     assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
     assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
-    // The round's one pin, `legacy::P` (`linkage_identity`), is adopted with its line.
     let pinned: Vec<&str> = pins
         .lines()
         .filter(|l| l.starts_with("pin\t"))
         .map(|l| l.split('\t').nth(1).unwrap())
         .collect();
-    let adopted: Vec<&str> = pins
+    let mut adopted: Vec<&str> = pins
         .lines()
         .filter(|l| l.starts_with("adopted\t"))
         .map(|l| l.split('\t').nth(1).unwrap())
         .collect();
+    adopted.dedup();
     assert_eq!(adopted, pinned, "{pins}");
 }
 

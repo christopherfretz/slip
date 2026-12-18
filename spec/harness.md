@@ -2001,8 +2001,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   and a `directive_visibility_unknown` site's the rules that refused it, from
   the note it carries, `directive_visibility_unknown:<arms>`: `u1_basis` the
   fold's U1 `refuse_visibility`, `old_leg_unproved` a pair whose old leg
-  Kiln's projected lookup does not answer, `old_leg_absent` one whose old
-  leg is absent with no certified new-only nomination, `fallback_unseen` a
+  Kiln's projected lookup does not answer, `old_leg_unrenamed` one whose old
+  leg is absent at the directive with no whole rename of its nominee that
+  Kiln certifies, `old_leg_absent` one whose old leg is absent under a whole rename
+  with no certified new-only nomination, `fallback_unseen` a
   pair withheld for the fallback set whose nominee has no stayers' opening in
   the unit's image, `moved_target` a directive carried into the new root
   whose target neither the plan writes nor Kiln proves; `unnoted` without a

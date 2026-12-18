@@ -402,6 +402,15 @@ pub struct PinOrigin {
 }
 
 impl PinsByClass {
+    /// Records `origin` as the origin of each of `pins` in `class` unless an earlier
+    /// site of that class pinned it, and counts the site.
+    fn note_origins(&mut self, pins: &[Digest], class: &str, origin: OriginRef<'_>) {
+        for k in pins {
+            let by_class = self.origins.entry(*k).or_default();
+            by_class.entry(class.to_owned()).or_insert_with(|| origin.record()).sites += 1;
+        }
+    }
+
     /// Rule H-F's class (`Reason::StayNotHonoured`): a `Mixed` root opening.
     pub const HF: &'static str = "stay_not_honoured";
     /// WP-361's class: a contest the plan's directive fallback set cures.
@@ -546,34 +555,18 @@ pub fn pins_by_class_deferring(
         }
         let held_by = if in_macro { &mut out.macro_keys } else { &mut out.other_keys };
         held_by.extend(pins.iter().copied());
-        // A `spell_rejected` site's class names its codes, as `key_classes` does, and a
-        // `directive_visibility_unknown` site's the rules that refused it.
         let at = match site {
             Some(PinSite::Range(at)) => Some(at),
             _ => None,
         };
-        let origin_class = match (cause, reason) {
-            (Cause::SiteRefused, Reason::SpellRejected) => {
-                spell_class(at.and_then(|at| codes.get(&at)))
-            }
-            (Cause::SiteRefused, Reason::DirectiveVisibilityUnknown) => {
-                visibility_class(at.and_then(|at| arms.get(&at)))
-            }
-            _ => class.clone(),
-        };
+        let origin_class = origin_class(&class, (cause, reason), at, (&codes, &arms));
         for k in pins {
             e.2.insert(*k);
             let ke = out.keys.entry(*k).or_default();
             ke.0.insert(class.clone());
             ke.1 += 1;
-            let first = out
-                .origins
-                .entry(*k)
-                .or_default()
-                .entry(origin_class.clone())
-                .or_insert_with(|| origin.record());
-            first.sites += 1;
         }
+        out.note_origins(pins, &origin_class, origin);
     };
     for r in &edit_set.refusals {
         let site = r.file.map(|fi| PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi }));
@@ -754,6 +747,30 @@ pub fn lookup_retries(
             .then(|| (place, openings.clone()))
         })
         .collect()
+}
+
+/// The notes of a reduced edit set's refused sites that name a code, by place.
+type SiteNotes = BTreeMap<Place, BTreeSet<String>>;
+
+/// The class an `adopted` line gives a refused site (`spec/harness.md` §6.6): a
+/// `spell_rejected` site's names its codes, as `key_classes` does, and a
+/// `directive_visibility_unknown` site's the rules that refused it; any other is
+/// the site's `class`.
+fn origin_class(
+    class: &str,
+    (cause, reason): (Cause, Reason),
+    at: Option<Place>,
+    (codes, arms): (&SiteNotes, &SiteNotes),
+) -> String {
+    match (cause, reason) {
+        (Cause::SiteRefused, Reason::SpellRejected) => {
+            spell_class(at.and_then(|at| codes.get(&at)))
+        }
+        (Cause::SiteRefused, Reason::DirectiveVisibilityUnknown) => {
+            visibility_class(at.and_then(|at| arms.get(&at)))
+        }
+        _ => class.to_owned(),
+    }
 }
 
 /// WP-404: the class of a `spell_rejected` site with `codes`,
@@ -1169,23 +1186,27 @@ mod tests {
     #[test]
     fn pin_origins_name_the_first_site_and_subject_of_each_class() {
         let mut set = refused();
-        let (s, t) = (key(b"s"), key(b"t"));
-        set.refusals[0].subject = Some(s);
+        let (subj_s, subj_t) = (key(b"s"), key(b"t"));
+        set.refusals[0].subject = Some(subj_s);
         set.refusals[0].display = Some("legacy::s".to_owned());
         set.refusals[1].reason = Reason::MacroBody;
-        set.refusals[1].subject = Some(t);
+        set.refusals[1].subject = Some(subj_t);
         set.refusals[1].display = Some("legacy::t".to_owned());
-        let p = pins_by_class(&set);
+        let by = pins_by_class(&set);
         let classes = |k: &[u8]| -> Vec<(String, Option<Digest>, u64, u64)> {
-            p.origins[&key(k)].iter().map(|(c, o)| (c.clone(), o.subject, o.lo, o.sites)).collect()
+            by.origins[&key(k)].iter().map(|(c, o)| (c.clone(), o.subject, o.lo, o.sites)).collect()
         };
         // `b` is pinned by both `macro_body` sites: the first names it.
-        assert_eq!(classes(b"a"), [("macro_body".to_owned(), Some(s), 10, 1)], "{p:?}");
-        assert_eq!(classes(b"b"), [("macro_body".to_owned(), Some(s), 10, 2)], "{p:?}");
-        assert_eq!(p.origins[&key(b"a")]["macro_body"].display.as_deref(), Some("legacy::s"));
-        let c = &p.origins[&key(b"c")]["crossing"];
-        assert_eq!((c.file, c.lo, c.hi, c.sites), (Some(0), 50, 50, 1), "{p:?}");
-        assert_eq!(p.origins.len(), p.keys.len(), "{p:?}");
+        assert_eq!(classes(b"a"), [("macro_body".to_owned(), Some(subj_s), 10, 1)], "{by:?}");
+        assert_eq!(classes(b"b"), [("macro_body".to_owned(), Some(subj_s), 10, 2)], "{by:?}");
+        assert_eq!(by.origins[&key(b"a")]["macro_body"].display.as_deref(), Some("legacy::s"));
+        let crossing = &by.origins[&key(b"c")]["crossing"];
+        assert_eq!(
+            (crossing.file, crossing.lo, crossing.hi, crossing.sites),
+            (Some(0), 50, 50, 1),
+            "{by:?}"
+        );
+        assert_eq!(by.origins.len(), by.keys.len(), "{by:?}");
 
         // The second site rejects a spelling: its class names the code.
         set.refusals[1].reason = Reason::SpellRejected;
@@ -1199,18 +1220,18 @@ mod tests {
             observers: 1,
             first: vec![],
         });
-        let p = pins_by_class(&set);
-        let b: Vec<(&str, Option<Digest>)> =
-            p.origins[&key(b"b")].iter().map(|(c, o)| (c.as_str(), o.subject)).collect();
+        let by = pins_by_class(&set);
+        let of_b: Vec<(&str, Option<Digest>)> =
+            by.origins[&key(b"b")].iter().map(|(c, o)| (c.as_str(), o.subject)).collect();
         assert_eq!(
-            b,
-            [("macro_body", Some(s)), ("spell_rejected:anchor_unnamed", Some(t))],
-            "{p:?}"
+            of_b,
+            [("macro_body", Some(subj_s)), ("spell_rejected:anchor_unnamed", Some(subj_t))],
+            "{by:?}"
         );
         // Deferred, the spelling site pins nothing this round, so names nothing.
         let deferred = BTreeSet::from([Place { file: 0, lo: 20, hi: 22 }]);
-        let p = pins_by_class_deferring(&set, &DirectiveContests::default(), &deferred);
-        assert_eq!(p.origins[&key(b"b")].keys().collect::<Vec<_>>(), ["macro_body"], "{p:?}");
+        let by = pins_by_class_deferring(&set, &DirectiveContests::default(), &deferred);
+        assert_eq!(by.origins[&key(b"b")].keys().collect::<Vec<_>>(), ["macro_body"], "{by:?}");
 
         // A refused directive's class names the rule its note gives, else `unnoted`.
         set.refusals[0].reason = Reason::DirectiveVisibilityUnknown;
