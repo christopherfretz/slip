@@ -146,8 +146,9 @@ fn certificates(round: &Value, name: &str) -> u64 {
     get_field(round, "macro_certificates").and_then(|c| get_u64(c, name)).unwrap_or(0)
 }
 
-/// A round's `macro_certificates` family (`m4.renamed_header`, `m4.macro_cert`
-/// or `m4.using_cert`): every attempt has one answer, and its counters.
+/// A round's `macro_certificates` family (`m4.renamed_header`, `m4.macro_cert`,
+/// `m4.using_cert` or `m4.using_cert_rooted`): every attempt has one answer,
+/// and its counters.
 fn family(round: &Value, family: &str) -> Vec<(String, u64)> {
     let Some(Value::Object(fields)) = get_field(round, "macro_certificates") else {
         panic!("{family}: no macro_certificates: {round:?}")
@@ -353,6 +354,12 @@ fn wp258_bitmask_using_declarations_are_respelled_in_the_body() {
     let first = &rounds(&summary)[0];
     assert_eq!(
         family(first, "m4.using_cert"),
+        [("asked".to_owned(), 8), ("attempt".to_owned(), 8), ("certified".to_owned(), 8)],
+        "{summary:?}"
+    );
+    // Rule 3's rooted spelling asks again (`m4.using_cert_rooted.*`).
+    assert_eq!(
+        family(first, "m4.using_cert_rooted"),
         [("asked".to_owned(), 8), ("attempt".to_owned(), 8), ("certified".to_owned(), 8)],
         "{summary:?}"
     );

@@ -30,6 +30,9 @@ pub(crate) const RENAMED_HEADER: &str = "m4.renamed_header";
 pub(crate) const MACRO_CERT: &str = "m4.macro_cert";
 /// The `m4.using_cert` family (a checked using-declarator in a body).
 pub(crate) const USING_CERT: &str = "m4.using_cert";
+/// The `m4.using_cert_rooted` family (rule 3's rooted spelling of a checked
+/// using-declarator in a body, asked after its own spelling).
+pub(crate) const USING_CERT_ROOTED: &str = "m4.using_cert_rooted";
 
 /// Why a candidate was not certified.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

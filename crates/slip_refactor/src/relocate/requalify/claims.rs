@@ -93,7 +93,7 @@ use super::spell::{self, Ask};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
 use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
-use crate::relocate::certificate_counts::{self, MACRO_CERT, Miss, USING_CERT};
+use crate::relocate::certificate_counts::{self, MACRO_CERT, Miss, USING_CERT, USING_CERT_ROOTED};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
 use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
@@ -910,9 +910,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // replacement list counts Kiln's answer.
                             if checked_using && tier == Tier::MacroBody {
                                 let (asked, answer) = match ask.retained {
-                                    Some(Ok(_)) => using_answer
-                                        .get()
-                                        .unwrap_or((false, Err(Miss::Unknown("not_asked")))),
+                                    Some(Ok(_)) => using_answer.get().unwrap_or((
+                                        false,
+                                        Err(Miss::Unknown(match &planned {
+                                            Ok(_) => "not_asked",
+                                            Err(_) => "spell_rejected",
+                                        })),
+                                    )),
                                     no => (false, Err(session_miss(no))),
                                 };
                                 certificate_counts::record(
@@ -1119,9 +1123,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     tier,
                                     qualifiers: qualifier_sets(&classifier, ast, row.id),
                                     head: row.head.is_some(),
-                                    using_answer: None,
+                                    using_answer: Some(&using_answer),
                                 };
                                 let rung = head_rung(row, spell::Rung::Full);
+                                using_answer.set(None);
                                 let planned = spell_reference(
                                     &ask,
                                     keys,
@@ -1130,6 +1135,27 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     view,
                                     &mut notes,
                                 )?;
+                                // WP-258: rule 3's rooted spelling of a checked
+                                // using-declarator in a replacement list counts
+                                // Kiln's answer under its own family.
+                                if checked_using && body.is_some() {
+                                    let (asked, answer) = match ask.retained {
+                                        Some(Ok(_)) => using_answer.get().unwrap_or((
+                                            false,
+                                            Err(Miss::Unknown(match &planned {
+                                                Ok(_) => "not_asked",
+                                                Err(_) => "spell_rejected",
+                                            })),
+                                        )),
+                                        no => (false, Err(session_miss(no))),
+                                    };
+                                    certificate_counts::record(
+                                        &mut t1_counters,
+                                        USING_CERT_ROOTED,
+                                        asked,
+                                        &answer,
+                                    );
+                                }
                                 match planned {
                                     // H5, before the pieces join into one.
                                     Ok(spell::Spelled::Replace(s))
