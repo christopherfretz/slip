@@ -116,6 +116,13 @@ pub struct SiteProposal {
     /// the site's head obligation (§3.4). A run whose accepted set replaces
     /// the site gives the overlay the obligation.
     pub head: Option<HeadProposal>,
+    /// On a `keep` that holds only because its dead routes died at a bringer
+    /// (WP-264), written in a unit: that unit's key, and the unit keys of the
+    /// bringers Kiln records on the name's argument-dependent routes, sorted,
+    /// each once (none of `Out`). When verify rejects the image for that
+    /// unit, the run pins the bringers rather than freezing the observer
+    /// (`spec/migrate.md` §11.3). `None` otherwise.
+    pub brought: Option<(Digest, Vec<Digest>)>,
 }
 
 /// One landing's share of a head obligation (design macro-viability §3.4,
@@ -458,6 +465,25 @@ fn claim_sites(
         found.sort_unstable();
         found.dedup();
         let found_refused = found_decls.iter().any(|&d| world.in_refused(d));
+        let brought = if row.proposal == Proposal::Keep && !row.bringers.is_empty() {
+            let mut bringers: Vec<Digest> = row
+                .bringers
+                .iter()
+                .filter(|&&b| world.side(b) != Side::Out)
+                .filter_map(|&b| unit_key(ast, unit.sm(), keys, file_cache, b))
+                .collect();
+            bringers.sort_unstable();
+            bringers.dedup();
+            ast.written_refs
+                .get(row.id)
+                .enclosing
+                .map(|d| namespace_scope_unit(ast, keys, d))
+                .and_then(|u| unit_key(ast, unit.sm(), keys, file_cache, u))
+                .filter(|_| !bringers.is_empty())
+                .map(|holder| (holder, bringers))
+        } else {
+            None
+        };
         sites.push(SiteProposal {
             path,
             lo,
@@ -475,6 +501,7 @@ fn claim_sites(
                     key,
                 })
             }),
+            brought,
         });
     }
     Ok(sites)
@@ -1029,6 +1056,7 @@ mod tests {
             found_refused: false,
             demanded: Vec::new(),
             head: None,
+            brought: None,
         }
     }
 

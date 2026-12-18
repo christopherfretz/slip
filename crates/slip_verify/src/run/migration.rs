@@ -436,6 +436,13 @@ impl Report {
             .collect()
     }
 
+    /// The keys of each `mismatch` reader's listed direct findings (a
+    /// changed, removed or added unit), by reader (WP-264): the units its
+    /// rejection names when its post-image parsed.
+    pub fn migration_finding_keys(&self) -> BTreeMap<Digest, BTreeSet<Digest>> {
+        self.migration_findings.clone()
+    }
+
     /// The overlay files each reader read with its bound post-image content.
     pub fn migration_post_files(&self) -> BTreeMap<Digest, BTreeSet<usize>> {
         self.migration_observers

@@ -2832,11 +2832,14 @@ For each rejected reader, in order:
 
 1. The edits whose applied spans hold one of its primary error points name the
    subjects to pin, except those already pinned or staying.
-2. With no such subject, the reader is frozen with cause `verify_rejected`:
+2. With no such subject, a reader whose listed direct findings name the
+   holder of a name P0 kept past a bringer (§11.3, WP-264) has those
+   bringers pinned, except those already pinned or staying.
+3. With no subject left, the reader is frozen with cause `verify_rejected`:
    its shards are read as unparsed, so its own unvouched files keep their text.
-3. A reader that is frozen and still rejected was broken through a file it
+4. A reader that is frozen and still rejected was broken through a file it
    shares: the subjects of every edit in the files it read are pinned.
-4. In the last round, a reader not yet frozen is frozen instead of pinned.
+5. In the last round, a reader not yet frozen is frozen instead of pinned.
 
 Verify reads a reader against its unruled pre-image map. A reader with no
 usable pre-image (its pre-image map job published no shard, as on a failure,
@@ -3837,8 +3840,14 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   kept name, and `slip verify` compares the callee of every call, so a
   kept call that selects another function is rejected, never accepted
   (`wp398_kept_adl_call_resolving_elsewhere_is_seen`). A `--to` resident the
-  moved bringer brings in is that case: verify freezes the observer, where
-  the spelling used to move it (`wp264_resident_candidate_rejected_by_verify`).
+  moved bringer brings in is that case. The keep is recorded with its
+  holder's unit and its bringers' units (Kiln's `adl_set`); when verify
+  rejects the observer for a finding on that holder, the publication gate
+  pins those bringers instead of freezing the observer (WP-250's repair),
+  so the next round keeps the route the keep relied on: the bringer stays
+  and the observer's other units still move
+  (`wp264_resident_candidate_rejected_by_verify`). Before WP-264 the call
+  was spelled and the bringer moved.
   A mover the bringer's new namespace holds was a candidate before too, and
   lost. A route that died
   otherwise (a `need` from the holder, a directive, a `Shift`) still kills

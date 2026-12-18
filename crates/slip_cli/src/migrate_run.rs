@@ -703,6 +703,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut tally = ContestTally::default();
         let mut retained = RetainedSpellings::new();
         let mut heads = HeadObligations::new();
+        let mut brought = publication::BroughtKeeps::new();
         let mut planned = 0u64;
         let mut unparsed = 0u64;
         let mut h_violation = 0u64;
@@ -751,6 +752,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                 }
                 tally.add(&sites);
+                let keeps: BTreeSet<_> = sites
+                    .iter()
+                    .filter_map(|site| {
+                        let (holder, bringers) = site.brought.clone()?;
+                        Some(publication::BroughtKeep { holder, bringers })
+                    })
+                    .collect();
+                if !keeps.is_empty() {
+                    brought.insert(obs.id, keeps);
+                }
                 if let Some(evidence) = track.rounds.last_mut() {
                     record_proposals(
                         &sites,
@@ -935,6 +946,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     (&pins.adopted, &fold_out.stay_set),
                     &frozen,
                     &mains_of(&tracks),
+                    &brought,
                     (round, last_round),
                 );
                 let record = gate_record(&verdict, &mut tracks);
@@ -1154,6 +1166,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     (&pins.adopted, &fold_out.stay_set),
                     &frozen,
                     &mains_of(&tracks),
+                    &brought,
                     (round, last_round),
                 );
                 pending = Some((gate_record(verdict, &mut tracks), repairs, true));

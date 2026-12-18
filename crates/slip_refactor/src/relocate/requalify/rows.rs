@@ -257,7 +257,10 @@ pub struct Row {
     /// Of those, the namespace-scope carriers of the entities that bring an
     /// argument-dependent route's namespace to the call (WP-398), sorted, each
     /// once: a refusal of the name pins their units, as staying a moving
-    /// bringer keeps its route alive. Empty when `route_decls` is.
+    /// bringer keeps its route alive. Empty when `route_decls` is, except on a
+    /// `keep` that holds only because its dead routes died at a bringer
+    /// (WP-264): verify's rejection of the unit that holds the name pins
+    /// them ([`super::SiteProposal::brought`]).
     pub bringers: Vec<DeclId>,
 }
 
@@ -591,6 +594,17 @@ pub(super) struct Outcome {
     pub(super) unseen: Option<Cause>,
     /// `W(name, S)` died at a written directive in this component.
     pub(super) died_at_directive: Option<usize>,
+    /// `keep`, and the anchor held only because its dead routes died at a
+    /// bringer (WP-264): a candidate the image adds through the moved bringer
+    /// is verify's to find, and its rejection pins the bringer.
+    pub(super) past_bringer: bool,
+}
+
+impl Outcome {
+    /// `proposal`, with nothing beside it.
+    fn of(proposal: Proposal) -> Self {
+        Self { proposal, unseen: None, died_at_directive: None, past_bringer: false }
+    }
 }
 
 /// The anchor's selected found declarations, for P0's direct spelling (design
@@ -945,7 +959,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         unseen: outcome.unseen,
                         through: through.clone(),
                         route_decls: if routed { route_decls.clone() } else { Vec::new() },
-                        bringers: if routed { bringers.clone() } else { Vec::new() },
+                        bringers: if routed || outcome.past_bringer {
+                            bringers.clone()
+                        } else {
+                            Vec::new()
+                        },
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -1028,7 +1046,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let (demanded, has_need) = demanded(&components);
         let found_set = anchor.map(|_| self.anchor_found(&anchor_read, cx));
         let outcome = if anchor.is_none() && !has_need {
-            Outcome { proposal: Proposal::Prefix, unseen: None, died_at_directive: None }
+            Outcome::of(Proposal::Prefix)
         } else {
             let ast = self.ast;
             let from = &self.rule.from;
@@ -1918,11 +1936,13 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     proposal: Proposal::Spell { side: Side::S, view },
                     unseen: None,
                     died_at_directive: None,
+                    past_bringer: false,
                 },
                 None => Outcome {
                     proposal: Proposal::Unseen,
                     unseen: Some(Cause::AliasDead),
                     died_at_directive: None,
+                    past_bringer: false,
                 },
             });
         }
@@ -1948,10 +1968,14 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 proposal: Proposal::Spell { side, view },
                 unseen: None,
                 died_at_directive: None,
+                past_bringer: false,
             },
-            Err(cause) => {
-                Outcome { proposal: Proposal::Unseen, unseen: Some(cause), died_at_directive: None }
-            }
+            Err(cause) => Outcome {
+                proposal: Proposal::Unseen,
+                unseen: Some(cause),
+                died_at_directive: None,
+                past_bringer: false,
+            },
         })
     }
 
@@ -2450,7 +2474,7 @@ impl Named {
         Named {
             classes,
             last,
-            outcome: Outcome { proposal: Proposal::Keep, unseen: None, died_at_directive: None },
+            outcome: Outcome::of(Proposal::Keep),
             demanded: Vec::new(),
             site: None,
             class: RowClass::L,
@@ -2733,6 +2757,16 @@ pub(super) enum RouteResult {
 /// view it started in (`cur`). Total: every list of results matches exactly one
 /// rule. A pure function of hand-buildable results.
 pub(super) fn combine(results: &[RouteResult], step: bool, cur: Option<Side>) -> RouteResult {
+    combine_by(results, step, cur, true)
+}
+
+/// [`combine`], with `dismiss` false: no route dead at a bringer is dismissed.
+fn combine_by(
+    results: &[RouteResult],
+    step: bool,
+    cur: Option<Side>,
+    dismiss: bool,
+) -> RouteResult {
     if let Some(cause) = results.iter().find_map(|r| match r {
         RouteResult::Unseen(cause) => Some(*cause),
         RouteResult::Alive(_) | RouteResult::Dead(_) => None,
@@ -2757,7 +2791,8 @@ pub(super) fn combine(results: &[RouteResult], step: bool, cur: Option<Side>) ->
         // WP-264: an anchor some route holds is alive when every dead route died
         // at a bringer: the selected declaration is still found, and a candidate
         // the dead route would have added is no better than it.
-        if !step
+        if dismiss
+            && !step
             && first_view.is_some()
             && results.iter().all(|r| !matches!(r, RouteResult::Dead(d) if *d != Death::Brought))
         {
@@ -2890,6 +2925,18 @@ pub(super) fn walk(
     root_side: Side,
     anchored: bool,
 ) -> Result<Walk, NoHolder> {
+    walk_by(components, start, root_side, anchored, true)
+}
+
+/// [`walk`], with `dismiss` false: the anchor's routes combined without
+/// WP-264's dismissal of a route dead at a bringer (each must hold, as before).
+fn walk_by(
+    components: &[Component],
+    start: Start,
+    root_side: Side,
+    anchored: bool,
+    dismiss: bool,
+) -> Result<Walk, NoHolder> {
     let first_unseen = components.iter().flatten().flatten().find_map(|e| match e {
         Event::Unseen(cause) => Some(*cause),
         _ => None,
@@ -2915,7 +2962,7 @@ pub(super) fn walk(
         }
         image = image_after;
         let step = anchor != Some(i);
-        let mut result = combine(&results, step, cur);
+        let mut result = combine_by(&results, step, cur, dismiss);
         if result == RouteResult::Unseen(Cause::StepDisagree) {
             result = without_absent_routes(component, &results, cur).unwrap_or(result);
         }
@@ -2998,6 +3045,7 @@ pub(super) fn outcome(
         proposal: Proposal::Unseen,
         unseen: Some(cause),
         died_at_directive: None,
+        past_bringer: false,
     };
     let ws = walk(components, start, Side::S, anchored)?;
     if let Walk::Unseen(cause) = ws {
@@ -3015,7 +3063,8 @@ pub(super) fn outcome(
         Walk::Dead(Death::Directive(i)) => Some(i),
         Walk::Dead(Death::Need | Death::Brought) | Walk::Alive { .. } | Walk::Unseen(_) => None,
     };
-    let done = |proposal| Ok(Outcome { proposal, unseen: None, died_at_directive });
+    let done =
+        |proposal| Ok(Outcome { proposal, unseen: None, died_at_directive, past_bringer: false });
     if let Some(a) = anchor
         && (a.sides.is_empty() || a.sides.iter().any(Option::is_none))
     {
@@ -3024,7 +3073,15 @@ pub(super) fn outcome(
         return done(Proposal::None);
     }
     if let Walk::Alive { .. } = ws {
-        return done(Proposal::Keep);
+        // WP-264: kept only by a route dead at a bringer's dismissal.
+        let strict = walk_by(components, start, Side::S, anchored, false)?;
+        let past_bringer = !matches!(strict, Walk::Alive { .. });
+        return Ok(Outcome {
+            proposal: Proposal::Keep,
+            unseen: None,
+            died_at_directive,
+            past_bringer,
+        });
     }
     if let Some(Walk::Alive { used_root: true, .. }) = wm {
         return done(Proposal::Reroot);
@@ -3769,6 +3826,16 @@ mod tests {
             walk(&[vec![ordinary.clone(), adl(&[M], S)], vec![vec![Need(S)]]], h(Out), S, true),
             Ok(Walk::Dead(Death::Brought))
         );
+        // A keep that holds only by dismissing a route dead at a bringer says
+        // so: verify's rejection at its holder pins the bringer (§11.3).
+        let past = |components: &[Component], start| {
+            let o = oe(components, start);
+            (o.proposal, o.past_bringer)
+        };
+        assert_eq!(past(&[vec![ordinary.clone(), adl(&[M], S)]], h(Out)), (Proposal::Keep, true));
+        assert_eq!(past(&[vec![ordinary.clone(), adl(&[S], S)]], h(Out)), (Proposal::Keep, false));
+        assert_eq!(past(&[vec![ordinary.clone()]], h(Out)), (Proposal::Keep, false));
+        assert_eq!(past(&[vec![adl(&[M], S)]], h(S)), (spell(S), false));
     }
 
     /// `need(Out)` is alive whatever the view (mutant W11), and never reads the

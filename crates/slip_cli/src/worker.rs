@@ -767,6 +767,17 @@ pub(crate) fn encode_site_proposals(
                 e.u8(0);
             }
         }
+        match &s.brought {
+            Some((holder, bringers)) => {
+                e.u8(1).digest(holder).count(bringers.len());
+                for key in bringers {
+                    e.digest(key);
+                }
+            }
+            None => {
+                e.u8(0);
+            }
+        }
     }
     e.into_bytes()
 }
@@ -816,6 +827,19 @@ pub(crate) fn decode_site_proposals(
             }
             _ => return Err("invalid head obligation tag".to_owned()),
         };
+        let brought = match d.u8().map_err(|e| e.to_string())? {
+            0 => None,
+            1 => {
+                let holder = d.digest().map_err(|e| e.to_string())?;
+                let n = d.count().map_err(|e| e.to_string())?;
+                let mut bringers = Vec::with_capacity(n);
+                for _ in 0..n {
+                    bringers.push(d.digest().map_err(|e| e.to_string())?);
+                }
+                Some((holder, bringers))
+            }
+            _ => return Err("invalid brought keep tag".to_owned()),
+        };
         out.push(slip_refactor::relocate::requalify::SiteProposal {
             path,
             lo,
@@ -827,6 +851,7 @@ pub(crate) fn decode_site_proposals(
             found_refused,
             demanded,
             head,
+            brought,
         });
     }
     Ok(out)

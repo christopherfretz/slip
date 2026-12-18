@@ -926,6 +926,9 @@ pub struct Report {
     observers: BTreeSet<Digest>,
     /// D-1 keeps independent states in plan order, including accepted observers.
     migration_observers: Option<BTreeMap<u64, migration::ObserverRow>>,
+    /// With D-1 verdicts: the keys of each `mismatch` observer's listed
+    /// direct findings (`changed`, `removed`, `added`), by observer (WP-264).
+    migration_findings: BTreeMap<Digest, BTreeSet<Digest>>,
     states: [u64; 7],
     /// Observers with an independently valid comparison, including those
     /// whose final grade is residue. This is evidence for closed-world checks.
@@ -1075,6 +1078,7 @@ impl Report {
             positions: BTreeSet::new(),
             observers: BTreeSet::new(),
             migration_observers: None,
+            migration_findings: BTreeMap::new(),
             states: [0; 7],
             compared: 0,
             indeterminate_only: 0,
@@ -1966,6 +1970,16 @@ impl Report {
                 self.listed = self.listed.saturating_add(listed);
                 for f in &verdict.findings {
                     self.group(index, main, f);
+                }
+                if self.migration_observers.is_some() {
+                    let direct = [FindingKind::Changed, FindingKind::Removed, FindingKind::Added];
+                    self.migration_findings.entry(*observer).or_default().extend(
+                        verdict
+                            .findings
+                            .iter()
+                            .filter(|f| direct.contains(&f.kind))
+                            .filter_map(|f| f.key),
+                    );
                 }
             }
         }

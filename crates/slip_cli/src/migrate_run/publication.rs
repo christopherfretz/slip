@@ -109,7 +109,21 @@ pub(super) struct Rejection {
     pub points: Vec<(usize, u64)>,
     /// The overlay files the reader read.
     pub files: BTreeSet<usize>,
+    /// The units its listed direct findings name (changed, removed, added).
+    pub units: BTreeSet<Digest>,
 }
+
+/// A name P0 kept only because its dead routes died at a bringer (WP-264):
+/// the unit whose text holds it, and the units of the bringers Kiln records
+/// on its argument-dependent routes.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct BroughtKeep {
+    pub holder: Digest,
+    pub bringers: Vec<Digest>,
+}
+
+/// Each reader's [`BroughtKeep`]s of the round.
+pub(super) type BroughtKeeps = BTreeMap<Digest, BTreeSet<BroughtKeep>>;
 
 impl Basis<'_> {
     /// Build `set`'s image and verify it against the pre-image. A reader with
@@ -204,13 +218,15 @@ pub(super) fn verdict_of(
     definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
     let mut points = report.migration_error_points();
     let mut files = report.migration_post_files();
+    let mut units = report.migration_finding_keys();
     let rejected: BTreeMap<_, _> = definite
         .rejected
         .iter()
         .map(|&observer| {
             let points = points.remove(&observer).unwrap_or_default();
             let files = files.remove(&observer).unwrap_or_default();
-            (observer, Rejection { points, files })
+            let units = units.remove(&observer).unwrap_or_default();
+            (observer, Rejection { points, files, units })
         })
         .collect();
     let unverified = checked
@@ -246,7 +262,10 @@ impl Repairs {
 
 /// Each rejected reader's error points name the edits that broke it, and
 /// their subjects not pinned or staying already are pinned. A reader with no
-/// such subject is frozen, so its own files keep their text. A reader that
+/// such subject whose findings name the holder of a name P0 kept past a
+/// bringer ([`BroughtKeep`], WP-264) has those bringers pinned, when one is
+/// still open: staying it keeps the route the keep relied on. Else it is
+/// frozen, so its own files keep their text. A reader that
 /// is frozen and still rejected was broken through a file it shares: the
 /// subjects of every edit in the files it read are pinned. In the last round
 /// a reader not yet frozen is frozen: one more fold is certain to drop its
@@ -260,6 +279,7 @@ pub(super) fn repairs(
     settled: (&BTreeSet<Digest>, &StaySetPart),
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
     mains: &BTreeMap<Digest, Vec<u8>>,
+    brought: &BroughtKeeps,
     (round, last_round): (u64, bool),
 ) -> Repairs {
     let (adopted, stay_set) = settled;
@@ -268,6 +288,9 @@ pub(super) fn repairs(
             .flat_map(|edit| edit.subjects.iter().copied())
             .filter(|key| !adopted.contains(key) && stay_set.get(key).is_none())
             .collect()
+    };
+    let open_keys = |keys: &mut dyn Iterator<Item = Digest>| -> BTreeSet<Digest> {
+        keys.filter(|key| !adopted.contains(key) && stay_set.get(key).is_none()).collect()
     };
     let mut out = Repairs::default();
     // A reader frozen for a failed round map is frozen again: its recovered
@@ -282,7 +305,17 @@ pub(super) fn repairs(
     }
     for (observer, rejection) in &verdict.rejected {
         let main = mains.get(observer).filter(|_| !frozen.contains_key(observer));
-        let under = open(&mut edits_at(set, overlay, &rejection.points));
+        let mut under = open(&mut edits_at(set, overlay, &rejection.points));
+        if under.is_empty() {
+            // WP-264: verify's finding names the holder of a name kept past
+            // a bringer; staying the bringer gives the name its route back.
+            let keeps = brought.get(observer).into_iter().flatten();
+            under = open_keys(
+                &mut keeps
+                    .filter(|keep| rejection.units.contains(&keep.holder))
+                    .flat_map(|keep| keep.bringers.iter().copied()),
+            );
+        }
         if let Some(main) = main.filter(|_| under.is_empty() || last_round) {
             let failure =
                 FrozenMapFailure { main_file: main.clone(), round, cause: FROZEN_CAUSE.to_owned() };
@@ -380,7 +413,7 @@ mod tests {
     const READER: Digest = Digest([7; 32]);
 
     fn rejected(points: Vec<(usize, u64)>) -> Verdict {
-        let rejection = Rejection { points, files: BTreeSet::from([0]) };
+        let rejection = Rejection { points, files: BTreeSet::from([0]), units: BTreeSet::new() };
         Verdict { rejected: BTreeMap::from([(READER, rejection)]), ..Verdict::default() }
     }
 
@@ -408,6 +441,7 @@ mod tests {
             (&BTreeSet::new(), &stay),
             &BTreeMap::new(),
             &mains(),
+            &BroughtKeeps::new(),
             (2, false),
         );
         assert_eq!(out.pins, set.edits[0].subjects.iter().copied().collect());
@@ -426,6 +460,7 @@ mod tests {
             (&BTreeSet::new(), &stay),
             &BTreeMap::new(),
             &mains(),
+            &BroughtKeeps::new(),
             (4, true),
         );
         assert!(out.pins.is_empty());
@@ -447,10 +482,62 @@ mod tests {
             (&BTreeSet::new(), &stay),
             &BTreeMap::new(),
             &mains(),
+            &BroughtKeeps::new(),
             (1, false),
         );
         assert!(out.pins.is_empty());
         assert_eq!(out.frozen.keys().copied().collect::<Vec<_>>(), [READER]);
+    }
+
+    /// WP-264: a reader whose post-image parsed, rejected for a unit that
+    /// holds a name P0 kept past a bringer, has the bringer pinned, not the
+    /// reader frozen; a finding on another unit, a bringer already settled,
+    /// or the last round freezes it as before.
+    #[test]
+    fn wp264_a_finding_on_a_brought_keeps_holder_pins_its_bringer() {
+        let set = golden_set();
+        let (holder, bringer, other) = (Digest([10; 32]), Digest([11; 32]), Digest([12; 32]));
+        let mut at = rejected(vec![]);
+        at.rejected.get_mut(&READER).unwrap().units = BTreeSet::from([holder]);
+        let keep = BroughtKeep { holder, bringers: vec![bringer] };
+        let brought = BTreeMap::from([(READER, BTreeSet::from([keep]))]);
+        let stay = StaySetPart::default();
+        let run = |at: &Verdict, adopted: &BTreeSet<Digest>, last_round| {
+            repairs(
+                &set,
+                &image(&set),
+                at,
+                (adopted, &stay),
+                &BTreeMap::new(),
+                &mains(),
+                &brought,
+                (2, last_round),
+            )
+        };
+        let out = run(&at, &BTreeSet::new(), false);
+        assert_eq!(out.pins, BTreeSet::from([bringer]));
+        assert!(out.frozen.is_empty());
+        for out in [
+            run(&at, &BTreeSet::from([bringer]), false),
+            run(&at, &BTreeSet::new(), true),
+            run(
+                &Verdict {
+                    rejected: BTreeMap::from([(
+                        READER,
+                        Rejection {
+                            units: BTreeSet::from([other]),
+                            ..at.rejected[&READER].clone()
+                        },
+                    )]),
+                    ..Verdict::default()
+                },
+                &BTreeSet::new(),
+                false,
+            ),
+        ] {
+            assert!(out.pins.is_empty());
+            assert_eq!(out.frozen.keys().copied().collect::<Vec<_>>(), [READER]);
+        }
     }
 
     #[test]
@@ -483,6 +570,7 @@ mod tests {
             (&BTreeSet::new(), &stay),
             &frozen,
             &mains,
+            &BroughtKeeps::new(),
             (3, false),
         );
         assert!(out.pins.is_empty());
@@ -500,6 +588,7 @@ mod tests {
             (&BTreeSet::new(), &stay),
             &frozen,
             &BTreeMap::new(),
+            &BroughtKeeps::new(),
             (3, false),
         );
         assert!(out.is_empty());
@@ -551,14 +640,23 @@ mod tests {
                 (&BTreeSet::new(), &stay),
                 &frozen,
                 &mains(),
+                &BroughtKeeps::new(),
                 (2, last_round),
             );
             assert!(out.frozen.is_empty());
             assert_eq!(out.pins, subjects(&set));
         }
         // Nothing left to pin: no repair, so the caller withholds.
-        let out =
-            repairs(&set, &image, &at, (&subjects(&set), &stay), &frozen, &mains(), (3, false));
+        let out = repairs(
+            &set,
+            &image,
+            &at,
+            (&subjects(&set), &stay),
+            &frozen,
+            &mains(),
+            &BroughtKeeps::new(),
+            (3, false),
+        );
         assert!(out.is_empty());
     }
 }
