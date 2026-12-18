@@ -8105,3 +8105,6 @@ fn contested_replace_at_global_scope_pins_the_found_mover() {
 }
 
 use common::case_scratch;
+
+#[path = "zz_review258_refusals.rs"]
+mod zz_review258_refusals;
