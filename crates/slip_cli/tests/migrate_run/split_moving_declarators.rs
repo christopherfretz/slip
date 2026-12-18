@@ -409,11 +409,14 @@ int main() {
 
 #[test]
 fn retained_declarator_behind_refused_opening_certifies_cleanly() {
-    // A retained (Side::S) declarator behind a refused macro opening has no
-    // exact-site proof in the first round, and a new leading `::` before its
-    // declarator-id could continue the type's nested-name (WP-252: on both
-    // sides). It is deferred as `DeclaratorPlacementUnknown`, then certified
-    // by Kiln once the opening settles, cleanly under Clang and strict Verify.
+    // A retained (Side::S) declarator behind a refused macro opening: a new
+    // leading `::` before its declarator-id could continue the type's
+    // nested-name (WP-252: on both sides), so its spelling needs Kiln's
+    // in-place session. That session answers for round 1's own partition
+    // although the opening is refused (`spec/migrate.md` §11.13), so nothing is
+    // deferred as `DeclaratorPlacementUnknown`; round 1 publishes nothing
+    // because of the opening's refusal, and round 2 keeps the declarator
+    // cleanly under Clang and strict Verify.
     const RO: &str = "#pragma once
 namespace legacy {
 namespace yaml {
@@ -448,9 +451,11 @@ int main() { ::legacy::yaml::Fixed f; return (f.run() == 5 && ::legacy::yaml::ok
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(1), "{summary:?}");
-    let deferred = get_field(&rounds[0], "block_refusals").unwrap();
-    assert_eq!(get_u64(deferred, "declarator_placement_unknown"), Some(1), "{summary:?}");
+    assert_eq!(rounds.len(), 2, "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(0), "{summary:?}");
+    let refused = get_field(&rounds[0], "block_refusals").unwrap();
+    assert_eq!(get_u64(refused, "include_split"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(refused, "declarator_placement_unknown"), None, "{summary:?}");
     assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
     assert!(patch.contains("+int ::legacy::yaml::Fixed::run()"), "{patch}");
     assert!(!patch.contains("acme::yaml::Fixed"), "{patch}");
