@@ -1277,45 +1277,40 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 else {
                     continue;
                 };
-                let Some(claim) = claims.iter_mut().find(|claim| {
-                    claim.anchor == id
-                        && (claim.at.file, claim.at.lo, claim.at.hi)
-                            == (file, u64::from(lo), u64::from(hi))
-                        && claim.at.tier == tiers::T0
-                        && claim.at.macro_site.is_none()
-                        && matches!(claim.stance, Stance::Keep)
-                }) else {
-                    continue;
-                };
                 let Some(row) = rows.iter().find(|row| row.id == id) else { continue };
-                let ask = Ask {
-                    unit,
-                    rule,
-                    sites: &sites,
-                    world: &world,
-                    partial_move: partial_move.as_ref(),
-                    requal: requal.as_ref(),
-                    retained: Some(Ok(session)),
-                    keep_verdict: None,
-                    split_reference: false,
-                    refuse_wrapped_retained: false,
-                    anchor: id,
-                    terminal: row.terminal,
-                    site: (file, lo, hi),
-                    tier: Tier::File,
-                    qualifiers: qualifier_sets(&classifier, ast, id),
-                    head: row.head.is_some(),
-                };
-                let image = (after_image, kept_rooted.as_slice());
-                if let Some(spell::Spelled::Replace(s)) =
-                    spell::moved_nomination_spelling(&ask, keys, session, image)
-                {
-                    claim.stance = Stance::Replace {
+                let respelled = respell_kept_nomination(&mut claims, id, (file, lo, hi), || {
+                    let ask = Ask {
+                        unit,
+                        rule,
+                        sites: &sites,
+                        world: &world,
+                        partial_move: partial_move.as_ref(),
+                        requal: requal.as_ref(),
+                        retained: Some(Ok(session)),
+                        keep_verdict: None,
+                        split_reference: false,
+                        refuse_wrapped_retained: false,
+                        anchor: id,
+                        terminal: row.terminal,
+                        site: (file, lo, hi),
+                        tier: Tier::File,
+                        qualifiers: qualifier_sets(&classifier, ast, id),
+                        head: row.head.is_some(),
+                    };
+                    let image = (after_image, kept_rooted.as_slice());
+                    let Some(spell::Spelled::Replace(s)) =
+                        spell::moved_nomination_spelling(&ask, keys, session, image)
+                    else {
+                        return None;
+                    };
+                    Some(Stance::Replace {
                         pieces: s.pieces,
                         rung: s.rung,
                         unkeyed: s.unkeyed,
                         pins: holder_and_found(&classifier, ast, keys, id, false),
-                    };
+                    })
+                });
+                if respelled {
                     judge_offers.remove(&id);
                 }
             }
@@ -2310,6 +2305,31 @@ fn nominee_units_of(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache, ns: Decl
 fn independent_nomination(rows: &[Row], id: WrittenRefId) -> bool {
     rows.binary_search_by_key(&id, |row| row.id)
         .is_ok_and(|index| rows[index].class == RowClass::D && rows[index].through.is_empty())
+}
+
+/// WP-263 (`spec/migrate.md` §11.5): the claim writer's keep of a directive
+/// the session requires respelled whole becomes that respelling. Only an
+/// ordinary keep at exactly the required tier-0 file range is replaced: a
+/// refused claim stays refused, so the delivery check fails and the session
+/// is not used. Returns whether the claim was respelled.
+fn respell_kept_nomination(
+    claims: &mut [Claim],
+    id: WrittenRefId,
+    (file, lo, hi): Site,
+    spelling: impl FnOnce() -> Option<Stance>,
+) -> bool {
+    let Some(claim) = claims.iter_mut().find(|claim| {
+        claim.anchor == id
+            && (claim.at.file, claim.at.lo, claim.at.hi) == (file, u64::from(lo), u64::from(hi))
+            && claim.at.tier == tiers::T0
+            && claim.at.macro_site.is_none()
+            && matches!(claim.stance, Stance::Keep)
+    }) else {
+        return false;
+    };
+    let Some(stance) = spelling() else { return false };
+    claim.stance = stance;
+    true
 }
 
 fn delivers_nomination(
@@ -3490,6 +3510,62 @@ mod tests {
             let joined = settle(vec![blocked, other], &mut counters).unwrap().unwrap();
             assert!(joined.lookup_blockers.is_empty());
         });
+    }
+
+    /// WP-263 (`spec/migrate.md` §11.5): the namespace-scope respelling
+    /// replaces only the claim writer's keep of the directive. A claim that
+    /// refuses the directive's range stays refused, and the delivery check
+    /// then fails, so the session's undeclared edit is never assumed.
+    #[test]
+    fn wp263_a_refused_directive_claim_is_not_respelled() {
+        const SOURCE: &[u8] = b"namespace legacy { int stays(); }
+namespace legacy { namespace fs { int h(); } }
+using namespace legacy::fs;
+";
+        retained::tests::with_renamed_second_root(
+            "wp263-refused-claim",
+            SOURCE,
+            |unit, rule, world, _| {
+                let image = udir::AfterImage::new();
+                let plan = retained::session(unit, rule, world, &[], (&image, &[]), true)
+                    .unwrap()
+                    .unwrap();
+                let session = plan.for_spelling(false).unwrap().unwrap();
+                let [id] = plan.retained_nominations[..] else {
+                    panic!("one respelled directive: {:?}", plan.retained_nominations)
+                };
+                let (site, _) = retained::moved_nomination(unit, session, &image, &[], id).unwrap();
+                let (required, spelling) =
+                    retained::required_nomination(unit, session, &image, &[], id).unwrap();
+                assert_eq!(required, site);
+                assert_eq!(spelling, b"::mason::fs");
+                let (file, lo, hi) = site;
+                let at =
+                    At { file, lo: lo.into(), hi: hi.into(), tier: tiers::T0, macro_site: None };
+                let respelled = || {
+                    Some(Stance::Replace {
+                        pieces: vec![Piece::Literal(spelling.clone())],
+                        rung: 3,
+                        unkeyed: true,
+                        pins: Pins::default(),
+                    })
+                };
+                let builder = MigrateClaimBuilder::new();
+
+                let mut kept = vec![Claim::one(id, at.clone(), Stance::Keep, false)];
+                assert!(respell_kept_nomination(&mut kept, id, site, respelled));
+                assert!(delivers_nomination(id, site, &spelling, &kept, &builder));
+
+                let refuse = Stance::Refuse {
+                    reason: SpellRejected::AdmitImageLookupFailed.into(),
+                    pins: Pins::default(),
+                };
+                let mut refused = vec![Claim::one(id, at, refuse, false)];
+                assert!(!respell_kept_nomination(&mut refused, id, site, respelled));
+                assert!(matches!(refused[0].stance, Stance::Refuse { .. }));
+                assert!(!delivers_nomination(id, site, &spelling, &refused, &builder));
+            },
+        );
     }
 
     #[test]

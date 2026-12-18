@@ -4584,7 +4584,10 @@ nomination (`respell_admissible_projected` over all written components),
 rooted. A nomination that is not contiguous tier-0 file text has no such
 edit. A directive written by a macro, whole or in part, never reaches this
 point: the directive classification refuses it first (`macro_body`, or
-`crossing` for a macro argument), before any projected session forms.
+`crossing` for a macro argument), before any projected session forms. That
+refusal currently pins nothing, so the run stops `pin_none` rather than
+ending as an ordinary refusal. This is a known defect that predates WP-263
+and is tracked as a follow-up; it is not the intended outcome.
 
 The plan must deliver the edit as this directive's own claim. The claim
 writes the same certified path over the same range and keeps the written

@@ -910,7 +910,7 @@ fn rooted_spelling(unit: &Unit<'_>, path: &[Symbol]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use slip_kiln::ParseOptions;
     use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::source::Span;
@@ -997,7 +997,7 @@ mod tests {
         assert_eq!(require_placed_members(&[]), Ok(()));
     }
 
-    fn with_renamed_second_root(
+    pub(in crate::relocate::requalify) fn with_renamed_second_root(
         name: &str,
         source: &[u8],
         check: impl FnOnce(&Unit<'_>, &MigrateRule, &World<'_>, DeclId) + Send,

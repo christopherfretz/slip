@@ -212,9 +212,14 @@ fn wp263_directive_in_a_read_only_header_refuses() {
 }
 
 /// A directive written by a macro, whole or in part, is refused by the
-/// directive classification before any projected session forms
-/// (`macro_body`; `spec/migrate.md` §11.5): no respelling, no pin, and the
-/// plan is refused.
+/// directive classification (`macro_body`) before any projected session
+/// forms, so it is never respelled (`spec/migrate.md` §11.5).
+///
+/// Known defect, not WP-263's: the refusal pins nothing, so the run stops
+/// `pin_none` (round 1 `pin_none_by_reason` `macro_body` = 1). The same
+/// happens on main without WP-263, and a follow-up tracks it. This test
+/// records that stop; it does not bless "nothing pins" as intended
+/// behaviour.
 #[test]
 fn wp263_directive_written_by_a_macro_is_refused_first() {
     for (tag, directive) in [
@@ -234,7 +239,14 @@ fn wp263_directive_written_by_a_macro_is_refused_first() {
             .filter_map(Value::as_str)
             .collect();
         assert!(reasons.contains(&"macro_body"), "{tag}: {summary:?}");
-        assert_eq!(pinned(&summary), None, "{summary:?}");
+        let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else {
+            panic!("{tag}: {summary:?}")
+        };
+        let macro_body = get_field(&rounds[0], "pin_none_by_reason")
+            .and_then(|reasons| get_u64(reasons, "macro_body"));
+        assert_eq!(macro_body, Some(1), "{tag}: {summary:?}");
+        // The known pre-existing defect (see above), recorded, not intended.
+        assert_eq!(get_str(&summary, "stop_reason"), Some("pin_none"), "{tag}: {summary:?}");
         assert!(!patch.contains("::acme::sys::fs"), "{patch}");
     }
 }
