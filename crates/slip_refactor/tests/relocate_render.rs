@@ -16125,42 +16125,70 @@ int main() { return sys::fence(); }
     let e = engine(&done);
     assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
     let image = engine_text(&done, "use.cpp");
-    assert!(image.contains("\nusing namespace ::acme;\n"), "{image}");
+    assert!(image.contains("\nusing namespace acme;\n"), "{image}");
     assert!(!image.contains("using namespace legacy;"), "{image}");
     assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{image}\n{}", done.summary());
+    }
 }
 
-/// WP-266 review attack: a member below the nominee that stays is declared before
-/// the directive, so the old nomination still names it there: the nested movers'
-/// view does not retarget the directive (it keeps naming the stayers' part).
+/// WP-266 review attack: in one observer a member below the nominee that stays is
+/// declared before the shared directive, so the old nomination still names a part
+/// that stays there; the other observer has only the nested mover before it. The
+/// nested movers' view needs every observer, so the directive stays refused: with
+/// the stayer in the namespace the lookups use (`sys`, which Kiln's witnesses also
+/// show does not wholly move) and in a sibling they do not use (`other`, where the
+/// witnesses all move and the nested sample alone decides).
 #[test]
-fn wp266_a_nested_stayer_before_the_directive_keeps_the_old_nomination() {
-    let header = "#pragma once
-namespace legacy { namespace sys {
-constexpr int cas(int v) { return v; }
-constexpr int keep() { return 0; }
-int fence();
-} }
-";
-    let source = "#include \"atomic.h\"
+fn wp266_a_nested_stayer_before_the_directive_keeps_the_refusal() {
+    let atomic = "#pragma once\nnamespace legacy { namespace sys { constexpr int cas(int v) { return v; } } }\n";
+    let dir = "#pragma once
+#include \"atomic.h\"
 using namespace legacy;
-int sys::fence() { return sys::cas(3) - 3 + sys::keep(); }
-int main() { return sys::fence(); }
+constexpr int twice(int v) { return sys::cas(v) * 2; }
 ";
-    let files = [("atomic.h", header), ("use.cpp", source)];
-    let done =
-        converge("wp266_nested_stayer", &files, &[("use.cpp", &[])], "stay legacy::sys::keep()");
-    assert!(done.stays("legacy::sys::keep()"), "{}", done.summary());
-    let e = engine(&done);
-    let image = engine_text(&done, "use.cpp");
-    assert!(image.contains("using namespace legacy;"), "{image}\n{}", done.summary());
-    assert!(!e.edited || e.clang_ok, "{}", done.summary());
+    for ns in ["sys", "other"] {
+        let keep = format!(
+            "#pragma once\nnamespace legacy {{ namespace {ns} {{ constexpr int keep() {{ return 0; }} }} }}\n"
+        );
+        let a = format!(
+            "#include \"keep.h\"\n#include \"dir.h\"\nint main() {{ return twice(0) + legacy::{ns}::keep(); }}\n"
+        );
+        let files = [
+            ("atomic.h", atomic),
+            ("keep.h", keep.as_str()),
+            ("dir.h", dir),
+            ("a.cpp", a.as_str()),
+            ("b.cpp", "#include \"dir.h\"\nint main() { return twice(0); }\n"),
+        ];
+        let stayer = format!("legacy::{ns}::keep()");
+        let done = converge(
+            &format!("wp266_nested_stayer_{ns}"),
+            &files,
+            &[("a.cpp", &[]), ("b.cpp", &[])],
+            &format!("stay {stayer}"),
+        );
+        assert!(done.stays(&stayer), "{}", done.summary());
+        let e = engine(&done);
+        let lo = dir.find("using namespace").unwrap();
+        assert!(!e.accepted && !e.edited, "{ns}: {}", done.summary());
+        assert_eq!(
+            e.refusals,
+            [format!("directive_visibility_unknown dir.h+{lo}..{}", lo + "using".len())],
+            "{ns}: {}",
+            done.summary()
+        );
+    }
 }
 
 /// `AMDGPUMetadata`: finding a unit below the nominated parent does not say
-/// which openings the observer reaches before the directive.
+/// which openings the observer reaches before the directive. WP-266: the mover
+/// below it declared before the directive does (its opening of the nominee
+/// precedes it), and Kiln's exact witnesses show that every lookup through both
+/// directives found a declaration that moves: retargeted (it was refused before).
 #[test]
-fn wp319_directive_refuses_an_unproved_parent_view() {
+fn wp319_an_unproved_parent_view_retargets_on_a_nested_movers_view() {
     let source = "namespace legacy::Parent::Child {
 constexpr int mover() { return 7; }
 }
@@ -16171,7 +16199,14 @@ static_assert(mover() == 7);
 ";
     let done = converge("wp319_nested_mover", &[("use.cpp", source)], &[("use.cpp", &[])], "");
     assert!(!done.stays("legacy::Parent::Child::mover()"));
-    wp319_assert_directive_visibility_refused(&done, source);
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok && e.refusals.is_empty(), "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("\nusing namespace acme::Parent;\n"), "{image}");
+    assert!(!image.contains("legacy"), "{image}");
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{image}\n{}", done.summary());
+    }
 }
 
 /// WP-319 review: the observer's own earlier nested stayer opens `legacy`
@@ -16209,8 +16244,14 @@ int main() { return sys2::mover() == 7 ? 0 : 1; }
     }
 }
 
+/// The stayer declared after the directive cannot witness its old view. WP-266:
+/// the nested mover before it is the movers' view, and Kiln's exact witnesses show
+/// that the one lookup through it found a namespace that moves: retargeted (it was
+/// refused before), the later stayers' opening kept. Verify reports the dropped
+/// nomination of that later part, which no lookup used (WP-255's
+/// `nominations_clear`, the class `namespace_reference_under_rule`).
 #[test]
-fn wp320_directive_cannot_use_a_nested_stayer_declared_later() {
+fn wp320_a_nested_stayer_declared_later_leaves_the_nested_movers_view() {
     let source = "namespace legacy::sys2 { constexpr int mover() { return 7; } }
 using namespace legacy;
 namespace legacy::sys { int stays(); }
@@ -16224,7 +16265,43 @@ static_assert(sys2::mover() == 7);
     );
     assert!(done.stays("legacy::sys::stays"), "{}", done.summary());
     assert!(!done.stays("legacy::sys2::mover()"), "{}", done.summary());
-    wp319_assert_directive_visibility_refused(&done, source);
+    wp266_assert_retargeted(&done, true);
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("namespace legacy::sys { int stays(); }"), "{image}");
+}
+
+/// The image of a directive the nested movers' view retargets (WP-266): edited,
+/// clang accepts it, no refusal, `use.cpp` nominates `acme` and never `legacy`.
+/// Verify accepts it, or, with `dropped`, reports exactly the dropped nomination of
+/// a translation unit that still declares a stayers' part of the nominee after the
+/// directive (`namespace_reference_under_rule`, WP-255's `nominations_clear`).
+fn wp266_assert_retargeted(done: &Done, dropped: bool) {
+    let e = engine(done);
+    assert!(e.accepted && e.edited && e.clang_ok && e.refusals.is_empty(), "{}", done.summary());
+    let image = engine_text(done, "use.cpp");
+    assert!(image.contains("\nusing namespace acme;\n"), "{image}");
+    assert!(!image.contains("using namespace legacy;"), "{image}");
+    if !verify_target() {
+        return;
+    }
+    let outcome = e.shared.as_ref().and_then(|shared| shared.outcome.as_ref());
+    if !dropped {
+        assert_eq!(e.verified, Some(true), "{image}\n{outcome:?}");
+        return;
+    }
+    let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
+        panic!("expected the dropped nomination: {outcome:?}");
+    };
+    assert_eq!(
+        rejection.lines,
+        [
+            "finding added 1 <using_directive acme (the part the rule moves)>",
+            "finding removed 1 <using_directive legacy>",
+            "observers mismatch=1",
+            "verdict not_verified",
+        ],
+        "{image}"
+    );
 }
 
 #[test]
@@ -16251,9 +16328,12 @@ fn wp320_directive_cannot_use_a_stayer_beyond_the_nested_sample() {
 }
 
 /// Nine earlier nested movers fill the sample without witnessing an old
-/// opening. The direct mover is declared after the directive.
+/// opening. The direct mover is declared after the directive. WP-266: no stayer
+/// is declared below the nominee anywhere, so the truncated sample hides none; the
+/// nested movers before it are the movers' view, and Kiln's exact witnesses show
+/// the lookup through it found `f`, which moves: retargeted (it was refused before).
 #[test]
-fn wp320_truncated_nested_view_refuses_without_a_prior_stayer() {
+fn wp320_truncated_nested_view_retargets_without_a_stayer_below() {
     let source = "namespace legacy::sys2 {
 constexpr int mover0() { return 0; }
 constexpr int mover1() { return 1; }
@@ -16270,7 +16350,8 @@ namespace legacy { constexpr int f() { return 7; } }
 int main() { return f() == 7 && legacy::sys2::mover8() == 8 ? 0 : 1; }
 ";
     let done = converge("wp320_truncated_nested_view", &[("use.cpp", source)], &one("use.cpp"), "");
-    wp319_assert_directive_visibility_refused(&done, source);
+    wp266_assert_retargeted(&done, false);
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
 }
 
 #[test]
