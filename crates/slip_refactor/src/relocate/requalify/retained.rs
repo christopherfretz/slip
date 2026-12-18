@@ -1138,6 +1138,50 @@ using namespace legacy::sys;
         });
     }
 
+    /// WP-263 and `spec/migrate.md` §11.5: a directive whose nominee moves
+    /// whole is respelled whole only while the plan has no edit of its own
+    /// for it. A directive the plan pairs keeps the pair's requirement.
+    #[test]
+    fn wp263_moved_nomination_needs_a_directive_the_plan_leaves_alone() {
+        const SOURCE: &[u8] = b"namespace legacy { int stays(); }
+namespace legacy { namespace fs { int h(); } }
+using namespace legacy::fs;
+";
+        with_renamed_second_root("wp263-moved-nomination", SOURCE, |unit, rule, world, _| {
+            let ast = unit.ast();
+            let plan =
+                session(unit, rule, world, &[], (&AfterImage::new(), &[]), true).unwrap().unwrap();
+            let session = plan.for_spelling(false).unwrap().unwrap();
+            let [id] = plan.retained_nominations[..] else {
+                panic!("one respelled directive: {:?}", plan.retained_nominations)
+            };
+            let directive = ast.written_refs.get(id).enclosing.unwrap();
+            let fs = ast.using_target(directive).unwrap();
+            assert_eq!(session.split_retained_emptiness(fs), Ok(SplitNomineeEmptiness::Empty));
+            let (_, path) = moved_nomination(unit, session, &AfterImage::new(), &[], id).unwrap();
+            let path: Vec<_> = path.iter().map(|part| part.as_str(ast.symbols())).collect();
+            assert_eq!(path, ["mason", "fs"]);
+
+            let file = unit.main_file().unwrap();
+            let pair = Applied {
+                after: DirectiveAfter::Pair,
+                edit: UdirEdit::Pair {
+                    file,
+                    at: 0,
+                    semi_lo: 0,
+                    path: vec![ast.symbols().intern("mason")],
+                    pieces: vec![],
+                    subjects: vec![],
+                    rooted: false,
+                    old_site: None,
+                },
+            };
+            let image = AfterImage::from([(directive, pair)]);
+            assert_eq!(moved_nomination(unit, session, &image, &[], id), None);
+            assert_eq!(required_nomination(unit, session, &image, &[], id), None);
+        });
+    }
+
     /// WP-448 and `spec/migrate.md` §11.4: the pair planner's exact-site
     /// projection supplies no edits to existing directives. Kiln can only
     /// project `sys` here by giving it a rooted nomination, so leave the

@@ -4530,11 +4530,24 @@ The edit replaces the whole written nomination, from its leading `::` or
 first component to its last, with Kiln's certified spelling for the whole
 nomination (`respell_admissible_projected` over all written components),
 rooted. A nomination that is not contiguous tier-0 file text has no such
-edit, for example one written by a macro. The plan must also deliver the edit
-as this directive's own claim, which excludes a directive in a read-only
-file. When the nominal image lookup refuses the nomination, the claim writer
-asks for the same answer in the session and writes the same certified path
-over the same range, keeping the written terminal.
+edit. A directive written by a macro, whole or in part, never reaches this
+point: the directive classification refuses it first (`macro_body`, or
+`crossing` for a macro argument), before any projected session forms.
+
+The plan must deliver the edit as this directive's own claim. The claim
+writes the same certified path over the same range and keeps the written
+terminal. In a function body the nominal image lookup refuses the
+nomination, and the claim writer asks the session in its place. At file or
+namespace scope the ordinary claim keeps the directive, because its
+written path still names the nominee in the whole-namespace view. When the
+session requires the respelling, the claim writer replaces that keep with
+it. A directive in a read-only file can need the edit, for example when the
+file finds nothing through it and its nominee still moves whole. No claim
+can write it there, so the session refuses and the site pins.
+
+A directive the plan pairs, such as one at namespace scope whose nominee
+keeps a member or is split, has an edit of its own. The pair keeps the
+retained nominee visible, so the moved-nominee respelling does not apply.
 
 Kiln WP-4731 can certify that an unqualified function or variable
 redeclaration with C language linkage denotes the same entity in the

@@ -1268,6 +1268,57 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         if let Some(Ok(Some(projection))) = retained_requal.get()
             && let Some(Ok(session)) = projection.for_spelling(true)
         {
+            // WP-263: a directive the session requires respelled whole that
+            // this observer's rows keep (at namespace scope the written path
+            // still names the nominee) is claimed with that same respelling.
+            for &id in &projection.retained_nominations {
+                let Some(((file, lo, hi), _)) =
+                    retained::moved_nomination(unit, session, after_image, &kept_rooted, id)
+                else {
+                    continue;
+                };
+                let Some(claim) = claims.iter_mut().find(|claim| {
+                    claim.anchor == id
+                        && (claim.at.file, claim.at.lo, claim.at.hi)
+                            == (file, u64::from(lo), u64::from(hi))
+                        && claim.at.tier == tiers::T0
+                        && claim.at.macro_site.is_none()
+                        && matches!(claim.stance, Stance::Keep)
+                }) else {
+                    continue;
+                };
+                let Some(row) = rows.iter().find(|row| row.id == id) else { continue };
+                let ask = Ask {
+                    unit,
+                    rule,
+                    sites: &sites,
+                    world: &world,
+                    partial_move: partial_move.as_ref(),
+                    requal: requal.as_ref(),
+                    retained: Some(Ok(session)),
+                    keep_verdict: None,
+                    split_reference: false,
+                    refuse_wrapped_retained: false,
+                    anchor: id,
+                    terminal: row.terminal,
+                    site: (file, lo, hi),
+                    tier: Tier::File,
+                    qualifiers: qualifier_sets(&classifier, ast, id),
+                    head: row.head.is_some(),
+                };
+                let image = (after_image, kept_rooted.as_slice());
+                if let Some(spell::Spelled::Replace(s)) =
+                    spell::moved_nomination_spelling(&ask, keys, session, image)
+                {
+                    claim.stance = Stance::Replace {
+                        pieces: s.pieces,
+                        rung: s.rung,
+                        unkeyed: s.unkeyed,
+                        pins: holder_and_found(&classifier, ast, keys, id, false),
+                    };
+                    judge_offers.remove(&id);
+                }
+            }
             let guarded_delivered =
                 projection.guarded_pair.as_ref().is_none_or(|(id, site, spelling)| {
                     independent_nomination(&rows, *id)
