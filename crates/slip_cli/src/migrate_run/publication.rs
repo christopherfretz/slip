@@ -94,10 +94,10 @@ pub(super) struct Verdict {
     /// published, and left out of every other field.
     pub no_pre_image: BTreeSet<Digest>,
     /// Readers with a definite rejection: a post-image that did not parse,
-    /// or a changed, removed or added unit.
+    /// or a changed, removed or added unit other than a cleared nomination.
     pub rejected: BTreeMap<Digest, Rejection>,
-    /// Readers whose only direct findings are differences on a
-    /// using-directive or namespace alias: published unverified, counted.
+    /// Readers whose only direct findings are dropped nominations Kiln's
+    /// directive witnesses clear (WP-255): published unverified, counted.
     pub nomination_only: BTreeSet<Digest>,
     /// Readers left unverified for a reason the gate does not act on.
     pub unverified: u64,

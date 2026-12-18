@@ -2153,7 +2153,23 @@ The observer is **verified** when there is no finding.
      namespace alias is never waived (WP-250): what the nomination brings
      into lookup reaches readers this comparison does not see
      (`revisit7/s2-using-directive`). Such findings are counted in
-     `verify.findings.nominations`.
+     `verify.findings.nominations`. WP-255: of them, the findings of a
+     *dropped nomination* are counted by Kiln's witnesses of its post-image
+     directives (`slip_digest` `Output::nomination_witnesses`): in
+     `verify.findings.nominations_clear` when the answer is exact with no
+     witness reaching a moved declaration, in
+     `verify.findings.nominations_witnessed` when it has witnesses, and in
+     `verify.findings.nomination_gap.<reason>` when Kiln cannot answer
+     exactly. A dropped nomination is one using-directive whose post-image
+     reading names only a part of its namespace (§2.1,
+     `Output::namespace_parts`): its key changes with its reading, so it is
+     a `removed` pre-image directive and an `added` post-image one, paired
+     one to one by scope and nominee (`Output::directive_nominees`, Kiln's
+     declarations, never a lookup), 2 findings; or a `changed` finding on a
+     using-directive key in both images, 1. A directive whose nominee
+     changed (`revisit7/s2-using-directive`), one with no counterpart and a
+     namespace alias are none. Still never waived: the counts are for the
+     publication gate (`migrate.md`).
    - **R2. Kind.** In each image whose walk has the key indeterminate, every
      unit of the key is of key kind 34 (`substitution`), or (stage 2,
      WP-350) every unit of the key is of key kind 35 (an operand unit) and
@@ -3914,7 +3930,9 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   and how many the verdict lists; three zeros otherwise; and, only when
   not 0, `nominations`: how many are differences on a nomination
   (counter `verify.findings.nominations`; WP-250), still counted in
-  `findings`. An observer is `indeterminate_only` when `findings` equals
+  `findings`, and only when not 0, `nominations_clear`: how many of them
+  are dropped nominations Kiln's witnesses clear (counter
+  `verify.findings.nominations_clear`; WP-255). An observer is `indeterminate_only` when `findings` equals
   `indeterminate`.
 - `verified_by_outcome` (WP-342, §4 step 5): `observers.verified_by_outcome`
   counts the `mismatch` observers whose shard has a `by_outcome` section;
@@ -4030,6 +4048,9 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.ownership.cmdline_once_guard_skips` | guard and once skips (`SkippedGuard`, `SkippedOnce`) of read-only files, in any context, whose inclusion row's Kiln provenance (`Inclusion::provenance`) has `CMDLINE`: a command-line `-D`, a `-U` or a forced include decided the skip, through the guard definition or the `#pragma once`/`#import` that marked the file (Kiln WP-3963/3971), other than the row rule (2) refused with (§2.1 limit (iii), WP-247 fix round 1): they do **not** make `<order>` indeterminate (a forced include is what CMake's precompiled header is). A skip a predefine alone decided (`PREDEFINE`) is not counted; a skip whose flag the dependency's build passes too is (Slip sees one build). Emitted on an `ok` verify shard under a non-empty rule table only when not 0, summed in `ownership.counters` when not 0, and noted in the text report |
 | `verify.outcome.waived` | keys the `by_outcome` section waives (§4 step 5, WP-342): the verdict's `total`; present only with the section |
 | `verify.findings.nominations` | findings that are a `removed`, `added` or `changed` difference on a key whose every unit is a using-directive or a namespace alias, by Kiln's key kind (`slip_digest` `Output::nomination_keys`; the pre-image's for `removed`, the post-image's for `added`, both and of one kind for `changed`), WP-250: counted, never waived (§4 step 5 R1); only when not 0 |
+| `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only direct findings these are; only when not 0 |
+| `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
+| `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
