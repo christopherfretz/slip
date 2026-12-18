@@ -1077,19 +1077,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         macro_block_new_pins.insert(cause.to_owned(), held);
                     }
                 }
+                adopted_now.extend(pin_sources(
+                    &new_pins,
+                    |k| by_class.origins.contains_key(k),
+                    &judge_counts.stringized_pins,
+                    &pins.pairs,
+                ));
                 for k in &new_pins {
-                    if by_class.origins.contains_key(k) {
-                        adopted_now.push((*k, PinSource::Site));
-                    }
-                    if judge_counts.stringized_pins.contains(k) {
-                        adopted_now.push((*k, PinSource::Stringized));
-                    }
-                    if pins.pairs.contains(k) {
-                        adopted_now.push((*k, PinSource::JudgePair));
-                    }
-                    if adopted_now.last().is_none_or(|(last, _)| last != k) {
-                        adopted_now.push((*k, PinSource::Unattributed));
-                    }
                     pinned_by.entry(*k).or_insert_with(|| {
                         let mut classes = by_class.key_classes(k);
                         if judge_counts.stringized_pins.contains(k) {
@@ -2152,6 +2146,35 @@ fn pins_explain_text(
             String::from_utf8_lossy(name),
             why.join(",")
         );
+    }
+    out
+}
+
+/// The sources of the pins a round's ordinary pin step adopts, one entry per key
+/// and source (the `adopted` lines' `source` column): a blocking refused site
+/// (`at_site`), the judge's stringized split, the judge's directive pair, or,
+/// when none of them names the key, [`PinSource::Unattributed`].
+fn pin_sources(
+    new_pins: &[Digest],
+    at_site: impl Fn(&Digest) -> bool,
+    stringized: &BTreeSet<Digest>,
+    pairs: &BTreeSet<Digest>,
+) -> Vec<(Digest, PinSource)> {
+    let mut out = Vec::new();
+    for k in new_pins {
+        let named = out.len();
+        if at_site(k) {
+            out.push((*k, PinSource::Site));
+        }
+        if stringized.contains(k) {
+            out.push((*k, PinSource::Stringized));
+        }
+        if pairs.contains(k) {
+            out.push((*k, PinSource::JudgePair));
+        }
+        if out.len() == named {
+            out.push((*k, PinSource::Unattributed));
+        }
     }
     out
 }
@@ -3237,6 +3260,37 @@ mod tests {
             udir_witness: BTreeMap::new(),
             rounds: vec![UnitRound { round: 1, ..UnitRound::default() }],
         }
+    }
+
+    /// WP-266 review: each ordinary pin names every source that names it, in the
+    /// order site, stringized split, judge pair; a pin none names is unattributed.
+    /// The judge-pair source has no end-to-end fixture today: the plan certifies
+    /// guarded pairs, so no fixture's verify reports an ambiguity at one.
+    #[test]
+    fn wp266_each_adopted_pin_names_its_sources() {
+        let [site, string, pair, both, none] =
+            ["site", "string", "pair", "both", "none"].map(|n| content_digest(n.as_bytes()));
+        let sites = BTreeSet::from([site, both]);
+        let stringized = BTreeSet::from([string, both]);
+        let pairs = BTreeSet::from([pair, both]);
+        let got = pin_sources(
+            &[site, string, pair, both, none],
+            |k| sites.contains(k),
+            &stringized,
+            &pairs,
+        );
+        assert_eq!(
+            got,
+            [
+                (site, PinSource::Site),
+                (string, PinSource::Stringized),
+                (pair, PinSource::JudgePair),
+                (both, PinSource::Site),
+                (both, PinSource::Stringized),
+                (both, PinSource::JudgePair),
+                (none, PinSource::Unattributed),
+            ]
+        );
     }
 
     #[test]

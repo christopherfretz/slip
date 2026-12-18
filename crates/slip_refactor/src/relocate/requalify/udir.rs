@@ -857,6 +857,18 @@ enum OldLeg {
     Unrenamed,
 }
 
+impl OldLeg {
+    /// The rule that refuses a pair with no certified retarget, by what the
+    /// projection proves about its old leg (`None`: nothing).
+    const fn arm(known: Option<&Self>) -> VisibilityArm {
+        match known {
+            Some(Self::Unrenamed) => VisibilityArm::OldLegUnrenamed,
+            Some(Self::Absent { .. }) => VisibilityArm::OldLegAbsent,
+            Some(Self::Visible) | None => VisibilityArm::OldLegUnproved,
+        }
+    }
+}
+
 /// Check both paths because the written path can lose an import or alias
 /// while the canonical old namespace still exists at the site.
 fn old_nomination_absent(
@@ -989,11 +1001,7 @@ fn projected_pairs(
                 }),
             })
         };
-        let arm = match known {
-            Some(OldLeg::Unrenamed) => VisibilityArm::OldLegUnrenamed,
-            Some(OldLeg::Absent { .. }) => VisibilityArm::OldLegAbsent,
-            Some(OldLeg::Visible) | None => VisibilityArm::OldLegUnproved,
-        };
+        let arm = OldLeg::arm(known.as_ref());
         *applied = if let Some(OldLeg::Absent { range, renamed }) = known
             && let Some(edit) = retarget(range, renamed)
         {
@@ -1186,6 +1194,35 @@ mod tests {
                 }
                 checks.sort_unstable();
                 assert_eq!(checks, [(1, false), (2, true)]);
+            })
+            .unwrap();
+        result.unwrap();
+    }
+
+    /// WP-266 review (F4): a refused pair's rule names what the projection proved
+    /// about its old leg. `old_leg_absent` has no end-to-end fixture: it needs the
+    /// whole rename Kiln reads the directive by and the rooted lookup of the pair's
+    /// new path at the directive to disagree, and no fixture we tried does that.
+    #[test]
+    fn a_refused_pair_names_its_old_leg_rule() {
+        let source = b"namespace legacy { int moves(); }\nusing namespace legacy;\n";
+        let scratch = Scratch::in_test_root_or_temp("wp266-old-leg-arm").unwrap();
+        let tree = Tree::new(&scratch, "projection", &[("main.cpp", source)]).unwrap();
+        let observer = tree.observer("main.cpp", "c++20", &["-fclang-compat=19"]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let (_, result) = tree
+            .parse(&observer, &opts, |unit| {
+                let &terminal = directive_targets(unit).values().next().unwrap();
+                let range = written_nomination(unit, terminal).unwrap().whole;
+                let absent = OldLeg::Absent { range, renamed: NsRef::New(0) };
+                let arms = [Some(&absent), Some(&OldLeg::Unrenamed), Some(&OldLeg::Visible), None]
+                    .map(|known| OldLeg::arm(known).name());
+                assert_eq!(
+                    arms,
+                    ["old_leg_absent", "old_leg_unrenamed", "old_leg_unproved", "old_leg_unproved"]
+                );
             })
             .unwrap();
         result.unwrap();
