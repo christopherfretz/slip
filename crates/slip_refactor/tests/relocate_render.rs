@@ -16270,6 +16270,59 @@ static_assert(sys2::mover() == 7);
     assert!(image.contains("namespace legacy::sys { int stays(); }"), "{image}");
 }
 
+/// WP-266 (`relocate_requalify`'s `rq_step_after_namespace_outside_root_read_from_out`):
+/// `using namespace ::legacy;` in `x` follows only a nested namespace of `legacy`,
+/// whose member moves, and everything moves. The nested movers' view retargets it
+/// (it was refused): `x::a::gm` keeps its meaning through the image directive, the
+/// image runs as the pre-image does, and verify accepts it.
+#[test]
+fn wp266_a_whole_move_nested_view_retargets_a_namespace_scope_directive() {
+    let source = "namespace legacy { namespace a { inline int gm() { return 1; } } }
+namespace x { using namespace ::legacy; }
+namespace legacy { inline int h() { return x::a::gm(); } }
+int main() { return legacy::h(); }
+";
+    let done = converge("wp266_whole_nested", &[("a.cpp", source)], &[("a.cpp", &[])], "");
+    wp266_assert_whole_move(&done, "a.cpp", "using namespace ::acme;", (Some(1), Some(1)));
+}
+
+/// WP-266 (`relocate_requalify`'s `rq_unqualified_udir_hold_gap_counted`): a
+/// translation-unit `using namespace legacy;` follows only `legacy::det` and
+/// `legacy`'s own `using namespace det;`, and everything moves. The nested movers'
+/// view retargets it, so the unqualified `g()` keeps its meaning through the image
+/// directive and `acme`'s moved `using namespace det;`; verify accepts the image.
+#[test]
+fn wp266_a_whole_move_nested_view_retargets_a_directive_with_a_nested_route() {
+    let source =
+        "namespace legacy { namespace det { inline int g() { return 1; } } using namespace det; }
+using namespace legacy;
+int u() { return g(); }
+namespace legacy { inline int k() { return g(); } }
+int main() { return u() + legacy::k() - 2; }
+";
+    let done = converge("wp266_whole_route", &[("a.cpp", source)], &[("a.cpp", &[])], "");
+    wp266_assert_whole_move(&done, "a.cpp", "\nusing namespace acme;\n", (Some(0), Some(0)));
+}
+
+/// A whole move whose directive the nested movers' view retargets: edited, clang
+/// accepts, no refusal, `rel` holds `directive` and no `legacy`, the exits are
+/// `exits`, and verify accepts it.
+fn wp266_assert_whole_move(
+    done: &Done,
+    rel: &str,
+    directive: &str,
+    exits: (Option<i32>, Option<i32>),
+) {
+    let e = engine(done);
+    assert!(e.accepted && e.edited && e.clang_ok && e.refusals.is_empty(), "{}", done.summary());
+    let image = engine_text(done, rel);
+    assert!(image.contains(directive) && !image.contains("legacy"), "{image}");
+    assert_eq!(case_exits(done, &[rel]), exits, "{image}");
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{image}");
+    }
+}
+
 /// The image of a directive the nested movers' view retargets (WP-266): edited,
 /// clang accepts it, no refusal, `use.cpp` nominates `acme` and never `legacy`.
 /// Verify accepts it, or, with `dropped`, reports exactly the dropped nomination of
