@@ -1,0 +1,207 @@
+{
+ "round": 3,
+ "state": "refused",
+ "commandline_file_entries": [
+  {
+   "path": "/corpus/llvm/src/llvm/lib/Support/CommandLine.cpp",
+   "size": 98140,
+   "content": "d180d1f4c9f561b996cefd59a9a034e8f6aeda9e58dc4c6a139c31ef80bbd67f"
+  }
+ ],
+ "file_index": [
+  562
+ ],
+ "hits": {
+  ".set.subjects": [
+   {
+    "id": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "rule": null,
+    "role": "seed",
+    "of": [],
+    "flags": 0,
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)"
+   }
+  ],
+  ".set.kept": [
+   {
+    "file": 441,
+    "lo": 26848,
+    "hi": 26854
+   },
+   {
+    "file": 671,
+    "lo": 26839,
+    "hi": 26848
+   }
+  ],
+  ".set.refusals": [
+   {
+    "cause": "site_refused",
+    "file": 562,
+    "lo": 26848,
+    "hi": 26874,
+    "reason": "declarator_placement_unknown",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "98fdfbdac38a672984f37126412993a162ee7b9130d93d72c453340de6e23c3a"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 562,
+    "lo": 49065,
+    "hi": 49087,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "98fdfbdac38a672984f37126412993a162ee7b9130d93d72c453340de6e23c3a"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 562,
+    "lo": 50810,
+    "hi": 50836,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "98fdfbdac38a672984f37126412993a162ee7b9130d93d72c453340de6e23c3a"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 736,
+    "lo": 7733,
+    "hi": 7759,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 736,
+    "lo": 11269,
+    "hi": 11295,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 736,
+    "lo": 35335,
+    "hi": 35361,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 736,
+    "lo": 37097,
+    "hi": 37123,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 736,
+    "lo": 38233,
+    "hi": 38259,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 736,
+    "lo": 39866,
+    "hi": 39892,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 736,
+    "lo": 40174,
+    "hi": 40200,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   }
+  ],
+  ".pins": [
+   {
+    "site": {
+     "range": {
+      "file": 562,
+      "lo": 26848,
+      "hi": 26874
+     }
+    },
+    "pins": [
+     "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b"
+    ],
+    "reasons": [
+     "declarator_placement_unknown"
+    ]
+   }
+  ]
+ }
+}

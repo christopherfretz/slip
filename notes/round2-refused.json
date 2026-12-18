@@ -1,0 +1,145 @@
+{
+ "round": 2,
+ "state": "refused",
+ "commandline_file_entries": [
+  {
+   "path": "/corpus/llvm/src/llvm/lib/Support/CommandLine.cpp",
+   "size": 98140,
+   "content": "d180d1f4c9f561b996cefd59a9a034e8f6aeda9e58dc4c6a139c31ef80bbd67f"
+  }
+ ],
+ "file_index": [
+  562
+ ],
+ "hits": {
+  ".set.subjects": [
+   {
+    "id": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "rule": null,
+    "role": "seed",
+    "of": [],
+    "flags": 0,
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)"
+   }
+  ],
+  ".set.kept": [
+   {
+    "file": 441,
+    "lo": 26848,
+    "hi": 26854
+   },
+   {
+    "file": 670,
+    "lo": 26839,
+    "hi": 26848
+   }
+  ],
+  ".set.refusals": [
+   {
+    "cause": "site_refused",
+    "file": 735,
+    "lo": 7733,
+    "hi": 7759,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 735,
+    "lo": 11269,
+    "hi": 11295,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 735,
+    "lo": 35335,
+    "hi": 35361,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 735,
+    "lo": 37097,
+    "hi": 37123,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 735,
+    "lo": 38233,
+    "hi": 38259,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 735,
+    "lo": 39866,
+    "hi": 39892,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   },
+   {
+    "cause": "site_refused",
+    "file": 735,
+    "lo": 40174,
+    "hi": 40200,
+    "reason": "spell_rejected",
+    "subject": "0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b",
+    "display": "llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)",
+    "macro": null,
+    "other": null,
+    "observers": 1,
+    "first": [
+     "a053ec54bc2e27236278ec93178bb020bfcd500998025a3591aca636a59140ea"
+    ]
+   }
+  ]
+ }
+}

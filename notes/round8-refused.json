@@ -1,0 +1,33 @@
+{
+ "round": 8,
+ "state": "refused",
+ "commandline_file_entries": [
+  {
+   "path": "/corpus/llvm/src/llvm/lib/Support/CommandLine.cpp",
+   "size": 98140,
+   "content": "d180d1f4c9f561b996cefd59a9a034e8f6aeda9e58dc4c6a139c31ef80bbd67f"
+  }
+ ],
+ "file_index": [
+  562
+ ],
+ "hits": {
+  ".set.kept": [
+   {
+    "file": 441,
+    "lo": 26848,
+    "hi": 26854
+   },
+   {
+    "file": 562,
+    "lo": 26848,
+    "hi": 26874
+   },
+   {
+    "file": 671,
+    "lo": 26839,
+    "hi": 26848
+   }
+  ]
+ }
+}
