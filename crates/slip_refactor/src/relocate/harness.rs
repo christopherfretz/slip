@@ -91,6 +91,38 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
     judge_sites: bool,
 ) -> Result<(MigratePlan, Survey), String> {
+    plan_unit_with_census(
+        unit,
+        rule,
+        ownership,
+        transform_id,
+        basis_root,
+        part_loader,
+        subject_path,
+        judge_sites,
+        false,
+    )
+}
+
+/// As [`plan_unit_with_judge_sites`], with the refusal-chain census
+/// ([`super::chains`]) in `Survey::chains` when `census` is set. The census
+/// only observes: the plan is the same either way.
+///
+/// # Errors
+///
+/// The ordinary planning and survey failures.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_unit_with_census<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    transform_id: Digest,
+    basis_root: &BasisRoot,
+    part_loader: &L,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    judge_sites: bool,
+    census: bool,
+) -> Result<(MigratePlan, Survey), String> {
     require_harness_gate()?;
     let input = unit_plan_input(unit, subject_path);
     let mut keys = Keys::new(&input);
@@ -102,9 +134,13 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
     // requalifier's claims are not a block plan's, WP-249), taken before the
     // requalifier's claims join it.
     let mut builder = MigrateClaimBuilder::new();
+    if census {
+        builder.enable_chains();
+    }
     plan_blocks(unit, rule, ownership, &mut keys, &mut basis, &files, subject_path, &mut builder)?;
     // WP-351: the survey walks the directives the claims leave unpaired, so it
-    // runs after them.
+    // runs after them. The block plan's chains are taken before its copy is made.
+    let block_chains = builder.take_chains();
     let mut block_plan = builder.clone();
     if judge_sites {
         builder.enable_judge_sites();
@@ -120,6 +156,8 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
         &mut builder,
     )?;
     block_plan.unpaired.clone_from(&builder.unpaired);
+    let mut chains = block_chains;
+    chains.extend(builder.take_chains());
     let mut survey_basis = BasisLookup::new(basis_root, part_loader);
     let mut rq = requalify::survey(
         unit,
@@ -142,6 +180,7 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
                 .copied();
         }
     }
+    rq.chains = chains;
     Ok((finish_unit_plan(builder, transform_id, basis), rq))
 }
 

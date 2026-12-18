@@ -2019,6 +2019,36 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `source=verify_gate` (class `verify_rejected`, an edit under a reader the
   publication gate rejected). A pin none of these names is `unattributed`
   with `source=none`. The lines are diagnostic and change no decision.
+  With `SLIP_REQUAL_CENSUS=1` (set by `cargo xtask corpus migrate` unless the
+  caller set it) each round also writes the refusal-chain census
+  `requal-chains.<round>`: the requalification steps stop at a site's first
+  refusal, and in the census a refused site keeps evaluating each later step
+  as if the earlier refusal had admitted. Each step answers from Kiln's records
+  (or the basis's) only, and a step that needs the output of an earlier step
+  that refused records `blocked_by:<step>` instead of an answer. A line `chain
+  TAB <file> TAB <lo> TAB <hi> TAB <name> TAB obs=<n> TAB pins=<keys> TAB
+  blocking=true|false TAB signature=<signature>` per distinct chain, by site
+  then links, then a column `step=<step>;outcome=<outcome>;record=<record>;
+  subject=<name>` per link in the order the planner takes the steps. `obs`
+  counts the observers that recorded the chain; `pins` are the keys the round's
+  edit set pins at the site, comma-separated (the keys of `adopted` and
+  `stay-explain.<round>`'s S6 `pin` entries); `blocking` says whether the edit
+  set holds a blocking refusal there. A step is one of `block` (the basis's
+  block-level refusal of a root opening), `wrap` (its wrap plan), `root_cut`
+  (the retained proof of a wrapped root's first cut), `located` (where the
+  name's bytes are), `landing` (a written name's tier-1 or tier-2 landing),
+  `p0` (P0's proposal), `split_session` (the split session a spelling asks
+  for), `spell` (the spelling ladder), `declarator` and `certificate` (a
+  declarator's placement proof, a using-declarator's or macro-split
+  reference's certificate), `linkage` (the S2 linkage-identity guard) and
+  `dvu` (a using-directive's U1 rules); `record` names what the step read.
+  An outcome is `admitted`, `refused:<reason>` (the claim reason's name, with
+  the cause or Kiln's refusal after `:`, unit ids left out) or
+  `blocked_by:<step>`; the signature is the links that did not admit, `
+  > `-joined. The census only observes: the round's claims, pins, notes,
+  counters and consulted basis reads are the same with it on or off.
+  `scripts/requal_chains.py` summarizes a store's chains by signature,
+  weighted by the stayers each pin roots (`scripts/pin_attribution.py`).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
   `--readonly`, `--rebuilt`, and `--unobserved` resolve under `<corpus>`
   (`$SLIP_CORPUS_DIR` or `.corpus/<corpus>/`). For `llvm`, defaults match
