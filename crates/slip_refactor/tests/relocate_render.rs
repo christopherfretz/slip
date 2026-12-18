@@ -19222,33 +19222,33 @@ int main() { return f(legacy::APInt{1}) && stays(legacy::APInt{1}) == 2 ? 0 : 1;
     }
 }
 
-/// The image of a respelling-only case is accepted, clang accepts it, and it exits
-/// as its pre image. In the verify target, its only finding is the unnamed
-/// namespace's dropped nomination of `nominee` (its retarget names only the part
-/// the rule moves, while `late.h` declares the stayers' part). Kiln's witnesses do
-/// not clear it (`nominations` 2, no `nominations_clear`), so the reader is not
-/// `nomination_only` (the observers line would say so, `spec/verify.md` §7.1): the
-/// publication gate rejects it (WP-255, `spec/migrate.md` §8.3), and the hub
-/// counts it `verify_rejected`, never hidden.
-fn wp267_assert_dropped_nomination(tag: &str, done: &Done, (nominee, image): (&str, &str)) {
+/// A respelling-only case is refused at plan time (WP-267, `refuse_dropped`): U1
+/// would retarget the unnamed namespace's directive, which reaches nothing, to the
+/// movers' part (`using namespace acme;`) while `late.h` declares the stayers' part
+/// after it. Verify reads that as a dropped nomination it cannot pair (the nominee
+/// changed, so Kiln's witnesses are never asked: `nominations` 2, no
+/// `nominations_clear`) and would reject the reader. Refused instead, arm
+/// `dropped_nomination`, at the directive's `using`, pinning the movers' part
+/// (`pins`); nothing is written, so verify rejects nothing.
+fn wp267_assert_refused_dropped(tag: &str, done: &Done, pins: &[&str]) {
     let e = engine(done);
-    let img = t1_images(done);
-    assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{img}", e.refusals);
-    let (pre, post) = case_exits(done, &["use.cpp"]);
-    assert!(pre.is_some() && pre == post, "{tag}: exit pre={pre:?} post={post:?}\n{img}");
+    assert!(!e.accepted && !e.edited, "{tag}: {}", done.summary());
+    let lo = WP267_KBTEST_QUALIFIED.find("using namespace").unwrap();
+    let at = format!("directive_visibility_unknown kbtest.h+{lo}..{}", lo + "using".len());
+    assert_eq!(e.refusals.first(), Some(&at), "{tag}: {:?}", e.refusals);
+    assert_eq!(e.refusal_codes.first().map(String::as_str), Some("dropped_nomination"));
+    for pin in pins {
+        assert!(e.pins.iter().any(|p| p == pin), "{tag}: {pin} not in {:?}", e.pins);
+    }
+    for (rel, pre, _) in &done.fx.sources {
+        assert_eq!(&engine_text(done, rel), pre, "{tag}: {rel} written");
+    }
     if verify_target() {
         let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
-        let Some(verify_cli::Outcome::Rejected(r)) = outcome else {
-            panic!("{tag}: verify's outcome changed: {outcome:?}\n{img}")
-        };
-        let added = format!(
-            "finding added 1 (anonymous namespace)::<using_directive {image} (the part the rule \
-             moves)>"
+        assert!(
+            !matches!(outcome, Some(verify_cli::Outcome::Rejected(_))),
+            "{tag}: verify rejects: {outcome:?}"
         );
-        let removed =
-            format!("finding removed 1 (anonymous namespace)::<using_directive {nominee}>");
-        let lines = [added.as_str(), &removed, "observers mismatch=1", "verdict not_verified"];
-        assert_eq!(r.lines, lines, "{tag}: {}\n{img}", r.text);
     }
 }
 
@@ -19261,18 +19261,15 @@ constexpr bool f(legacy::APInt a) { return a.v == 1; }
 }
 ";
 
-/// WP-267: the unnamed namespace's directive reaches nothing, so U1 retargets it
-/// (`using namespace acme;`), and the translation unit's own directive, after the
-/// staying opening, is a pair. Its old leg is proved through the projection that
-/// reads the plan's retarget of the written directive (Kiln WP-5432): `legacy`
-/// is found as the stayers' part. Before, the lookup through the unnamed
-/// namespace's directive, whose old nominee the split leaves undeclared there,
-/// was unanswerable and the pair refused `old_leg_unproved`. The image is accepted
-/// and clang-checked; verify reports only the unnamed namespace's dropped
-/// nomination, which Kiln's witnesses do not clear: the publication gate rejects
-/// the reader (`wp267_assert_dropped_nomination`).
+/// WP-267: the unnamed namespace's directive reaches nothing, and `late.h` declares
+/// a stayers' part of `legacy` after it. Its retarget (`using namespace acme;`)
+/// would let the translation unit's later pair be proved through the plan's
+/// respelling (Kiln WP-5432), and the image would compile and run, but verify
+/// would reject the reader for the dropped nomination. Refused at plan time
+/// (`dropped_nomination`, `wp267_assert_refused_dropped`); the translation unit's
+/// pair, read without the retarget, is refused `old_leg_unproved` as before.
 #[test]
-fn wp267_a_pair_after_a_retargeted_unnamed_namespace_directive_is_proved() {
+fn wp267_a_retarget_dropping_a_later_stayers_part_is_refused_at_plan() {
     let source = "#include \"kbtest.h\"
 #include \"late.h\"
 using namespace legacy;
@@ -19287,19 +19284,13 @@ int main() { return f(legacy::APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
     ];
     let done = converge(tag, &files, &[("use.cpp", &[])], "stay legacy::stays\n");
     assert!(done.stays("legacy::stays()"), "{}", done.summary());
-    assert!(!done.stays("legacy::APInt"), "{}", done.summary());
-    let kbtest = engine_text(&done, "kbtest.h");
-    assert!(kbtest.contains("namespace {\nusing namespace acme;\n"), "{kbtest}");
-    let post = engine_text(&done, "use.cpp");
-    assert!(post.contains("using namespace legacy; using namespace ::acme;\n"), "{post}");
-    wp267_assert_dropped_nomination(tag, &done, ("legacy", "acme"));
+    wp267_assert_refused_dropped(tag, &done, &["legacy::APInt"]);
 }
 
-/// WP-267: as above, for a nested nominee. The plan writes `acme::inner` at the
-/// unnamed namespace's directive, which must nominate the moved part
-/// `::acme::inner` of `legacy::inner`; the pair's proof reads `legacy` through it.
+/// WP-267: as above, for a nested nominee (`legacy::inner`, whose retarget would be
+/// `acme::inner`): refused at plan time.
 #[test]
-fn wp267_a_nested_retargeted_directive_proves_the_pair_after_it() {
+fn wp267_a_nested_retarget_dropping_a_later_stayers_part_is_refused_at_plan() {
     let kb = "#pragma once
 namespace legacy { namespace inner {
 struct APInt { int v; };
@@ -19323,21 +19314,14 @@ int main() { return f(legacy::inner::APInt{1}) && legacy::inner::stays() == 2 ? 
     let files = [("kb.h", kb), ("kbtest.h", kbtest), ("late.h", late), ("use.cpp", source)];
     let done = converge(tag, &files, &[("use.cpp", &[])], "stay legacy::inner::stays\n");
     assert!(done.stays("legacy::inner::stays()"), "{}", done.summary());
-    assert!(!done.stays("legacy::inner::APInt"), "{}", done.summary());
-    let kbtest = engine_text(&done, "kbtest.h");
-    assert!(kbtest.contains("namespace {\nusing namespace acme::inner;\n"), "{kbtest}");
-    let post = engine_text(&done, "use.cpp");
-    let pair = "using namespace legacy::inner; using namespace ::acme::inner;\n";
-    assert!(post.contains(pair), "{post}");
-    wp267_assert_dropped_nomination(tag, &done, ("legacy::inner", "acme::inner"));
+    wp267_assert_refused_dropped(tag, &done, &["legacy::inner::APInt"]);
 }
 
-/// WP-267: a retargeted directive whose nominee moves whole (`legacy::inner`) is
-/// read by Kiln's own inferred respelling, and Kiln refuses the plan's respelling
-/// of it. That one is dropped, the unnamed namespace's is kept, and the pair is
-/// still proved.
+/// WP-267: beside a directive whose nominee moves whole (`legacy::inner`, read by
+/// Kiln's own inferred respelling), the unnamed namespace's directive would still
+/// drop the later stayers' part: refused at plan time.
 #[test]
-fn wp267_a_respelling_kiln_already_infers_is_dropped() {
+fn wp267_a_dropped_part_beside_an_inferred_respelling_is_refused_at_plan() {
     let kb = "#pragma once
 namespace legacy {
 struct APInt { int v; };
@@ -19359,11 +19343,7 @@ int main() { return f(legacy::APInt{1}) && legacy::stays() == 2 && g() == 3 ? 0 
         ("use.cpp", source),
     ];
     let done = converge(tag, &files, &[("use.cpp", &[])], "stay legacy::stays\n");
-    assert!(!done.stays("legacy::inner::g()"), "{}", done.summary());
-    let post = engine_text(&done, "use.cpp");
-    assert!(post.contains("using namespace legacy; using namespace ::acme;\n"), "{post}");
-    assert!(post.contains("using namespace acme::inner;\n"), "{post}");
-    wp267_assert_dropped_nomination(tag, &done, ("legacy", "acme"));
+    wp267_assert_refused_dropped(tag, &done, &["legacy::APInt"]);
 }
 
 /// WP-267 negative: the plan's relative retarget `acme` would find `tools::acme`

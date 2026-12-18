@@ -791,8 +791,17 @@ keyless name. `09` §7:
   truncated and a stayer is declared in or below the nominee
   corpus-wide, a directive that reaches a mover is not retargeted, by
   either rule above: the decision is `refuse_visibility`, with the same
-  subjects, except as WP-267 pairs it below. A directive that reaches
-  nothing is still retargeted, and the gate reads it.
+  subjects, except as WP-267 pairs it below. WP-267: one that reaches
+  nothing is not retargeted either: the decision is `refuse_dropped`
+  (code 6). Its retarget writes a new nominee (`using namespace acme;`)
+  that names only the movers' part, while the translation unit declares
+  the stayers' part after it; verify pairs a dropped nomination's removed
+  and added directives by scope and nominee, so this one is unpaired (the
+  nominee changed), Kiln's witnesses are never asked, and the reader is a
+  definite rejection. P0 refuses it at its `using`
+  (`directive_visibility_unknown`, arm `dropped_nomination`), pinning the
+  movers declared before it (else the least movers in the nominee), so the
+  shape is refused at plan time and never written for verify to reject.
   WP-267: such a directive outside a block, whose nominee has no stayers'
   part before it (the last case of the fold, a mover reached and a stayers'
   part only later), is `pair_stubbed` (code 5): it keeps the old nomination
@@ -842,9 +851,10 @@ canonical path of the moved part it must nominate. Kiln resolves each at
 its directive and reads every later lookup through it, directly or through
 an unnamed namespace's implicit directive, against that nomination. So a
 pair after a retargeted directive whose old nominee the split leaves
-undeclared there (a directive in an unnamed namespace that reaches no
-mover, before a stayers' opening) has its old leg answered instead of
-refused `old_leg_unproved`. A respelling Kiln refuses (one it already
+undeclared there has its old leg answered instead of refused
+`old_leg_unproved`. (The first shape this served, a directive in an
+unnamed namespace that reaches no mover before a stayers' opening, is
+`refuse_dropped` above: verify would reject it.) A respelling Kiln refuses (one it already
 infers, a target its written path does not find at the directive, an
 unlisted copy of the same text) is dropped, and that directive is read by
 its text as before. The stubs of `pair_stubbed` directives are read in the

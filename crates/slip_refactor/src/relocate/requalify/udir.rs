@@ -35,6 +35,10 @@
 //!   written as an unrooted pair, the directive is refused.
 //! - `refuse_visibility`: decline the image at the directive's token, with its
 //!   reached movers as pins. This is never a view in the after-image walk.
+//! - `refuse_dropped` (WP-267): the same refusal, arm `dropped_nomination`, with
+//!   the movers' part the directive's retarget would name as pins: the retarget
+//!   would write a new nominee while a stayers' part of the old one is declared
+//!   after the directive, a dropped nomination verify cannot pair.
 //!
 //! Every place is Kiln's: the target name's components and their tokens (written
 //! references and `token_range_or_why`), the directive's `;` (its declaration
@@ -63,7 +67,7 @@ use slip_kiln::sites::{Located, Sites};
 use slip_model::edits::{Piece, Reason, Side as InsertSide, Stance, tiers};
 use slip_model::migrate::{
     BASIS_EXT_DIRECTIVE_FALLBACK, BASIS_EXT_DIRECTIVES, BasisLookup, BasisPartLoader,
-    DirectiveAfter, DirectiveDecisions, DirectiveFallback, MigrateRule,
+    DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectiveFallback, MigrateRule,
 };
 use slip_model::transform::FileClass;
 use slip_model::{Digest, FileRef};
@@ -109,6 +113,9 @@ pub enum VisibilityArm {
     /// A `pair_stubbed` directive whose old-root stub Kiln does not certify, whose
     /// split Kiln cannot project, or whose pair is withheld or demoted (WP-267).
     StubUnproved,
+    /// A `refuse_dropped` directive (WP-267): its retarget, to a new nominee, would
+    /// drop the stayers' part declared after it, a nomination verify cannot pair.
+    DroppedNomination,
 }
 
 impl VisibilityArm {
@@ -122,6 +129,7 @@ impl VisibilityArm {
             Self::FallbackUnseen => "fallback_unseen",
             Self::MovedTarget => "moved_target",
             Self::StubUnproved => "stub_unproved",
+            Self::DroppedNomination => "dropped_nomination",
         }
     }
 
@@ -241,6 +249,24 @@ fn visibility_refusal(
         subjects: subjects.to_vec(),
         arm: VisibilityArm::U1Basis,
     })
+}
+
+/// The fold's refusal of a directive (`refuse_visibility`, arm `u1_basis`; WP-267
+/// `refuse_dropped`, arm `dropped_nomination`: its retarget would drop the later
+/// stayers' part).
+fn decided_refusal(
+    unit: &Unit<'_>,
+    at: Loc,
+    site: (&[u8], u32),
+    decision: &DirectiveDecision,
+) -> Result<Applied, String> {
+    let mut edit = visibility_refusal(unit, at, site, &decision.subjects)?;
+    if decision.after == DirectiveAfter::RefuseDropped
+        && let UdirEdit::RefuseVisibility { arm, .. } = &mut edit
+    {
+        *arm = VisibilityArm::DroppedNomination;
+    }
+    Ok(Applied { after: DirectiveAfter::RefuseVisibility, edit })
 }
 
 fn visibility_site(
@@ -401,9 +427,8 @@ pub(super) fn after_image<L: BasisPartLoader>(
             continue;
         }
         read.decided += 1;
-        if after == DirectiveAfter::RefuseVisibility {
-            let edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
-            out.insert(d, Applied { after, edit });
+        if matches!(after, DirectiveAfter::RefuseVisibility | DirectiveAfter::RefuseDropped) {
+            out.insert(d, decided_refusal(unit, exp, (&path, off), decision)?);
             continue;
         }
         let targets = targets.get_or_insert_with(|| directive_targets(unit));
@@ -435,7 +460,7 @@ pub(super) fn after_image<L: BasisPartLoader>(
                             pair_edit(unit, rule, d, target, subjects, how, ns_cache)
                         })
                 }
-                DirectiveAfter::Keep | DirectiveAfter::RefuseVisibility => None,
+                _ => None,
             }
         };
         if let Some(UdirEdit::Pair { rooted: false, old_site, .. }) = &mut edit {

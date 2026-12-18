@@ -1615,6 +1615,13 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
                 shared_pair: true,
                 subjects: vec![(d(4), "legacy::h()".to_owned())],
             },
+            // WP-267: a retarget refused for the nomination it would drop, code 6.
+            DirectiveDecision {
+                file_offset: 70,
+                after: DirectiveAfter::RefuseDropped,
+                shared_pair: false,
+                subjects: vec![(d(5), "legacy::k()".to_owned())],
+            },
         ],
     };
     dec.validate().unwrap();
@@ -1630,6 +1637,11 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     );
     assert_eq!(DirectiveAfter::PairStubbed.code(), 5);
     assert!(DirectiveAfter::PairStubbed.is_pair() && DirectiveAfter::PairStubbed.needs_subjects());
+    assert_eq!(back.at(70).map(|e| e.after), Some(DirectiveAfter::RefuseDropped));
+    assert_eq!(DirectiveAfter::RefuseDropped.code(), 6);
+    assert_eq!(DirectiveAfter::RefuseDropped.name(), "refuse_dropped");
+    let dropped = DirectiveAfter::RefuseDropped;
+    assert!(!dropped.is_pair() && dropped.needs_subjects());
     assert!(back.at(4).is_none());
 
     let bad = |entries: &[(u64, u64, &[u8])]| {

@@ -1470,6 +1470,13 @@ pub enum DirectiveAfter {
     /// before the directive's outermost opening at file scope. P0 writes the pair
     /// only when Kiln certifies that stub, and refuses the directive otherwise.
     PairStubbed,
+    /// WP-267: refused, like [`Self::RefuseVisibility`], where U1 would retarget a
+    /// directive that reaches no mover while a stayers' part of its nominee is
+    /// declared after it. The retarget names only the movers' part under a new
+    /// nominee, a dropped nomination verify cannot pair (the nominee changed), so
+    /// the reader would be rejected. The subjects are the movers' part it would
+    /// name (the movers declared before it), pinned instead.
+    RefuseDropped,
 }
 
 impl DirectiveAfter {
@@ -1482,6 +1489,7 @@ impl DirectiveAfter {
             DirectiveAfter::RefuseVisibility => 3,
             DirectiveAfter::PairGuarded => 4,
             DirectiveAfter::PairStubbed => 5,
+            DirectiveAfter::RefuseDropped => 6,
         }
     }
 
@@ -1494,13 +1502,21 @@ impl DirectiveAfter {
             3 => Some(DirectiveAfter::RefuseVisibility),
             4 => Some(DirectiveAfter::PairGuarded),
             5 => Some(DirectiveAfter::PairStubbed),
+            6 => Some(DirectiveAfter::RefuseDropped),
             _ => None,
         }
     }
 
     /// Whether the decision carries the moving units reached by the directive.
     pub const fn needs_subjects(self) -> bool {
-        matches!(self, Self::Pair | Self::PairGuarded | Self::PairStubbed | Self::RefuseVisibility)
+        matches!(
+            self,
+            Self::Pair
+                | Self::PairGuarded
+                | Self::PairStubbed
+                | Self::RefuseVisibility
+                | Self::RefuseDropped
+        )
     }
 
     /// Whether the image keeps the directive and writes its image directive after
@@ -1518,6 +1534,7 @@ impl DirectiveAfter {
             DirectiveAfter::RefuseVisibility => "refuse_visibility",
             DirectiveAfter::PairGuarded => "pair_guarded",
             DirectiveAfter::PairStubbed => "pair_stubbed",
+            DirectiveAfter::RefuseDropped => "refuse_dropped",
         }
     }
 }
