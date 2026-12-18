@@ -1016,11 +1016,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         } else {
             by_class.split(&pins.adopted)
         };
-        write_store_file_atomic(
-            &store,
-            &format!("pins-explain.{round}"),
-            pins_explain_text(&edit_set, &by_class).as_bytes(),
-        )?;
+        let mut pins_explain = pins_explain_text(&edit_set, &by_class);
+        write_store_file_atomic(&store, &format!("pins-explain.{round}"), pins_explain.as_bytes())?;
+        // The pins this round adopts, each with where it came from (the `adopted`
+        // lines of `pins-explain.<round>`, `spec/harness.md` §6.6).
+        let mut adopted_now: Vec<(Digest, PinSource)> = Vec::new();
         let mut pins_added = 0u64;
         let mut lookup_retries = 0;
         let mut macro_held = 0u64;
@@ -1077,6 +1077,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         macro_block_new_pins.insert(cause.to_owned(), held);
                     }
                 }
+                adopted_now.extend(pin_sources(
+                    &new_pins,
+                    |k| by_class.origins.contains_key(k),
+                    &judge_counts.stringized_pins,
+                    &pins.pairs,
+                ));
                 for k in &new_pins {
                     pinned_by.entry(*k).or_insert_with(|| {
                         let mut classes = by_class.key_classes(k);
@@ -1179,6 +1185,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 pins_added += record.pins_added;
                 frozen_added += record.frozen_added;
                 for key in &repairs.pins {
+                    if !pins.adopted.contains(key) {
+                        adopted_now.push((*key, PinSource::VerifyGate));
+                    }
                     pinned_by
                         .entry(*key)
                         .or_insert_with(|| BTreeSet::from([publication::FROZEN_CAUSE.to_owned()]));
@@ -1189,6 +1198,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 "continue".clone_into(&mut stop_reason);
             }
             gate = Some(record);
+        }
+        if !adopted_now.is_empty() {
+            pins_explain.push_str(&adopted_lines(&edit_set, &by_class, &adopted_now));
+            write_store_file_atomic(
+                &store,
+                &format!("pins-explain.{round}"),
+                pins_explain.as_bytes(),
+            )?;
         }
         let macro_edits = macro_edits_by_tier(&edit_set);
         let fold_count =
@@ -2129,6 +2146,107 @@ fn pins_explain_text(
             String::from_utf8_lossy(name),
             why.join(",")
         );
+    }
+    out
+}
+
+/// The sources of the pins a round's ordinary pin step adopts, one entry per key
+/// and source (the `adopted` lines' `source` column): a blocking refused site
+/// (`at_site`), the judge's stringized split, the judge's directive pair, or,
+/// when none of them names the key, [`PinSource::Unattributed`].
+fn pin_sources(
+    new_pins: &[Digest],
+    at_site: impl Fn(&Digest) -> bool,
+    stringized: &BTreeSet<Digest>,
+    pairs: &BTreeSet<Digest>,
+) -> Vec<(Digest, PinSource)> {
+    let mut out = Vec::new();
+    for k in new_pins {
+        let named = out.len();
+        if at_site(k) {
+            out.push((*k, PinSource::Site));
+        }
+        if stringized.contains(k) {
+            out.push((*k, PinSource::Stringized));
+        }
+        if pairs.contains(k) {
+            out.push((*k, PinSource::JudgePair));
+        }
+        if out.len() == named {
+            out.push((*k, PinSource::Unattributed));
+        }
+    }
+    out
+}
+
+/// Where an adopted pin came from (the `source` column of an `adopted` line).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PinSource {
+    /// A blocking refused site of the edit set pins it (`PinsByClass::origins`).
+    Site,
+    /// The judge's stringized split names it as an edit's subject.
+    Stringized,
+    /// The judge's directive pair names it as a subject.
+    JudgePair,
+    /// The publication gate pins it as the subject of an edit under a rejected
+    /// reader's error point.
+    VerifyGate,
+    /// None of the above: a pin nothing in the round names (never expected; the
+    /// line keeps it visible).
+    Unattributed,
+}
+
+/// The `adopted` lines of `pins-explain.<round>` (`spec/harness.md` §6.6): one per
+/// pin the round adopts and source, by key then source, and for a pin of refused sites
+/// one per class of those sites (a `spell_rejected` site's class naming its codes):
+/// `adopted TAB <key> TAB <class> TAB source=<source> TAB subject=<key> TAB
+/// name=<display> TAB at=<file>@<lo>-<hi> TAB sites=<n>`. For `source=site` the
+/// subject, name and site are the first such site's in the edit set's order and
+/// `sites` counts the class's sites that pin the key; a pin of any other source is its
+/// own subject (`stringized` and `judge_pair` an edit's subjects, `verify_gate` the
+/// subjects of the edits under a rejected reader's error points), with no name or
+/// site and `sites=0`; a pin of none is `unattributed` with `source=none`.
+fn adopted_lines(
+    edit_set: &EditSet,
+    p: &slip_refactor::relocate::harness::PinsByClass,
+    adopted: &[(Digest, PinSource)],
+) -> String {
+    use std::fmt::Write as _;
+    let mut rows: Vec<(Digest, PinSource)> = adopted.to_vec();
+    rows.sort_by_key(|(k, s)| (*k, *s as u8));
+    rows.dedup();
+    let mut out = String::new();
+    for (key, source) in rows {
+        let (class, source_name) = match source {
+            PinSource::Site => ("", "site"),
+            PinSource::Stringized => ("stringized_argument_mismatch", "stringized"),
+            PinSource::JudgePair => ("directive_visibility_unknown", "judge_pair"),
+            PinSource::VerifyGate => (publication::FROZEN_CAUSE, "verify_gate"),
+            PinSource::Unattributed => ("unattributed", "none"),
+        };
+        if source != PinSource::Site {
+            let _ = writeln!(
+                out,
+                "adopted\t{key}\t{class}\tsource={source_name}\tsubject={key}\tname=\tat=\tsites=0"
+            );
+            continue;
+        }
+        for (class, o) in p.origins.get(&key).into_iter().flatten() {
+            let file = o
+                .file
+                .and_then(|fi| usize::try_from(fi).ok())
+                .and_then(|i| edit_set.files.get(i))
+                .map_or(String::new(), |f| String::from_utf8_lossy(&f.path).into_owned());
+            let at =
+                if o.file.is_some() { format!("{file}@{}-{}", o.lo, o.hi) } else { String::new() };
+            let _ = writeln!(
+                out,
+                "adopted\t{key}\t{class}\tsource=site\tsubject={}\tname={}\tat={at}\tsites={}",
+                o.subject.map_or(String::new(), |s| s.to_string()),
+                o.display.as_deref().unwrap_or(""),
+                o.sites,
+            );
+        }
     }
     out
 }
@@ -3142,6 +3260,37 @@ mod tests {
             udir_witness: BTreeMap::new(),
             rounds: vec![UnitRound { round: 1, ..UnitRound::default() }],
         }
+    }
+
+    /// WP-266 review: each ordinary pin names every source that names it, in the
+    /// order site, stringized split, judge pair; a pin none names is unattributed.
+    /// The judge-pair source has no end-to-end fixture today: the plan certifies
+    /// guarded pairs, so no fixture's verify reports an ambiguity at one.
+    #[test]
+    fn wp266_each_adopted_pin_names_its_sources() {
+        let [site, string, pair, both, none] =
+            ["site", "string", "pair", "both", "none"].map(|n| content_digest(n.as_bytes()));
+        let sites = BTreeSet::from([site, both]);
+        let stringized = BTreeSet::from([string, both]);
+        let pairs = BTreeSet::from([pair, both]);
+        let got = pin_sources(
+            &[site, string, pair, both, none],
+            |k| sites.contains(k),
+            &stringized,
+            &pairs,
+        );
+        assert_eq!(
+            got,
+            [
+                (site, PinSource::Site),
+                (string, PinSource::Stringized),
+                (pair, PinSource::JudgePair),
+                (both, PinSource::Site),
+                (both, PinSource::Stringized),
+                (both, PinSource::JudgePair),
+                (none, PinSource::Unattributed),
+            ]
+        );
     }
 
     #[test]

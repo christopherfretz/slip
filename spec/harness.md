@@ -1992,7 +1992,33 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   sites=… TAB classes=<a>,<b>` per pinned key, by key (WP-295), then a line
   `macro TAB <name> TAB sites=<n> TAB pin_none=<n> TAB reasons=<a>,<b>` per
   macro whose name a refused site's `macro` carries, by name: one line for a
-  macro's many sites (WP-373).
+  macro's many sites (WP-373). Last, a line `adopted TAB <key> TAB <class> TAB
+  source=<source> TAB subject=<key> TAB name=<name> TAB at=<file>@<lo>-<hi>
+  TAB sites=<n>` per pin the round adopts, by key, so every pin in force
+  names where it came from by key, not by display name. A pin of refused
+  sites (`source=site`) has a line per class of those sites (a
+  `spell_rejected` site's class naming its codes, `spell_rejected:<codes>`,
+  and a `directive_visibility_unknown` site's the rules that refused it, from
+  the note it carries, `directive_visibility_unknown:<arms>`: `u1_basis` the
+  fold's U1 `refuse_visibility`, `old_leg_unproved` a pair whose old leg
+  Kiln's projected lookup does not answer, `old_leg_unrenamed` one whose old
+  leg is absent at the directive with no whole rename of its nominee that
+  Kiln certifies, `old_leg_absent` one whose old leg is absent under a whole rename
+  with no certified new-only nomination, `fallback_unseen` a
+  pair withheld for the fallback set whose nominee has no stayers' opening in
+  the unit's image, `moved_target` a directive carried into the new root
+  whose target neither the plan writes nor Kiln proves; `unnoted` without a
+  note),
+  naming the first such site in the edit set's order (its subject's key and
+  display name, which need not be the pinned key: a site pins the units the
+  refusal needs held) and counting the class's sites that pin the key. A pin
+  of any other source is its own subject, with `name`, `at` empty and
+  `sites=0`: `source=stringized` (class `stringized_argument_mismatch`, the
+  judge's stringized split), `source=judge_pair` (class
+  `directive_visibility_unknown`, a judge directive pair) and
+  `source=verify_gate` (class `verify_rejected`, an edit under a reader the
+  publication gate rejected). A pin none of these names is `unattributed`
+  with `source=none`. The lines are diagnostic and change no decision.
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
   `--readonly`, `--rebuilt`, and `--unobserved` resolve under `<corpus>`
   (`$SLIP_CORPUS_DIR` or `.corpus/<corpus>/`). For `llvm`, defaults match

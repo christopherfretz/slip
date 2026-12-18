@@ -1402,7 +1402,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             if curing_sites.len() == 2 {
                 break;
             }
-            if let udir::UdirEdit::RefuseVisibility { file, lo, hi, ref subjects } = applied.edit
+            if let udir::UdirEdit::RefuseVisibility { file, lo, hi, ref subjects, .. } =
+                applied.edit
                 && !subjects.is_empty()
                 && !curing_sites.contains(&(file, lo, hi))
             {
@@ -1691,7 +1692,7 @@ fn write_directive_edits(
                 }
                 *counters.entry("m4.rq.udir.edits.retarget".to_owned()).or_default() += 1;
             }
-            udir::UdirEdit::RefuseVisibility { file, lo, hi, subjects } => {
+            udir::UdirEdit::RefuseVisibility { file, lo, hi, subjects, arm } => {
                 for (key, name) in subjects {
                     builder.ensure_subject(*key, name.clone());
                 }
@@ -1708,6 +1709,8 @@ fn write_directive_edits(
                     None,
                     files,
                 )?;
+                // Which rule refused it, for the pin explanation (diagnostic only).
+                builder.push_note(*file, *lo, *hi, arm.note());
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
             }
             udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, old_site, .. } => {
@@ -1811,6 +1814,7 @@ fn write_kept_pairs(
                 None,
                 files,
             )?;
+            builder.push_note(*file, *semi_lo, *at, udir::VisibilityArm::FallbackUnseen.note());
             *counters.entry("m4.rq.udir.fallback_refused".to_owned()).or_default() += 1;
             *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
         }
