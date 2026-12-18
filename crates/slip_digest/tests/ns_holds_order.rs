@@ -47,6 +47,12 @@ fn table() -> RuleTable {
 /// Digests `main.cpp` = `#include "dep.h"` then `body`, `dep.h`
 /// read-only, under the rule.
 fn digest(dep: &str, body: &str) -> Output {
+    digest_with(dep, body, false)
+}
+
+/// [`digest`], counting the rule's use when `rule_use` (WP-255: the moved
+/// declarations of Kiln's witness query are the entities a rule made).
+fn digest_with(dep: &str, body: &str, rule_use: bool) -> Output {
     let main = format!("#include \"dep.h\"\n{body}");
     let files = [("main.cpp", main.as_str()), ("dep.h", dep)];
     let snippet = slip_kiln::snippet::Snippet {
@@ -84,7 +90,7 @@ fn digest(dep: &str, body: &str) -> Output {
             existing_openings: &[],
             detail: Detail::All,
             names: true,
-            rule_use: false,
+            rule_use,
             reach_net: false,
             owned_lists: false,
         };
@@ -724,4 +730,63 @@ fn wp251_implicit_std_extended_by_written_std_stays_in_e_k() {
         assert_eq!(out.namespace_parts.len(), 1, "{target}: {:?}", out.namespace_parts);
         assert_eq!(out.namespace_parts[0].missing[0].0, "acme", "{target}");
     }
+}
+
+/// WP-255: Kiln's witnesses of a directive whose reading is a part of its
+/// namespace, with the entities the rule made as the moved declarations.
+/// Nothing looks a moved declaration up through `using namespace legacy;`:
+/// clear. A lookup through it that reaches the owned `acme` (through the
+/// dependency's own directive) has a witness, a template's definition-time
+/// one included. A lookup Kiln cannot answer exactly never clears.
+#[test]
+fn wp255_nomination_witnesses_are_kiln_s_answer() {
+    use slip_digest::NominationWitnesses;
+    let answer = |dep: &str, body: &str| {
+        let out = digest_with(dep, body, true);
+        let dirs = directives(&out);
+        let parted: Vec<_> =
+            dirs.iter().filter(|(n, _)| n.contains("the part the rule leaves")).collect();
+        assert_eq!(parted.len(), 1, "{dirs:?}");
+        let names: BTreeMap<Digest, String> = out.names.iter().cloned().collect();
+        let answers: Vec<_> = out
+            .nomination_witnesses
+            .iter()
+            .filter(|(k, _)| names.get(k).is_some_and(|n| n.contains("the part the rule leaves")))
+            .map(|(_, a)| a.clone())
+            .collect();
+        assert_eq!(answers.len(), 1, "{:?}", out.nomination_witnesses);
+        // The pairing input of verify: the directive's scope and nominee.
+        assert!(
+            out.directive_nominees.iter().any(|(_, n)| n == "\0legacy"),
+            "{:?}",
+            out.directive_nominees
+        );
+        answers.into_iter().next().unwrap()
+    };
+    let clear = answer(DEP, &format!("{MEMBER}{DIRECTIVE}int u() {{ return acme::g(1); }}\n"));
+    assert_eq!(clear, NominationWitnesses::Clear);
+    let routed = "namespace legacy { struct Old {}; }\nnamespace acme { struct Dep {}; }\n\
+                  namespace legacy { using namespace acme; }\n";
+    let witnessed = answer(routed, &format!("{MEMBER}{DIRECTIVE}int u() {{ return g(1); }}\n"));
+    assert!(matches!(witnessed, NominationWitnesses::Witnessed(n) if n > 0), "{witnessed:?}");
+    let dependent = answer(
+        routed,
+        &format!("{MEMBER}{DIRECTIVE}template <class T> int u(T t) {{ return g(t); }}\n"),
+    );
+    assert!(matches!(dependent, NominationWitnesses::Witnessed(n) if n > 0), "{dependent:?}");
+    // A defaulted comparison's member lookup reaches the moved `operator==`
+    // through the directive and records no candidates: Kiln cannot answer.
+    let defaulted = answer(
+        routed,
+        "struct V { int x; };\n\
+         namespace acme { constexpr bool operator==(V, long) { return false; } }\n\
+         namespace other { struct W {}; constexpr bool operator==(W, W) { return true; } }\n\
+         using namespace legacy;\n\
+         struct P { other::W w; constexpr bool operator==(const P &) const = default; };\n\
+         static_assert(P{} == P{});\n",
+    );
+    assert!(
+        matches!(&defaulted, NominationWitnesses::Unknown(r) if !r.is_empty()),
+        "{defaulted:?}"
+    );
 }

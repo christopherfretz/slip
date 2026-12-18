@@ -1469,6 +1469,32 @@ impl Walk<'_> {
     }
 }
 
+/// `Output::directive_nominees` (WP-255): for each using-directive unit at
+/// namespace scope, its scope and the namespace it nominates, by Kiln's
+/// declarations (their display names, `\0`-separated; the global scope is
+/// empty), ascending. Verify pairs the pre-image directive a dropped
+/// nomination removes with the post-image one it adds by this, never a
+/// lookup: the two are one directive, written once in each image.
+pub(crate) fn directive_nominees(
+    w: &Walk<'_>,
+    written: &[crate::units::Written],
+) -> Vec<(Digest, String)> {
+    let ast = w.ast;
+    let mut out = BTreeSet::new();
+    for u in written.iter().filter(|u| u.kind == KeyKind::UsingDirective) {
+        let Some(d) = u.entity else { continue };
+        let Some(t) = ast.using_target(d) else { continue };
+        let scope = match w.directive_scope(d) {
+            Some(NsScope::Global) => String::new(),
+            Some(NsScope::In(x)) => crate::names::display_name(ast, x),
+            None => continue,
+        };
+        let ns = w.entity(ast.resolve_alias(t));
+        out.insert((u.key, format!("{scope}\0{}", crate::names::display_name(ast, ns))));
+    }
+    out.into_iter().collect()
+}
+
 /// The display name of a using-directive whose written reading is
 /// `Ref::part` says which part it names (`spec/landed/digest/WP-141.md`
 /// §8.6, provisional): `<using_directive legacy (the part the rule

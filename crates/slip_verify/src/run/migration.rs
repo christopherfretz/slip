@@ -374,15 +374,18 @@ impl MigrationReport {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefiniteRejections {
     /// Readers whose post-image did not parse, or with a changed, removed or
-    /// added unit that is not a using-directive or namespace alias by Kiln's
-    /// key kind. Derived and indeterminate findings are evidence, not a
-    /// rejection.
+    /// added unit other than a dropped nomination Kiln clears. Derived and
+    /// indeterminate findings are evidence, not a rejection.
     pub rejected: BTreeSet<Digest>,
-    /// Readers whose only direct findings are differences on a
-    /// using-directive or namespace alias: not verified, and not rejected.
-    /// The gate cannot yet tell a designed dropped nomination from one that
-    /// changes a lookup (`revisit7/s2-using-directive`), so it publishes them
-    /// unverified and counts them.
+    /// Readers whose only direct findings are dropped nominations Kiln
+    /// clears (WP-255): a directive whose post-image reading names a part of
+    /// its namespace (its removed and added keys, paired by scope and
+    /// nominee) and whose post-image directives have no witness reaching a
+    /// moved declaration, by Kiln's exact answer
+    /// (`verify.findings.nominations_clear`). Not verified, and not
+    /// rejected: WP-361's directive kept without its pair. A directive whose
+    /// nominee changed, a namespace alias, a directive with witnesses or one
+    /// Kiln cannot answer exactly is rejected (`revisit7/s2`..`s9`).
     pub nomination_only: BTreeSet<Digest>,
 }
 
@@ -399,7 +402,7 @@ impl Report {
                 State::NotParsed => {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch if entry.direct > entry.nominations => {
+                State::Mismatch if entry.direct > entry.nominations_clear => {
                     out.rejected.insert(entry.observer);
                 }
                 State::Mismatch if entry.direct > 0 => {
