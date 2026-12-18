@@ -352,6 +352,13 @@ fn wp262_withheld_reader_refuses_an_opening_in_the_shipped_round() {
     assert_eq!(frozen.len(), 1, "{summary:?}");
     assert_eq!(get_str(&frozen[0], "cause"), Some("verify_rejected"), "{summary:?}");
     assert!(get_str(&frozen[0], "main_path").unwrap().ends_with("/main.cpp"), "{summary:?}");
+    // None of its claims is published: no file only it reads changes, and its
+    // certified spelling is nowhere in the patch. The others' move publishes.
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("--- h.h") && !patch.contains("--- main.cpp"), "{patch}");
+    assert!(!patch.contains("::acme::Base"), "{patch}");
+    assert!(patch.contains("+namespace acme {\n namespace tools {"), "{patch}");
+    assert!(patch.contains("acme::tools::tool()"), "{patch}");
     let reader = Digest::from_hex(get_str(&frozen[0], "observer").unwrap()).unwrap();
     let last = rounds(&summary).len() as u64;
     assert!(last >= 2, "{summary:?}");
@@ -366,13 +373,6 @@ fn wp262_withheld_reader_refuses_an_opening_in_the_shipped_round() {
         certificate.is_some_and(|c| c.3 == Stance::Replace && c.4 == "::acme::Base"),
         "{shipped:?}"
     );
-    // None of its claims is published: no file only it edits changes, and its
-    // certified spelling is nowhere in the patch.
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("::acme::Base"), "{patch}");
-    assert!(!patch.contains("--- h.h") && !patch.contains("--- main.cpp"), "{patch}");
-    assert!(patch.contains("+namespace acme {\n namespace tools {"), "{patch}");
-    assert!(patch.contains("acme::tools::tool()"), "{patch}");
     wp343_compile_image(
         "wp262-withheld-reader",
         &root.join("src"),
