@@ -253,6 +253,16 @@ fn direct_findings(counts: &[u64; 8]) -> u64 {
         .sum()
 }
 
+/// The keys of a `mismatch` observer's listed direct findings (`changed`,
+/// `removed`, `added`; WP-264). Only these can make the gate revert the
+/// unit that holds the key (`spec/migrate.md` §8 step 2). An
+/// `indeterminate` or derived finding never does, so a reader whose only
+/// finding on that unit is one of them stays frozen.
+fn migration_finding_keys(findings: &[Finding]) -> impl Iterator<Item = Digest> + '_ {
+    let direct = [FindingKind::Changed, FindingKind::Removed, FindingKind::Added];
+    findings.iter().filter(move |f| direct.contains(&f.kind)).filter_map(|f| f.key)
+}
+
 /// §7.1, §7.2 (WP-342): a shard's section 49 agrees with its verdict and
 /// counters: every finding is `derived_indeterminate` and waived, and
 /// `verify.outcome.waived` is the section's `keys`; a shard without the
@@ -1996,14 +2006,10 @@ impl Report {
                     self.group(index, main, f);
                 }
                 if self.migration_observers.is_some() {
-                    let direct = [FindingKind::Changed, FindingKind::Removed, FindingKind::Added];
-                    self.migration_findings.entry(*observer).or_default().extend(
-                        verdict
-                            .findings
-                            .iter()
-                            .filter(|f| direct.contains(&f.kind))
-                            .filter_map(|f| f.key),
-                    );
+                    self.migration_findings
+                        .entry(*observer)
+                        .or_default()
+                        .extend(migration_finding_keys(&verdict.findings));
                 }
             }
         }
@@ -4691,4 +4697,48 @@ fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: u64, unknown: bool) -> Stri
         }
     }
     parts.join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finding(kind: FindingKind, key: Option<Digest>) -> Finding {
+        Finding {
+            kind,
+            key,
+            file: Vec::new(),
+            pre: None,
+            post: None,
+            name: String::new(),
+            location: None,
+        }
+    }
+
+    /// WP-264 (r2 F5): only direct findings name a unit for the gate's
+    /// revert. A mismatch reader whose only finding on the brought unit is
+    /// indeterminate or derived gives no key, so it is frozen, not reverted.
+    #[test]
+    fn wp264_migration_finding_keys_are_direct_findings_only() {
+        let digest = |b: u8| Digest([b; 32]);
+        let direct = [FindingKind::Changed, FindingKind::Removed, FindingKind::Added];
+        let other = [
+            FindingKind::Indeterminate,
+            FindingKind::DerivedChanged,
+            FindingKind::DerivedIndeterminate,
+            FindingKind::DerivedOnlyPre,
+            FindingKind::DerivedOnlyPost,
+        ];
+        for kind in other {
+            let only = [finding(kind, Some(digest(7)))];
+            assert_eq!(migration_finding_keys(&only).count(), 0, "{kind:?} names no unit");
+        }
+        for kind in direct {
+            let mut findings = vec![finding(kind, Some(digest(1)))];
+            findings.extend(other.iter().map(|&k| finding(k, Some(digest(7)))));
+            findings.push(finding(FindingKind::Indeterminate, None));
+            let keys: Vec<Digest> = migration_finding_keys(&findings).collect();
+            assert_eq!(keys, vec![digest(1)], "{kind:?} names its unit, nothing else does");
+        }
+    }
 }

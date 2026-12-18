@@ -262,7 +262,7 @@ pub struct Row {
     /// On the row that carries its name's outcome: a `keep` that holds only
     /// because its dead routes died at a bringer (WP-264). Verify's rejection
     /// of the unit that holds the name makes that unit a bringer holder
-    /// ([`super::SiteProposal::brought`]).
+    /// ([`super::Survey::brought`]).
     pub past_bringer: bool,
 }
 
