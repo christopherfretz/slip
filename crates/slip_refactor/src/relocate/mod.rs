@@ -139,6 +139,9 @@ pub struct ObserverFacts {
     /// WP-406: ordinary routes the paired-route rule judged alive on both sides
     /// (`m4.survey.paired_routes`; kind-35 definition routes and kind-7 rows).
     pub paired_routes: u64,
+    /// WP-255: the recorded directives by Kiln's witness answer and the inexact ones
+    /// by gap reason (`m4.survey.udir_witness.*`), each only when not 0.
+    pub directive_witnesses: BTreeMap<String, u64>,
     /// Exact deterministic work counters recorded during fact extraction (WP-229).
     pub work: ExtractWork,
     /// WP-258: Kiln's answers to the header-rename certificates this unit asked
@@ -311,7 +314,7 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(row);
     }
 
-    let (survey_fact_bytes, directive_table_passes) = collect_survey_rows(
+    let (survey_fact_bytes, directive_table_passes, directive_witnesses) = collect_survey_rows(
         unit,
         rule,
         &paired_reach.reach,
@@ -344,6 +347,7 @@ pub fn extract_facts_from_digest(
         unlisted_unkeyed,
         bqual_unattributed,
         paired_routes: paired_reach.routes,
+        directive_witnesses,
         work,
         certificate_counts,
     })
@@ -373,7 +377,7 @@ fn build_fact_blobs(
 
 /// Collects WP-192 survey raw facts (kinds `16..=28`) into `by_file`, sharing
 /// one pre-filtered written-reference scan, and returns
-/// `(survey_fact_bytes, directive_table_passes)`, or the directives survey's
+/// `(survey_fact_bytes, directive_table_passes, directive_witnesses)`, or the directives survey's
 /// `lookup_unknown` (a `FailClosed` directive path, WP-245).
 fn collect_survey_rows(
     unit: &Unit<'_>,
@@ -383,7 +387,7 @@ fn collect_survey_rows(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     by_file: &mut BTreeMap<Vec<u8>, Vec<FactRow>>,
-) -> Result<(u64, u64), String> {
+) -> Result<(u64, u64, BTreeMap<String, u64>), String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let has_using_to = ast.decls.ids().any(|d| {
@@ -478,7 +482,7 @@ fn collect_survey_rows(
     for (file, fact) in names_out.generated {
         push_survey(file, fact.into_row());
     }
-    Ok((survey_fact_bytes, dir_out.directive_table_passes))
+    Ok((survey_fact_bytes, dir_out.directive_table_passes, dir_out.witness_counts))
 }
 
 /// Convenience wrapper over [`extract_facts_from_digest`] for callers that do

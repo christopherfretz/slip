@@ -93,6 +93,14 @@ pub mod kiln {
         };
     }
 
+    /// Kiln's using-directive witnesses (Kiln `spec/ast.md` §18.16.7, WP-255).
+    pub mod directive_witnesses {
+        pub use kiln_driver::{
+            DirectiveWitness, DirectiveWitnessGap, DirectiveWitnessUnknown, MovedDeclarations,
+            UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
+        };
+    }
+
     pub mod requal {
         pub use kiln_driver::{
             AddedUsingDirective, BoundarySide, LandingReason, MacroDefinitionWitness,
@@ -106,6 +114,7 @@ pub mod kiln {
     }
 }
 
+pub mod directive_witnesses;
 pub mod observed_arms;
 pub mod openings;
 pub mod placement_checks;

@@ -551,21 +551,28 @@ impl BlobSink for StoreBlobSink<'_> {
     }
 }
 
-/// The survey's counters, and the unit's WP-258 header-certificate answers
-/// (`m4.renamed_header.*`).
+/// The survey's counters, the unit's WP-258 header-certificate answers
+/// (`m4.renamed_header.*`) and its WP-255 directive witness answers.
 fn survey_counters(facts: &ObserverFacts) -> Vec<Counter> {
-    [
+    let mut out: Vec<Counter> = [
         ("m4.s0.fact_bytes", facts.survey_fact_bytes),
         ("m4.s0.directive_table_passes", facts.directive_table_passes),
         ("m4.survey.owned_refs_bytes", facts.owned_refs_bytes),
         ("m4.survey.paired_routes", facts.paired_routes),
     ]
     .map(|(name, value)| Counter { name: name.to_owned(), value })
-    .into_iter()
-    .chain(
+    .into();
+    // WP-255: Kiln's directive witness answers, by gap reason.
+    out.extend(
+        facts
+            .directive_witnesses
+            .iter()
+            .map(|(name, &value)| Counter { name: name.clone(), value }),
+    );
+    out.extend(
         facts.certificate_counts.iter().map(|(name, &value)| Counter { name: name.clone(), value }),
-    )
-    .collect()
+    );
+    out
 }
 
 /// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
