@@ -54,7 +54,13 @@
 //! - WP-266: no directive that reaches a mover is retargeted, by either rule above,
 //!   where some observer declares a stayers' part of the nominee after it (a later
 //!   member in or below the nominee that stays or has no key, or a truncated later
-//!   sample where a stayer is declared in or below it): it is `refuse_visibility`.
+//!   sample where a stayer is declared in or below it): it is `refuse_visibility`,
+//!   except as below.
+//! - `pair_stubbed` (WP-267) for such a directive outside a block, where the movers'
+//!   view precedes it and no stayers' part is evidenced before it: the old directive
+//!   is kept and paired, and P0 writes an old-root stub before it (an empty opening
+//!   of the old nominee, which the movers' openings leave undeclared there) only
+//!   when Kiln certifies it; otherwise P0 refuses it. Its subjects are as for `pair`.
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise (no movers' view outside translation-unit scope, or no
 //!   stayers' part and no view to retarget into), and whenever observers disagree
@@ -241,6 +247,11 @@ pub fn decide(
         // declared before it (`view`: a moving member precedes it in every
         // observer), so the nominee has a part on each side (WP-343).
         (_, true) => DirectiveAfter::Pair,
+        // WP-267: movers reached, and the stayers' part is declared only after the
+        // directive. A retarget would drop that part from the nomination; the pair keeps
+        // it, behind an old-root stub that declares the old nominee at the directive
+        // (Kiln certifies the stub at P0, which refuses the directive otherwise).
+        (true, false) if later_stayer && !block => DirectiveAfter::PairStubbed,
         // Movers only, or reaches nothing and the image lacks the stayers' view.
         (_, false) => retarget,
     }
@@ -833,11 +844,13 @@ mod tests {
     /// WP-266: a retarget names only the movers' part, so no observer may declare a
     /// stayers' part of the nominee after the directive: a later member in or below
     /// it that stays, has no key, or may be past a truncated sample where a stayer
-    /// is declared. Such a directive that reaches a mover is refused; one that
-    /// reaches none is still retargeted.
+    /// is declared. Such a directive that reaches a mover is not retargeted: WP-267
+    /// pairs it behind an old-root stub (`pair_stubbed`), and refuses it in a block
+    /// or where only the witnesses' rule applies; one that reaches none is still
+    /// retargeted.
     #[test]
     fn wp266_a_later_stayers_part_refuses_a_retarget() {
-        use DirectiveAfter::{RefuseVisibility, Retarget};
+        use DirectiveAfter::{PairStubbed, RefuseVisibility, Retarget};
         let legacy = vec![b"legacy".to_vec()];
         let stays = |key: &Digest| *key == k(9);
         let direct = |_: &[Vec<u8>]| (true, false);
@@ -849,20 +862,24 @@ mod tests {
         assert_eq!(decide(&[plain], false, false, &stays, &none_below), Retarget);
         let mut stayer = plain;
         stayer.after_sample = &later;
-        assert_eq!(decide(&[stayer], false, false, &stays, &direct), RefuseVisibility);
+        assert_eq!(decide(&[stayer], false, false, &stays, &direct), PairStubbed);
         // In any observer.
-        assert_eq!(decide(&[plain, stayer], false, false, &stays, &direct), RefuseVisibility);
+        assert_eq!(decide(&[plain, stayer], false, false, &stays, &direct), PairStubbed);
+        // Not in a block, where a pair would change a body: refused.
+        let mut block = stayer;
+        block.block = true;
+        assert_eq!(decide(&[block], false, false, &stays, &direct), RefuseVisibility);
         // A later keyless member.
         let mut keyless = plain;
         keyless.after_unkeyed = true;
-        assert_eq!(decide(&[keyless], false, false, &stays, &none_below), RefuseVisibility);
+        assert_eq!(decide(&[keyless], false, false, &stays, &none_below), PairStubbed);
         // A truncated later sample: only where a stayer is declared in or below it.
         let eight = [k(2), k(3), k(4), k(5), k(6), k(7), k(8), k(10)];
         let mut truncated = plain;
         truncated.after_sample = &eight;
         truncated.has_more_after = true;
         assert_eq!(decide(&[truncated], false, false, &stays, &none_below), Retarget);
-        assert_eq!(decide(&[truncated], false, false, &stays, &direct), RefuseVisibility);
+        assert_eq!(decide(&[truncated], false, false, &stays, &direct), PairStubbed);
         // Later movers only: retarget.
         let mut movers = plain;
         movers.after_sample = &eight;

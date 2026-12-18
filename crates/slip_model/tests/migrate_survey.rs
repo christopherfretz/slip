@@ -1608,6 +1608,13 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
                 shared_pair: false,
                 subjects: vec![(d(3), "legacy::g()".to_owned())],
             },
+            // WP-267: a pair behind an old-root stub, code 5, shared.
+            DirectiveDecision {
+                file_offset: 60,
+                after: DirectiveAfter::PairStubbed,
+                shared_pair: true,
+                subjects: vec![(d(4), "legacy::h()".to_owned())],
+            },
         ],
     };
     dec.validate().unwrap();
@@ -1617,6 +1624,12 @@ fn basis_ext_21_directive_decisions_round_trip_and_guards() {
     assert_eq!(back.at(50).map(|e| e.after), Some(DirectiveAfter::PairGuarded));
     assert_eq!(DirectiveAfter::PairGuarded.code(), 4);
     assert!(DirectiveAfter::PairGuarded.is_pair() && DirectiveAfter::Pair.is_pair());
+    assert_eq!(
+        back.at(60).map(|e| (e.after, e.shared_pair)),
+        Some((DirectiveAfter::PairStubbed, true))
+    );
+    assert_eq!(DirectiveAfter::PairStubbed.code(), 5);
+    assert!(DirectiveAfter::PairStubbed.is_pair() && DirectiveAfter::PairStubbed.needs_subjects());
     assert!(back.at(4).is_none());
 
     let bad = |entries: &[(u64, u64, &[u8])]| {

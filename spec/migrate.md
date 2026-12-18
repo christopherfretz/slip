@@ -791,16 +791,35 @@ keyless name. `09` §7:
   truncated and a stayer is declared in or below the nominee
   corpus-wide, a directive that reaches a mover is not retargeted, by
   either rule above: the decision is `refuse_visibility`, with the same
-  subjects. A directive that reaches nothing is still retargeted, and the
-  gate reads it. An empty opening of the old root before the directive
-  (a Kiln-certified stub, requested from Kiln) would let such a directive
-  keep the old nomination as a pair.
+  subjects, except as WP-267 pairs it below. A directive that reaches
+  nothing is still retargeted, and the gate reads it.
+  WP-267: such a directive outside a block, whose nominee has no stayers'
+  part before it (the last case of the fold, a mover reached and a stayers'
+  part only later), is `pair_stubbed` (code 5): it keeps the old nomination
+  as an unrooted pair, behind an old-root stub, the empty opening
+  `namespace <old> { namespace <rest> { } }` of its old nominee, inserted
+  before the first token of the directive's outermost declaration at file
+  scope (the directive itself at translation-unit scope), so the old
+  nominee is declared at the directive once its movers' openings are gone.
+  P0 gives Kiln each stub with its pair (`SplitRetainedStub`, Kiln WP-5433)
+  in the projection that reads the plan's respellings (WP-5435). Kiln
+  certifies the stub (a file-scope declaration boundary of the directive's
+  opening, the nominee's path, no conflicting or earlier declaration) or
+  refuses it by name; a refused stub is dropped and the projection asked
+  again. A stubbed pair is written, with its stub, only when Kiln certifies
+  the stub and the kept directive's old leg is visible in that projection.
+  Otherwise (a refused stub, no projection, a pair P0 withholds or demotes,
+  a pair that would have to be rooted, a macro-spelled directive) the
+  directive is refused `directive_visibility_unknown` (arm
+  `stub_unproved`), pinning its subjects: kept as written, its old nominee
+  would be undeclared there. Kiln projects the pairs of one opening per
+  session, so stubbed pairs in two openings refuse one of them.
 
 The U1 basis decision marks a pair shared when more than one survey
 reading contributes at the directive's physical offset. Identical fact
 blobs still count all contributing observers. Per-file basis extension 21
-encodes the marker in bit 3 of the decision code, only for `pair` and
-`pair_guarded`. When a shared pair cannot be written in one reading, a
+encodes the marker in bit 3 of the decision code, only for `pair`,
+`pair_guarded` and `pair_stubbed`. When a shared pair cannot be written in one reading, a
 written tier-0 nomination vetoes a different reader's retarget over the
 same text. A macro-spelled nomination or an unwritable sole reading takes
 the per-use fallback.
@@ -828,9 +847,9 @@ mover, before a stayers' opening) has its old leg answered instead of
 refused `old_leg_unproved`. A respelling Kiln refuses (one it already
 infers, a target its written path does not find at the directive, an
 unlisted copy of the same text) is dropped, and that directive is read by
-its text as before. A translation unit that also needs an old-root stub
-for another directive (WP-266, a later stayers' part) stays refused until
-Kiln can project stubs and respellings in one session.
+its text as before. The stubs of `pair_stubbed` directives are read in the
+same session (Kiln WP-5435), so a later pair whose old leg is found through
+a stubbed directive is proved through its stub.
 
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post

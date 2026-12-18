@@ -24,6 +24,15 @@
 //!   translation unit (through linkage specifications and `export`), and only when
 //!   no namespace of the nominee's path under `--from` is inline (an empty first
 //!   opening would make a later `inline` opening ill-formed): else `keep`.
+//! - `pair_stubbed` (WP-267): a `pair` whose old nominee the movers' openings
+//!   leave undeclared at the directive (its stayers' part is declared only after
+//!   it). Its old-root stub, the empty opening `namespace <from> { namespace <rest>
+//!   {} }` of the old nominee, is inserted before the token that starts the
+//!   directive's outermost declaration at file scope (the directive itself at
+//!   translation-unit scope). The pair is written only when Kiln certifies the stub
+//!   in the projection the pair proofs read (WP-5433, WP-5435) and the kept
+//!   directive's old leg is visible there; otherwise, or when the pair cannot be
+//!   written as an unrooted pair, the directive is refused.
 //! - `refuse_visibility`: decline the image at the directive's token, with its
 //!   reached movers as pins. This is never a view in the after-image walk.
 //!
@@ -40,7 +49,8 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::lookup::LookupKind;
 use slip_kiln::kiln::ast::names::DeclName;
 use slip_kiln::kiln::ast::ns_lookup::{
-    NamespaceLookupAt, NsRef, NsViewError, SplitDirectiveRespelling, SplitSegment,
+    NamespaceLookupAt, NsRef, NsViewError, SplitDirectivePair, SplitDirectiveRespelling,
+    SplitRetainedStub, SplitSegment,
 };
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, QualStep, REF_INEXACT, REF_UNRESOLVED, RefRole, WrittenRefId,
@@ -96,6 +106,9 @@ pub enum VisibilityArm {
     /// A directive carried into the new root whose written target the plan neither
     /// writes nor Kiln proves still binds.
     MovedTarget,
+    /// A `pair_stubbed` directive whose old-root stub Kiln does not certify, whose
+    /// split Kiln cannot project, or whose pair is withheld or demoted (WP-267).
+    StubUnproved,
 }
 
 impl VisibilityArm {
@@ -108,6 +121,7 @@ impl VisibilityArm {
             Self::OldLegAbsent => "old_leg_absent",
             Self::FallbackUnseen => "fallback_unseen",
             Self::MovedTarget => "moved_target",
+            Self::StubUnproved => "stub_unproved",
         }
     }
 
@@ -150,8 +164,25 @@ pub(super) enum UdirEdit {
         rooted: bool,
         /// The common nomination range where paired observers oppose a new-only retarget.
         old_site: Option<FileRange>,
+        /// WP-267: the old-root stub of a `pair_stubbed` directive, once Kiln
+        /// certifies it (set by the pair proofs, [`projected_pairs`]).
+        stub: Option<StubEdit>,
     },
 }
+
+/// An old-root stub (WP-267): `pieces` inserted before the token `[at, hi)` of
+/// `file`, the first token of the directive's outermost declaration at file scope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct StubEdit {
+    pub(super) file: FileId,
+    pub(super) at: u64,
+    pub(super) hi: u64,
+    pub(super) pieces: Vec<Piece>,
+}
+
+/// Stubs bind before the first token of the directive's outermost declaration at
+/// rank 0.
+pub(super) const STUB_ORDER: (InsertSide, u32) = (InsertSide::Before, 0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PairRetarget {
@@ -277,7 +308,7 @@ pub(super) fn refuse_unwritten_moved_targets(
                 let planned = PlannedSplit::default();
                 namespace_projection(unit, world, ast.symbols().intern(new_root), &planned)
             });
-            if view.as_ref().is_some_and(|v| {
+            if view.as_ref().is_some_and(|(v, _)| {
                 v.split_directive_respelling(d, &written, false).ok().flatten()
                     == Some(NsRef::Real(primary))
             }) {
@@ -383,7 +414,9 @@ pub(super) fn after_image<L: BasisPartLoader>(
                 DirectiveAfter::Retarget => {
                     targets.get(&d).and_then(|&t| retarget_edit(unit, rule, t, ns_cache))
                 }
-                DirectiveAfter::Pair | DirectiveAfter::PairGuarded => {
+                DirectiveAfter::Pair
+                | DirectiveAfter::PairGuarded
+                | DirectiveAfter::PairStubbed => {
                     // The kept directive keeps the stayers' view only when its own name
                     // does not follow another directive's image: its root is spelled,
                     // or (WP-351) it is written from the global namespace toward the
@@ -395,6 +428,8 @@ pub(super) fn after_image<L: BasisPartLoader>(
                         .get(&d)
                         .map(|&t| retarget_edit(unit, rule, t, ns_cache).is_none())
                         .filter(|_| !guard || guardable(unit, rule, d, target))
+                        // A stub serves the kept directive as written: an unrooted pair.
+                        .filter(|&rooted| !(rooted && after == DirectiveAfter::PairStubbed))
                         .and_then(|rooted| {
                             let (subjects, how) = (&decision.subjects, (guard, rooted));
                             pair_edit(unit, rule, d, target, subjects, how, ns_cache)
@@ -411,6 +446,11 @@ pub(super) fn after_image<L: BasisPartLoader>(
         }
         if let Some(edit) = edit {
             out.insert(d, Applied { after, edit });
+        } else if after == DirectiveAfter::PairStubbed {
+            // Kept as written, its old nominee is undeclared at it: refused (WP-267).
+            read.unwritable += 1;
+            let edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
+            out.insert(d, Applied { after: DirectiveAfter::RefuseVisibility, edit });
         } else {
             read.unwritable += 1;
             // Veto a shared new-only edit only if another reader could write
@@ -661,6 +701,7 @@ fn pair_edit(
         subjects: subjects.to_vec(),
         rooted,
         old_site: None,
+        stub: None,
     })
 }
 
@@ -930,9 +971,74 @@ struct PlannedRespelling {
 /// Kiln resolves each respelling at its directive and refuses one it cannot
 /// certify. That directive is then read by its text, as in a projection
 /// without respellings.
-#[derive(Debug, Default)]
+///
+/// WP-267: with the old-root stub of each `pair_stubbed` directive of the set, in
+/// one Kiln session with the respellings (WP-5435). Kiln certifies each stub (its
+/// site, its path, no conflicting declaration) and refuses one it cannot by name;
+/// that stub is dropped and its pair is refused.
+#[derive(Clone, Debug, Default)]
 pub(super) struct PlannedSplit {
     respellings: Vec<PlannedRespelling>,
+    stubs: Vec<PlannedStub>,
+}
+
+/// One `pair_stubbed` directive's old-root stub, as Kiln reads it (a
+/// `SplitRetainedStub` of the pair whose retained leg is the old nominee's
+/// absolute path) and as the plan writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlannedStub {
+    directive: DeclId,
+    at: Loc,
+    path: Vec<Symbol>,
+    edit: StubEdit,
+}
+
+/// The old-root stub of `directive` (module docs, `pair_stubbed`): its site, the
+/// first token of the directive's outermost declaration whose context is the
+/// translation unit, plain file text; its path, the nominee's canonical path. `None`
+/// when either is missing or a component is unnamed. Kiln decides whether the site
+/// is a file-scope declaration boundary and the stub is sound.
+fn planned_stub(
+    unit: &Unit<'_>,
+    directive: DeclId,
+    ns_cache: &mut NsCache<'_>,
+) -> Option<PlannedStub> {
+    let ast = unit.ast();
+    let mut outer = directive;
+    for _ in 0..MAX_CHAIN {
+        let parent = ast.decls.get(outer).ctx()?;
+        if matches!(ast.decls.get(parent).kind(), DeclKind::TranslationUnit) {
+            let at = ast.decl_extent(outer)?.full.lo;
+            let site = file_range(unit, at, at).filter(|r| r.tier == Tier::File)?;
+            let names = ns_cache.canonical_path(ast, ast.using_target(directive)?)?;
+            if names.is_empty() || names.iter().any(Vec::is_empty) {
+                return None;
+            }
+            let path = names
+                .iter()
+                .map(|c| Some(ast.symbols().intern(std::str::from_utf8(c).ok()?)))
+                .collect::<Option<Vec<_>>>()?;
+            // `namespace a { namespace b { } }`: literal and identifier pieces alternate.
+            let mut pieces = Vec::new();
+            for (i, name) in names.iter().enumerate() {
+                let lead: &[u8] = if i == 0 { b"namespace " } else { b" { namespace " };
+                pieces.push(Piece::Literal(lead.to_vec()));
+                pieces.push(Piece::Identifier { text: name.clone(), key: None });
+            }
+            let mut close = b" {".to_vec();
+            close.extend(std::iter::repeat_n(b" }".as_slice(), names.len()).flatten());
+            pieces.push(Piece::Literal(close));
+            let edit = StubEdit {
+                file: site.file,
+                at: u64::from(site.lo),
+                hi: u64::from(site.hi),
+                pieces,
+            };
+            return Some(PlannedStub { directive, at, path, edit });
+        }
+        outer = parent;
+    }
+    None
 }
 
 impl PlannedSplit {
@@ -964,20 +1070,43 @@ impl PlannedSplit {
             })
             .collect();
         respellings.sort_unstable_by_key(|r| r.directive);
-        Self { respellings }
+        let mut stubs: Vec<_> = set
+            .iter()
+            .filter(|(_, a)| a.after == DirectiveAfter::PairStubbed)
+            .filter(|(_, a)| matches!(a.edit, UdirEdit::Pair { rooted: false, .. }))
+            .filter_map(|(&d, _)| planned_stub(unit, d, ns_cache))
+            .collect();
+        stubs.sort_unstable_by_key(|s| s.directive);
+        Self { respellings, stubs }
     }
 
-    /// The split projection over `segments` with these respellings. A respelling
-    /// Kiln refuses is dropped and the projection is asked again (all of them,
-    /// when the refusal names a directive not listed, such as an unlisted copy of
-    /// the same text); `None` when Kiln cannot project the split at all.
+    /// These respellings and stubs, less the stubs of `dropped`.
+    fn without_stubs(&self, dropped: &[DeclId]) -> Self {
+        let mut out = self.clone();
+        out.stubs.retain(|s| !dropped.contains(&s.directive));
+        out
+    }
+
+    /// The stub edit of `directive`, if it has one.
+    fn stub_edit(&self, directive: DeclId) -> Option<StubEdit> {
+        self.stubs.iter().find(|s| s.directive == directive).map(|s| s.edit.clone())
+    }
+
+    /// The split projection over `segments` with these respellings and stubs, and
+    /// the directives whose stub Kiln certified in it. A respelling Kiln refuses
+    /// is dropped and the projection is asked again (all of them, when the refusal
+    /// names a directive not listed, such as an unlisted copy of the same text);
+    /// so is a stub Kiln refuses (all of them, when the refusal names none, or Kiln
+    /// cannot project the split with them). `None` when Kiln cannot project the
+    /// split at all.
     pub(super) fn projection<'u>(
         &self,
         unit: &'u Unit<'u>,
         segments: &[SplitSegment],
         new_root: Symbol,
-    ) -> Option<NamespaceLookupAt<'u, 'static>> {
+    ) -> Option<(NamespaceLookupAt<'u, 'static>, Vec<DeclId>)> {
         let mut listed: Vec<&PlannedRespelling> = self.respellings.iter().collect();
+        let mut stubbed: Vec<&PlannedStub> = self.stubs.iter().collect();
         loop {
             let respellings: Vec<_> = listed
                 .iter()
@@ -988,16 +1117,50 @@ impl PlannedSplit {
                     target: &r.target,
                 })
                 .collect();
-            match NamespaceLookupAt::with_respelled_split_segments(
-                unit.ast(),
-                unit.sm(),
-                None,
-                segments,
-                new_root,
-                &[],
-                &respellings,
-            ) {
-                Ok(view) => return Some(view),
+            let view = if stubbed.is_empty() {
+                NamespaceLookupAt::with_respelled_split_segments(
+                    unit.ast(),
+                    unit.sm(),
+                    None,
+                    segments,
+                    new_root,
+                    &[],
+                    &respellings,
+                )
+            } else {
+                // Each stub serves the pair whose retained leg is the directive's own
+                // nominee: the kept directive, read at its place.
+                let pairs: Vec<_> = stubbed
+                    .iter()
+                    .map(|s| SplitDirectivePair {
+                        retained_directive: s.directive,
+                        retained: &s.path,
+                        guard: None,
+                    })
+                    .collect();
+                let stubs: Vec<_> = stubbed
+                    .iter()
+                    .zip(1..)
+                    .map(|(s, id)| SplitRetainedStub {
+                        directive: s.directive,
+                        at: s.at,
+                        path: &s.path,
+                        id,
+                    })
+                    .collect();
+                NamespaceLookupAt::with_respelled_split_directive_pairs_and_stubs(
+                    unit.ast(),
+                    unit.sm(),
+                    segments,
+                    new_root,
+                    &[],
+                    &pairs,
+                    &stubs,
+                    &respellings,
+                )
+            };
+            match view {
+                Ok(view) => return Some((view, stubbed.iter().map(|s| s.directive).collect())),
                 Err(NsViewError::InvalidDirectiveRespelling(conflict)) if !listed.is_empty() => {
                     let before = listed.len();
                     listed.retain(|r| r.directive != conflict.decl());
@@ -1005,6 +1168,14 @@ impl PlannedSplit {
                         listed.clear();
                     }
                 }
+                Err(NsViewError::InvalidDirectivePairs(conflict)) if !stubbed.is_empty() => {
+                    let before = stubbed.len();
+                    stubbed.retain(|s| Some(s.directive) != conflict.decl());
+                    if stubbed.len() == before {
+                        stubbed.clear();
+                    }
+                }
+                Err(_) if !stubbed.is_empty() => stubbed.clear(),
                 Err(_) => return None,
             }
         }
@@ -1053,8 +1224,13 @@ fn respelled_nomination(
 
 /// Rechecks the active pairs and the possible fallback refusals against the
 /// same exact opening projection, which reads the plan's retargets of written
-/// directives (`planned`). The new-only retarget is also checked at the
-/// written site.
+/// directives and the old-root stubs of its `pair_stubbed` directives
+/// (`planned`). The new-only retarget is also checked at the written site. A
+/// `pair_stubbed` directive keeps its pair, with its stub, only when Kiln
+/// certifies the stub and the kept directive's old leg is visible in that
+/// projection; a stub whose pair fails is dropped and the projection asked again,
+/// so no proof reads a stub the plan does not write. Otherwise it is refused
+/// (`stub_unproved`).
 fn projected_pairs(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -1064,43 +1240,46 @@ fn projected_pairs(
     fallen: &HashSet<DeclId>,
     absent_fallen: &mut Vec<(DeclId, Vec<Vec<u8>>)>,
 ) -> bool {
-    let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else { return false };
-    let (Ok(old_root), Ok(new_root)) =
-        (std::str::from_utf8(old_root), std::str::from_utf8(new_root))
-    else {
-        return false;
-    };
-    // An untouched opening layout preserves the original nominee. A plan
-    // with a refused opening gets a new projection in its next round.
-    if world.retained_openings().is_none()
-        || !set
-            .values()
-            .chain(withheld.values())
-            .any(|a| matches!(a.edit, UdirEdit::Pair { rooted: false, .. }))
-    {
-        return false;
-    }
-    let ast = unit.ast();
-    let old_root = ast.symbols().intern(old_root);
-    let Some(view) = namespace_projection(unit, world, ast.symbols().intern(new_root), planned)
-    else {
-        // Keep the ordinary pair when Kiln cannot project the full split.
-        // Kiln WP-5219 covers semantic reopenings and exact-site answers
-        // before a disjoint refusing opening.
-        return false;
-    };
     let terminals = directive_targets(unit);
-    let prove_old = |directive, path: &[Symbol]| {
+    let prove_old = |view: &NamespaceLookupAt<'_, '_>, old_root, directive, path: &[Symbol]| {
         let terminal = *terminals.get(&directive)?;
-        prove_old_leg(unit, &view, directive, terminal, old_root, path)
+        prove_old_leg(unit, view, directive, terminal, old_root, path)
     };
+    let mut planned = std::borrow::Cow::Borrowed(planned);
+    let projected = loop {
+        let Some((view, stubbed, old_root)) =
+            pair_projection(unit, rule, world, (set, withheld), &planned)
+        else {
+            break None;
+        };
+        let failed: Vec<DeclId> = stubbed
+            .iter()
+            .copied()
+            .filter(|d| {
+                let Some(Applied { edit: UdirEdit::Pair { path, .. }, .. }) = set.get(d) else {
+                    return true;
+                };
+                !matches!(prove_old(&view, old_root, *d, path), Some(OldLeg::Visible))
+            })
+            .collect();
+        if failed.is_empty() {
+            break Some((view, stubbed, old_root));
+        }
+        planned = std::borrow::Cow::Owned(planned.without_stubs(&failed));
+    };
+
+    let stubbed = projected.as_ref().map_or(&[][..], |(_, stubbed, _)| stubbed.as_slice());
+    let mut changed = settle_stubs(set, &planned, stubbed);
+    // Keep the ordinary pair when Kiln cannot project the full split.
+    let Some((view, _, old_root)) = projected else { return changed };
+    let ast = unit.ast();
 
     for (&directive, applied) in withheld {
         if !fallen.contains(&directive) {
             continue;
         }
         let UdirEdit::Pair { path, .. } = &applied.edit else { continue };
-        if !matches!(prove_old(directive, path), Some(OldLeg::Visible)) {
+        if !matches!(prove_old(&view, old_root, directive, path), Some(OldLeg::Visible)) {
             let nominee = std::iter::once(old_root).chain(path.iter().skip(1).copied());
             absent_fallen.push((
                 directive,
@@ -1109,7 +1288,6 @@ fn projected_pairs(
         }
     }
 
-    let mut changed = false;
     for (&directive, applied) in set {
         let UdirEdit::Pair { file, at, semi_lo, path, subjects, rooted: false, .. } = &applied.edit
         else {
@@ -1117,7 +1295,11 @@ fn projected_pairs(
             // directive and checks that directive's after-image.
             continue;
         };
-        let known = prove_old(directive, path);
+        if applied.after == DirectiveAfter::PairStubbed {
+            // Its old leg is visible behind its certified stub (above).
+            continue;
+        }
+        let known = prove_old(&view, old_root, directive, path);
         if matches!(known, Some(OldLeg::Visible)) {
             continue;
         }
@@ -1163,6 +1345,104 @@ fn projected_pairs(
     changed
 }
 
+/// The exact opening projection the pair proofs read, with the plan's respellings
+/// and stubs (`planned`), the directives whose stub Kiln certified in it, and the
+/// old root's symbol. `None` for a rule that is not single-component, without
+/// retained openings, without an unrooted pair, or when Kiln cannot project it.
+fn pair_projection<'u>(
+    unit: &'u Unit<'u>,
+    rule: &MigrateRule,
+    world: &World<'_>,
+    (set, withheld): (&AfterImage, &AfterImage),
+    planned: &PlannedSplit,
+) -> Option<(NamespaceLookupAt<'u, 'static>, Vec<DeclId>, Symbol)> {
+    let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else {
+        return None;
+    };
+    let (old_root, new_root) =
+        (std::str::from_utf8(old_root).ok()?, std::str::from_utf8(new_root).ok()?);
+    // An untouched opening layout preserves the original nominee. A plan
+    // with a refused opening gets a new projection in its next round.
+    if world.retained_openings().is_none()
+        || !set
+            .values()
+            .chain(withheld.values())
+            .any(|a| matches!(a.edit, UdirEdit::Pair { rooted: false, .. }))
+    {
+        return None;
+    }
+    let ast = unit.ast();
+    // Kiln WP-5219 covers semantic reopenings and exact-site answers before a
+    // disjoint refusing opening.
+    let (view, stubbed) =
+        namespace_projection(unit, world, ast.symbols().intern(new_root), planned)?;
+    Some((view, stubbed, ast.symbols().intern(old_root)))
+}
+
+/// The pairs P0 withholds from `set` (the unpaired directives and the fallen
+/// ones), less those already refused. WP-267: a `pair_stubbed` directive kept as
+/// written leaves its old nominee undeclared there; withheld from its pair, it is
+/// refused in `set` instead.
+fn withhold(
+    set: &mut AfterImage,
+    unpaired: &HashSet<DeclId>,
+    fallen: &HashSet<DeclId>,
+) -> AfterImage {
+    let mut withheld: AfterImage = unpaired
+        .iter()
+        .chain(fallen)
+        .filter_map(|d| {
+            if set.get(d)?.after == DirectiveAfter::RefuseVisibility {
+                return None;
+            }
+            Some((*d, set.remove(d)?))
+        })
+        .collect();
+    withheld.retain(|&d, a| {
+        if a.after != DirectiveAfter::PairStubbed {
+            return true;
+        }
+        set.insert(d, stub_unproved(a.clone()));
+        false
+    });
+    withheld
+}
+
+/// Gives each `pair_stubbed` pair of `set` whose stub Kiln certified (`stubbed`)
+/// its stub edit from `planned`, and refuses the others (`stub_unproved`). Whether
+/// any was refused.
+fn settle_stubs(set: &mut AfterImage, planned: &PlannedSplit, stubbed: &[DeclId]) -> bool {
+    let mut changed = false;
+    for (directive, applied) in set.iter_mut() {
+        if applied.after != DirectiveAfter::PairStubbed {
+            continue;
+        }
+        if stubbed.contains(directive)
+            && let Some(edit) = planned.stub_edit(*directive)
+            && let UdirEdit::Pair { stub, .. } = &mut applied.edit
+        {
+            *stub = Some(edit);
+            continue;
+        }
+        *applied = stub_unproved(applied.clone());
+        changed = true;
+    }
+    changed
+}
+
+/// `applied`, a `pair_stubbed` directive's pair, refused at its `;` (WP-267).
+fn stub_unproved(applied: Applied) -> Applied {
+    let UdirEdit::Pair { file, at, semi_lo, subjects, .. } = applied.edit else { return applied };
+    let edit = UdirEdit::RefuseVisibility {
+        file,
+        lo: semi_lo,
+        hi: at,
+        subjects,
+        arm: VisibilityArm::StubUnproved,
+    };
+    Applied { after: DirectiveAfter::RefuseVisibility, edit }
+}
+
 /// The counters `m4.rq.udir.*` of one unit's [`classify`].
 pub(super) type UdirCounters = Vec<(&'static str, u64)>;
 
@@ -1196,16 +1476,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
         .filter(|(_, (file, off))| fallback.contains(file, *off))
         .map(|(&d, _)| d)
         .collect();
-    let withheld: AfterImage = unpaired
-        .iter()
-        .chain(&fallen)
-        .filter_map(|d| {
-            if set.get(d)?.after == DirectiveAfter::RefuseVisibility {
-                return None;
-            }
-            Some((*d, set.remove(d)?))
-        })
-        .collect();
+    let withheld = withhold(&mut set, unpaired, &fallen);
     let unpaired = unpaired.iter().filter(|d| withheld.contains_key(d)).count() as u64;
     let mut demoted = AfterImage::new();
     let mut projected = false;
@@ -1238,12 +1509,19 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
             Classifier::with_after_image(unit, rule, decisions, rooted, pair_paths, fallen.clone());
         let mut out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();
+        let mut refused = false;
         for d in &out.demote {
             if let Some(applied) = set.remove(d) {
-                demoted.insert(*d, applied);
+                if applied.after == DirectiveAfter::PairStubbed {
+                    // WP-267: demoted, it would be kept as written: refused instead.
+                    set.insert(*d, stub_unproved(applied));
+                    refused = true;
+                } else {
+                    demoted.insert(*d, applied);
+                }
             }
         }
-        if set.len() == before {
+        if set.len() == before && !refused {
             if !projected {
                 projected = true;
                 // First settle the existing pair demotions. The gate reads
@@ -1273,6 +1551,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 ("m4.rq.udir.retarget", count(DirectiveAfter::Retarget)),
                 ("m4.rq.udir.pair", count(DirectiveAfter::Pair)),
                 ("m4.rq.udir.pair_guarded", count(DirectiveAfter::PairGuarded)),
+                ("m4.rq.udir.pair_stubbed", count(DirectiveAfter::PairStubbed)),
                 (
                     "m4.rq.udir.pair_rooted",
                     set.values()
@@ -1413,7 +1692,10 @@ mod tests {
             let segments = first_legacy_moved(unit);
             let old_leg = Some(NsRef::Real(ast.first(ast.using_target(pair).unwrap())));
             let view = |respellings| {
-                PlannedSplit { respellings }.projection(unit, &segments, acme).unwrap()
+                PlannedSplit { respellings, stubs: Vec::new() }
+                    .projection(unit, &segments, acme)
+                    .unwrap()
+                    .0
             };
             let plain = view(vec![]);
             assert!(plain.split_directive_respelling(pair, &[legacy], false).is_err());
@@ -1457,7 +1739,10 @@ mod tests {
             let segments = first_legacy_moved(unit);
             let old_leg = Some(NsRef::Real(ast.first(ast.using_target(pair).unwrap())));
             let view = |respellings| {
-                PlannedSplit { respellings }.projection(unit, &segments, acme).unwrap()
+                PlannedSplit { respellings, stubs: Vec::new() }
+                    .projection(unit, &segments, acme)
+                    .unwrap()
+                    .0
             };
             let one = view(vec![respelling(first, &[acme], true)]);
             assert!(!one.split_directive_respelled(first));

@@ -1713,7 +1713,9 @@ fn write_directive_edits(
                 builder.push_note(*file, *lo, *hi, arm.note());
                 *counters.entry(format!("m4.rq.refused.{}", reason.name())).or_default() += 1;
             }
-            udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, old_site, .. } => {
+            udir::UdirEdit::Pair {
+                file, at, semi_lo, pieces, subjects, old_site, stub, ..
+            } => {
                 keep_old_leg(builder, files, *old_site)?;
                 for (k, name) in subjects {
                     builder.ensure_subject(*k, name.clone());
@@ -1741,6 +1743,10 @@ fn write_directive_edits(
                     notes,
                 };
                 builder.push_insertion(*file, claim, None, files)?;
+                if let Some(stub) = stub {
+                    builder.push_insertion(stub.file, stub_claim(stub, subjects), None, files)?;
+                    *counters.entry("m4.rq.udir.edits.stub".to_owned()).or_default() += 1;
+                }
                 if rooted_via.contains(d)
                     && let Some((_, off)) = sites.get(d)
                 {
@@ -1859,6 +1865,27 @@ fn keep_old_leg(
         }
     }
     Ok(())
+}
+
+/// WP-267: the old-root stub Kiln certified for a `pair_stubbed` directive, an
+/// insertion before the first token of the directive's outermost declaration.
+fn stub_claim(stub: &udir::StubEdit, subjects: &[(Digest, String)]) -> InsertClaim {
+    let (side, rank) = udir::STUB_ORDER;
+    InsertClaim {
+        file: 0,
+        at: stub.at,
+        side,
+        rank,
+        stance: InsertStance::Insert,
+        token: Some(TokenRange { lo: stub.at, hi: stub.hi }),
+        pieces: stub.pieces.clone(),
+        subjects: subjects.iter().map(|(k, _)| *k).collect(),
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: Vec::new(),
+    }
 }
 
 /// WP-361: the note on a claim whose contest adds the directive at `offset` of

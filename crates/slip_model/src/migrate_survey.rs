@@ -1463,6 +1463,13 @@ pub enum DirectiveAfter {
     /// image directive names a declared namespace where no observer shows the movers'
     /// view before it. Only for a directive at translation-unit scope (WP-343).
     PairGuarded,
+    /// A [`Self::Pair`] that reaches movers whose nominee's stayers' part is declared
+    /// only after the directive (WP-267): the movers' openings before it leave the
+    /// old nominee undeclared there, so the image also writes an old-root **stub**,
+    /// an empty opening of the old nominee (`namespace <from> { namespace <rest> {} }`)
+    /// before the directive's outermost opening at file scope. P0 writes the pair
+    /// only when Kiln certifies that stub, and refuses the directive otherwise.
+    PairStubbed,
 }
 
 impl DirectiveAfter {
@@ -1474,6 +1481,7 @@ impl DirectiveAfter {
             DirectiveAfter::Pair => 2,
             DirectiveAfter::RefuseVisibility => 3,
             DirectiveAfter::PairGuarded => 4,
+            DirectiveAfter::PairStubbed => 5,
         }
     }
 
@@ -1485,19 +1493,20 @@ impl DirectiveAfter {
             2 => Some(DirectiveAfter::Pair),
             3 => Some(DirectiveAfter::RefuseVisibility),
             4 => Some(DirectiveAfter::PairGuarded),
+            5 => Some(DirectiveAfter::PairStubbed),
             _ => None,
         }
     }
 
     /// Whether the decision carries the moving units reached by the directive.
     pub const fn needs_subjects(self) -> bool {
-        matches!(self, Self::Pair | Self::PairGuarded | Self::RefuseVisibility)
+        matches!(self, Self::Pair | Self::PairGuarded | Self::PairStubbed | Self::RefuseVisibility)
     }
 
     /// Whether the image keeps the directive and writes its image directive after
-    /// it ([`Self::Pair`], [`Self::PairGuarded`]).
+    /// it ([`Self::Pair`], [`Self::PairGuarded`], [`Self::PairStubbed`]).
     pub const fn is_pair(self) -> bool {
-        matches!(self, Self::Pair | Self::PairGuarded)
+        matches!(self, Self::Pair | Self::PairGuarded | Self::PairStubbed)
     }
 
     /// The lower-case name used in counters and reports.
@@ -1508,6 +1517,7 @@ impl DirectiveAfter {
             DirectiveAfter::Pair => "pair",
             DirectiveAfter::RefuseVisibility => "refuse_visibility",
             DirectiveAfter::PairGuarded => "pair_guarded",
+            DirectiveAfter::PairStubbed => "pair_stubbed",
         }
     }
 }
