@@ -1,0 +1,29 @@
+diff --git a/crates/slip_cli/src/migrate_run/placement.rs b/crates/slip_cli/src/migrate_run/placement.rs
+index e9afa3dc8d..253568506a 100644
+--- a/crates/slip_cli/src/migrate_run/placement.rs
++++ b/crates/slip_cli/src/migrate_run/placement.rs
+@@ -1063,7 +1063,23 @@ impl Report {
+                         checked.get(&observer.id)?.liveness.get(cut)?.instances()
+                     })
+                     .collect();
+-                lives.len() != 1 || lives.contains(&None)
++                // PROBE MUTANT M1 (not a fix): rule C5 per file, not across files.
++                let mut per_file: BTreeMap<Option<&[u8]>, BTreeSet<Option<&[bool]>>> =
++                    BTreeMap::new();
++                for key in group {
++                    let cut = cuts.get(key);
++                    let live = cut.and_then(|cut| {
++                        checked.get(&observer.id)?.liveness.get(cut)?.instances()
++                    });
++                    per_file.entry(cut.map(|c| c.path.as_slice())).or_default().insert(live);
++                }
++                if std::env::var_os("M1_C5_PER_FILE").is_some() {
++                    per_file
++                        .iter()
++                        .any(|(path, l)| path.is_none() || l.len() != 1 || l.contains(&None))
++                } else {
++                    lives.len() != 1 || lives.contains(&None)
++                }
+             }) {
+                 Some("half_live")
+             } else {
