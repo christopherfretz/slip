@@ -10,7 +10,7 @@ int dep_anchor();
 }
 ";
 
-fn run_with_policy_and_verify(
+pub(super) fn run_with_policy_and_verify(
     tag: &str,
     files: &[(&str, &str)],
     tus: &[&str],

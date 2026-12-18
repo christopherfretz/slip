@@ -2985,6 +2985,9 @@ mod wp217_placement;
 #[path = "migrate_run/split_moving_declarators.rs"]
 mod split_moving_declarators;
 
+#[path = "migrate_run/relative_declarators.rs"]
+mod relative_declarators;
+
 #[path = "migrate_run/closure_gap.rs"]
 mod closure_gap;
 
