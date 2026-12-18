@@ -1583,17 +1583,43 @@ fn admit_moved(
     let expected = if path.len() == root_len { to_ref } else { target };
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
     let result = resolve_ns_path(ast, &cf, tu, image);
-    // This lookup models a physical re-home of every opening of the child.
-    // An actual migration edits the individually planned openings in place.
-    // A refusal to cut a whole child opening supplies no lookup answer for
-    // that image. The reducer still requires all actual placement claims.
-    if let Err(NsViewError::NotPlainText(opening)) = result
-        && let [(child, _)] = rehome.as_slice()
-        && ast.primary_context(opening) == ast.primary_context(*child)
-    {
-        return Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
+    let child_opening = |opening: DeclId| match rehome.as_slice() {
+        [(child, _)] => ast.primary_context(opening) == ast.primary_context(*child),
+        _ => false,
+    };
+    admit_moved_verdict(result, expected, child_opening)
+}
+
+/// The verdict on [`admit_moved`]'s lookup. `child_opening` tells whether a
+/// declaration is an opening of the re-homed child (false when no child is
+/// re-homed).
+///
+/// The lookup models a physical re-home of every opening of the child and a
+/// paste of a new opening of `--to` at a place it does not give. An actual
+/// migration renames the individually planned openings in place, at their
+/// written tokens. Two refusals concern only that modelled text, so they
+/// supply no lookup answer for the image (`Lookup`):
+/// - a refusal to cut a whole opening of the child (`NotPlainText` of it);
+///   the reducer still requires all actual placement claims;
+/// - a position-dependent builtin that the paste or cut would shift
+///   (`PositionBuiltin`).
+///
+/// Every other result goes to [`admit_verdict`]. Any other refusal stays
+/// structural, except `Unanswerable`.
+fn admit_moved_verdict(
+    result: Result<Option<NsRef>, NsViewError>,
+    expected: NsRef,
+    child_opening: impl Fn(DeclId) -> bool,
+) -> Result<(), ImageLookupError> {
+    match result {
+        Err(NsViewError::NotPlainText(opening)) if child_opening(opening) => {
+            Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed))
+        }
+        Err(NsViewError::PositionBuiltin) => {
+            Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed))
+        }
+        result => admit_verdict(result, expected),
     }
-    admit_verdict(result, expected)
 }
 
 /// WP-404: the anchor's name token where the site's tier allows it: a tier-0
@@ -2334,6 +2360,101 @@ mod wp404_tests {
         assert_eq!(
             admit_verdict(Err(NsViewError::ParentCycle(other)), want),
             Err(ImageLookupError::Structure(R::AdmitImageLookupFailed))
+        );
+    }
+
+    /// WP-259: only a cut of the child's opening and a position builtin are
+    /// lookup refusals of the moved admission; `Unanswerable` is one through
+    /// [`ImageLookupError::query`]. Every other Kiln error stays structural.
+    /// The match has no wildcard, so a new `NsViewError` variant must be
+    /// classified here.
+    #[test]
+    fn wp259_admit_moved_verdicts() {
+        use slip_kiln::kiln::ast::ns_lookup::SplitDirectivePairConflict;
+        use slip_kiln::kiln::source::Loc;
+        let (want, other) = (NsRef::New(0), NsRef::New(1));
+        let (child, elsewhere) = (DeclId::new(3), DeclId::new(4));
+        let child_opening = |d: DeclId| d == child;
+        let lookup = Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
+        let structure = Err(ImageLookupError::Structure(R::AdmitImageLookupFailed));
+        let expected = |error: &NsViewError| match error {
+            NsViewError::PositionBuiltin | NsViewError::Unanswerable(_) => lookup,
+            NsViewError::NotPlainText(d) if *d == child => lookup,
+            NsViewError::NotPlainText(_)
+            | NsViewError::NoSuchDecl(_)
+            | NsViewError::NoSuchNewNs(_)
+            | NsViewError::NotANamespace(_)
+            | NsViewError::RehomeNotNamespace(_)
+            | NsViewError::InvalidRename(_)
+            | NsViewError::OverlappingRename(_)
+            | NsViewError::MacroNamespaceName { .. }
+            | NsViewError::SharedMacroToken { .. }
+            | NsViewError::MacroOperatorOrDirective(_)
+            | NsViewError::ImportedOrPchNamespace(_)
+            | NsViewError::RenameComposedWithEdit
+            | NsViewError::NamespaceInAddRemove(_)
+            | NsViewError::NotAMember { .. }
+            | NsViewError::ParentCycle(_)
+            | NsViewError::MacroStateDiffers(_)
+            | NsViewError::MacroStateUnknown
+            | NsViewError::InlineNamespaceCollision(_)
+            | NsViewError::SplitRedeclaration(_)
+            | NsViewError::InvalidAddedDirective(_)
+            | NsViewError::InvalidDirectivePairs(_)
+            | NsViewError::InvalidSynthetic(_)
+            | NsViewError::Forwarder(_)
+            | NsViewError::UsingNamesNothing(_) => structure,
+        };
+        let errors = [
+            NsViewError::PositionBuiltin,
+            NsViewError::Unanswerable(elsewhere),
+            NsViewError::NotPlainText(child),
+            NsViewError::NotPlainText(elsewhere),
+            NsViewError::NoSuchDecl(elsewhere),
+            NsViewError::NoSuchNewNs(7),
+            NsViewError::NotANamespace(elsewhere),
+            NsViewError::RehomeNotNamespace(elsewhere),
+            NsViewError::InvalidRename(elsewhere),
+            NsViewError::OverlappingRename(elsewhere),
+            NsViewError::MacroNamespaceName { decl: elsewhere, at: Loc::INVALID },
+            NsViewError::SharedMacroToken { at: Loc::INVALID, other: Loc::INVALID },
+            NsViewError::MacroOperatorOrDirective(Loc::INVALID),
+            NsViewError::ImportedOrPchNamespace(elsewhere),
+            NsViewError::RenameComposedWithEdit,
+            NsViewError::NamespaceInAddRemove(elsewhere),
+            NsViewError::NotAMember { ns: other, decl: elsewhere },
+            NsViewError::ParentCycle(other),
+            NsViewError::MacroStateDiffers(Symbol::from_index(1)),
+            NsViewError::MacroStateUnknown,
+            NsViewError::InlineNamespaceCollision(elsewhere),
+            NsViewError::SplitRedeclaration(elsewhere),
+            NsViewError::InvalidAddedDirective(Loc::INVALID),
+            NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty),
+            NsViewError::InvalidSynthetic(1),
+            NsViewError::Forwarder(1),
+            NsViewError::UsingNamesNothing(elsewhere),
+        ];
+        for error in errors {
+            assert_eq!(
+                admit_moved_verdict(Err(error), want, child_opening),
+                expected(&error),
+                "{error:?}"
+            );
+        }
+        // The child's opening is a lookup refusal only when a child is re-homed.
+        assert_eq!(
+            admit_moved_verdict(Err(NsViewError::NotPlainText(child)), want, |_| false),
+            structure
+        );
+        // Answers go to `admit_verdict` unchanged.
+        assert_eq!(admit_moved_verdict(Ok(Some(want)), want, child_opening), Ok(()));
+        assert_eq!(
+            admit_moved_verdict(Ok(Some(other)), want, child_opening),
+            Err(ImageLookupError::Lookup(R::AdmitNamesOther))
+        );
+        assert_eq!(
+            admit_moved_verdict(Ok(None), want, child_opening),
+            Err(ImageLookupError::Lookup(R::AdmitNamesNothing))
         );
     }
 
