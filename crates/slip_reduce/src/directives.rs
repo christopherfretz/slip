@@ -41,26 +41,20 @@
 //!   on a corpus-wide nested stayer or the observer reaches a nested mover but has
 //!   no prior direct member recorded. The nested sample is capped independently;
 //!   a truncated sample without a stayer cannot establish the old view.
-//!   Kiln's witnesses decide such a directive first (WP-255): where the new root
-//!   is open before it and, in every observer, Kiln's exact list shows that every
+//!   Kiln's witnesses decide such a directive first (WP-255): where the movers'
+//!   view precedes it (a moving direct member before it, or, WP-266, a moving
+//!   member below the nominee, no stayer in the nested sample, and that sample
+//!   whole or no stayer declared below the nominee)
+//!   and, in every observer, Kiln's exact list shows that every
 //!   lookup through it found a declaration that moves, it is retargeted (it then
-//!   names only the movers' part, which is all any lookup used). The new root is
-//!   open before it when every observer's samples hold a moving member declared
-//!   before it, directly in the nominee (the movers' view) or, WP-269, nested
-//!   below it: a moving unit's declarations all sit in openings the plan writes
-//!   to the new root, and the sample is cut at the directive in Kiln's
-//!   translation-unit order. Each observer is one command, so an opening in an
-//!   arm that one command does not take gives that observer no evidence. The
-//!   nested evidence counts only when no unit in or below the nominee stays,
-//!   corpus-wide: the samples cannot show a stayer declared after the directive
-//!   or beyond the nested sample's cut, and the retargeted directive would no
-//!   longer name it. No Kiln record says yet whether a unit declares a staying
-//!   member of the nominee, before or after the directive; one would relax this
-//!   per unit.
-//!   Otherwise (a stayer or unkeyed declaration found through it, a list Kiln
-//!   cannot give exactly, or an observer with no moving member before it) it is
-//!   refused. The reached moving keys and the moving keys of the exact witnesses
-//!   are the refusal pins.
+//!   names only the movers' part, which is all any lookup used). Otherwise (a
+//!   stayer or unkeyed declaration found through it, or a list Kiln cannot give
+//!   exactly) it is refused. The reached moving keys and the moving keys of the
+//!   exact witnesses are the refusal pins.
+//! - WP-266: no directive that reaches a mover is retargeted, by either rule above,
+//!   where some observer declares a stayers' part of the nominee after it (a later
+//!   member in or below the nominee that stays or has no key, or a truncated later
+//!   sample where a stayer is declared in or below it): it is `refuse_visibility`.
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise (no movers' view outside translation-unit scope, or no
 //!   stayers' part and no view to retarget into), and whenever observers disagree
@@ -97,6 +91,9 @@ struct Seen {
     tu_scope: bool,
     /// Kiln's witnesses of the directive in this observer (WP-255).
     witnesses: DirectiveWitnessRecord,
+    after_sample: Vec<Digest>,
+    has_more_after: bool,
+    after_unkeyed: bool,
 }
 
 /// The most units a pair that reaches no mover names as its subjects from the
@@ -149,11 +146,11 @@ pub fn decide(
     let mut stay = false;
     let mut before_unkeyed = false;
     let mut view = true;
-    let mut opened = true;
     let mut sample_stay = false;
     let mut nested_stayer_seen = false;
     let mut prior_stayer_in_all = true;
     let mut missing_nested_view = false;
+    let mut nested_view = true;
     let (direct, nested) = ns_stays(first.nominated);
     for s in seen {
         for k in s.reached {
@@ -166,20 +163,7 @@ pub fn decide(
         stay |= s.reached_unkeyed;
         before_unkeyed |= s.before_unkeyed;
         // The movers' view: some member declared before the directive moves.
-        let direct_mover = s.before_sample.iter().any(|k| !stays(k));
-        view &= direct_mover;
-        // WP-269: the new root is open before the directive in this observer's image:
-        // a moving member declared before it, directly in the nominee or nested below
-        // it. A moving unit's every declaration is in an opening the plan writes to
-        // the new root, and Kiln's translation-unit order puts this one first. The
-        // nested evidence counts only when nothing in or below the nominee stays,
-        // corpus-wide: a stayer the samples miss (declared after the directive, or
-        // beyond the nested sample's cut) is a part the retargeted directive would no
-        // longer name. A Kiln answer to "does this unit declare a staying member of
-        // the nominee, before or after the directive" would relax this per unit.
-        let nested_evidence = !direct && !nested;
-        opened &=
-            direct_mover || (nested_evidence && s.before_nested_sample.iter().any(|k| !stays(k)));
+        view &= s.before_sample.iter().any(|k| !stays(k));
         let sampled_direct_stayer = s.before_sample.iter().any(stays);
         sample_stay |= sampled_direct_stayer || (s.has_more_before && direct);
         let nested_stayer = s.before_nested_unkeyed || s.before_nested_sample.iter().any(stays);
@@ -188,7 +172,31 @@ pub fn decide(
         prior_stayer_in_all &= prior_stayer;
         missing_nested_view |=
             !prior_stayer && (s.nested_mover_without_prior_member || s.has_more_before_nested);
+        // WP-266: the movers' view through a nested namespace: a mover below the nominee
+        // is declared before the directive, so its opening of the nominee precedes it,
+        // and no stayer is (none in the sample, and none unsampled: the sample is whole
+        // or no stayer is declared below the nominee).
+        nested_view &= !prior_stayer
+            && (!s.has_more_before_nested || !nested)
+            && s.before_nested_sample.iter().any(|k| !stays(k));
     }
+    // WP-266: a stayers' part of the nominee is declared after the directive in some
+    // observer (a later member in or below it that stays or has no key, or a truncated
+    // sample where one could). A directive retargeted there would name only the
+    // movers' part while the translation unit declares the stayers' part, which verify
+    // reports as a dropped nomination: one that reaches a mover is refused instead,
+    // pinning the movers (one that reaches none is left to the publication gate,
+    // which reads its post-image witnesses).
+    let later_stayer = seen.iter().any(|s| {
+        s.after_unkeyed
+            || s.after_sample.iter().any(stays)
+            || (s.has_more_after && (direct || nested))
+    });
+    let retarget = if later_stayer && moves {
+        DirectiveAfter::RefuseVisibility
+    } else {
+        DirectiveAfter::Retarget
+    };
     let block = seen.iter().any(|s| s.block);
     let stayer_seen = stay || before_unkeyed || sample_stay;
     if moves
@@ -199,15 +207,13 @@ pub fn decide(
         // WP-255: the samples do not show the stayers' view before the directive, so it
         // cannot stay; Kiln's witnesses decide whether it can name the movers' part
         // alone. Every lookup through it, in every observer, found a declaration that
-        // moves, and the new root is open before it in every observer (WP-269: a
-        // moving member declared before it, direct or nested): retarget. Otherwise (a
-        // stayer or an unkeyed declaration found through it, a list Kiln cannot give
-        // exactly, or an observer with no moving member before it) refuse, pinning
-        // the moving declarations found through it.
+        // moves, and the movers' view precedes it: retarget. Otherwise (a stayer or
+        // an unkeyed declaration found through it, or a list Kiln cannot give
+        // exactly) refuse, pinning the moving declarations found through it.
         let all_move =
             seen.iter().all(|s| matches!(s.witnesses, Witnesses::Exact { all_move: true }));
-        return if opened && all_move {
-            DirectiveAfter::Retarget
+        return if (view || nested_view) && all_move {
+            retarget
         } else {
             DirectiveAfter::RefuseVisibility
         };
@@ -236,7 +242,7 @@ pub fn decide(
         // observer), so the nominee has a part on each side (WP-343).
         (_, true) => DirectiveAfter::Pair,
         // Movers only, or reaches nothing and the image lacks the stayers' view.
-        (_, false) => DirectiveAfter::Retarget,
+        (_, false) => retarget,
     }
 }
 
@@ -263,6 +269,11 @@ pub struct SeenDirective<'a> {
     /// Kiln's witnesses of the directive in this observer under the converged
     /// stay set (WP-255).
     pub witnesses: Witnesses,
+    /// WP-266: up to eight members in or below the nominee declared after the
+    /// directive in this observer.
+    pub after_sample: &'a [Digest],
+    pub has_more_after: bool,
+    pub after_unkeyed: bool,
 }
 
 /// Kiln's witnesses of a directive in one observer, under the converged stay set
@@ -320,6 +331,9 @@ impl FoldRule for U1Directives {
                 block: matches!(e.scope, DirectiveScope::Block { .. }),
                 tu_scope: matches!(&e.scope, DirectiveScope::Namespace(p) if p.is_empty()),
                 witnesses: e.witnesses,
+                after_sample: e.after_sample,
+                has_more_after: e.has_more_after,
+                after_unkeyed: e.after_unkeyed,
             });
         }
         Ok(())
@@ -477,6 +491,9 @@ impl Seen {
             tu_scope: self.tu_scope,
             nested_mover_without_prior_member,
             witnesses,
+            after_sample: &self.after_sample,
+            has_more_after: self.has_more_after,
+            after_unkeyed: self.after_unkeyed,
         }
     }
 }
@@ -548,6 +565,9 @@ mod tests {
             tu_scope: false,
             nested_mover_without_prior_member: false,
             witnesses: Witnesses::Exact { all_move: false },
+            after_sample: &[],
+            has_more_after: false,
+            after_unkeyed: false,
         }
     }
 
@@ -619,6 +639,9 @@ mod tests {
                 has_more_before_nested: false,
                 before_nested_unkeyed: false,
                 witnesses: DirectiveWitnessRecord::none(),
+                after_sample: Vec::new(),
+                has_more_after: false,
+                after_unkeyed: false,
             }],
         }
         .into_row();
@@ -774,11 +797,88 @@ mod tests {
         s.nested_mover_without_prior_member = true;
         s.witnesses = all_move;
         assert_eq!(decide(&[s], false, false, &stays, &none_below), RefuseVisibility);
+        // WP-266 (`Atomic.cpp`): a mover below the nominee declared before it is the
+        // movers' view, with all-moving witnesses: retarget. Inexact or staying
+        // witnesses still refuse.
+        let below = [k(2)];
+        s.before_nested_sample = &below;
+        assert_eq!(decide(&[s], false, false, &stays, &none_below), Retarget);
+        for other in [one_stays, Witnesses::Unknown] {
+            let mut o = s;
+            o.witnesses = other;
+            assert_eq!(decide(&[o], false, false, &stays, &none_below), RefuseVisibility);
+        }
+        // Not when a stayer below the nominee is declared before it: the old view is
+        // there (a pair), or might be, past a truncated sample.
+        let with_stayer = [k(2), k(9)];
+        let mut t = s;
+        t.before_nested_sample = &with_stayer;
+        assert_ne!(decide(&[t], false, false, &stays, &none_below), Retarget);
+        let eight = [k(2), k(3), k(4), k(5), k(6), k(7), k(8), k(10)];
+        let mut t = s;
+        t.before_nested_sample = &eight;
+        t.has_more_before_nested = true;
+        assert_eq!(decide(&[t], false, false, &stays, &nested), RefuseVisibility);
+        // Every observer needs it.
+        let mut bare = s;
+        bare.before_nested_sample = &none;
+        assert_eq!(decide(&[s, bare], false, false, &stays, &none_below), RefuseVisibility);
         // Outside the refusal arm the witnesses change nothing: a reached stayer
         // pairs it, whatever Kiln says.
         let mut s = seen(&legacy, &both, &both);
         s.witnesses = all_move;
         assert_eq!(decide(&[s], false, false, &stays, &nested), Pair);
+    }
+
+    /// WP-266: a retarget names only the movers' part, so no observer may declare a
+    /// stayers' part of the nominee after the directive: a later member in or below
+    /// it that stays, has no key, or may be past a truncated sample where a stayer
+    /// is declared. Such a directive that reaches a mover is refused; one that
+    /// reaches none is still retargeted.
+    #[test]
+    fn wp266_a_later_stayers_part_refuses_a_retarget() {
+        use DirectiveAfter::{RefuseVisibility, Retarget};
+        let legacy = vec![b"legacy".to_vec()];
+        let stays = |key: &Digest| *key == k(9);
+        let direct = |_: &[Vec<u8>]| (true, false);
+        let none_below = |_: &[Vec<u8>]| (false, false);
+        let (mv, later) = ([k(1)], [k(2), k(9)]);
+        let none: [Digest; 0] = [];
+        // Movers only, the movers' view before it: retarget, unless a stayer follows.
+        let plain = seen(&legacy, &mv, &mv);
+        assert_eq!(decide(&[plain], false, false, &stays, &none_below), Retarget);
+        let mut stayer = plain;
+        stayer.after_sample = &later;
+        assert_eq!(decide(&[stayer], false, false, &stays, &direct), RefuseVisibility);
+        // In any observer.
+        assert_eq!(decide(&[plain, stayer], false, false, &stays, &direct), RefuseVisibility);
+        // A later keyless member.
+        let mut keyless = plain;
+        keyless.after_unkeyed = true;
+        assert_eq!(decide(&[keyless], false, false, &stays, &none_below), RefuseVisibility);
+        // A truncated later sample: only where a stayer is declared in or below it.
+        let eight = [k(2), k(3), k(4), k(5), k(6), k(7), k(8), k(10)];
+        let mut truncated = plain;
+        truncated.after_sample = &eight;
+        truncated.has_more_after = true;
+        assert_eq!(decide(&[truncated], false, false, &stays, &none_below), Retarget);
+        assert_eq!(decide(&[truncated], false, false, &stays, &direct), RefuseVisibility);
+        // Later movers only: retarget.
+        let mut movers = plain;
+        movers.after_sample = &eight;
+        assert_eq!(decide(&[movers], false, false, &stays, &direct), Retarget);
+        // The witnesses' retarget too (WP-255, nested movers' view).
+        let mut nested_view = seen(&legacy, &mv, &none);
+        nested_view.nested_mover_without_prior_member = true;
+        nested_view.witnesses = Witnesses::Exact { all_move: true };
+        nested_view.before_nested_sample = &mv;
+        assert_eq!(decide(&[nested_view], false, false, &stays, &none_below), Retarget);
+        nested_view.after_sample = &later;
+        assert_eq!(decide(&[nested_view], false, false, &stays, &none_below), RefuseVisibility);
+        // A directive that reaches nothing is left to the publication gate.
+        let mut nothing = seen(&legacy, &none, &mv);
+        nothing.after_sample = &later;
+        assert_eq!(decide(&[nothing], false, false, &stays, &none_below), Retarget);
     }
 
     /// WP-255: under the converged stay set, a witness is on the movers' side when
@@ -841,6 +941,9 @@ mod tests {
                     has_more_before_nested: false,
                     before_nested_unkeyed: false,
                     witnesses,
+                    after_sample: Vec::new(),
+                    has_more_after: false,
+                    after_unkeyed: false,
                 }],
             }
             .into_row();
@@ -928,11 +1031,12 @@ mod tests {
         s
     }
 
-    /// WP-269: a moving member nested below the nominee and declared before the
-    /// directive shows the new root open there (its opening is written to the new
-    /// root), so Kiln's all-moving witnesses retarget the directive.
+    /// WP-269 (the `ms_demangle` shape), on WP-266's nested movers' view: a moving
+    /// member nested below the nominee, declared before the directive in Kiln's
+    /// order, shows the new root open there (its opening is written to the new
+    /// root), in every observer, and the cut sample hides no stayer.
     #[test]
-    fn wp269_nested_mover_before_the_directive_retargets() {
+    fn wp269_nested_movers_view_holds_in_every_observer() {
         use DirectiveAfter::{RefuseVisibility, Retarget};
 
         let legacy = vec![b"legacy".to_vec()];
@@ -943,20 +1047,13 @@ mod tests {
         let below = |_: &[Vec<u8>]| (false, true);
         let opened = nested_only(&legacy, &reached, &nested_mover);
         assert_eq!(decide(&[opened], false, true, &stays, &no_stayer), Retarget);
-        // Kiln's list not exact, or a witness that stays: refused as before.
-        let mut unknown = opened;
-        unknown.witnesses = Witnesses::Unknown;
-        assert_eq!(decide(&[unknown], false, true, &stays, &no_stayer), RefuseVisibility);
-        let mut staying = opened;
-        staying.witnesses = Witnesses::Exact { all_move: false };
-        assert_eq!(decide(&[staying], false, true, &stays, &no_stayer), RefuseVisibility);
 
         // (b) The nested mover comes after the directive (reached, but not in the
-        // before-sample, which is cut at the directive in Kiln's order): no evidence.
+        // before-sample, which is cut at the directive in Kiln's order): no view.
         let after = nested_only(&legacy, &reached, &[]);
         assert_eq!(decide(&[after], false, true, &stays, &no_stayer), RefuseVisibility, "(b)");
 
-        // (c) Every observer (command) needs the evidence: an opening that one
+        // (c) Every observer (command) needs the view: an opening that one
         // command's conditional arm drops leaves that observer without it.
         assert_eq!(
             decide(&[opened, after], false, true, &stays, &no_stayer),
@@ -968,6 +1065,7 @@ mod tests {
             RefuseVisibility,
             "(c)"
         );
+        assert_eq!(decide(&[opened, opened], false, true, &stays, &no_stayer), Retarget);
 
         // (a) Only a nested member that moves is in an opening the plan writes to
         // the new root: an observer whose earlier nested member stays has none.
@@ -978,14 +1076,13 @@ mod tests {
             RefuseVisibility,
             "(a)"
         );
-        assert_eq!(decide(&[opened, opened], false, true, &stays, &no_stayer), Retarget);
 
-        // A unit in or below the nominee stays somewhere: the samples may miss its
-        // declaration in this unit (after the directive, or beyond the cut), so the
-        // nested evidence does not count.
-        let direct_stayer = |_: &[Vec<u8>]| (true, false);
-        for ns in [&below as &NsStays<'_>, &direct_stayer] {
-            assert_eq!(decide(&[opened], false, true, &stays, ns), RefuseVisibility, "(ns)");
-        }
+        // A cut nested sample may hide a stayer, so it shows the view only where
+        // nothing below the nominee stays; a whole one shows it either way.
+        let mut cut = opened;
+        cut.has_more_before_nested = true;
+        assert_eq!(decide(&[cut], false, true, &stays, &no_stayer), Retarget, "(cut)");
+        assert_eq!(decide(&[cut], false, true, &stays, &below), RefuseVisibility, "(cut)");
+        assert_eq!(decide(&[opened], false, true, &stays, &below), Retarget, "(cut)");
     }
 }
