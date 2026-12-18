@@ -790,6 +790,7 @@ mod tests {
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
             paired_routes: 0,
+            udir_witness: BTreeMap::new(),
             rounds: vec![],
         }];
         let report = MigrationReport {
@@ -834,6 +835,7 @@ mod tests {
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
             paired_routes: 0,
+            udir_witness: BTreeMap::new(),
             rounds: vec![],
         };
         let tracks = [track(reader, edited.clone()), track(other, unrelated)];
@@ -892,6 +894,7 @@ mod tests {
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
             paired_routes: 0,
+            udir_witness: BTreeMap::new(),
             rounds: vec![],
         }];
         let report = MigrationReport {
@@ -1032,6 +1035,7 @@ mod tests {
             proposed_edits_last_round: false,
             survey_indeterminate: BTreeMap::new(),
             paired_routes: 0,
+            udir_witness: BTreeMap::new(),
             rounds: vec![],
         };
         let tracks = [track(r1), track(r2)];

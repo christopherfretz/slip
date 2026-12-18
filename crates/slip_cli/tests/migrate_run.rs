@@ -602,9 +602,10 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     // WP-249: the requalifier writes the reroot the survey proposes, so nothing is
     // unemitted and round 2 is refusal-free (it was `rq_unemitted` before it).
     // WP-250: its stop verifies the image first. The two units it breaks are
-    // rejected and frozen, and round 3 publishes the rest. `certified_tu.cpp`'s
-    // only direct finding is its namespace alias (`route`, kept on the split
-    // `legacy::vfs`): counted, not gated.
+    // rejected and frozen, and round 3 publishes the rest. WP-255:
+    // `certified_tu.cpp`'s only direct finding is its namespace alias (`route`,
+    // kept on the split `legacy::vfs`), which no witness clears: it is rejected
+    // and frozen too (`revisit7/s3`).
     assert_eq!(get_str(&r2, "stop_reason"), Some("continue"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
     let gate = get_field(&r2, "publication").expect("round 2's stop was gated");
@@ -614,9 +615,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         .map(|row| get_str(row, "main").unwrap().rsplit('/').next().unwrap())
         .collect();
     rejected.sort_unstable();
-    assert_eq!(rejected, ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"]);
-    assert_eq!(get_u64(gate, "frozen_added"), Some(2), "{gate:?}");
-    assert_eq!(get_u64(gate, "nomination_only"), Some(1), "{gate:?}");
+    assert_eq!(rejected, ["certified_tu.cpp", "clang_rejected_tu.cpp", "verify_rejected_tu.cpp"]);
+    assert_eq!(get_u64(gate, "frozen_added"), Some(3), "{gate:?}");
+    assert_eq!(get_u64(gate, "nomination_only"), Some(0), "{gate:?}");
     let r3 = json::parse(&fs::read(rounds_dir.join("round-3.json")).unwrap()).unwrap();
     assert_eq!(get_str(&r3, "stop_reason"), Some("refusal_free"));
     let gate = get_field(&r3, "publication").expect("round 3's stop was gated");
@@ -632,9 +633,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(patch_text.contains("acme"), "patch={patch_text}");
     assert!(!patch_text.contains("unchanged_tu.cpp"), "patch={patch_text}");
     assert!(!patch_text.contains("refused_tu.cpp"), "patch={patch_text}");
-    assert!(patch_text.contains("+Box<int> legacy::vfs::f()"), "patch={patch_text}");
     // The frozen units keep their text.
-    for frozen in ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
+    assert!(!patch_text.contains("+Box<int> legacy::vfs::f()"), "patch={patch_text}");
+    for frozen in ["certified_tu.cpp", "clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
         assert!(!patch_text.contains(frozen), "{frozen}: patch={patch_text}");
     }
 
@@ -646,7 +647,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     let Some(Value::Array(frozen)) = get_field(&summary, "frozen_observers") else {
         panic!("{summary:?}")
     };
-    assert_eq!(frozen.len(), 2, "{summary:?}");
+    assert_eq!(frozen.len(), 3, "{summary:?}");
     assert!(frozen.iter().all(|row| get_str(row, "cause") == Some("verify_rejected")));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(get_field(&summary, "ft1_unbound_pattern_fallback").is_none());
@@ -668,8 +669,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_field(find_unit("ok_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("unchanged_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
-    assert_eq!(get_field(find_unit("certified_tu.cpp"), "edited"), Some(&Value::Bool(true)));
-    for frozen in ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
+    for frozen in ["certified_tu.cpp", "clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
         let unit = find_unit(frozen);
         assert_eq!(get_field(unit, "edited"), Some(&Value::Bool(false)), "{unit:?}");
         assert_eq!(get_field(unit, "frozen"), Some(&Value::Bool(true)), "{unit:?}");
@@ -683,7 +683,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     else {
         panic!("missing requalification evidence");
     };
-    let last = rq_rounds.last().unwrap();
+    let last = &rq_rounds[1];
     assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "spell_s"), Some(2));
     assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "spell_s"), None);
     let Some(Value::Array(rq_rounds)) =
@@ -810,7 +810,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         ],
         Some("1"),
     );
-    assert_eq!(v_code, 1, "expected not_verified (exit 1): out={v_out} err={v_err}");
+    assert_eq!(v_code, 0, "expected verified (exit 0): out={v_out} err={v_err}");
 
     let rep = json::parse(&fs::read(&report_path).unwrap()).unwrap();
     assert_eq!(strs(&rep, "selected_observers"), ids);
@@ -818,25 +818,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         strs(&rep, "accepting_observers"),
         [get_str(find_unit("ok_tu.cpp"), "observer").unwrap()]
     );
-    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(2));
-    let Value::Array(not_ver) = get_field(&rep, "not_verified").unwrap() else {
-        panic!("missing not_verified in verify report");
-    };
-    let states: Vec<_> = not_ver
-        .iter()
-        .map(|e| (get_str(e, "main").unwrap().rsplit('/').next().unwrap(), get_str(e, "state")))
-        .collect();
-    assert_eq!(states, [("certified_tu.cpp", Some("mismatch"))]);
-    let Some(Value::Array(findings)) = get_field(get_field(&rep, "findings").unwrap(), "groups")
-    else {
-        panic!("missing verify findings");
-    };
-    assert!(findings.iter().any(|finding| {
-        get_str(finding, "kind") == Some("changed")
-            && get_str(finding, "name") == Some("legacy::route")
-            && get_u64(finding, "observers") == Some(1)
-            && get_str(finding, "first").is_some_and(|file| file.ends_with("/certified_tu.cpp"))
-    }));
+    // WP-255: the one edited observer verifies; the alias reader is frozen.
+    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(1));
+    assert_eq!(get_field(&rep, "not_verified"), Some(&Value::Array(vec![])), "{rep:?}");
 }
 
 #[test]
@@ -2993,6 +2977,9 @@ mod residue_budget;
 
 #[path = "migrate_run/wp406_paired_routes.rs"]
 mod wp406_paired_routes;
+
+#[path = "migrate_run/wp255_witness_census.rs"]
+mod wp255_witness_census;
 
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;

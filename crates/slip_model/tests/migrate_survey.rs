@@ -10,16 +10,16 @@ use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX,
     DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
-    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact, FACT_BLOB_FORMAT,
-    FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
-    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_MACRO_OPENINGS, FACT_KIND_NAMES,
-    FACT_KIND_OWNED_REFS, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS,
-    FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, FactBlob, FactRow,
-    GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact,
-    OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry,
-    ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact, StringsRttiEntry,
-    StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact, UncoveredRange,
-    WrittenIdent,
+    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectiveWitnessGap,
+    DirectiveWitnessRecord, DirectivesFact, FACT_BLOB_FORMAT, FACT_KIND_ADL_USES,
+    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED,
+    FACT_KIND_MACRO_NAMES, FACT_KIND_MACRO_OPENINGS, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS,
+    FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES,
+    FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, FactBlob, FactRow, GeneratedFact, MacroBodyToken,
+    MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry,
+    ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact,
+    SignatureEntry, SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier,
+    UncoveredCause, UncoveredFact, UncoveredRange, WrittenIdent,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 
@@ -179,6 +179,11 @@ fn sample_directives() -> DirectivesFact {
                 before_nested_sample: (4..=11u8).map(d).collect(),
                 has_more_before_nested: true,
                 before_nested_unkeyed: false,
+                witnesses: DirectiveWitnessRecord::Exact {
+                    keys: vec![d(1), d(5)],
+                    namespaces: vec![ns(&[b"legacy", b"sub"])],
+                    unkeyed: true,
+                },
             },
             DirectiveEntry {
                 file_offset: 40,
@@ -193,6 +198,12 @@ fn sample_directives() -> DirectivesFact {
                 before_nested_sample: vec![d(9)],
                 has_more_before_nested: false,
                 before_nested_unkeyed: true,
+                witnesses: DirectiveWitnessRecord::Unknown {
+                    reasons: vec![
+                        DirectiveWitnessGap::IncompleteRoutes,
+                        DirectiveWitnessGap::UnrecordedCandidates,
+                    ],
+                },
             },
         ],
     }
@@ -969,6 +980,84 @@ fn wp320_nested_directive_sample_requires_complete_bounded_evidence() {
             DirectivesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
             ErrorKind::Malformed,
         );
+    }
+}
+
+/// WP-255: every directive entry carries Kiln's witness answer; an entry without
+/// it, an unknown answer without a reason, an unlisted reason or tag, and unsorted
+/// lists are rejected.
+#[test]
+fn wp255_directive_witness_trailer_is_required_and_canonical() {
+    let entry = || {
+        let mut enc = Encoder::new();
+        enc.count(1)
+            .uv(10)
+            .uv(1)
+            .uv(1)
+            .count(0)
+            .count(1)
+            .bytes(b"legacy")
+            .count(0)
+            .count(0)
+            .u8(0)
+            .u8(0)
+            .u8(0)
+            .count(0)
+            .u8(0)
+            .u8(0);
+        enc
+    };
+    assert_eq!(
+        DirectivesFact::from_bytes(&entry().into_bytes()).unwrap_err().kind,
+        ErrorKind::Truncated,
+    );
+    let mut ok = entry();
+    ok.uv(1).count(0).count(0).u8(0);
+    let fact = DirectivesFact::from_bytes(&ok.into_bytes()).unwrap();
+    assert_eq!(fact.entries[0].witnesses, DirectiveWitnessRecord::none());
+    let mut ok = entry();
+    ok.uv(2).count(1).uv(11);
+    let fact = DirectivesFact::from_bytes(&ok.into_bytes()).unwrap();
+    assert_eq!(
+        fact.entries[0].witnesses,
+        DirectiveWitnessRecord::Unknown {
+            reasons: vec![DirectiveWitnessGap::UnrecordedCandidates]
+        }
+    );
+    let bad: [&dyn Fn(&mut Encoder); 6] = [
+        &|e| {
+            e.uv(3);
+        },
+        &|e| {
+            e.uv(2).count(0);
+        },
+        &|e| {
+            e.uv(2).count(1).uv(12);
+        },
+        &|e| {
+            e.uv(2).count(2).uv(4).uv(4);
+        },
+        &|e| {
+            e.uv(1).count(2).digest(&d(2)).digest(&d(1)).count(0).u8(0);
+        },
+        &|e| {
+            e.uv(1).count(0).count(1).count(0).u8(0);
+        },
+    ];
+    for write in bad {
+        let mut enc = entry();
+        write(&mut enc);
+        assert_eq!(
+            DirectivesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
+            ErrorKind::Malformed,
+        );
+    }
+    let mut fact = sample_directives();
+    fact.entries[1].witnesses = DirectiveWitnessRecord::Unknown { reasons: vec![] };
+    assert!(fact.validate().is_err());
+    for (code, gap) in (1..).zip(DirectiveWitnessGap::ALL) {
+        assert_eq!(DirectiveWitnessGap::from_code(code), Some(gap));
+        assert_eq!(gap as u64, code);
     }
 }
 

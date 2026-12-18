@@ -19,6 +19,9 @@ use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, RefUdirPath, WrittenRefId};
+use slip_kiln::kiln::directive_witnesses::{
+    MovedDeclarations, UsingDirectiveWitnessIndex, UsingDirectiveWitnesses,
+};
 use slip_kiln::kiln::pp::{Origin, PpRecord};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::ranges::unit_order;
@@ -26,8 +29,8 @@ use slip_kiln::written::{DetailedRef, DirectivePath, Lookup, all_dependent_names
 use slip_model::Digest;
 use slip_model::migrate::{
     AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX, DirectiveEntry, DirectiveScope,
-    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact, MigrateRule,
-    TokenTier,
+    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectiveWitnessRecord,
+    DirectivesFact, MigrateRule, TokenTier,
 };
 use slip_model::transform::FileClass;
 
@@ -44,6 +47,118 @@ pub(super) struct DirectivesSurveyOutput {
     pub aliases: BTreeMap<Vec<u8>, AliasesFact>,
     /// Number of token-table passes made for this translation unit (must always be 1).
     pub directive_table_passes: u64,
+    /// WP-255: the recorded directives by Kiln's witness answer, `exact` or
+    /// `unknown`, and the unknown ones by each reason of their gaps
+    /// (`m4.survey.udir_witness.*`).
+    pub witness_counts: BTreeMap<String, u64>,
+}
+
+/// WP-255: the moved set of Kiln's witness index, every declaration under `--from`,
+/// namespaces included (Kiln compares by first declaration); empty when the unit
+/// records no directive.
+fn witness_moved_set(
+    ast: &Ast,
+    udir_decls: &[UdirDeclEntry],
+    ns_cache: &mut NsCache<'_>,
+) -> Vec<DeclId> {
+    if udir_decls.is_empty() {
+        return Vec::new();
+    }
+    ast.decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.get(d).kind() != DeclKind::TranslationUnit && ns_cache.under_from(ast, d)
+        })
+        .collect()
+}
+
+/// Kiln's answer for directive `d` (WP-255), each witness by the unit key or the
+/// canonical namespace path of the moved declaration it denotes (`unkeyed` for
+/// neither).
+fn witness_record(
+    index: &mut UsingDirectiveWitnessIndex<'_>,
+    unit: &Unit<'_>,
+    d: DeclId,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> DirectiveWitnessRecord {
+    match index.query(d) {
+        UsingDirectiveWitnesses::Exact(list) => exact_witness_record(
+            list.iter().map(|w| w.moved),
+            unit.ast(),
+            unit.sm(),
+            keys,
+            params,
+            ns_cache,
+            file_cache,
+        ),
+        unknown @ UsingDirectiveWitnesses::Unknown(_) => {
+            let reasons = slip_kiln::directive_witnesses::gap_reasons(&unknown);
+            DirectiveWitnessRecord::Unknown { reasons }
+        }
+    }
+}
+
+/// An exact answer's record (WP-255): each moved declaration a witness denotes, by
+/// its unit key or canonical namespace path. A namespace alias, a declaration whose
+/// unit has no key, and one whose text no unit holds are `unkeyed`.
+fn exact_witness_record(
+    moved: impl IntoIterator<Item = DeclId>,
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> DirectiveWitnessRecord {
+    let mut found_keys: BTreeSet<Digest> = BTreeSet::new();
+    let mut namespaces: BTreeSet<Vec<Vec<u8>>> = BTreeSet::new();
+    let mut unkeyed = false;
+    for m in moved {
+        match ast.decls.get(m).kind() {
+            DeclKind::Namespace => {
+                let path = ns_cache
+                    .canonical_path(ast, m)
+                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, m));
+                if path.is_empty() {
+                    unkeyed = true;
+                } else {
+                    namespaces.insert(path);
+                }
+            }
+            DeclKind::NamespaceAlias => unkeyed = true,
+            _ => match unit_holding(ast, keys, params, m) {
+                Holder::Unit(u) => match unit_key_why(ast, sm, keys, file_cache, u) {
+                    Ok(key) => {
+                        found_keys.insert(key);
+                    }
+                    Err(_) => unkeyed = true,
+                },
+                Holder::Text | Holder::Outside => unkeyed = true,
+            },
+        }
+    }
+    DirectiveWitnessRecord::Exact {
+        keys: found_keys.into_iter().collect(),
+        namespaces: namespaces.into_iter().collect(),
+        unkeyed,
+    }
+}
+
+/// `m4.survey.udir_witness.{exact,unknown}` and `m4.survey.udir_witness.gap.<reason>`.
+fn count_witnesses(record: &DirectiveWitnessRecord, counts: &mut BTreeMap<String, u64>) {
+    let mut bump = |name: String| *counts.entry(name).or_default() += 1;
+    match record {
+        DirectiveWitnessRecord::Exact { .. } => bump("m4.survey.udir_witness.exact".to_owned()),
+        DirectiveWitnessRecord::Unknown { reasons } => {
+            bump("m4.survey.udir_witness.unknown".to_owned());
+            for r in reasons {
+                bump(format!("m4.survey.udir_witness.gap.{}", r.name()));
+            }
+        }
+    }
 }
 
 /// The first row whose directive path Kiln could not verify (`FailClosed`, Kiln
@@ -540,9 +655,20 @@ pub(super) fn collect(
         ));
     }
 
+    // 3c. WP-255: Kiln's witnesses of each recorded directive, with every declaration
+    //     under `--from` as the moved set: U1 reads which of them move once the stay
+    //     set has converged.
+    let mut witness_counts: BTreeMap<String, u64> = BTreeMap::new();
+    let moved = witness_moved_set(ast, &udir_decls, ns_cache);
+    let mut witness_index = (!udir_decls.is_empty())
+        .then(|| UsingDirectiveWitnessIndex::new(ast, sm, MovedDeclarations::Decls(&moved)));
+
     // 4. Build `DirectivesFact` per owned file (O(D_dir log T) via binary search on `table_locs`).
     let mut dirs_by_file: BTreeMap<Vec<u8>, BTreeMap<(u64, u64), DirectiveEntry>> = BTreeMap::new();
     for (d, target_path, file, file_offset) in udir_decls {
+        let Some(index) = witness_index.as_mut() else { break };
+        let witnesses = witness_record(index, unit, d, keys, &mut params, ns_cache, file_cache);
+        count_witnesses(&witnesses, &mut witness_counts);
         let loc = ast.decls.get(d).loc();
         let unit_pos = table_locs.partition_point(|&tl| unit_order(sm, tl, loc).is_lt()) as u64;
         let nominated =
@@ -573,6 +699,7 @@ pub(super) fn collect(
                 before_nested_sample,
                 has_more_before_nested,
                 before_nested_unkeyed,
+                witnesses,
             },
         );
     }
@@ -639,7 +766,13 @@ pub(super) fn collect(
         })
         .collect();
 
-    Ok(DirectivesSurveyOutput { directives, directive_table, aliases, directive_table_passes })
+    Ok(DirectivesSurveyOutput {
+        directives,
+        directive_table,
+        aliases,
+        directive_table_passes,
+        witness_counts,
+    })
 }
 
 fn push_unique(map: &mut HashMap<DeclId, Vec<DeclId>>, key: DeclId, val: DeclId) {
@@ -1082,5 +1215,169 @@ fn classify_token_tier(
         }
         Origin::Imported { .. } => TokenTier::Tier2ReadOnly,
         Origin::Made { .. } | Origin::Unknown => TokenTier::Tier3OrX,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_digest::query::{NoKey, NoUnitId};
+    use slip_kiln::ParseOptions;
+    use slip_kiln::kiln::source::FileId;
+    use slip_kiln::tree::Tree;
+    use slip_model::transform::Ownership;
+
+    use super::*;
+
+    /// Parses `src` as `main.cpp` (C++20, written references kept) and runs `f` on it
+    /// with the survey's caches under `legacy => acme`; `f` gets the record of an
+    /// exact answer whose moved declarations are the ones given.
+    fn with_records<R: Send>(
+        tag: &str,
+        src: &str,
+        f: impl FnOnce(
+            &Ast,
+            &mut Keys<'_>,
+            &mut Option<HashMap<DeclId, DeclId>>,
+            &mut dyn FnMut(&[DeclId], &mut Keys<'_>) -> DirectiveWitnessRecord,
+        ) -> R
+        + Send,
+    ) -> R {
+        let exe = std::env::current_exe().unwrap();
+        let tree = Tree::new(exe.parent().unwrap(), tag, &[("main.cpp", src.as_bytes())]).unwrap();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        let mut o = ParseOptions::default();
+        o.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, got) = tree
+            .parse(&obs, &o, |unit| {
+                assert_eq!(unit.errors(), 0, "{tag}: parse errors");
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let sp = |_: FileId| Vec::new();
+                let input = slip_digest::Input { ast, sm, subject_path: &sp, inclusions: None };
+                let mut keys = Keys::new(&input);
+                let mut params = None;
+                let mut ns_cache = NsCache::new(&rule);
+                let ownership =
+                    Ownership { owned: Vec::new(), readonly: Vec::new(), rebuilt: Vec::new() };
+                let mut file_cache = FileCache::new(&ownership, &sp);
+                let mut record_params = None;
+                let mut record = |moved: &[DeclId], keys: &mut Keys<'_>| {
+                    exact_witness_record(
+                        moved.iter().copied(),
+                        ast,
+                        sm,
+                        keys,
+                        &mut record_params,
+                        &mut ns_cache,
+                        &mut file_cache,
+                    )
+                };
+                f(ast, &mut keys, &mut params, &mut record)
+            })
+            .unwrap();
+        got.unwrap()
+    }
+
+    /// The first declaration of kind `kind` whose display name is `name`.
+    fn named(ast: &Ast, kind: DeclKind, name: &str) -> DeclId {
+        ast.decls
+            .ids()
+            .find(|&d| ast.decls.get(d).kind() == kind && slip_digest::display_name(ast, d) == name)
+            .unwrap_or_else(|| panic!("no {kind:?} {name}"))
+    }
+
+    fn exact(
+        keys: usize,
+        namespaces: &[&[&str]],
+        unkeyed: bool,
+    ) -> (usize, Vec<Vec<Vec<u8>>>, bool) {
+        let namespaces =
+            namespaces.iter().map(|p| p.iter().map(|c| c.as_bytes().to_vec()).collect()).collect();
+        (keys, namespaces, unkeyed)
+    }
+
+    /// A record's shape: the number of keys, the namespaces, `unkeyed`.
+    fn shape(r: &DirectiveWitnessRecord) -> (usize, Vec<Vec<Vec<u8>>>, bool) {
+        match r {
+            DirectiveWitnessRecord::Exact { keys, namespaces, unkeyed } => {
+                (keys.len(), namespaces.clone(), *unkeyed)
+            }
+            DirectiveWitnessRecord::Unknown { .. } => panic!("an exact answer's record: {r:?}"),
+        }
+    }
+
+    /// WP-255 (`spec/migrate.md` kind 21, `witnesses`): a witness whose moved
+    /// declaration no unit's text holds (a closure of a namespace's own text,
+    /// [`Holder::Text`]) or only the translation unit's text holds
+    /// ([`Holder::Outside`]) is recorded `unkeyed`, never dropped, so U1 keeps its
+    /// refusal. No fixture reaches these arms: a lookup through a directive finds a
+    /// namespace member, whose unit is never a closure. The record is built here from
+    /// the closures themselves, with a namespace witness as the keyed control.
+    #[test]
+    fn wp255_text_and_outside_witnesses_are_unkeyed() {
+        let src = "namespace legacy {
+namespace sub { int g(); }
+static_assert([] { return true; }());
+}
+static_assert([] { return true; }());
+";
+        let got =
+            with_records("wp255_text_and_outside_witnesses", src, |ast, keys, params, record| {
+                let (mut text, mut outside) = (None, None);
+                for c in ast.decls.ids().filter(|&d| ast.closure_lambda(d).is_some()) {
+                    match unit_holding(ast, keys, params, c) {
+                        Holder::Text => text = text.or(Some(c)),
+                        Holder::Outside => outside = outside.or(Some(c)),
+                        Holder::Unit(_) => {}
+                    }
+                }
+                let sub = named(ast, DeclKind::Namespace, "legacy::sub");
+                let text = text.expect("a closure of the namespace's text");
+                let outside = outside.expect("a closure of the translation unit's text");
+                [vec![sub], vec![text], vec![outside], vec![sub, text]]
+                    .map(|m| shape(&record(&m, keys)))
+            });
+        let sub: &[&str] = &["legacy", "sub"];
+        assert_eq!(got[0], exact(0, &[sub], false), "the keyed control");
+        assert_eq!(got[1], exact(0, &[], true), "Holder::Text");
+        assert_eq!(got[2], exact(0, &[], true), "Holder::Outside");
+        assert_eq!(got[3], exact(0, &[sub], true), "Holder::Text beside a namespace");
+    }
+
+    /// WP-255 review finding: a witness whose unit has no unit key (here a
+    /// content-keyed unit, a `static_assert` under `--from`; an indeterminate key
+    /// takes the same arm) is recorded `unkeyed`, never dropped. The test first
+    /// asserts that the unit really has no key; a function with a key is the control.
+    #[test]
+    fn wp255_a_witness_unit_without_a_key_is_unkeyed() {
+        let src = "namespace legacy {
+int g();
+static_assert(sizeof(int) > 0);
+}
+";
+        let got = with_records("wp255_unit_without_a_key", src, |ast, keys, params, record| {
+            let g = named(ast, DeclKind::Function, "legacy::g()");
+            let sa = ast
+                .decls
+                .ids()
+                .find(|&d| ast.decls.get(d).kind() == DeclKind::StaticAssert)
+                .expect("the static_assert");
+            for (d, keyed) in [(g, true), (sa, false)] {
+                let Holder::Unit(u) = unit_holding(ast, keys, params, d) else {
+                    panic!("{d:?} is held by a unit")
+                };
+                let id = keys.unit_id(u);
+                if keyed {
+                    assert!(id.is_ok(), "{id:?}");
+                } else {
+                    assert_eq!(id, Err(NoUnitId::Key(NoKey::ContentKeyed)));
+                }
+            }
+            [vec![g], vec![sa], vec![g, sa]].map(|m| shape(&record(&m, keys)))
+        });
+        assert_eq!(got[0], exact(1, &[], false), "the keyed control");
+        assert_eq!(got[1], exact(0, &[], true), "a content-keyed unit");
+        assert_eq!(got[2], exact(1, &[], true), "beside a keyed unit");
     }
 }
