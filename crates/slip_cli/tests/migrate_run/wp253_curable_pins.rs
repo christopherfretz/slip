@@ -145,6 +145,50 @@ fn wp253_shadow_name_written_by_a_macro_is_retried() {
     );
 }
 
+/// A using-declarator written as a whole macro argument
+/// (`USING(legacy::detail::combine)`) is read at tier 1 and refused
+/// `crossing`, with no `macro_body` refusal anywhere. `combine(a, b)` in the
+/// moving template trusts its shadow, is refused `shadow_declined` and is
+/// retried, not pinned (`spec/migrate.md` §11.4 A-applied: `crossing` is an
+/// editability refusal). Round 1 pins only the target; round 2 keeps the
+/// argument as written and moves the rest.
+#[test]
+fn wp253_shadow_name_trusting_a_crossing_declarator_is_retried() {
+    let root = test_root("wp253-crossing");
+    let src = "#define USING(n) using n;\n\
+               namespace legacy {\nnamespace detail {\n\
+               template<class E> E combine(E a, E b) { return E(int(a) & int(b)); }\n}\n\
+               USING(legacy::detail::combine)\n\
+               enum class Flags { A = 1, B = 2 };\n\
+               template<class T> struct Map {\n  T v;\n  \
+               bool has(Flags a, Flags b) const { return int(combine(a, b)) != 0; }\n};\n}\n\
+               int main() { legacy::Map<int> m{1}; \
+               return m.has(legacy::Flags::A, legacy::Flags::B); }\n";
+    let summary = run_with_options(&root, "4", src, "", &[], &[]);
+    assert_complete(&summary);
+    let rounds = rounds(&summary);
+    assert_eq!(rounds.len(), 2, "{summary:?}");
+    let reasons = site_reasons(&root, 1);
+    assert_eq!(reasons, ["crossing", "shadow_declined"], "{reasons:?}");
+    let crossing = sites_of(&root, 1, "crossing");
+    let [declarator] = crossing.as_slice() else { panic!("one crossing site: {crossing:?}") };
+    assert!(declarator.contains("\tlegacy::detail::combine\t"), "{declarator}");
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "pins_added"), Some(1), "{summary:?}");
+    assert_eq!(pin_classes(&root, 1), ["crossing"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("namespace legacy { namespace detail { template<class E> E combine"));
+    assert!(!patch.contains("-USING(legacy::detail::combine)"), "{patch}");
+    assert!(patch.contains("+int main() { acme::Map<int> m{1}; return m.has(acme::Flags::A"));
+    wp343_compile_image(
+        "wp253-crossing",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
 /// A dependent `a & b` whose candidates come through two using-declarations:
 /// one refused `macro_body` (captured), the other refused
 /// `declarator_placement_unknown` (its target is itself introduced by a
