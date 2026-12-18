@@ -3117,3 +3117,6 @@ int use() { return marker() + keep(); }
 
 #[path = "migrate_run/pin_adoption.rs"]
 mod pin_adoption;
+
+#[path = "migrate_run/zz_wp266_gate_adopted.rs"]
+mod zz_wp266_gate_adopted;
