@@ -3,6 +3,9 @@
 //! definition, under one definition witness; otherwise they refuse `macro_body`
 //! as before. The five shapes are reduced from LLVM's `BitmaskEnum.h`,
 //! `Registry.h`, `YAMLTraits.h`, `DemangleConfig.h` and `PassSupport.h`.
+//! Registry, YAML and `PassSupport.h` are refused on `main`; the
+//! `BitmaskEnum.h` and `DemangleConfig.h` shapes land on `main` as well and are
+//! kept as regression tests.
 use super::*;
 
 /// One `migrate run` (legacy -> acme) over `files` (owned `src/`, read-only
@@ -216,6 +219,9 @@ fn wp258_yaml_body_opening_is_renamed_for_every_unit() {
 /// and the members follow in file text. Every observer certifies the
 /// `#define`'s rename, but Rule M applies (a file-text mover in the body), and
 /// Rule H defers to it: the definition is kept and the header file is cut.
+///
+/// A regression test, not a flip: `main` lands this shape the same way (Rule
+/// M). It guards Rule H against preempting Rule M.
 #[test]
 fn wp258_demangle_namespace_begin_keeps_its_definition_under_rule_m() {
     let patch = admitted(
@@ -265,6 +271,10 @@ fn wp258_a_redefined_init_pass_stays_refused() {
 
 /// `BitmaskEnum.h`: operator using-declarations in a body (WP-373's checked
 /// using path), counted at tier 2.
+///
+/// A regression test, not a flip: `main` lands this reduced shape the same
+/// way. (The corpus's `BitmaskEnum.h` refusal is `shadow_declined`, a class
+/// this package does not change.)
 #[test]
 fn wp258_bitmask_using_declarations_are_respelled_in_the_body() {
     let patch =

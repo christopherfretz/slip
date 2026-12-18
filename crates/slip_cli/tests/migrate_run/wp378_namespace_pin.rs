@@ -170,6 +170,38 @@ fn wp378_instantiation_in_a_macro_pins_units_and_the_run_completes() {
     );
 }
 
+/// WP-378's coverage on the path WP-258 keeps refused: `INST` is also expanded
+/// inside `other`, where its `legacy` opens `other::legacy`, so no observer's
+/// rename of the `#define` is certified and the macro-written opening refuses
+/// `macro_body`. As before WP-258, round 1 pins `legacy::R` (the unit the
+/// explicit instantiation's names find), never the namespace `legacy`, with no
+/// `pin none`; the run completes refusal-free, the `#define` unedited, and
+/// Clang and `slip verify` accept the image.
+#[test]
+fn wp378_instantiation_in_a_refused_macro_opening_pins_units() {
+    let own = "#pragma once\nnamespace legacy {\n\
+        template<class T> struct R { static T* h; typedef T type; typedef T node; };\n\
+        struct G {};\nusing GR = R<G>;\n}\n\
+        namespace other { namespace legacy {\n\
+        template<class T> struct R { static T* h; typedef T type; typedef T node; }; } }\n\
+        #define INST(C) namespace legacy { \\\n\
+        template<class T> T* R<T>::h = nullptr; \\\n\
+        template C::node* R<C::type>::h; }\n";
+    let a = "#include \"own.h\"\nusing namespace legacy;\nINST(GR)\n\
+        namespace other { INST(::legacy::GR) }\n\
+        int user() { return R<G>::h ? 1 : 0; }\n";
+    let tag = "wp378-inst-refused";
+    let (root, summary, pins) = wp378_run_in(tag, own, a, None, "");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(wp378_none_causes(&summary, 1), (None, None), "{summary:?}");
+    assert_eq!(pins[0].lines().filter(|l| l.starts_with("pin\t")).count(), 1, "{}", pins[0]);
+    let sites: Vec<&str> = pins[0].lines().filter(|l| l.starts_with("site\t")).collect();
+    assert!(sites.iter().any(|l| l.starts_with("site\tsite_refused\tmacro_body\t")), "{}", pins[0]);
+    assert!(sites.iter().all(|l| l.contains("\tlegacy::R\tpins=1\t")), "{}", pins[0]);
+    let patch = wp389_judge(tag, &root);
+    assert!(!patch.contains("+#define INST(C) namespace acme"), "{patch}");
+}
+
 /// The `site` lines of round `n`'s pin explanation that name `unit`, in `file`
 /// (`a.cpp` or `own.h`).
 fn wp378_sites_in<'a>(pins: &'a [String], n: usize, unit: &str, file: &str) -> Vec<&'a str> {

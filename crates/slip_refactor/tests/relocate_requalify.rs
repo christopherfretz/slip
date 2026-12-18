@@ -197,6 +197,7 @@ fn judge_sidecar_uses_exact_owned_plain_sites_without_changing_claims() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     };
     let mut seen = run_with_judge_sites(&c, true);
     let claims = seen.pop().unwrap().claims.unwrap();
@@ -326,6 +327,10 @@ struct Case<'a> {
     /// Written names (`<line>:<text>`, as [`RowView`] shows them) whose claim the
     /// requalifier declines by hand (WP-249 FU-1: `write_claims_declining`).
     decline: &'a [&'a str],
+    /// `(file, alias)`: the claim pass reads the case file `file` at the path
+    /// `alias` (relative to the tree) instead of its real path, as if Slip's
+    /// subject path for it were another file's.
+    claim_alias: Option<(&'a str, &'a str)>,
 }
 
 fn line_of(unit: &Unit<'_>, loc: Loc) -> (String, u32) {
@@ -384,16 +389,23 @@ fn failed_survey(e: String) -> Seen {
     }
 }
 
+/// How [`observe`] runs the claim pass: the declined anchors, whether it collects
+/// judge sites, and the `(real path, alias)` it reads a file at (`Case::claim_alias`).
+type ClaimPass<'a> = (&'a [String], bool, Option<&'a (Vec<u8>, Vec<u8>)>);
+
 fn observe(
     unit: &Unit<'_>,
     own: &Ownership,
     basis: &Basis,
     r: &MigrateRule,
     plants: &[(String, String)],
-    decline: &[String],
-    collect_judge_sites: bool,
+    (decline, collect_judge_sites, claim_alias): ClaimPass<'_>,
 ) -> Seen {
     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+    let claim_sp = |f: FileId| match (sp(f), claim_alias) {
+        (path, Some((real, alias))) if path == *real => alias.clone(),
+        (path, _) => path,
+    };
     let sites = Sites::new(unit, own);
     let fref = |f: FileId| sites.file_ref(f);
     let survey = match survey_unit(unit, r, own, &basis.0, &basis.1, &fref, &sp) {
@@ -401,7 +413,7 @@ fn observe(
         Err(e) => return failed_survey(e),
     };
     let census = census_unit(unit, r, own, &basis.0, &basis.1, &fref, &sp).map(|_| ());
-    let claims = claims_of(unit, own, basis, r, &fref, &sp, (decline, collect_judge_sites));
+    let claims = claims_of(unit, own, basis, r, &fref, &claim_sp, (decline, collect_judge_sites));
 
     // π of every declaration with an extent, through the public world.
     let builder = plan(unit, own, basis, r, &fref, &sp, true);
@@ -865,6 +877,10 @@ fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
     let plants: Vec<(String, String)> =
         c.plants.iter().map(|&(n, s)| (n.to_owned(), s.to_owned())).collect();
     let decline: Vec<String> = c.decline.iter().map(|&d| d.to_owned()).collect();
+    let claim_alias = c.claim_alias.map(|(file, alias)| {
+        let real = std::fs::canonicalize(tree.root().join(file)).unwrap();
+        (real.to_string_lossy().into_owned().into_bytes(), format!("{root}/{alias}").into_bytes())
+    });
     let inc = format!("-I{root}");
     let observers: Vec<_> = c.mains.iter().map(|m| tree.observer(m, "c++20", &[&inc])).collect();
     let policy = Policy::parse(c.policy).unwrap();
@@ -909,6 +925,7 @@ fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
         let from_c = from.clone();
         let plants_c = plants.clone();
         let decline_c = decline.clone();
+        let alias_c = claim_alias.clone();
         let (_, seen) = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
@@ -923,8 +940,7 @@ fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
                         &basis_c,
                         &rule_from(&from_c),
                         &plants_c,
-                        &decline_c,
-                        collect_judge_sites,
+                        (&decline_c, collect_judge_sites, alias_c.as_ref()),
                     )
                 })
             })
@@ -1000,6 +1016,7 @@ fn one_as(
         wraps: Wraps::Wired,
         whole,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap()
@@ -1048,6 +1065,7 @@ fn many_as(
         wraps: Wraps::Wired,
         whole,
         decline: &[],
+        claim_alias: None,
     })
 }
 
@@ -1570,6 +1588,7 @@ fn rq_survey_waives_unplanned_refusal_census_does_not() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap();
@@ -1615,6 +1634,7 @@ fn rq_counters_and_shared_header_tally() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     });
     let mut tally = ContestTally::default();
     for s in &seen {
@@ -1761,6 +1781,7 @@ fn rq_name_anchor_include_order() {
             wraps: Wraps::Wired,
             whole: false,
             decline: &[],
+            claim_alias: None,
         })
     };
     for (name, readonly, d_wants) in
@@ -1831,6 +1852,7 @@ fn rq_contest_from_h_violating_forward_decl() {
             // `fwd.h`'s mixed root renamed whole: its `S` breaks H.
             whole: true,
             decline: &[],
+            claim_alias: None,
         });
         let mut tally = ContestTally::default();
         for s in &seen {
@@ -1913,6 +1935,7 @@ fn rq_world_unplaced_replace_fails_closed() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap();
@@ -1942,6 +1965,7 @@ fn rq_world_unplaced_replace_fails_closed() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap();
@@ -2217,6 +2241,7 @@ fn rq_side_text_two_component_rule() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap();
@@ -2250,6 +2275,7 @@ fn rq_row_class_rebuilt_file() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap();
@@ -2276,6 +2302,7 @@ fn case(name: &str, files: &[(&str, &str)], from: &str, plants: &[(&str, &str)])
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap()
@@ -3490,6 +3517,7 @@ fn unwired(name: &str, files: &[(&str, &str)], mains: &[&str]) -> Vec<Seen> {
         wraps: Wraps::Unwired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
 }
 
@@ -4136,6 +4164,7 @@ fn rq_waived_root_contest_not_refusal_free() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     });
     let d = dumps(&seen);
     assert!(seen.iter().all(|s| !s.refused), "{d}");
@@ -4647,6 +4676,7 @@ fn rq_udir_block_chain_capture_refused_stay_not_honoured() {
         wraps: Wraps::Unwired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap();
@@ -5839,6 +5869,7 @@ fn one_declining(
         wraps: Wraps::Wired,
         whole: false,
         decline,
+        claim_alias: None,
     })
     .pop()
     .unwrap()
@@ -6015,6 +6046,52 @@ fn rq_t2_macro_body_rooted_refusal_pins_found_only() {
     assert!(!c.pins.iter().any(|p| p.contains("use")), "the holder is pinned: {c:?}");
 }
 
+/// WP-258: `PassSupport.h`'s `legacy::` before a pasted declarator-id, written in
+/// an owned replacement list (`def.h`). Kiln's placement certificate admits the
+/// copy, and its witness names the `#define` in the site's file before the
+/// site, so the landing is the unrooted tier-2 `replace`
+/// (`m4.rq.t2.certified_declarator`). When Slip names the site's file by
+/// another path than the file Kiln's witness names (the claim pass reads
+/// `def.h` at `elsewhere/def.h`), the witness does not hold the site and the
+/// landing stays refused `declarative`.
+#[test]
+fn rq_wp258_body_declarator_witness_must_name_the_sites_file() {
+    let def = "#pragma once\n#define INIT_PASS(name) void legacy::initialize##name##Pass(int) {}\n";
+    let a = "#include \"def.h\"\nnamespace legacy {\nvoid initializeFooPass(int);\n}\n\
+             INIT_PASS(Foo)\nvoid init_all() { legacy::initializeFooPass(0); }\n";
+    let files = [("def.h", def), ("a.cpp", a)];
+    let case = |name, claim_alias| Case {
+        name,
+        files: &files,
+        readonly: None,
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+        claim_alias,
+    };
+    let s = run(&case("rq-wp258-declarator", None)).pop().unwrap();
+    let d = dump(&s);
+    let c = s.claim("def.h", "legacy");
+    assert_eq!((c.stance, c.image.as_str(), c.tiers), (Stance::Replace, "acme", 4), "{c:?}\n{d}");
+    assert_eq!(s.claim_counters().get("m4.rq.t2.certified_declarator"), Some(&1), "{d}");
+    assert_eq!(s.claim_counters().get("m4.rq.t2.declarative"), None, "{d}");
+
+    let s = run(&case("rq-wp258-declarator-elsewhere", Some(("def.h", "elsewhere/def.h"))))
+        .pop()
+        .unwrap();
+    let d = dump(&s);
+    let c = s.claim("def.h", "legacy");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::MacroBody), "{c:?}\n{d}");
+    assert_eq!(s.claim_counters().get("m4.rq.t2.certified_declarator"), None, "{d}");
+    assert_eq!(s.claim_counters().get("m4.rq.t2.declarative"), Some(&1), "{d}");
+}
+
 /// The owned twin of `rq_t2_macro_body_rooted_refusal_pins_found_only`: the
 /// replacement list is tier-2 text, one rung-3 `replace` of it, tier bit 2.
 #[test]
@@ -6151,6 +6228,7 @@ fn rq_x_rebuilt_reference_refuses_rebuilt() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap();
@@ -6239,6 +6317,7 @@ fn rq_r4_inline_root_the_name_passes_refuses() {
             wraps: Wraps::Wired,
             whole: false,
             decline: &[],
+            claim_alias: None,
         })
         .pop()
         .unwrap()
@@ -7310,6 +7389,7 @@ fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str) -> Seen {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
+        claim_alias: None,
     })
     .pop()
     .unwrap()

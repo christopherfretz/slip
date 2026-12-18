@@ -840,6 +840,37 @@ fn sf_b2_nested_opening_read_under_two_views_fails_closed() {
     );
 }
 
+/// WP-258 (SF-B2 under Rule H): a member-level basis refusal inside a root the
+/// fold renames at its `#define` (kind 43: `DEF` writes the root whole, so
+/// Rule M has no file-text mover to cut at) is one `plan_blocks` does not plan.
+/// The certified header rename fails the run closed as a file-text rename does
+/// (`unplanned_refusal`), never dropping the refusal.
+#[test]
+fn wp258_a_member_refusal_in_a_certified_macro_root_fails_closed() {
+    let src = "#define DEF namespace legacy { inline int f() { return 1; } inline int g() { return 2; } }\n\
+               DEF\nint u() { return legacy::f(); }\n";
+    let renamed = |part: &FileBasisPart| {
+        part.extensions.iter().any(|r| r.kind == BASIS_FILE_EXT_MACRO_HEADER_RENAMES)
+    };
+    let (_plan_scratch, _plan_tree, plan) = plan_patched("wp258-member-baseline", src, |part| {
+        assert!(renamed(part), "{part:?}");
+    });
+    plan.unwrap();
+    let (_err_scratch, _err_tree, err) = plan_patched("wp258-member-refused", src, |part| {
+        assert!(renamed(part), "{part:?}");
+        let b = &mut part.blocks[0];
+        let lo = b.body_lo + 1;
+        b.refusals = vec![BlockRefusal {
+            lo,
+            hi: lo + 1,
+            kind: BlockRefusalKind::MacroBody,
+            pins: Vec::new(),
+        }];
+    });
+    let err = err.unwrap_err();
+    assert!(err.starts_with("unplanned_refusal: ") && err.contains("refuse(macro_body)"), "{err}");
+}
+
 #[test]
 fn sf_b2_refusals_inside_a_root_that_is_not_renamed_wait() {
     // A header root refused at its opening (`include_split`, two views) holds a nested
@@ -6491,6 +6522,62 @@ fn k3_one_macro_writing_the_root_and_a_nested_opening_refuses_both() {
     let files = [("m.h", m), ("a.cpp", "#include \"m.h\"\nBOTH(int)\n")];
     let lp = pin_loop("m-both", &rule(), "", &files, None);
     assert_renamed_in_one_round("m-both", &lp, &files);
+}
+
+/// WP-258: one owned root opening (`x.h`'s `BEGIN`) whose name comes from two
+/// `#define`s in one file, by unit: `b.cpp` (`-DALT` in effect) expands the
+/// first, `a.cpp` the second. Kiln certifies the first in `b.cpp`; `a.cpp`
+/// includes an identical redefinition of the second after its expansion, so
+/// Kiln gives `a.cpp` no certificate (`MacroRedefined`). The basis lists one
+/// token for the opening (kind 43), and a unit votes the header rename only at
+/// exactly that token: `a.cpp`'s token does not ride on the first token's
+/// certificate (renaming it would make `again.h`'s redefinition differ,
+/// [cpp.replace.general]/2). The opening refuses `macro_body` and the pinned
+/// run keeps every file.
+#[test]
+fn wp258_a_header_token_another_token_certifies_is_not_renamed() {
+    let m = "#pragma once\n#ifdef ALT\n#define BEGIN namespace legacy {\n#else\n\
+             #define BEGIN  namespace legacy {\n#endif\n";
+    let x = "#pragma once\n#include \"m.h\"\nBEGIN constexpr int f() { return 1; } }\n";
+    let again = "#define BEGIN  namespace legacy {\n";
+    let a = "#include \"x.h\"\n#include \"again.h\"\nstatic_assert(legacy::f() == 1);\n";
+    let b = "#define ALT\n#include \"x.h\"\nstatic_assert(legacy::f() == 1);\n";
+    let files = [("m.h", m), ("x.h", x), ("again.h", again), ("a.cpp", a), ("b.cpp", b)];
+    let lp = pin_loop("wp258-two-tokens", &rule(), "", &files, None);
+    assert_refused_then_kept(
+        "wp258-two-tokens",
+        &lp,
+        &["refuse(macro_body) x.h:3:1 pin legacy::f()"],
+        &files,
+        None,
+    );
+}
+
+/// WP-258: the reading guard leaves out a nested `whole_macro_nested` role row
+/// only under a certified header rename. `BOTH` (the `m-both` shape) is also
+/// expanded inside `other`, where its `legacy` opens `other::legacy`, so no
+/// rename is certified, and the root still refuses `include_split` (the
+/// incomplete nested row) beside `macro_body`, as before WP-258.
+#[test]
+fn wp258_an_uncertified_whole_macro_nested_opening_still_refuses_include_split() {
+    let m = "#pragma once\n\
+             #define BOTH(T) namespace legacy { namespace yaml { template <> struct Tr<T> {}; } }\n\
+             namespace legacy { namespace yaml { template <class T> struct Tr; } }\n\
+             namespace other { namespace legacy { namespace yaml { template <class T> struct Tr; } } }\n";
+    let a = "#include \"m.h\"\nBOTH(int)\nnamespace other { BOTH(int) }\n";
+    let files = [("m.h", m), ("a.cpp", a)];
+    let lp = pin_loop("wp258-m-both-other", &rule(), "", &files, None);
+    assert_refused_then_kept(
+        "wp258-m-both-other",
+        &lp,
+        &[
+            "refuse(include_split) a.cpp:2:1 pin legacy::yaml::Tr<int>",
+            "refuse(macro_body) a.cpp:2:1 pin legacy::yaml::Tr<int>",
+            "refuse(macro_body) m.h:2:72 pin legacy::yaml::Tr<int>, legacy::yaml::Tr",
+        ],
+        &files,
+        None,
+    );
 }
 
 /// Re-check l finding 5 (mutant R3): the name of a definition whose two ends
