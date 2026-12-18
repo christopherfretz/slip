@@ -816,6 +816,22 @@ When Kiln cannot form the projection, the ordinary paired decision
 applies. Kiln WP-5219 tracks semantic reopenings and exact-site answers
 before a disjoint refusing opening.
 
+The projection reads the plan's own edits of written directives (Kiln
+WP-5432, client respellings): each directive of the after-image set that
+the plan retargets is given to Kiln as the plan writes it, with the
+canonical path of the moved part it must nominate. Kiln resolves each at
+its directive and reads every later lookup through it, directly or through
+an unnamed namespace's implicit directive, against that nomination. So a
+pair after a retargeted directive whose old nominee the split leaves
+undeclared there (a directive in an unnamed namespace that reaches no
+mover, before a stayers' opening) has its old leg answered instead of
+refused `old_leg_unproved`. A respelling Kiln refuses (one it already
+infers, a target its written path does not find at the directive, an
+unlisted copy of the same text) is dropped, and that directive is read by
+its text as before. A translation unit that also needs an old-root stub
+for another directive (WP-266, a later stayers' part) stays refused until
+Kiln can project stubs and respellings in one session.
+
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
 image compiles and calls it:

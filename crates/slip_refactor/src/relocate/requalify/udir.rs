@@ -39,7 +39,9 @@ use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::lookup::LookupKind;
 use slip_kiln::kiln::ast::names::DeclName;
-use slip_kiln::kiln::ast::ns_lookup::{NamespaceLookupAt, NsRef};
+use slip_kiln::kiln::ast::ns_lookup::{
+    NamespaceLookupAt, NsRef, NsViewError, SplitDirectiveRespelling, SplitSegment,
+};
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, QualStep, REF_INEXACT, REF_UNRESOLVED, RefRole, WrittenRefId,
 };
@@ -272,7 +274,8 @@ pub(super) fn refuse_unwritten_moved_targets(
             let view = projection.get_or_init(|| {
                 let [new_root] = rule.to.as_slice() else { return None };
                 let new_root = std::str::from_utf8(new_root).ok()?;
-                namespace_projection(unit, world, ast.symbols().intern(new_root))
+                let planned = PlannedSplit::default();
+                namespace_projection(unit, world, ast.symbols().intern(new_root), &planned)
             });
             if view.as_ref().is_some_and(|v| {
                 v.split_directive_respelling(d, &written, false).ok().flatten()
@@ -663,6 +666,8 @@ fn pair_edit(
 
 struct WrittenNomination {
     names: Vec<Symbol>,
+    /// Each name's token, as `names`.
+    parts: Vec<FileRange>,
     rooted: bool,
     whole: FileRange,
     leader: FileRange,
@@ -711,8 +716,10 @@ fn written_nomination(unit: &Unit<'_>, terminal: WrittenRefId) -> Option<Written
         first.lo
     };
     names.reverse();
+    ranges.reverse();
     Some(WrittenNomination {
         names,
+        parts: ranges,
         rooted,
         whole: FileRange { lo, hi: last.hi, ..first },
         leader: first,
@@ -746,7 +753,7 @@ fn retarget_matches_projection(
     edit: &UdirEdit,
 ) -> bool {
     let UdirEdit::Retarget { file, lo, hi, pieces, pair } = edit else { return false };
-    let Some(WrittenNomination { names, rooted, whole, leader }) =
+    let Some(WrittenNomination { names, rooted, whole, leader, .. }) =
         written_nomination(unit, terminal)
     else {
         return false;
@@ -903,14 +910,156 @@ fn prove_old_leg(
     })
 }
 
+/// One written directive the plan retargets, as the split projection reads it
+/// (Kiln WP-5432): its nomination as the plan writes it, and the canonical path
+/// of the moved part it must nominate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlannedRespelling {
+    directive: DeclId,
+    written: Vec<Symbol>,
+    rooted: bool,
+    target: Vec<Symbol>,
+}
+
+/// The plan's edits of written directives that the pair proofs' split
+/// projection reads (`spec/migrate.md` §2.2 U1, Kiln `spec/ast.md` "Client
+/// respellings of written directives"): each directive of the after-image set
+/// that the plan retargets, respelled as the plan writes it. Without them, a
+/// lookup through a retargeted directive whose old nominee the split leaves
+/// undeclared there is unanswerable, and a later pair's old leg is unproved.
+/// Kiln resolves each respelling at its directive and refuses one it cannot
+/// certify. That directive is then read by its text, as in a projection
+/// without respellings.
+#[derive(Debug, Default)]
+pub(super) struct PlannedSplit {
+    respellings: Vec<PlannedRespelling>,
+}
+
+impl PlannedSplit {
+    /// The respellings of `set`'s retargets (the directives whose edit is a
+    /// [`UdirEdit::Retarget`]) whose edit Kiln's records place on the
+    /// directive's written nomination.
+    fn of(
+        unit: &Unit<'_>,
+        rule: &MigrateRule,
+        set: &AfterImage,
+        ns_cache: &mut NsCache<'_>,
+    ) -> Self {
+        let ast = unit.ast();
+        let terminals = directive_targets(unit);
+        let mut respellings: Vec<_> = set
+            .iter()
+            .filter_map(|(&directive, applied)| {
+                let nomination = written_nomination(unit, *terminals.get(&directive)?)?;
+                let (written, rooted) = respelled_nomination(unit, &nomination, &applied.edit)?;
+                let path = ns_cache.canonical_path(ast, ast.using_target(directive)?)?;
+                let rest = path.strip_prefix(rule.from.as_slice())?;
+                let target = rule
+                    .to
+                    .iter()
+                    .chain(rest)
+                    .map(|c| Some(ast.symbols().intern(std::str::from_utf8(c).ok()?)))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(PlannedRespelling { directive, written, rooted, target })
+            })
+            .collect();
+        respellings.sort_unstable_by_key(|r| r.directive);
+        Self { respellings }
+    }
+
+    /// The split projection over `segments` with these respellings. A respelling
+    /// Kiln refuses is dropped and the projection is asked again (all of them,
+    /// when the refusal names a directive not listed, such as an unlisted copy of
+    /// the same text); `None` when Kiln cannot project the split at all.
+    pub(super) fn projection<'u>(
+        &self,
+        unit: &'u Unit<'u>,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+    ) -> Option<NamespaceLookupAt<'u, 'static>> {
+        let mut listed: Vec<&PlannedRespelling> = self.respellings.iter().collect();
+        loop {
+            let respellings: Vec<_> = listed
+                .iter()
+                .map(|r| SplitDirectiveRespelling {
+                    directive: r.directive,
+                    written: &r.written,
+                    rooted: r.rooted,
+                    target: &r.target,
+                })
+                .collect();
+            match NamespaceLookupAt::with_respelled_split_segments(
+                unit.ast(),
+                unit.sm(),
+                None,
+                segments,
+                new_root,
+                &[],
+                &respellings,
+            ) {
+                Ok(view) => return Some(view),
+                Err(NsViewError::InvalidDirectiveRespelling(conflict)) if !listed.is_empty() => {
+                    let before = listed.len();
+                    listed.retain(|r| r.directive != conflict.decl());
+                    if listed.len() == before {
+                        listed.clear();
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
+/// The nomination `nomination` reads after `edit`, a retarget that replaces a
+/// leading part of it (its `::` and first names), from the plan's pieces: an
+/// optional leading `::`, then names separated by `::`. `None` for another edit.
+fn respelled_nomination(
+    unit: &Unit<'_>,
+    nomination: &WrittenNomination,
+    edit: &UdirEdit,
+) -> Option<(Vec<Symbol>, bool)> {
+    let UdirEdit::Retarget { file, lo, hi, pieces, .. } = edit else { return None };
+    let (lo, hi) = (u32::try_from(*lo).ok()?, u32::try_from(*hi).ok()?);
+    let whole = nomination.whole;
+    let first = nomination.parts.first()?;
+    let replaced = nomination.parts.iter().position(|part| part.hi == hi)? + 1;
+    let keeps_root = nomination.rooted && lo != whole.lo;
+    if *file != whole.file || (lo != whole.lo && lo != first.lo) {
+        return None;
+    }
+    let mut lead = false;
+    let mut written = Vec::new();
+    let mut after_name = false;
+    for (i, piece) in pieces.iter().enumerate() {
+        match piece {
+            Piece::Literal(text) if text.as_slice() == b"::" && (after_name || i == 0) => {
+                lead |= i == 0;
+                after_name = false;
+            }
+            Piece::Identifier { text, .. } if !after_name => {
+                written.push(unit.ast().symbols().intern(std::str::from_utf8(text).ok()?));
+                after_name = true;
+            }
+            _ => return None,
+        }
+    }
+    if !after_name || (lead && keeps_root) {
+        return None;
+    }
+    written.extend_from_slice(&nomination.names[replaced..]);
+    Some((written, lead || keeps_root))
+}
+
 /// Rechecks the active pairs and the possible fallback refusals against the
-/// same exact opening projection. The new-only retarget is also checked at
-/// the written site.
+/// same exact opening projection, which reads the plan's retargets of written
+/// directives (`planned`). The new-only retarget is also checked at the
+/// written site.
 fn projected_pairs(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     world: &World<'_>,
-    set: &mut AfterImage,
+    (set, planned): (&mut AfterImage, &PlannedSplit),
     withheld: &AfterImage,
     fallen: &HashSet<DeclId>,
     absent_fallen: &mut Vec<(DeclId, Vec<Vec<u8>>)>,
@@ -933,7 +1082,8 @@ fn projected_pairs(
     }
     let ast = unit.ast();
     let old_root = ast.symbols().intern(old_root);
-    let Some(view) = namespace_projection(unit, world, ast.symbols().intern(new_root)) else {
+    let Some(view) = namespace_projection(unit, world, ast.symbols().intern(new_root), planned)
+    else {
         // Keep the ordinary pair when Kiln cannot project the full split.
         // Kiln WP-5219 covers semantic reopenings and exact-site answers
         // before a disjoint refusing opening.
@@ -1098,11 +1248,12 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 projected = true;
                 // First settle the existing pair demotions. The gate reads
                 // the active pair set, and the rows then use its decisions.
+                let planned = PlannedSplit::of(unit, rule, &set, ns_cache);
                 if projected_pairs(
                     unit,
                     rule,
                     world,
-                    &mut set,
+                    (&mut set, &planned),
                     &withheld,
                     &fallen,
                     &mut absent_fallen,
@@ -1189,6 +1340,204 @@ mod tests {
             })
             .unwrap();
         result.unwrap();
+    }
+
+    /// Parses `files` (the first is the observer's main file) and runs `check`
+    /// on the unit, which must have no errors.
+    fn parsed(tag: &str, files: &[(&str, &[u8])], check: impl FnOnce(&Unit<'_>) + Send) {
+        let scratch = Scratch::in_test_root_or_temp(tag).unwrap();
+        let tree = Tree::new(&scratch, "projection", files).unwrap();
+        let observer = tree.observer(files[0].0, "c++20", &["-fclang-compat=19"]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let (_, result) = tree
+            .parse(&observer, &opts, |unit| {
+                assert_eq!(unit.errors(), 0);
+                check(unit);
+            })
+            .unwrap();
+        result.unwrap();
+    }
+
+    /// The unit's written using-directives with their written nominations, in
+    /// file order, then by offset, then by declaration.
+    fn written_directives(unit: &Unit<'_>) -> Vec<(DeclId, WrittenNomination)> {
+        let mut out: Vec<_> = directive_targets(unit)
+            .into_iter()
+            .map(|(d, terminal)| (d, written_nomination(unit, terminal).unwrap()))
+            .collect();
+        out.sort_by_key(|(d, n)| (n.whole.file.index(), n.whole.lo, *d));
+        out
+    }
+
+    /// The moved split of the unit's first opening of `legacy`, whole.
+    fn first_legacy_moved(unit: &Unit<'_>) -> [SplitSegment; 1] {
+        use slip_kiln::kiln::ast::ns_lookup::SplitSide;
+        let ast = unit.ast();
+        let legacy = ast.symbols().intern("legacy");
+        let opening = ast
+            .namespace_defs()
+            .find(|op| {
+                op.parent == ast.tu && ast.decls.get(op.decl).name().as_ident() == Some(legacy)
+            })
+            .unwrap()
+            .decl;
+        [SplitSegment { opening, start: None, end: None, side: SplitSide::Moved }]
+    }
+
+    fn respelling(directive: DeclId, written: &[Symbol], rooted: bool) -> PlannedRespelling {
+        PlannedRespelling { directive, written: written.to_vec(), rooted, target: written.to_vec() }
+    }
+
+    /// WP-267 (Kiln WP-5432): the projection reads the plan's respelling of a
+    /// written directive whose old nominee the split leaves undeclared there, so
+    /// a later lookup through it is answered. A respelling Kiln refuses (here a
+    /// relative `acme` that finds `tools::acme` at the directive, or a
+    /// declaration that is no directive) is dropped alone, and that directive is
+    /// read by its text.
+    #[test]
+    fn planned_respellings_answer_through_a_retargeted_directive() {
+        let source = b"namespace legacy { int moves(); }\n\
+                       namespace tools { namespace acme {} using namespace legacy; }\n\
+                       namespace legacy { int stays(); }\n\
+                       using namespace tools;\nusing namespace legacy;\n";
+        parsed("wp267-planned-respellings", &[("main.cpp", source)], |unit| {
+            let ast = unit.ast();
+            let [acme, legacy] = ["acme", "legacy"].map(|s| ast.symbols().intern(s));
+            let directives = written_directives(unit);
+            let [(in_tools, _), _, (pair, _)] = directives.as_slice() else {
+                panic!("{} directives", directives.len())
+            };
+            let (in_tools, pair) = (*in_tools, *pair);
+            let segments = first_legacy_moved(unit);
+            let old_leg = Some(NsRef::Real(ast.first(ast.using_target(pair).unwrap())));
+            let view = |respellings| {
+                PlannedSplit { respellings }.projection(unit, &segments, acme).unwrap()
+            };
+            let plain = view(vec![]);
+            assert!(plain.split_directive_respelling(pair, &[legacy], false).is_err());
+
+            let rooted = view(vec![respelling(in_tools, &[acme], true)]);
+            assert!(rooted.split_directive_respelled(in_tools));
+            assert_eq!(rooted.split_directive_respelling(pair, &[legacy], false), Ok(old_leg));
+
+            let shadowed = view(vec![respelling(in_tools, &[acme], false)]);
+            assert!(!shadowed.split_directive_respelled(in_tools));
+            assert!(shadowed.split_directive_respelling(pair, &[legacy], false).is_err());
+
+            let not_a_directive = segments[0].opening;
+            let mixed = view(vec![
+                respelling(not_a_directive, &[acme], true),
+                respelling(in_tools, &[acme], true),
+            ]);
+            assert!(mixed.split_directive_respelled(in_tools));
+            assert_eq!(mixed.split_directive_respelling(pair, &[legacy], false), Ok(old_leg));
+        });
+    }
+
+    /// WP-267: one directive text included twice declares two directives, which
+    /// Kiln respells only alike. A plan that lists one copy is refused for the
+    /// other, which is not listed: every respelling is dropped and the
+    /// projection reads the text.
+    #[test]
+    fn an_unlisted_copy_drops_the_planned_respellings() {
+        let source = b"namespace legacy { int moves(); }\n\
+                       #include \"d.h\"\n#include \"d.h\"\n\
+                       namespace legacy { int stays(); }\nusing namespace legacy;\n";
+        let header = b"namespace { using namespace legacy; }\n";
+        parsed("wp267-unlisted-copy", &[("main.cpp", source), ("d.h", header)], |unit| {
+            let ast = unit.ast();
+            let [acme, legacy] = ["acme", "legacy"].map(|s| ast.symbols().intern(s));
+            let directives = written_directives(unit);
+            let [(pair, _), (first, _), (second, _)] = directives.as_slice() else {
+                panic!("{} directives", directives.len())
+            };
+            let (pair, first, second) = (*pair, *first, *second);
+            let segments = first_legacy_moved(unit);
+            let old_leg = Some(NsRef::Real(ast.first(ast.using_target(pair).unwrap())));
+            let view = |respellings| {
+                PlannedSplit { respellings }.projection(unit, &segments, acme).unwrap()
+            };
+            let one = view(vec![respelling(first, &[acme], true)]);
+            assert!(!one.split_directive_respelled(first));
+            assert!(one.split_directive_respelling(pair, &[legacy], false).is_err());
+
+            let both =
+                view(vec![respelling(first, &[acme], true), respelling(second, &[acme], true)]);
+            assert!(
+                both.split_directive_respelled(first) && both.split_directive_respelled(second)
+            );
+            assert_eq!(both.split_directive_respelling(pair, &[legacy], false), Ok(old_leg));
+        });
+    }
+
+    /// WP-267: the nomination a retarget leaves, read from the plan's pieces over
+    /// the written names it replaces; `None` for an edit that is not a leading
+    /// part of the nomination or pieces that are not a nomination.
+    #[test]
+    fn a_retarget_respells_the_leading_names_it_replaces() {
+        let source = b"namespace legacy { namespace inner { int x(); } }\n\
+                       #include \"h.h\"\nusing namespace legacy::inner;\n";
+        let header = b"using namespace ::legacy;\n";
+        parsed("wp267-respelled-nomination", &[("main.cpp", source), ("h.h", header)], |unit| {
+            let symbols = unit.ast().symbols();
+            let [acme, deep, inner] = ["acme", "deep", "inner"].map(|s| symbols.intern(s));
+            let directives = written_directives(unit);
+            let [(_, relative), (_, rooted)] = directives.as_slice() else {
+                panic!("{} directives", directives.len())
+            };
+            let colons = || Piece::Literal(b"::".to_vec());
+            let name = |text: &[u8]| Piece::Identifier { text: text.to_vec(), key: None };
+            let edit = |at: &FileRange, (lo, hi): (u32, u32), pieces: Vec<Piece>| {
+                let (lo, hi) = (u64::from(lo), u64::from(hi));
+                UdirEdit::Retarget { file: at.file, lo, hi, pieces, pair: None }
+            };
+            let respell = |n: &WrittenNomination, edit| respelled_nomination(unit, n, &edit);
+
+            // `legacy::inner`: the leading name, with or without a leading `::`.
+            let (r, [p0, p1]) = (relative, relative.parts.as_slice()) else { panic!() };
+            let lead = (p0.lo, p0.hi);
+            assert_eq!(
+                respell(r, edit(p0, lead, vec![name(b"acme")])),
+                Some((vec![acme, inner], false))
+            );
+            let ok = respell(r, edit(p0, lead, vec![colons(), name(b"acme")]));
+            assert_eq!(ok, Some((vec![acme, inner], true)));
+            // The whole nomination.
+            let whole = (p0.lo, p1.hi);
+            let pieces = vec![name(b"acme"), colons(), name(b"deep")];
+            assert_eq!(respell(r, edit(p0, whole, pieces)), Some((vec![acme, deep], false)));
+            // Not a leading part, another file, or not a nomination.
+            assert_eq!(respell(r, edit(p0, (p0.lo + 1, p0.hi), vec![name(b"acme")])), None);
+            assert_eq!(respell(r, edit(p0, (p0.lo, p0.hi + 1), vec![name(b"acme")])), None);
+            assert_eq!(respell(r, edit(&rooted.whole, lead, vec![name(b"acme")])), None);
+            for pieces in [
+                vec![name(b"acme"), name(b"deep")],
+                vec![colons()],
+                vec![name(b"acme"), colons()],
+                vec![name(b"acme"), colons(), colons(), name(b"deep")],
+                vec![Piece::Literal(b"acme".to_vec())],
+            ] {
+                assert_eq!(respell(r, edit(p0, lead, pieces.clone())), None, "{pieces:?}");
+            }
+
+            // `::legacy`: replacing the name keeps the `::`; replacing both may
+            // write it again or drop it.
+            let (g, [p]) = (rooted, rooted.parts.as_slice()) else { panic!() };
+            let name_only = (p.lo, p.hi);
+            assert_eq!(
+                respell(g, edit(p, name_only, vec![name(b"acme")])),
+                Some((vec![acme], true))
+            );
+            assert_eq!(respell(g, edit(p, name_only, vec![colons(), name(b"acme")])), None);
+            let all = (g.whole.lo, p.hi);
+            assert_eq!(
+                respell(g, edit(p, all, vec![colons(), name(b"acme")])),
+                Some((vec![acme], true))
+            );
+            assert_eq!(respell(g, edit(p, all, vec![name(b"acme")])), Some((vec![acme], false)));
+        });
     }
 
     #[test]

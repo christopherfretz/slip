@@ -19090,21 +19090,21 @@ int main() { return f(APInt{1}) && stays() == 2 ? 0 : 1; }
 /// WP-267, a Kiln limit pinned at today's refusals. The unnamed namespace's
 /// directive reaches the movers, and `late.h` reopens `legacy` after it with a
 /// stayer: U1 refuses its retarget (WP-266, a later stayers' part), at its `using`.
-/// The translation unit's own `using namespace legacy;` follows that staying
-/// opening, so its pair would keep the old leg. Kiln's split projection cannot
-/// answer the lookup of `legacy` at it through the written directive in the unnamed
-/// namespace (`Unanswerable`): refused at its `;`, rule `old_leg_unproved`. Kiln
-/// WP-5432 adds written-directive respellings to the split projection, and an
-/// old-root stub opening is requested from Kiln; with them, these refusals are
-/// reopened.
+/// Keeping its old nomination needs an old-root stub opening before it. The
+/// translation unit's own `using namespace legacy;` follows that staying opening,
+/// so its pair would keep the old leg, but its proof reads the lookup of `legacy`
+/// through the unnamed namespace's directive, which then needs the same stub:
+/// Kiln's split projection answers `Unanswerable`, refused at its `;`, rule
+/// `old_leg_unproved`. Reopening it needs a Kiln session that holds a stub and the
+/// plan's respellings at once (requested); the respellings alone are below.
 #[test]
-fn wp267_a_pair_after_an_unnamed_namespace_directive_is_a_kiln_limit() {
+fn wp267_a_pair_beside_a_directive_that_needs_a_stub_is_a_kiln_limit() {
     let source = "#include \"kbtest.h\"
 #include \"late.h\"
 using namespace legacy;
 int main() { return f(APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
 ";
-    let done = wp267_converge("wp267_kiln_limit", source);
+    let done = wp267_converge("wp267_stub_limit", source);
     let e = engine(&done);
     assert!(!e.accepted && !e.edited, "{}", done.summary());
     let using = WP267_KBTEST.find("using namespace").unwrap();
@@ -19125,4 +19125,147 @@ int main() { return f(APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
         "{}",
         done.summary()
     );
+}
+
+/// `kbtest.h` with only qualified uses: its directive reaches nothing.
+const WP267_KBTEST_QUALIFIED: &str = "#pragma once
+#include \"kb.h\"
+namespace {
+using namespace legacy;
+constexpr bool f(legacy::APInt a) { return a.v == 1; }
+}
+";
+
+/// WP-267: the unnamed namespace's directive reaches nothing, so U1 retargets it
+/// (`using namespace acme;`), and the translation unit's own directive, after the
+/// staying opening, is a pair. Its old leg is proved through the projection that
+/// reads the plan's retarget of the written directive (Kiln WP-5432): `legacy`
+/// is found as the stayers' part. Before, the lookup through the unnamed
+/// namespace's directive, whose old nominee the split leaves undeclared there,
+/// was unanswerable and the pair refused `old_leg_unproved`.
+#[test]
+fn wp267_a_pair_after_a_retargeted_unnamed_namespace_directive_is_proved() {
+    let source = "#include \"kbtest.h\"
+#include \"late.h\"
+using namespace legacy;
+int main() { return f(legacy::APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
+";
+    let tag = "wp267_respelled";
+    let files = [
+        ("kb.h", WP267_KB),
+        ("kbtest.h", WP267_KBTEST_QUALIFIED),
+        ("late.h", WP267_LATE),
+        ("use.cpp", source),
+    ];
+    let done = converge(tag, &files, &[("use.cpp", &[])], "stay legacy::stays\n");
+    assert!(done.stays("legacy::stays()"), "{}", done.summary());
+    assert!(!done.stays("legacy::APInt"), "{}", done.summary());
+    let kbtest = engine_text(&done, "kbtest.h");
+    assert!(kbtest.contains("namespace {\nusing namespace acme;\n"), "{kbtest}");
+    let post = engine_text(&done, "use.cpp");
+    assert!(post.contains("using namespace legacy; using namespace ::acme;\n"), "{post}");
+    assert_t1_verified(tag, &done, &["use.cpp"]);
+}
+
+/// WP-267: as above, for a nested nominee. The plan writes `acme::inner` at the
+/// unnamed namespace's directive, which must nominate the moved part
+/// `::acme::inner` of `legacy::inner`; the pair's proof reads `legacy` through it.
+#[test]
+fn wp267_a_nested_retargeted_directive_proves_the_pair_after_it() {
+    let kb = "#pragma once
+namespace legacy { namespace inner {
+struct APInt { int v; };
+constexpr bool operator==(unsigned long, const APInt& a) { return a.v == 1; }
+} }
+";
+    let kbtest = "#pragma once
+#include \"kb.h\"
+namespace {
+using namespace legacy::inner;
+constexpr bool f(legacy::inner::APInt a) { return a.v == 1; }
+}
+";
+    let late = "#pragma once\nnamespace legacy { namespace inner { constexpr int stays() { return 2; } } }\n";
+    let source = "#include \"kbtest.h\"
+#include \"late.h\"
+using namespace legacy::inner;
+int main() { return f(legacy::inner::APInt{1}) && legacy::inner::stays() == 2 ? 0 : 1; }
+";
+    let tag = "wp267_respelled_nested";
+    let files = [("kb.h", kb), ("kbtest.h", kbtest), ("late.h", late), ("use.cpp", source)];
+    let done = converge(tag, &files, &[("use.cpp", &[])], "stay legacy::inner::stays\n");
+    assert!(done.stays("legacy::inner::stays()"), "{}", done.summary());
+    assert!(!done.stays("legacy::inner::APInt"), "{}", done.summary());
+    let kbtest = engine_text(&done, "kbtest.h");
+    assert!(kbtest.contains("namespace {\nusing namespace acme::inner;\n"), "{kbtest}");
+    let post = engine_text(&done, "use.cpp");
+    let pair = "using namespace legacy::inner; using namespace ::acme::inner;\n";
+    assert!(post.contains(pair), "{post}");
+    assert_t1_verified(tag, &done, &["use.cpp"]);
+}
+
+/// WP-267: a retargeted directive whose nominee moves whole (`legacy::inner`) is
+/// read by Kiln's own inferred respelling, and Kiln refuses the plan's respelling
+/// of it. That one is dropped, the unnamed namespace's is kept, and the pair is
+/// still proved.
+#[test]
+fn wp267_a_respelling_kiln_already_infers_is_dropped() {
+    let kb = "#pragma once
+namespace legacy {
+struct APInt { int v; };
+constexpr bool operator==(unsigned long, const APInt& a) { return a.v == 1; }
+namespace inner { constexpr int g() { return 3; } }
+}
+";
+    let source = "#include \"kbtest.h\"
+#include \"late.h\"
+using namespace legacy;
+using namespace legacy::inner;
+int main() { return f(legacy::APInt{1}) && legacy::stays() == 2 && g() == 3 ? 0 : 1; }
+";
+    let tag = "wp267_inferred";
+    let files = [
+        ("kb.h", kb),
+        ("kbtest.h", WP267_KBTEST_QUALIFIED),
+        ("late.h", WP267_LATE),
+        ("use.cpp", source),
+    ];
+    let done = converge(tag, &files, &[("use.cpp", &[])], "stay legacy::stays\n");
+    assert!(!done.stays("legacy::inner::g()"), "{}", done.summary());
+    let post = engine_text(&done, "use.cpp");
+    assert!(post.contains("using namespace legacy; using namespace ::acme;\n"), "{post}");
+    assert!(post.contains("using namespace acme::inner;\n"), "{post}");
+    assert_t1_verified(tag, &done, &["use.cpp"]);
+}
+
+/// WP-267 negative: the plan's relative retarget `acme` would find `tools::acme`
+/// at the directive, a different namespace (Kiln refuses such a respelling,
+/// `WrongTarget`). The planner refuses the ambiguous destination name first: the
+/// movers are pinned and nothing is written.
+#[test]
+fn wp267_a_retarget_shadowed_at_its_directive_writes_nothing() {
+    let tools = "#pragma once
+#include \"kb.h\"
+namespace tools {
+namespace acme { constexpr int unrelated = 0; }
+using namespace legacy;
+constexpr bool f(legacy::APInt a) { return a.v == 1; }
+}
+";
+    let source = "#include \"tools.h\"
+#include \"late.h\"
+using namespace tools;
+using namespace legacy;
+int main() { return f(legacy::APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
+";
+    let files =
+        [("kb.h", WP267_KB), ("tools.h", tools), ("late.h", WP267_LATE), ("use.cpp", source)];
+    let done = converge("wp267_shadowed", &files, &[("use.cpp", &[])], "stay legacy::stays\n");
+    assert!(done.refused(0, "kb.h", BlockRefusalKind::ToAmbiguous), "{}", done.summary());
+    assert!(done.stays("legacy::APInt"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    for (rel, pre, _) in &done.fx.sources {
+        assert_eq!(&engine_text(&done, rel), pre, "{rel} written");
+    }
 }

@@ -322,11 +322,14 @@ fn check_coverage(edited: &[DeclId], segments: &[OpeningWrapSegment]) -> Result<
 }
 
 /// Exact-site namespace lookup over the same written opening segments as W1.
-/// Each placement is an actual, independently authorized block-plan edit.
+/// Each placement is an actual, independently authorized block-plan edit, and so
+/// is each edit of `planned` (the plan's own respellings of written directives,
+/// [`udir::PlannedSplit`]).
 pub(super) fn namespace_projection<'u>(
     unit: &'u Unit<'u>,
     world: &World<'_>,
     new_root: Symbol,
+    planned: &udir::PlannedSplit,
 ) -> Option<NamespaceLookupAt<'u, 'static>> {
     let openings = world.retained_openings()?;
     let projection = Projection::from_openings(unit, &openings).ok()?;
@@ -336,9 +339,7 @@ pub(super) fn namespace_projection<'u>(
         .into_iter()
         .map(|s| SplitSegment { opening: s.opening, start: s.start, end: s.end, side: s.side })
         .collect();
-    let view =
-        NamespaceLookupAt::with_split_segments(unit.ast(), unit.sm(), &segments, new_root, &[])
-            .ok()?;
+    let view = planned.projection(unit, &segments, new_root)?;
     // WP-5160 can assume a retained nomination has been respelled. The pair
     // planner does not write that edit, so it cannot use this projection.
     if view.split_renamed_directive_candidates().into_iter().any(|(_, directive)| {
@@ -1098,7 +1099,8 @@ namespace sys { int moves(); }
 ";
         with_renamed_second_root("wp448-pair-projection", SOURCE, |unit, _rule, world, _root| {
             let new_root = unit.ast().symbols().intern("mason");
-            assert!(namespace_projection(unit, world, new_root).is_none());
+            let planned = udir::PlannedSplit::default();
+            assert!(namespace_projection(unit, world, new_root, &planned).is_none());
         });
     }
 
