@@ -2960,6 +2960,9 @@ mod residue_budget;
 #[path = "migrate_run/wp406_paired_routes.rs"]
 mod wp406_paired_routes;
 
+#[path = "migrate_run/wp255_witness_census.rs"]
+mod wp255_witness_census;
+
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
 

@@ -15993,6 +15993,35 @@ static_assert(f(1) == 7);
     wp319_assert_directive_visibility_refused(&done, source);
 }
 
+/// WP-255 review finding: a lookup through the directive finds a namespace alias
+/// declared under `--from` (`ls`). Kiln's exact witness is the alias, which has no
+/// unit key (`spec/migrate.md` kind 21, `unkeyed`), so the witnesses cannot show
+/// that every lookup through the directive moves, and the samples cannot show the
+/// stayers' view before it (the nested stayer is another observer's): refused.
+#[test]
+fn wp255_a_witness_alias_keeps_the_refusal() {
+    let source = "namespace legacy {
+namespace sub { constexpr int f() { return 7; } }
+namespace ls = legacy::sub;
+}
+using namespace legacy;
+static_assert(ls::f() == 7);
+";
+    let files = [
+        ("use.cpp", source),
+        ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
+    ];
+    let done = converge(
+        "wp255_witness_alias",
+        &files,
+        &[("use.cpp", &[]), ("other.cpp", &[])],
+        "stay legacy::other::stays",
+    );
+    assert!(done.stays("legacy::other::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::sub::f()"), "{}", done.summary());
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
 /// `AMDGPUMetadata`: finding a unit below the nominated parent does not say
 /// which openings the observer reaches before the directive.
 #[test]

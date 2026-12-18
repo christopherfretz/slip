@@ -84,19 +84,39 @@ fn witness_record(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> DirectiveWitnessRecord {
-    let ast = unit.ast();
-    let list = match index.query(d) {
-        UsingDirectiveWitnesses::Exact(list) => list,
+    match index.query(d) {
+        UsingDirectiveWitnesses::Exact(list) => exact_witness_record(
+            list.iter().map(|w| w.moved),
+            unit.ast(),
+            unit.sm(),
+            keys,
+            params,
+            ns_cache,
+            file_cache,
+        ),
         unknown @ UsingDirectiveWitnesses::Unknown(_) => {
             let reasons = slip_kiln::directive_witnesses::gap_reasons(&unknown);
-            return DirectiveWitnessRecord::Unknown { reasons };
+            DirectiveWitnessRecord::Unknown { reasons }
         }
-    };
+    }
+}
+
+/// An exact answer's record (WP-255): each moved declaration a witness denotes, by
+/// its unit key or canonical namespace path. A namespace alias, a declaration whose
+/// unit has no key, and one whose text no unit holds are `unkeyed`.
+fn exact_witness_record(
+    moved: impl IntoIterator<Item = DeclId>,
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> DirectiveWitnessRecord {
     let mut found_keys: BTreeSet<Digest> = BTreeSet::new();
     let mut namespaces: BTreeSet<Vec<Vec<u8>>> = BTreeSet::new();
     let mut unkeyed = false;
-    for w in list {
-        let m = w.moved;
+    for m in moved {
         match ast.decls.get(m).kind() {
             DeclKind::Namespace => {
                 let path = ns_cache
@@ -110,7 +130,7 @@ fn witness_record(
             }
             DeclKind::NamespaceAlias => unkeyed = true,
             _ => match unit_holding(ast, keys, params, m) {
-                Holder::Unit(u) => match unit_key_why(ast, unit.sm(), keys, file_cache, u) {
+                Holder::Unit(u) => match unit_key_why(ast, sm, keys, file_cache, u) {
                     Ok(key) => {
                         found_keys.insert(key);
                     }
@@ -1195,5 +1215,100 @@ fn classify_token_tier(
         }
         Origin::Imported { .. } => TokenTier::Tier2ReadOnly,
         Origin::Made { .. } | Origin::Unknown => TokenTier::Tier3OrX,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::ParseOptions;
+    use slip_kiln::kiln::source::FileId;
+    use slip_kiln::tree::Tree;
+    use slip_model::transform::Ownership;
+
+    use super::*;
+
+    /// WP-255 (`spec/migrate.md` kind 21, `witnesses`): a witness whose moved
+    /// declaration no unit's text holds (a closure of a namespace's own text,
+    /// [`Holder::Text`]) or only the translation unit's text holds
+    /// ([`Holder::Outside`]) is recorded `unkeyed`, never dropped, so U1 keeps its
+    /// refusal. No fixture reaches these arms: a lookup through a directive finds a
+    /// namespace member, whose unit is never a closure. The record is built here from
+    /// the closures themselves, with a namespace witness as the keyed control.
+    #[test]
+    fn wp255_text_and_outside_witnesses_are_unkeyed() {
+        let src = "namespace legacy {
+namespace sub { int g(); }
+static_assert([] { return true; }());
+}
+static_assert([] { return true; }());
+";
+        let exe = std::env::current_exe().unwrap();
+        let tree = Tree::new(
+            exe.parent().unwrap(),
+            "wp255_text_and_outside_witnesses",
+            &[("main.cpp", src.as_bytes())],
+        )
+        .unwrap();
+        let obs = tree.observer("main.cpp", "c++20", &[]);
+        let mut o = ParseOptions::default();
+        o.written = true;
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (_, got) = tree
+            .parse(&obs, &o, |unit| {
+                assert_eq!(unit.errors(), 0);
+                let ast = unit.ast();
+                let sm = unit.sm();
+                let sp = |_: FileId| Vec::new();
+                let input = slip_digest::Input { ast, sm, subject_path: &sp, inclusions: None };
+                let mut keys = Keys::new(&input);
+                let mut params = None;
+                let mut ns_cache = NsCache::new(&rule);
+                let ownership =
+                    Ownership { owned: Vec::new(), readonly: Vec::new(), rebuilt: Vec::new() };
+                let mut file_cache = FileCache::new(&ownership, &sp);
+                let (mut text, mut outside) = (None, None);
+                for c in ast.decls.ids().filter(|&d| ast.closure_lambda(d).is_some()) {
+                    match unit_holding(ast, &keys, &mut params, c) {
+                        Holder::Text => text = text.or(Some(c)),
+                        Holder::Outside => outside = outside.or(Some(c)),
+                        Holder::Unit(_) => {}
+                    }
+                }
+                let sub = ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::Namespace
+                            && slip_digest::display_name(ast, d) == "legacy::sub"
+                    })
+                    .expect("legacy::sub");
+                let text = text.expect("a closure of the namespace's text");
+                let outside = outside.expect("a closure of the translation unit's text");
+                let mut out = Vec::new();
+                for moved in [vec![sub], vec![text], vec![outside], vec![sub, text]] {
+                    out.push(exact_witness_record(
+                        moved,
+                        ast,
+                        sm,
+                        &mut keys,
+                        &mut params,
+                        &mut ns_cache,
+                        &mut file_cache,
+                    ));
+                }
+                out
+            })
+            .unwrap();
+        let got = got.unwrap();
+        let sub_path = vec![b"legacy".to_vec(), b"sub".to_vec()];
+        let exact = |namespaces: Vec<Vec<Vec<u8>>>, unkeyed| DirectiveWitnessRecord::Exact {
+            keys: Vec::new(),
+            namespaces,
+            unkeyed,
+        };
+        assert_eq!(got[0], exact(vec![sub_path.clone()], false), "the keyed control");
+        assert_eq!(got[1], exact(Vec::new(), true), "Holder::Text");
+        assert_eq!(got[2], exact(Vec::new(), true), "Holder::Outside");
+        assert_eq!(got[3], exact(vec![sub_path], true), "Holder::Text beside a namespace");
     }
 }

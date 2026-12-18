@@ -1332,3 +1332,78 @@ fn survey_store_key_matrix() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// The `exact` observer of the WP-255 witness census: the one lookup through its
+/// directive finds a declaration under `--from`, and Kiln answers exactly.
+const WP255_EXACT_WITNESS: &str = "namespace legacy { constexpr int f() { return 7; } }
+using namespace legacy;
+static_assert(f() == 7);
+";
+
+/// The `unknown` observer of the WP-255 witness census: a defaulted comparison's
+/// member lookup can reach `legacy::operator==` through `mid`'s directive (the one
+/// recorded: `using namespace mid;` nominates no namespace under `--from`) and
+/// records no candidates, so Kiln cannot answer exactly.
+const WP255_UNKNOWN_WITNESS: &str = "struct V { int x; };
+namespace legacy { constexpr bool operator==(V, long) { return false; } }
+namespace mid { using namespace legacy; }
+namespace other { struct W {}; constexpr bool operator==(W, W) { return true; } }
+using namespace mid;
+struct P { other::W w; constexpr bool operator==(const P &) const = default; };
+static_assert(P{} == P{});
+";
+
+/// A `udir_witness` object as name -> count.
+fn witness_counts(v: Option<&json::Value>) -> Vec<(String, u64)> {
+    v.and_then(json::Value::as_object)
+        .expect("a udir_witness object")
+        .iter()
+        .map(|(k, n)| (k.clone(), n.as_u64().expect("a count")))
+        .collect()
+}
+
+/// WP-255 (`spec/migrate.md` kind 21, census): `census.json` counts the owned
+/// directives under `--from` by Kiln's witness answer, `exact` or `unknown`, and the
+/// unknown ones by each reason of their gaps (`m4.survey.udir_witness.*`, summed
+/// over observers). Review finding: no test read a non-zero count.
+#[test]
+fn wp255_census_counts_directive_witnesses_by_reason() {
+    let root = test_root("wp255-witness-census");
+    for (file, source) in
+        [("exact.cpp", WP255_EXACT_WITNESS), ("unknown.cpp", WP255_UNKNOWN_WITNESS)]
+    {
+        let path = root.join(file);
+        fs::write(&path, source).unwrap();
+        clang_syntax_only(&root, &path);
+    }
+    let db = write_cdb(&root, &["exact.cpp", "unknown.cpp"]);
+    let store_dir = root.join("store");
+    let (code, out, err) = run_slip(&[
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.into(),
+        "--owned".into(),
+        root.to_path_buf().into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--store".into(),
+        store_dir.clone().into(),
+        "-j".into(),
+        "1".into(),
+    ]);
+    assert_eq!(code, 0, "{err}\n{out}");
+    let census = json::parse(&fs::read(store_dir.join("census.json")).unwrap()).unwrap();
+    assert_eq!(
+        witness_counts(census.get("udir_witness")),
+        [
+            ("exact".to_owned(), 1),
+            ("gap.unrecorded_candidates".to_owned(), 1),
+            ("unknown".to_owned(), 1)
+        ],
+        "{census:?}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
