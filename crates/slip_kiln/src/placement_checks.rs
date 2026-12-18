@@ -671,22 +671,22 @@ mod tests {
                     &options,
                 )
                 .expect("an A8 session");
-                let observed: BTreeMap<Digest, Witness> = session
+                let witnesses: BTreeMap<Digest, Witness> = session
                     .observed_placements()
                     .iter()
                     .map(|p| (Cut::of(unit, file, p.witness.offset).unwrap().key(), Witness::of(p)))
                     .collect();
                 let certified = unit.certify_observed_session(&session);
-                (certified, observed, unit.take_placement_discovery().groups)
+                (certified, witnesses, unit.take_placement_discovery().groups)
             })
             .unwrap();
             answer.unwrap()
         };
-        let (discovered, observed, groups) = certify(&Policy::Discover);
+        let (discovered, witnesses, groups) = certify(&Policy::Discover);
         assert!(discovered);
-        assert_eq!(observed.len(), 1);
+        assert_eq!(witnesses.len(), 1);
         assert_eq!(groups.len(), 1);
-        let positions = Closed { observed, ..Closed::default() };
+        let positions = Closed { observed: witnesses, ..Closed::default() };
         assert!(!certify(&Policy::Checked(&positions)).0, "no closed group");
         let whole = Closed { groups, ..positions.clone() };
         assert!(certify(&Policy::Checked(&whole)).0, "the closed group");
