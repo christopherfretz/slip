@@ -1,0 +1,88 @@
+# stay-explain.8, pins-explain.1,2,3,4,5,6,7,8
+stayers	4895
+rooted_at_s6_pins	4841
+s6_pins	1296
+s6_pins_with_adopted_lines	0
+s6_pins_with_no_line	0
+rooted_elsewhere	S7:unnamed_positional	22
+rooted_elsewhere	S1g:rebuilt_opening	21
+rooted_elsewhere	S2:member	10
+rooted_elsewhere	S2:declared_only	1
+
+## S6 pins by class combination (exclusive)
+pins	stayers	class
+10	1311	shadow_declined
+507	991	spell_rejected
+72	818	directive_visibility_unknown
+20	303	crossing
+20	256	directive_visibility_unknown,spell_rejected
+145	188	macro_body
+9	180	linkage_identity
+72	113	stay_not_honoured
+96	96	macro_body,spell_rejected
+86	92	declarator_placement_unknown
+38	88	rebuilt
+80	80	pasted
+1	78	directive_visibility_unknown,spell_rejected,tag_declares
+1	46	rebuilt,tag_declares
+29	29	crossing,pasted
+29	29	declarator_placement_unknown,directive_visibility_unknown
+25	27	contested
+1	23	directive_visibility_unknown,linkage_identity,spell_rejected
+3	16	contested,spell_rejected,tag_declares
+1	15	shadow_declined,spell_rejected
+12	12	declarator_placement_unknown,spell_rejected
+8	11	tag_declares
+9	9	unnamed_view
+3	7	contested,pasted
+4	5	directive_visibility_unknown,shadow_declined
+3	5	macro_body,shadow_declined
+4	4	contested,tag_declares
+2	2	macro_body,stay_not_honoured
+1	2	spell_rejected,tag_declares
+1	1	contested,spell_rejected
+1	1	contested,spell_rejected,stay_not_honoured
+1	1	contested,stay_not_honoured
+1	1	contested,stay_not_honoured,tag_declares
+1	1	found_split
+1296	4841	TOTAL
+
+## S6 pins by class (a pin of several classes counts in each)
+pins	stayers	class
+644	1491	spell_rejected
+18	1336	shadow_declined
+127	1209	directive_visibility_unknown
+49	332	crossing
+246	291	macro_body
+10	203	linkage_identity
+19	158	tag_declares
+39	134	rebuilt
+127	133	declarator_placement_unknown
+77	118	stay_not_honoured
+112	116	pasted
+39	58	contested
+9	9	unnamed_view
+1	1	found_split
+1517	5589	TOTAL
+
+## S6 pins whose name is no site line's name, by class combination
+pins	stayers	class
+65	808	directive_visibility_unknown
+112	116	macro_body
+4	101	shadow_declined
+54	95	stay_not_honoured
+1	49	rebuilt
+46	46	macro_body,spell_rejected
+43	43	pasted
+29	42	spell_rejected
+15	17	contested
+6	6	declarator_placement_unknown
+5	5	crossing
+4	5	directive_visibility_unknown,shadow_declined
+1	5	linkage_identity
+4	4	declarator_placement_unknown,spell_rejected
+3	3	directive_visibility_unknown,spell_rejected
+2	2	macro_body,stay_not_honoured
+1	1	contested,stay_not_honoured
+1	1	tag_declares
+396	1349	TOTAL

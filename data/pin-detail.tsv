@@ -1,0 +1,1297 @@
+key	name	round	classes	stayers	subjects
+03d7cfddd755d7d967a4d027dd4b6ff32f23b9bd278b5e69832ec02ca6f4ba29	llvm::operator&(llvm::FastMathFlags, llvm::FastMathFlags)	1	shadow_declined	1187	
+5161c6df57a64e978250c7feab057d2fc00f4668fa3b5a24ea786e8a3c3430aa	llvm::PassRegistry	2	crossing	271	
+e2e543b1a28259624ef983090b841a60cd5e15d624a57457b2b34a1155262f84	llvm::ArrayRef	1	directive_visibility_unknown,spell_rejected	161	
+1e19eff151096ba2a327c8fe0640817043b887fdb8a6e5eb6775cbb8db0b148f	llvm::MDNode	1	linkage_identity	137	
+1af8a2c9049333e328360f17298d7e8e6d8c97a5bdb4d62ce033582f14c567d8	llvm::operator!=	1	directive_visibility_unknown	132	
+6554a951af4f2253184c94e155a86237960c809f1f54a29e6e512dae48b2b93e	llvm::operator==(unsigned long, const llvm::APInt &)	1	directive_visibility_unknown	117	
+c12cf90cd95a13a06b0607be402b5cf8277ee4291ad57562a3e0cce7c2332ded	llvm::operator*(unsigned long, llvm::APInt)	1	directive_visibility_unknown	113	
+42d7494f860a0636121e15f532fb5f5c1641e70e22e4c6515898731579296bc7	llvm::operator-(llvm::APInt, const llvm::APInt &)	1	directive_visibility_unknown	84	
+0be69ec8474c1f35cb319dc11d7a4ec0eb66b40455a673e5d4c8bb2796db4743	llvm::operator+(llvm::APInt, unsigned long)	1	directive_visibility_unknown	79	
+4165e15f621ae339f611689f2a2865b1bfc1213e13656b5d5efee96261f5bd11	llvm::operator&	1	shadow_declined	78	
+eadf91a24dde091e97facee9bd27b4039724287b7477a54aa59e3b510ea69861	llvm::StringRef	1	directive_visibility_unknown,spell_rejected,tag_declares	78	
+e2bd2d11893d35bc66c28fe311edc1eb43d4a97ea61a18fedb62867934ce5ff2	llvm::APInt	1	directive_visibility_unknown,spell_rejected	77	
+7b0f0d2e0c258d0fdb89c0747ce03bd9c44eb9939779ae9dfeac5b3d682d799b	llvm::AttributeList	1	rebuilt	49	
+2581a682a145840dd690c8e81528662e70c66beed83a11963b5745ed8b75d61f	llvm::LLVMContext	1	rebuilt,tag_declares	46	
+f390fab3e8f05a8b39e50363c35b4b455854df26bbfb362c94eb0ed0890619f4	llvm::operator*(llvm::APInt, unsigned long)	1	directive_visibility_unknown	44	
+566959fda2293b1942bc1264940aa0e8346817e0caf70c8d8a2bc4f103296a3c	llvm::OperandTraits<llvm::GEPOperator>	2	stay_not_honoured	42	
+9da0dbf0e00d939556655b35e1d229e009e91fc3b544f35669b70f97c462ba85	llvm::is_contained	1	spell_rejected	41	
+07f0bb7f29bca00b43b1fe5fbce8e2af8fdc40345ec5c714115aa21d7e9db583	llvm::SmallVector	1	spell_rejected	39	
+42af1757ecabb18a5e807aebbfc23992219783f4561d746734a217fe3c1f940e	llvm::Registry	1	macro_body	38	
+937fb8e74c22a831e7d80ff3c53a5283b0b250ba1c5374cc9200afffb7cdd879	llvm::yaml::MappingTraits	2	spell_rejected	38	
+5a16f2dbe3fbd2d00b24c0655ae7f3aa2bad6f010c1accf90fba2f5012e6461d	llvm::operator!=	1	directive_visibility_unknown	37	
+3bb7d0b61e21ff26421a60e6837e72ad9dc73fec35d6faf06ab92aee283c2e84	llvm::operator<<	1	directive_visibility_unknown	31	
+a649c1c18e38b1f9db27a44fbdd00940efe125ee65ca5778dbdbeac5a8adce2e	llvm::sys::path::Style	3	spell_rejected	28	
+42898109bdeac604ea6f182d8bd574641e26db41393b34e2113c38f42d032d2c	llvm::operator>(llvm::StringRef, llvm::StringRef)	1	directive_visibility_unknown	27	
+d9e4ddd32fd1b7cbb6519171c056962fb590336926d2faa9016fb572f13ad529	llvm::PatternMatch::m_CombineOr	3	spell_rejected	25	
+2306ad9ececaffeced2abce45ca5542df3211c688f63819d056e403d8e30b33b	llvm::operator+(const char *, const llvm::StringRef &)	1	directive_visibility_unknown	24	
+e1f6c4b65d43ebf25142fe86def8fe4360d9f61417cdbb9becbe7406e67958e4	llvm::yaml::ScalarTraits	2	spell_rejected	24	
+68fba31b4519f808eee7be9ce01fa68d565093aa0e20b985d62bb5d11515c049	llvm::Twine	1	directive_visibility_unknown,linkage_identity,spell_rejected	23	
+2945fa166b427d6d823d8cef63c90f801bb31777fff693553945e116fe1ba2cd	llvm::PatternMatch::m_Intrinsic	3	spell_rejected	22	
+bd1d21a713cd2dea6087591adc25a2367a901b4ee6b43737b89a4fc2fb2dfce8	llvm::raw_ostream	1	linkage_identity	22	
+3b63d0d08af45ce7252ff7e39c67deee8a3dbf993edfee21b2b877b579d1bd53	llvm::operator&=	1	shadow_declined	19	
+3884af7a24a253374906b0ef8bdca522cfdd582fecc9baccc6bc76b9a229d5b5	llvm::sys::getSwappedBytes	1	spell_rejected	15	
+4af3daf2807f412cbf2e1904b7c67f56ef89c1706c5c54b424da73e8bc5dc542	llvm::GenericConvergenceVerifier	1	shadow_declined,spell_rejected	15	
+b0029d18ebedd9d3491e9e5b8c4f26046cb81b4e7c1aef02e11fb941a5068239	llvm::SmallVectorTemplateCommon	1	shadow_declined	14	
+463195854ad8936059c16a76c37c28d3e4ab4f22d7a7119dbdbd351e28835530	llvm::operator<=(llvm::StringRef, llvm::StringRef)	1	directive_visibility_unknown	13	
+8837d65599ae852d691558458f8941241ac287bcccc8452c970445d08fe6a567	llvm::operator<(llvm::StringRef, llvm::StringRef)	1	directive_visibility_unknown	12	
+a31a0cb2b20844064da3e9480039eae6863c18535a0c358632cab9dbde7adc73	llvm::operator>=(llvm::StringRef, llvm::StringRef)	1	directive_visibility_unknown	12	
+ca9342bc6cc4f190d168f56bbda6c8cbb47a75530d3f7a9fe42c0aee2abdb26f	llvm::yaml::ScalarEnumerationTraits	2	spell_rejected	11	
+eaa19cdfd67c443f0dc457f2635e7ad781635f990690c1b84de19da840611148	llvm::IntrusiveRefCntPtr	2	spell_rejected	11	
+151fe99d794267f7e2f7cbb54d5003bad380bf5b6c3fcbf7b133dabe47104d32	llvm::VersionTuple	2	contested,spell_rejected,tag_declares	10	
+62e7e7eaeb386efa9c5cfb758565c076cec658f4cee50d5b3d2becb7fd356264	llvm::operator+=(std::basic_string<char> &, llvm::StringRef)	1	directive_visibility_unknown	10	
+db652625e9ead590c84484fd0987aeab4a53c074b172eec82d0e4212c0909170	llvm::sys::fs::perms	2	spell_rejected	10	
+37cdf5887813d0fb81ea6afa065fed69f7111383de47c2d82b0314396bd0a6b5	llvm::cl::applicator	2	spell_rejected	9	
+6c8e9c99ebaa7a867e6b6ef91f7d7fa4b54d26adb00836ec57d3b796cde5c9f2	llvm::operator==	1	directive_visibility_unknown	9	
+a2be6fc5e4edd78e9b39c300fcb711211ead659752cffa4ffaf8117cdfdf2f45	llvm::CastInfo	2	spell_rejected	9	
+a931c2c7d5e81672e48462699e96b390f2ba3907fc30bbecf7e356fd4c36048b	llvm::hashing::detail::hash_combine_range_impl	1	spell_rejected	9	
+2b7cf252a2cd27461db92a217c184f7801f6128103cf7b62037038641b898e4f	llvm::IntegerStyle	2	spell_rejected	8	
+4ccdcc11b6d8e4771bfa507d5d7aea11a9d4c5e051dccddd5b53c1c1a27a3272	llvm::adl_detail::end_impl	2	spell_rejected	8	
+64cfa0c61282343bd9c28c72f6dfabb6055c592b2f9103748d99978d0e25722c	llvm::dwarf::SourceLanguage	6	crossing	8	
+6e5386daa38168c5f3a1c436cdf7f89c00767c1594b88a857efd17de092d2bc6	llvm::DINode	1	shadow_declined	8	
+732383253043b8e91070c4ba92478e94741575870e7dc6034c6d865ee0632327	llvm::adl_detail::begin_impl	2	spell_rejected	8	
+a233dbc95ef65abd41bc92e6b3c09c0c5176531f5bb9e8ec6c219419d8f58425	llvm::TypeSize	3	spell_rejected	8	
+ba5c6e1b87a0f807fc0dd8ac0e59dca20993ec1fcc70fe45e0b46e4b71d2aaa9	llvm::yaml::SequenceTraits	2	spell_rejected	8	
+bc89687b194288226fde99f098406c52f99b13e2154b2d8bf81b29f0053dc7bb	llvm::VPIntrinsic	3	spell_rejected	8	
+4d4e8d355d73e9415947d29ce955012de5080b79095996271119b039cad67387	llvm::detail::unit	2	spell_rejected	7	
+513833a411a1b30d5ae0705a96ac610f6bf2435b5d7633752f4a303480da9cdd	llvm::PatternMatch::m_Intrinsic_Ty	4	spell_rejected	7	
+86152fa0e9a9ad7dd09931d358f38b315842ce31102495ca468f9a1b33e2d6f6	llvm::sys::fs::OpenFlags	2	spell_rejected	7	
+d0b3939f8af37ee35783fc28a9c5471a920e739e2593c01c115cb7eb7dee3b33	llvm::dwarf::EnumTraits	2	spell_rejected	7	
+0849c90f6ad334c77f4897db1c0a6be37490641a26f73f3890ea56926bf26c2a	llvm::remarks::Argument	3	spell_rejected	6	
+09096fc215258733e8343e5c029757370e29ccea35114a835dd5fb795c0f9388	llvm::cast_retty_impl	4	spell_rejected	6	
+170b4b976ff84165e17050d25015c8ff73dde59571d84690930e4eae2d0c4319	llvm::object::DataRefImpl	1	linkage_identity	6	
+59421539a4294fc06b74ea4d44207562bb0de82d50aa96ba39d7853a0205c04b	llvm::sys::fs::CreationDisposition	3	spell_rejected	6	
+e8869f5878b0f5545da0ee981fd4a1428d4fa4ab8a7a17c4b53e588c7ded3843	llvm::adl_detail::rbegin_impl	2	spell_rejected	6	
+ef90d25fdee29133324cb8d36142e97e21df78cfe9eabd594334f1e040e1bba1	llvm::AMDGPU::GPUKind	2	directive_visibility_unknown	6	
+f098d2e8995569daf6486c813083a876ee69fa30eded5eba9515bdc389f2d8a9	llvm::adl_detail::rend_impl	2	spell_rejected	6	
+126ede9d72ef511c8d3dd2cea8317cee5a50503df0a64b1d649dc7dc859df356	llvm::ilist_detail::is_valid_option	3	spell_rejected	5	
+21dbc528b67f4036deb7e550a5035749223162c4e98098931c0e9658db3e7d6c	llvm::dwarf::Tag	3	spell_rejected	5	
+25a0ca07eea1ff187356ab9d96ad76dfba47a4413a63a9a0a10644399b1e9578	llvm::remarks::Remark	2	contested,spell_rejected,tag_declares	5	
+2a86c0d0f9f3dadedb3fcf2f33c72f672969597cbd2dac68ef546b1cedb36600	llvm::InstructionCost	2	spell_rejected	5	
+47f3c7cfb3ff8d130c8c3629e3367241bda235cb4fb672c291d8a9beb1f3a4a8	llvm::msgpack::Document	4	declarator_placement_unknown	5	
+7375c89a3560dbbde9a2cf659660f7abc2edf6c9dd6244f619853b8d35e0f9bf	llvm::operator==	1	directive_visibility_unknown	5	
+c33b1c762f9f998fec3cb8b5fc4604a273c82f475594240a2dc58291df95278e	llvm::Type	1	linkage_identity	5	
+cfd858117f5d83316c252a6901bb105e860c08d38bbd6e8b04d0811303d2d6e1	llvm::yaml::SequenceElementTraits	1	macro_body	5	
+18f5a4e20101105de9bb47f8fd068b6754752676d203378095b8c7971459e60b	llvm::dwarf::LocationAtom	6	crossing	4	
+19892da349a29623d0b644779999591878d5f50c72500f077fcc02a284411eb4	llvm::rotr	1	spell_rejected	4	
+2f5b7c095daec800f95456d22a222bd85848705f6c254056165c192a0088c5b0	llvm::remarks::Format	3	spell_rejected	4	
+3157f725c30e6da68e9afada7f3971f4d89857739423271654efc05ade905c66	llvm::hash_code	2	spell_rejected	4	
+4133d661c035faf04cbdbacea1db39914dad3c67156e42274b6ae2da02c91cfc	llvm::ilist_detail::extract_sentinel_tracking	3	spell_rejected	4	
+44c71c4c9a94600855d0b3fa581a7adef72793fd4a20c94f277534cb84ff71c3	llvm::yaml::ScalarBitSetTraits	2	spell_rejected	4	
+5a6f749d96bfbc9ec2f708efb2f982e2d40dec97b9b78d146cc8dc1be1a982d8	llvm::ilist_detail::extract_iterator_bits	3	spell_rejected	4	
+85c74119f99d35b977a011b0e06d87717e8ab3dab608524e1b1fa8ac4b1a9c58	llvm::adl_detail::size_impl	2	spell_rejected	4	
+b627f84e85d6c279606d9bf2ab67acb002a65a84470c52cf47706f52c53b46d3	llvm::operator==(llvm::StringRef, llvm::StringRef)	1	directive_visibility_unknown	4	
+b7623243145e9d080c39488b59818e7c3b72835b4fc47822c44d988e8f7e90ea	llvm::at::VarRecord	2	spell_rejected	4	
+ce0a1001d691b0f2c62e97ac01072269f9981b491c758a5cfd0c619beda32161	llvm::SmallVectorBase	2	spell_rejected	4	
+d12b7a5955fe0878f3af05d4a94ab45ba4348b41501e364eafa8ce958e5576b4	llvm::ilist_detail::extract_tag	3	spell_rejected	4	
+e6b945372974e8e7f2b3cba2fe37b54745e2b3b1a9a1179941ce6bd6cff6b206	llvm::ilist_detail::extract_parent	3	spell_rejected	4	
+f8f53f02c182069b1bc44f8765717f9d2cb4bcd6a0ff087528e3db84383a949f	llvm::ErrorInfoBase	2	spell_rejected	4	
+0d63656e8458acf89cdcf175faa6260e97066e4d6875b333660a75c050f4bd6e	llvm::cl::OptionValue	3	spell_rejected	3	
+10b69531d94f4edb673826a6db9e0c2dd0e53fe260a0cf45c8e362eb428939f4	llvm::yaml::CustomMappingTraits	1	macro_body	3	
+127fa66f4feee80a8e1b1ce9c211a5959bd89a578978b5af74f84eb358731ba6	llvm::dwarf::Form	6	crossing	3	
+136737520a8c6ef39d79a0083e921490a8b5a5b3285b2d74c8b98244413551ff	llvm::yaml::TaggedScalarTraits	2	spell_rejected	3	
+1a7f7f4fac64e8ef60c30407b4486ba0d7ce205df12cdf49d7dd07102e04686d	llvm::CallBase	2	contested,pasted	3	
+2179987f31bd8d61f67534c08dc62ebaf9b3b201a47201c55aa386fc5478ecaf	llvm::bitfields_details::ResolveUnderlyingType	2	spell_rejected	3	
+36a7062a9536afaae8b7b4cdfca83f98785e2885491f2091d59a15ba94e05552	llvm::CmpInst	2	contested,pasted	3	
+3ad8740649b7d63205c812a30785a48b2d8c59dbfcf66bf2adb33d188f2aade7	llvm::validate_format_parameters	3	spell_rejected	3	
+3f1afa8f4c58807eae155531d15af74ab1257fe484dc0f168bc39d2f4285ccf5	llvm::detail::reverse_if	2	spell_rejected	3	
+444b107f4f941e9d6b83c724f3d1a3d6f440af2e5b758f02f6196792e05f951f	llvm::operator!=(unsigned long, const llvm::APInt &)	1	directive_visibility_unknown	3	
+5008d6e7f83182016d6d2cd5f31199c7f526732cb736382993b8d44167ff9554	llvm::MemoryBufferRef	1	linkage_identity	3	
+5209f144e66a0c07caa2b2d47a842141f1f2e5376f21685862c5e11ba09d2001	llvm::Attribute	1	rebuilt	3	
+6330e25752a62574ef51b28df4c46a63cd2b7b9edfba014719755cb6471b1d0a	llvm::sys::fs::AccessMode	2	spell_rejected	3	
+66007b2ae855a023c762baf52c6ea7bd2b75c1f0f96f2f570adbe0cd0098f650	llvm::PatternMatch::m_Add	3	spell_rejected	3	
+68d19449eee32d5b25c370b62ba8fe9b83c1c0eb6a76fd70fbed65d38dc4085d	llvm::ilist_detail::check_options	2	spell_rejected	3	
+76403ec69a33d0fafe6b7a01731301408b50af2c2048713088416328b30db104	llvm::sys::fs::status(int, llvm::sys::fs::file_status &)	2	spell_rejected	3	
+8aac35f52f2aca98949cf2feb1cb3108a03ed5130fca1d7c7bde02cce235aad1	llvm::HexPrintStyle	2	spell_rejected	3	
+8d8afea1ea2fe38af6282fcd42bee58a2772f734b989f7de8cb19742853d0462	llvm::DataLayout	1	linkage_identity	3	
+a6573a7de552b689f658c157de91609d6aba201bfeee3391ec636d4a5f82fd76	llvm::yaml::BlockScalarTraits	2	spell_rejected	3	
+a73b3517c020e96fa8dcab24a1ae4d0b818206268a437269012acd8bb34bbd30	llvm::sys::fs::FileAccess	3	spell_rejected	3	
+a8253d85aaee076377ae4a24d59af3f4a8c979efaae8cbb643ecf7a3fbfa299e	llvm::yaml::PolymorphicTraits	2	spell_rejected	3	
+bf9c27355803347f7a7a3c1ff80e3daf5e05c40b49d0cd357a6057e333b85c53	llvm::sys::path::rbegin(llvm::StringRef, llvm::sys::path::Style)	2	spell_rejected	3	
+de40bbb1ff97b02529f2f59b9cd74a51ef34d6a3fcb3e8661efb65b3e855ed9d	llvm::dwarf::TypeKind	3	spell_rejected	3	
+ed795316154aed6dec8a9d75d6ea2feef239c81229a067d0bc691b8633008cd8	llvm::AMDGPU::HSAMD::Metadata	1	directive_visibility_unknown	3	
+00537b45a8f4acd2e89ff5a8777cc718fa8db3d6b0cc4b2b5288511229155de2	llvm::SMDiagnostic	2	spell_rejected	2	
+042292cd8509d2e4e6e3c7e5a92d69b6272596af816a0dda35489ed35b9846a3	llvm::explicitly_convertible	2	spell_rejected	2	
+0619262fec820dcee725459fb0370bdb87cf438f846e5f4f3018ec89c8e400e8	llvm::DbgVariableRecord	2	tag_declares	2	
+08cef37585b8272bd64b7ac8b1738b48828071b2d200057a1ec4509b47d8e6ad	llvm::yaml::MappingContextTraits	3	spell_rejected	2	
+0d90d60a6c6924e0f797307b25acec30aa9c6d0998cc3c84e5c8cf16784063b8	llvm::DenseSet	2	spell_rejected	2	
+103c31890ab0f69593075e73c95c634dea84311de7b307962d70e1eb5df7677e	llvm::TimeTraceProfilerEntry	2	spell_rejected	2	
+1086a2693bdc0d36b4629add25c7f6b943ee76b36ed87df0631518102c25921c	llvm::has_single_bit	1	directive_visibility_unknown	2	
+126e0793324e6c0f7735adbab66586d9903261c4d64da71668ad4c8919f7c8d4	llvm::StringMapEntryStorage	2	spell_rejected,tag_declares	2	
+2099493df08f986aabbaa44d19f020bf92fcaf4dc14f4e0d11880163bc3fb111	llvm::pointer_union_detail::PointerUnionUIntTraits	2	spell_rejected	2	
+2128c2c18b7ee63531efbf84e7d931ef96b95893ea00d47486c8a6a52ef23982	llvm::yaml::Document	2	spell_rejected	2	
+21ff3ec0a37f70e70a946ab67be60db7005e116d7218f9a9be8d12fbfc6de453	llvm::parallelSort	5	spell_rejected	2	
+23142e62c626c14559ca3a0fa014844e6c11f31befcde232151de7119f955118	llvm::BitmaskEnumDetail::operator&	1	macro_body,shadow_declined	2	
+2a0d317f1960890f3c9c21bf98c697a2894279c5ff7a6ff7a1b6c79e7475e752	llvm::BitmaskEnumDetail::operator~	1	macro_body,shadow_declined	2	
+316ab2c73fb2475ab476504f46f19294a3c2ca10c9435427d6a1f30f3eb5fc7e	llvm::sys::UtcClock	3	spell_rejected	2	
+38a78c99e78c8014d9a2e943876e7e928e702bdad36261db8499b1272d8ba466	llvm::cl::SubCommand	2	spell_rejected	2	
+3aabf52e2a228a8a1da340214bfa940c443fc7ee587601e35ae166e1feb6e1e9	llvm::PatternMatch::m_LogicalOp	3	spell_rejected	2	
+41953c869cf690e6019ce5bf3334ba8bbffcd9b06f57daa2b669e283068af340	llvm::maskTrailingOnes	3	spell_rejected	2	
+434b0a8b56940943109b27002dd99aad139c539cbad0ea6234215217ada14d5d	llvm::BitVector	2	spell_rejected	2	
+451219877b4a2e21fa69c962afb9d1a68547c1a551a5235a3dd24a399aa2de40	llvm::add_const_past_pointer	2	spell_rejected	2	
+4dfc97ab1e5b49c3ac3bda83bc98ef51ca48f80411c3d8152fe02a54cb6079bb	llvm::AddressRangeValuePair	3	spell_rejected	2	
+571c6390cbb2e121af16fa9ab5ee6081f5bd65a5b868b20b344c62a2f4c38608	llvm::isa_impl_wrap	2	spell_rejected	2	
+59628e907e31cccfac891d57f7cddd466f91483e1e895640ce71c1d73400f6c7	llvm::Function	1	declarator_placement_unknown	2	
+5cb7a012e359e8e3a16a8b1eb8e76e35e3752b624ed926fffea3f0bd70340dd6	llvm::detail::fwd_or_bidi_tag_impl	4	spell_rejected	2	
+61878702c1407008da031af1f2c399d095d33b4a845f605b80385b0c1a344687	llvm::TypesAreDistinct	2	spell_rejected	2	
+639c28448d3b55d76d593619c257be0e4758be1c410835121e263ee168112b74	llvm::DiagnosticInfo	2	tag_declares	2	
+68f163fd83bb1c88a33239dd307aea49887be935695ed2a35c2e9fdcceb5ee3e	llvm::HexNumber	2	spell_rejected	2	
+6970d8e55c879072c443af451b61603cf5e223b2af918c142be954427ea4ed81	llvm::detail::getAnalysisResult	2	spell_rejected	2	
+6e29667aa26ff2d06c23bf53e7f574c3826d460fd8c0af7ad6af5a505ebdc6aa	llvm::cast_retty_wrap	3	spell_rejected	2	
+8120c307d41d996d6fc34387c8a6c869162f8d1f2a9f9eb26c22ddee9f2051de	llvm::hashing::detail::is_hashable_data	2	spell_rejected	2	
+827c75be3b8fa936376f746b8ede4ac2b8a246005a1af493e715294be59cad20	llvm::MDOperand	2	contested	2	
+905c91a522b81df7ee675147cf631e0b0f8e418ea2ded98c84a53ed358c51ff9	llvm::operator&(llvm::APInt, const llvm::APInt &)	1	directive_visibility_unknown,shadow_declined	2	
+95ed216f6147893e3892b8bae903e6dc4f04b9f3022ac510afd63ba7be98aa39	llvm::object::object_error	1	linkage_identity	2	
+9b87d9ee63854b8d9aa5fae29551bcadf408a911ae58929cadafd3e493b4075d	llvm::SmallVectorStorage	2	spell_rejected	2	
+9e719e1ddcf1da9f1596e7eb98a29c1f4f8eef4771b2dffc6e9df6600897117d	llvm::Triple	2	contested	2	
+a4b6c3310903d6194f7290d4f4df4b916986b5b1c79955c1dea9d63f6be46854	llvm::BinaryItemTraits	3	spell_rejected	2	
+b045ed9c57f6bcd290df8ecc4109158ace222b8d89016dcb52cdca00d5a45916	llvm::remarks::Type	3	spell_rejected	2	
+b11dcfa0b46a3d515fc12d47d0e2cddfc803175492c340db43097fa1fb98b0d4	llvm::sys::ProcessInfo	2	spell_rejected	2	
+b25e47ffed8a238009c743f7cab1cc09786d5cc01a81d3b4a238527fde8bbbe7	llvm::DbgMarker	2	tag_declares	2	
+b5896b1d706c7238e25aca76b9ca93db31c7e857106f606c78b03a4575d32cbe	llvm::Intrinsic::matchIntrinsicSignature(llvm::FunctionType *, llvm::ArrayRef<llvm::Intrinsic::IITDescriptor> &, llvm::SmallVectorImpl<llvm::Type *> &)	3	declarator_placement_unknown	2	
+b6f08001bb3716eb5bb069f7d141c8238f5f453b9c6031927a39506d78760fee	llvm::AlignStyle	3	spell_rejected	2	
+b74eefd0a059454489b3e033769d3371de24ad0ee223b86f6628e3a2fc4ce1fd	llvm::CachePruningPolicy	2	spell_rejected	2	
+ba6b7e686f5718b4132018204a4a96c6e3aaf0109e5cbcd151f8effb250a5fc0	llvm::add_lvalue_reference_if_not_pointer	2	spell_rejected	2	
+c54b9ef242253a43c281d03456fc051edfadb7938c36172559e4507af481e55b	llvm::detail::TypesAreDistinct	3	spell_rejected	2	
+c65265e3751cb32b50ed921d39aa3a01edbe2b1e340bb5109bbc28bef9a691f0	llvm::object_deleter	2	spell_rejected	2	
+cb60094cf0871220180a2de99dcef5f5666f1c93923b5ee798fb1afffc2f24c4	llvm::map_range	1	spell_rejected	2	
+d2786aaa5067b79233bc9692c71d32f616e9a4fc90ee7715585420638909ae44	llvm::dwarf::Attribute	6	crossing	2	
+d486875498f9171a604e50d73365e5d290ca4ac2db992edf10ac8bf0060acb1d	llvm::yaml::IsResizable	2	spell_rejected	2	
+d80d07f2e3af35079a09a8478c8a7d0d49aaa161a9c16d1dac77115ba75403a9	llvm::hash_combine_range	1	spell_rejected	2	
+e9f2c8d72e2fbeb85fe5f2c3c009759c9d63ee7def6b63496c9c7cc670159213	llvm::const_pointer_or_const_ref	2	spell_rejected	2	
+f607f9deca6ab94d88ca0f22df88ba9bb7645d88107b5b18b0b623289ec90c78	llvm::PatternMatch::m_Neg	3	spell_rejected	2	
+fa05e432c9114c3ac445d68050ca0d97b7041e0b7eaa2ec33aa5765789f39250	llvm::SmallPtrSetImplBase	2	spell_rejected	2	
+fa8eabc226c4734acdc0e9d36a6191ee990e5d092c73dd6a0f3969e4fc51c103	llvm::detail::detector	3	spell_rejected	2	
+0017b028e665d05acfb0eaf9d066d3de287f75c33e08669b9db71efe68fb6f3b	llvm::itanium_demangle::TypeTemplateParamDecl	1	macro_body,spell_rejected	1	
+0048b4bc4b7b07636f4bfd98813b974b79e9dbafbf8b22460cbcd417e208403b	llvm::itanium_demangle::GlobalQualifiedName	1	macro_body,spell_rejected	1	
+007664e5b5053ea8baaf260377cfb246d8f6779c06234f6c80b966051934f960	llvm::cl::boolOrDefault	3	spell_rejected	1	
+0085ff83e59747e6f6853d1feb8c657354ef34caf9ae46507836e45c2a624b0c	llvm::DIMacroFileArray	2	pasted	1	
+00dabf27e6c1d52c332ba5111095775e18533706d829b3c0257ee4b88b5958d5	llvm::maskLeadingOnes	3	spell_rejected	1	
+0107ab9d054ada76846637c2a5e88743418e676182373c36fc5a2da4d8bcf7dc	llvm::cl::printOptionDiff	2	spell_rejected	1	
+010cfcbffedc725cd096493185d5a67478ac86ad4a933fa9a787f72f50083e0f	llvm::itanium_demangle::NewExpr	1	macro_body,spell_rejected	1	
+0148c7c3c539692a84e42518f5499aa8db0a6e06e6cb90227026b467f9ad803d	llvm::cl::expandResponseFiles(int, const char *const *, const char *, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &)	3	declarator_placement_unknown	1	
+01494eb9021df2456c5372016c0de42ea2a41a0f140a4f4f25861816645505b3	llvm::remarks::unwrap(LLVMRemarkOpaqueArg *)	4	stay_not_honoured	1	
+01583ca1434c748dbb0a7bd8296812619d4972790921c0a13277d9ce1061cfad	llvm::dwarf::MacinfoRecordType	3	spell_rejected	1	
+02425015f01f33e86802eee940394f91e3fbb57b3dc701bfdaabae3b069c1c04	llvm::remarks::RemarkStreamer	2	contested,tag_declares	1	
+025f7fff81886a320bbc856e0f155b68e5768ab213ece4dc0841c97bb238cba7	llvm::remarks::parseFormat(llvm::StringRef)	3	spell_rejected	1	
+0291fc53ca844bdfb985ff6a7b68848ebf6771c03e63105cdeb5496c53ef6c93	llvm::initializePrintFunctionPassWrapperPass(llvm::PassRegistry &)	1	macro_body	1	
+02c447ebd14b30e1d71fe0d21925aedfbddb170cce26f050aaf3274f5b0019d4	llvm::AArch64::ARMV8_1A	3	rebuilt	1	
+02dd2ed5a1a58c2c3a09afc813556ece3d61b3edeec367cbd20c3588591d3a39	llvm::TempDILocalVariable	2	pasted	1	
+02e251e5e74e6e55783c5945ac06919c97decd360b4bcc5dbde5e9d8af3294bc	llvm::DefaultDoCastIfPossible	3	spell_rejected	1	
+02fd34ba503061cf33f01ca8aadb891f3a448715b1c28c8d185a6d5b375cad9f	llvm::at::RAUW(llvm::DIAssignID *, llvm::DIAssignID *)	3	declarator_placement_unknown,spell_rejected	1	
+0370b2c72a52d352b0c3659850cecca31c6689fe105e1138e2ea75d0c8334d8d	llvm::support::detail::HelperFunctions	2	spell_rejected	1	
+0471097b4a7cca863c496f0b517c572ede4b30d9e4f79b5f8e659d7752c8cd0f	llvm::PatternMatch::m_LogicalOr()	3	spell_rejected	1	
+049841f5f7581986273531004ef34ff7a08eae8e94b216887fc5c29d878a0265	llvm::itanium_demangle::Qualifiers	1	macro_body,spell_rejected	1	
+04ab65d0143265833bf7852896c0ff1491eb337bc175c1fa91185e65b7c8a54d	llvm::remarks::createBitstreamParserFromMeta(llvm::StringRef, std::optional<llvm::remarks::ParsedStringTable>, std::optional<llvm::StringRef>)	3	declarator_placement_unknown	1	
+04c30ddf19863df8c8d6f03bf52d63b5b021768ed7b94d8f06e08a615eecded0	llvm::is_simple_type	3	spell_rejected	1	
+04d9d0fa3a004ec1c09fba213f6b9240aa5b07ca7b29a0d24b5011059a87cf1e	llvm::itanium_demangle::ModuleEntity	1	macro_body,spell_rejected	1	
+04da5688c63e6224785a57087386a5869e00faba9db55292566468a26b3a86fe	llvm::remarks::BlockIDs	5	spell_rejected	1	
+051fd95bdb296820c2bf5121c5f186d7db06fdaf6793bdaea79df48e6a5d8492	llvm::itanium_demangle::float_literal_impl::getFloatLiteralKind(double *)	1	macro_body	1	
+053300066e93f112f216a0c37feae8b06a891401f8b2f8e3e65a8568fb769a60	llvm::maskTrailingZeros	3	spell_rejected	1	
+05742be8c5f98901ed5c9cbeeb347f131732b5827d92a15db6fc6bc9a5f079ee	llvm::CastInst	2	pasted	1	
+05a8daf14006f6aef5b645d4321808133f15cdad8d7e72a4de3980e903a179e5	llvm::cl::getRegisteredSubcommands()	3	declarator_placement_unknown	1	
+05b8f2981836566ccf941e35e8068297b20e3bd6cc630e88f492418338979541	llvm::cl::TokenizeWindowsCommandLineFull(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)	3	declarator_placement_unknown	1	
+05c6316b392dd51fa2611d2d61066d8ae0c121d3efbd934ad37b6ce9c320f07e	llvm::any	2	stay_not_honoured	1	
+05e677e53979b129643262b0f4c4d9e48479cad001d1c819b3dca3710644a3f5	llvm::yaml::SequenceElementTraits<OptionalTest, void>	1	macro_body	1	
+0603674dc22107f500830be9666cde55cbc3b0f56143e1b5cb18a4b3087cf809	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ArraySubscriptExpr>	1	macro_body	1	
+0627a7d4eb1a6d24386c477f8f5450ecab2f6024805badf8e099a167e8062d90	llvm::itanium_demangle::NameWithTemplateArgs	1	macro_body,spell_rejected	1	
+06bdb25e42cecc51c5f448c74665c269a4a72702b9f66f616fcec087c2d5ac49	llvm::ms_demangle::DynamicStructorIdentifierNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+06c2172310f8fcd7f29720928b7f3ab51651307733f8f9f02e505094dd78ab14	llvm::support::ulittle64_t	3	spell_rejected	1	
+06c56acc104911fe78289b60013fc081dbcff5a396b99ff0aae6702fe543418a	llvm::initializeDominatorTreeWrapperPassPass(llvm::PassRegistry &)	1	macro_body	1	
+06e677d2969c8ca6e5a300e939e8c60d4aa0180e0a263db2b193b90f815c4a37	llvm::DILexicalBlockBaseArray	3	stay_not_honoured	1	
+070c675bc5b03281ff91c3495697e4fbca3a895a65f0ee74411294aa8958dd5c	llvm::object::relocation_iterator	3	spell_rejected	1	
+07512c0437e9d284524ed34fb240a16981ebf462c4ecc04a782a711568df236c	llvm::EnableIfConvertibleToInputIterator	2	spell_rejected	1	
+07bc68734bfdbc36152d46941d18fe1457ff4b6f955c388adfbd56ccc8cd07e2	llvm::DIObjCPropertyArray	2	pasted	1	
+07d29a0bbd8df39545512a1206bbdbb2c4a61a7cd5f7368df914a291db4c2c5d	llvm::PatternMatch::m_Constant(llvm::Constant *&)	4	spell_rejected	1	
+07e814086d5fbc415790549b41c6a347e1719c076281af83349dbf875849f5cf	llvm::yaml::SequenceElementTraits<llvm::AMDGPU::HSAMD::Kernel::Arg::Metadata, void>	1	macro_body	1	
+08479c3f7b604a0e066625b04a52f17bc739a1ceeb147649eb973f36ae5b39ab	llvm::itanium_demangle::ExplicitObjectParameter	1	macro_body,spell_rejected	1	
+086cd1285613e82b4ac927cae27210cc83ff02292305014090cb1b54c00723ae	llvm::raw_string_ostream	2	spell_rejected	1	
+089c27708ae41d7fb88cb9e3cbbb3b0ba013b8618373c29c32ae877a67b5e78c	llvm::DILocationInfo	2	crossing,pasted	1	
+08a312272a24233b35627b2b39f244349c01b86e452aa22cbc021a7171e348c8	llvm::APIntOps::avgCeilS(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+08e470daf29a3a992f31259968f28dc75e76232cc69769ffce3c94640849e70b	llvm::TempDIImportedEntity	2	pasted	1	
+08f9260bff5eeec1f2e51a938be9ca236d209606104fd0e984ddc6da3bf77e60	llvm::UTF16	2	spell_rejected	1	
+0919c92cc79044bacc589def80ed431d6921dc395f137079a65c6e7f19f19d1b	llvm::sys::commandLineFitsWithinSystemLimits(llvm::StringRef, llvm::ArrayRef<const char *>)	3	declarator_placement_unknown	1	
+095cb56161127b3960a1aa67013601927e7f9d8fa1f922cbabd273a8f7c0f733	llvm::ms_demangle::PrimitiveTypeNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+0a0b7e7c01730d65d776b692d5a52b500c705dcdf1f235a67077a2e5760cc933	llvm::sys::getHostCPUFeatures()	2	declarator_placement_unknown	1	
+0a320a27fa3d224f19c39142b71c4cbd0f7d8b0ff4fab5e4c6f373a52b131078	llvm::object::WasmObjectFile	3	spell_rejected	1	
+0a5bb880165e47fec89fc72a3b396fe94ecc59804fc9cbb38658381806d8d7ba	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::FloatLiteralImpl<long double>>	1	macro_body	1	
+0a7dd412f90696f4d233958236fd6927be4ad4606ae86fecc6a6ab6e9dbf1601	llvm::DILocalScopeArray	3	stay_not_honoured	1	
+0aeb173eb724f1928e1eab32b5e90c7f0e7e7f883e18c6693ab706749e203de8	llvm::ms_demangle::EncodedStringLiteralNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+0aef3bac023836a939393bd2100999199ef551e7320b4ccf3b2e7eb4758871f9	llvm::support::detail::uses_format_member	1	spell_rejected	1	
+0b47f9f30a9bcd7f4e1b4b03a35ddbcb0c974f6bcbc0c806895e5b71662070e6	llvm::AArch64::resolveCPUAlias(llvm::StringRef)	2	declarator_placement_unknown	1	
+0b8a3c34b24988969e996b02c19e9de28ab1db3b8b020b3e512a278a624ce0d0	llvm::AArch64::CPUFeatures	1	rebuilt	1	
+0c6cbd655de9f4182dd96014eedab22efda40d339a2d851ab16aa5b7c99f0937	llvm::remarks::ContainerMagic	3	spell_rejected	1	
+0c86798337e397922efb22ec229fff3f5182cdd5a98fa556ebd35fe71050fa6b	llvm::cl::TokenizeGNUCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)	3	declarator_placement_unknown	1	
+0c9b1c759b2ded85a9d9a213cd937ede1f491f67f0d5206e36d4face1f21b74e	llvm::remarks::getRemarksSectionContents(const llvm::object::ObjectFile &)	4	spell_rejected	1	
+0cd7ee2e748e60114a5694f3364ee089dd1498c81c40c81304b234cab4622301	llvm::operator^(llvm::APInt, unsigned long)	1	directive_visibility_unknown	1	
+0d05b05011c23a9dbfb94d9c7476f1c43a6dd4c685148e3961f312ef147694a5	llvm::at::remapAssignID(llvm::DenseMap<llvm::DIAssignID *, llvm::DIAssignID *> &, llvm::Instruction &)	3	declarator_placement_unknown	1	
+0d20a4a7c942aadaa96a5dfc9ca652afd4c9da3472acddd0f2e1f9efbcecb331	llvm::Intrinsic::isConstrainedFPIntrinsic(unsigned int)	3	declarator_placement_unknown	1	
+0d65dea2c27600fbab0adbe77ef23572d228dfdcb6a8cd10b2598a3f2fcb16d7	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::SpecialSubstitution>	1	macro_body	1	
+0dc2201811878e55edde255ac85ecdfff0fe3ba9631e2e4c25e7a752c65e6b62	llvm::GetElementPtrConstantExpr	2	contested	1	
+0dd7e26265b68ca084fdd63bff34a6ef49c03dd3e218eba0b733ef0814968151	llvm::PatternMatch::m_AShr	3	spell_rejected	1	
+0de2a2469f9115c2904448ae83b6cbf95269a425f4077965068e22c628b51068	llvm::SMFixIt	2	spell_rejected	1	
+0e104127aef1e08f077a0b2d7dfd94ad53d040deb6293afdfaef1ae3750c78d9	llvm::allocate_buffer(unsigned long, unsigned long)	2	spell_rejected	1	
+0e16dfb93204ab7beac46578516be4e20a3c215e9d20e549b4ecfbe978f27fea	llvm::cl::HideUnrelatedOptions(llvm::ArrayRef<const llvm::cl::OptionCategory *>, llvm::cl::SubCommand &)	3	declarator_placement_unknown	1	
+0e18d6c63c05a74d8f8edec51c64377eb03d63668082eebe1e885fcb5c41a1d5	llvm::DICompositeTypeArray	2	pasted	1	
+0e4e9352aaa728764bdb94cb0b9938086b42376e390950c16baff4cf18b8704e	llvm::support::endian::read32le(const void *)	2	spell_rejected	1	
+0e8ca5599138b00a14fe10b368a9366f84d248cbfd921934a6f9b20f177a5e93	llvm::yaml::CheckIsBool	3	spell_rejected	1	
+0eaea8d8262829ea4606dcb49c59b75ef4483079d5218a93399d1df7cd3ec745	llvm::KnownBits	1	directive_visibility_unknown,spell_rejected	1	
+0ec8cb6d071fa34431bae96b95c8bd7f5fa706fa91d51a38778b9a57dc8d9c8f	llvm::operator+(const llvm::APInt &, llvm::APInt &&)	1	directive_visibility_unknown	1	
+0f0bd577d76fdc88ddc4e9222267cbbc5991811cec32a24f8cba72900b6af6fc	llvm::densemap::detail::mix(unsigned long)	2	spell_rejected	1	
+0f7e40fa0c47267b3ec534226f78b020c8bb12eac30100ca28c99f5a4ebdc210	llvm::yaml::SequenceElementTraits<FlowFooBar, void>	1	macro_body	1	
+0fd67e088102bdd2f4a50f2f656a1fa5334e0def2b7898b42194bdb71a7e702a	llvm::PatternMatch::match_unless	4	spell_rejected	1	
+0fea66ee14c2524fd1dcf3aa667b4886fd8cffa159d1907640d43f7e9bbfb36d	llvm::ShuffleVectorConstantExpr	2	contested	1	
+0fedb30d09dfee2f50af519327bfcee23b9a96269f0bc8a2d85b09b9511ab078	llvm::operator^	2	stay_not_honoured	1	
+10087697fdced2ead2c668b4c7a20c0fb578957269be77ee3d6605717ca6511c	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::MemberExpr>	1	macro_body	1	
+10232388a6ccb1d4f34986e2a300bc2c42c59731d68efc9e9af7bb98bee657a9	llvm::sys::detail::getHostCPUNameForPowerPC(llvm::StringRef)	2	declarator_placement_unknown	1	
+1050564c49cfaa2cee5f4a10bdaf4f3ea068f4d6885f1aeb04e3650dcb4d4c6f	llvm::AArch64::CpuInfo	5	rebuilt	1	
+10535dcc761d58cfa123fb93e3b234edcc0bef6a0dfc31cff4a234391ed320d3	llvm::GenericDINodeArray	2	pasted	1	
+1058878c45504ac2feab90c190202c9ca666bc9ce89eac4bc9cfab7bfeb0cdca	llvm::sys::fs::resize_file(int, unsigned long)	3	spell_rejected	1	
+108acc6b3419fbc9540b4f9f9610ba62171c3d99de3d6dbd2450b57a6bf341f0	llvm::enableif_int	3	spell_rejected	1	
+109d0559657bf5b36a250490d7b2350f934e7f8df67972eeddffc2e50195bc24	llvm::sys::fs::getUniqueID(llvm::Twine, llvm::sys::fs::UniqueID &)	3	spell_rejected	1	
+10d3ee7d4b9e7c81549e0eed10c0a1734b3972f46e43158263febe4467a814b7	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ForwardTemplateReference>	1	macro_body	1	
+11824b9d63a2e8fe1f93f7228829fc9c019b8a55ab4c57fcc708b8e9aeac1f40	llvm::MDString	2	contested,stay_not_honoured,tag_declares	1	
+11b56cbb82679942d12ea021f260e614706d0f67633f4333102bc4bc26717d54	llvm::DbgVariableIntrinsic	2	tag_declares	1	
+11c2334f48fcdb6d23b201e1c6680d72e25715764cfae06d1efd586931fe79a8	llvm::PatternMatch::match_combine_and	4	spell_rejected	1	
+11fe8565b2f9233ef29dca3232e9d6c355ff7db577dc78d4839bdc9abad90273	llvm::remarks::magicToFormat(llvm::StringRef)	4	spell_rejected	1	
+12146e0f1b8177cb7c6872127704e5b8dd005798721ebdb1f453d51c73e4b688	llvm::DIScope	2	stay_not_honoured	1	
+127346105aede59126114fb08038f702834d5ee6b5bf45e58897f278f4310b53	llvm::hexDigitValue(char)	3	spell_rejected	1	
+12ca86698121022271d9210b0fec79606b977fbe41e114424ea5683abaa4e3e7	llvm::(anonymous namespace)::legacy::PassTimingInfo	2	unnamed_view	1	
+131e84bb1f8846e4de7dd00386b73c01f72f646c8d35a8c9a2a11b4ae184c078	llvm::heavyweight_hardware_concurrency(unsigned int)	2	spell_rejected	1	
+13249e89944d5374589734676fe45cbc89f0128cc6598a477d4ccdba6a53776b	llvm::TempDITemplateParameter	3	stay_not_honoured	1	
+136528612565d90a7527413fef5086f2472ba1986a9c2ac2859605fb98dc3548	llvm::DIEnumeratorArray	2	pasted	1	
+1389add0fdbea12d440e68f2ebeaa7aa3e0dcb30f2a324ecc568939da72a3742	llvm::GenericDINodeInfo	2	crossing,pasted	1	
+139a675abeccf720d89c3b47af056e60b40a4317dbfd3e7003faa14c39a89aff	llvm::DICommonBlockArray	2	pasted	1	
+13d710af87cccf27ef835c4bde5cb8418d74ce3573ce4d8704d80927f19f9302	llvm::sys::detail::getHostCPUNameForARM(llvm::StringRef)	2	declarator_placement_unknown	1	
+141f61f3cd8de58fe2ccbed0f145b396484b29f77cc8a16ebadb1e442dad8f42	llvm::itanium_demangle::NodeArray	1	macro_body,spell_rejected	1	
+143c168414233e78cffbbb4231396819797d913ba4a53c82ced8d643a497bbae	llvm::TempDIGenericSubrange	2	pasted	1	
+14a7661a14087c0395dea403da6cd6946c2cb4be328399af3b04981b5648671d	llvm::DbgInfoIntrinsic	3	pasted	1	
+152932ddf7c04ab975b05d64431c4b13b71147b218a903a5b62e79e2dddb44eb	llvm::Intrinsic::getDeclaration(llvm::Module *, unsigned int, llvm::ArrayRef<llvm::Type *>)	3	declarator_placement_unknown	1	
+153835f41beee6dfc9ad5ca052a8cba6985e5d2d79691c38db934620dee28fa1	llvm::SplittingIterator	2	spell_rejected	1	
+15ef1a81d1e0c0c70a041e9b664f14cee7c3fd461358af5bb2b87018bb8ecf1d	llvm::T3	3	spell_rejected	1	
+168fb8538129e53348d0c9afac21427ac358e87f48a21c8cd9427f05b9b26f51	llvm::DistinctMDOperandPlaceholderArray	3	stay_not_honoured	1	
+16c6ac8e71ad006fe731d21b23a48dddfd40863ceb804f30abf428ab4ce34fbe	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::DynamicExceptionSpec>	1	macro_body	1	
+16cb5d0ca23956ec9d95027a25a1187f7f6f84f818cbda598ec2a923d1b1e0b1	llvm::object_creator	2	spell_rejected	1	
+16ed0b11e3c3d26530fbdbe3a007e390631f553ceace74a7dca76d90671e4323	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::NestedName>	1	macro_body	1	
+16fdc2da48989e3b5b8ce1af37beeafc5e7edb48356687338504554b93704d15	llvm::dwarf::AttributeEncodingString(unsigned int)	4	crossing	1	
+1700588e83468a10cdb6f957453097738ef20e3d1ecf47cbbe89cb3ee504402b	llvm::MD5	2	spell_rejected	1	
+17409a25461a772bd4db26eac8343b531cfda66823678618347709c8306e2853	llvm::itanium_demangle::float_literal_impl::getFloatLiteralKind(float *)	1	macro_body	1	
+1742614d686782cad345864cc59140092f5f070b5fa99e03d3fe1e023e4ac1d6	llvm::itanium_demangle::CtorDtorName	1	macro_body,spell_rejected	1	
+17edcd086e55748ab76891be0f92328c184c86e16efbcf94681d396f5d71d18f	llvm::DIModuleArray	2	pasted	1	
+17f2d80b08914cce259c5c91aa85a2af4f869435a3877733b025856a4740a2b4	llvm::FoldingSetNodeID	2	spell_rejected	1	
+1809002d34f38aae463f269165e14b8fda928622613758c31049336eb301f01c	llvm::sys::detail::getHostCPUNameForRISCV(llvm::StringRef)	2	declarator_placement_unknown	1	
+188206b9175a8c0cd4670e1558308d780a6ded921d58074aa475a8bba44cebca	llvm::TempDIModule	2	pasted	1	
+1883cee7db37ac3f925b33e2c8097eacebcaaafd9cbb94d5597904a80021f054	llvm::DIScopeArray	3	stay_not_honoured	1	
+18877d31c3a6b2d5725962cfd83b1cef20daeef5b897088bed503672694462fb	llvm::MemMoveInst	2	pasted	1	
+18a74f37464663676c705239a7eadeba4db591d6fe835f1452bd7a5afa93bb89	llvm::sys::path::cache_directory(llvm::SmallVectorImpl<char> &)	3	spell_rejected	1	
+18ad9209ef263cf44f7bdab1e67079e1209179511791a8102d428d958509a0e7	llvm::at::getAssignmentInfo(const llvm::DataLayout &, const llvm::MemIntrinsic *)	3	declarator_placement_unknown,spell_rejected	1	
+18c8f876aa07bae6590753af5fbbc2138e18b12d94deca7b475537c23ad376e9	llvm::AArch64::ARMV8_2A	3	rebuilt	1	
+18f95515d0dc244e9196163605cd0a3e7de09808efda41d268bea07c55c7a558	llvm::DINodeArray	3	stay_not_honoured	1	
+19018cc03a87f99a1124158ca0bb31e7a414f73cf540d0fb0008bf32cfa67da5	llvm::MemIntrinsic	2	pasted	1	
+192407a001bc1ba38e88b13db896f03d9fbd773b021dcd6999d3dcab926e7934	llvm::support::endian::write64le(void *, unsigned long)	3	spell_rejected	1	
+193e17d1e321eaddd1d816fa160d158447c3de6bc1bb00c2ffe1c23d1861df23	llvm::yaml::DocumentListTraits<std::vector<MyDouble>>	1	macro_body	1	
+193e98d3b616e3f7da4eb9300aed2c083d8c49d23fda92f93fdaa80e98ef40ab	llvm::itanium_demangle::NodeArrayNode	1	macro_body,spell_rejected	1	
+1941d64ed1b2421154183066b5ff621a0191bb7dc454229813451fbb3686fc40	llvm::sys::RunSignalHandlers()	3	declarator_placement_unknown	1	
+196745fad8c46ccd9ac47777dfa781695975813a37e639b37655bd2278969cf7	llvm::AShrOperator	2	stay_not_honoured	1	
+19d4a59886c512b8a46bebccf8a52698151973cc558d90b697d4edaab25bddad	llvm::StringMapKeyIterator	2	spell_rejected	1	
+19e899987946261989c8b802166120db75ca88c07b2e823d47a3d57cdd53940e	llvm::DiagnosticInfoIROptimization	3	contested	1	
+19f30b38331dfcaac34faf6c64a549fcd37583b6ccd5b02a2a4dd94e0a2295a7	llvm::itanium_demangle::AbiTagAttr	1	macro_body,spell_rejected	1	
+19f3ff5047f74d6a7045fb8b3b272637c004f859ed5e91ee2b476cbe7895fdde	llvm::dwarf::LanguageString(unsigned int)	7	crossing	1	
+1a2061b96a66d1155e44662cc2d35fc74ec37202c07794dccd41c8dcdcf59585	llvm::remarks::RemarkLinker	3	spell_rejected	1	
+1a3e93e518d19876d7eda8d9b45a0dac4ada1c93e6aafb667dbc5b293b1be24f	llvm::formatv_object_base	2	spell_rejected	1	
+1a4981213baa4ff2043bb0a2b7702e6472df106e81c27fec5b3f3276451916e9	llvm::FlagEntry	2	spell_rejected	1	
+1a8f6d027868c6fea15ff4857f2e415d1402c397af6665d8693aaddced217d50	llvm::PatternMatch::m_LogicalAnd	3	spell_rejected	1	
+1afd90050aded53800c2f12c34e131ba6e9ba04dbf7685b54d2044ddd5d2cd8f	llvm::detail::PopulationCounter<type-parameter-0-0, 8>	1	directive_visibility_unknown	1	
+1b0cb3d799ba2278a8d590e9fc596decba6292476f3f2f165770f8ddc604b0a3	llvm::support::detail::format_adapter	2	spell_rejected	1	
+1b40cf7aa92c357f60a5222088d0c3fa0c3b48d0869ee9b8be2c9fa39450d743	llvm::support::detail::build_format_adapter	2	spell_rejected	1	
+1b5a40dffd5e93ab25ad9849de7ff479d4760f0f9b8f852f62e1619e359df04b	llvm::yaml::SequenceElementTraits<llvm::yaml::Hex8, void>	1	macro_body	1	
+1bbc38549094b265509fba80562e024b6bafe57a3e1217c8e10f96cc16ec7e26	llvm::largest_bitmask_enum_bit<llvm::FPClassTest, void>	2	macro_body	1	
+1bc55960a7f719b6c7c054327619cca9878d3fca633f974e2f96466c1449f324	llvm::itanium_demangle::TemplateParamQualifiedArg	1	macro_body,spell_rejected	1	
+1c37668458d46972df4496ef4e08de3e3d1ab1872f59a2602b67b1743f3f25f8	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::PostfixQualifiedType>	1	macro_body	1	
+1d4785b6712775d8e1fc9c691556b2b1b0d9db3d0fe8703e0935b0305c82298a	llvm::itanium_demangle::ObjCProtoName	1	macro_body,spell_rejected	1	
+1da0757d831b449e945e9e245756961dcbdbaa279c217b801999f9b463998727	llvm::remarks::StringTable	2	contested	1	
+1dcd486c040a7ff12b9801d6a3ed661f260b25e35aa84dad24053670ecc132cc	llvm::DILexicalBlockFileInfo	2	crossing,pasted	1	
+1dd7f3c636b22be2efa1234ee136adac8c59f09dca4f4820291a636d83425457	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::MemberLikeFriendName>	1	macro_body	1	
+1dedb0040fc22f7eae5ab6b51e23597046dcf86ff9b3eea7d2ed644333632138	llvm::sys::fs::is_symlink_file(const llvm::sys::fs::basic_file_status &)	3	spell_rejected	1	
+1dfbdb7dd943a94c372b2554754db8541437381758e6e8431914f1b7b5a79363	llvm::Intrinsic::getType(llvm::LLVMContext &, unsigned int, llvm::ArrayRef<llvm::Type *>)	3	declarator_placement_unknown	1	
+1e51921ac878789eb3bb1c34e3ebf78b356833296006a447dab09d3ea8793ede	llvm::itanium_demangle::SpecialSubstitution	1	macro_body,spell_rejected	1	
+1e6b39fc7f9be0bbc9ac2696ed6c8e44e81dfe8da0367eb8e77e56f2e81e88ab	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ExpandedSpecialSubstitution>	1	macro_body	1	
+1eb1327eed8a5b4cf329a0816cc1f251b2f6733cc373dcf97861817f651e48e5	llvm::DIGlobalVariableExpressionArray	2	pasted	1	
+1f013853969a0e0e2cc8c4676a21b4f347830b66f909bf56a7d8cdc1231d25eb	llvm::DITemplateValueParameterInfo	2	crossing,pasted	1	
+1f70b4726d1e646f99205b65c1f5ec2ed4d24c8a4e5864df2ca98b03386c71b0		1	shadow_declined	1	
+1fa8c7801dd21f69549db5c8fa3c0be7ba89ae2ed733313d0b7e5a60b57b2baa	llvm::endianness	1	directive_visibility_unknown	1	
+1fd6cb9b2cc3af0cb0217ddb0286794c3c3b24f9e8d669cb55fe81e9fa196aa6	llvm::json::isUTF8(llvm::StringRef, unsigned long *)	2	spell_rejected	1	
+2036f27475b263ccce756994a7eff492b4b04ce1b808d8895224bcdee59d1b83	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::FunctionType>	1	macro_body	1	
+2065d5f1c1b12137a8671149b95d9570451f331de00bb844d7acb47ba9f1f903	llvm::itanium_demangle::CtorVtableSpecialName	1	macro_body,spell_rejected	1	
+2090a300282b877014c95426bbdd035476659f8c433d7cb882e9a8e7b92b92b8	llvm::itanium_demangle::ExpandedSpecialSubstitution	1	macro_body,spell_rejected	1	
+2092d978c21dac22ff205e340dc8ce4e49ebd3cd3cc053b123e093cb0b067790	llvm::DIImportedEntityArray	2	pasted	1	
+209dad3c2388d2a11f8409da702f29430f895260eb2fb094bf5e99587659cdb5	llvm::remove_cvref_t	2	spell_rejected	1	
+20d268f9dcc6b1a81d23113faab010327ab919d1777e48e4b79ec19e0b8d8f3d	llvm::APIntOps::smin(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+20d75d5b40fe10f92c11e2ce84e617f4ad15279d49a0c29945f9f93e0153348e	llvm::operator|(unsigned long, llvm::APInt)	1	directive_visibility_unknown	1	
+210593ac9d7684de99484c1caad0d3b69d73a4772b4f21dd49b6b35f591015d9	llvm::support::(anonymous enum)	2	spell_rejected	1	
+216217883842fdb1700ae855762b0a830cee7759bce34e9d1b5111fb2d5c0f4c	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::DotSuffix>	1	macro_body	1	
+21a9140ee56bc4326e55db7b52bc801ea639a1685b6738f6da0e1487afca6f08	llvm::itanium_demangle::NameType	1	macro_body,spell_rejected	1	
+21b6652a9a23f0e897cb060bce9cfb22eaaaa6d07b49c6a4d6c7b5657007632a	llvm::PatternMatch::m_LogicalAnd()	3	spell_rejected	1	
+22c1c2c92abf00e625cfbd825ca60a7629b4440bc2a84500bcc83a1f445cdf0a	llvm::raw_fd_ostream	2	spell_rejected	1	
+22e1dd979953b16db6ad43e1f83c97e32741a9007a494e9f15f1e6e5976836c5	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ParameterPack>	1	macro_body	1	
+230c435cefdd7b8789a224bd0b90e578c9ccc0544762fcd2f94299ab49495a7c	llvm::Intrinsic::matchIntrinsicVarArg(bool, llvm::ArrayRef<llvm::Intrinsic::IITDescriptor> &)	1	spell_rejected	1	
+232c1666bae6f01e81949d359ec2d4dc767713d7be10a56202bebad97572d257	llvm::TempDINamespace	2	pasted	1	
+23d6402f165300268dcb6d67d6f98f4068f9560cea73502f87247720d41477da	llvm::AArch64::ArchExtKind	4	rebuilt	1	
+23e88a3f9589856d311e5b71f672eadf2d6f11917e67723bc0ad42dca196ac26	llvm::ColorMode	2	spell_rejected	1	
+2411da3f7a6955d20835bfcfe665b92a621dbc14317597d0d0ee8138b7b30106	llvm::COFF::BigObjMagic	2	spell_rejected	1	
+244bc69e48b64cfdae86cc2b47fcda5ffe85656210c75c52a74d151fc99717ab	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::NoexceptSpec>	1	macro_body	1	
+2465a0c1be9be61d96f98d8921f1a714b16fe81630e301e40194b4b03bd91ec0	llvm::itanium_demangle::BracedExpr	1	macro_body,spell_rejected	1	
+2485e7854dd67ef8e2645e1d065c6506b12598edfdc9492132221099825fa280	llvm::support::detail::AlignAdapter	4	spell_rejected	1	
+24b83bdea4d8bbf3152dabea71fa19d734b47cb0646fc00ac48361400b82f57b	llvm::StringLiteral	1	rebuilt	1	
+253827900ee26a020cb316451178d6b7c255ec93459550066ee8f2eaf4e21f2d	llvm::DIExpressionInfo	2	crossing,pasted	1	
+25943f212c514d67c56cacf88586181d4a35f403fc84008a7ffc00a7c5d45667	llvm::at::AssignmentInstRange	4	spell_rejected	1	
+25df5c5687c4427031e53ee86064c63d27b10f8900bdcea45f3d98723474b991	llvm::detail::(anonymous namespace)::AdjustToPrecision(llvm::SmallVectorImpl<char> &, int &, unsigned int)	3	unnamed_view	1	
+26109406b25250a17939523b0be694974c4401a40f8bed568da8510be3e818ab	llvm::TempDICompositeType	2	pasted	1	
+26a19bc52353d537ae1869bce571056a53f714814f17820364f3cc098791c0bf	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::LiteralOperator>	1	macro_body	1	
+26aea60f21a3bd235176620519335e9e97a5cd30184517f1fecda437c66292ea	llvm::DIFileArray	2	pasted	1	
+2769d7e4e1b5e41e5fb5d25e216214cf6667f3393f6a4a14ef98ccb75749e10b	llvm::itanium_demangle::SpecialName	1	macro_body,spell_rejected	1	
+27f15bc3164b5ecbab6e850cb41d9bad8ea2732e3e2adbc6f0fb4b9cc47f4c4e	llvm::bar	3	spell_rejected	1	
+2801d8fb201479fcffab3fbe894265dca769a57258ac7f0185d1ac3af233ad2b	llvm::support::detail::is_cstring	3	spell_rejected	1	
+281294ee3fd615dc786377f729d810812e08659c6b713edf325e0288b1ce457d	llvm::AliasScopeNode	2	contested	1	
+28444cb8fe5b1eed5d624e9bf588188be51b0e6b477d3a2f5ebc5b10aae425de	llvm::itanium_demangle::QualifiedName	1	macro_body,spell_rejected	1	
+2861a7df88578763d7d2f24e53010a1a1b8b195e89eef31fa8d99d98fd6314d0	llvm::detail::ErrorMessageMatches	2	spell_rejected	1	
+288137f796ab4c89f0c6e830c25398432c57d092125daccf67effe6ba82ca48b	llvm::support::detail::build_format_adapter	2	spell_rejected	1	
+2894db2a19585b32cfccd3cc3b35833d3aa1ffeada0826a07b30240bb8aace80	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::BinaryExpr>	1	macro_body	1	
+28b481a8f9fd2821b7e03c083cff785094eb0cdbc37992326b3ed88bbd0696b6	llvm::itanium_demangle::float_literal_impl::getFloatLiteralKind(long double *)	1	macro_body	1	
+28b4da43f5df24f8b6c098a56180e4742cbbb034f5266ee0e6d53853f59315a3	llvm::StringMapImpl	2	spell_rejected	1	
+28b722f2420583a11bb558beceddcd5a528c3608238fa2d52032399ab75c8737	llvm::parallel::strategy	2	spell_rejected	1	
+28c2cd30432cea31bb064b3d521d670262f8133317c0902073a90c23980dcb0b	llvm::Intrinsic::getAttributes(llvm::LLVMContext &, unsigned int)	1	rebuilt	1	
+296eda56c8262ff4507821ba4b39275ca66191fc8ac84d04f67b94160e1723b6	llvm::countr_one	1	directive_visibility_unknown,spell_rejected	1	
+29dbf23537eee5cebde5611abda5b4340ea8181426016e3356a84fc00b8595de	llvm::common_sint	2	spell_rejected	1	
+2a1d28764b29743b0702562e6dacf67102f8fb4c687af8d82c03018b0ac26ce6	llvm::sys::path::is_separator(char, llvm::sys::path::Style)	3	spell_rejected	1	
+2a3458378a951a9cb42cf277ad0b4591738cf075d904756fa0bad3837e3adbb5	llvm::ScaledNumbers::MaxScale	2	spell_rejected	1	
+2a53c5ca51ea6d643c86d31fe16460c1cfd3d3596499fc024370f778be8b9d9d	llvm::operator+(const llvm::StringRef &, const char *)	1	directive_visibility_unknown	1	
+2a8105e1ac235409eee84771c630ad0959bcfe69b19d2111ebede360d1991c09	llvm::TempDILexicalBlockBase	3	stay_not_honoured	1	
+2a9c8bcb75860c2fdf9ae254c3351c6c3f445013081b68bd2c186cde475170a7	llvm::NullableValueCastFailed	4	spell_rejected	1	
+2ab800734503c6d69e7b3bf7cc970a915cf5f1d4a6c5c265d684b441f16f5d3c	llvm::DIGlobalVariableExpressionInfo	2	crossing,pasted	1	
+2adc38b3c67961f02a4d4fed63dba70af8461a9c05ab147efa587cce63e62cdb	llvm::AArch64::CpuInfos	4	rebuilt	1	
+2b177def3f6a839a7e22b43bce3e6d19fe872cdc6a32e0556d8e1ac9e6539627	llvm::PatternMatch::m_CombineAnd	3	spell_rejected	1	
+2b5abe1b8fee3da6b5cffd1e2717de669c1653072764d801353d303822884d5f	llvm::operator^=	2	stay_not_honoured	1	
+2b7c7a543d4f7c79a6ad3fb5d407821da6a11d0e914a8ae87e8766fd7c432528	llvm::object::MachOObjectFile	3	spell_rejected	1	
+2b9c101a50edd78c058e6289edb8c051ec4e30085f907fa7b5eab52072dddd2e	llvm::ConstantAggregate	2	contested	1	
+2b9daf533ba8c0fe8fee713dd315e8311919a6e7a3a7ae3fdee78118dd04ae50	llvm::AArch64::parseArch(llvm::StringRef)	1	declarator_placement_unknown	1	
+2ba248781e57561ca8a0e92e2e00bd4e55f15e741f30ec9b9868aa71247e2a79	llvm::sys::fs::unlockFile(int)	3	spell_rejected	1	
+2ba8daf5474ef614d47954fc90657f1178ad83406a5abab2d8c9beebb4a7e681	llvm::is_one_of	3	spell_rejected	1	
+2c3e6da24f6bcc2050f1d86d4fb7b9bb0a67439c6fc5895e544331dc5f9743d9	llvm::sys::UtcTime	2	spell_rejected	1	
+2c6901eac8acbf88fa0b15d43bfefe9f4dcc99c6fc82108c11b10ce9e7282b0f	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::VectorType>	1	macro_body	1	
+2c97bd61a856557a2f53ae73337cbc209bfa37da80f1a2912f1a9bb4432d3dc4	llvm::support::detail::use_double_formatter	2	spell_rejected	1	
+2cb93009a249429607e0a4f2fa58faeb86cf4d0f0fc27a7ea29199f1366628ac	llvm::itanium_demangle::PrefixExpr	1	macro_body,spell_rejected	1	
+2d09153a274507606504c487900de5ec004d7a3d2887e73c042e994109157814	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::CtorVtableSpecialName>	1	macro_body	1	
+2d159b24da334be30dec4d3c86d4aa43a5ed47fffa55b365e58220c3ab9f0e91	llvm::yaml::parseBool(llvm::StringRef)	2	spell_rejected	1	
+2d8db55e0bce925d4fb52b7573e2350a37df936f8cbf05f9e3f7969c2ee9ebaf	llvm::ScaledNumbers::MinScale	2	spell_rejected	1	
+2dfecf5c5fe20ffb3ee13e6a5827be14d21896a386c16d2a255dea04df464b8f	llvm::AArch64::parseArchExtension(llvm::StringRef)	2	declarator_placement_unknown	1	
+2ea515a585480373f45c779c1a6a26d4d69f4e66720c4d693eda6292937b5766	llvm::Failed()	2	stay_not_honoured	1	
+2eaf883a3631e7442789bec67a6aa71b266239b3d0a34fed8fcd13f2df72bf02	llvm::DINamespaceArray	2	pasted	1	
+2f09f84c8a5d638c5b437eeeb333832ce689a9edb729465b4245b66ced71b11c	llvm::support::detail::build_format_adapter	2	spell_rejected	1	
+2f8758c7f4a089a618ea2aff3e00a09275a5fffb4ae3ec2fe83eac8433c736b2	llvm::itanium_demangle::SubobjectExpr	1	macro_body,spell_rejected	1	
+2fba754437a7ed96a35ebdb4798f324951745f4ebc03878b6551e835b0285265	llvm::sys::fs::file_size(const llvm::Twine &, unsigned long &)	2	spell_rejected	1	
+2fe17e5b78c2eca71ab81afc79b73e1aa4c0e7d81a6e52e123e5c19c1a45d71a	llvm::sys::fs::resize_file_before_mapping_readwrite(int, unsigned long)	3	spell_rejected	1	
+2fe1fae7b4c6b58c1072bbd60f655b23779d28501780a1fa3fc77001ec2081c3	llvm::common_uint	2	spell_rejected	1	
+2fe6ba86b994f2ef298dc1774e0dd9ccbbd954e0c3e04a21303dd4ca801428a9	llvm::PatternMatch::cstfp_pred_ty	3	spell_rejected	1	
+3041c8190b3850af3800fdcb7b22b3e7d9f6eedc0c0f92ea0898f15b9dbea7d5	llvm::remarks::CurrentRemarkVersion	3	spell_rejected	1	
+308f9a3bebec14c7c473ba0618d2b1ade85edf3cf5c566523f21fb2aa812ec16	llvm::cl::ParseCommandLineOptions(int, const char *const *, llvm::StringRef, llvm::raw_ostream *, const char *, bool)	2	spell_rejected	1	
+30969bd9d99797f8610f166866d5f74199862408373782e310758069c4a2101a	llvm::Failed	3	spell_rejected	1	
+30f9a83fea57a0de573607a6f541a5b2e0f628343c4bd11517a1d42b947a4d40	llvm::cl::TokenizeWindowsCommandLineNoCopy(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<llvm::StringRef> &)	3	declarator_placement_unknown	1	
+311c5978f2f2455abef827543df0e24dab4a4621629e4bd70665dbc94488ebdb	llvm::yaml::Stream	2	spell_rejected	1	
+313fe37370d36ee24de9380313b342a0899ab6be2d22d73b9415de2222b14a8c	llvm::itanium_demangle::ThrowExpr	1	macro_body,spell_rejected	1	
+315aad66019cf71b684024c68eb0c2c81677a27aee54f3a78d3f280a1a1121d6	llvm::DILexicalBlockFileArray	2	pasted	1	
+31ceef84df5528b83734344a6e17b5db4e5293ff1d1aa7ed12154d5a3b331c07	llvm::FunctionType	2	tag_declares	1	
+32014031022eecc64c8d78a96c3733bec1f8e197bd4455ce07c7f86eef0e1338	llvm::sys::ExecuteAndWait(llvm::StringRef, llvm::ArrayRef<llvm::StringRef>, std::optional<llvm::ArrayRef<llvm::StringRef>>, llvm::ArrayRef<std::optional<llvm::StringRef>>, unsigned int, unsigned int, std::basic_string<char> *, bool *, std::optional<llvm::sys::ProcessStatistics> *, llvm::BitVector *)	3	declarator_placement_unknown	1	
+321fa0b89f6ddf587ab9bfaeccfef4deaaa59ef0d2f91382e36a3ca9fddb5a97	llvm::UniquePtrCast	2	spell_rejected	1	
+324faf4118c1525070945b533f55b411aabc5f94c96c07de6ff70289fbdf005a	llvm::fmt_pad	4	spell_rejected	1	
+328d75980460e39ca324ecba4fd4a0e062512082cea5f026b849d1b6be2ba56d	llvm::trailing_objects_internal::TrailingObjectsBase	2	spell_rejected	1	
+32ae6eba312a59eb4014aa052ac8d1d6f01fa6e2c5cda4bad65f508d698d160e	llvm::ModuleSlotTracker	2	tag_declares	1	
+3325a8cf7e3d7c2c06ace991fecfb9e135aecd44415ddc471431c5dcd118ed57	llvm::pointer_union_detail::bitsRequired(unsigned int)	2	spell_rejected	1	
+33354202d48d2c44f7f33c123cb7f8e00be0e2f379db3951da053d0292d9597d	llvm::sys::fs::current_path(llvm::SmallVectorImpl<char> &)	2	spell_rejected	1	
+333c9d7a72af93a0633f9fa9792cd516bf08b0b74c4d977e756b0067948cf1ea	llvm::itanium_demangle::ExprRequirement	1	macro_body,spell_rejected	1	
+334d863f4df69f2e6ae4b1e665e69cfc1a62a0723298f174a3833f1663058e6d	llvm::ms_demangle::Qualifiers	1	directive_visibility_unknown	1	
+3363dbe682dcee50cc4d623841a54034ea3dc4b2d7400afa57c4fa86c547271e	llvm::ms_demangle::CharKind	2	spell_rejected	1	
+33acd5261c3138990065e48c384d11d527c991cefef1b5d75863215f53d2eb1f	llvm::StructType	2	tag_declares	1	
+33c83be764084cfadb302671a9dfff5d9cbef16bc81b712f3385492f682896a6	llvm::sys::path::is_style_posix(llvm::sys::path::Style)	3	spell_rejected	1	
+33cd000876ec339beea71f4b084cd9ef6063f7de3fee8fca314f2efbe270657e		2	stay_not_honoured	1	
+33d299affc3a9c4f17bedaf7b2159bba52d3f6627d56477d78e24dc3a3be9974	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::PrefixExpr>	1	macro_body	1	
+33f5355a93346fe33fa01693b18eefa8f86952db373e145b199ee93d3ee1d4d9	llvm::itanium_demangle::StringLiteral	1	macro_body,spell_rejected	1	
+341265abe140c1c827fcc1581da989c3170b612f4e275081eb58846168375d36	llvm::MemoryEffects	1	rebuilt	1	
+3430b3e204c6b1d3d1db6c2ccd636fec1d0e74121d7889909b4303af610566cd	llvm::ilist_detail::compute_node_options	2	spell_rejected	1	
+34372dad37ca1370723a1e7feb1eb41e3834ed38767c1b8830ce4eefeec9477d	llvm::sys::getHostCPUName()	2	declarator_placement_unknown	1	
+344dd19c34c373cad081b8f44d0629258e4ce89e65ed62b108887e9b27376f76	llvm::PatternMatch::umax_pred_ty	4	spell_rejected	1	
+34abedefd7aafd01c3ccfb14a1369303e05fccb25cf91fd31fb57c24b99e71be	llvm::AArch64::PrintSupportedExtensions()	2	declarator_placement_unknown	1	
+357a566d4d9a2e8cb18d8829823315d6787c11722231b0c34725ee7efc8c16ab	llvm::dwarf::FormVendor(llvm::dwarf::Form)	5	crossing	1	
+357b415dba6c8865db763deaa36976827dbb925ef48deca20b7eea4b9971d54c	llvm::AArch64::ARMV8_6A	3	rebuilt	1	
+35b92ed28d2ffca93da953bbbbde36670973ba41c41730b7f0a60bfc292df010	llvm::ms_demangle::FunctionRefQualifier	2	spell_rejected	1	
+35e999be3abcd1c7bfc306ed4cca0b97cd51125ece9c7158af7841ffb1f35e93	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::FloatLiteralImpl<float>>	1	macro_body	1	
+360db967bde640393d1401c46d49998158067a174e4196551b961ece6bab5544	llvm::VarStreamArrayExtractor	3	spell_rejected	1	
+3696d8e3abafc59456ac45dfa3833a060c691a8898478ab4dd89f101752583d9	llvm::TempDINode	3	stay_not_honoured	1	
+36df5f6df3c490ece217807bf81c8e04b14cf0681c11d0401bcf5181b58c5b0a	llvm::pointer_union_detail::GetFirstType	2	spell_rejected	1	
+3785a8b8af9bad1face3da80a9a09223ec69416877c9a5d697d711233d9d23ef	llvm::ConcreteOperator	2	stay_not_honoured	1	
+378eb64e69d0704e4bd692f94e9ccc6454bfba71f45d9c436434b302e8a1cfa9	llvm::PatternMatch::OneUse_match	4	spell_rejected	1	
+390e9bb2424eca1cd7a9d4ee31378956f0aaca7350bee03ffff051fcd53f95b7	llvm::operator|(const llvm::KnownBits &, llvm::KnownBits &&)	1	directive_visibility_unknown	1	
+396cb7f39fd7b0a79b1800c5644331ec83cdb3c762322f6e9652ea44e1ab6d62	llvm::SMRange	2	spell_rejected	1	
+397ba2c6a130dfa57f558b59ceabad9f646934e4ba74431f0192fc0dc595b5c4	llvm::cast_retty	2	spell_rejected	1	
+398ab0e051ba9e1cffbca77926c9a3c01b04d5770d1b612d1db69a0f6a0de432	llvm::DIAssignIDArray	2	pasted	1	
+39b890c3728112cb4b8b9a6a66315517a9a586d61a538ed23caaa92ab47bec48	llvm::BinaryStream	3	spell_rejected	1	
+3a01210ceb3066362ef3883b19f4e36e2652363bcd36a68d6af5d6b93dce8c52	llvm::operator|(llvm::APInt, unsigned long)	1	directive_visibility_unknown	1	
+3a1cdb8fd361373618b07693976be47e0a180ce6ce59a179c6314315f6dba5df	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::SizeofParamPackExpr>	1	macro_body	1	
+3a89683d573c89c2ab68a587d7dda335c01d4febfd713f5e494ca6594815b413	llvm::to_underlying	1	spell_rejected	1	
+3ad734ad94bddf85b21dc0555a928bb3d466862ea8a7d5314aa2a5298f402d30	llvm::dwarf::OperationEncodingString(unsigned int)	7	crossing	1	
+3af26aca5e6e6db305c72f4051bb346ee67ca34a472a232ecf4367afd15c38fa	llvm::PatternMatch::m_Constant()	4	spell_rejected	1	
+3af2f727b082f92f10ab6ae9e43d3cbd9ef2c836400017856b6232c032bc95c3	llvm::erase	2	spell_rejected	1	
+3af75ae0e7402999ffa73029c456dbe94855b7df810c514d52fc26ad9b7220c7	llvm::at::getDVRAssignmentMarkers(const llvm::Instruction *)	3	spell_rejected	1	
+3afaf21bfa987107869f433274e401424eadf8294ba13bbf2ffb253db705e1a4	llvm::getDefaultPrecision(llvm::FloatStyle)	2	spell_rejected	1	
+3b636141b95c0a160b489eb4e3265e64366246ba614e4135a2d1c54ca49a933f	llvm::MinAlign(unsigned long, unsigned long)	2	spell_rejected	1	
+3b6d5d68314809c67086a171d542fd61a4c1cc15bb0602d6087ffbfa1ed3b5dc	llvm::ms_demangle::SpecialTableSymbolNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+3b747e0db4cc1a5f5db634dd4f6269ef6b705a479d1acf3df15cd522a7b96c2d	llvm::TempDIGlobalVariable	2	pasted	1	
+3c096d0732d3a5b21bf6ad8ff454686e123713581ad91aa453881ef2f91ec22d	llvm::ms_demangle::TypeNode	2	spell_rejected	1	
+3c33c9412727e36377ef2a003bf3e7d61ab7f6c9378a826c280704b0daf59160	llvm::sys::unregisterHandlers()	3	declarator_placement_unknown	1	
+3c52120aaa3a9e67bd1601db8bbccd4950e3bbbde83e8d963f7794da8e50905d	llvm::sys::cas_flag	1	directive_visibility_unknown	1	
+3d5ffa1b0b5566fa7015b82d610eed44aa5b6d0ca9a52312ab1304262a9c41fe	llvm::DIGenericSubrangeInfo	2	crossing,pasted	1	
+3d60f26613748d8e092e757a759da8ac705409dd31a7eb2c79f8229b2facde75	llvm::PatternMatch::m_Not	3	spell_rejected	1	
+3d8233a1011e00c984a2ed9927df6ab83d583b5050616298f6bf1f0fbf763d79	llvm::SmallVectorAlignmentAndSize	2	spell_rejected	1	
+3de832abd2e1cd10a53720a028420cf1bacf211637cdb059b473ab975b69fbbe	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::BitIntType>	1	macro_body	1	
+3dec84e17a7d43684809fd6c7bf8df20cfc45efe56e396c47f363ea6a1fc681f	llvm::remarks::YAMLStrTabRemarkParser	4	spell_rejected	1	
+3f4c1306e84d1b65e0cf9dc6ef6e38016655edc08d0aa756325446b16dd92f51	llvm::ms_demangle::FuncClass	2	spell_rejected	1	
+3f56bf2e44d83ee5efbc04b7a5d2bc9d71a17aee5afb0c1e583633e2aa13ec79	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::SpecialName>	1	macro_body	1	
+3f6211fbe2b4e144d7f5981ebc2a9a635f32791b9b45528d46ff588fdf5d154a	llvm::MDTupleInfo	2	crossing,pasted	1	
+40379d1d6c64870e46497e227193f777b3752827a919ca46a729f787eb6c2c95	llvm::TempDIFile	2	pasted	1	
+4066039002d63c4d86450142ecfa55675aed3c42f610443e11f9232594d66574	llvm::AArch64::ARMV8_9A	3	rebuilt	1	
+40d6bc0c0b0d85bbc9cccf7c22dfeb6d9c5b18e162eca7f37a502d61a4d4bb23	llvm::detail::TrailingZerosCounter<type-parameter-0-0, 4>	1	directive_visibility_unknown	1	
+41169348033b7979536ce322a51f48b85d4806a1f086be816db1cfe553bbac4b	llvm::PatternMatch::m_ConstantExpr()	4	spell_rejected	1	
+41215c4723b8d3052ea5583632c18859a1692e385a0893fc296d8443f3bbb1d5	llvm::detail::TrailingZerosCounter	1	directive_visibility_unknown	1	
+41bc6ce6d87c5fcc1a96efd0f9878f9156fa315f4a44996539142976c2e91b0c	llvm::itanium_demangle::TransformedType	1	macro_body,spell_rejected	1	
+42127fa4c9a0b85cfc91372940b84abfe6a75e56135cb5863962b5cd05b07306	llvm::T1	3	spell_rejected	1	
+421be3424f7e9a55cda0dfb90f6c8fefa957426d0d02922287c3a2e3c22a96c4	llvm::support::detail::uses_format_provider	2	spell_rejected	1	
+423fc0179427afe20c1b523d98e0e19505ff449ca6052001d88e6ab9804eaf4a	llvm::write_double(llvm::raw_ostream &, double, llvm::FloatStyle, std::optional<unsigned long>)	2	spell_rejected	1	
+4265343fd1071c65999862944a7719a4ea01ce2690af24a841d8b93369b1e142	llvm::largest_bitmask_enum_bit<type-parameter-0-0, typename enable_if<sizeof (E::LLVM_BITMASK_LARGEST_ENUMERATOR) >= 0, void>::type>	2	stay_not_honoured	1	
+42d263a31c568137579ebca14a2ec2d50c4739cac5931a0f3986f1749a9e2aa4	llvm::itanium_demangle::ConversionOperatorType	1	macro_body,spell_rejected	1	
+42dace019d968bc61ebdaa1201958f66943c4f8de6a117e3b425801f28a23dc5	llvm::VAEndInst	2	pasted	1	
+4315b181619e50739fb7a5f90c392e62e7df92a5a12b7ca937ab79c7cffd0221	llvm::itanium_demangle::ConversionExpr	1	macro_body,spell_rejected	1	
+434d14da9bc36d35d65ed971901960a69b3eaa93ba3047e7547d35ed07bd35c7	llvm::DISubrangeArray	2	pasted	1	
+43e4c394c55422827a47882f76e9f295184fbaff34fb1d32cd208544789a5114	llvm::operator<<(llvm::raw_ostream &, const llvm::Twine &)	1	directive_visibility_unknown	1	
+4447da27e3f03cbf27646a594648f257a70f7b20126f585d535ea296ae14faf2	llvm::AArch64::targetFeatureToExtension(llvm::StringRef)	2	declarator_placement_unknown	1	
+44543958d859c5361c290d8cffa8f314498f134887534fab402144e329c401ea	llvm::sys::fs::openFileForWrite(const llvm::Twine &, int &, llvm::sys::fs::CreationDisposition, llvm::sys::fs::OpenFlags, unsigned int)	3	spell_rejected	1	
+44990a16ebf7f3d3daf6c1241b57fe4e66217c92d64174239e8ec8aa66866c82	llvm::DILocationArray	2	pasted	1	
+4511fdbe03711e8ae7ce133d26f1a91fe21eaee626311495b88c9df709d04883	llvm::remarks::createYAMLParserFromMeta(llvm::StringRef, std::optional<llvm::remarks::ParsedStringTable>, std::optional<llvm::StringRef>)	3	declarator_placement_unknown	1	
+45136e75c5287e9208498c5bb1c6c4ae42a9fceaa3ddaa2e1e0bb136b6c7716c	llvm::TempDITemplateTypeParameter	2	pasted	1	
+453c43c5990f9dbc914c9c779b2eaaf0370f1ed1aa6068a0d6a47d6de46074e4	llvm::AArch64::getExtensionFeatures(const llvm::Bitset<113> &, std::vector<llvm::StringRef> &)	2	declarator_placement_unknown	1	
+4595269621a2da6b3e74b8ca6da9e05cac07b491ff58df63d2a6096479c7bb69	llvm::operator^(llvm::KnownBits, const llvm::KnownBits &)	1	directive_visibility_unknown	1	
+45ee54c0fe50ae51694cbf1c72aedc9ef27883e9dc510924a33f2a0026759557	llvm::AArch64::Extensions	5	rebuilt	1	
+462dad2a70059992a282e1c9e454bb1670800240447ce2935321ece7ae7b142e	llvm::AArch64::ARMV9_1A	3	rebuilt	1	
+46597b31ab75c03e881c03d444e74c968a4c7dbc79051345d4b9f121083cb084	llvm::sys::getProcessTriple()	2	declarator_placement_unknown,spell_rejected	1	
+46738aaaec13ae0c35c3e4830d1b0c5267de994ee3bd6a8b10c9e8fe13402c69	llvm::itanium_demangle::DotSuffix	1	macro_body,spell_rejected	1	
+4689359d4a61768bb84ccb217ab16ba81f489d4282eb31371a549282c794b66f	llvm::detail::sort_trivially_copyable	2	spell_rejected	1	
+46c0e89a4db2f5007cd7d42ad772d71a41df7b1b57db812922702e249c68a2c6	llvm::itanium_demangle::NonTypeTemplateParamDecl	1	macro_body,spell_rejected	1	
+46ece8b28f82ee175971c5c296bd85cc0105b413cd4311cbf58ac45321429cdf	llvm::Argument	1	declarator_placement_unknown	1	
+46fcc5ab6311e1ea41d6b7d5e2e56a7f5ebf664b7264a1959e7ad1f9831c5520	llvm::Succeeded()	2	stay_not_honoured	1	
+477b60375084a61d0247dc07aab3c831e9f0bc28f8a84872b3e285fa435cd104	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ArrayType>	1	macro_body	1	
+478820175c1ec68ce6f99ac6cab460c6d28d8557752a043cf9bbd9334f50a408	llvm::itanium_demangle::QualType	1	macro_body,spell_rejected	1	
+478bacdb110b0e721cde48d3d2c7dd35322087dd88a8ab5d930adf0a91d3037a	llvm::filter_iterator	2	spell_rejected	1	
+47dbe8eb1509475ce7502e840cc370e014ef2b6eb0a0ef48ec061000807cdc81	llvm::detail::TrailingZerosCounter<type-parameter-0-0, 8>	1	directive_visibility_unknown	1	
+4851be02dc199c221a1c581ef0c420fb92d9530c9d880ef49b5710f1e2bb0df5	llvm::BinaryConstantExpr	2	contested	1	
+4869512262244b589aa7b91674eb74b6b12e77fcfae4bf44b5357e0707c8062e	llvm::mdconst::detail::IsValidPointer	4	spell_rejected	1	
+486d57ddf7c8a75867819489c945d61cf651208aa2b8b7c7594e208eb054c48a	llvm::DIAssignIDInfo	2	pasted	1	
+48acc142f2a94286ef808a756fbb3f5f2b0299106c571e00923c119b5a1e2b76	llvm::dwarf::TagString(unsigned int)	4	crossing	1	
+49855d7f3abcbdc5a08d939f2d656806ab9d554d5431860c8766130bb1f905ed	llvm::dwarf::getLanguage(llvm::StringRef)	7	crossing	1	
+49cdaf97908fa08eb04172b52c915003e43c7c2238b7947bcace2dd45d49eaf0	llvm::ConstStrippingForwardingCast	3	spell_rejected	1	
+49d9a9f2b0d57e5d89adc958548fa60afc7e7e1360c1ffbdb8845c5284e6d739	llvm::ms_demangle::FunctionSignatureNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+49f84cd9af50929559d78ed10335d150921f2b418902c647ddfcbca409335caa	llvm::ScaledNumberBase	2	spell_rejected	1	
+4a11292cb06668771ef5d025d9b87561f92ba5dd207a7f468bd8f570f24b1fb8	llvm::itanium_demangle::NodeKind	1	macro_body	1	
+4a256488ba2353357b11575da7d718624cc9b685303bb1352fbe71aae29d8371	llvm::FmtAlign	3	spell_rejected	1	
+4a56001e261c3f5866716afa2702d4a307cff2b49cb897aaddf6f1da43478d8f	llvm::dwarf::getTag(llvm::StringRef)	4	crossing	1	
+4a5720f4f6b2c6adbbe9de49663ea4bbf60e736fd702762633f15197bc394095	llvm::operator^(const llvm::KnownBits &, llvm::KnownBits &&)	1	directive_visibility_unknown	1	
+4aa86b7967826b4ceb783e6203039f9cc231834ae7fd0c4c5e8b8d6780a8d1ff	llvm::sys::fs::is_local(const llvm::Twine &, bool &)	3	spell_rejected	1	
+4ab98715bb0b335ab2c006a2eb05643a6e06a65f3c4fcb360a238a66e43c8ca4	llvm::at::AssignmentInfo	3	spell_rejected	1	
+4ab9fa592548504cd313ccd4780c5d7a42c2e6e9f306cfe712496a54ebaaa498	llvm::PatternMatch::m_SpecificInt(unsigned long)	4	spell_rejected	1	
+4acf2f79753fdc62f4cb6fce3fcca88e06070ac775b989d1c466fa33a2fbb508	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::NodeArrayNode>	1	macro_body	1	
+4b1f4c435104846d772d782f8c9d12364249b1ffe7a654f2618eb36ced9fc9f0	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::CtorDtorName>	1	macro_body	1	
+4b69a7a4aad5a109223d350ca305c407bcd39539f71af8e66dccd880ef1b08ee	llvm::detail::unwrapValue	2	spell_rejected	1	
+4b9abe384bda18478abaaa4f087860105ec755bfbf75423c42f4eb9c9f311e9d	llvm::ThreadPoolStrategy	2	spell_rejected	1	
+4bae7e13364a487bb2ea1c0e0c535520fc803217cd62a15858d833091504faea	llvm::StringSaver	4	spell_rejected	1	
+4bcff2a44f3f04b220689c7a8a2652fa4b700b79244e88a7d7ce417354c1ed96	llvm::LShrOperator	2	stay_not_honoured	1	
+4bf3871da65d1278b603271a21542284e2b64e76ddfe6e1adc7e7eedeb72632a	llvm::hardware_concurrency(unsigned int)	2	spell_rejected	1	
+4bf50cb4a0ba332097382984db18f779c015b4c4310fbd78098787eeb264fb95	llvm::sys::SmartMutex	3	spell_rejected	1	
+4c1233b1e4f925661859df8ba21fff5630a52125f68e237774531c5c9032f798	llvm::EnumEntry	2	spell_rejected	1	
+4cefb6bbfcb1b16a181228396040c76d63bc17a5092a26e2a152f0185d4452b9	llvm::itanium_demangle::EnumLiteral	1	macro_body,spell_rejected	1	
+4cf07c93647f2881586574d6145e51cf80646d1ae8f0a32a301c60f22e31dd71	llvm::sys::fs::equivalent(const llvm::Twine &, const llvm::Twine &)	3	spell_rejected	1	
+4d1ed8730789c993024a063a631371f37aca4205856e44b40b46d537fd6c362a	llvm::support::detail::RepeatAdapter	5	spell_rejected	1	
+4d3a516b87d092d8ee40eeb5ff638fdee5f6795884beb4e1f15622e4b45f74a1	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ObjCProtoName>	1	macro_body	1	
+4d8f02be4d1cf1856eb512b2e1c83164ec3fb9bb1a1b72789ac127ad2865e02a	llvm::PatternMatch::m_Zero()	4	spell_rejected	1	
+4de0dc078705987eb6040110e2a73b2a9f77978e37685a9b666f5e203529074c	llvm::itanium_demangle::EnclosingExpr	1	macro_body,spell_rejected	1	
+4e2f47d6de5a346e7a52a54dcc6451e1ffbee68cbdc379576ac66c2fdc91f768	llvm::raw_pwrite_stream	3	spell_rejected	1	
+4e422ebd2c0212b7b546ddad1f3929f4a0ebc6f1189b26790cb8925f69bcc7ff	llvm::APIntOps::smax(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+4e47066881f37125cea3e360886ae178c73d729db047ad24200aa88406078923	llvm::TempDICommonBlock	2	pasted	1	
+4e96e9722f6a0b7281175a3674f973f9debf3da9bf8292595da1be2516742a13	llvm::ExtractElementConstantExpr	2	contested	1	
+4ef72555b9e37bd008eba24731dfacea4fabc1e0a4d4863ec3d8d590ed42ded9	llvm::itanium_demangle::LongDoubleLiteral	1	macro_body	1	
+4ef7f84378b2c3ff49f68b38c7da4cec93aeeee24a2cf8481463950b4a7f15be	llvm::dwarf::LanguageVendor(llvm::dwarf::SourceLanguage)	5	crossing	1	
+4f6e8dad2109aa26c90d9d667adb063dd62b4590fbb8ffd9577164f0a138a176	llvm::AArch64::getArchExtFeature(llvm::StringRef)	2	declarator_placement_unknown	1	
+4fa539fc263fcb73ada9ab0fff6061225421a56337b0230d165b8ceda034ae37	llvm::sys::commandLineFitsWithinSystemLimits(llvm::StringRef, llvm::ArrayRef<llvm::StringRef>)	3	declarator_placement_unknown	1	
+5063c7460b7a7efe95bdd2eae73a5491094cedc290e485d5c7726c9af603a164	llvm::cl::ResetAllOptionOccurrences()	3	declarator_placement_unknown	1	
+5100abfd0e55a7dccc3604e570aa2697ec03dc6604a49096bb06de050885ac41	llvm::msgpack::ArrayDocNode	5	spell_rejected	1	
+5139e4bc98aa628201ec5bfe968567effdfcb97cf30d20ba22ec7852231fec39	llvm::dbgs()	3	spell_rejected	1	
+514edf9cfb345dafead30e9bb26f37f1d74c7bd845ca1fcdcd319364c530b3a5	llvm::object::COFFObjectFile	3	spell_rejected	1	
+51c35e143d9a512a5529b2e31d0ca4a82d47f29e54ee89114175427f21babc32	llvm::yaml::detail::doValidate	2	spell_rejected	1	
+5223d2ce7f682986642b64ff101c2397aa0fb8bb5559eeee616db4e9d686724c	llvm::OptimizedStructLayoutField	3	spell_rejected	1	
+524effd5f61f5463e6260482a6726ab5ed8ceeccbbec7956150e17cb9c771624	llvm::sys::fs::equivalent(const llvm::Twine &, const llvm::Twine &, bool &)	3	spell_rejected	1	
+52522af5cfdeb3df219dd183923bb93be1aa8c77e0b7d85cc9fd32bc83f95c9d	llvm::BitmaskEnumDetail::operator|	1	macro_body	1	
+532a6d06f5024ffd1e359fe7bd28908785c72a2ebeb9b696c0a071489aaf4fdc	llvm::ms_demangle::IntegerLiteralNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+537d27e9b462cd594b46ee99ebe6cdddfe1e3de985ba9f64c5ecfc5d76516f29	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::BoolExpr>	1	macro_body	1	
+53ed29a87f7587ead5b2769c430ca77971abd9bd0c12b31704f3e12fba58f152	llvm::itanium_demangle::PointerToMemberType	1	macro_body,spell_rejected	1	
+540a5b8e4a895d817cd4ef83968e6d4777121f1d69e93a1b97d94c8bd20b09d0		2	stay_not_honoured	1	
+54306b86c230f2310dbfcb84abd3bdb208c0beca76dfd05f62705fb589beac3d	llvm::remarks::createRemarkSerializer(llvm::remarks::Format, llvm::remarks::SerializerMode, llvm::raw_ostream &, llvm::remarks::StringTable)	3	declarator_placement_unknown,spell_rejected	1	
+545b623d93dad25c67f84b305732bd2f39bc17b8d8533e18e9e26b577e283daf	llvm::cl::values	2	spell_rejected	1	
+5471b2799b5d3f5b4e404b539e07730a0c25559755edb756b6e4b88e32193176	llvm::sys::CompareAndSwap(volatile unsigned int *, unsigned int, unsigned int)	1	declarator_placement_unknown,directive_visibility_unknown	1	
+548c6dbe4b33a7cbc5fdc7841dc41f97ba122c33910eb1125adfe925364604e7	llvm::MemSetInlineInst	2	pasted	1	
+54a0c233cf21b9d45200d6725fa2b046b6c7b693eabdb18d4a46741278123d9d	llvm::at::deleteAll(llvm::Function *)	3	declarator_placement_unknown	1	
+551b32d882c5f1242a1ed2cfa5022f7ec23997b4dbc87db8e6268304575b1906	llvm::itanium_demangle::TypeRequirement	1	macro_body,spell_rejected	1	
+55850b64487a9cd90e298e9ed30deca2d081e6ab7e8a2a941acddfc605fbb2b2	llvm::AArch64::ExtensionBitset	4	rebuilt	1	
+55cd5e96be78f6f7c62c38ad6d43113116fc4b55772865efd66e5c0278245b22	llvm::sys::ExecuteNoWait(llvm::StringRef, llvm::ArrayRef<llvm::StringRef>, std::optional<llvm::ArrayRef<llvm::StringRef>>, llvm::ArrayRef<std::optional<llvm::StringRef>>, unsigned int, std::basic_string<char> *, bool *, llvm::BitVector *, bool)	3	declarator_placement_unknown	1	
+5618864279d34dad39a2ae227cdca5dec6fe42ebb2e72a5467fe7ac1d71b0dae	llvm::DIMacroInfo	2	crossing,pasted	1	
+57201854dab196525da3c75ee1e1fa4267ca32104de206d5c8092c9f0dc1543a	llvm::support::detail::missing_format_adapter	3	spell_rejected	1	
+5741fa352128f38a24be22fe1f85f0f7a6282b4208bce7dac1d9b345ec772718	llvm::unwrap(LLVMOpaqueContext *)	2	stay_not_honoured	1	
+57bed99a751e2832e32a02ac85e2fbb465575724688e327a4650fcf875c8906b	llvm::support::detail::build_format_adapter	2	spell_rejected	1	
+57cb10279e3b5d8b7bb0decfa046d3fbd535e14731da6a3cdb96068cf43c3db4	llvm::TempGenericDINode	2	pasted	1	
+57db735509784ef9c8cec9c3d41aa163811b1101875c7dacd277ea6e834c75a5	llvm::yaml::KeyValueNode	2	spell_rejected	1	
+57ee76cb226b6eebf80f49d65d80ae4c869354ce6f49544bd9c6d3611b4b3ec9	llvm::remarks::BitstreamRemarkParserHelper	5	spell_rejected	1	
+588f1699e3c9eacb37d8e613f326123ca5c7a47a30cd062d2dfdea4a6cb0593d	llvm::unwrap(LLVMOpaqueModule *)	2	stay_not_honoured	1	
+58ec1fa71381f425870a9dedeb0635dc5fbdb067eec0c1699be31141023b9e6f	llvm::initializePrintModulePassWrapperPass(llvm::PassRegistry &)	1	macro_body	1	
+5949fa4bf1f056dbb9a3326f013c0486b534567c2ac583970f38e200ad11c260	llvm::operator~	1	shadow_declined	1	
+59958e718cbdd7b7e59ef3e6873c49d936fa769b91db0e46a819bca3316f5ad3	llvm::OptPassGate	2	contested,tag_declares	1	
+59df13cc31c1a9fb5b4c7e8e7083bbe1bbf50e78ee142b51889ad5d646155423	llvm::BitWidth	2	stay_not_honoured	1	
+59f21ca4a436e99521a6cea811b7edec0bdfbd0df659160345619b2dc1d600db	llvm::ItaniumPartialDemangler	1	spell_rejected	1	
+5a25ba1f15e66ced82291433e47b6e73e7e567abba07754f30606c2d52543094	llvm::msgpack::Writer	5	spell_rejected	1	
+5a83d3e930222846cc78adf65f30231a520000cb2de134a6d927cea7cedaa0a7	llvm::ms_demangle::PointerTypeNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+5b1f1c814f835e74b78f2b53a68529ea2273e5524edccd485ccf4d98c4567518	llvm::ThreadPoolInterface	2	contested,spell_rejected,stay_not_honoured	1	
+5b43e36df74926b990e81b6dfddce3d55bbaeef262eaaa8f000df7c793862d41	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::NameType>	1	macro_body	1	
+5b7faf5f73f7ab34fc66acc949d0145a78887ce2f8b1f3b00a558f550ab5e470	llvm::PatternMatch::m_Value()	4	spell_rejected	1	
+5be2fef207ffd9d6df6a7f434f4a1526ad5974ff07dd73edda1c50ecaac2bad8	llvm::MemCpyInlineInst	2	pasted	1	
+5c264271407b675ae559aa4f069a8a8d80314f06f0f0eee4a6bdb5c0de69ace7	llvm::ms_demangle::TagKind	2	spell_rejected	1	
+5c951e1cb3015ab0d4748745aad426b989290047f052bc8244f313c4450d003f	llvm::is_contained	1	spell_rejected	1	
+5d55da01926df658d25e7bf10fae0074bf4a10f81871efae3a56b0159b628738	llvm::sys::fs::remove(const llvm::Twine &, bool)	3	spell_rejected	1	
+5db7474e19ac230554967f9401a5b251a7f98beb47a3b6cdaa5fdbfeb6cc4aff	llvm::SubOperator	2	stay_not_honoured	1	
+5dda31e0dfc3d9c1b62d649a1905e76376d23728f72b65e5703bde600075c872	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ExplicitObjectParameter>	1	macro_body	1	
+5e49067295fd7db4ea975601bded0c02da9d6c9b19ab20143ac4833aec8be28e	llvm::sort	1	spell_rejected	1	
+5e60de39b8c508ee8b7e88149f446c9974fd284cd340a28684a494f43ec8e97c	llvm::MemSetInst	2	pasted	1	
+5f13d79ec17fa4dc951159cd484940dcdf117ef9f01700988c95f197df47468e	llvm::isShiftedMask_64(unsigned long)	2	spell_rejected	1	
+5f1913f0df8cac34bae838ec466c712b7481a2a8557a2df15e8c43a64722d7e4	llvm::dwarf::LLVMConstants	4	crossing	1	
+5f3e5afdab9633ce594c745b4423f18fd5ce2d40a8ac0d7f93e9f9eafaae3ac1	llvm::TempDIVariable	3	stay_not_honoured	1	
+5f679e3a8834fddb834498be5d790fe3ed9987d82c7bd8016a52a3e470c9b789	llvm::cl::AddExtraVersionPrinter(std::function<void (llvm::raw_ostream &)>)	3	declarator_placement_unknown	1	
+5fedfccd07cb0650911a7d058be93a5c91b3af9ca5e937d760b3a9468354bc78	llvm::AArch64::parseCpu(llvm::StringRef)	2	declarator_placement_unknown	1	
+6012c7ce32d88ce06ae56e8d49bfcca88fe6db52fdbfa551063c8eaa6a98a5fc	llvm::yaml::DocumentListTraits<std::vector<FooBarMap>>	1	macro_body	1	
+60195f6371e0b7406ade9c03a3d64106cfa3ef890e96cf395dad6f6d310d5c5e	llvm::itanium_demangle::NestedRequirement	1	macro_body,spell_rejected	1	
+60a974af01b7d7100f7c02d1a34d9abbf2607527ab334287958fe3ca26595295	llvm::itanium_demangle::LocalName	1	macro_body,spell_rejected	1	
+60bbe7527cc34467c7eaca0fd8780fdee343b96dfc8a6a8f89b568cc2a49b975	llvm::itanium_demangle::starts_with(std::basic_string_view<char>, std::basic_string_view<char>)	1	spell_rejected	1	
+60cdab43586f04febc7ed259ab7b76c617ec94333e66f462f8f1d731e51d1a91	llvm::sys::fs::exists(const llvm::Twine &)	2	spell_rejected	1	
+60e3c204729e08cb5d0d959c36e7422ff594382653d76a95b48bd471f55b6738	llvm::ms_demangle::OutputFlags	2	spell_rejected	1	
+60fb569a8749aa4280a343da27a76424dfe3b00c2f53c32a58062e5aec808088	llvm::APIntOps::avgFloorU(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+6104c3fd9be1580f6c5ea24504495805cb2818261a032bd90df46dbd37aac284	llvm::hexdigit(unsigned int, bool)	2	spell_rejected	1	
+610598d69bd4ef4c64741166ddc3031d665ce16cd4c3518676378f5a69eed934	llvm::support::detail::use_char_formatter	2	spell_rejected	1	
+611ee13a0c4ffdff05ceb76f36ed0f5986b45bacf47e9120b75ac62a6920a50f	llvm::detail::TakeExpected	1	spell_rejected	1	
+6121534f30005c5f51ca8f145461f23b9d480a002ac7c59b4948147a664308e4	llvm::sys::fs::set_current_path(const llvm::Twine &)	2	spell_rejected	1	
+6139e340ed96bab54d8c0d1cd85ef6ffc480c9813d574a37c7aec21fe6d7d451	llvm::yaml::detail::doMapping	2	spell_rejected	1	
+61ec4bfeb0f27fdef25e8d2102b64f2e7b4a55acf0b32467326daa25475ec3eb	llvm::itanium_demangle::PointerType	1	macro_body,spell_rejected	1	
+62314097fe802ef1c446158c89f31ab66698d17ce5f2f57c94efd162fc9924fb	llvm::timeTraceProfilerBegin(llvm::StringRef, llvm::function_ref<llvm::TimeTraceMetadata ()>)	2	spell_rejected	1	
+6301ba1b53956f703936291e896c3e9cc21bf96e3f028da9aa4a383f32253f68	llvm::ms_demangle::NamedIdentifierNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+63d064fc8823e43e9b1fc13677d4f18226f0f0532d4bdd7a886afe4929401f58	llvm::yaml::ScalarNode	2	spell_rejected	1	
+63dc0b913f0ac572807dfe4c64b04321c7be75c5cb8095b6d69cc8c5965f0ea2	llvm::cl::printOptionDiff	2	spell_rejected	1	
+640d1a004bfdd20dd43f3ff22f966481d750b25545369911c4d2ad3fe12253ce	llvm::ms_demangle::IntrinsicFunctionIdentifierNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+642456d247455de2c7d1243e0a51938c703525790ebb85ffa38a6e95b8791ca7	llvm::ms_demangle::PrimitiveKind	2	spell_rejected	1	
+6465110b1e460ec2bcd34a76843ceda2e1f94c6aadb52d4b5988ea65e03be6a1	llvm::itanium_demangle::MemberExpr	1	macro_body,spell_rejected	1	
+649b5a6359d20801091d8f30b61a4454d580f37a296062ad1235a26ce549031f	llvm::remarks::unwrap(LLVMRemarkOpaqueEntry *)	2	spell_rejected	1	
+649ed94b61b0215aca5d28eba87f053852e38d643e516335ce00277611edde1d	llvm::DISubprogram	1	shadow_declined	1	
+64dc5ca7b3886b281073a81cc49323db8864ef9bf610feececf5d12103699d5f	llvm::itanium_demangle::BracedRangeExpr	1	macro_body,spell_rejected	1	
+64f2f4032b019b5db56366eafff098d710266feec06158345790f4c072b1c7ab	llvm::itanium_demangle::DtorName	1	macro_body,spell_rejected	1	
+650ab63aa766ca6fc4416cf359dfcc0ff32b96e45b1a2c5684f1440493305dea	llvm::itanium_demangle::PixelVectorType	1	macro_body,spell_rejected	1	
+652de7a240e1f41939499f26a8e395a2a9eeae4045092174fa52e637eb4cae73	llvm::BitmaskEnumDetail::bitWidth(unsigned long)	2	stay_not_honoured	1	
+65761523a692ce660c4a479106eb8b378d3ad99acc8e5c909662d51da8b1fe5c	llvm::sys::fs::createTemporaryFile(const llvm::Twine &, llvm::StringRef, int &, llvm::SmallVectorImpl<char> &, llvm::sys::fs::OpenFlags)	2	spell_rejected	1	
+658011072d68e410707d221e584a861b319863c25ca959d20a05da7b8b02c1e6	llvm::yaml::SequenceElementTraits<FlowSeq, void>	1	macro_body	1	
+65c41f391d4b1ea29bbb1c3a7d63442d7627564f8230be117d8b3909d930adbc	llvm::any_isa	2	stay_not_honoured	1	
+65d3534b7dca3748d4d6ee69c8d437e2ef94d7e9ff062c6b9425b5d44e27fc4c	llvm::Intrinsic::getIntrinsicInfoTableEntries(unsigned int, llvm::SmallVectorImpl<llvm::Intrinsic::IITDescriptor> &)	3	declarator_placement_unknown	1	
+65dc9e818fa81c7a6025459f043be7adc2a941f4ad3d080e5b9f3b42541f14d9	llvm::itanium_demangle::FloatData<long double>	1	macro_body	1	
+660e1a3b328400206b05019f38a8ce0a353f8ffe33a5c6005dca2e66de5aa30f	llvm::itanium_demangle::FunctionParam	1	macro_body,spell_rejected	1	
+66435af472bb99cb94a7103f7d8f4e90355f4cb964be27a2497cec7e35f88f0d	llvm::remarks::MetaSerializer	3	spell_rejected	1	
+66eeca9d8b933fa53bf9ed92f0d8355c786caf327b5407b36378ff1c46577c45	llvm::DINamespaceInfo	2	crossing,pasted	1	
+66f80fc0a3c2d8bf142951e5b14a687a6ad47e5c42bffee5ced8ca906a21e747	llvm::alignTo(llvm::TypeSize, unsigned long)	2	found_split	1	
+66f9b293540a927d745d4065785b1ed9b6cf0675801fbf7d2e21adf052e0d0e2	llvm::PatternMatch::m_OneUse	3	spell_rejected	1	
+676151bd417e7f9f28967548201bdffb4ea67ab7f09f7d627281ade5fc0c2b6f	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::TemplateParamPackDecl>	1	macro_body	1	
+6799201e5ea69e2ebea0ade72c243c6980114f9ace4c6c46d7b05cf68c83e774	llvm::msgpack::ExtensionType	6	spell_rejected	1	
+67b7a9a7dad76d3c8d4f6cfd8066a3d5aa659812bd8bbb9410fefb2e6e97321c	llvm::ms_demangle::ThunkSignatureNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+67ed5884cbf065178c70d43da9151460930e004f30a48af777bf96a2cb9519ea	llvm::AArch64::ARMV9_2A	3	rebuilt	1	
+67ef6d388373723059270bb88ab2496616d9dbb4f8390f32380818b114bce247	llvm::sys::path::root_directory(llvm::StringRef, llvm::sys::path::Style)	3	spell_rejected	1	
+680de87dba494ed67f12686f5631aca895eb90dfd9867b811772535db29f6015	llvm::AArch64::isX18ReservedByDefault(const llvm::Triple &)	2	declarator_placement_unknown	1	
+688453d5a7559c7d1436775282f5754ac43d8ae3a8ce6f05d3ece51b672850a2	llvm::support::detail::IterValue	3	spell_rejected	1	
+689982673f699407f226e8156b9fa337bc1aeb7c50687760a7bf1fb8ab30f5cf	llvm::AArch64::ARMV9_4A	3	rebuilt	1	
+68ac0d94a8cd927a282b70fe4099e67b3e0dd3168725fdff4a222f8bd2e60e23	llvm::msgpack::Reader	5	spell_rejected	1	
+68bd64bfaebbb98fbccc57a9d284499ee25e45412051ee5c77196b157b423b3f	llvm::operator+(unsigned long, llvm::APInt)	1	directive_visibility_unknown	1	
+68cbb0b1c5b5d764bfea5cd500f42b665bb4b97f07ff54859fe800ef8e535410	llvm::at::calculateFragmentIntersect(const llvm::DataLayout &, const llvm::Value *, unsigned long, unsigned long, const llvm::DbgAssignIntrinsic *, std::optional<llvm::DbgVariableFragmentInfo> &)	3	declarator_placement_unknown	1	
+68d49d89abd1a023bce8a70486388d117692dd41cd27dad0c6c0e43b748fc8ea	llvm::cl::tokenizeConfigFile(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)	3	declarator_placement_unknown	1	
+697e4d83f402000b50683caa1ce46f907a9d9a1d14565563ea115d3777a45817	llvm::sys::fs::rename(const llvm::Twine &, const llvm::Twine &)	3	spell_rejected	1	
+699dfb1d8fa4f71b0b977e08a370b3d677f0c3395135dc42f0c5409369f0b231	llvm::FailedWithMessage	3	spell_rejected	1	
+69c9c88cf6f233ffa9e8db0d0c3770e82655b31a1db6d782568a3444fe0b7be5	llvm::OperandTraits<llvm::AddrSpaceCastOperator>	2	stay_not_honoured	1	
+69e59b9d5175fde814d4bdae060cc25cce8e8172a53f4f9375101ba12ebc53bf	llvm::AMDGPU::FeatureError	2	directive_visibility_unknown	1	
+6a954757099a472fe0fc7c9c56ca10b71172ddb5a0973b3f5d9f11675a88b1f6	llvm::support::endian::read64le(const void *)	2	spell_rejected	1	
+6ac0f00c2169bb3b16d372e77074e129e1df316b3fe382f7b04e4196f61318b2	llvm::operator&(const llvm::KnownBits &, llvm::KnownBits &&)	1	directive_visibility_unknown	1	
+6ad86b680fb833f124d4cdb628d79e9eabda4f2c16c0f8a4a40c19858aa4c456	llvm::file_magic	1	linkage_identity	1	
+6add0318c14d54ae5a9f613d1e658930714de6307032ebe4113e1572436e27b7	llvm::DomTreeBuilder::Calculate	2	spell_rejected	1	
+6b493295aba465ee9bb671f0a2a48332c7fb6bce9145c31f79b711b872fc6293	llvm::cl::printBuildConfig(llvm::raw_ostream &)	3	declarator_placement_unknown	1	
+6b584cf4a248023a356dd35247b5f09e81ef0c0aeefa2a1f1dcfa2039da6f417	llvm::detail::LeadingZerosCounter<type-parameter-0-0, 8>	1	directive_visibility_unknown	1	
+6bfdfde8d663589d46ae7e60a9debb7be5999fe2e13a627a90c42277da219654	llvm::TempDICompileUnit	2	pasted	1	
+6c2746d90a85d0990f33d6aafcdf62e58bc7247fa0577d474d86cd72f9abde70	llvm::TempDIObjCProperty	2	pasted	1	
+6c3d2fe4a38160b33923b5fa421036bf845f1baa2431d0a26d0616ca72566d13	llvm::DIMacroFileInfo	2	crossing,pasted	1	
+6c4be8f835bb2494a9490d3f02377088848fc33a320f9383e3e6db228aa482f3	llvm::operator^(llvm::APInt, const llvm::APInt &)	1	directive_visibility_unknown	1	
+6c5084f11e5621687e3717ceb080009e7041c300afb04a866da5c8e81ca8d110	llvm::AMDGPU::ArchFeatureKind	2	directive_visibility_unknown	1	
+6c67c76666576b7a1aa9de1b92a33b8d5e024c5a21175abf21626418a9c10852	llvm::DomTreeBuilder::DeleteEdge	2	spell_rejected	1	
+6c89c7df1415fc1fa0c451e2c378cb9332e5768d2b0b325b037ac309643b1861	llvm::DiagnosticInfoOptimizationBase	3	contested,tag_declares	1	
+6d4ff8d041a3ae5ea466291667ae5def8277742d22d582df1eaf4bb7600b035d	llvm::itanium_demangle::starts_with(std::basic_string_view<char>, char)	1	spell_rejected	1	
+6d6c3f369c3f0a80049c44f9beb0414f5aeebc31a4332dc05b5df0a6af2fb209	llvm::yaml::Scanner	3	spell_rejected	1	
+6d864c0bd2863086c391b442428ee915bad510922f1cb3b00544ab3a1462a4dd	llvm::itanium_demangle::ParameterPack	1	macro_body,spell_rejected	1	
+6dc9908e6f4e43c82e1e65e1a026065762fae46ae5b521b0c3c534ad4ac6a78c	llvm::initializeVerifierLegacyPassPass(llvm::PassRegistry &)	1	macro_body	1	
+6e96fc34993333312083cfdf54fc53493b205f7ed5a8f4fd42502ecf6370815b	llvm::is_detected	2	spell_rejected	1	
+6ea19c969a6c901817d2ba8d6105e5567f1415f993846480b1fc77768c8affdd	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::FunctionEncoding>	1	macro_body	1	
+6f513dab69391cfc2be29253b5236677873b6de9bb4db76d20df73aaf601e317	llvm::isAlpha(char)	2	spell_rejected	1	
+6f72f85e9c4bca5ee820f0606da6f5e4c8f7c2d9bf8be5242364410c92268fe1	llvm::ms_demangle::NodeKind	2	spell_rejected	1	
+6fa93f96ce9caa11b63508c5bd384fd870ab27eac680c20a7665b5842a47bfa5	llvm::itanium_demangle::OutputBuffer	1	spell_rejected	1	
+6fba223e1ee06cf0c7c25094be80d27f47e9b09972f45366aa26774ae382d263	llvm::bit_width	1	spell_rejected	1	
+702b1b4a01b844701dc885aa3b949c7b6536937af0cdb84595b98cb884a96178	llvm::itanium_demangle::NestedName	1	macro_body,spell_rejected	1	
+70b33e1340c3cf8017f21375875f13f11666707fb47776780066196d330e3d6b	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::NewExpr>	1	macro_body	1	
+70dd26939552f188c536ba81a7c7ff7776ee6e1e9474b05684693b55b6300567	llvm::ms_demangle::IdentifierNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+71446ee5ace12861f7f293ab5b3371457cc5b102739e339143e7bef42f58bed1	llvm::MDStringArray	2	tag_declares	1	
+71d1449f2d2104409997d9c4c32e3a0774cc915d88906cc96ec2190d1d03eeab	llvm::support::detail::PadAdapter	5	spell_rejected	1	
+71fd813683ac88b24de4d525c214d3cccb564391956e0e02948a3ae31b2ddd3a	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::VendorExtQualType>	1	macro_body	1	
+72ce6b16cc3534e9e86795a2605f1e4f42070f498d0a465d8688113832b8d092	llvm::sys::findProgramByName(llvm::StringRef, llvm::ArrayRef<llvm::StringRef>)	2	declarator_placement_unknown	1	
+7329087c44f8338cc3b121d378f2ccbfa0874a4235c07657a42f776b2a098459	llvm::bit_floor	1	spell_rejected	1	
+732ad983f89ef92678e3fe7b91117fc6f7b54846672b143406fa80c622c90927	llvm::parallel::detail::(anonymous namespace)::ThreadPoolExecutor	4	unnamed_view	1	
+737d1fc00bb919d3695f4222c6ce1c52ed7dc8172387aee73cfce26586d6d6dd	llvm::cl::TokenizeWindowsCommandLine(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool)	3	declarator_placement_unknown	1	
+743538a085abb62b35b1153a48066db11e68f1b3ae0b4d032db1d9ceb862e48d	llvm::DebugEpochBase	2	spell_rejected	1	
+74bfcd14d80d036f9ef8298467ee4511e271c4848925eb611f900ce6e7e0e89e	llvm::AMDGPU::getIsaVersion(llvm::StringRef)	3	declarator_placement_unknown	1	
+74dee73fe5f65302bb4602bacbb6f1658a719ff6f5e379b7188daffc6f5e6b5d	llvm::AArch64::parseFMVExtension(llvm::StringRef)	1	declarator_placement_unknown	1	
+74f415054cf4e77cb5f24ee4507a63bdc8587dea7b26e19394224dc7b0a3f7a2	llvm::sys::fs::status(const llvm::Twine &, llvm::sys::fs::file_status &, bool)	2	spell_rejected	1	
+74f47e34b09e3e8b331a1d354b0b05963f2e1864d7dbc5381579b1d025f51057	llvm::TempDILexicalBlockFile	2	pasted	1	
+74f5a360127951d64675fc304fd97d42063ad54ecb1061053eef1dbfbbc83842	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::PixelVectorType>	1	macro_body	1	
+750411ca2a7fbd9d875a0d7c1d6f47820fdee8c1356cdce60113b0a46c289d4f	llvm::dwarf::getAttributeEncoding(llvm::StringRef)	4	crossing	1	
+7515b7d4c64e75f79c573fe4ba26a3c664c207264544837893331b4650179928	llvm::AArch64::getCpuSupportsMask(llvm::ArrayRef<llvm::StringRef>)	2	declarator_placement_unknown	1	
+752880b4fc2177d544fe36cd3ab7b8e882a6e4da3c67e9cbcfed704c2ea758e4	llvm::remarks::RemarkParser	2	contested	1	
+7532029fd22e70d326c13ccdc782d97f9700ddbcc436896d0481bf5d2b7b0617	llvm::dwarf::getOperationEncoding(llvm::StringRef)	7	crossing	1	
+757867aeedddacc492a46f6027eda6b9b3568a4b44061ed4eacad18b116cbf01	llvm::PatternMatch::cst_pred_ty	3	spell_rejected	1	
+757f2220ccbe163a153780ba7d09579e87a8155c4d65a204bc462b944d360f4a	llvm::itanium_demangle::ReferenceKind	1	macro_body	1	
+7595101fc3e6d09b07c38bb90157375a18a24d186acddcd5b56d0179a31725b3	llvm::DomTreeBuilder::ApplyUpdates	2	spell_rejected	1	
+759608acfc8f342ed5b28ed280c40689621dceda5d38503eb60d607f73c3683c	llvm::stream_error_code	3	spell_rejected	1	
+75df81864c144dc548f4be7780129570027fdcce3fda77339aad32899d74b157	llvm::wrap(const llvm::DbgRecord *)	2	stay_not_honoured	1	
+766d2fe68a88127e2b9b3358d8d6630aa9d1b0f46d943523a6b5e00f463e2678	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::QualType>	1	macro_body	1	
+7688b30654f5c0fa3ff080673cc50b6ff6cdcefac144d79203ce252c8e12a69c	llvm::MemCpyInst	2	pasted	1	
+77f3c879c1c8f46f208b42592ac4706732e088d4504319903e15fca8c5e3c1a1	llvm::TempDITemplateValueParameter	2	pasted	1	
+788370213b1da8e4b29db0611f8f35db98ffd872878073f556941dc7f9bbdc44	llvm::sys::fs::make_absolute(const llvm::Twine &, llvm::SmallVectorImpl<char> &)	3	spell_rejected	1	
+78ed3502bf4f526c62fbd13a455f9087f137a80fb46e6d3a96b62a7c0ebc1892	llvm::Duration	3	spell_rejected	1	
+7901f867ecce38595064583f07e76d1491e727f8d8bbede7432077e493ee1fe7	llvm::UTF32	2	spell_rejected	1	
+7925af48d2b3d98158476b7495b015f883a84b1e06da6f13275f6f7b9a878547	llvm::AArch64::ARMV8_7A	3	rebuilt	1	
+7932a727c38aec77a58c726028e64923ad204a5ad3213a91d5c0afc274a8fab4	llvm::sys::path::user_config_directory(llvm::SmallVectorImpl<char> &)	3	spell_rejected	1	
+798c6ebbf81e1affa895e65ebc0648d9feda4eda3568ff064b4253dbedce9878	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::StringLiteral>	1	macro_body	1	
+799bc8bda4e65e1b27a85e7d1919d0eae6dbca591276e2c7b00422c0d03f5289	llvm::at::getAssignmentInfo(const llvm::DataLayout &, const llvm::AllocaInst *)	3	declarator_placement_unknown,spell_rejected	1	
+79d555a5f092ba7f6a5380ec35f5484a1b69850cbd72e3e4544f8f1f8f1efaae	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::TypeTemplateParamDecl>	1	macro_body	1	
+79e99709e455efb9fc87e964a72bb88373f133125e22498e40b60ded36923bee	llvm::DIBasicTypeInfo	2	crossing,pasted	1	
+79ff4e9349b8db11254c2dfc073752c75b8e1b95a6057b67316efadf01a8fca5	llvm::ms_demangle::PointerAffinity	2	spell_rejected	1	
+7a1e0a0cefb615467bc886210d5353602b28d5d01390bd4b0b3c92ad0192f972	llvm::DIMacroNodeArray	3	stay_not_honoured	1	
+7a6074299584cbef84682b3e46c9f2adc0d6c4b953abc3a782b15649629a176b	llvm::itanium_demangle::CastExpr	1	macro_body,spell_rejected	1	
+7a6db67d24e5af21b22efd9bedda2f40c1b930cfeba999a257688a1b015d7889	llvm::DIBasicTypeArray	2	pasted	1	
+7a8b05395f4ab3795ecee1183834fa4189787c1ad5d718412bae50a1c19a0e77	llvm::operator-(llvm::APInt, unsigned long)	1	directive_visibility_unknown	1	
+7aec1612d21ebe4756ecebef892db98b860750ab56e8749d7f64c6e4a32d3b54		2	stay_not_honoured	1	
+7b17177f3f3944298a2dac53beeceec57a5f1653965419a9a762307ec701e650	llvm::at::calculateFragmentIntersect(const llvm::DataLayout &, const llvm::Value *, unsigned long, unsigned long, const llvm::DbgVariableRecord *, std::optional<llvm::DbgVariableFragmentInfo> &)	3	declarator_placement_unknown	1	
+7b18349ebe343285ca7f7717f8bc7963c6d8ed17817fec754e72d867b1799c9a	llvm::DIArgListArray	3	stay_not_honoured	1	
+7b1ba39a5e28af1bfefee50b796e1c4a6124fddd744e5c419b661f6a9de31cc1	llvm::DIVariableArray	3	stay_not_honoured	1	
+7b477320b3dd644f2f11b589b0556abfbe89084addc8a7080dc6f2a429932ce6	llvm::PatternMatch::m_ICmp	3	spell_rejected	1	
+7b78a1fe6a4be22d14bbce8f9f8030d6b6010cb8df76fabefd43f1425f967318	llvm::AArch64::getExtensionByID(llvm::AArch64::ArchExtKind)	2	declarator_placement_unknown	1	
+7ca08913ab703c97099753f14907928629bcabf5ad5f218266aa5873a813577c	llvm::remarks::BitstreamParserHelper	4	spell_rejected	1	
+7cab7d1cd213deabf84eb9c44e3240e006cff16d9d700283cfb7d0dbb2b03402	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::FloatLiteralImpl<double>>	1	macro_body	1	
+7cce8f4d5ca95e07b145a552a63f6354a77b1f8b4acb99fb75a6f285d6a36e43	llvm::detail::(anonymous namespace)::AdjustToPrecision(llvm::APInt &, int &, unsigned int)	3	unnamed_view	1	
+7cda7994daf2ddc76f2d5b0839718dafe2dd6a1aa8887658d85b84dcf8e739f9	llvm::Intrinsic::getIntrinsicForClangBuiltin(const char *, llvm::StringRef)	1	rebuilt	1	
+7cebf1eeef38869353f20c902eaac9fc9c58fa767631029874cb0ced57ce0ed0	llvm::yaml::Token	3	spell_rejected	1	
+7cecdb4e093f8d076a492200f25b7b150e20af743ab7ed9e52c5952ddc48309a	llvm::TempDIBasicType	2	pasted	1	
+7e65411711fa4ed28ffe974060eb652a648584826605dd50b00b1d8ce7a16c66	llvm::DIType	2	stay_not_honoured	1	
+7ea0f40924443c6f34962400b5eac83b6449e5fe99b9e907ac0f31916b740bef	llvm::DISubprogramInfo	2	crossing,pasted	1	
+7ee3619e4108b40272d031756107a7cb23bf6c9b516fce0de8bf943e911eb929	llvm::is_integral_or_enum	2	spell_rejected	1	
+7f98b1c55983a9784dee82e5536970f8b3d29e507b6a58e2cb1750d56e0040ee	llvm::itanium_demangle::FunctionEncoding	1	macro_body,spell_rejected	1	
+7fb3eae474dfaad318a091a2368cce6a27be1a9ce37fbe76132191667bcd1afa	llvm::isDigit(char)	2	spell_rejected	1	
+7fd41ca520c325f5536aca1ed7d5d4b2f28c77b87c18f3a1c92b243c0b641594	llvm::GVMaterializer	1	directive_visibility_unknown	1	
+7ff918d75825010498adf5d04f834f723c80cf975519ce61e4e585e7347dba34	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::QualifiedName>	1	macro_body	1	
+8040c32cbf0b7696ff4f16f7c52cf7a466166d4d939a64b510bd4bab10b43f42	llvm::cl::SetVersionPrinter(std::function<void (llvm::raw_ostream &)>)	3	declarator_placement_unknown	1	
+8060d7cc3a34adf046ac3f27fd759a2599a8e4aba697d8a6a24ac8f2e96384ff	llvm::ThreadPoolTaskGroup	2	contested,spell_rejected	1	
+8099996cb1d4cc0d4efcb7bb29fc55c1281d38552e88d4d6ccedd9fd2770e197	llvm::detail::TakeExpected	1	spell_rejected	1	
+80d675bbaeeb8fb97612fee03927bd320691283beb9a8a05f864e87c4c8af13e	llvm::sys::path::filename(llvm::StringRef, llvm::sys::path::Style)	3	spell_rejected	1	
+816a16ab2666a1ef0104dbc2c194ab169515e2c60e44aadbf54b585c446072b3	llvm::sys::fs::createTemporaryFile(const llvm::Twine &, llvm::StringRef, llvm::SmallVectorImpl<char> &, llvm::sys::fs::OpenFlags)	2	spell_rejected	1	
+816fbafb1e88d79ad6c7a201ad9d0336db6f97b5d075cfeb9471b492772aebab	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ClosureTypeName>	1	macro_body	1	
+824f4ca69480f4f3189113fe7097ec31044e57a7628df41fc5cc761a4e9bb29e	llvm::GEPOperator	2	contested,stay_not_honoured	1	
+8272a3794a5dba8d288b9fbd902a624f4d0589f9c2f67ebab33431265138b4e7	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::CallExpr>	1	macro_body	1	
+827ebd2a1e12e490fa25c907d94c890e318760467da236700ea7f67c07882d6d	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::DtorName>	1	macro_body	1	
+82814c1d672a065d998d277c891499b8a341c6b2fcdad095ae448057cf3aff16	llvm::sys::fs::exists(const llvm::sys::fs::basic_file_status &)	2	spell_rejected	1	
+82a6ac20e215372a7ef688d537dddccbef5ddb26faa7d43df779c1bac5834403	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ReferenceType>	1	macro_body	1	
+835968cadd8d882a79a291af419f4bd7acf95aa2279312b8e42e41f1594ad323	llvm::yaml::detail::doMapping	2	spell_rejected	1	
+83961965ef44d1e1c997029373c8377e22f0fdefce84162f26ff0b87c91a5c97	llvm::LocalAsMetadataArray	3	stay_not_honoured	1	
+850d51fd4fb0476af6de77ce10c7d0565594b8a8189019467f97b83861053989	llvm::ms_demangle::CustomTypeNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+85461d7247abafd1e6f5c98fedd746e30914b30c04fbad1f4646826d5c0af308	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::LocalName>	1	macro_body	1	
+85d1b5b912090961073b4df3d98f3cdf8cfd7864403c059b0c42b9eb3b3fec8b	llvm::operator^(const llvm::APInt &, llvm::APInt &&)	1	directive_visibility_unknown	1	
+8635fdab677dd4a077a80f18cc8e45a1014afe59f53763cff6b0018adbc46a66	llvm::at::deleteAssignmentMarkers(const llvm::Instruction *)	3	declarator_placement_unknown	1	
+8644f440a0ee70fe6aa8cfb5e3cf42b0493c11cf4d8ce8bf9d412feb309f0296	llvm::sys::fs::closeFile(int &)	2	spell_rejected	1	
+875f4d66aec1e01e00c4673a91f2e5c04484c9895dd1a1f43e0b360294332301	llvm::cl::PrintHelpMessage(bool, bool)	3	declarator_placement_unknown	1	
+87a4445707fa15133da6de2ed011a8b164c9e3da28c7f761d77320f51df7b740	llvm::itanium_demangle::EnableIfAttr	1	macro_body,spell_rejected	1	
+87d5a35d89421afd821a96472829bcf5ed32881d78a807e54ae769b2a218b365	llvm::APIntOps::abdu(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+87d76d1329b0ef7ec2c9506ac6ee7b15bf2ebac3dd91d5042a2de7764be65823	llvm::DILocalVariableInfo	2	crossing,pasted	1	
+8838085f0c499472d9e8e552efcff4ddbd07024d769d771731abbc989b51fee7	llvm::PatternMatch::m_LogicalOr	3	spell_rejected	1	
+8860623bc4b4bc31e961629f36a7841f3c7203b51f516894f63385e60c3cba01	llvm::BitmaskEnumDetail::operator^=	1	macro_body	1	
+887fe83007d7465f81350b032ab1ae4cfde791065b0f077541901910738c43e1	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::PointerType>	1	macro_body	1	
+88b82db736834d7eb593e40faceea37f06db50cd4fb1440a955862b17f91ace3	llvm::byteswap	1	directive_visibility_unknown,spell_rejected	1	
+88b9b85db67da906e593ce13282517dde60df4463f1b9dfe548d4a3206eb9b3e	llvm::itanium_demangle::TemplateParamPackDecl	1	macro_body,spell_rejected	1	
+88e5c34f139bc738e9b174229a013382c145d3d6509ab508f3099246a14e1efd	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::BinaryFPType>	1	macro_body	1	
+892e936ecc5acf200ca6f56f3087b886b1cc7882c5ce3dcbef9c2eb4d570ed54	llvm::PatternMatch::m_Or	3	spell_rejected	1	
+89705c467c2e76ea578d1f1dae40d4197c43d7dcbb82d319ef0433f019ba3c9d	llvm::support::detail::use_integral_formatter	2	spell_rejected	1	
+899699d153c73596ebcfbefe1c5c8150bbfb7ced8878c3d549347ca7adfee87a	llvm::OptBisect	2	contested	1	
+8998292d7a4974f64e0ad82da59630342b326d26247ad203defee2d480516a69	llvm::PatternMatch::match	3	spell_rejected	1	
+89ba3a55a3872596801a17c3b6b71b07b94beccaf8ec095198838599166bae73	llvm::yaml::SequenceTraitsImpl	1	macro_body	1	
+89d28c22e6c91513d979df192eee236e8c67ed9f1f764983dfcc9d4320991776	llvm::sys::path::root_path(llvm::StringRef, llvm::sys::path::Style)	3	spell_rejected	1	
+89dcdcafd65ab673cb304a6e22cce6fd0c420ef8164d4c074539a170af1233ab	llvm::itanium_demangle::IntegerLiteral	1	macro_body,spell_rejected	1	
+89ec7b97bbbfcbff389c0a7b1fbbea4ba440bb003d7fad608d06c1688254d4aa	llvm::hashbuilder_detail::IsHashableData	2	spell_rejected	1	
+8a1e308be980fff5eca3f02e6ad6cedc136fc08f8211903b360008a4cd21a59a	llvm::mdconst::detail::IsValidReference	4	spell_rejected	1	
+8a38b81afce6c0a0bdca0feec0aaa3f3a1cf3671c9adddbe665e38dc72773f2c	llvm::countl_zero	1	directive_visibility_unknown,spell_rejected	1	
+8a38f5ea732db7caa59dd13cd0312c53061dff906fc2ee4a03109f0c59f31fd2	llvm::operator&(llvm::KnownBits, const llvm::KnownBits &)	1	directive_visibility_unknown	1	
+8a52e1468cf075d0f77b833e46fd3b14c761ddf11bcf35721b3241c62b6773d4	llvm::yaml::SequenceElementTraits<KindAndFlags, void>	1	macro_body	1	
+8a6cba4c6797779c833295e10a0c3ed29cf7801f2f23c01afffbd7fdf54e2a49	llvm::trailing_objects_internal::ExtractSecondType	2	spell_rejected	1	
+8ad3839f48a4130246bceae02d4fb85cabb45c8a27c0436cfbe17aa307aceb20	llvm::ErrorSuccess	2	spell_rejected	1	
+8aea1ccc3666f106060561e4c4c862faa6ef35956804eab4fec95da8c93d09ff	llvm::operator<<	1	directive_visibility_unknown	1	
+8b14894c5c1d7935f03c51ae4d9a053fbba15c99b77b6566724df09c056f2aae	llvm::DILexicalBlockBase	2	stay_not_honoured	1	
+8b175338ce27c076653300fdbc12e7d2da8f211523d20fef8d1de397fc51f44f	llvm::itanium_demangle::StructuredBindingName	1	macro_body,spell_rejected	1	
+8b3984bfd2f91febda8e58ac2cfc774a43cc9567b1aa64791ff3d32e4acf3517	llvm::wrap(const llvm::MemoryBuffer *)	2	contested	1	
+8b3d1127ba0e18de3c420b1ea2aef0ce48dcfaf1452bd1e17a3e5622f2c54b43	llvm::PatternMatch::match_combine_or	4	spell_rejected	1	
+8c09c06f42086eba30a6a605a4f81e6b0020d4265049c10770ed96802bd12f7d	llvm::ms_demangle::ArrayTypeNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+8c2dba7d51c1760696104a4407b59eb1fcc446b6a999453bed9ff70350ca5c8f	llvm::yaml::DocumentListTraits<llvm::SmallVector<FooBarMap, Size>>	1	macro_body,spell_rejected	1	
+8c6cef9915020dfd84ce49842bdd902ab94c8b7f6c699cc5f8ea3d0af559dfb9	llvm::parallel::detail::(anonymous namespace)::Executor	3	unnamed_view	1	
+8ce13268351c1b6127a4c216854c56822bb6cfb6a0f143850bf74f9a36f6becd	llvm::VAStartInst	2	pasted	1	
+8d1b39ad65ee5c56c5a94153b17c63782094ce910db434aa8a69f9a1781e5fd0	llvm::sys::printDefaultTargetAndDetectedCPU(llvm::raw_ostream &)	2	declarator_placement_unknown	1	
+8d4dc56b7780d1d8b85282a2476fa412949d02fe504faf4672c4116986d1a2ae	llvm::dwarf::OperationVendor(llvm::dwarf::LocationAtom)	5	crossing	1	
+8d53467146cfd5e94db257b4f84a6991d6a0b47f54f7a96c98a30bc821d9cfeb	llvm::TempDIMacroNode	3	stay_not_honoured	1	
+8db03b3b4c163d72a72d9e9d8db5d664174c0fc4ba42db555a736538fa305413	llvm::yaml::SequenceElementTraits<llvm::yaml::Hex64, void>	1	macro_body	1	
+8e30c7154271814dc9e4fa31aff4eee3b86304e5d2b9e95a5fb6082db3808b05	llvm::detail::ZipLongestTupleType	2	spell_rejected	1	
+8ea692df39780c0f5c2175f3af083a544225d8e8f4166224e7e746eca7ec3d22	llvm::object::BasicSymbolRef	3	spell_rejected	1	
+8eb95774cf2703c44abd925f13b8b1ce7aad7a559cec8c0dc16640cd1e099c0f	llvm::ms_demangle::SymbolNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+8ed7f94939b9e3b604b7c1d5c290687814275e03345e685dfbe5345af5a2382e	llvm::sys::printArg(llvm::raw_ostream &, llvm::StringRef, bool)	3	declarator_placement_unknown	1	
+8ee17f1426aeacb1ef28cad41e97c1fb490cf02844087aec913f3ed3f2992c48	llvm::timeTraceProfilerWrite(llvm::raw_pwrite_stream &)	2	spell_rejected	1	
+8faad5061994dce4dcb8745666aec4ade4b6007d6d2a089ce879a5458b3c8944	llvm::itanium_demangle::ElaboratedTypeSpefType	1	macro_body,spell_rejected	1	
+8faf21b0872ea79444b690a608453b7d36f61fb2391b2a5bd6e88d7ae98ce2cb	llvm::operator-(llvm::APInt)	1	directive_visibility_unknown	1	
+8ffd50e094baac96969ed12f647a62daa52f6d46ae5e8c2be981afee1ef0c118	llvm::APIntOps::umax(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+90079fa6a1956ac3bf342af4c085e8b3156de9e6d63f4a57565ae1e27433bfe7	llvm::DISubroutineTypeArray	2	pasted	1	
+90b27953ae84042da890d18f771a19b5933078796a64f3530a3d7cc16b6f5de3	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::LambdaExpr>	1	macro_body	1	
+90c2b9b121118889338eefecc20eb2606db3690465fc32f33d54ac45dfd6f777	llvm::make_second_range	1	spell_rejected	1	
+90c725dfa67a55f3c8fbc1058f51f1c982a94517b82e7a42136e76821b6fdb94	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ConstrainedTypeTemplateParamDecl>	1	macro_body	1	
+913d7478de397fe9c285e501d03c8582f35b79e8656beea869f71d7ca3dc47b1	llvm::DIDerivedTypeInfo	2	crossing,pasted	1	
+916095c3c37f29ee4c4b46cf2400b605ef509c1e1dbe8b9bd7d8d733e3bbb035	llvm::DITemplateValueParameterArray	2	pasted	1	
+917b05eee85e89643f9eea95d58407898abadff0f0b6fd3eb137a2ca5be75e86	llvm::Intrinsic::getNameNoUnnamedTypes(unsigned int, llvm::ArrayRef<llvm::Type *>)	3	declarator_placement_unknown	1	
+918320d45207377fb101b3708f1a20aeec140259a7906b560bc39e7b33393c00	llvm::TempMDNode	3	stay_not_honoured	1	
+91c1d20801e10e913b41e0f9d1ac46ffc748dd1dc4156436e2884e63887afc80	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::TemplateTemplateParamDecl>	1	macro_body	1	
+9226de59cc41eadc09182eff89a88c89c095b7b45f806de5a78cf88c5fe8d314	llvm::ms_demangle::Node	1	declarator_placement_unknown,directive_visibility_unknown	1	
+923edf59b6bb48db4fb6929a25bfc10e66897dedba6f8f2c332ef973453daa48	llvm::SingleThreadExecutor	2	contested	1	
+925f943f0f592767013cb4a8527e666c1fd354e73943682c70a0fd44a0902dc4	llvm::itanium_demangle::LiteralOperator	1	macro_body,spell_rejected	1	
+92d1278ae3ebf090efd901cbdf08ca23562f9a5e4c575f8ddbd70e5f23ca5f34	llvm::IsNullable	2	spell_rejected	1	
+930e5ab355661737fa1b15ab482301d3fa5e95776b071599d85384af6deb2820	llvm::FunctionPointerLikeTypeTraits	2	spell_rejected	1	
+931556d56be9de8e1160f7c3511b21bdc9fa735957be0471854201550265ada1	llvm::cl::ResetCommandLineParser()	3	declarator_placement_unknown	1	
+93d15303f8c20b6b3c6a60dc705530acf583edc71064e7b0207ebe270d947e97	llvm::at::DbgAssignIt	5	spell_rejected	1	
+93f1bc41a8200f5457a459935a6b162aa5440518fe47884b47b785a97c57b4ea	llvm::Intrinsic::getIntrinsicSignature(unsigned int, llvm::FunctionType *, llvm::SmallVectorImpl<llvm::Type *> &)	3	declarator_placement_unknown	1	
+94088cb25f0ce1b6f1c72ee7e6d0aca2c12241f2ce1364cec0fe7afcbab97903	llvm::TempDILabel	2	pasted	1	
+94b0e80f090883fa03140bd0f8ba68f056460332ea4fa7db214be7061f199db3	llvm::AArch64::ExtensionDependency	6	rebuilt	1	
+95329b3be8db209d46e9236fb852a3110036a90f744dff5d4f1e1cc08f7dc713	llvm::ReplacementType	3	spell_rejected	1	
+955889a92636e05e98a60d90361a2010201c338d299d3fa894def1f4f8461633	llvm::errs()	2	spell_rejected	1	
+957de949bfb5e1603d4a7b679f2efca4736bdfd21e03ea7503ab591356d3d5a2	llvm::PatternMatch::m_LShr	3	spell_rejected	1	
+95909b5af7d039fece3ef4262369fbf05d946443c236d9aec453b7219d6bca9c	llvm::COFF::WinResMagic	2	spell_rejected	1	
+95a56ca3e05384a04ac98e3ea95eeebfa17a188be16a852c0bc5c05e881838a4	llvm::PatternMatch::Signum_match	3	spell_rejected	1	
+95f08d38d9e471599c804d02102b9ccc4e377669ac6a99c24a4105571b077147	llvm::sys::path::home_directory(llvm::SmallVectorImpl<char> &)	3	spell_rejected	1	
+95f36e40381d6a89b009e4237c12a9252ce1e50d51b6bc818a3baa7a877533cb	llvm::raw_os_ostream	3	spell_rejected	1	
+962cbb6e361020ac3204bb52f7c93ab7ff504ff1d56ba393f6cbdb97c4d669f3	llvm::sys::path::root_name(llvm::StringRef, llvm::sys::path::Style)	3	spell_rejected	1	
+963930a111741431d7c61cc2b65260debf00c26fc61d3aeddaffb0ea27b5ed82	llvm::DIImportedEntityInfo	2	crossing,pasted	1	
+964a5d4434c0a1ddb0cef5b8e3ce1631ac2edc9b5dfb9e4d4fff4f063378c169	llvm::sys::fs::create_link(const llvm::Twine &, const llvm::Twine &)	3	spell_rejected	1	
+9706aa5725ddb7b97a28240d4095f86eaf6dc4aca31e717447e4f228ee9e2059	llvm::COFF::ClGlObjMagic	2	spell_rejected	1	
+9762fed543e49be564ce560d20e340a8ebc80e48628fb0b431ce4ec0842a9ff5	llvm::FloatStyle	2	spell_rejected	1	
+97a3244c298924e2fe058edacd63b0337cee79c8488332a9840be35d2093902e	llvm::WritableMemoryBuffer	2	contested	1	
+97de79d1f0be245752338a24abfc18c13e2c50842ecb17405c73308e9649a108	llvm::Intrinsic::getName(unsigned int)	3	declarator_placement_unknown	1	
+97df2025a1401e465b3a4ff9ffb2ebf6134296b5f59c7725547280c5a9cab8ce	llvm::InsertElementConstantExpr	2	contested	1	
+98249798623a8ec5ce1cd2e02a8f327cead79919cee0bc19a55c16b98fe6caf5	llvm::COFF::BigObjHeader	2	spell_rejected	1	
+98723ba8b4f2f7826e8ae7700e3d5eaadf2e6bcf7a70c90b48bdcaf5b90845f4	llvm::itanium_demangle::parse_discriminator(const char *, const char *)	1	macro_body	1	
+991f9fe2d9e6aa7d45bb7648f96b8ff803027862a846c20260bbf61f323a0192	llvm::PatternMatch::m_LogicalOp()	3	spell_rejected	1	
+99254b2bffba28a65459fd6fb6e7c576acab636daecaa741e3f8ed6a39ab77e3	llvm::itanium_demangle::TemplateArgumentPack	1	macro_body,spell_rejected	1	
+992e6b976c87566c986f3ca7d3157a091eea1bc5c4aa5b617bb5ffad7085a02f	llvm::foo	3	spell_rejected	1	
+99351b7cbd246ed992c55b8ccd23b60a43c1df0309dfa4f931ae01b713298c0e	llvm::at::getAssignmentInfo(const llvm::DataLayout &, const llvm::StoreInst *)	3	declarator_placement_unknown,spell_rejected	1	
+998ebf8ef6eb53afd263339933bd83c57c096cff600889e5da8601eda4d996e3	llvm::object::unwrap(LLVMOpaqueBinary *)	1	stay_not_honoured	1	
+99edb3a611d684db93945cf43dc0c32df1ea9f429ed25ffece8c55a23507d23f	llvm::PatternMatch::m_Mul	3	spell_rejected	1	
+9a404db2a6937f0c3afb71a8edb53b0ddefcf6146354357516d2e37e9a5b274c	llvm::T2	3	spell_rejected	1	
+9a44963a5c37a8cb2f3447d746f3dce904d4582cf3b89736f5498eb1b0e84112	llvm::operator|(llvm::APInt, const llvm::APInt &)	1	directive_visibility_unknown	1	
+9a637317f2a7e2c200b92018b5a1e33eb460d98d193e5d79c5e8549c3a7b817f	llvm::is_bitmask_enum<type-parameter-0-0, typename enable_if<sizeof (E::LLVM_BITMASK_LARGEST_ENUMERATOR) >= 0, void>::type>	2	stay_not_honoured	1	
+9a6579f656c8bcf17fb4ba42ba61e028472844556d40129e8078ff9eb8621040	llvm::object::basic_symbol_iterator	3	spell_rejected	1	
+9aee1a19a992fc82749c9dcc5a67c825cc5fa65dd6b7bd612e16bed4fdbd9497	llvm::msgpack::KindAndDocument	5	spell_rejected	1	
+9af4d0952387e7b677d33142b929922b3508edbae403ace720d7cc29f6a9defb	llvm::TempDILocalScope	3	stay_not_honoured	1	
+9b029d3485731b8295e6b8e8fb2228b28633e995807c59a926356fb30f84e3b3	llvm::itanium_demangle::ClosureTypeName	1	macro_body,spell_rejected	1	
+9b10cab111d74185cbf19010432e91ec97ccd382d16f9bff383190493ecc64e9	llvm::ShlOperator	2	stay_not_honoured	1	
+9bbe20d1b4092b449b46631310a20c152504d9b0be98b2c63eeaddd66e5f75bf	llvm::DomTreeBuilder::InsertEdge	2	spell_rejected	1	
+9bfae0de070b8c994b536f7aca4d34f692eda405cf7ab68a5f222e2a1037f0ba	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ConversionExpr>	1	macro_body	1	
+9c5043466f32ab59781b7c061ebfe91af35f0dab830c955a40236e9e4399d682	llvm::BPFunctionNodeTest_Basic_Test	2	stay_not_honoured	1	
+9ca1a4473560dbbb4896172057d3ad2d769af7a736232e96edc58db89570fbf2	llvm::AMDGPU::parseArchAMDGCN(llvm::StringRef)	2	directive_visibility_unknown	1	
+9d296b7d705b84b5f69e52d7a8a0db4faa3224e51e2298db75f381236c5e1fb4	llvm::AArch64::printEnabledExtensions(const std::set<llvm::StringRef> &)	2	declarator_placement_unknown	1	
+9d5b956ad0b0f957adce547dbfcec5e23cafca0869eb11cf5c17fe7f72fb5437	llvm::sys::fs::is_symlink_file(const llvm::Twine &)	3	spell_rejected	1	
+9d68c579d790514bf1100eae856d18dac4a92cdb8a422aae41b8c9382d46f24e	llvm::getGlobalPassGate()	2	contested	1	
+9d7816dc583a8747e403842bc4a8dd86f66a9d2b3f621b154854b7af4b336eb4	llvm::OptionalValueCast	3	spell_rejected	1	
+9da4cbcdbf3378886ff167ac08c951707ea71f2a0ab29789409d64f294de1b3c	llvm::object::OwningBinary	3	spell_rejected	1	
+9dadfca15f742c93d658b1419ff565add907a6f2ef819f679b6cf7de994e7767	llvm::support::ubig32_t	3	spell_rejected	1	
+9db8c54050ed9ce3e31f47a93844b72d216e6dd50ebf182fb1dd1e44b7c4d619	llvm::dwarf::AttributeVendor(llvm::dwarf::Attribute)	5	crossing	1	
+9e50f7697f13249129beb601732a73f41756df81b051df81d4c41a9e8b5fdefa	llvm::yaml::SequenceElementTraits<llvm::remarks::Argument, void>	1	macro_body	1	
+9e74528a12cd9bdf1be93dd4e0a896671b8e0119630af36b090b5facae19717c	llvm::yaml::CustomMappingTraits<std::map<std::basic_string<char>, FooBar>>	1	macro_body	1	
+9f119d331e33d84173dd4c2dcec442fb64f8a5c20163c07459811ffc30e62944	llvm::itanium_demangle::operator|=(llvm::itanium_demangle::Qualifiers &, llvm::itanium_demangle::Qualifiers)	1	macro_body	1	
+9f356137048f308da30abf41bf857db4e986b6eccc6fb81d0dfad49bcadcad75	llvm::ms_demangle::FunctionSymbolNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+9f3e32a92805103ffcae0c08d025d0bdc8cdc99e9162eb6c4ed100a46e4363d6	llvm::itanium_demangle::DoubleLiteral	1	macro_body	1	
+9f47cf60dcae8e685cdcd3d52d4d5b3fe5daa384c56f37271c1489fa5bc37b78	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ModuleName>	1	macro_body	1	
+9f646518d36f095dc8572f1a7d4a3570a6fdb8494f47dff42ac8b27a642ff18e	llvm::itanium_demangle::BoolExpr	1	macro_body,spell_rejected	1	
+9f9e3fe22787885afc0007f608aff780f027eb24785b990ae5a2d5fe812f485e	llvm::itanium_demangle::ModuleName	1	macro_body,spell_rejected	1	
+9fe10ca8e1483cf611464b6c3fc870535a628de0286b6343e25345d9bf8d8448	llvm::DIDerivedTypeArray	2	pasted	1	
+9fe9608e475c62654ba9fe461255a62b9eb8c5d00e52f003db2cb426f4c7390a	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::GlobalQualifiedName>	1	macro_body	1	
+a04eb9a885fd813a90bd55f6b96a5c7f03d7c8d82686357df4ae6b90149f5982	llvm::AArch64::getArchForCpu(llvm::StringRef)	2	declarator_placement_unknown	1	
+a08cbac20f0ef8be0a05dd0371f8a1fd4349b188bdd4f9ae4f0fe43306688426	llvm::yaml::DocumentListTraits<llvm::SmallVector<MyDouble, Size>>	1	macro_body,spell_rejected	1	
+a08d9bd65c2cd441ab17d72fd813f495646c718fa9342ca8393e28980df716de	llvm::sys::fs::getUmask()	3	spell_rejected	1	
+a10d547f9cc9894442decdc49ad4a73f27f572ed2943258765203533631000c6	llvm::MDBuilder	2	contested	1	
+a1665c2a23ef5fdedfea5fbbb3e244689675ef573e9eeb18a212fe122af182e2	llvm::itanium_demangle::VectorType	1	macro_body,spell_rejected	1	
+a18885cdb82c16c59949d40ec30ccb668a326cf97e4374c3d55be448562ab421	llvm::FormatAdapter	3	spell_rejected	1	
+a1973991bd08af1d9242cae066db1d3656f6365a2b14ceaa360b92ebf8da3c70	llvm::detail::(anonymous namespace)::append(llvm::SmallVectorImpl<char> &, llvm::StringRef)	2	unnamed_view	1	
+a1a01014ad2baf26543a043a48919af2e46f3d35cd64bc84475386af55bf9acc	llvm::DITemplateParameterArray	3	stay_not_honoured	1	
+a1a4bd08f99a89313b587ff908b220c8de144cedfe294a3da311069b37c780ad	llvm::BinaryStreamError	3	spell_rejected	1	
+a21b22634e2c60666810ece68afbfc91e63c185093ead07ef1a73b7c827e0674	llvm::SmallPtrSetIterator	2	spell_rejected	1	
+a23936b6750a6f532dd91500bc5dd113e20aab527b03d3114d12fecd02021392	llvm::object::symbol_iterator	3	spell_rejected	1	
+a27afd5bfb6cf510f379219b1e2b03f130d2325cb4434ed253ac5daf706c4265	llvm::AArch64::ARMV8A	3	rebuilt	1	
+a288f4c36fdcc9492fbd7e8ff082da7f24760cad126f9e444c76a3b8af52c5ad	llvm::binaryformat::Swift5ReflectionSectionKind	1	linkage_identity	1	
+a36d67a26fafddf19d5dda8a6d669de47e20ac1ba84d70ba59c68b0e17c674b1	llvm::detail::(anonymous namespace)::toStringImpl(llvm::SmallVectorImpl<char> &, bool, int, llvm::APInt, unsigned int, unsigned int, bool)	2	unnamed_view	1	
+a3cd8528e039d4e287ff8f5f0c2adf3731ed037ad19155268c2110421202c965	llvm::ms_demangle::LiteralOperatorIdentifierNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+a3f113943339fb3572ff6486b5b6273d457c77e87f7fbc722d05b339711986a8	llvm::support::endian::write32le(void *, unsigned int)	3	spell_rejected	1	
+a4352e4a11649cd3928f19551a0910315761389362ce56eedd0967e670553903	llvm::sys::fs::is_local(int)	3	spell_rejected	1	
+a457f554b010caf6b02ebd3bd61d2693182c39db4299030505aae54417798211	llvm::Operator	2	stay_not_honoured	1	
+a479fa73c149b69045275f737c12bed8e3851655ab9d7f7ae9d1b7abdd15d6f4	llvm::TempDISubrange	2	pasted	1	
+a4d22e396ddc9cf593de35c6756ebd65cee9b585656154ffe36834b42adef060	llvm::yaml::Node	2	spell_rejected	1	
+a4d33fd4d06cc6745c012da6f21fec5c8c39ee8f15999b49c33a735455cd2fe6	llvm::ms_demangle::CallingConv	1	directive_visibility_unknown	1	
+a4d8d3f58128ee6ebae93358ba4694d8ea1e63271e4790a2ead6fc94e677b42b	llvm::DILocalVariableArray	2	pasted	1	
+a4dd8a3099869de405047eaae8107e9a68dbb9a0dcd8aa9536d1f12f78d61963	llvm::DIGlobalVariableArray	2	pasted	1	
+a4f33d15677c30f3a6672a9d00735804f9712cc032df3be96bbc856afc483ab4	llvm::operator&(const llvm::APInt &, llvm::APInt &&)	1	directive_visibility_unknown,shadow_declined	1	
+a52540b7696e7f4b220ab6ac77d96211ea3a11d36999e819482ca300c39345e7	llvm::itanium_demangle::SizeofParamPackExpr	1	macro_body,spell_rejected	1	
+a551817d551deccba4643234cfc365d92bd58a08efb55c9e4fd4b572bb3198a5	llvm::yaml::SequenceElementTraits<TotalSeconds, void>	1	macro_body	1	
+a579cf21cd8c13707af111346d0007098bfe12a9c32b82363cc8f20916ab3718	llvm::countr_zero	1	directive_visibility_unknown,spell_rejected	1	
+a57e1ba1e2bbfef7b0306599fffdcfc61f6a4b29fe1570332b5bc34fddd8029a	llvm::PatternMatch::is_all_ones	4	spell_rejected	1	
+a5908fd28ec13d05e4e449acc5fb90f21f5facd9d1666555ad3f19eb14368213	llvm::DILocalScope	2	stay_not_honoured	1	
+a592e0782827a6bf27bb78cc421e54ce55cc372245941de9b98ca90a3533193a	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::FoldExpr>	1	macro_body	1	
+a595d850b9f90b6597b609b4a3ef2de0960eebe446b8bef81e980042b64bc158	llvm::itanium_demangle::FloatData<double>	1	macro_body	1	
+a5aaa95194ceed43c3e8ecd06f02795e85f9b98658f75c8b51ff170ddde55c1d	llvm::Intrinsic::getIntrinsicSignature(llvm::Function *, llvm::SmallVectorImpl<llvm::Type *> &)	3	declarator_placement_unknown	1	
+a5b5b7db05f4cf1e399b5a38d185f2ca7e7aa73488ecbf9f23af454b41455227	llvm::APIntOps::mulhu(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+a5bb12253140afbc331a1e140ae372bcb1e96995076a0c1223767a0e6bf1fa93	llvm::sys::fs::is_symlink_file(const llvm::Twine &, bool &)	3	spell_rejected	1	
+a63231246b15f01155154e9a0f9177afa7d45b40f5768518425dac36634c3ff8	llvm::SameType	2	spell_rejected	1	
+a6492a1327498e0fc7de524d24f347fee80f0c6a548be47c96df4ce189a7bae6	llvm::SuppressDiagnosticsOutput(const llvm::SMDiagnostic &, void *)	2	spell_rejected	1	
+a6b374b7f045e8964af5668e13094de51c7856b39a33a8eeb6ca3194581e78b6	llvm::IntrinsicInst	2	pasted	1	
+a6be0ba57c6191e54760a8dbd2d5e4311c0e3af2fb8a2bb3a88a9bd518643603	llvm::operator<<(llvm::raw_ostream &, const llvm::APInt &)	1	directive_visibility_unknown	1	
+a6e85d068b2e5edc28f7d40fc312f7af79edea5d1eebbdc930595beed5b5bba5	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ElaboratedTypeSpefType>	1	macro_body	1	
+a76405b1e5ef33d003ff7a0ce2b50008d7329ae2068edadadf2251147088a25e	llvm::itanium_demangle::PostfixExpr	1	macro_body,spell_rejected	1	
+a773bdbac520a5907258f5f13c39a2a815e84aea6fbc7021c70932a6c23b318b	llvm::yaml::detail::doValidate	2	spell_rejected	1	
+a7755ff83878a99930c78d6bcbd7f1ec4a4d184692667f1a0632f009e0f7f723	llvm::DICommonBlockInfo	2	crossing,pasted	1	
+a79a9d93aa54e77369a82eac73e8b505734feb4533f44251dffaf2795142aea5	llvm::sys::fs::openFileForReadWrite(const llvm::Twine &, int &, llvm::sys::fs::CreationDisposition, llvm::sys::fs::OpenFlags, unsigned int)	3	spell_rejected	1	
+a7ea899147f5101b9a2aa24f4ec32ed8855d066c45238c309f4a77e0472949dc	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::NonTypeTemplateParamDecl>	1	macro_body	1	
+a8d0b10172cf69e47f3453d085bcd40c9cb4f3f3e02e573194fc65c21e99a03e	llvm::itanium_demangle::PointerToMemberConversionExpr	1	macro_body,spell_rejected	1	
+a93f2d0aa31577ea12895bd910525f36405a524931d7faa89b675e91f10e7f5d	llvm::DiagnosticPrinterRawOStream	3	contested	1	
+a98157b2fe11fdc20b3efaa4e8c28d2125944343fde08f615bade831f8e62dd6	llvm::APIntOps::abds(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+a987dad90b9e2520fd806b4101066e9589c0379d5313b550b9a7e9e3d06236f8	llvm::AArch64::ARMV8R	3	rebuilt	1	
+a9987cd5a55f33a76e1f9420d3aa145dc3846d6f3f8b25cf9f16a7286ce29839	llvm::getDbgRecordRange(llvm::DbgMarker *)	2	declarator_placement_unknown	1	
+a9a7eabace017a77a3d671809ce6d09a80902fe8e9564242e94a02e3545c6932	llvm::DILexicalBlockInfo	2	crossing,pasted	1	
+aa7e0095a990e84635c38fa55139da2260822cb4cbcca08d7468ebf0ebeb194b	llvm::performOptimizedStructLayout(llvm::MutableArrayRef<llvm::OptimizedStructLayoutField>)	2	spell_rejected	1	
+aabab00b988a38d7c9b46579fb3e0ed7e2afeaa7a74d7649a6ecf728b12e5169	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ThrowExpr>	1	macro_body	1	
+ab4450b699ad3e92512d802cb3000eccd86e742772f1262178ce7eaeb3e2cbfe	llvm::at::getAssignmentMarkers(const llvm::Instruction *)	3	declarator_placement_unknown,spell_rejected	1	
+ab9423a380b50cda7586b8318c7a2bc46dbcc3db85271977ce2d43f087ac163e	llvm::itanium_demangle::Node	1	macro_body,spell_rejected	1	
+abaa6e8562d8b558857a927c96aa62ed03d1643b4e2c9cafe1430a7d5f791a8c	llvm::T4	3	spell_rejected	1	
+ac0675d0c633255f5088be57e48e10c5407d805c3f0285a63b103fd065eff5c8	llvm::ms_demangle::VcallThunkIdentifierNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+ac415ebeaac994ad9e0af03bc9808aaf761a3bb881ac9a3569c876bae545e82b	llvm::TempDIAssignID	2	pasted	1	
+ac483dd42fcb0d55575fe2046d44710960c4ab1891d33095b463ce66e12f47c5	llvm::HighlightColor	2	spell_rejected	1	
+ac52ac92576508c1311b706927b9ad518e75a82e0512305d09cfb5ea89ef39f1	llvm::DITemplateTypeParameterInfo	2	crossing,pasted	1	
+ac97420f3431d9c26255966c19ae2df29623b4cc5681438e772b2606153d29a9	llvm::FunctionAnalysisManagerModuleProxy	2	declarator_placement_unknown	1	
+ad0e04695e8818641be4180451b58218c06612c8caf4372c743796733145ffa3	llvm::detail::fwd_or_bidi_tag	3	spell_rejected	1	
+ad157125283da90eed76d8e4cbcc88f3a60bb0f5174309d73c19e3837d8dd0e7	llvm::DIStringTypeArray	2	pasted	1	
+ad353a1dc9a489658ec992a0f3527897324fa0e67145e1e85bbd9e21edf160de	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::NameWithTemplateArgs>	1	macro_body	1	
+ad4802fd7ce86cf03a234969d7d561cae006acb77ca0af01415f1a7c611843de	llvm::cl::getGeneralCategory()	2	spell_rejected	1	
+ad6b8597839ad0acb4694e42cb91ef3de70362aecff1061b116f2ab3cf0065e3	llvm::itanium_demangle::FloatData<float>	1	macro_body	1	
+ad740eb652970f319202a0922cc135adcfa2c1fbf0f936189767ab6323cd27ba	llvm::formatv	2	spell_rejected	1	
+adc7a91974da9f81a345fde99f51f4257d7fddf23c3a242c1800a9b886e9ce08	llvm::support::endian::Writer	2	spell_rejected	1	
+ade05cf2e007ee70ff780e34ab31cbca4c09b7025f880f99516780c9818eac73	llvm::BitmaskEnumDetail::operator|=	1	macro_body	1	
+ae0e47e601448ab11ba5541ebbcc05e49ce41bd8b264365b71d48d922cf63b76	llvm::detail::first_or_second_type	2	spell_rejected	1	
+ae61d47890ce7082dc31e907b756679a449ddc64b9992ed448100e943181a159	llvm::sys::CleanupOnSignal(unsigned long)	2	declarator_placement_unknown	1	
+ae79d0f3e84beaf44449099a4fa853f0f1c39b4dd18cdf7b240495b1edd63cd9	llvm::support::detail::use_pointer_formatter	2	spell_rejected	1	
+aed71c9bc744a54c2d6cfe53808c757b22f58475c2c1d00041368d5c2ea63432	llvm::itanium_demangle::FunctionRefQual	1	macro_body,spell_rejected	1	
+af178b1cd7d45daf27946167c135919d8ad80076d7657257df674c766934379d	llvm::at::getAssignmentMarkers(llvm::DIAssignID *)	3	declarator_placement_unknown,spell_rejected	1	
+af5467c59e43d99005db480f67de30ee65d48915bfbaf7f44940a620d7968232	llvm::itanium_demangle::FoldExpr	1	macro_body,spell_rejected	1	
+af7c3443437345a34258f03e91580a1c962b3d351c28cb6e4c25a7069596f2de	llvm::itanium_demangle::RequiresExpr	1	macro_body,spell_rejected	1	
+af83dfe8011843ee35d06de57639e7a1ab74e5abf99c24409819a2ebfc0eae44	llvm::rotl	1	spell_rejected	1	
+afe0d951799c48bf526da6b65e23e7258dcf41ffd537a3f5c89bbefc3d2ee473	llvm::sys::fs::remove_directories(const llvm::Twine &, bool)	3	spell_rejected	1	
+affd1894dce488eb053f20fb827b2f8db0c091f297a57c82fb66f3454b9d1b0b	llvm::BalancedPartitioningTest	2	stay_not_honoured	1	
+b00d2a5fbd7c7bb2182d54a8a364fa42c7b201442bee8440b468729a91486988	llvm::ManagedStaticBase	2	spell_rejected	1	
+b095b908a8924775bbb4228f96e58f0cfce625dfdcaa422b23b803f3e79819b3	llvm::remarks::BitstreamRemarkParser	4	spell_rejected	1	
+b0c4b673f65ad4e13a72a592a7b339d5cb6b0657a44566a786bc8e1094fbac8e	llvm::sys::fs::createUniqueDirectory(const llvm::Twine &, llvm::SmallVectorImpl<char> &)	2	spell_rejected	1	
+b0c5901dc73138a12c6a1458bb0bd7c668bfb69b7b5ea008ac4dd7e38b4ea5ba	llvm::all_of_zip	2	spell_rejected	1	
+b0f9c488fcb270893a22a8abdc116e96b3898fe791b96ffd8b2885e1ed17ba76	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::FunctionParam>	1	macro_body	1	
+b1011dbd07075079fd36b6e807071471f9f9bbe5d443397328ba767e7a5fa227	llvm::DebugInfoFinder	4	declarator_placement_unknown	1	
+b11df725ee5460da0c7b8a86296194de32d3e8834061ed2aaa64fd0dbcd23375	llvm::yaml::DocumentListTraits<llvm::SmallVector<MyValidation, Size>>	1	macro_body,spell_rejected	1	
+b13eec6b413269d410863a65dd41ac4f815ac41520531bf85e0f2dfcc46585c7	llvm::msgpack::Object	5	spell_rejected	1	
+b1c76854771fe249202372691fdf631c41343ed0836facceb85acfac8037d0ef	llvm::unwrap(LLVMOpaqueMemoryBuffer *)	2	contested	1	
+b20019f1ab016b924afc11426201ec8f1f2dea21960e6a6f8c08d58d6d57adfd	llvm::yaml::CustomMappingTraits<std::map<std::basic_string<char>, int>>	1	macro_body	1	
+b25235c2911d7004937f5e0cc7076053c86c9a03fa0cb4193657c8a8df072814	llvm::sys::TimePoint	2	spell_rejected	1	
+b2a018f6000e518d87ba33caf0ca4f9f0852e7cf2e6471712eafa8314693cd49	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::SubobjectExpr>	1	macro_body	1	
+b2c192fe47d9ef7a077d668263c193cf06f0bb4228c340338881e8b5e33df6a2	llvm::DbgDeclareInst	2	pasted	1	
+b3302d3cfed028080bd5434fc500b0bc63de5d3d6b4bea485aee9aee670ffd78	llvm::sort	1	spell_rejected	1	
+b424c95d885bf795342e4af8f269defd9830e513a07bca099de725143c0a487f	llvm::sys::path::remove_dots(llvm::SmallVectorImpl<char> &, bool, llvm::sys::path::Style)	3	spell_rejected	1	
+b4254f62352bd4d770e2c983d97637849300d13c6e3ffc2187994d2449f6d845	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ConversionOperatorType>	1	macro_body	1	
+b4598c868a4967d546b6c65c5c2901639f9d0fdac23ac41685184ad262ebd49a	llvm::sys::fs::FileLocker	3	spell_rejected	1	
+b461a131f3eccdc50405561173269ea184f48ba066cd418d2e2317e69d6f67e7	llvm::itanium_demangle::ReferenceType	1	macro_body,spell_rejected	1	
+b470b1040072244c54847486cce8958cb191f1cae2f7a1fea7f94e210a737fb4	llvm::TypeAtIndex	2	spell_rejected	1	
+b4763ed46ce30b25791f180e84ad08e117fb9526054eebc58f06b502d01e05e7	llvm::TempDIStringType	2	pasted	1	
+b4a6778f2c6eee141b9e99b2c12335616f18eef12abb7c826bb66ce3616bb9b8	llvm::parallel::TaskGroup	4	unnamed_view	1	
+b4a7a3d1ae3b7e24b222a3ae7bb72d3f1f6614d9b97042c37517ebce9dd1e64b	llvm::APIntOps::mulhs(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+b4b86c74759cf9aa7e794877eca58b7dd35a55656e106d95d4168aaa9b3eaad4	llvm::itanium_demangle::ScopedOverride	1	spell_rejected	1	
+b4bf0ad35c750d198b3580fa43645d3450d4447e80e470a1fcebc8c2edb63689	llvm::at::StorageToVarsMap	3	spell_rejected	1	
+b4feb371985388c796d48ca5bf09b0ff0644df1435683fcd6c056d30f65559ed	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::NestedRequirement>	1	macro_body	1	
+b5342c59f77e2895a65de408c0171e129ed6e558b10b10f5e176de67de7973c8	llvm::SmallVectorSizeType	2	spell_rejected	1	
+b545b30c56c41cbd69fd88c407fca20d663c8f958f6f6fdb20cbed595b7bcbb6	llvm::DICompileUnitArray	2	pasted	1	
+b57367cc7acf1abc943dfb77e8980d002030ee62610fcd14530855075e0d1054	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::TypeRequirement>	1	macro_body	1	
+b57fdecf86adcde6927e3b1dc02bb6dd7577e19d02bf27790dd91ce18126a625	llvm::PtrToInt	2	stay_not_honoured	1	
+b596918272cfa375685c6893491b83bdf94a5091157b6a4c411eefbbd589d634	llvm::FileOutputBuffer	2	declarator_placement_unknown	1	
+b5e85406e18a54b746648edc28d17bc6a68efef161d0b911eb4e386a1aaf140c	llvm::TimeTraceScope	2	spell_rejected	1	
+b61ee75ffaae766ade2de7119f611e4db90adeb74daa1cebd6c6ca685d4c9d4d	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::CastExpr>	1	macro_body	1	
+b67b0cddc18ef3ff9a2842c8e7fea0cf71907e3181f50a8364488fdf8b9ce545	llvm::isShiftedMask_64(unsigned long, unsigned int &, unsigned int &)	2	spell_rejected	1	
+b6ef160eab087a8e4af474a532c50f3a9f5d3a53e2e661e16e8713ebf5b58c33	llvm::msgpack::MapDocNode	5	spell_rejected	1	
+b70825c39528048fbc9a1c6d90e8590e02284fb9036f73ec9967535a40633ab7	llvm::RTTIRoot	2	spell_rejected	1	
+b712cdeb1309391394a7564a5095645e19ea0e5272c00ebbb3e363fbd383f675	llvm::PatternMatch::m_PtrToInt	3	spell_rejected	1	
+b7def633d81440321f6e5542290a84ea12dac5dd727360aba5728ac9af531f44	llvm::format_object	2	spell_rejected	1	
+b7e2d3ba4fc5586e9f8cf0e8c01e7ea62897e08d8663cba6e272d27c82b561d4	llvm::is_bitmask_enum<llvm::FPClassTest, void>	2	macro_body	1	
+b81064a10340244e11a2214275ab9ac4d4c834b10a757019befee39b3b5729a1	llvm::DILabelInfo	2	crossing,pasted	1	
+b85df14c37f2ad704fde66f604477e38f0fc0e758c6c062716e60b56d3aeb411	llvm::Intrinsic::IndependentIntrinsics	1	spell_rejected	1	
+b890a2d6ce0cc06470c674a6465e63da7742bceb8fe906d8f0eb63cf7f97a463	llvm::yaml::SequenceElementTraits<MyString, void>	1	macro_body	1	
+b8ba61550c5d7dc94d5eff2cbfbe16e98c434178a0243728e18bf2d457d62f06	llvm::AMDGPU::insertWaveSizeFeature(llvm::StringRef, const llvm::Triple &, llvm::StringMap<bool> &)	3	declarator_placement_unknown	1	
+b8bc0f5ccc4c9710db8498d68132f25fae15afccd35d8de531c7e78965ef1e23	llvm::TempDISubroutineType	2	pasted	1	
+b8fdfa7f78d4a921b39878967760639f0c3eb135abfc9886ea69b99183e6b5d3	llvm::makeIntrusiveRefCnt	2	spell_rejected	1	
+b953e59c357f3dce5af788e876b00ca3ac1caf202a34945a73d9fadef80defe2	llvm::AArch64::fillValidCPUArchList(llvm::SmallVectorImpl<llvm::StringRef> &)	1	declarator_placement_unknown	1	
+b9e0453d9b4717ce31510f758f58d081b48f8dd32df2c0ef262004f8c08045d9	llvm::sys::detail::getHostCPUNameForS390x(llvm::StringRef)	2	declarator_placement_unknown	1	
+ba15d9811a83c064997d82d6a7450618e3a14c33feae033da0eae2027a4d1e28	llvm::AddOperator	2	stay_not_honoured	1	
+ba22fa68fd09f874f601bdbd9905e43784be06fd8a96234522b61d9ec038e5b7	llvm::TempDILocation	2	pasted	1	
+ba44184db7333ce382471e82ba039822e03058c82bc1ccdf0fbb5c2981bdb7e8	llvm::isMask_64(unsigned long)	2	spell_rejected	1	
+ba4cf4abc8287e62f29b42375133b5cb5151d8357503741610ed517c35845251	llvm::MulOverflow	3	spell_rejected	1	
+ba5e36be5d9ec5fc1aacb9b5e429d34f554c7cdc1320f7553a2ee7c45ec7f765	llvm::operator^(unsigned long, llvm::APInt)	1	directive_visibility_unknown	1	
+bab50e152b1f0be7f293c4e65bd38683344d9a096df813091cbd02ac95d88998	llvm::operator<<(llvm::raw_ostream &, const llvm::KnownBits &)	1	directive_visibility_unknown	1	
+bb7837832f8a6a44e1de1752c599dbc6a1518de03e7ab3884b79e9c2a995b05d	llvm::yaml::missingTraits	2	spell_rejected	1	
+bba08993d09e7364acb493e1e405481e7d6ef7fd9df131c77685bd1715b5d814	llvm::unwrap(LLVMOpaqueUse *)	2	stay_not_honoured	1	
+bba1f2263111ae557b0dd095b8d6b60a4fdba5b36898af382386308c9f621fcb	llvm::tryGetHexFromNibbles(char, char, unsigned char &)	2	spell_rejected	1	
+bba5809e5dd3c0bf38dd631fea3b0f6922d380f96f693224d06ad12eda9d4aa9	llvm::itanium_demangle::InitListExpr	1	macro_body,spell_rejected	1	
+bbaaf9ad6e5a012543438fb548392530f24acd784ab08a3ae36c295080bcf98d	llvm::itanium_demangle::ArraySubscriptExpr	1	macro_body,spell_rejected	1	
+bbd96edef93dc9925cb047c837c73dc5aceea11e94319898c720cb7b9638d9b1	llvm::BumpPtrAllocator	2	spell_rejected	1	
+bbea5f5715899697dc6d7fd65b48d73e71ee83e8650dfa0be72fc1ae7f036e97	llvm::at::AssignmentMarkerRange	4	spell_rejected	1	
+bc6508cb14211a495655975a37cd4fce3481d3542ef669762437635a058db12d	llvm::AArch64::FMVInfo	1	rebuilt	1	
+bc6b83bb94106be634ed9b0921015e52b9caac591aa067e8c987fb72d885ae28	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ParameterPackExpansion>	1	macro_body	1	
+bc8db515c0fdaf66d4795cba5a9940cdf1a046ad5e3e255fef09e2ae27d0471f	llvm::sys::fs::(anonymous enum)	3	spell_rejected	1	
+bd17d49c2ccab449f8b0532d6693ac192b6ec56547d225f1a3948f0e25dd4ee2	llvm::yaml::SequenceElementTraits<std::vector<MyNumber>, void>	1	macro_body	1	
+bd34feba7544b4deb52c3e12b17aa71c869a04403d9f82c862b37203e3e0e742	llvm::itanium_demangle::DeleteExpr	1	macro_body,spell_rejected	1	
+bd53c882474c4cd6aecaf37a0468702cd3863c2212101f0e7d9299c3145f4b69	llvm::AArch64::ARMV8_5A	3	rebuilt	1	
+bd795729c7a9e760319def53311cc0e47c8deb6df23023ffcf9c7aca2f68bdb2	llvm::AArch64::ARMV8_8A	3	rebuilt	1	
+bdb3d639a2bf577e606531128fc5c74fc03ec3f56afe5df42f81592dc54cedb5	llvm::COFF::MachineTypes	2	spell_rejected	1	
+bdf79e341d335fbfd653749f274d368ca0ade9f8416aa350c587a07d36ae1c67	llvm::TempDISubprogram	2	pasted	1	
+be069ae2c73fb7c2c59db4600e702149cb3ca6e27a39c91a100c990a23bc58fa	llvm::itanium_demangle::BitIntType	1	macro_body,spell_rejected	1	
+be3ace1dc1ea989318f46ed826fd7fe4741f1d87e37360de9c01d477690d8b71	llvm::APIntOps::umin(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+be44131a1ab88357a52b83d285484322c2de773f76f2055f42547de5520603a5	llvm::support::detail::PickAlignment	2	spell_rejected	1	
+be4a7c7c5ae237606b4936a0fe7945d123ca920fc1e91ac75c67f6b77af6fa55	llvm::DIObjCPropertyInfo	2	crossing,pasted	1	
+beb0bfda3c2cb5157a4d3bd8c07cb5fdf763f046548d2e5cbd8206dbf3e0729e	llvm::sys::detail::getHostCPUNameForBPF()	2	declarator_placement_unknown	1	
+bec514050c95a7ea86e3278c519024a9856c813f4088fa2fceed421f5a5e38d3	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::AbiTagAttr>	1	macro_body	1	
+bef0783877a722e1c4064703b8958d042f8e4b7956c510cbef63a42184b149fc	llvm::unwrap(LLVMComdat *)	2	stay_not_honoured	1	
+bf5de9b7e2d41e39612f84418efb522d74f6a976a88e9014a41908c6fc44f9b4	llvm::itanium_demangle::TemplateParamKind	1	macro_body	1	
+bf77b09ed97ea870523ef6b6ebbc5c0fae56742878b383b65423340204e16ed4	llvm::sys::fs::make_absolute(llvm::SmallVectorImpl<char> &)	3	spell_rejected	1	
+bf7e3119a27dc860b2fecd89ecdf2598bd4de85c54153d1b9309d0543814c9d2	llvm::itanium_demangle::ParameterPackExpansion	1	macro_body,spell_rejected	1	
+bfbaa7d701491d2efc29b118f5a12bc995d3a1627e63dca6ab76a8faebf45c78	llvm::PatternMatch::smax_pred_ty	4	spell_rejected	1	
+c04b8fa781e173d51ac3848c54d60612b29245bfdbfe9d3ea651aaeb8ab85acd	llvm::TempDIType	3	stay_not_honoured	1	
+c0541f518867b737a0ee9d62714fce3d7a5f7b05199e7e45c3136c77cd29037f	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::PostfixExpr>	1	macro_body	1	
+c097382ce434881ef879b717f19c0bbd38809b7e2e102892c66bd21350442abf	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::RequiresExpr>	1	macro_body	1	
+c0a76ee96527bab6bfcea3e2f4e7c34760f8b91af6fc1900c9d80e838192eddd	llvm::Intrinsic::MatchIntrinsicTypesResult	1	spell_rejected	1	
+c0c1a078329ac2be36df5e7962f43e1dc94a3952e7a0286433f75280d6a6bdfe	llvm::DICompositeTypeInfo	2	crossing,pasted	1	
+c0fc007e9fae149271cd416f51b590b9bcf5d6c71e83dd9ccdc021a055aa3e5b	llvm::DITemplateTypeParameterArray	2	pasted	1	
+c18abd9d30f31ad5c31a4b350434e03c698a957ec58f0ce2cd8b9479fbe029c3	llvm::TempDILexicalBlock	2	pasted	1	
+c18f18b6f37d6ed78db26d88de53e8a711069ef80cdfc6f11164822b3aa14677	llvm::remarks::unwrap(LLVMRemarkOpaqueDebugLoc *)	2	stay_not_honoured	1	
+c1a5921bfd4e23c3980e8bc88d895c16e2a361d033facdcb179444d40b406127	llvm::DIMacroArray	2	pasted	1	
+c1ddb8d20d0c111f9ef4cd80273a1e690a09ddd9916963688b3054743f1e4341	llvm::remarks::wrap(const llvm::remarks::Remark *)	2	spell_rejected	1	
+c20661429b731e276a9c7571943cf6ff048a1e425327df1449a8c0ade155eed6	llvm::yaml::DocumentListTraits<std::vector<MultilineStringType>>	1	macro_body	1	
+c238d47c25de27c1c15a01c265b80fd686383b918897177fe8ba711f259f364d	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::TransformedType>	1	macro_body	1	
+c260e2d03f6fbb80ddb33931817244c9d90cc0266560ad5fee301f10bcb18ae7	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::TemplateArgs>	1	macro_body	1	
+c280da5d6ad56aebc48ff75569513553654f3c528f165aa0a069fc1c0b695678	llvm::raw_svector_ostream	3	spell_rejected	1	
+c2a8803393e916692892c81831e0120b186b395b1a7ad732a25c4c11c2905fa9	llvm::yaml::DocumentListTraits<std::vector<MyValidation>>	1	macro_body	1	
+c2f3b28bc42f1cb879862c458b1242407e56e6dfcffceaab934990d3f27e0d8d	llvm::PatternMatch::is_zero_int	3	spell_rejected	1	
+c3157ee7cd3cf047712bab88329bb3a4dd500b947a5a30c0c7848f1eb5e16fd0	llvm::sys::fs::tryLockFile(int, std::chrono::duration<long, std::ratio<1, 1000>>)	3	spell_rejected	1	
+c394a952f8227a8f7e04903ebcb05d8c3169add42889ee9840dde2e868110a57	llvm::VACopyInst	2	pasted	1	
+c3b2f8d27a5764a6eeb958c73473758180e56e4d906a70200d144e4995262f69	llvm::ConstantAsMetadataArray	3	stay_not_honoured	1	
+c3ce1a192bf24cfb37540820af50a349e4d97d55d27de0e762a02381fb5235ec	llvm::AddOverflow	3	spell_rejected	1	
+c3d12847fe3b86bbfbe16ac21b1408e876471042ec40b24fe54e0c38e28d880e	llvm::msgpack::Type	3	spell_rejected	1	
+c413dde58f2fb8829b0a455ef440bfdd086bb62a2045d3f5ab2c6b879e1dea71	llvm::support::detail::provider_format_adapter	3	spell_rejected	1	
+c419e2d8fbeb194ed6a97df8dc96a5ba9772ad8dc77584843d957edc788f397c	llvm::sys::fs::file_type	2	spell_rejected	1	
+c48d99700fd0762b4d0ecaa4037eae94e6b3744c26f7b51779325f8171645832	llvm::PatternMatch::m_One()	4	spell_rejected	1	
+c610cb51fa86135a4506c154e71547a6305303e8e39f1f3e67532ea712635862	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::DeleteExpr>	1	macro_body	1	
+c67c180f83eae16e6821e9ace35ef32e200af8dd99eaed07b79c8868108ce3c5	llvm::remarks::BitstreamRemarkContainerType	5	spell_rejected	1	
+c6bed41b196aa54949cc9f8fac751fc3340a86720fd4700aa6c4a66e1f0c2707	llvm::AArch64::ARMV9_3A	3	rebuilt	1	
+c6c38bb7f4ebc0257a928e768fe54c33fb34dfd8e3a41bd5fed66793642aa77a	llvm::object::unwrap	1	stay_not_honoured	1	
+c6c88a920f5b3e93ae567761a3b2c53cd0c4948487df1886e28c271b53b08593	llvm::yaml::SequenceElementTraits<llvm::yaml::Hex32, void>	1	macro_body	1	
+c6fe87d6b3e11528cded4adbaecaabec9fc2fab0f4ede295ff0fb412d2a96249	llvm::AMDGPU::fillAMDGPUFeatureMap(llvm::StringRef, const llvm::Triple &, llvm::StringMap<bool> &)	3	declarator_placement_unknown	1	
+c701a9fccfe62929a09d87e05919c0c594520fc314d1c59eab5eb5a8537a5fb2	llvm::operator-(unsigned long, llvm::APInt)	1	directive_visibility_unknown	1	
+c704eb8a46a228514742f101bd6a7783f0a59cf6af6ae70c975e17604e980474	llvm::operator-(const llvm::APInt &, llvm::APInt &&)	1	directive_visibility_unknown	1	
+c770b05572bb6fd6e49bf731bd588db4dec59f722a849818f8997b5946f7a67a	llvm::DILabelArray	2	pasted	1	
+c7af2e6e15a38a965ccbceac004de2bcee51ae582e178405ce3f6ccb35d64ea0	llvm::dwarf::FormEncodingString(unsigned int)	7	crossing	1	
+c7cbc5c8f79362e20d3f119adcd3af82dde429ce8668039da7a0424b5e15f9c0		1	shadow_declined	1	
+c7cf5676b1e809581d605f38681a5009fbf5226b28a589399b712e723807f96d	llvm::object::section_iterator	3	spell_rejected	1	
+c7d53fce854b26149f64306a40e239c1c448e2fe7fd9e7afb790adf3ea2e7f56	llvm::remarks::RemarkSerializer	2	contested	1	
+c8271767e4f66fb6d2e3704521c2f3fca6884cb3eab00feeb3a7542001f60dfa	llvm::yaml::validatedMappingTraits	2	spell_rejected	1	
+c836786bebcf64019bda3b5c130881b1f2806270e5367000f4e99f93ffdfd05d	llvm::itanium_demangle::NoexceptSpec	1	macro_body,spell_rejected	1	
+c872321bf1f9a6d70c608fe966d7ba088e928c4e30f5c4203babfc7123f50d3a	llvm::itanium_demangle::LambdaExpr	1	macro_body,spell_rejected	1	
+c87942dec4b9361855d480653b2ce60431aa0b9440658c0242d38f284018a3df	llvm::BitmaskEnumDetail::any	1	macro_body	1	
+c898f1dfa09f5eaa4c0a9cc3bbde0e129027dbcfd4900c6cd04d9ed18a64223b	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::UnnamedTypeName>	1	macro_body	1	
+c92f1f018d5c02407c51034a31a1f30215dba73bebb8e2387eadef4c04a8fd12	llvm::ElementCount	2	spell_rejected	1	
+c94252773dfa67b68eba04f3f271fb481d520896ac9c1437c6df74ddd726c2a1	llvm::remarks::BitstreamMetaParserHelper	5	spell_rejected	1	
+c958f54f687737f8ef20dcd620916f0492622efc83eb2675247eb61ad7889415	llvm::ValueAsMetadataArray	3	stay_not_honoured	1	
+c980d1f916e1ce8b7b3f95f59ac0ea08ceb5f0a0de29829e9831b37f5524f269	llvm::ms_demangle::StorageClass	2	spell_rejected	1	
+c9873c5f71d64494e888fc3b53b7e1d56e188e8f20b616dde1c4f9b3fb9bae85	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ConditionalExpr>	1	macro_body	1	
+ca0242cc22ab405f174f1736cd34b180722e77709302513f59e807f142ba529c	llvm::operator+(llvm::APInt, const llvm::APInt &)	1	directive_visibility_unknown	1	
+ca1b0e82bcba5e34ff04f1b29938b37e43b49d8f9e4fadc7f40f500786898550	llvm::itanium_demangle::ArrayType	1	macro_body,spell_rejected	1	
+ca2a348b1591a3525abf968426da0661780f53446435ced04e42f31df8d327d1	llvm::itanium_demangle::CallExpr	1	macro_body,spell_rejected	1	
+ca3e396f1d0d30acad67e716d36e1cc644a90675a4020baf2f3a80613345720e	llvm::AArch64::ExtensionSet	1	declarator_placement_unknown	1	
+ca73d5202220907323938d6a06b0ea404fcfd9e5bc0e67bbc9ed0bcefbe8f748	llvm::remarks::YAMLRemarkParser	2	contested	1	
+cb0fb6177668174e8be7d038687a16ec35c96708612ea74168e331e346fce7e9	llvm::itanium_demangle::FunctionType	1	macro_body,spell_rejected	1	
+cb14804f4ef1cc39206f225bca5471c5a0450636ff7cffa003ea7339983ec46e	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::IntegerLiteral>	1	macro_body	1	
+cb70fdc11e8dee7c20dd1e7d5e78471800ceef0c6f0a6b6e6363a6b6d76df21a	llvm::itanium_demangle::ManglingParser	1	macro_body,spell_rejected	1	
+cbc1da21966394f5ba487443f6134c95e5455d78d5a9f2c8e0ec107a3ba8319c	llvm::TempDIMacroFile	2	pasted	1	
+cc176abb2113c34c464622b601af07175f23305eee2fc0792154eb845dbdc689	llvm::CalculateSmallVectorDefaultInlinedElements	2	spell_rejected	1	
+cc4ef705443ac140a85eccff4898f7f81bfefa2c996062d8078050cfd239316e	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ExprRequirement>	1	macro_body	1	
+cc67fc178c01dea1143dcc25b5319c17d99c703ce9a9d3a37b419c4608505c30	llvm::sys::writeFileWithEncoding(llvm::StringRef, llvm::StringRef, llvm::sys::WindowsEncodingMethod)	2	spell_rejected	1	
+ccb3808876756680dffe6cbd535d7a47b58006e6aee589d809dac6a40c6bae45	llvm::remarks::Magic	3	spell_rejected	1	
+cd246f1cbfae45df905566bf4f830d5ee1b7ad132bc762a6b15256721798d5cf	llvm::BalancedPartitioningConfig	2	stay_not_honoured	1	
+cdb1daae8fd899a180f52120cbde9fad2dbdb2c8493b3a9dd346cef501fea459	llvm::sort	1	spell_rejected	1	
+cde8ec453ded6ee377e205e10ed5cb06cffc486e49d8d0bacb96a50310aea9a9	llvm::DIEnumeratorInfo	2	crossing,pasted	1	
+cdf8cc5a13b2a6c5788eb3ce1c4a4b57a09e18c703eed9adee72f555bc5fcd75	llvm::AArch64::ExtensionDependencies	5	rebuilt	1	
+ce05f10edc140deda6332e81dfb903244a7d9df9d39411dbba101d101f83ffcd	llvm::isPowerOf2_64(unsigned long)	2	spell_rejected	1	
+ce53ea54adc159b3288e1d0a2a040e70ba92581bbdcd29863f610f271a04174b	llvm::ms_demangle::RttiBaseClassDescriptorNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+ced6279b530d9407a29e45fd67efc684fa0cfef7c00f5d7d16f2f691e18be5dd	llvm::operator<<(llvm::raw_ostream &, std::nullopt_t)	1	directive_visibility_unknown	1	
+cef3169ed16994364994286cfadd642212b69dae4a73d1d3dd8d66a9d972523b	llvm::parallel::threadIndex	5	stay_not_honoured	1	
+ceff07a19b2a36701e320ad3d0efadc8d68789de9fec40239892ec11b2134b06	llvm::make_error	2	spell_rejected	1	
+ceff6f9f673b19fdcee22e90eca99e82ff8a1051a7649eba36e1779693025568	llvm::AArch64::ARMV8_4A	3	rebuilt	1	
+cf460055b8cf74d319e7ab7760f7477a3263da56b95e8f9d24e54e6fe35565e3	llvm::format_object_base	2	spell_rejected	1	
+cf592f66e479f567af8efd153c3cc3195aa38eb8431cf59e248b0e8b05f5b6ba	llvm::DbgValueInst	2	pasted	1	
+cfae08e5492681931396ffa24dd6d6e9b72ffcaa0309f3ac6daf19e6e6c54373	llvm::itanium_demangle::AbstractManglingParser	1	macro_body,spell_rejected	1	
+cfae5620d73cc082d82c51dbb7b2f48eff11e6b50f78cc01ef88c05bdf8a4863	llvm::StringError	2	spell_rejected	1	
+cfcb6620d02f874d947f44d433ed46e0c1a6d8e70371e72134e00a1b1d7f8abd	llvm::sys::getDefaultTargetTriple()	2	declarator_placement_unknown	1	
+cfcbde805291591a0ab145555625a172774c42e868b0403381d2a84408ef10f9	llvm::sys::fs::openFileForRead(const llvm::Twine &, int &, llvm::sys::fs::OpenFlags, llvm::SmallVectorImpl<char> *)	2	spell_rejected	1	
+d016adee8afc881983116a7c849e2582e2b9f4cc8375310868531d47a27bffe2	llvm::itanium_demangle::DynamicExceptionSpec	1	macro_body,spell_rejected	1	
+d034ee8f66ff697876c52d451952688d21bcad8d8ec77bfba9f7fc5725cb19ef	llvm::Intrinsic::isOverloaded(unsigned int)	3	declarator_placement_unknown	1	
+d0d5b12b8b10a3c985e46911d52e722cd476c2efef535ccba2c8355c17f4fbb6	llvm::Intrinsic::ID	1	rebuilt	1	
+d11a5939f1ccb0c16e5ba88bb5dab694df0c91e95d17bcb2836ad053cb58892e	llvm::PatternMatch::m_Unless	3	spell_rejected	1	
+d159e657af0b1bf3268b5261e7b33ce7e43e5e5d87a5f520e5ffea093e3007e7	llvm::support::detail::ErrorAdapter	2	spell_rejected	1	
+d1a1f341643b13908560a4b323a8f7ce92ce8ac8f1685157b0bdf77f2625e7b7	llvm::bit_cast	1	directive_visibility_unknown	1	
+d24293066e99dc6e48a81e403f47468cc11f8aa3166d4e20f62bf22a943cf999	llvm::sys::path::get_separator(llvm::sys::path::Style)	3	spell_rejected	1	
+d2fd9406edb3dc40e42aa16be818db0af1474f22de44946256146c0cd3d24cb6	llvm::cl::PrintVersionMessage()	3	declarator_placement_unknown	1	
+d3678eb3559d5a1950816323b189f99109e1f1dac47973ad3e5e12930f7b99f5	llvm::DISubroutineTypeInfo	2	crossing,pasted	1	
+d39a3b3c37a34e937b88a3f067f2c015ffdcfcb3f2856ac5b4a9ccf0c2158990	llvm::support::endian::make_unsigned_t	2	spell_rejected	1	
+d41ce8f2d8ba4b0d1711eba8ad2d3d91aafa5f49aee7808798b35bbde8f4151c	llvm::ms_demangle::StructorIdentifierNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+d439aa5b4d4fa95800348d5d66b49bef407de3c9b63f787301b4708793982ffa	llvm::PatternMatch::smin_pred_ty	4	spell_rejected	1	
+d44908b3b0a6509e7e0a92bb873b5077a0b68a11d89fe23c56a93e43844c1e2f	llvm::DITypeArray	3	stay_not_honoured	1	
+d452a8c9790e159496c87d1b814277c2f34fcb1767b50e460202b0a92f6d92f3	llvm::CastConstantExpr	2	contested	1	
+d484f4d1a0ffae614c2e54befeffbe7262240d1dfed8952333dbe81131186a7d	llvm::DiagnosticPrinter	3	contested	1	
+d509822b1607384693cda35c677307000605c7559ce726a4e338f4499a3dd218	llvm::operator!=(llvm::StringRef, llvm::StringRef)	1	directive_visibility_unknown	1	
+d5151c069591331715b0111c51de69fdd4a3bbb69dff08a254bbacf017f521c9	llvm::Intrinsic::getBaseName(unsigned int)	3	declarator_placement_unknown	1	
+d51d409b8d025e018e842f247a28dde1de4e54cf253cd9c8ecf2f5d573d67dae	llvm::sort	1	spell_rejected	1	
+d58ed34a7e49ff3997184baf6df05aa959066dfaf8052642235e3a2c23f712f6	llvm::sys::path::parent_path(llvm::StringRef, llvm::sys::path::Style)	3	spell_rejected	1	
+d5dee19f617a11d75585b8428efe066ca8789eecd553318561f673bf741faa89	llvm::itanium_demangle::TemplateTemplateParamDecl	1	macro_body,spell_rejected	1	
+d5fe54e4acf92fcd1c11b8af017d22018ffb8f608231c8366305cd14a054dad5	llvm::MemTransferInst	2	pasted	1	
+d6171597a59a992485b81aeaf950ae779346359c36f5073d0791c96aff174a66	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::EnableIfAttr>	1	macro_body	1	
+d6c1f28ed650e031a51c1bc36f6de44d8acc54e0da2dee7e14cc60579eee8dc3	llvm::ValueFromPointerCast	3	spell_rejected	1	
+d716c8a80c372dd978003038a4dbd508afc2dfb4d454777b8b670c0b3d91bec2	llvm::remarks::createRemarkSerializer(llvm::remarks::Format, llvm::remarks::SerializerMode, llvm::raw_ostream &)	3	declarator_placement_unknown,spell_rejected	1	
+d761cf4621f0401280f55b155d78ef6d32d97202e8c21c5754042db915c0cc35	llvm::itanium_demangle::ConditionalExpr	1	macro_body,spell_rejected	1	
+d7b9a75af5659a7e69f11840ab5c389d53dccc3b43c23834290f6bf4f0d386f5	llvm::itanium_demangle::UnnamedTypeName	1	macro_body,spell_rejected	1	
+d7ba46349a328476fd00e699ac1d3d7d8262064f234bd2a1328b81d609a12f1b	llvm::SubOverflow	3	spell_rejected	1	
+d7f455619cc19d465304d1eb9c4cb267f576bd84721cb28b176a4bbe113faef0	llvm::MulOperator	2	stay_not_honoured	1	
+d87df8651c67abc9233fc7ec31d45b42923b3a2d221753f6b8a0a0b01b966460	llvm::ms_demangle::IntrinsicFunctionKind	2	spell_rejected	1	
+d8c9bc488c4d997914d137d46f5e796dfc8fc421937db806a1996cdc6d01a0bd	llvm::itanium_demangle::SpecialSubKind	1	macro_body	1	
+d8ed5c630f5528788b988aa0cab9f0a11358066cd73a0f7e604877e727ea3894	llvm::TempMDTuple	2	pasted	1	
+d937bbe93d5475601e63e9510070a7bfa1c8a27aea7c2ef605ba5ee15e6f2ba0	llvm::XXH128_hash_t	2	spell_rejected	1	
+d94b06c6e2d6111b33d6d98cb52ebdc09fbcbc097c880556d033a8f3b7483e9b	llvm::PatternMatch::is_any_zero_fp	3	spell_rejected	1	
+da27ed954e97c551b56f67f3b562a5ac01ac1ad1918707166030e40876c3f6da	llvm::LLVMRemarkStreamer	2	contested,tag_declares	1	
+da40ae9e8aa6f968753df302b58894a16a52ef4c21605119f12e28fe9e7019df	llvm::StringMapEntryBase	2	spell_rejected	1	
+da69ff1c3b3d63cec966959ec7ee49c59186d0e00294ec4ef1c0342520bda0d8	llvm::PatternMatch::umin_pred_ty	4	spell_rejected	1	
+da7953ed7cbb34cff7a917359abf2219b7a6eda6b4f30949f74c1bc3b60ef7eb	llvm::at::getAssignmentInsts(const llvm::DbgAssignIntrinsic *)	3	declarator_placement_unknown,spell_rejected	1	
+dadbbb6474da8737f1ae6f661b97500f3fd6587cd25731655afa7a4a80c0042f	llvm::yaml::StdMapStringCustomMappingTraitsImpl	1	macro_body	1	
+daea0f0b270c7410f8a132fa8ac0f4e3daae5d1e8ab5acbb035a6c4d4fb96823	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::ModuleEntity>	1	macro_body	1	
+db66fd6afa25b92bf6de9ddce02730ef7499ab29b69a745226fbbb59c944d8c4	llvm::DICompileUnitInfo	2	pasted	1	
+dc02082f69c67124e6cf217f44b2e94383edbcc3286ba5f53ee1687f214b35ca	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::PointerToMemberConversionExpr>	1	macro_body	1	
+dc2cfb194d2ec739107cc2da9cb60ad5864241329bec4849e02ad8ce1c31eb55	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::TemplateArgumentPack>	1	macro_body	1	
+dc3fd4655b4aa29b91d7a094da783e6e61947ef78b7bd229732cfd9894222c2b	llvm::itanium_demangle::VendorExtQualType	1	macro_body,spell_rejected	1	
+dc97a7ec0e19e1a2c42af1de13cebc74b65aa57278e15d9fa31746b2cd430f2c	llvm::cl::OptionEnumValue	1	spell_rejected	1	
+dcbbc1b6de40a097466798167ab2997675b3bf95ca617879edef4324a581e6cf	llvm::TempDIEnumerator	2	pasted	1	
+dcd4ba590962349e6f10ded5d06476fc97f7db5fb7970c6c5eed497297daf597	llvm::cl::OptionHidden	2	spell_rejected	1	
+dcdcdcb37312a4304e16e51f79fe084d90cf71f11c6b0ac702c02cf4c65d423a	llvm::yaml::SequenceElementTraits<FooBar, void>	1	macro_body	1	
+dd6751b33c3e84f598cf9e90a7b8fd9fbaf85c508a7da8e69032124ccc2c76e0	llvm::DIGlobalVariableInfo	2	crossing,pasted	1	
+ddb3853ad06dc965e3db55b38657ecb413dfc1b753baa08807dc544201282bd9	llvm::itanium_demangle::BinaryExpr	1	macro_body,spell_rejected	1	
+de50131f99795155cfb303fa517f7f898f889de98f5e17c7e1ee215a54e47c8b	llvm::sys::fs::is_local(const llvm::Twine &)	3	spell_rejected	1	
+dea34967e90301bc9f92a668e5a39af2feb947056911ac60a1d60e98801b9685	llvm::yaml::has_SequenceTraits	2	spell_rejected	1	
+debd84fd2c7ed11b9eb3cb944b6ae8a5d5211fcdbce35c3834754a9482c4bb8f	llvm::DITemplateParameter	2	stay_not_honoured	1	
+df25e8bd38f95a3d33d2dccad41f069864f59b4e75abe8e589799cd92f5f5b92	llvm::DbgLabelInst	3	pasted	1	
+df2fd98cb0c9f56fc8222327e632fdce3c7c556de10dcb5d36b2f14b911950f9	llvm::PatternMatch::VScaleVal_match	3	spell_rejected	1	
+df6980a949c179ed608818fbbafe4e7d31efeeae8e470ee946cadb979f913195	llvm::DIFileInfo	2	crossing,pasted	1	
+dfc968ec9f1984f6a0eb942f3b453210aec53983f288b332af3727d72c035c4f	llvm::remarks::SerializerMode	3	spell_rejected	1	
+dfcea63445cf81ce34dbdbf28e15721595e0d16804cc6eb5caa3be11d1d43aa2	llvm::yaml::SequenceElementTraits<llvm::yaml::Hex16, void>	1	macro_body	1	
+dfe2d6e15aaae4af407973fe2544fe53e15f15829e2a314ad0dfc66f5256595a	llvm::hashing::detail::hash_combine_range_impl	1	spell_rejected	1	
+e02805f6981adb4ff37a3d2e5788c53759345738999c6c3feafdeea8f62a696b	llvm::operator!=	1	directive_visibility_unknown	1	
+e04316f17856f28b04104fb338dcd7f77c291dec45d8a46310536068826e0484	llvm::join_items	2	spell_rejected	1	
+e148b337c18e6d23f316b09ce6f03e0def866999119fe37ce79a4ad44bf5b880	llvm::remarks::ParsedStringTable	3	spell_rejected	1	
+e14ff263d9069026a25d88e3645f2d2e6fdacfec1336423554cf37992eaa4103	llvm::parallel::getThreadCount()	2	spell_rejected	1	
+e238b5183809f57b18c72d3b59943ddbc02cf817b233aaf4ab476075974189bb	llvm::DIStringTypeInfo	2	crossing,pasted	1	
+e2862f69d15e4cd337bfc499e23fc332bca5088afea0d1be85e0963012e1e852	llvm::toHex(llvm::ArrayRef<unsigned char>, bool, llvm::SmallVectorImpl<char> &)	2	spell_rejected	1	
+e2ff9684bdf0fa22c0cb9ff69bef73d7ecc976403b304ede891d4eae49fd9ddc	llvm::PatternMatch::m_ImmConstant(llvm::Constant *&)	3	spell_rejected	1	
+e333ff3339bcb66f95ae7eeeffa5f41b4b5ca639692c0b83e4e8197361d2e8ee	llvm::Intrinsic::hasConstrainedFPRoundingModeOperand(unsigned int)	3	declarator_placement_unknown	1	
+e3510efd7d52559805460a6888d96d9cdc74ebfc9cb8d7dc56a264c729a93cff	llvm::WriteThroughMemoryBuffer	2	contested	1	
+e3b3dc28f4bc5bcfc65c22590210af90d1251a1b11484baea93357bf2e831944	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::PointerToMemberType>	1	macro_body	1	
+e3ce1dd1c13ae77ecec21825d812f0351c5e605f2018a476de36b4d4f1a06c6d	llvm::ms_demangle::VariableSymbolNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+e3ee0bada7f7ad10bd907a6dcea123515cbebd870e83ca2936582d928f3ad192	llvm::at::getAssignmentInsts(llvm::DIAssignID *)	3	declarator_placement_unknown,spell_rejected	1	
+e401f9f7d3ea5d8e79308ca78efb24425db4ffd564ea4d1f0d46789bd166549c	llvm::UTF8	2	spell_rejected	1	
+e4105888d23ab474f2e287c71bba26fcdbf606755290c8d9bce7f2a281bc77dc	llvm::Intrinsic::getIntrinsicForMSBuiltin(const char *, llvm::StringRef)	1	rebuilt	1	
+e456abc217be4a2bdc8da451817facf8a73aa65d8434d855a7035e9eba13a091	llvm::COFF::PEMagic	2	spell_rejected	1	
+e47432ebe390ea107020a62b40c65c905142df14dc2ee5d7262129d135a49448	llvm::yaml::DocumentListTraits<llvm::SmallVector<MultilineStringType, Size>>	1	macro_body,spell_rejected	1	
+e4e07eb7150adf06863e113130cf3bfbda02a00921f2a893bd6e14fe014e127f	llvm::is_bitmask_enum	2	macro_body,stay_not_honoured	1	
+e4e097f81854ed95073cba6a47bf92d08eb1519682d090f5f19961ec2facf7cb	llvm::ms_demangle::ConversionOperatorIdentifierNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+e4e0f6ac1b424199712a26c054651821ee32c8f02932029dc8371c4f54e0166d	llvm::AddressRange	4	spell_rejected	1	
+e513df95533778063c912dd2ef5f1c49d203e7de4f8ce1f721f8abe19cefe5e9	llvm::cl::PrintOptionValues()	3	declarator_placement_unknown	1	
+e55c62f6e6d8885dbfadbf367575b1b18a3046e049f5cdc6105f6fb3a16ef0c8	llvm::itanium_demangle::BinaryFPType	1	macro_body,spell_rejected	1	
+e5631c2b1cf22293313783431819cb74923a35e313d8eef7d611d447a5e1ad6c	llvm::ms_demangle::NodeArrayNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+e59dfd2ead53294d3e3e4c67bf056c12a9c94a05daebb2088a17a231a7ed50e7	llvm::wrap(const llvm::NamedMDNode *)	2	stay_not_honoured	1	
+e5af0b3f2c6ef6468b73ad5274745d40fbb765b8281105a2366e5d487abe5d05	llvm::yaml::SequenceElementTraits<MyNumber, void>	1	macro_body	1	
+e5cae19532b87c1b741b4e395ca312f553ab3156c99742da133923e979e7d51e	llvm::operator|(const llvm::APInt &, llvm::APInt &&)	1	directive_visibility_unknown	1	
+e5e112ab6a0be863c45b150cf91b7b7d52b64dd0f9212b290e6e0507350cb358	llvm::ms_demangle::TemplateParameterReferenceNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+e6098ee210ecbb96a1587a7d1adc1fda2a304c3328e6039ade2af0d1346039da	llvm::cl::HideUnrelatedOptions(llvm::cl::OptionCategory &, llvm::cl::SubCommand &)	3	declarator_placement_unknown	1	
+e61327ed571a925e41d8357b345c68ecda0da52dfd0d4bd191b8b041be8e2812	llvm::yaml::BlockScalarNode	3	spell_rejected	1	
+e629b6639d303b5f8e7602b4a75e4df40bb30d450aa0105fc21d9760518f01ed	llvm::AArch64::ArchInfo	2	declarator_placement_unknown	1	
+e636126db55eb99ef14825a679981259c6f2950d85901157a12c953526265bfd	llvm::TempDIExpression	2	pasted	1	
+e66bdf7e4d4337b2217df2be8e273b2343b77d5b0da173d9ce0ec3946ef42ba4	llvm::countl_one	1	directive_visibility_unknown,spell_rejected	1	
+e6dc7f0f753a89b6da9c2268bc4e48704ea77085c372cb4936d073c1d233c883	llvm::Log2_64_Ceil(unsigned long)	2	spell_rejected	1	
+e6ffc1659a4f46e20694d56967d73afa6978cd45a613e046372ea8c7d85b9b79	llvm::OperandTraits<llvm::OverflowingBinaryOperator>	2	stay_not_honoured	1	
+e709a0b1a58feca051dc8bb31b1ba89be388a41d0c47c629eade429b6e75d626	llvm::TimeRecord	2	spell_rejected	1	
+e72320fead010d27d52e401a4740c90385a96658173e8ee0e6a51249c087f197	llvm::AArch64::ARMV9A	3	rebuilt	1	
+e753d1bba90da4799aea0c12e90726eb6b697a0f719ca7f3180bc8986997aadf	llvm::BitmaskEnumDetail::operator&=	1	macro_body,shadow_declined	1	
+e75c7dd4cea1bd28cd08d64f4ac2a0dca4f3b13e34abdf8fd20eb155d946d12c	llvm::support::detail::use_string_formatter	2	spell_rejected	1	
+e766a35615038827fb675ee6639ef75a7dfe7e72e53a8b6e95c810b06056f139	llvm::sys::path::is_absolute_gnu(const llvm::Twine &, llvm::sys::path::Style)	3	spell_rejected	1	
+e77cec37919275c7c570e5ad510d3ab01fbe8bd835be6de0f1cfc71a66308739		1	shadow_declined	1	
+e7e3f9637a922bc93b3699c9369a9dcf951c9e78ff2a42544721317e678c534c	llvm::TempDIDerivedType	2	pasted	1	
+e7e7e921f6c98204806509f38bb6b43cf4826e580652a733e987fa67c05e23e8	llvm::detail::PopulationCounter	1	directive_visibility_unknown	1	
+e82616ef792ff0c51541eee493d2d43b424d6c9afc4453a6a36ddbb5169756e0	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::InitListExpr>	1	macro_body	1	
+e85fabc9562e0a814f78822e4053b202801a8396f1b62be193a05cf5c5196d34	llvm::TimeTraceMetadata	3	spell_rejected	1	
+e8993fc9c05e670987c153687c225f6b8af1dbbf1442dfce8eff2e2aecae0bac	llvm::DISubrangeInfo	2	crossing,pasted	1	
+e8a772132cd7ddba823702a8d9e4cfeda3b0e155729e5d18ab59bb717426a3a6	llvm::support::ulittle16_t	2	spell_rejected	1	
+e8ccbd70ec7fc9d5b47e6820d546197654841915f681db1e0675b908ff0cf3a2	llvm::sys::MemoryFence()	1	directive_visibility_unknown	1	
+e8fbdf608ce915fcd1ce559a5358ad34dd540eead267f8f0047c94d192f8277e	llvm::make_first_range	1	spell_rejected	1	
+e927935954a3ff0c21ec32ab75e783863bb9034c5410c6c394dc9b60d54ee3d2	llvm::itanium_demangle::TemplateArgs	1	macro_body,spell_rejected	1	
+e93f5f9082a6a72b60e56b5c4252cbf52bbf5ab67319facddbf9b2d7469622ec	llvm::yaml::SequenceElementTraits<llvm::AMDGPU::HSAMD::Kernel::Metadata, void>	1	macro_body	1	
+e96f6d956bcaff4b2c758f60110c1936c82644dadeb0a2405c0986b455e07d83	llvm::operator&(llvm::APInt, unsigned long)	1	directive_visibility_unknown,shadow_declined	1	
+e97ce5180e4cf878ccfad07c4a627467c393792a3952a00e337eab84885d44e4	llvm::support::detail::uses_stream_operator	2	spell_rejected	1	
+e9929dcec5825a5ff331e78c5929235bc03e19e6bbcc4c1fcfbef42dab7eb42a	llvm::WritableBinaryStream	3	spell_rejected	1	
+e9b32fe265bf01dc74a82e9166ec3e28b219fbc89725c55edb4e36c0272b9d93	llvm::PatternMatch::is_one	5	spell_rejected	1	
+e9c0b622f066b61dfaa5a7242c0b45c3aa48b3bb18f38666c5f4e12501fd454f	llvm::DeltaAlgorithm	1	directive_visibility_unknown	1	
+ea2c533832c64a8adf286e037c40ce317900e98e4b5b2487d99b58f357010e8e	llvm::PatternMatch::m_Value(llvm::Value *&)	4	spell_rejected	1	
+ea48b38cc018c8e0c897f48dc21596eaff975feeb23a44420b01789483ad5b77	llvm::UnaryInstruction	2	contested,pasted	1	
+eafdb4b1c2cb062f190ed7b857736519f1d1535f0f80c923737fc1c43be807ba	llvm::MDNodeArray	3	stay_not_honoured	1	
+eb3ed1afe04a6357cd0a7bee2ade3f83646c78755f292a124760ddea4da5764e	llvm::yaml::DocumentListTraits	1	macro_body	1	
+eb867c2f66dca1d96cc93ae9fc0a10bde914d01ee57d76f4a4a31912c1c91bed	llvm::operator|(llvm::KnownBits, const llvm::KnownBits &)	1	directive_visibility_unknown	1	
+eb9a5d33be30b17c2f26abf93ffe8b83060d68880882e3ba3fcc5519af02d961	llvm::MDTupleArray	2	pasted	1	
+ebc349dacedfe98afeea4b69aae3b13f1d7cd9ad327088d2ea8db52c2aae77c1	llvm::report_fatal_error(const char *, bool)	3	spell_rejected	1	
+ebd276e165482027c49ac5122895398aad4a3a59f095cf5cb504f2a4e4909331	llvm::itanium_demangle::FloatLiteralImpl	1	macro_body,spell_rejected	1	
+ebda61e06c865254f430647f1cbdec73497204600136b94db5cce5a95402f504	llvm::sys::WindowsEncodingMethod	2	spell_rejected	1	
+ebe622db6e994f54fa47ac3402c5dea87322d84ea2b69cf8137c28203f0b192a	llvm::DILexicalBlockArray	2	pasted	1	
+ec55d83025770703a311fbf34cab8fd1470d46c72459b74ae6e1bbdd492588af	llvm::TempDIMacro	2	pasted	1	
+eca20827ad30425487b33d5a648ed03101f0f9babaa49cd89fcc24e63b79f298	llvm::DISubprogramArray	2	pasted	1	
+ecc775de49f6a9238c259c7f33d471cea784dc2f01836a29ef00f9d1988f8483	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::TemplateParamQualifiedArg>	1	macro_body	1	
+eccf258324476c2b94f6d41955c965ee24cf84c51cb8b7855db09c001b8448b8	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::SyntheticTemplateParamName>	1	macro_body	1	
+ece6f6a45b0f30fa14de8a64572637c1f94b490409158fc617d72e33c7d997e4	llvm::itanium_demangle::PostfixQualifiedType	1	macro_body,spell_rejected	1	
+ecf24119d5dceae1f2e914acf959e3fd87c68f2d899f62cceb138d492e180fd7	llvm::DelimitedScope	2	spell_rejected	1	
+ed4ccf2fc249297fc2192b5c03228e92a2e7f8eb19ff85e29dc86cfaf9d1239c	llvm::itanium_demangle::FloatData	1	macro_body	1	
+ed514e392b12c0aef1b93c2ec5bed4e41b9c3896062e79c59a0a0c62a25fe2c2	llvm::AArch64::ArchInfos	3	rebuilt	1	
+ed57c205fef357fbdfc4debeafd8e8d1ac2152417629fffc54d28bad69aef6ff	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::EnclosingExpr>	1	macro_body	1	
+edcf1174bc5696dfa4a7999d13fd86e679c558e98122ddc23f70294b9eb2292d	llvm::unwrap(LLVMOpaqueDiagnosticInfo *)	3	stay_not_honoured	1	
+edd8bf03ef27dd3b421ae9b35e100b405ff432b95712272d879db0189528ac1f	llvm::TempDIGlobalVariableExpression	2	pasted	1	
+eded37d01eea7f26ebf610d57e039aff3613ce1834deaf744d7dfc437aed9656	llvm::cl::getCompilerBuildConfig()	3	declarator_placement_unknown	1	
+edfdfd223472bd6036b083a97e5d32f730cf56290933198e30ce8ebc47acaf44	llvm::detail::LeadingZerosCounter	1	directive_visibility_unknown	1	
+ee1d4e2df4dba8e4af862678c4564cd0df0dc0d6015513a165b7f633296b1311	llvm::cl::ValueExpected	2	spell_rejected	1	
+ee31602a03d7cc023d0f378b7a341c647d2f23b32758a1cecb7e3f854c81517f	llvm::itanium_demangle::ConstrainedTypeTemplateParamDecl	1	macro_body,spell_rejected	1	
+ee6c4000c461c20f7ca542ffc6dd327a1f3313534fc427e2d1e917a0c0af5ae8	llvm::bit_ceil	1	spell_rejected	1	
+ee7c14a501d39a96e9e6dcebd5dc353deaa50994be8fe91887ceadab82288ab7	llvm::operator+(const llvm::Twine &, const llvm::Twine &)	1	directive_visibility_unknown	1	
+eee13d85d72a28f838c2090b080198a9b671cc65efbc17f4b32bdc45d9344922	llvm::isLower(char)	3	spell_rejected	1	
+eef5814610535dad6d95c3aff7687b4990932d6e3ee7b40e55fe7bb6adfd543d	llvm::DIModuleInfo	2	crossing,pasted	1	
+ef0db5ae86be92407288c3af654efb51a05142b866661768d0b24906db414da0	llvm::DIVariable	2	stay_not_honoured	1	
+ef17718ee33580bcd006c67f64aa7804582adfa6f6b63610c92cea263f887652	llvm::support::detail::uses_missing_provider	1	spell_rejected	1	
+ef268390b2d6da73bb7fe4ce3d77a57b2a463e77fbd15a79b5ddac7b59969411	llvm::initializeSafepointIRVerifierPass(llvm::PassRegistry &)	1	macro_body	1	
+ef337be1d1d94f21899167d37a6e62612b5a229cfbb2adfd938acb39687316b4	llvm::yaml::unvalidatedMappingTraits	2	spell_rejected	1	
+efacb9580692e97db8bc5024179974a323a86415446ed5f8561730432d23a240	llvm::itanium_demangle::ForwardTemplateReference	1	macro_body,spell_rejected	1	
+eff1cdacd700fc39197eee9edca7b287e2a0bd647f7f804b50eff05efde6b6b3	llvm::BitmaskEnumDetail::operator^	1	macro_body	1	
+f011fb2ccddcfe36933188e90c96c7c124ce518a4958d5d781cf78cb15129ce4	llvm::itanium_demangle::SyntheticTemplateParamName	1	macro_body,spell_rejected	1	
+f01d260100be3cc0bd772d45be614015fa74f76d0c11b5501bfe13391d0a3fbb	llvm::OperandTraits<llvm::PtrToIntOperator>	2	stay_not_honoured	1	
+f05ed8f9f08960c27c14a51ac4615089a5238cdb8933c618907e82feea25c97d	llvm::AttributeSet	1	rebuilt	1	
+f08bb3a07597b78743e17b99bda727210b800159530835c2d4bebd0ab5580174	llvm::fmt_repeat	4	spell_rejected	1	
+f08bd658f65c777967d328fd16eeec85ec169b85bca8343e8c58daabc308c20d	llvm::ms_demangle::LocalStaticGuardVariableNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+f0a6021c8d70bb357c2d8db932d72a166ddac6094fb5691120abb28f820eacbb	llvm::DIExpressionArray	2	pasted	1	
+f10fe009cdef02a544488080a8050e62277eb59b552950dad1758d01fa00963c	llvm::Log2_32_Ceil(unsigned int)	2	spell_rejected	1	
+f124b9708620c4b449172ff4487cd051f4003530f023839079f897aacf2e70fc	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::BracedRangeExpr>	1	macro_body	1	
+f1eeb7a72c293eb624afb84216abc01577cc51932efd4a6a39dd6136ac61e676	llvm::cl::expandResponseFiles(int, const char *const *, const char *, llvm::SmallVectorImpl<const char *> &)	3	declarator_placement_unknown	1	
+f21217a0946d376341697634d6d7b56a89dd7fba0bc8324c81c892054fa87a22	llvm::sys::fs::real_path(const llvm::Twine &, llvm::SmallVectorImpl<char> &, bool)	3	spell_rejected	1	
+f2d8f767b42b4d77f997db13c8cf831a75af779ea529b96551efe61802c1fc54	llvm::MemoryBuffer	2	contested,spell_rejected,tag_declares	1	
+f2e7b07e651a891d9f0d0d85551573d6e062363b9b95e693b687b9b45cf45f3d	llvm::detail::isPresent	2	spell_rejected	1	
+f2f5f4bc4c7ba69607e57be9e3bd3815f930124272f67d69730e9d4c5fe201e9	llvm::DIGenericSubrangeArray	2	pasted	1	
+f2fba07a6ae4d33f403c36746d8fca8c7344bc7a1cd47f437d733c60d7a5274e	llvm::OperandTraits<llvm::PossiblyExactOperator>	2	stay_not_honoured	1	
+f31a05e6d490612460be682378785e0f26e30f8894dffffffcc625f54e638774	llvm::AlignedCharArrayUnion	2	spell_rejected	1	
+f38bf8f37953d0fa2c01708493412382409cd96b7e805208e7a49e671223b133	llvm::AArch64::ARMV8_3A	3	rebuilt	1	
+f4225e0023473059feb032e4aa6ebce68c0f028093c1a235531d9c21b3b79479	llvm::ms_demangle::QualifiedNameNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+f4295c55ba3372abc5dc4e93677c05d69a7e271bc2ab417eaf4748509c62583e	llvm::remarks::YAMLParseError	3	spell_rejected	1	
+f465aea07ed1e171884e602211a35edbc4bd40b0007acab461c5f387bfdc4bff	llvm::TempDIScope	3	stay_not_honoured	1	
+f46d89cac14f4268d2110892f27b60d13d7d745443b8f441c64dad12f52e0352	llvm::operator&(unsigned long, llvm::APInt)	1	directive_visibility_unknown,shadow_declined	1	
+f470c0a9a182b12bf2aef6034591cf0b7d86996adbd2ee9684c8e009a92cd41e	llvm::cl::ExpandResponseFiles(llvm::StringSaver &, void (*)(llvm::StringRef, llvm::StringSaver &, llvm::SmallVectorImpl<const char *> &, bool), llvm::SmallVectorImpl<const char *> &)	3	declarator_placement_unknown	1	
+f4b6a4d6980208fe7b7d9bcbb975b90442ef5054dc8ebcde0e3c8cd0885171e6	llvm::AArch64::ArchProfile	4	rebuilt	1	
+f4d41968653f031fba68244be08f989d0df25a115f242823d86b88a7a0e00780	llvm::SMLoc	2	spell_rejected	1	
+f508b56eea2e4d1ab103175cfbc12b45b9d9270c5630e23ee09ffc06dc36c3a9	llvm::largest_bitmask_enum_bit	2	macro_body,stay_not_honoured	1	
+f5117aa74e053575335922c3a73637cfeffd5cacaa5f729ed64dea2a754d8bd9	llvm::PatternMatch::UAddWithOverflow_match	3	spell_rejected	1	
+f55dd3d59471af2547596ca67fb94efa24ee2745107e88e717717f7b19d794fc	llvm::IntrusiveRefCntPtrInfo	3	spell_rejected	1	
+f5b99be83248c6b665060c2cac39731be866f1bbf68737ceaf6e1a32a199fcf1	llvm::SignExtend64(unsigned long, unsigned int)	2	spell_rejected	1	
+f652d505ce28d84258e78aa532bd5c460ab8e0c118e7bbaaa63377bbc63b4489	llvm::PatternMatch::m_ImmConstant()	3	spell_rejected	1	
+f6801e5088702a71b525fde227262f4ed31e5b969fe0c578917f9bbacea3ba0e	llvm::itanium_demangle::MemberLikeFriendName	1	macro_body,spell_rejected	1	
+f69155ce0ac92358743effe61afae649d6e6475d7d4205df7c528370ddc907c6	llvm::operator==	1	directive_visibility_unknown	1	
+f69f0fcf27017a292bced40912913282fbbd7111946b15551e4b922368356635	llvm::isUpper(char)	3	spell_rejected	1	
+f6bbd05d36e301f534045209a9a23e681909ef704d82d6f0c4c38b4b038d556d	llvm::APIntOps::avgFloorS(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+f6cb60390ed995f76c91d8656bdd8427362421ca55fbf2335f581898fd7fd36f	llvm::PatternMatch::m_ZeroInt()	4	spell_rejected	1	
+f716f7e97e1141cf1c63c571e86fc54c44e190e45ad204d273b99d70ff1494cd	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::EnumLiteral>	1	macro_body	1	
+f75c6071c858f9d8d59970e5137518f8eeb3260703dfbba87d0529724d803926	llvm::sys::path::is_style_windows(llvm::sys::path::Style)	3	spell_rejected	1	
+f81a88a6a5c8f0999a2a894227d096f187507697f08a18c649800a31c54cc7ef	llvm::detail::TakeError(llvm::Error)	1	spell_rejected	1	
+f840e376c0251eb798c3adfa877d69eecd00e3b72e8a2b16f09b7372300d107b	llvm::PatternMatch::is_neg_zero_fp	3	spell_rejected	1	
+f846960dbe09bf6ac8513f5aa3e935ea78706b938c42733b0e42221e40892aaf	llvm::(anonymous namespace)::legacy::TimingInfoMutex	3	unnamed_view	1	
+f861f49ace52d466bc1b00165ad39361497991da361031c1b88ba65b4b2b44f3	llvm::isASCII(char)	2	spell_rejected	1	
+f8734ed4e1d6d67ab9bac0934775d11d013fc5d59d54fb0302eb8840054e0440	llvm::ms_demangle::TagTypeNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
+f9414343db49eaff4d8ece34493dec65b0ac9c8c7d6df765d88e6db91f0b6b27	llvm::sys::fs::is_local(int, bool &)	3	spell_rejected	1	
+f959c5f982455e3a3f042120d92c8a0960f72a3fb99f0f27bdea224e36f52d1f	llvm::Intrinsic::remangleIntrinsicFunction(llvm::Function *)	3	declarator_placement_unknown	1	
+f9aa728b844ca7538889ef6fa5df8fa1ae63901a7f3b737c5379f210ef537ffd	llvm::MallocAllocator	2	spell_rejected	1	
+f9ad62ef0d0f65af7e4917b799ccc884e97b1e32ef4c48b21c389c6819e651b4	llvm::dwarf::AttributeString(unsigned int)	7	crossing	1	
+f9e4ec464990882822cbfb0f8572f1806fb65c61053bcee053bcebb13395905d	llvm::Intrinsic::getName(unsigned int, llvm::ArrayRef<llvm::Type *>, llvm::Module *, llvm::FunctionType *)	3	declarator_placement_unknown	1	
+fa6b9fe62546d18894f11bd086fda5a2a3ec9101939826a83cbb2c094d28bda1	llvm::AArch64::ExtensionInfo	6	rebuilt	1	
+fae2b796d34e14384392ea144da14da1bad81e8e46e9cd5a69bb209f6c9cc77f	llvm::ReplacementItem	3	spell_rejected	1	
+fae7d7b1a756750ea1fa8a94f4ed68784a47c2ef95abb17af6db575ead51b123	llvm::itaniumDemangle(std::basic_string_view<char>, bool)	1	spell_rejected	1	
+faecb5e1c13801cc308550713c75435f9e248eb73e3d87b95ce6cef6a62f33fa	llvm::support::detail::range_item_has_provider	2	spell_rejected	1	
+fb08c1a0e90b5e8e82ae1bbbfd013b680426dbf04b3f90a08530abd10b0fd4ab	llvm::at::getAssignmentInsts(const llvm::DbgVariableRecord *)	3	declarator_placement_unknown,spell_rejected	1	
+fbe9928ef6eace0eb2e5daa5bf4d9038d3defc1b8b69efae8eaf09cda6e29fe8	llvm::itanium_demangle::PODSmallVector	1	macro_body	1	
+fbee8a9b49efa09985435815d5ad077be6967cf11ca7dd62ccebc9cbcf10134b	llvm::ValueName	3	spell_rejected	1	
+fc02625caaee2ff5b52c1d8b323460581d7c84d960bf6c7ae6b789bfb991d1a3	llvm::detail::LeadingZerosCounter<type-parameter-0-0, 4>	1	directive_visibility_unknown	1	
+fc949da52a41a5296916c01b028b374b7497a50e95b7f770acd76cf38e24a3bb	llvm::PatternMatch::m_AllOnes()	4	spell_rejected	1	
+fd3f6fa83b727fbbf7e23cd76adf0d45000644bab652c7c32d0ae8e2d6304f40	llvm::operator~(llvm::APInt)	1	directive_visibility_unknown	1	
+fe024c60295c4eb3eb8cb84f775fc732f16a637bc303e712dad8d16bfb022a1c	llvm::getTimeTraceProfilerInstance()	3	spell_rejected	1	
+fe4ec2792f95c9a8c176856d05217b543826a6c28889db27777c81badbbf264c	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::StructuredBindingName>	1	macro_body	1	
+fe5f291d8b1b8c90f5b053a8d27f9a645352b2b0f5a8e11b268f77df5769b091	llvm::remarks::EndOfFileError	3	spell_rejected	1	
+febde9229ec14d6afc847a84ae38ee657ccf0d56b4f308d92b3c78be8c4cf58f	llvm::itanium_demangle::NodeKind<llvm::itanium_demangle::BracedExpr>	1	macro_body	1	
+fed8a0bc4b30ff2d4e9844ed1cea4c38bc9617a5d748fdd2c4a7a65337bcbf2a	llvm::OperandTraits<llvm::BitCastOperator>	2	stay_not_honoured	1	
+ff1a6328f7190de9f4f5249dbc3922c0576e305d63c4fe1b1e7181242ce80c1a	llvm::const_set_bits_iterator_impl	3	spell_rejected	1	
+ffa3fa2f4fca674225b40ac7dd38e71fc01733eef3b4bc7e9c21644ed1ac0d1e	llvm::itanium_demangle::FloatLiteral	1	macro_body	1	
+ffb1f6c3b75647efb302f3c120c10462ae57513eac8afce5695b70174defb8ed	llvm::APIntOps::avgCeilU(const llvm::APInt &, const llvm::APInt &)	1	directive_visibility_unknown,spell_rejected	1	
+ffb9527ee3c8d3716dd00abc6ae994bb9dfafc6915eea2a8618d25a5cd819f27	llvm::AArch64::ARMV9_5A	3	rebuilt	1	
+ffbf15cdaf0123ed0f318a44aa57c1eaed69cbc0236840b4ab47792eab991fbe	llvm::ms_demangle::LocalStaticGuardIdentifierNode	1	declarator_placement_unknown,directive_visibility_unknown	1	
