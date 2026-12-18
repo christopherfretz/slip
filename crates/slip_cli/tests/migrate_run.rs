@@ -2176,13 +2176,26 @@ fn migrate_run_writes_stay_explanation() {
             "class" => assert!(cols.len() == 6 && cols[2].starts_with("sites="), "{l}"),
             "site" => assert!(cols.len() == 12 && cols[7].starts_with("pins="), "{l}"),
             "pin" => assert!(cols.len() == 4 && cols[3].starts_with("classes="), "{l}"),
+            "adopted" => assert!(cols.len() == 8 && cols[3].starts_with("source="), "{l}"),
             _ => panic!("{l}"),
         }
-        ["class", "site", "pin"].iter().position(|k| *k == cols[0]).unwrap()
+        ["class", "site", "pin", "adopted"].iter().position(|k| *k == cols[0]).unwrap()
     };
     let lines: Vec<(usize, &str)> = pins.lines().map(|l| (kind(l), l)).collect();
     assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
     assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
+    // The round's one pin, `legacy::P` (`linkage_identity`), is adopted with its line.
+    let pinned: Vec<&str> = pins
+        .lines()
+        .filter(|l| l.starts_with("pin\t"))
+        .map(|l| l.split('\t').nth(1).unwrap())
+        .collect();
+    let adopted: Vec<&str> = pins
+        .lines()
+        .filter(|l| l.starts_with("adopted\t"))
+        .map(|l| l.split('\t').nth(1).unwrap())
+        .collect();
+    assert_eq!(adopted, pinned, "{pins}");
 }
 
 /// WP-407: a defined free function held by policy (`stay legacy::dead(legacy::P)`)
@@ -3106,3 +3119,6 @@ int use() { return marker() + keep(); }
     assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
     wp343_verified(tag, &report, &patch);
 }
+
+#[path = "migrate_run/pin_adoption.rs"]
+mod pin_adoption;

@@ -379,6 +379,26 @@ pub struct PinsByClass {
     /// WP-404: per key some `spell_rejected` site pins, the [`spell_class`]es of
     /// those sites.
     pub spell_keys: BTreeMap<Digest, BTreeSet<String>>,
+    /// Per pinned key, per class of the sites that pin it (a `spell_rejected` site's
+    /// as its [`spell_class`]), the first such site in the edit set's order and how
+    /// many sites of the class pin the key: the `adopted` lines of the pin
+    /// explanation (`spec/harness.md` §6.6).
+    pub origins: BTreeMap<Digest, BTreeMap<String, PinOrigin>>,
+}
+
+/// The first refused site of one class that pins a key (see [`PinsByClass::origins`]):
+/// the refusal's subject and display name, its site, and the class's sites that pin
+/// the key.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinOrigin {
+    pub subject: Option<Digest>,
+    pub display: Option<String>,
+    /// The edit set's file index, then `lo` and `hi` (an insertion site's both its
+    /// offset).
+    pub file: Option<u64>,
+    pub lo: u64,
+    pub hi: u64,
+    pub sites: u64,
 }
 
 impl PinsByClass {
@@ -448,6 +468,29 @@ pub fn pins_by_class_except(edit_set: &EditSet, cured: &DirectiveContests) -> Pi
     pins_by_class_deferring(edit_set, cured, &BTreeSet::new())
 }
 
+/// A refused site, borrowed, as a [`PinOrigin`] records it.
+#[derive(Clone, Copy)]
+struct OriginRef<'a> {
+    subject: Option<Digest>,
+    display: Option<&'a str>,
+    file: Option<u64>,
+    lo: u64,
+    hi: u64,
+}
+
+impl OriginRef<'_> {
+    fn record(self) -> PinOrigin {
+        PinOrigin {
+            subject: self.subject,
+            display: self.display.map(str::to_owned),
+            file: self.file,
+            lo: self.lo,
+            hi: self.hi,
+            sites: 0,
+        }
+    }
+}
+
 /// Classify only the pins available to this fold.
 pub fn pins_by_class_deferring(
     edit_set: &EditSet,
@@ -458,7 +501,13 @@ pub fn pins_by_class_deferring(
     if edit_set.state == SetState::Accepted {
         return out;
     }
-    let mut note = |cause: Cause, reason: Reason, site: Option<PinSite>, in_macro: bool| {
+    // WP-404: the `spell_rejected` sites by code, and the codes that pin each key.
+    let codes = spell_rejected_codes(edit_set);
+    let mut note = |cause: Cause,
+                    reason: Reason,
+                    site: Option<PinSite>,
+                    in_macro: bool,
+                    origin: OriginRef<'_>| {
         if !in_macro
             && can_defer(cause, reason)
             && matches!(site, Some(PinSite::Range(at)) if deferred.contains(&at))
@@ -496,24 +545,52 @@ pub fn pins_by_class_deferring(
         }
         let held_by = if in_macro { &mut out.macro_keys } else { &mut out.other_keys };
         held_by.extend(pins.iter().copied());
+        // A `spell_rejected` site's class names its codes, as `key_classes` does.
+        let origin_class = if cause == Cause::SiteRefused && reason == Reason::SpellRejected {
+            spell_class(match site {
+                Some(PinSite::Range(at)) => codes.get(&at),
+                _ => None,
+            })
+        } else {
+            class.clone()
+        };
         for k in pins {
             e.2.insert(*k);
             let ke = out.keys.entry(*k).or_default();
             ke.0.insert(class.clone());
             ke.1 += 1;
+            let first = out
+                .origins
+                .entry(*k)
+                .or_default()
+                .entry(origin_class.clone())
+                .or_insert_with(|| origin.record());
+            first.sites += 1;
         }
     };
     for r in &edit_set.refusals {
         let site = r.file.map(|fi| PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi }));
-        note(r.cause, r.reason, site, r.macro_site.is_some());
+        let origin = OriginRef {
+            subject: r.subject,
+            display: r.display.as_deref(),
+            file: r.file,
+            lo: r.lo,
+            hi: r.hi,
+        };
+        note(r.cause, r.reason, site, r.macro_site.is_some(), origin);
     }
     for r in &edit_set.insertions.refusals {
         let site =
             PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
-        note(r.cause, r.reason, Some(site), r.macro_site.is_some());
+        let origin = OriginRef {
+            subject: r.subject,
+            display: r.display.as_deref(),
+            file: Some(r.file),
+            lo: r.at,
+            hi: r.at,
+        };
+        note(r.cause, r.reason, Some(site), r.macro_site.is_some(), origin);
     }
-    // WP-404: the `spell_rejected` sites by code, and the codes that pin each key.
-    let codes = spell_rejected_codes(edit_set);
     for r in &edit_set.refusals {
         if r.cause != Cause::SiteRefused || r.reason != Reason::SpellRejected {
             continue;
@@ -1046,6 +1123,58 @@ mod tests {
         assert_eq!(held, [true, false, true, false], "{p:?}");
         // Every key is pinned, so counting all pins would give 3, not 2.
         assert_eq!(p.keys.len(), 3);
+    }
+
+    /// The pin explanation's `adopted` lines (`spec/harness.md` §6.6): per pinned key and
+    /// class, the first refused site of that class in the edit set's order, with its
+    /// subject (which is not the pinned key: `a`'s subject is `s`) and the class's sites
+    /// that pin the key; a `spell_rejected` site's class names its codes; an insertion
+    /// site's `lo` and `hi` are its offset; a deferred site names nothing.
+    #[test]
+    fn pin_origins_name_the_first_site_and_subject_of_each_class() {
+        let mut set = refused();
+        let (s, t) = (key(b"s"), key(b"t"));
+        set.refusals[0].subject = Some(s);
+        set.refusals[0].display = Some("legacy::s".to_owned());
+        set.refusals[1].reason = Reason::MacroBody;
+        set.refusals[1].subject = Some(t);
+        set.refusals[1].display = Some("legacy::t".to_owned());
+        let p = pins_by_class(&set);
+        let classes = |k: &[u8]| -> Vec<(String, Option<Digest>, u64, u64)> {
+            p.origins[&key(k)].iter().map(|(c, o)| (c.clone(), o.subject, o.lo, o.sites)).collect()
+        };
+        // `b` is pinned by both `macro_body` sites: the first names it.
+        assert_eq!(classes(b"a"), [("macro_body".to_owned(), Some(s), 10, 1)], "{p:?}");
+        assert_eq!(classes(b"b"), [("macro_body".to_owned(), Some(s), 10, 2)], "{p:?}");
+        assert_eq!(p.origins[&key(b"a")]["macro_body"].display.as_deref(), Some("legacy::s"));
+        let c = &p.origins[&key(b"c")]["crossing"];
+        assert_eq!((c.file, c.lo, c.hi, c.sites), (Some(0), 50, 50, 1), "{p:?}");
+        assert_eq!(p.origins.len(), p.keys.len(), "{p:?}");
+
+        // The second site rejects a spelling: its class names the code.
+        set.refusals[1].reason = Reason::SpellRejected;
+        set.reports.push(Reported {
+            report: Report {
+                place: Some(Place { file: 0, lo: 20, hi: 22 }),
+                severity: Severity::Note,
+                message: format!("{}anchor_unnamed", requalify::rejected::SPELL_NOTE).into_bytes(),
+                attached: false,
+            },
+            observers: 1,
+            first: vec![],
+        });
+        let p = pins_by_class(&set);
+        let b: Vec<(&str, Option<Digest>)> =
+            p.origins[&key(b"b")].iter().map(|(c, o)| (c.as_str(), o.subject)).collect();
+        assert_eq!(
+            b,
+            [("macro_body", Some(s)), ("spell_rejected:anchor_unnamed", Some(t))],
+            "{p:?}"
+        );
+        // Deferred, the spelling site pins nothing this round, so names nothing.
+        let deferred = BTreeSet::from([Place { file: 0, lo: 20, hi: 22 }]);
+        let p = pins_by_class_deferring(&set, &DirectiveContests::default(), &deferred);
+        assert_eq!(p.origins[&key(b"b")].keys().collect::<Vec<_>>(), ["macro_body"], "{p:?}");
     }
 
     /// M-0: `macro_pin_none` counts the `pin none` refusals with a macro only, by
