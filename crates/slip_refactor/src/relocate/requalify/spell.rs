@@ -1480,6 +1480,14 @@ fn admit_moved(
     {
         return Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
     }
+    // The same model pastes a new opening of `--to` at a place it does not
+    // give and cuts the child's openings. A position-dependent builtin that
+    // this paste or cut would shift is an answer about that text. The
+    // planned edits rename openings at their written tokens, so the refusal
+    // supplies no lookup answer for the image either.
+    if let Err(NsViewError::PositionBuiltin) = result {
+        return Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
+    }
     admit_verdict(result, expected)
 }
 
