@@ -3201,6 +3201,51 @@ A6 arms against the closed arm set for that cut key. The summary records allowed
 and refused A5 names, the A6 sites waived by each command's macro-neutrality
 proof, and closed and refused A6 arms and cuts for placement.
 
+The same opt-in also asks Kiln's observed-unit scope (A8,
+`PlacementOptions::with_observed_unit_scope`) for a cut, and the database
+closes it by Kiln's agreement rule. A8 is a per-command claim: Kiln's verdict
+on steps 1 to 6 in that command, with the step-7 findings waived and a scope
+witness (the file's content identity, the offset and the enclosing
+openings). Discovery asks both fleet scope and A8 for every direct cut and
+records each A8 witness. It also records the cuts of each edit as a group: a
+wrap's leading cut and run cuts, and the observations of a requalification
+session (`RequalSession::observed_placements`). A cut is an A8 candidate
+when some command admitted it on A8 and either refused it on fleet scope or
+admitted it only on A5 or A6 assumptions; every cut of a group with a
+candidate is one. The check pass asks Kiln's `position_liveness` for every
+candidate in every command, and the report closes a candidate when C1 the
+database is the configuration set (the closed-world opt-in, every command
+selected and parsed), C2 every command answered (no answer, a record gap,
+an ambiguous buffer, precompiled input or changed content is a refusal,
+never "not live"), C3 only Kiln's liveness decides which commands carry the
+obligation, and C4 every command in which the position is live in some
+entered instance admitted it on A8 with the one witness, which also names
+the file's content. A group closes when all its cuts close and, in every
+command, all of them are live in the same entered instances (C5). The
+published plan uses fleet scope first, as before. Where fleet scope refuses
+a direct cut, an A8 answer is admitted only with the closed witness, and a
+wrap that used one only when its group closed. A requalification session is
+built on fleet scope first; where it is refused or not certified, it is
+built on A8 and admitted only when every observation closed with the
+session's witness and the session's group closed. An A8 session's own
+assumption sets are empty, so it is never certified by them. For each
+admitted A8 cut Slip asks Kiln's step-7 report under A8
+(`placement_hazards`): a blocking finding refuses the cut, and each waived
+finding becomes a record, with Kiln's observed part of it as Kiln states it
+(`PlacementHazard::observed`: the raising site's order to the cut, the
+obligation, `ChainState`, `IncludeState` or `Agreement`, and whether fleet
+scope would refuse on it). A waived finding without that part refuses the
+cut. A record names no command: the instances it involves (Kiln's instance
+keys, whose include paths start in each command's own main file) are kept
+apart, so one finding read by many commands is one record. The run writes
+each planning round's records to `placement-hazards.N` in the store (`N` 0
+for the survey), one line each with its cut, command and instance counts,
+then each command's instances in them, streamed one command at a time. The
+summary's `assumptions.a8` gives the closed and refused cuts with reasons,
+the closed and refused groups, the number of records and their bytes, and
+at most 64 records (those read by the most commands), with the number left
+out.
+
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
 skips) fails P-place there.
@@ -3234,6 +3279,8 @@ and this observer writes nothing else of the root: no rename and no half
 | `macro_name:<name>` | P-name |
 | `placement:<reason>` | P-place: Kiln's reason (`not_in_unit`, `not_editable`, `multiple_instances`, `outside_include_guard`, `skipped_group`, `inside_macro_invocation`, `inside_directive`, `inside_comment`, `not_member_boundary`, `inside_linkage_or_export`, `opening_spans_files`, `unknown_text`, `no_record`) |
 | `placement:opening_mismatch` | P-place: the paste is admissible in another opening than `o`, or this observer has no opening at the block |
+| `placement:arms_unclosed` | P-place: Kiln admitted the cut on observed arms (A6) that the database has not closed for its key (§9.2); a `placement:<reason>` of Kiln's list is Kiln's own answer |
+| `placement:observed_group` | P-place: a cut of the wrap was admitted on A8 and the database did not close the wrap's cuts as one edit (§9.2, C5) |
 | `placement:bound_token` | P-place: the run's cut has no adjacent token guard |
 | `anonymous_projection:<reason>` | Kiln's split session refused the cuts for an unnamed namespace component |
 | `cond_imbalance` | P-cond |

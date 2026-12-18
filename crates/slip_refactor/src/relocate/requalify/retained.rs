@@ -19,6 +19,7 @@ use slip_kiln::kiln::requal::{
 };
 use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc};
+use slip_kiln::openings::{AssumedExternalMacros, AssumedObservedArms, PlacementOptions};
 use slip_kiln::ranges::{FileRange, Tier, token_range_or_why};
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
 
@@ -164,23 +165,84 @@ pub(in crate::relocate) fn check_root_cut(
     let projection = Projection::from_openings(unit, &[(root, Some(segments))])
         .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
     check_coverage(&projection.edited, &projection.segments)?;
-    let session = RequalSession::with_split_segments_options(
-        ast,
-        unit.sm(),
-        pp,
-        &projection.edited,
-        &projection.segments,
-        ast.symbols().intern(name),
-        &[],
-        unit.placement_options(),
-    )
-    .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
-    require_placed_members(session.unplaced_members())
-        .map_err(|refusal| format!("split_projection:{:?}", refusal.reason))?;
-    if !certify_session(unit, &session, &projection.segments, &[]) {
+    let new_root = ast.symbols().intern(name);
+    let build = |options: &PlacementOptions| {
+        let session = RequalSession::with_split_segments_options(
+            ast,
+            unit.sm(),
+            pp,
+            &projection.edited,
+            &projection.segments,
+            new_root,
+            &[],
+            options,
+        )?;
+        require_placed_members(session.unplaced_members())?;
+        Ok(session)
+    };
+    let certify =
+        |session: &RequalSession<'_, '_>| certify_session(unit, session, &projection.segments, &[]);
+    let (session, observed) = scoped_session(unit, build, certify);
+    let session = session
+        .map_err(|refusal: SplitSegmentRefusal| format!("split_projection:{:?}", refusal.reason))?;
+    if !certify_scoped(unit, &session, observed, certify) {
         return Err("split_projection:NoEvidence".to_owned());
     }
     Ok(())
+}
+
+/// A requalification session on the unit's fleet claim, or on Kiln's
+/// observed-unit claim (A8) where the run can close one (Kiln design 1.3):
+/// in a checked plan, when the fleet session is refused or not certified;
+/// in discovery, the fleet session stays the answer, and an A8 session is
+/// also built and its observations recorded when the fleet session is
+/// refused or rests on A5 or A6 assumptions. `true` with an A8 session,
+/// which [`certify_scoped`] certifies by its observations only.
+fn scoped_session<'s, 'a, E>(
+    unit: &Unit<'_>,
+    build: impl Fn(&PlacementOptions) -> Result<RequalSession<'s, 'a>, E>,
+    certified: impl Fn(&RequalSession<'s, 'a>) -> bool,
+) -> (Result<RequalSession<'s, 'a>, E>, bool) {
+    let fleet = build(unit.placement_options());
+    let Some((options, discover)) = unit.observed_session_options() else {
+        return (fleet, false);
+    };
+    if discover {
+        let assumed = fleet.as_ref().map_or(true, |session| {
+            !matches!(session.assumed_observed_arms(), AssumedObservedArms::None)
+                || !matches!(session.assumed_external_macros(), AssumedExternalMacros::None)
+        });
+        if !assumed {
+            return (fleet, false);
+        }
+        return match (fleet, build(&options)) {
+            (Ok(fleet), Ok(observed)) => {
+                unit.certify_observed_session(&observed);
+                (Ok(fleet), false)
+            }
+            (Err(_), Ok(observed)) => (Ok(observed), true),
+            (fleet, Err(_)) => (fleet, false),
+        };
+    }
+    if fleet.as_ref().is_ok_and(&certified) {
+        return (fleet, false);
+    }
+    match build(&options) {
+        Ok(observed) => (Ok(observed), true),
+        Err(_) => (fleet, false),
+    }
+}
+
+/// Certifies a session from [`scoped_session`]: an A8 session by the
+/// database's closure of its observations (`Unit::certify_observed_session`),
+/// a fleet session by `certified`.
+fn certify_scoped<'s, 'a>(
+    unit: &Unit<'_>,
+    session: &RequalSession<'s, 'a>,
+    observed: bool,
+    certified: impl Fn(&RequalSession<'s, 'a>) -> bool,
+) -> bool {
+    if observed { unit.certify_observed_session(session) } else { certified(session) }
 }
 
 /// Certifies the placement of all runs of a root with an anonymous wrap.
@@ -208,18 +270,25 @@ pub(in crate::relocate) fn certify_anonymous_wraps(
     let path = std::str::from_utf8(new_root).map_err(|_| missing())?;
     let record = unit.pp_record().ok_or_else(missing)?;
     let projection = Projection::from_plan(unit, [(root, runs, None)])?;
-    let session = RequalSession::with_split_segments_options(
-        ast,
-        unit.sm(),
-        record,
-        &projection.edited,
-        &projection.segments,
-        ast.symbols().intern(path),
-        &[],
-        unit.placement_options(),
-    )?;
-    require_placed_members(session.unplaced_members())?;
-    if !certify_session(unit, &session, &projection.segments, &[]) {
+    let new_root = ast.symbols().intern(path);
+    let build = |options: &PlacementOptions| {
+        let session = RequalSession::with_split_segments_options(
+            ast,
+            unit.sm(),
+            record,
+            &projection.edited,
+            &projection.segments,
+            new_root,
+            &[],
+            options,
+        )?;
+        require_placed_members(session.unplaced_members())?;
+        Ok(session)
+    };
+    let certify =
+        |session: &RequalSession<'_, '_>| certify_session(unit, session, &projection.segments, &[]);
+    let (session, observed) = scoped_session(unit, build, certify);
+    if !certify_scoped(unit, &session?, observed, certify) {
         return Err(missing());
     }
     Ok(())
@@ -360,6 +429,7 @@ fn guarded_pair_session<'u>(
     roots: (Symbol, Symbol),
     additions: &[AddedUsingDirective<'_>],
     (guard_decl, guard_row, guard_site, guard_at, guard_path): GuardedPair<'_>,
+    options: &PlacementOptions,
 ) -> (Result<RequalSession<'u, 'static>, SplitSegmentRefusal>, (WrittenRefId, Site, Vec<u8>)) {
     let ast = unit.ast();
     let (old_root, new_root) = roots;
@@ -387,7 +457,7 @@ fn guarded_pair_session<'u>(
         new_root,
         additions,
         pair,
-        unit.placement_options(),
+        options,
     );
     (result, (guard_row, guard_site, spelling))
 }
@@ -419,10 +489,10 @@ fn project<'u>(
     new_root: Symbol,
     projection: Option<&Projection>,
     additions: &[AddedUsingDirective<'_>],
+    options: &PlacementOptions,
 ) -> Result<RequalSession<'u, 'static>, SplitSegmentRefusal> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let options = unit.placement_options();
     if let Some(projection) = projection {
         return RequalSession::with_split_segments_options(
             ast,
@@ -505,6 +575,42 @@ fn collect_retargets<'a>(
 /// Sets up the plan's exact projection for retained spelling queries. With
 /// certified retargets the projection is available to checked using-declarators.
 /// An incomplete payload is a map error; a refusal leaves the existing cure.
+type PlanProof<'u> = (
+    Result<RequalSession<'u, 'static>, SplitSegmentRefusal>,
+    bool,
+    Option<(WrittenRefId, Site, Vec<u8>)>,
+);
+
+/// The plan's session on the claim [`scoped_session`] picks, whether it is
+/// on A8, and the guarded pair's required nomination.
+fn plan_session<'u>(
+    unit: &'u Unit<'u>,
+    (openings, pp): (&[(DeclId, Option<&RootSegments>)], &'u PpRecord),
+    (old_root, new_root): (Symbol, Symbol),
+    projection: Option<&Projection>,
+    additions: &[AddedUsingDirective<'_>],
+    guarded: Option<GuardedPair<'_>>,
+) -> PlanProof<'u> {
+    let required = std::cell::RefCell::new(None);
+    let build = |options: &PlacementOptions| {
+        if let Some(guard) = guarded {
+            let projection = projection.expect("guarded pair built projection");
+            let roots = (old_root, new_root);
+            let (session, pair) =
+                guarded_pair_session(unit, projection, roots, additions, guard, options);
+            *required.borrow_mut() = Some(pair);
+            session
+        } else {
+            project(unit, openings, pp, new_root, projection, additions, options)
+        }
+    };
+    let segments = projection.map_or(&[][..], |p| p.segments.as_slice());
+    let certify =
+        |session: &RequalSession<'_, '_>| certify_session(unit, session, segments, additions);
+    let (session, observed) = scoped_session(unit, build, certify);
+    (session, observed, required.into_inner())
+}
+
 pub(super) fn session<'u>(
     unit: &'u Unit<'u>,
     rule: &MigrateRule,
@@ -567,16 +673,13 @@ pub(super) fn session<'u>(
         Ok(additions) => additions,
         Err(refusal) => return Ok(refuse(refusal)),
     };
-    let mut guarded_pair = None;
-    let session = match if let Some(guard) = guarded {
-        let projection = projection.as_ref().expect("guarded pair built projection");
-        let (result, required) =
-            guarded_pair_session(unit, projection, (old_root, new_root), &additions, guard);
-        guarded_pair = Some(required);
-        result
-    } else {
-        project(unit, &openings, pp, new_root, projection.as_ref(), &additions)
-    } {
+    let roots = (old_root, new_root);
+    let (session, observed, guarded_pair) =
+        plan_session(unit, (&openings, pp), roots, projection.as_ref(), &additions, guarded);
+    let segments = projection.as_ref().map_or(&[][..], |p| p.segments.as_slice());
+    let certify =
+        |session: &RequalSession<'_, '_>| certify_session(unit, session, segments, &additions);
+    let session = match session {
         Ok(session) => session,
         Err(refusal) => return Ok(refuse(refusal)),
     };
@@ -608,8 +711,7 @@ pub(super) fn session<'u>(
             reason: RequalReason::DirectiveNomination,
         }));
     }
-    let segments = projection.as_ref().map_or(&[][..], |p| p.segments.as_slice());
-    if !certify_session(unit, &session, segments, &additions) {
+    if !certify_scoped(unit, &session, observed, certify) {
         return Ok(refuse(SplitSegmentRefusal {
             segment: None,
             opening: None,

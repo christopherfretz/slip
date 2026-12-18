@@ -104,10 +104,18 @@ fn placement_a5_requires_neutrality_in_every_command() {
                 && get_str(row, "reason").unwrap().starts_with("non-neutral:")));
         }
         assert_skipped_include_waivers(assumptions, label, expected);
+        // `edit.cpp` is the only command that reads its cuts, so Kiln's
+        // observed-unit scope (A8) closes them on that command alone, A5
+        // refusal or not: the non-neutral definitions are other commands'.
+        let observed = closed && requested && !only;
         let patch = fs::read_to_string(patch).unwrap_or_default();
-        assert_eq!(patch.contains("acme::move()"), expected, "{label}: {patch}");
+        assert_eq!(patch.contains("acme::move()"), expected || observed, "{label}: {patch}");
         // The anonymous run requires a second certificate from RequalSession.
-        assert_eq!(patch.contains("namespace legacy { namespace {"), expected, "{label}: {patch}");
+        assert_eq!(
+            patch.contains("namespace legacy { namespace {"),
+            expected || observed,
+            "{label}: {patch}"
+        );
     }
 }
 
@@ -242,9 +250,13 @@ fn assert_a6_arm_closure(
         assert_same_qualified_facts(&store, &report);
     }
 
+    // A command that takes the scope-changing arm refuses the cuts on A6,
+    // but both commands admit them on A8 with one witness (the arm opens and
+    // closes `hidden` before `legacy`), so the database closes the wrap.
+    let moves = expected_move || (opt_in && second_reads_arm);
     let patch = fs::read_to_string(patch).unwrap_or_default();
-    assert_eq!(patch.contains("+namespace acme {"), expected_move, "{patch}");
-    assert_eq!(patch.matches("acme::move()").count(), if expected_move { 2 } else { 0 }, "{patch}");
+    assert_eq!(patch.contains("+namespace acme {"), moves, "{patch}");
+    assert_eq!(patch.matches("acme::move()").count(), if moves { 2 } else { 0 }, "{patch}");
     for (file, flag) in configurations {
         let out = oracle::oracle()
             .compile()
@@ -399,11 +411,14 @@ fn check_rediscovered_arm(active: bool) {
     let report = json::parse(&fs::read(summary).unwrap()).unwrap();
     assert_eq!(get_str(&report, "plan_state"), Some("complete"));
     assert_rediscovery_receipts(&report, active);
-    assert_eq!(super::get_u64(&report, "pins_added"), Some(u64::from(active)));
+    // `other.cpp` vetoes the A6 arm, but it never reads `edit.cpp`: on A8
+    // only `edit.cpp` carries the obligation for its cuts, so they move
+    // either way, without a pin.
+    assert_eq!(super::get_u64(&report, "pins_added"), Some(0));
 
     let patch = fs::read_to_string(patch).unwrap();
     assert!(patch.contains("acme::seed() + legacy::fixed()"), "{patch}");
-    assert_eq!(patch.contains("acme::move() + legacy::stay()"), !active, "{patch}");
+    assert!(patch.contains("acme::move() + legacy::stay()"), "{patch}");
     assert_eq!(super::clang_runs_fixture(&edit, &root.join("post"), Some(&vfs)), 0);
     let result = oracle::oracle()
         .compile()
@@ -653,5 +668,10 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
     );
     assert_eq!(super::get_u64(a6, "closed_cuts"), Some(0), "{a6:?}");
     assert_eq!(super::get_u64(a6, "waived_arms"), Some(0), "{a6:?}");
-    assert_eq!(super::get_u64(&report, "pins_added"), Some(1), "{report:?}");
+    // The cut that rediscovery refuses on A5 and A6 is read by `edit.cpp`
+    // alone, which admits it on A8: it moves without a pin.
+    assert_eq!(super::get_u64(&report, "pins_added"), Some(0), "{report:?}");
+    let patch = fs::read_to_string(&patch).unwrap();
+    assert!(patch.contains("acme::move() + legacy::stay()"), "{patch}");
+    assert_eq!(super::clang_runs_fixture(&edit, &root.join("post"), Some(&vfs)), 0);
 }
