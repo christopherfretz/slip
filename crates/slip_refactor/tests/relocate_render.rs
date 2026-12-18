@@ -16246,12 +16246,12 @@ int main() { return sys2::mover() == 7 ? 0 : 1; }
 
 /// The stayer declared after the directive cannot witness its old view. WP-266:
 /// the nested mover before it is the movers' view, and Kiln's exact witnesses show
-/// that the one lookup through it found a namespace that moves: retargeted (it was
-/// refused before), the later stayers' opening kept. Verify reports the dropped
-/// nomination of that later part, which no lookup used (WP-255's
-/// `nominations_clear`, the class `namespace_reference_under_rule`).
+/// that the one lookup through it found a namespace that moves, but the translation
+/// unit declares a stayers' part of `legacy` after it (`legacy::sys`): retargeted,
+/// it would name only the movers' part, a dropped nomination verify reports. It is
+/// refused and its movers pinned, as before the nested movers' view.
 #[test]
-fn wp320_a_nested_stayer_declared_later_leaves_the_nested_movers_view() {
+fn wp320_a_nested_stayer_declared_later_keeps_the_refusal() {
     let source = "namespace legacy::sys2 { constexpr int mover() { return 7; } }
 using namespace legacy;
 namespace legacy::sys { int stays(); }
@@ -16265,9 +16265,52 @@ static_assert(sys2::mover() == 7);
     );
     assert!(done.stays("legacy::sys::stays"), "{}", done.summary());
     assert!(!done.stays("legacy::sys2::mover()"), "{}", done.summary());
-    wp266_assert_retargeted(&done, true);
-    let image = engine_text(&done, "use.cpp");
-    assert!(image.contains("namespace legacy::sys { int stays(); }"), "{image}");
+    wp319_assert_directive_visibility_refused(&done, source);
+}
+
+/// WP-266 (`KnownBitsTest.h`, qualified uses only): a directive in an unnamed
+/// namespace reaches only movers, and the movers' view is before it, so U1 would
+/// retarget it. The translation unit then reopens `legacy` in a read-only header that
+/// stays: the retargeted directive would name only the movers' part, a dropped
+/// nomination verify reports, and the publication gate would freeze the movers.
+/// It is refused at the directive instead, pinning them.
+#[test]
+fn wp266_a_later_staying_opening_refuses_the_retarget() {
+    let kb = "#pragma once
+namespace legacy {
+struct APInt { int v; };
+constexpr bool operator==(unsigned long, const APInt& a) { return a.v == 1; }
+}
+";
+    let header = "#pragma once
+#include \"kb.h\"
+namespace {
+using namespace legacy;
+constexpr bool f(APInt a) { return 1ul == a; }
+}
+";
+    let source = "#include \"kbtest.h\"
+#include \"dep/late.h\"
+int main() { return f(legacy::APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
+";
+    let files = [
+        ("kb.h", kb),
+        ("kbtest.h", header),
+        ("dep/late.h", "#pragma once\nnamespace legacy { constexpr int stays() { return 2; } }\n"),
+        ("use.cpp", source),
+    ];
+    let done = converge("wp266_late_opening", &files, &[("use.cpp", &[])], "");
+    assert!(!done.stays("legacy::APInt"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    let lo = header.find("using namespace").unwrap();
+    assert_eq!(
+        e.refusals,
+        [format!("directive_visibility_unknown kbtest.h+{lo}..{}", lo + "using".len())],
+        "{}",
+        done.summary()
+    );
+    assert!(e.pins.iter().any(|p| p.contains("APInt")), "{:?}", e.pins);
 }
 
 /// WP-266 (`relocate_requalify`'s `rq_step_after_namespace_outside_root_read_from_out`):
@@ -16324,37 +16367,17 @@ fn wp266_assert_whole_move(
 }
 
 /// The image of a directive the nested movers' view retargets (WP-266): edited,
-/// clang accepts it, no refusal, `use.cpp` nominates `acme` and never `legacy`.
-/// Verify accepts it, or, with `dropped`, reports exactly the dropped nomination of
-/// a translation unit that still declares a stayers' part of the nominee after the
-/// directive (`namespace_reference_under_rule`, WP-255's `nominations_clear`).
-fn wp266_assert_retargeted(done: &Done, dropped: bool) {
+/// clang accepts it, no refusal, `use.cpp` nominates `acme` and never `legacy`, and
+/// verify accepts it.
+fn wp266_assert_retargeted(done: &Done) {
     let e = engine(done);
     assert!(e.accepted && e.edited && e.clang_ok && e.refusals.is_empty(), "{}", done.summary());
     let image = engine_text(done, "use.cpp");
     assert!(image.contains("\nusing namespace acme;\n"), "{image}");
     assert!(!image.contains("using namespace legacy;"), "{image}");
-    if !verify_target() {
-        return;
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{image}");
     }
-    let outcome = e.shared.as_ref().and_then(|shared| shared.outcome.as_ref());
-    if !dropped {
-        assert_eq!(e.verified, Some(true), "{image}\n{outcome:?}");
-        return;
-    }
-    let Some((verify_cli::Outcome::Rejected(rejection), _)) = outcome else {
-        panic!("expected the dropped nomination: {outcome:?}");
-    };
-    assert_eq!(
-        rejection.lines,
-        [
-            "finding added 1 <using_directive acme (the part the rule moves)>",
-            "finding removed 1 <using_directive legacy>",
-            "observers mismatch=1",
-            "verdict not_verified",
-        ],
-        "{image}"
-    );
 }
 
 #[test]
@@ -16403,7 +16426,7 @@ namespace legacy { constexpr int f() { return 7; } }
 int main() { return f() == 7 && legacy::sys2::mover8() == 8 ? 0 : 1; }
 ";
     let done = converge("wp320_truncated_nested_view", &[("use.cpp", source)], &one("use.cpp"), "");
-    wp266_assert_retargeted(&done, false);
+    wp266_assert_retargeted(&done);
     assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
 }
 

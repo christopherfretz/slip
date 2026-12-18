@@ -120,3 +120,52 @@ fn adopted_line_names_the_class_and_subject_of_a_block_level_pin() {
     let mut seen = BTreeSet::new();
     assert!(rows.iter().all(|r| seen.insert((r[1].clone(), r[2].clone()))), "{rows:?}");
 }
+
+/// WP-266 (`KnownBitsTest.h`, qualified uses only): a directive in an unnamed
+/// namespace reaches only movers, and a read-only header reopens `legacy` after it.
+/// U1 refuses its retarget (it would drop the nomination of the stayers' part, and
+/// the publication gate would freeze the movers): the movers it reaches are S6
+/// pins, each with an `adopted` line naming the directive's U1 refusal, and nothing
+/// is frozen (S8).
+#[test]
+fn a_later_staying_opening_pins_the_movers_and_freezes_nothing() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once\nnamespace legacy { struct APInt { int v; };\n\
+             inline bool operator==(unsigned long, const APInt&) { return true; } }\n",
+        ),
+        (
+            "t.h",
+            "#pragma once\n#include \"h.h\"\nnamespace {\nusing namespace legacy;\n\
+             inline bool f(APInt a) { return 1ul == a; }\n}\n",
+        ),
+        ("dep/late.h", "#pragma once\nnamespace legacy { inline int stays() { return 2; } }\n"),
+        (
+            "a.cpp",
+            "#include \"t.h\"\n#include \"dep/late.h\"\n\
+             int user() { return f(legacy::APInt{1}) + legacy::stays(); }\n",
+        ),
+    ];
+    let (summary, pins, stay) = adoption_run("late-opening", &files, &["a.cpp"]);
+    assert!(!stay.lines().any(|l| l.starts_with("S8\t")), "{stay}\n{summary:?}");
+    let s6: BTreeSet<&str> = stay
+        .lines()
+        .filter(|l| l.starts_with("S6\tpin\t"))
+        .map(|l| l.split('\t').nth(2).unwrap())
+        .collect();
+    assert_eq!(
+        s6,
+        BTreeSet::from([
+            "legacy::APInt",
+            "legacy::operator==(unsigned long, const legacy::APInt &)"
+        ]),
+        "{stay}"
+    );
+    let rows = adopted(&pins);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for r in &rows {
+        assert_eq!(r[2], "directive_visibility_unknown:u1_basis", "{r:?}");
+        assert!(r[6].starts_with("at=") && r[6].contains("t.h@"), "{r:?}");
+    }
+}

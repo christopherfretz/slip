@@ -51,6 +51,10 @@
 //!   stayer or unkeyed declaration found through it, or a list Kiln cannot give
 //!   exactly) it is refused. The reached moving keys and the moving keys of the
 //!   exact witnesses are the refusal pins.
+//! - WP-266: no directive that reaches a mover is retargeted, by either rule above,
+//!   where some observer declares a stayers' part of the nominee after it (a later
+//!   member in or below the nominee that stays or has no key, or a truncated later
+//!   sample where a stayer is declared in or below it): it is `refuse_visibility`.
 //! - A reached or sampled key the fold does not know counts as a stayer.
 //! - `keep` otherwise (no movers' view outside translation-unit scope, or no
 //!   stayers' part and no view to retarget into), and whenever observers disagree
@@ -87,6 +91,9 @@ struct Seen {
     tu_scope: bool,
     /// Kiln's witnesses of the directive in this observer (WP-255).
     witnesses: DirectiveWitnessRecord,
+    after_sample: Vec<Digest>,
+    has_more_after: bool,
+    after_unkeyed: bool,
 }
 
 /// The most units a pair that reaches no mover names as its subjects from the
@@ -173,6 +180,23 @@ pub fn decide(
             && (!s.has_more_before_nested || !nested)
             && s.before_nested_sample.iter().any(|k| !stays(k));
     }
+    // WP-266: a stayers' part of the nominee is declared after the directive in some
+    // observer (a later member in or below it that stays or has no key, or a truncated
+    // sample where one could). A directive retargeted there would name only the
+    // movers' part while the translation unit declares the stayers' part, which verify
+    // reports as a dropped nomination: one that reaches a mover is refused instead,
+    // pinning the movers (one that reaches none is left to the publication gate,
+    // which reads its post-image witnesses).
+    let later_stayer = seen.iter().any(|s| {
+        s.after_unkeyed
+            || s.after_sample.iter().any(stays)
+            || (s.has_more_after && (direct || nested))
+    });
+    let retarget = if later_stayer && moves {
+        DirectiveAfter::RefuseVisibility
+    } else {
+        DirectiveAfter::Retarget
+    };
     let block = seen.iter().any(|s| s.block);
     let stayer_seen = stay || before_unkeyed || sample_stay;
     if moves
@@ -189,7 +213,7 @@ pub fn decide(
         let all_move =
             seen.iter().all(|s| matches!(s.witnesses, Witnesses::Exact { all_move: true }));
         return if (view || nested_view) && all_move {
-            DirectiveAfter::Retarget
+            retarget
         } else {
             DirectiveAfter::RefuseVisibility
         };
@@ -218,7 +242,7 @@ pub fn decide(
         // observer), so the nominee has a part on each side (WP-343).
         (_, true) => DirectiveAfter::Pair,
         // Movers only, or reaches nothing and the image lacks the stayers' view.
-        (_, false) => DirectiveAfter::Retarget,
+        (_, false) => retarget,
     }
 }
 
@@ -245,6 +269,11 @@ pub struct SeenDirective<'a> {
     /// Kiln's witnesses of the directive in this observer under the converged
     /// stay set (WP-255).
     pub witnesses: Witnesses,
+    /// WP-266: up to eight members in or below the nominee declared after the
+    /// directive in this observer.
+    pub after_sample: &'a [Digest],
+    pub has_more_after: bool,
+    pub after_unkeyed: bool,
 }
 
 /// Kiln's witnesses of a directive in one observer, under the converged stay set
@@ -302,6 +331,9 @@ impl FoldRule for U1Directives {
                 block: matches!(e.scope, DirectiveScope::Block { .. }),
                 tu_scope: matches!(&e.scope, DirectiveScope::Namespace(p) if p.is_empty()),
                 witnesses: e.witnesses,
+                after_sample: e.after_sample,
+                has_more_after: e.has_more_after,
+                after_unkeyed: e.after_unkeyed,
             });
         }
         Ok(())
@@ -459,6 +491,9 @@ impl Seen {
             tu_scope: self.tu_scope,
             nested_mover_without_prior_member,
             witnesses,
+            after_sample: &self.after_sample,
+            has_more_after: self.has_more_after,
+            after_unkeyed: self.after_unkeyed,
         }
     }
 }
@@ -530,6 +565,9 @@ mod tests {
             tu_scope: false,
             nested_mover_without_prior_member: false,
             witnesses: Witnesses::Exact { all_move: false },
+            after_sample: &[],
+            has_more_after: false,
+            after_unkeyed: false,
         }
     }
 
@@ -601,6 +639,9 @@ mod tests {
                 has_more_before_nested: false,
                 before_nested_unkeyed: false,
                 witnesses: DirectiveWitnessRecord::none(),
+                after_sample: Vec::new(),
+                has_more_after: false,
+                after_unkeyed: false,
             }],
         }
         .into_row();
@@ -789,6 +830,57 @@ mod tests {
         assert_eq!(decide(&[s], false, false, &stays, &nested), Pair);
     }
 
+    /// WP-266: a retarget names only the movers' part, so no observer may declare a
+    /// stayers' part of the nominee after the directive: a later member in or below
+    /// it that stays, has no key, or may be past a truncated sample where a stayer
+    /// is declared. Such a directive that reaches a mover is refused; one that
+    /// reaches none is still retargeted.
+    #[test]
+    fn wp266_a_later_stayers_part_refuses_a_retarget() {
+        use DirectiveAfter::{RefuseVisibility, Retarget};
+        let legacy = vec![b"legacy".to_vec()];
+        let stays = |key: &Digest| *key == k(9);
+        let direct = |_: &[Vec<u8>]| (true, false);
+        let none_below = |_: &[Vec<u8>]| (false, false);
+        let (mv, later) = ([k(1)], [k(2), k(9)]);
+        let none: [Digest; 0] = [];
+        // Movers only, the movers' view before it: retarget, unless a stayer follows.
+        let plain = seen(&legacy, &mv, &mv);
+        assert_eq!(decide(&[plain], false, false, &stays, &none_below), Retarget);
+        let mut stayer = plain;
+        stayer.after_sample = &later;
+        assert_eq!(decide(&[stayer], false, false, &stays, &direct), RefuseVisibility);
+        // In any observer.
+        assert_eq!(decide(&[plain, stayer], false, false, &stays, &direct), RefuseVisibility);
+        // A later keyless member.
+        let mut keyless = plain;
+        keyless.after_unkeyed = true;
+        assert_eq!(decide(&[keyless], false, false, &stays, &none_below), RefuseVisibility);
+        // A truncated later sample: only where a stayer is declared in or below it.
+        let eight = [k(2), k(3), k(4), k(5), k(6), k(7), k(8), k(10)];
+        let mut truncated = plain;
+        truncated.after_sample = &eight;
+        truncated.has_more_after = true;
+        assert_eq!(decide(&[truncated], false, false, &stays, &none_below), Retarget);
+        assert_eq!(decide(&[truncated], false, false, &stays, &direct), RefuseVisibility);
+        // Later movers only: retarget.
+        let mut movers = plain;
+        movers.after_sample = &eight;
+        assert_eq!(decide(&[movers], false, false, &stays, &direct), Retarget);
+        // The witnesses' retarget too (WP-255, nested movers' view).
+        let mut nested_view = seen(&legacy, &mv, &none);
+        nested_view.nested_mover_without_prior_member = true;
+        nested_view.witnesses = Witnesses::Exact { all_move: true };
+        nested_view.before_nested_sample = &mv;
+        assert_eq!(decide(&[nested_view], false, false, &stays, &none_below), Retarget);
+        nested_view.after_sample = &later;
+        assert_eq!(decide(&[nested_view], false, false, &stays, &none_below), RefuseVisibility);
+        // A directive that reaches nothing is left to the publication gate.
+        let mut nothing = seen(&legacy, &none, &mv);
+        nothing.after_sample = &later;
+        assert_eq!(decide(&[nothing], false, false, &stays, &none_below), Retarget);
+    }
+
     /// WP-255: under the converged stay set, a witness is on the movers' side when
     /// its key moves, or its namespace holds a mover and no stayer; an unkeyed
     /// witness never is. A refusal pins the moving witnesses with the reached movers.
@@ -849,6 +941,9 @@ mod tests {
                     has_more_before_nested: false,
                     before_nested_unkeyed: false,
                     witnesses,
+                    after_sample: Vec::new(),
+                    has_more_after: false,
+                    after_unkeyed: false,
                 }],
             }
             .into_row();
