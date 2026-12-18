@@ -78,6 +78,26 @@ fn text(pieces: &[Piece]) -> String {
     out
 }
 
+/// A claim as the tests read it: path, range, stance and replacement text.
+type Read = (String, u64, u64, Stance, String);
+
+/// Every claim in round `round`'s own map shard of `observer`.
+fn shard_claims(root: &Path, summary: &Value, round: u64, observer: &Digest) -> Vec<Read> {
+    let plan = Digest::from_hex(get_str(summary, "plan").unwrap()).unwrap();
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let bytes = store.read_shard(&plan, Phase::Map, round, observer).unwrap().unwrap();
+    let edits = Shard::from_bytes(&bytes).unwrap().edits.unwrap();
+    edits
+        .claims
+        .iter()
+        .map(|claim| {
+            let file = &edits.files[usize::try_from(claim.file).unwrap()];
+            let path = String::from_utf8_lossy(&file.path).into_owned();
+            (path, claim.lo, claim.hi, claim.stance, text(&claim.pieces))
+        })
+        .collect()
+}
+
 /// Every claim in round `round`'s own map shards on the file ending in
 /// `suffix`: its range, stance and replacement text.
 fn round_claims(
@@ -86,18 +106,13 @@ fn round_claims(
     round: u64,
     suffix: &str,
 ) -> Vec<(u64, u64, Stance, String)> {
-    let plan = Digest::from_hex(get_str(summary, "plan").unwrap()).unwrap();
     let basis =
         BasisRoot::from_bytes(&fs::read(root.join("store").join("basis.1")).unwrap()).unwrap();
-    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
     let mut out = Vec::new();
     for observer in basis.observers {
-        let bytes = store.read_shard(&plan, Phase::Map, round, &observer).unwrap().unwrap();
-        let edits = Shard::from_bytes(&bytes).unwrap().edits.unwrap();
-        for claim in &edits.claims {
-            let file = &edits.files[usize::try_from(claim.file).unwrap()];
-            if file.path.ends_with(suffix.as_bytes()) {
-                out.push((claim.lo, claim.hi, claim.stance, text(&claim.pieces)));
+        for (path, lo, hi, stance, text) in shard_claims(root, summary, round, &observer) {
+            if path.ends_with(suffix) {
+                out.push((lo, hi, stance, text));
             }
         }
     }
@@ -209,4 +224,160 @@ fn wp262_last_round_with_a_refused_opening_publishes_nothing() {
     assert_ne!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     assert!(!patch.contains("acme"), "{patch}");
+}
+
+// A8-style gate reader (WP-250): `main.cpp` reads `moved_remark` through a
+// read-only header that no edit can requalify, so its first image does not
+// parse. The gate pins `moved_remark` and freezes `main.cpp`, and from then
+// on the round withholds its claims (it reads as a failed map).
+const RO_H: &str = "#pragma once
+namespace legacy {
+namespace remarks {
+struct P { int v; };
+}
+}
+";
+
+const USE_H: &str = "#pragma once
+inline int use_it() { return remarks::moved_remark(); }
+";
+
+const API_H: &str = "#pragma once
+namespace legacy {
+namespace remarks {
+inline int moved_remark() { return 4; }
+}
+}
+";
+
+// Only `main.cpp` (which defines `IN_R`) reads this header's code. Once
+// `main.cpp` is frozen, S8 keeps what it names (`rhold()`, `rlater()`,
+// `stay_h()`), so its opening's `#if 1` envelope is mixed (`RTag` moves) and
+// `main.cpp` refuses that opening in every later round, the shipped one
+// included: its pins never reach the fold. `Base` still moves in its plan, so
+// its session certifies `::acme::Base` in `stay_h()` in those rounds.
+const SHARED_H: &str = "#pragma once
+#ifdef IN_R
+namespace legacy {
+#if 1
+struct RTag {};
+inline int rhold() { return 7; }
+#endif
+inline int rlater() { return 1; }
+}
+namespace legacy { struct Base { int v = 1; }; }
+namespace legacy { inline int stay_h() { Base b; return b.v - 1; } }
+#endif
+";
+
+const TOOLS_H: &str = "#pragma once
+namespace legacy {
+namespace tools {
+inline int tool() { return 2; }
+}
+}
+";
+
+const READER: &str = "#define IN_R
+#include \"dep/ro.h\"
+#include \"api.h\"
+#include \"h.h\"
+using namespace legacy;
+using namespace legacy::remarks;
+#include \"dep/use.h\"
+int main() { return (use_it() == 4 && rhold() == 7 && rlater() == 1 && stay_h() == 0) ? 0 : 1; }
+";
+
+const OTHER: &str = "#include \"api.h\"
+#include \"h.h\"
+#include \"tools.h\"
+int z() { return legacy::remarks::moved_remark() + legacy::tools::tool(); }
+";
+
+/// `migrate run` over `files` with the units `tus` and no policy; the
+/// summary.
+fn run_units(root: &Path, files: &[(&str, &str)], tus: &[&str]) -> Value {
+    let src = root.join("src");
+    fs::create_dir_all(src.join("dep")).unwrap();
+    for (path, text) in files {
+        fs::write(src.join(path), text).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), tus);
+    let policy = root.join("policy.txt");
+    fs::write(&policy, "").unwrap();
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb.as_path()),
+        ("--owned", &src),
+        ("--readonly", &src.join("dep")),
+        ("--policy", &policy),
+        ("--store", &root.join("store")),
+        ("--patch", &root.join("final.patch")),
+        ("--vfs", &root.join("vfs.json")),
+        ("--declared", &root.join("declared.decl")),
+        ("--summary", &root.join("summary.json")),
+        ("--relative-to", &src),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "migrate run: {out}\n{err}");
+    json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap()
+}
+
+/// A converged run whose shipped round has a refused opening: in a reader
+/// that the publication gate withholds. That reader's session certifies
+/// `::acme::Base` in the shipped round against its own plan, and none of its
+/// claims reach the patch. The others' image publishes and compiles.
+#[test]
+fn wp262_withheld_reader_refuses_an_opening_in_the_shipped_round() {
+    let root = test_root("wp262-withheld-reader");
+    let summary = run_units(
+        &root,
+        &[
+            ("dep/ro.h", RO_H),
+            ("dep/use.h", USE_H),
+            ("api.h", API_H),
+            ("h.h", SHARED_H),
+            ("tools.h", TOOLS_H),
+            ("main.cpp", READER),
+            ("other.cpp", OTHER),
+        ],
+        &["main.cpp", "other.cpp"],
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let Some(Value::Array(frozen)) = get_field(&summary, "frozen_observers") else {
+        panic!("{summary:?}")
+    };
+    assert_eq!(frozen.len(), 1, "{summary:?}");
+    assert_eq!(get_str(&frozen[0], "cause"), Some("verify_rejected"), "{summary:?}");
+    assert!(get_str(&frozen[0], "main_path").unwrap().ends_with("/main.cpp"), "{summary:?}");
+    let reader = Digest::from_hex(get_str(&frozen[0], "observer").unwrap()).unwrap();
+    let last = rounds(&summary).len() as u64;
+    assert!(last >= 2, "{summary:?}");
+    let shipped = shard_claims(&root, &summary, last, &reader);
+    // The withheld reader refuses `h.h`'s opening in the shipped round, and its
+    // session certifies `stay_h()`'s `Base` there.
+    let refused = |c: &&Read| c.0.ends_with("/h.h") && c.3 == Stance::Refuse;
+    assert!(shipped.iter().any(|c| refused(&c)), "{shipped:?}");
+    let base = SHARED_H.find("{ Base b;").unwrap() as u64 + 2;
+    let certificate = shipped.iter().find(|c| c.0.ends_with("/h.h") && c.1 == base);
+    assert!(
+        certificate.is_some_and(|c| c.3 == Stance::Replace && c.4 == "::acme::Base"),
+        "{shipped:?}"
+    );
+    // None of its claims is published: no file only it edits changes, and its
+    // certified spelling is nowhere in the patch.
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("::acme::Base"), "{patch}");
+    assert!(!patch.contains("--- h.h") && !patch.contains("--- main.cpp"), "{patch}");
+    assert!(patch.contains("+namespace acme {\n namespace tools {"), "{patch}");
+    assert!(patch.contains("acme::tools::tool()"), "{patch}");
+    wp343_compile_image(
+        "wp262-withheld-reader",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["main.cpp", "other.cpp"],
+        &patch,
+    );
 }

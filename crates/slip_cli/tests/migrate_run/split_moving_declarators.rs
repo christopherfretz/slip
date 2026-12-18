@@ -159,8 +159,8 @@ int main() {
     // (`spec/migrate.md` §11.13), so only the declarators it cannot certify
     // there defer.
     assert!(
-        get_u64(&rounds[0], "lookup_retries").is_some_and(|n| n >= 1),
-        "IO declarators defer in round 1: {summary:?}"
+        get_u64(&rounds[0], "lookup_retries") == Some(2),
+        "two IO declarators defer in round 1: {summary:?}"
     );
     assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
     // Every IO declarator moved to acme::yaml::IO (value-return uses unrooted).

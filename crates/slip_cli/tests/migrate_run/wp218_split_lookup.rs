@@ -207,15 +207,17 @@ fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
     // The lookups need Kiln's in-place session, which answers in a round with
     // a refused opening (`spec/migrate.md` §11.13). `legacy::sys` splits
     // (`keep()` stays) and `use()` nominates `sys::fs` by a relative
-    // directive, so Kiln refuses that session (`DirectiveNomination`) and the
-    // lookups fail and retry.
+    // directive, so Kiln refuses that session (`DirectiveNomination`): the
+    // three split lookups (`detail::f`, `S` and `sys::g`) fail in round 1 and
+    // retry once. `legacy::other` moves on its own and publishes.
     let root = test_root("wp218-opening-retry-once");
     let main_src = format!(
         "#include \"memory.h\"\n{MOVE}\
 namespace legacy {{ namespace sys {{ namespace fs {{ int h() {{ return 0; }} }} int g() {{ return 0; }} }} }}\n\
 namespace legacy {{ namespace sys {{ int keep() {{ return 0; }} }} }}\n\
+namespace legacy {{ namespace other {{ int z() {{ return 0; }} }} }}\n\
 int use() {{ using namespace sys::fs; return h(); }}\n\
-int main() {{ return detail::f(S{{}}) - 1 + marker_9 + sys::g() + sys::keep() + use(); }}\n"
+int main() {{ return detail::f(S{{}}) - 1 + marker_9 + sys::g() + sys::keep() + use() + legacy::other::z(); }}\n"
     );
     let summary = run_with_options(
         &root,
@@ -226,12 +228,22 @@ int main() {{ return detail::f(S{{}}) - 1 + marker_9 + sys::g() + sys::keep() + 
         &[],
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert!(get_u64(&rounds[0], "lookup_retries").is_some_and(|n| n >= 2), "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(3), "{summary:?}");
     assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
-    assert!(get_u64(&rounds[1], "pins_added").is_some_and(|n| n >= 3), "{summary:?}");
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    assert_eq!(get_u64(&rounds[1], "pins_added"), Some(4), "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(!patch.contains("+namespace acme::detail"), "{patch}");
+    assert!(patch.contains("+namespace acme { namespace other {"), "{patch}");
+    assert!(patch.contains("+ acme::other::z(); }"), "{patch}");
+    wp343_compile_image(
+        "wp218-opening-retry-once",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
 }
 
 /// The same repeated opening refusal without the session refusal: Kiln's

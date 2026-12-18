@@ -4835,6 +4835,11 @@ back to its earlier route: the judge offer, or the refusal and its pins.
 paired-mover pins (§11.5). This argument does not need them for soundness
 either, but lifting each one is a separate measurement.
 
+A converged run can still ship a round in which a reader refuses an opening:
+a reader the publication gate withholds. Its session answers for its own plan
+in that round, and none of its claims reach the reduce, the image or the
+patch (`wp262_withheld_reader_refuses_an_opening_in_the_shipped_round`).
+
 Tests (`crates/slip_cli/tests/migrate_run/wp262_retained_partition.rs`):
 `wp262_*`, and `wp218_repeated_opening_refusal_session_certifies_the_lookups`
 (`wp218_split_lookup.rs`). The lookup-retry cap keeps its test with a Kiln
