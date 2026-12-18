@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use kiln_driver::{AssumedObservedArms, SkippedDefinitionKind, WaivedArmTarget};
 use slip_kiln::observed_arms::{Arm, ArmKind, canonical, inactive};
-use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions};
+use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions, PlacementOptions};
 use slip_kiln::tree::Tree;
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::Phase;
@@ -300,7 +300,10 @@ fn kiln_skipped_definition_credit_canonicalizes_and_checks_across_commands() {
     options.pp_record = true;
     let ok_obs = tree.observer("ok.cpp", "c++20", &[]);
     let (shard, arms) = parse_observer_with(&ok_obs, Phase::Map, 0, options, |unit| {
-        let answer = unit.external_macro_neutrality_with_a6("MY_EXPORT");
+        let answer = unit.external_macro_neutrality(
+            "MY_EXPORT",
+            &PlacementOptions::off().with_a6_observed_configurations(true),
+        );
         assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{answer:?}");
         assert!(
             answer.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS),

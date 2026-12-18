@@ -31,8 +31,8 @@ use kiln_pp::{PpRecord, RecordFlags};
 use kiln_source::{FileId, Loc, SourceManager};
 
 pub use kiln_driver::{
-    AssumedObservedArms, Placement, PlacementAssumptions, PlacementHazard, PlacementReason,
-    SkippedDefinitionKind, WaivedArmTarget,
+    AssumedObservedArms, MacroNameStatus, Placement, PlacementAssumptions, PlacementHazard,
+    PlacementReason, SkippedDefinitionKind, WaivedArmTarget,
 };
 
 use crate::Unit;

@@ -35,7 +35,9 @@ use crate::openings::{
     PlacementRefusal,
 };
 use kiln_driver::{
-    AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions, PlacementReason,
+    A7PasteProductPolicy, AssumedObservedArms, AssumedPasteProducts,
+    ExternalMacroNeutralityEvidence, MacroNameStatus, MacroNameStatusEvidence,
+    PlacementAssumptions, PlacementReason,
 };
 
 /// What the front end of [`parse_observer_with`] keeps beyond what the
@@ -98,12 +100,13 @@ pub struct PlacementPolicy<'a> {
     pub checks: Option<crate::placement_checks::Policy<'a>>,
 }
 
-/// Complete A5 sets observed during a provisional planning pass, the A8
-/// answers and multi-cut edits discovered with them, and the step-7 findings
-/// that admitted A8 answers of a checked plan carry as waived records.
+/// Complete A5 and A7 sets observed during a provisional planning pass, the
+/// A8 answers and multi-cut edits discovered with them, and the step-7
+/// findings that admitted A8 answers of a checked plan carry as waived records.
 #[derive(Debug, Default)]
 pub struct PlacementDiscovery {
     pub names: BTreeSet<String>,
+    pub paste_products: BTreeSet<String>,
     pub unknown: u64,
     pub checks: crate::placement_checks::Checks,
     pub groups: BTreeSet<crate::placement_checks::Group>,
@@ -753,6 +756,7 @@ impl<'r> Unit<'r> {
                 key,
                 &answer.assumed_external_macros,
                 &answer.assumed_observed_arms,
+                &answer.assumed_paste_products,
             ) {
                 // Kiln admitted it: the refusal is Slip's arm policy.
                 return Err(PlacementRefusal::ArmsUnclosed);
@@ -944,36 +948,22 @@ impl<'r> Unit<'r> {
         self.placement.unwrap_or(&OFF)
     }
 
-    /// Records the dependency names relied on by one Kiln answer.
-    pub fn record_placement_macros(&self, macros: &AssumedExternalMacros) {
-        self.record_placement_macros_with(self.placement_options(), macros);
-    }
-
-    fn record_placement_macros_with(
-        &self,
-        options: &PlacementOptions,
-        macros: &AssumedExternalMacros,
-    ) {
-        if !matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll) {
-            return;
-        }
-        let mut evidence =
-            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match macros {
-            AssumedExternalMacros::None => {}
-            AssumedExternalMacros::Known(names) => evidence.names.extend(names.iter().cloned()),
-            AssumedExternalMacros::Unknown => evidence.unknown += 1,
-        }
-    }
-
-    /// Records the provisional certificate or checks its closed arm set.
+    /// Records a provisional certificate or checks it against the closed policy.
     pub fn certify_placement(
         &self,
         keys: impl FnOnce() -> Vec<Digest>,
         macros: &AssumedExternalMacros,
         arms: &AssumedObservedArms,
+        products: &AssumedPasteProducts,
     ) -> bool {
-        self.check_placement(self.placement_options(), self.placement_checks, keys, macros, arms)
+        self.check_placement(
+            self.placement_options(),
+            self.placement_checks,
+            keys,
+            macros,
+            arms,
+            products,
+        )
     }
 
     fn check_placement(
@@ -983,27 +973,57 @@ impl<'r> Unit<'r> {
         keys: impl FnOnce() -> Vec<Digest>,
         macros: &AssumedExternalMacros,
         arms: &AssumedObservedArms,
+        products: &AssumedPasteProducts,
     ) -> bool {
-        self.record_placement_macros_with(options, macros);
-        if policy.is_none() {
+        if let Some(names) = products.known() {
+            match &options.a7 {
+                A7PasteProductPolicy::DiscoverAll => {}
+                A7PasteProductPolicy::Allowlist(allowed) if names.is_subset(allowed) => {}
+                _ => return false,
+            }
+        }
+        let discover_a5 = matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll);
+        let discover_a7 = matches!(options.a7, A7PasteProductPolicy::DiscoverAll);
+        if policy.is_none() && !discover_a5 && !discover_a7 {
             return arms.is_none();
         }
-        let keys = keys();
         let mut evidence =
             self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::placement_checks::admit(self, policy, &mut evidence.checks, &keys, macros, arms)
+        if discover_a5 {
+            match macros {
+                AssumedExternalMacros::None => {}
+                AssumedExternalMacros::Known(names) => evidence.names.extend(names.iter().cloned()),
+                AssumedExternalMacros::Unknown => evidence.unknown += 1,
+            }
+        }
+        if discover_a7 && let Some(names) = products.known() {
+            evidence.paste_products.extend(names.iter().cloned());
+        }
+        let Some(policy) = policy else { return arms.is_none() };
+        crate::placement_checks::admit(
+            self,
+            *policy,
+            &mut evidence.checks,
+            &keys(),
+            macros,
+            arms,
+            products,
+        )
     }
 
-    /// Returns the A5 dependencies gathered by the provisional map.
+    /// Returns the dependencies gathered by the provisional map.
     pub fn take_placement_discovery(&self) -> PlacementDiscovery {
         let mut evidence =
             self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         std::mem::take(&mut *evidence)
     }
 
-    /// Checks one external macro in this command under the observed-configuration
-    /// assumption. The caller closes the evidence over the full database.
-    pub fn external_macro_neutrality_with_a6(&self, name: &str) -> ExternalMacroNeutralityEvidence {
+    /// The caller closes the returned macro and placement evidence over the database.
+    pub fn external_macro_neutrality(
+        &self,
+        name: &str,
+        options: &PlacementOptions,
+    ) -> ExternalMacroNeutralityEvidence {
         let Some(record) = self.pp_record else {
             return ExternalMacroNeutralityEvidence {
                 verdict: ExternalMacroNeutrality::Unknown(
@@ -1011,17 +1031,34 @@ impl<'r> Unit<'r> {
                 ),
                 assumptions: PlacementAssumptions::NONE,
                 assumed_observed_arms: AssumedObservedArms::None,
-                assumed_paste_products: kiln_driver::AssumedPasteProducts::None,
+                assumed_paste_products: AssumedPasteProducts::None,
                 unknown_provenance: vec![],
             };
         };
         kiln_driver::external_macro_neutrality_with_options(
-            self.ast,
-            self.sm,
-            record,
-            name,
-            &PlacementOptions::off().with_a6_observed_configurations(true),
+            self.ast, self.sm, record, name, options,
         )
+    }
+
+    /// Command-local absence proofs in the requested order.
+    pub fn macro_name_status(
+        &self,
+        names: &[&str],
+        options: &PlacementOptions,
+    ) -> Vec<MacroNameStatusEvidence> {
+        let Some(record) = self.pp_record else {
+            return vec![
+                MacroNameStatusEvidence {
+                    verdict: MacroNameStatus::Unknown(
+                        kiln_driver::UnknownNeutralityReason::IncompleteRecord
+                    ),
+                    assumptions: PlacementAssumptions::NONE,
+                    assumed_observed_arms: AssumedObservedArms::None,
+                };
+                names.len()
+            ];
+        };
+        kiln_driver::macro_name_status(self.ast, self.sm, record, names, options)
     }
 }
 

@@ -468,13 +468,21 @@ pub struct MigrateSurveyArgs {
     pub run: RunArgs,
 }
 
+/// Placement evidence to request for a closed migration database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MigratePlacement {
+    Strict,
+    MacroAndArms,
+    PasteProducts,
+}
+
 /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
 /// Never accepts `--write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
-    pub placement_assumptions: bool,
+    pub placement: MigratePlacement,
     pub from: OsString,
     pub to: OsString,
     pub owned: Vec<PathBuf>,
@@ -614,6 +622,7 @@ const FLAGS: &[&str] = &[
     "--strict-patterns",
     "--closed-world",
     "--placement-assumptions",
+    "--placement-paste-products",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1470,6 +1479,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--plan",
         "--closed-world",
         "--placement-assumptions",
+        "--placement-paste-products",
         "--db",
         "--from",
         "--to",
@@ -1531,7 +1541,13 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
-        placement_assumptions: values.flag("--placement-assumptions"),
+        placement: if values.flag("--placement-paste-products") {
+            MigratePlacement::PasteProducts
+        } else if values.flag("--placement-assumptions") {
+            MigratePlacement::MacroAndArms
+        } else {
+            MigratePlacement::Strict
+        },
         from,
         to,
         owned,

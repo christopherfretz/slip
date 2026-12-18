@@ -163,6 +163,118 @@ fn placement_a6_rechecks_the_qualified_member_facts() {
     assert_a6_arm_closure(false, true, true, conditional);
 }
 
+/// WP-224, A7 end to end with a gtest-like paste (`suite##_##name##_Test`).
+/// The pasted class name is Kiln's A7 receipt. It is allowed only when
+/// Kiln's `macro_name_status` answers `Absent` in every command, including
+/// `other.cpp`, which never enters `edit.cpp`. Then the cut is admitted on
+/// A7, the edit is published and every configuration compiles on the image.
+/// One command that defines the product, on its command line or in its
+/// text, refuses it for the whole database; without the opt-in the summary
+/// has no `a7` section and nothing relies on A7.
+#[test]
+fn placement_a7_requires_paste_product_absence_in_every_command() {
+    let root = test_root("placement-a7");
+    let source = root.join("edit.cpp");
+    let other = root.join("other.cpp");
+    let db = root.join("compile_commands.json");
+    let policy = root.join("policy");
+    fs::write(
+        &source,
+        "#define WP224_CLASS_NAME_(suite, name) suite##_##name##_Test\n\
+         #define WP224_TEST(suite, name) struct WP224_CLASS_NAME_(suite, name) { int n; }\n\
+         WP224_TEST(Paste, Works);\n\
+         namespace legacy {\nint move() { return 1; }\nnamespace {\n\
+         int stay() { return 2; }\nint other() { return 3; }\n}\n}\n\
+         int main() { return legacy::move() + legacy::stay() + legacy::other() - 6; }\n",
+    )
+    .unwrap();
+    fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\n").unwrap();
+    let product = "Paste_Works_Test";
+
+    for (label, a7, flag, defines, allowed) in [
+        ("absent", true, None, false, true),
+        ("command-line", true, Some("-DPaste_Works_Test=17"), false, false),
+        ("defining-command", true, None, true, false),
+        ("off", false, None, false, false),
+    ] {
+        let text = if defines { "#define Paste_Works_Test 1\n" } else { "" };
+        fs::write(&other, format!("{text}int unrelated();\n")).unwrap();
+        write_commands(&root, &db, [(source.as_path(), None), (other.as_path(), flag)]);
+        let store = root.join(format!("{label}-store"));
+        let summary = root.join(format!("{label}-summary.json"));
+        let patch = root.join(format!("{label}.patch"));
+        let vfs = root.join(format!("{label}-vfs.json"));
+        let mut args = os(&[
+            "migrate",
+            "run",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "-j",
+            "1",
+            "--closed-world",
+            "--placement-assumptions",
+        ]);
+        for (flag, path) in [
+            ("--db", db.as_path()),
+            ("--owned", root.as_ref()),
+            ("--policy", policy.as_path()),
+            ("--store", store.as_path()),
+            ("--summary", summary.as_path()),
+            ("--patch", patch.as_path()),
+            ("--vfs", vfs.as_path()),
+        ] {
+            args.extend([flag.into(), path.as_os_str().to_owned()]);
+        }
+        if a7 {
+            args.push("--placement-paste-products".into());
+        }
+        let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+        assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
+        let report = json::parse(&fs::read(summary).unwrap()).unwrap();
+        let assumptions = get_field(&report, "assumptions").unwrap();
+        let used_a7 = get_field(&report, "rounds").unwrap().as_array().unwrap().iter().any(|r| {
+            get_field(r, "placement_assumptions")
+                .is_some_and(|used| get_field(used, "A7-paste-products").is_some())
+        });
+        assert_eq!(used_a7, allowed, "{label}: {}", json::write_pretty(&report).unwrap());
+        let patch = fs::read_to_string(patch).unwrap_or_default();
+        if allowed {
+            assert!(patch.contains("acme::move()"), "{label}: {patch}");
+            assert!(patch.contains("namespace legacy { namespace {"), "{label}: {patch}");
+        }
+        // Whatever moved, every configuration compiles on the image.
+        for (file, flag) in [(&source, None), (&other, flag)] {
+            let mut clang = oracle::oracle().compile();
+            clang.args(["-std=c++17", "-fsyntax-only"]).args(flag);
+            if vfs.is_file() {
+                clang.arg("-ivfsoverlay").arg(&vfs);
+            }
+            let out = clang.arg(file).output().unwrap();
+            assert!(out.status.success(), "{label}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        let Some(a7_report) = get_field(assumptions, "a7") else {
+            assert!(!a7, "{label}: {assumptions:?}");
+            continue;
+        };
+        assert!(a7, "{label}: A7 off writes no a7 section: {a7_report:?}");
+        let rows = |key| get_field(a7_report, key).unwrap().as_array().unwrap();
+        assert_eq!(get_field(a7_report, "enabled"), Some(&Value::Bool(true)));
+        let receipt = rows("discovered").iter().find(|row| get_str(row, "name") == Some(product));
+        let receipt = receipt.unwrap_or_else(|| panic!("{label}: {a7_report:?}"));
+        assert_eq!(get_field(receipt, "observers").unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(rows("allowed").contains(&Value::Str(product.to_owned())), allowed);
+        let veto = rows("refused").iter().find(|row| get_str(row, "name") == Some(product));
+        assert_eq!(veto.is_some(), !allowed, "{label}: {a7_report:?}");
+        if let Some(veto) = veto {
+            let reason = get_str(veto, "reason").unwrap();
+            let kind = if defines { "Defined" } else { "CommandLine" };
+            assert!(reason.starts_with("present:") && reason.contains(kind), "{label}: {reason}");
+        }
+    }
+}
+
 /// Both commands read the same header and cut. The active command executes the
 /// scope-changing macro redefinition, which Kiln refuses even with A6 enabled.
 fn assert_a6_arm_closure(

@@ -421,8 +421,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         && !selected.is_empty()
         && selected.len() == plan.observers.len()
         && tracks.iter().all(|track| track.round0_status == Status::Ok);
-    let mut placement_report =
-        placement::Report::new(a.placement_assumptions, complete_placement_population);
+    let mut placement_report = placement::Report::new(a.placement, complete_placement_population);
     let mut fact_placement = placement::Prepared::default();
     let mut qualified_surveys = None;
     let mut survey_round = 0;
@@ -799,6 +798,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         "a4_guard_reentry" => "A4-guard-reentry",
                         "a6_observed_configurations" => "A6-observed-configurations",
                         "a8_observed_unit" => "A8-observed-unit",
+                        "a7_paste_products" => "A7-paste-products",
                         _ => name,
                     };
                     *placement_assumptions.entry(tag.to_owned()).or_insert(0) += c.value;

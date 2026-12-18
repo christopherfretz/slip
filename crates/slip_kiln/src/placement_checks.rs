@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub use kiln_driver::WitnessOpening;
 use kiln_driver::{
-    AssumedExternalMacros, AssumedObservedArms, InstanceKey, ObservedObligation, ObservedPlacement,
-    PlacementHazard, PlacementHazardArm, PlacementSite,
+    AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, InstanceKey,
+    ObservedObligation, ObservedPlacement, PlacementHazard, PlacementHazardArm, PlacementSite,
 };
 use kiln_source::{FileId, Loc};
 use slip_model::Digest;
@@ -27,6 +27,7 @@ use crate::observed_arms::{self, Arm};
 #[derive(Debug, Default)]
 pub struct Check {
     pub names: BTreeSet<String>,
+    pub paste_products: BTreeSet<String>,
     pub arms: BTreeSet<Arm>,
     pub incomplete: bool,
     /// A fleet answer (step 7) was given for this key; `names`, `arms` and
@@ -369,13 +370,13 @@ fn bind_file(unit: &Unit<'_>, enc: &mut Encoder, file: FileId) -> Option<()> {
 
 pub(crate) fn admit(
     unit: &Unit<'_>,
-    policy: Option<&Policy<'_>>,
+    policy: Policy<'_>,
     observed: &mut Checks,
     keys: &[Digest],
     macros: &AssumedExternalMacros,
     arms: &AssumedObservedArms,
+    products: &AssumedPasteProducts,
 ) -> bool {
-    let Some(policy) = policy else { return arms.is_none() };
     let arms = observed_arms::canonical(unit, arms);
     match policy {
         Policy::Discover => {
@@ -388,6 +389,9 @@ pub(crate) fn admit(
                         check.names.extend(names.iter().cloned());
                     }
                     AssumedExternalMacros::Unknown => check.incomplete = true,
+                }
+                if let Some(products) = products.known() {
+                    check.paste_products.extend(products.iter().cloned());
                 }
                 if let Some(arms) = &arms {
                     check.arms.extend(arms.iter().cloned());
@@ -456,47 +460,48 @@ mod tests {
             let empty_allowlist = Allowlist::new();
             assert!(!admit(
                 unit,
-                Some(&Policy::Checked(&Closed {
-                    arms: empty_allowlist.clone(),
-                    ..Closed::default()
-                })),
+                Policy::Checked(&Closed { arms: empty_allowlist.clone(), ..Closed::default() }),
                 &mut checks,
                 &[key],
                 &AssumedExternalMacros::None,
                 &waived,
+                &AssumedPasteProducts::None,
             ));
 
             // Allowlist has the arm under a different key only -> refused.
             let wrong_key = Allowlist::from([(other_key, canonical_arms.clone())]);
             assert!(!admit(
                 unit,
-                Some(&Policy::Checked(&Closed { arms: wrong_key.clone(), ..Closed::default() })),
+                Policy::Checked(&Closed { arms: wrong_key.clone(), ..Closed::default() }),
                 &mut checks,
                 &[key],
                 &AssumedExternalMacros::None,
                 &waived,
+                &AssumedPasteProducts::None,
             ));
 
             // Allowlist has the key with an empty arm set -> refused.
             let missing_arm = Allowlist::from([(key, BTreeSet::new())]);
             assert!(!admit(
                 unit,
-                Some(&Policy::Checked(&Closed { arms: missing_arm.clone(), ..Closed::default() })),
+                Policy::Checked(&Closed { arms: missing_arm.clone(), ..Closed::default() }),
                 &mut checks,
                 &[key],
                 &AssumedExternalMacros::None,
                 &waived,
+                &AssumedPasteProducts::None,
             ));
 
             // Allowlist covers the arm for `key` -> admitted.
             let matching = Allowlist::from([(key, canonical_arms)]);
             assert!(admit(
                 unit,
-                Some(&Policy::Checked(&Closed { arms: matching.clone(), ..Closed::default() })),
+                Policy::Checked(&Closed { arms: matching.clone(), ..Closed::default() }),
                 &mut checks,
                 &[key],
                 &AssumedExternalMacros::None,
                 &waived,
+                &AssumedPasteProducts::None,
             ));
         })
         .unwrap();
