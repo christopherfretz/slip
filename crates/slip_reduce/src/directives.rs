@@ -42,7 +42,10 @@
 //!   no prior direct member recorded. The nested sample is capped independently;
 //!   a truncated sample without a stayer cannot establish the old view.
 //!   Kiln's witnesses decide such a directive first (WP-255): where the movers'
-//!   view precedes it and, in every observer, Kiln's exact list shows that every
+//!   view precedes it (a moving direct member before it, or, WP-266, a moving
+//!   member below the nominee, no stayer in the nested sample, and that sample
+//!   whole or no stayer declared below the nominee)
+//!   and, in every observer, Kiln's exact list shows that every
 //!   lookup through it found a declaration that moves, it is retargeted (it then
 //!   names only the movers' part, which is all any lookup used). Otherwise (a
 //!   stayer or unkeyed declaration found through it, or a list Kiln cannot give
@@ -140,6 +143,7 @@ pub fn decide(
     let mut nested_stayer_seen = false;
     let mut prior_stayer_in_all = true;
     let mut missing_nested_view = false;
+    let mut nested_view = true;
     let (direct, nested) = ns_stays(first.nominated);
     for s in seen {
         for k in s.reached {
@@ -161,6 +165,13 @@ pub fn decide(
         prior_stayer_in_all &= prior_stayer;
         missing_nested_view |=
             !prior_stayer && (s.nested_mover_without_prior_member || s.has_more_before_nested);
+        // WP-266: the movers' view through a nested namespace: a mover below the nominee
+        // is declared before the directive, so its opening of the nominee precedes it,
+        // and no stayer is (none in the sample, and none unsampled: the sample is whole
+        // or no stayer is declared below the nominee).
+        nested_view &= !prior_stayer
+            && (!s.has_more_before_nested || !nested)
+            && s.before_nested_sample.iter().any(|k| !stays(k));
     }
     let block = seen.iter().any(|s| s.block);
     let stayer_seen = stay || before_unkeyed || sample_stay;
@@ -177,7 +188,7 @@ pub fn decide(
         // exactly) refuse, pinning the moving declarations found through it.
         let all_move =
             seen.iter().all(|s| matches!(s.witnesses, Witnesses::Exact { all_move: true }));
-        return if view && all_move {
+        return if (view || nested_view) && all_move {
             DirectiveAfter::Retarget
         } else {
             DirectiveAfter::RefuseVisibility
@@ -745,6 +756,32 @@ mod tests {
         s.nested_mover_without_prior_member = true;
         s.witnesses = all_move;
         assert_eq!(decide(&[s], false, false, &stays, &none_below), RefuseVisibility);
+        // WP-266 (`Atomic.cpp`): a mover below the nominee declared before it is the
+        // movers' view, with all-moving witnesses: retarget. Inexact or staying
+        // witnesses still refuse.
+        let below = [k(2)];
+        s.before_nested_sample = &below;
+        assert_eq!(decide(&[s], false, false, &stays, &none_below), Retarget);
+        for other in [one_stays, Witnesses::Unknown] {
+            let mut o = s;
+            o.witnesses = other;
+            assert_eq!(decide(&[o], false, false, &stays, &none_below), RefuseVisibility);
+        }
+        // Not when a stayer below the nominee is declared before it: the old view is
+        // there (a pair), or might be, past a truncated sample.
+        let with_stayer = [k(2), k(9)];
+        let mut t = s;
+        t.before_nested_sample = &with_stayer;
+        assert_ne!(decide(&[t], false, false, &stays, &none_below), Retarget);
+        let eight = [k(2), k(3), k(4), k(5), k(6), k(7), k(8), k(10)];
+        let mut t = s;
+        t.before_nested_sample = &eight;
+        t.has_more_before_nested = true;
+        assert_eq!(decide(&[t], false, false, &stays, &nested), RefuseVisibility);
+        // Every observer needs it.
+        let mut bare = s;
+        bare.before_nested_sample = &none;
+        assert_eq!(decide(&[s, bare], false, false, &stays, &none_below), RefuseVisibility);
         // Outside the refusal arm the witnesses change nothing: a reached stayer
         // pairs it, whatever Kiln says.
         let mut s = seen(&legacy, &both, &both);

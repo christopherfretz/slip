@@ -762,7 +762,11 @@ keyless name. `09` §7:
   supplies no opening witness and fails closed. WP-255: before refusing,
   U1 reads Kiln's witnesses of the directive (kind 21 `witnesses`, Kiln
   `spec/ast.md` §18.16.7). When the movers' view precedes the directive
-  and, in every observer, Kiln's list is exact and every declaration it
+  (a moving direct member of the nominee is declared before it, or, WP-266,
+  a moving member below the nominee is, with no stayer below it in the
+  nested sample and that sample whole or no stayer declared below the
+  nominee corpus-wide: the mover's opening of the nominee precedes the
+  directive) and, in every observer, Kiln's list is exact and every declaration it
   found through the directive is on the movers' side under the converged
   stay set (a key that moves; a namespace with a mover and no stayer in
   it or below it), the directive is retargeted: every lookup through it

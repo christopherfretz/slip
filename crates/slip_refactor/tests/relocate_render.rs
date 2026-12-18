@@ -16093,6 +16093,70 @@ static_assert(ls::f() == 7);
     wp319_assert_directive_visibility_refused(&done, source);
 }
 
+/// WP-266 (`Atomic.cpp`): the nominee's only opening before the directive holds a
+/// nested namespace, so no direct member gives the movers' view; the moving member
+/// below it declared before the directive does. Kiln's exact witnesses show that
+/// every lookup through it (the definitions' `sys::` qualifiers, the call) found a
+/// declaration that moves: retargeted, and the image compiles and runs as the
+/// pre-image does (it was refused before).
+#[test]
+fn wp266_a_nested_movers_view_retargets_on_exact_moving_witnesses() {
+    let header = "#pragma once
+namespace legacy { namespace sys { constexpr int cas(int v) { return v; } int fence(); } }
+";
+    let source = "#include \"atomic.h\"
+using namespace legacy;
+int sys::fence() { return sys::cas(3) - 3; }
+int main() { return sys::fence(); }
+";
+    let files = [
+        ("atomic.h", header),
+        ("use.cpp", source),
+        ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
+    ];
+    let done = converge(
+        "wp266_nested_view",
+        &files,
+        &[("use.cpp", &[]), ("other.cpp", &[])],
+        "stay legacy::other::stays",
+    );
+    assert!(done.stays("legacy::other::stays"), "{}", done.summary());
+    assert!(!done.stays("legacy::sys::fence()"), "{}", done.summary());
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && e.clang_ok, "{}", done.summary());
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("\nusing namespace ::acme;\n"), "{image}");
+    assert!(!image.contains("using namespace legacy;"), "{image}");
+    assert_eq!(case_exits(&done, &["use.cpp"]), (Some(0), Some(0)));
+}
+
+/// WP-266 review attack: a member below the nominee that stays is declared before
+/// the directive, so the old nomination still names it there: the nested movers'
+/// view does not retarget the directive (it keeps naming the stayers' part).
+#[test]
+fn wp266_a_nested_stayer_before_the_directive_keeps_the_old_nomination() {
+    let header = "#pragma once
+namespace legacy { namespace sys {
+constexpr int cas(int v) { return v; }
+constexpr int keep() { return 0; }
+int fence();
+} }
+";
+    let source = "#include \"atomic.h\"
+using namespace legacy;
+int sys::fence() { return sys::cas(3) - 3 + sys::keep(); }
+int main() { return sys::fence(); }
+";
+    let files = [("atomic.h", header), ("use.cpp", source)];
+    let done =
+        converge("wp266_nested_stayer", &files, &[("use.cpp", &[])], "stay legacy::sys::keep()");
+    assert!(done.stays("legacy::sys::keep()"), "{}", done.summary());
+    let e = engine(&done);
+    let image = engine_text(&done, "use.cpp");
+    assert!(image.contains("using namespace legacy;"), "{image}\n{}", done.summary());
+    assert!(!e.edited || e.clang_ok, "{}", done.summary());
+}
+
 /// `AMDGPUMetadata`: finding a unit below the nominated parent does not say
 /// which openings the observer reaches before the directive.
 #[test]
