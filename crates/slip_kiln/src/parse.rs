@@ -115,6 +115,10 @@ pub struct PlacementDiscovery {
     pub hazards: crate::placement_checks::Hazards,
     /// Keys whose findings were collected.
     pub hazard_keys: BTreeSet<Digest>,
+    /// Every name of every A7 receipt (Kiln WP-5434) of an answer this unit
+    /// admitted, under any policy. Kiln does not match them against a move
+    /// plan; the caller must ([`Unit::paste_receipts`]).
+    pub receipts: BTreeSet<String>,
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -776,9 +780,31 @@ impl<'r> Unit<'r> {
             return fleet;
         }
         match self.observed_at(pp, file, offset, options, checks) {
-            Some(answer) if fleet.is_err() => Ok(answer),
+            Some(answer) if fleet.is_err() => {
+                self.record_receipt(&answer.assumed_paste_products);
+                Ok(answer)
+            }
             _ => fleet,
         }
+    }
+
+    /// Records the names of an admitted answer's A7 receipt.
+    fn record_receipt(&self, products: &AssumedPasteProducts) {
+        if let Some(names) = products.known().filter(|names| !names.is_empty()) {
+            let mut evidence =
+                self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            evidence.receipts.extend(names.iter().cloned());
+        }
+    }
+
+    /// The names of every A7 receipt this unit admitted since the last
+    /// [`Self::take_placement_discovery`]. Kiln's receipt is a superset and
+    /// is not checked against a move plan (WP-5434): a caller that moves
+    /// entities keeps each one a receipt name names.
+    pub fn paste_receipts(&self) -> BTreeSet<String> {
+        let evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        evidence.receipts.clone()
     }
 
     /// The A8 answer at a direct cut (Kiln WP-5412), when the policy admits
@@ -966,7 +992,24 @@ impl<'r> Unit<'r> {
         )
     }
 
+    /// [`Self::admit_placement`], recording the receipt of an admitted answer.
     fn check_placement(
+        &self,
+        options: &PlacementOptions,
+        policy: Option<&crate::placement_checks::Policy<'_>>,
+        keys: impl FnOnce() -> Vec<Digest>,
+        macros: &AssumedExternalMacros,
+        arms: &AssumedObservedArms,
+        products: &AssumedPasteProducts,
+    ) -> bool {
+        let admitted = self.admit_placement(options, policy, keys, macros, arms, products);
+        if admitted {
+            self.record_receipt(products);
+        }
+        admitted
+    }
+
+    fn admit_placement(
         &self,
         options: &PlacementOptions,
         policy: Option<&crate::placement_checks::Policy<'_>>,
