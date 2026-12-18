@@ -313,6 +313,34 @@ fn placement_a7_requires_paste_product_absence_in_every_command() {
     }
 }
 
+/// WP-224 review F2. A command whose only relation to the product is a
+/// conditional test that can FORM it by a paste gets Kiln's `Unknown`
+/// answer (`DerivedTest`), not `Absent` and not `Present`. Only `Absent`
+/// in every command allows a product, so the `Unknown` answer vetoes it for
+/// the whole database just as a defining command does: the product is not
+/// allowed, its refused row carries Kiln's `unknown:` answer, and no round
+/// relies on A7.
+#[test]
+fn placement_a7_unknown_answer_in_another_command_vetoes_the_product() {
+    let edit = format!(
+        "#ifndef WP224_PASTE\n#define WP224_PASTE(x) WP224_##x\n#endif\n\
+         int WP224_PASTE(FATAL);\n{A7_REST}"
+    );
+    let other = "#define WP224_ON(x) defined(WP224_##x)\n#if WP224_ON(FATAL)\n\
+                 int configured();\n#endif\nint unrelated();\n";
+    let product = "WP224_FATAL";
+    let A7Run { report, .. } =
+        a7_run("derived-test", &[("edit.cpp", &edit), ("other.cpp", other)], None, true);
+    let a7 = get_field(get_field(&report, "assumptions").unwrap(), "a7").unwrap();
+    let rows = |key| get_field(a7, key).unwrap().as_array().unwrap();
+    assert!(!rows("allowed").contains(&Value::Str(product.to_owned())), "{a7:?}");
+    let veto = rows("refused").iter().find(|row| get_str(row, "name") == Some(product));
+    let veto = veto.unwrap_or_else(|| panic!("no veto row: {a7:?}"));
+    let reason = get_str(veto, "reason").unwrap();
+    assert!(reason.starts_with("unknown:"), "expected Kiln's Unknown answer: {reason}");
+    assert!(!used_a7(&report), "{a7:?}");
+}
+
 /// A paste made inside an inner macro that the invoked macro's replacement
 /// list calls (the gtest shape, `TEST` -> `GTEST_TEST_` ->
 /// `GTEST_TEST_CLASS_NAME_(a, b)` = `a##_##b##_Test`). Since Kiln WP-5434 the
