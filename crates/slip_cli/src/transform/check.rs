@@ -4,7 +4,8 @@
 //!
 //! The verdict and the state are the trusted base's: the run report
 //! (`slip_verify::run::Report`) decides each observer's state, including
-//! `unchanged` (`Report::add_unchanged_at`), and conclude
+//! `unchanged` (`Report::add_unchanged_at` for an observer with no job,
+//! `Report::add_unchanged_with_job_at`, Rule U, for one with a job), and conclude
 //! (`slip_verify::conclude`) the result's. This module decides which
 //! observers get a verify job (§8.2) and gathers what they need.
 
@@ -314,7 +315,9 @@ fn verify(
             // The map shard as the store has it now, read again after the
             // phase: a verdict is believed only against the one whose
             // content id it names as its `pre` (verify.md §9.3, WP-114).
-            let map = verify_cmd::map_status(
+            // The shard of that one read goes with it: the report decides
+            // Rule U from it (verify.md §5.5, edits.md §8.2).
+            let (map, pre) = verify_cmd::map_status_and_shard(
                 store,
                 &input.plan_id,
                 input.round,
@@ -323,7 +326,15 @@ fn verify(
             )
             .map_err(command_error)?;
             ownership_fold
-                .add_observer(&mut report, position, &o.id, &o.main.path, shard.as_ref(), map)
+                .add_observer_with_pre(
+                    &mut report,
+                    position,
+                    &o.id,
+                    &o.main.path,
+                    shard.as_ref(),
+                    map,
+                    pre.as_deref(),
+                )
                 .map_err(|e| CommandError::Input(format!("check: {e}")))?;
             report.directory_at(position, &o.command.directory);
         } else {
