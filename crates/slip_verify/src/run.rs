@@ -563,6 +563,18 @@ pub fn combine(
     }
 }
 
+/// §9.3 (WP-290): whether an `ownership_pending` section (section 44)
+/// bars the run. Decided from the declaration alone, never from the
+/// consumer: exactly when `Declared.rules` holds a namespace rule, whose
+/// mapping of a key depends on the part its file belongs to, so content a
+/// skipped group hides can change which entities the rule moves. Under
+/// rules that are all of other kinds a key maps by itself, and the section
+/// is the limit `open_configuration` ([`acceptance::Limit`]): reported with
+/// each opener, stored in the result, and barring neither tier.
+pub fn ownership_pending_blocks(declared: &Declared) -> bool {
+    declared.rules().rules().iter().any(|r| r.kind == slip_model::keys::KeyKind::Namespace)
+}
+
 /// §7: `NotVerified` if some state is `Mismatch` or `NotParsed`; else
 /// `Verified` if there is at least one state and every one is `Verified`
 /// or `Unchanged`; else `Incomplete` (also for no state at all).
@@ -1258,6 +1270,10 @@ pub struct Report {
     /// Section 44 of every accepted `ok` shard that has one, whatever its
     /// verdict, by plan position (§9.3; WP-180 fix round 4).
     ownership_pending: BTreeMap<u64, PendingAt>,
+    /// [`ownership_pending_blocks`] of the run's declaration (§9.3,
+    /// WP-290): `ownership_pending` bars the run, else each entry is the
+    /// limit `open_configuration`.
+    pending_blocks: bool,
     /// Section 47 of every accepted `ok` shard that has one, folded by
     /// `(file, line, column)` (§2.1 limit (iii), §9.4; WP-180 limit (iii)
     /// option (c)). Informational: does not affect the verdict.
@@ -1381,6 +1397,7 @@ impl Report {
             ownership: None,
             patterns: PatternsFold::default(),
             ownership_pending: BTreeMap::new(),
+            pending_blocks: ownership_pending_blocks(declared),
             cmdline_skipped: BTreeMap::new(),
             cmdline_skipped_groups: 0,
             cmdline_skipped_by_macro: BTreeMap::new(),
@@ -1816,10 +1833,19 @@ impl Report {
     }
 
     /// The observers whose shard has section 44 (`ownership_pending`, §9.3;
-    /// WP-180 fix round 4), by plan position: each makes the run not
-    /// verified.
+    /// WP-180 fix round 4), by plan position, when the declaration has a
+    /// namespace rule ([`ownership_pending_blocks`]): each makes the run
+    /// not verified. Empty otherwise: the sections are then
+    /// [`Report::open_configurations`].
     pub fn ownership_pending(&self) -> impl Iterator<Item = &PendingAt> {
-        self.ownership_pending.values()
+        self.ownership_pending.iter().filter(|_| self.pending_blocks).map(|(_, p)| p)
+    }
+
+    /// The observers whose shard has section 44, by plan position, when
+    /// the declaration has no namespace rule (§9.3, WP-290): the limit
+    /// `open_configuration`, which bars nothing. Empty otherwise.
+    pub fn open_configurations(&self) -> impl Iterator<Item = (u64, &PendingAt)> {
+        self.ownership_pending.iter().filter(|_| !self.pending_blocks).map(|(&pos, p)| (pos, p))
     }
 
     /// Total count of read-only skipped conditional groups hidden by a
@@ -3143,7 +3169,7 @@ impl Report {
             self.stale_count,
             usize::from(run_wide_failure),
             0,
-            self.ownership_pending.len(),
+            self.ownership_pending().count(),
         )
     }
 
@@ -3488,6 +3514,12 @@ impl Report {
         }
         if self.has_rules() {
             members.push(("agreement", self.agreement_json()));
+        }
+        // §9.3, §9.4 (WP-290): only when a limit applies, so a run with a
+        // namespace rule keeps its report byte for byte.
+        let limits = self.limits_json();
+        if !limits.is_empty() {
+            members.push(("limits", Value::Array(limits)));
         }
         if let Some(o) = &self.ownership {
             members.push(("ownership", ownership_json(o, &self.ownership_counters)));
@@ -4033,10 +4065,9 @@ impl Report {
                 .collect();
             members.push(("surplus", Value::Array(surplus)));
         }
-        if !self.ownership_pending.is_empty() {
+        if self.ownership_pending().next().is_some() {
             let pending = self
-                .ownership_pending
-                .values()
+                .ownership_pending()
                 .map(|p| {
                     obj(vec![
                         ("observer", digest(&p.observer)),
@@ -4667,27 +4698,42 @@ impl Report {
 
     /// The `ownership pending` lines of §9.4 (WP-180 fix round 4): one per
     /// observer whose shard has section 44, at most [`TEXT_MAX`], then
-    /// `ownership pending: <n> more (see the report)`. Also printed by
-    /// `slip check` among its detail lines.
+    /// `ownership pending: <n> more (see the report)`, when the section
+    /// bars the run ([`Report::ownership_pending`]); else the `limit
+    /// open_configuration` lines of the same observers (§9.4, WP-290),
+    /// capped the same way. Also printed by `rename` and `check` among
+    /// their detail lines.
     pub fn ownership_pending_text(&self, out: &mut String) {
-        for p in self.ownership_pending.values().take(TEXT_MAX) {
-            let at = if p.pending.line == 0 {
-                path(&p.pending.file)
-            } else {
-                format!("{}:{}:{}", path(&p.pending.file), p.pending.line, p.pending.column)
-            };
+        let pending: Vec<&PendingAt> = self.ownership_pending().collect();
+        for p in pending.iter().take(TEXT_MAX) {
             let _ = writeln!(
                 out,
-                "ownership pending {} at {at} (no rule matched a key of {}; a dependency's own \
+                "ownership pending {} at {} (no rule matched a key of {}; a dependency's own \
                  build may enter the group)",
                 p.pending.causes.join(", "),
+                opener_at(&p.pending),
                 path(&p.main)
             );
         }
-        if self.ownership_pending.len() > TEXT_MAX {
-            let more = self.ownership_pending.len() - TEXT_MAX;
+        if pending.len() > TEXT_MAX {
+            let more = pending.len() - TEXT_MAX;
             let _ = writeln!(out, "ownership pending: {more} more (see the report)");
         }
+        let limits: Vec<&PendingAt> = self.open_configurations().map(|(_, p)| p).collect();
+        for p in limits.iter().take(TEXT_MAX) {
+            let _ = writeln!(out, "{}", open_configuration_line(&p.pending, &p.main));
+        }
+        if limits.len() > TEXT_MAX {
+            let more = limits.len() - TEXT_MAX;
+            let _ = writeln!(out, "limit open_configuration: {more} more (see the report)");
+        }
+    }
+
+    /// The `limits` member of the JSON report (§9.4, WP-290): one
+    /// `open_configuration` entry per observer whose section 44 does not
+    /// bar the run, in plan order. Empty when there is none.
+    fn limits_json(&self) -> Vec<Value> {
+        self.limits().iter().map(acceptance::Limit::to_json).collect()
     }
 
     /// Folds one `ok` shard's limit (iii) counts: its section 47
@@ -5198,6 +5244,32 @@ fn short(d: &Digest) -> String {
     let mut s = d.to_string();
     s.truncate(16);
     s
+}
+
+/// Where a section 44 opener is: `<file>:<line>:<column>`, or the file
+/// alone when the record gave it no line (§9.4).
+fn opener_at(p: &slip_model::ownership::Pending) -> String {
+    if p.line == 0 {
+        path(&p.file)
+    } else {
+        format!("{}:{}:{}", path(&p.file), p.line, p.column)
+    }
+}
+
+/// The line of one `open_configuration` limit (§9.4, WP-290), for the
+/// report, for `rename` and `check`, and for `apply` from the stored
+/// result: the opener first, so the user knows where to look, then the
+/// causes and the observer's main file `main`, both printed as every
+/// path of the report is.
+pub fn open_configuration_line(p: &slip_model::ownership::Pending, main: &[u8]) -> String {
+    format!(
+        "limit open_configuration at {} in {}: {} (a group this build skips holds an \
+         inclusion; a configuration no compile command enters may read the changed entities, \
+         and this run does not check it)",
+        opener_at(p),
+        path(main),
+        p.causes.join(", ")
+    )
 }
 
 fn path(bytes: &[u8]) -> String {

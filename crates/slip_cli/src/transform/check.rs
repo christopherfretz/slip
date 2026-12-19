@@ -531,6 +531,7 @@ pub fn check(
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: c.unwitnessed_patterns,
         run_reasons: c.run_reasons,
+        limits: c.limits,
     };
     let result_id = store
         .publish_object(Object::Result, &result.to_bytes())

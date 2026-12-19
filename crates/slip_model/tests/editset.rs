@@ -462,7 +462,9 @@ fn tally_values(t: &Tally) -> [u64; 11] {
 
 fn raw_result(x: &TransformResult) -> Raw {
     const S: &str = "sections.result";
-    let v5 = x.state == State::VerifiedByOutcome;
+    // Version 6 (WP-290) holds everything version 5 does.
+    let v6 = !x.limits.is_empty();
+    let v5 = x.state == State::VerifiedByOutcome || v6;
     let mut r = Raw::new();
     r.mark(format!("{S}.scheme"));
     r.e.uv(x.scheme).digest(&x.plan).uv(x.round).digest(&x.transform).digest(&x.edits);
@@ -541,6 +543,23 @@ fn raw_result(x: &TransformResult) -> Raw {
             r.e.uv(reason as u64);
         }
         r.version = Some(5);
+    }
+    if v6 {
+        // Version 6 (WP-290): the limits, each a kind, an observer and
+        // section 44's fields.
+        r.e.count(x.limits.len());
+        for (i, l) in x.limits.iter().enumerate() {
+            r.mark(format!("{S}.limits[{i}]"));
+            r.e.uv(l.kind as u64).digest(&l.observer).count(l.pending.causes.len());
+            for (j, c) in l.pending.causes.iter().enumerate() {
+                r.mark(format!("{S}.limits[{i}].causes[{j}]"));
+                r.e.str(c);
+            }
+            r.e.bytes(&l.pending.file);
+            r.mark(format!("{S}.limits[{i}].line"));
+            r.e.uv(l.pending.line).uv(l.pending.column);
+        }
+        r.version = Some(6);
     }
     r
 }
@@ -1043,6 +1062,7 @@ fn result() -> TransformResult {
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: Vec::new(),
         run_reasons: Vec::new(),
+        limits: Vec::new(),
     }
 }
 
@@ -1357,6 +1377,7 @@ fn small_result() -> TransformResult {
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: Vec::new(),
         run_reasons: Vec::new(),
+        limits: Vec::new(),
     }
 }
 
@@ -1782,6 +1803,120 @@ fn result_v5_verified_by_outcome_and_older_results_keep_their_bytes() {
     assert_eq!(
         (e.path.as_str(), e.message.as_str()),
         ("sections.result.state", "a version 5 result is not verified by outcome")
+    );
+}
+
+/// A result with a limit (`spec/edits.md` §8.5, WP-290): version 6, of
+/// state `state`.
+fn result_v6(state: State) -> TransformResult {
+    use slip_model::ownership::Pending;
+    use slip_model::result::{Limit, LimitKind};
+    let mut x = if state == State::VerifiedByOutcome { result_v5() } else { result_in(state) };
+    let pending = |file: &str, line| Pending {
+        causes: vec![
+            "unsupported kiln/skipped-include-rows".to_owned(),
+            "unsupported ownership/skipped-group-reads-owned-macro".to_owned(),
+        ],
+        file: file.as_bytes().to_vec(),
+        line,
+        column: line,
+    };
+    x.limits = vec![
+        Limit { kind: LimitKind::OpenConfiguration, observer: d(0x31), pending: pending("/s/dep/dep.h", 1) },
+        Limit { kind: LimitKind::OpenConfiguration, observer: d(0x32), pending: pending("/s/dep/other.h", 0) },
+    ];
+    x
+}
+
+// spec/edits.md §8.5 (WP-290): version 6 is written for a result with a
+// limit only, in any state with a verdict; it round trips through bytes
+// and JSON and is the raw encoder's; a result without a limit keeps the
+// version and bytes it had (the goldens of versions 2 to 5 are unchanged).
+#[test]
+fn result_v6_limits_and_older_results_keep_their_bytes() {
+    use slip_model::result::LimitKind;
+    assert_eq!(LimitKind::ALL.map(|k| k as usize), [0]);
+    assert_eq!(LimitKind::OpenConfiguration.name(), "open_configuration");
+    for state in [State::Verified, State::VerifiedByOutcome, State::NotVerified] {
+        let v6 = result_v6(state);
+        v6.validate().unwrap();
+        let bytes = v6.to_bytes();
+        assert_eq!(&bytes[12..16], &6u32.to_le_bytes(), "{state:?}");
+        assert_eq!(bytes, raw_file(&v6), "{state:?}");
+        assert_eq!(TransformResult::from_bytes(&bytes).unwrap(), v6);
+        let text = dump(&bytes).unwrap();
+        if state == State::Verified {
+            golden("result-v6.json", &text);
+        }
+        let parsed = parse(&text);
+        assert_eq!(TransformResult::from_json(&parsed).unwrap(), v6);
+        assert_eq!(undump(&parsed).unwrap(), bytes);
+        // Without its limits, the version and bytes it had.
+        let mut without = v6.clone();
+        without.limits.clear();
+        let want = if state == State::VerifiedByOutcome { 5u32 } else { 2 };
+        assert_eq!(&without.to_bytes()[12..16], &want.to_le_bytes(), "{state:?}");
+        assert_eq!(without.to_bytes(), raw_file(&without), "{state:?}");
+    }
+
+    // The invariants version 6 adds, at their paths.
+    let bad = |f: fn(&mut TransformResult), path: &str, what: &str| {
+        let mut y = result_v6(State::Verified);
+        f(&mut y);
+        assert_eq!(rejected(&y, path), what);
+    };
+    bad(
+        |y| y.limits.swap(0, 1),
+        "sections.result.limits[1]",
+        "limits are not strictly ascending by kind and observer",
+    );
+    bad(
+        |y| y.limits[1].observer = y.limits[0].observer,
+        "sections.result.limits[1]",
+        "limits are not strictly ascending by kind and observer",
+    );
+    bad(|y| y.limits[0].pending.causes.clear(), "sections.result.limits[0]", "a limit with no cause");
+    bad(
+        |y| y.limits[1].pending.causes[1] = String::new(),
+        "sections.result.limits[1].causes[1]",
+        "an empty cause",
+    );
+    bad(
+        |y| y.limits[0].pending.causes[0] = "x".repeat(4097),
+        "sections.result.limits[0].causes[0]",
+        "longer than 4096 bytes",
+    );
+    bad(
+        |y| y.limits[0].pending.causes.reverse(),
+        "sections.result.limits[0].causes[1]",
+        "causes are not strictly ascending",
+    );
+    bad(
+        |y| y.limits[0].pending.column = 0,
+        "sections.result.limits[0].line",
+        "line is 0 and column is not, or column is 0 and line is not",
+    );
+    bad(
+        |y| y.run_reasons = vec![slip_model::result::RunReason::Partial],
+        "sections.result.run_reasons[0]",
+        "a result not verified by outcome has a run reason",
+    );
+    let mut refused = result_in(State::Refused);
+    refused.limits = result_v6(State::Verified).limits;
+    assert_eq!(rejected(&refused, "sections.result.limits[0]"), "a result without a verdict has a limit");
+
+    // A limit cannot be written below version 6, and a version 6
+    // container has one.
+    let mut v5 = result_v6(State::Verified).to_json();
+    set(&mut v5, &["version"], Value::Int(5));
+    let e = TransformResult::from_json(&v5).unwrap_err();
+    assert_eq!(e.path, "sections.result.limits");
+    let mut empty = result_v6(State::Verified).to_json();
+    set(&mut empty, &["sections", "result", "limits"], Value::Array(Vec::new()));
+    let e = TransformResult::from_json(&empty).unwrap_err();
+    assert_eq!(
+        (e.path.as_str(), e.message.as_str()),
+        ("sections.result.limits[0]", "a version 6 result has no limit")
     );
 }
 

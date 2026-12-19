@@ -577,6 +577,7 @@ pub fn result_of(
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: c.unwitnessed_patterns.clone(),
         run_reasons: c.run_reasons.clone(),
+        limits: c.limits.clone(),
     }
 }
 

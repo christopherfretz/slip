@@ -1936,6 +1936,124 @@ fn wp180_fr4_x1b_left_behind_entity_is_stale() {
     wp180_fr4_pending(shape(U2_U0), &format!("{u2}{u0}{run}"), &["u2.cpp"], "dep/dep.h:1:1");
 }
 
+// ---------------------------------------------------------------------------
+// WP-290 (`spec/verify.md` §9.3): the fr4 witnesses as twins. Whether
+// section 44 bars the run is the declaration's: under a namespace rule (the
+// tests above, and beside a rename rule below) it is the run reason
+// `ownership_pending` and the run is not verified, as before; under rename
+// rules only it is the limit `open_configuration`, the run is verified, and
+// the report names the opener and the observer.
+
+const FR4_PRE_TYPES: &str =
+    "#ifndef Y_H\n#define Y_H\nnamespace old { struct UserData { int v; }; }\n#endif\n";
+const FR4_POST_TYPES: &str =
+    "#ifndef Y_H\n#define Y_H\nnamespace fresh { struct UserData { int v; }; }\n#endif\n";
+
+/// `relocate old::UserData => fresh :: =`: a rule of kind class, the move
+/// of fr4's witness without a namespace rule.
+fn wp290_rename_only() -> Declared {
+    declared_text("relocate old::UserData => fresh :: =\n", FR4_PRE_TYPES, FR4_POST_TYPES)
+}
+
+/// fr4's namespace rule `relocate old => :: fresh` beside the rename rule
+/// `relocate other::f(int) => other :: g` (on an entity no observer reads).
+fn wp290_namespace_beside_rename() -> Declared {
+    let pre = format!("{FR4_PRE_TYPES}namespace other {{ void f(int); }}\n");
+    let post = format!("{FR4_POST_TYPES}namespace other {{ void g(int); }}\n");
+    let d = declared_text("relocate old => :: fresh\nrelocate other::f(int) => other :: g\n", &pre, &post);
+    let kinds: Vec<KeyKind> = d.rules().rules().iter().map(|r| r.kind).collect();
+    assert!(kinds.contains(&KeyKind::Namespace) && kinds.len() == 2, "{kinds:?}");
+    d
+}
+
+/// The run of `shape` under rename rules only: verified, no `ownership
+/// pending` line or JSON member, and one `limit open_configuration` line
+/// per observer of `mains` (plan order), naming the opener `at`, the
+/// observer's main file and the cause; the JSON `limits` the same.
+fn wp290_open_configuration(shape: Shape<'_>, want: &str, mains: &[&str], at: &str) {
+    let ran = run(shape);
+    assert_eq!(ran.summary, want, "\n{}", ran.summary);
+    assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
+    assert!(!ran.text.contains("ownership pending"), "{}", ran.text);
+    let lines: Vec<&str> =
+        ran.text.lines().filter(|l| l.starts_with("limit open_configuration at ")).collect();
+    assert_eq!(lines.len(), mains.len(), "{}", ran.text);
+    for (l, m) in lines.iter().zip(mains) {
+        assert!(l.contains(PENDING) && l.contains(at) && l.contains(m), "{l}");
+    }
+    assert!(ran.json.get("agreement").and_then(|a| a.get("ownership_pending")).is_none());
+    let Some(Value::Array(limits)) = ran.json.get("limits") else {
+        panic!("no limits in the report: {:?}", ran.json)
+    };
+    assert_eq!(limits.len(), mains.len());
+    for (l, m) in limits.iter().zip(mains) {
+        assert_eq!(l.get("limit").and_then(Value::as_str), Some("open_configuration"));
+        let main = l.get("main").and_then(Value::as_str).unwrap();
+        assert!(main.ends_with(m), "{main}");
+        let file = l.get("file").and_then(Value::as_str).unwrap();
+        let (path, line_col) = at.split_once(':').unwrap();
+        assert!(file.ends_with(path), "{file}");
+        let got = format!(
+            "{}:{}",
+            l.get("line").and_then(Value::as_u64).unwrap(),
+            l.get("column").and_then(Value::as_u64).unwrap()
+        );
+        assert_eq!(got, line_col);
+    }
+}
+
+#[test]
+fn wp290_fr4_x1_rename_rule_only_is_a_limit() {
+    let u0 = "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\n";
+    let u2 = format!("u2.cpp: Verified [pending {PENDING} dep/dep.h:1:1]\n");
+    let run = "run: Verified stale 0 unused 0\n";
+    let shape = |o| Shape {
+        declared: Some(wp290_rename_only()),
+        ..wp180_fr4_witness("wp290_x1", X1_DEP, X1_U2, o)
+    };
+    let at = "dep/dep.h:1:1";
+    wp290_open_configuration(shape(U0_U2), &format!("{u0}{u2}{run}"), &["u2.cpp"], at);
+    wp290_open_configuration(shape(U2_U0), &format!("{u2}{u0}{run}"), &["u2.cpp"], at);
+}
+
+#[test]
+fn wp290_fr4_x1c_rename_rule_only_is_a_limit() {
+    let u0 = "u0.cpp: Verified use 0 via 1 direct 0 kept_via 0\n";
+    let u2 = format!("u2.cpp: Verified [pending {PENDING} dep/dep.h:1:1]\n");
+    let run = "run: Verified stale 0 unused 0\n";
+    let shape = |o| Shape {
+        declared: Some(wp290_rename_only()),
+        ..wp180_fr4_witness("wp290_x1c", X1C_DEP, X1C_U2, o)
+    };
+    let at = "dep/dep.h:1:1";
+    wp290_open_configuration(shape(U0_U2), &format!("{u0}{u2}{run}"), &["u2.cpp"], at);
+    wp290_open_configuration(shape(U2_U0), &format!("{u2}{u0}{run}"), &["u2.cpp"], at);
+}
+
+/// The namespace rule beside a rename rule still bars the run: section 44
+/// is the reason `ownership_pending`, with today's lines and no limit.
+#[test]
+fn wp290_fr4_namespace_rule_beside_a_rename_rule_still_blocks() {
+    for (name, dep, u2) in [("wp290_ns_x1", X1_DEP, X1_U2), ("wp290_ns_x1c", X1C_DEP, X1C_U2)] {
+        for observers in [U0_U2, U2_U0] {
+            let shape = Shape {
+                declared: Some(wp290_namespace_beside_rename()),
+                ..wp180_fr4_witness(name, dep, u2, observers)
+            };
+            let ran = run(shape);
+            assert_eq!(ran.verdict, RunVerdict::NotVerified, "{name}:\n{}", ran.summary);
+            let line = format!("u2.cpp: Verified [pending {PENDING} dep/dep.h:1:1]");
+            assert!(ran.summary.lines().any(|l| l == line), "{name}:\n{}", ran.summary);
+            let pending: Vec<&str> =
+                ran.text.lines().filter(|l| l.starts_with("ownership pending ")).collect();
+            assert_eq!(pending.len(), 1, "{}", ran.text);
+            assert!(!ran.text.contains("limit open_configuration"), "{}", ran.text);
+            assert!(ran.json.get("limits").is_none());
+            assert!(ran.json.get("agreement").and_then(|a| a.get("ownership_pending")).is_some());
+        }
+    }
+}
+
 /// A variant of x1 (fix round 4's required variants, `docs/wp/WP-180.md`):
 /// read-only files `ro`, owned files `owned` (besides `own/user_types.h`
 /// and u0, as in x1), each unchanged by the transform, and the observers
@@ -2771,3 +2889,46 @@ fn wp216_r4_predefine_skipped_include_counted_not_pending() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[test]
+fn zz_wp290_probe_dep_h() {
+    let api_pre = "namespace owned { void f(); }\n";
+    let api_post = "namespace owned { void h(); }\n";
+    let u1_pre = "#include \"owned/api.h\"\nvoid owned::f() {}\n";
+    let u1_post = "#include \"owned/api.h\"\nvoid owned::h() {}\n";
+    let dep = "#ifdef DEP_WITH_OUR_API\n#include \"../owned/api.h\"\ninline void g() { owned::f(); }\n#endif\nnamespace depns { void consume(int); }\n";
+    let variants: &[(&str, &str, &[&str])] = &[
+        ("plain", "#include \"dep/dep.h\"\nint user2() { return 2; }\n", &[]),
+        ("undef", "#undef DEP_WITH_OUR_API\n#include \"dep/dep.h\"\nint user2() { return 2; }\n", &[]),
+        ("defundef", "#define DEP_WITH_OUR_API 1\n#undef DEP_WITH_OUR_API\n#include \"dep/dep.h\"\nint user2() { return 2; }\n", &[]),
+        ("cmdU", "#include \"dep/dep.h\"\nint user2() { return 2; }\n", &["-UDEP_WITH_OUR_API"]),
+        ("cmdDU", "#include \"dep/dep.h\"\nint user2() { return 2; }\n", &["-DDEP_WITH_OUR_API", "-UDEP_WITH_OUR_API"]),
+    ];
+    let decl = declared_text("relocate owned::f() => owned :: h\n", api_pre, api_post);
+    for (name, u2, flags) in variants {
+        let pre: &'static [(&str, &str)] = Box::leak(Box::new([
+            ("owned/api.h", api_pre),
+            ("dep/dep.h", dep),
+            ("u1.cpp", u1_pre),
+            ("u2.cpp", *u2),
+        ]));
+        let post: &'static [(&str, &str)] = Box::leak(Box::new([
+            ("owned/api.h", api_post),
+            ("u1.cpp", u1_post),
+            ("u2.cpp", *u2),
+        ]));
+        let obs: &'static [(&str, &[&str])] = Box::leak(Box::new([("u1.cpp", &[][..]), ("u2.cpp", *flags)]));
+        let ran = run(Shape {
+            name: Box::leak(format!("wp290_probe_{name}").into_boxed_str()),
+            pre,
+            post,
+            declared: Some(decl.clone()),
+            readonly: RO,
+            observers: obs,
+        });
+        eprintln!("=== {name}\n{}", ran.summary);
+        for l in ran.text.lines().filter(|l| l.contains("limit") || l.contains("pending") || l.contains("cmdline")) {
+            eprintln!("  {l}");
+        }
+    }
+}

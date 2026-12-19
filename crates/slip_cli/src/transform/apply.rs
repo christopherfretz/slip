@@ -387,6 +387,7 @@ pub(crate) fn main(
     let (result, _) = load_result(&store, result_id).map_err(failure)?;
     let _ = writeln!(out, "result {result_id}");
     let _ = writeln!(out, "state {}", result.state.name());
+    limit_lines(&store, &result, out);
     let allow =
         Allow { residue: a.allow_residue, errors: a.allow_errors, partial: a.allow_partial };
     let applied = apply_result(&store, result_id, &a.action, a.relative_to.as_deref(), allow, out)
@@ -422,12 +423,51 @@ pub(crate) fn main(
     }
 }
 
+/// The `limit` lines of the stored result (`spec/verify.md` §9.4,
+/// `spec/edits.md` §10.5; WP-290), one per limit in the result's order,
+/// each naming the observer's main file when the result's plan is in the
+/// store (its id otherwise): `apply` has no report, and the result is
+/// where the limits are kept.
+fn limit_lines(store: &Store, result: &TransformResult, out: &mut dyn Write) {
+    if result.limits.is_empty() {
+        return;
+    }
+    let plan = store
+        .read_plan(&result.plan)
+        .ok()
+        .flatten()
+        .and_then(|b| slip_model::Plan::from_bytes(&b).ok());
+    for l in &result.limits {
+        let main = plan
+            .as_ref()
+            .and_then(|p| p.observers.iter().find(|o| o.id == l.observer))
+            .map_or_else(|| l.observer.to_string().into_bytes(), |o| o.main.path.clone());
+        let _ = writeln!(out, "{}", slip_verify::run::open_configuration_line(&l.pending, &main));
+    }
+}
+
 /// Counts observers whose accepted `ok` verify shard for `result`'s
 /// `(plan, round, declared, overlay)` carries section 44 (`ownership_pending`),
 /// so `slip apply` names `ownership pending <n>` on stderr as `slip rename`
 /// does (WP-180 N-F4).
+///
+/// Zero when the result's declaration has no namespace rule: section 44 is
+/// then the limit `open_configuration`, never a cause (`spec/verify.md`
+/// §9.3, WP-290), and the decision is the declaration's
+/// (`slip_verify::run::ownership_pending_blocks`), as for the report. A
+/// declaration the store cannot give is read as one with the rule: the
+/// count names causes only, never decides.
 fn ownership_pending_count(store: &Store, result: &TransformResult) -> usize {
     let Some(declared) = result.declared else { return 0 };
+    let blocks = store
+        .read_declared(&declared)
+        .ok()
+        .flatten()
+        .and_then(|b| slip_model::declared::Declared::from_bytes(&b).ok())
+        .is_none_or(|d| slip_verify::run::ownership_pending_blocks(&d));
+    if !blocks {
+        return 0;
+    }
     let Ok(Some(run_bytes)) =
         store.latest_run_of_round(&result.plan, slip_model::Phase::Verify, result.round)
     else {
