@@ -849,3 +849,65 @@ fn wp287_the_reasons_are_a_closed_list() {
         assert!(UNPROVEN_REASONS.contains(&w), "{w}");
     }
 }
+
+/// A comparison of the declared and derived units of `declared` and
+/// `derived` (pre, post) under a step 2r context with these feeds.
+fn run_units(
+    declared: (Vec<Unit>, Vec<Unit>),
+    derived: (Vec<Unit>, Vec<Unit>),
+    pre_attempts: &[AttemptFeed],
+    post_attempts: &[AttemptFeed],
+) -> Comparison {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", declared.0);
+    let post_d = group(GroupClass::Declared, b"a.cpp", declared.1);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", derived.0);
+    let post_v = group(GroupClass::Derived, b"a.cpp", derived.1);
+    let cx = RelaxedContext {
+        pre: &[],
+        post: &[],
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        closed_world: None,
+        claim_holds: &|_| false,
+        pre_attempts,
+        post_attempts,
+    };
+    compare_groups_relaxed(&[&pre_d, &pre_v], &[&post_d, &post_v], &Exemptions::none(), Some(&cx))
+        .expect("comparison")
+}
+
+/// §4 step 3 "Why an attempt is unproven" (review round 1): both images
+/// have an unmatched attempt unit of the key, each with a place that
+/// proves nothing for another reason. The reason is the first that
+/// applies over the key's unmatched digests, pre-image first:
+/// `place/unswept`, not the post-image's `place/none`.
+#[test]
+fn wp287_the_pre_image_reason_comes_first() {
+    let c = run_units(
+        (vec![unit(CALLER, 5)], vec![unit(CALLER, 5)]),
+        (vec![attempt(ATTEMPT, 2)], vec![attempt(ATTEMPT, 3)]),
+        &[feed(ATTEMPT, 2, Err("place/unswept"))],
+        &[feed(ATTEMPT, 3, Err("place/none"))],
+    );
+    assert_eq!(c.unproven, [(d(ATTEMPT), "place/unswept")], "{:?}", c.findings);
+    reasons_well_formed(&c);
+}
+
+/// §4 step 3 "Why an attempt is unproven" (review round 1): the feed
+/// names two holders, the first differing (5 to 6), the second
+/// indeterminate on both sides. The reason is the first holder's in the
+/// feed's order, `holder/differs`, not `holder/indeterminate`.
+#[test]
+fn wp287_the_first_holder_that_is_not_the_same_names_the_reason() {
+    const OTHER: u8 = 0x12;
+    let ind = |k, g| Unit { key: d(k), digest: d(g), flags: Unit::INDETERMINATE };
+    let c = run_units(
+        (vec![unit(CALLER, 5), ind(OTHER, 7)], vec![unit(CALLER, 6), ind(OTHER, 7)]),
+        (vec![attempt(ATTEMPT, 2)], vec![]),
+        &[feed(ATTEMPT, 2, Ok(vec![CALLER, OTHER]))],
+        &[],
+    );
+    assert_eq!(c.unproven, [(d(ATTEMPT), HOLDER_DIFFERS)], "{:?}", c.findings);
+    reasons_well_formed(&c);
+}

@@ -2721,3 +2721,174 @@ fn wp180_ne2_refusal_names_cause_across_paths() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// The `tier:` line over a real report (`spec/edits.md` §10.5, WP-287):
+/// a run of three observers, one `verified`, one `mismatch` the outcome
+/// tier accepts (section 49, `verified_by_outcome`, `spec/verify.md` §4
+/// step 5) and one plain `mismatch`. The tier observer is counted under
+/// `by_outcome` and not under `not_accepted`.
+mod wp287_tier {
+    use slip_cli::transform::report::tier_line;
+    use slip_model::declared::Declared;
+    use slip_model::digests::{Digests, SCHEME, tu_digest};
+    use slip_model::names::Names;
+    use slip_model::verdict::{
+        ByOutcome, Finding, FindingKind, Verdict, VerdictKind, Waived, WaivedTemplate,
+    };
+    use slip_model::{Binding, Counter, Digest, Outcome, Phase, Shard, Status};
+    use slip_verify::run::{Header, MapShard, Report};
+
+    fn d(n: u8) -> Digest {
+        Digest([n; 32])
+    }
+
+    const ROUND: u64 = 1;
+    /// The map shard every verdict names as its `pre` (§9.3).
+    const MAP_OK: Option<MapShard> =
+        Some(MapShard::Read { status: Status::Ok, id: Digest([0x70; 32]) });
+
+    fn header() -> Header {
+        Header {
+            plan: d(0x01),
+            round: ROUND,
+            declared: d(0x02),
+            rules: d(0x03),
+            image: vec![],
+            limit: 64,
+            locate: 16,
+            plan_observers: 3,
+            run: b"/store/runs/0001.run".to_vec(),
+        }
+    }
+
+    /// The eight counters of §7.2 by kind, and `verify.findings`, sorted.
+    fn counters(by_kind: [u64; 8]) -> Vec<Counter> {
+        let names = [
+            "verify.findings.changed",
+            "verify.findings.removed",
+            "verify.findings.added",
+            "verify.findings.indeterminate",
+            "verify.findings.derived_changed",
+            "verify.findings.derived_indeterminate",
+            "verify.findings.derived_only_pre",
+            "verify.findings.derived_only_post",
+        ];
+        let mut v: Vec<Counter> = names
+            .iter()
+            .zip(by_kind)
+            .map(|(n, value)| Counter { name: (*n).to_owned(), value })
+            .collect();
+        v.push(Counter { name: "verify.findings".to_owned(), value: by_kind.iter().sum() });
+        v
+    }
+
+    fn verdict(kind: VerdictKind, findings: Vec<Finding>) -> Verdict {
+        Verdict {
+            kind,
+            pre: d(0x70),
+            rules: d(0x03),
+            reason: String::new(),
+            only_pre: 0,
+            only_post: 0,
+            used: vec![],
+            total: findings.len() as u64,
+            findings,
+        }
+    }
+
+    fn finding(kind: FindingKind, k: u8) -> Finding {
+        Finding {
+            kind,
+            key: Some(d(0x10 + k)),
+            file: b"/a.h".to_vec(),
+            pre: Some(d(0xa0 + k)),
+            post: Some(d(0xb0 + k)),
+            name: String::new(),
+            location: None,
+        }
+    }
+
+    /// An `ok` verify shard of observer `obs` with `v`; with section 49
+    /// and its counter when `tier`.
+    fn shard(obs: u8, v: Verdict, tier: bool) -> Shard {
+        let mut by_kind = [0u64; 8];
+        for f in &v.findings {
+            by_kind[f.kind as usize] += 1;
+        }
+        let keys = v.total;
+        let mut s = Shard {
+            observer: d(obs),
+            phase: Phase::Verify,
+            round: ROUND,
+            outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
+            inputs: Some(vec![]),
+            counters: counters(by_kind),
+            digests: Some(Digests {
+                scheme: SCHEME,
+                tu: tu_digest(&[]),
+                groups: vec![],
+                alt: None,
+            }),
+            verdict: Some(v),
+            edits: None,
+            binding: Some(Binding { overlay: None, declared: d(0x02), pre: 0 }),
+            rule_use: None,
+            spellings: None,
+            names: Some(Names::default()),
+            negatives: None,
+            found: None,
+            rebuilt_use: None,
+            surplus: None,
+            existing_use: None,
+            ownership: None,
+            token_use: None,
+            watched_rows: None,
+            facts: None,
+            consulted: None,
+            relaxed: None,
+            owned_lists: None,
+            ownership_pending: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
+            by_outcome: None,
+            causes: None,
+            blame: None,
+        };
+        if tier {
+            s.by_outcome = Some(ByOutcome {
+                keys,
+                waived: vec![Waived {
+                    cause: "substitution/unaccounted".into(),
+                    kind: "class".into(),
+                    keys,
+                }],
+                templates: vec![WaivedTemplate { name: "std::vector".into(), keys }],
+                templates_more: 0,
+            });
+            s.counters.push(Counter { name: "verify.outcome.waived".into(), value: keys });
+        }
+        s.counters.sort();
+        s.validate().expect("a valid shard");
+        s
+    }
+
+    #[test]
+    fn wp287_the_tier_line_counts_a_by_outcome_observer_apart() {
+        let di = |k| finding(FindingKind::DerivedIndeterminate, k);
+        let mut r = Report::new(header(), &Declared::none());
+        r.add(
+            &d(1),
+            b"/a.cpp",
+            Some(&shard(1, verdict(VerdictKind::Verified, vec![]), false)),
+            MAP_OK,
+        );
+        let tier = shard(2, verdict(VerdictKind::Mismatch, vec![di(1), di(2)]), true);
+        r.add(&d(2), b"/b.cpp", Some(&tier), MAP_OK);
+        let plain = shard(3, verdict(VerdictKind::Mismatch, vec![di(3)]), false);
+        r.add(&d(3), b"/c.cpp", Some(&plain), MAP_OK);
+        assert_eq!(r.verified_by_outcome(), vec![d(2)], "the tier observer");
+        assert_eq!(tier_line(&r), "tier: strict 1, by_outcome 1, not_accepted 1\n");
+    }
+}

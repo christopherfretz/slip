@@ -1482,7 +1482,13 @@ fn unproven_reason(
             }
             for f in mine {
                 match &f.holders {
-                    Err(why) => return why,
+                    Err(why) => {
+                        debug_assert!(
+                            UNPROVEN_REASONS.contains(why),
+                            "a walk word not listed: {why}"
+                        );
+                        return why;
+                    }
                     Ok(holders) if holders.is_empty() && f.outers.is_empty() => {
                         return ATTEMPT_NO_HOLDER;
                     }
