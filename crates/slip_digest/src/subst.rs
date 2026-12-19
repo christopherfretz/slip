@@ -53,7 +53,7 @@ use slip_kiln::kiln::ast::written_refs::{
     REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
     SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
 };
-use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId};
+use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{DISC_TAG, Key, KeyKind, Name, Parent};
@@ -675,9 +675,10 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         }
         _ => {}
     }
+    let built = built_root(w, id, &slots);
     let was_root = std::mem::replace(&mut w.in_root, true);
     for slot in slots {
-        write_slot(w, s, key.kind, slot);
+        write_slot(w, s, key.kind, slot, built);
     }
     w.in_root = was_root;
     evidence.folded = w.unit.operands.folded;
@@ -747,8 +748,34 @@ impl Account {
     }
 }
 
-/// Read each root by its tag, including the partial's template-head type slots.
-fn write_slot(w: &mut Walk<'_>, s: &mut Stream, kind: SubstKind, slot: RootSlot) {
+/// The root as the key's run built it, before Kiln canonicalized a
+/// definition-time root (Kiln §18.14.13, `KeySpelling::root`): for a root
+/// of one type whose record does not depend on the instantiation order.
+/// The slot's digest stays the canonical root's; its left-out facts are
+/// read from this type, where the alias specialisations the run formed keep
+/// their written arguments (digest-kinds §4.4 "Spellings", rule 3 (d)).
+fn built_root(w: &Walk<'_>, id: SubstKeyId, slots: &[RootSlot]) -> Option<QualType> {
+    let [slot] = slots else { return None };
+    if slot.tag != RootTag::Type {
+        return None;
+    }
+    let record = w.ast.written_refs.subst_spelling(id)?;
+    if record.order_dependent {
+        return None;
+    }
+    record.root
+}
+
+/// Read each root by its tag, including the partial's template-head type
+/// slots; a `Type` root with `built` ([`built_root`]) reads its left-out
+/// facts from that type.
+fn write_slot(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    kind: SubstKind,
+    slot: RootSlot,
+    built: Option<QualType>,
+) {
     match slot.tag {
         RootTag::NotReached => {
             s.uv(0);
@@ -770,7 +797,10 @@ fn write_slot(w: &mut Walk<'_>, s: &mut Stream, kind: SubstKind, slot: RootSlot)
         RootTag::Type => {
             if let Some(ty) = slot.as_type() {
                 s.uv(2).count(1);
-                root(w, s, ArgView::Type(ty));
+                match built {
+                    Some(written) => type_root(w, s, ty, written),
+                    None => root(w, s, ArgView::Type(ty)),
+                }
             } else {
                 s.uv(2).count(0).indeterminate(ROOT_ARG);
             }
@@ -931,6 +961,17 @@ fn roots(w: &mut Walk<'_>, s: &mut Stream, l: ArgListId) {
     for v in views {
         root(w, s, v);
     }
+}
+
+/// A type root `q` that the run built as `written` ([`built_root`]): as
+/// [`root`] writes a type, with the left-out facts of `written`.
+fn type_root(w: &mut Walk<'_>, s: &mut Stream, q: QualType, written: QualType) {
+    s.uv(2);
+    let t = w.type_digest(q, false);
+    w.absorb_type(s, t, written, None);
+    let mut ops = crate::operands::take_met(w);
+    ops.extend(crate::operands::of_type(w, q));
+    crate::operands::write_inline(w, ops, s);
 }
 
 /// One root: an element of a slot's list.

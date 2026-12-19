@@ -21,6 +21,8 @@ mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
 
+#[path = "verify/visit_built_root.rs"]
+mod visit_built_root;
 #[path = "verify/wp268_attributes.rs"]
 mod wp268_attributes;
 #[path = "verify/wp268_neighbours.rs"]
