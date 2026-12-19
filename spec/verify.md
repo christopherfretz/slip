@@ -4404,15 +4404,27 @@ declared key that is itself derived names no entity here, so a
 transform cannot name derived keys into it. Such findings are counted
 (`verify.findings.consequence`, §7.2) and listed as
 `consequence { n, only }` instead of `finding { derived_changed }`;
-`only` is true when no other finding of the observer is determinate,
-no other reason but `tier_rule` applies, and the tier would waive every
-finding that is not a consequence (`verify.outcome.consequence_only`).
+`only` is true when no other reason but `tier_rule` applies to the
+observer (no other finding, determinate or not, no notes, `stale`,
+`spelling`, `ownership_pending` or `pattern_residue`; it is settled once
+all of them are known) and the tier would waive every finding that is
+not a consequence (`verify.outcome.consequence_only`).
 It is a **label**: it never accepts. No exemption reaches a derived key
 (§4 step 3 is unchanged), the observer stays `not_accepted`, the result
 stays where §4 and §7 put it, and `permits` (`edits.md` §8.5) is false.
 A `derived_changed` whose derived key is not reached from a declared
 change keeps `finding`. The build and the tests judge the candidate
 (`edits.md` §8.6).
+
+*Limit.* The label names entities, not edits: D is reached from the
+entity whose unit holds a declared change, whatever else changed in that
+entity. An undeclared change beside the declared site in the same body
+(a plain `replace` that declares nothing) changes the same derived unit,
+and its finding is labelled `consequence` too, `only` included. The
+label says "differences only in entities holding a declared change",
+never "only the declared change". Narrowing it to the edit places is a
+later rule; until then the build and the tests are the judge, and the
+label decides nothing.
 
 `rename` and `check` print one line after `verify:`:
 
@@ -4424,7 +4436,7 @@ and, only when some observer has a `consequence`, three more:
 
 ```
 not accepted: <n> observer(s)
-  <n> with expected consequences of declared changes only (build and tests judge)
+  <n> with differences only in entities holding a declared change (build and tests judge)
   <n> with other differences
 ```
 

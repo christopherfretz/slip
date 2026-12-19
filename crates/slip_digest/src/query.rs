@@ -503,6 +503,11 @@ impl<'a> Keys<'a> {
             }
             by
         });
+        // `!u.part` is implied by `!u.derived`: every part unit (resolved,
+        // `default_argument`, operand, substitution) is written in a
+        // derived group, and the walk only ever moves a unit into one
+        // (test `wp288_every_part_unit_is_derived`). Kept to say which
+        // unit names an entity: its own.
         let declared = |u: &WalkUnit| !u.derived && !u.part && keys.binary_search(&u.key).is_ok();
         let entities: Vec<DeclId> = written
             .iter()

@@ -1011,7 +1011,7 @@ fn check_again(t: &Tree, s: &Stages, extra: &[&str]) -> Out {
 }
 
 const CONSEQUENCE_LINES: &str = "not accepted: 1 observer(s)\n  \
-    1 with expected consequences of declared changes only (build and tests judge)\n  \
+    1 with differences only in entities holding a declared change (build and tests judge)\n  \
     0 with other differences\n";
 
 /// WP-288 (`spec/verify.md` §7.4 `consequence`, design
@@ -1066,8 +1066,8 @@ fn wp288_an_unrelated_derived_change_is_not_labelled() {
     assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [0]);
     assert!(
         s.check.stdout.contains(
-            "not accepted: 1 observer(s)\n  0 with expected consequences of declared changes \
-             only (build and tests judge)\n  1 with other differences\n"
+            "not accepted: 1 observer(s)\n  0 with differences only in entities \
+             holding a declared change (build and tests judge)\n  1 with other differences\n"
         ),
         "{}",
         s.check.stdout
@@ -1247,8 +1247,8 @@ fn wp288_a_bad_6_shape_is_labelled_and_still_refused() {
     assert!(s.check.has_line("finding removed lib::tag(lib::Mine):"), "{s:?}");
     assert!(
         s.check.stdout.contains(
-            "not accepted: 1 observer(s)\n  0 with expected consequences of declared changes \
-             only (build and tests judge)\n  1 with other differences\n"
+            "not accepted: 1 observer(s)\n  0 with differences only in entities \
+             holding a declared change (build and tests judge)\n  1 with other differences\n"
         ),
         "{}",
         s.check.stdout
@@ -1264,4 +1264,67 @@ fn wp288_a_bad_6_shape_is_labelled_and_still_refused() {
     );
     assert_eq!(out.code(), Some(1), "{out:?}");
     assert!(!t.path("x.patch").exists());
+}
+
+/// `each`'s body holds the declared site (`foo(1, 2)` swapped by
+/// `swap_arguments`, an in-force exemption of `each`) and, beside it, an
+/// undeclared change (`lt(3, 4)` becomes `lt(5, 4)`, a plain `replace`
+/// that declares nothing). The derived `each<int>` differs through both.
+fn same_body_tree(name: &str) -> Tree {
+    let t = Tree::new(name);
+    t.write(
+        "src/lib.h",
+        "#pragma once\nnamespace lib {\nint foo(int a, int b);\nint bar(int a, int b);\n\
+         int lt(int a, int b);\n\
+         template <class T> int each(T x) { return foo(1, 2) + lt(3, 4) + int(x); }\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::each(2); }\n");
+    t.db(&[("src/a.cpp", "")]);
+    t.write(
+        "undeclared.cpp",
+        "#include <slip/meta.h>\n#define transform swap_inner\n\
+         #include <../examples/swap_arguments.cpp>\n#undef transform\n\
+         consteval void transform() {\n  swap_inner();\n  \
+         for (slip::info e : slip::lookup(\"lib::lt\"))\n    \
+         if (slip::is_function(e))\n      \
+         for (slip::info call : slip::calls_to(e))\n        \
+         slip::replace(slip::extent_of(slip::arguments_as_written(call)[0]), \
+         slip::text(\"5\"));\n}\n",
+    );
+    t
+}
+
+/// The LIMIT of §7.4 `consequence` (review of WP-288, round 1), pinned to
+/// today's label: the label names the entity holding a declared change,
+/// not the edit, so an undeclared change beside the declared site in the
+/// same template body is labelled too, `only` included. It stays a label:
+/// the result is `not_verified` and the finding is printed. A later rule
+/// that narrows the label to the edit places flips this test.
+#[test]
+fn wp288_limit_an_undeclared_change_beside_a_declared_one_is_labelled() {
+    let t = same_body_tree("wp288-same-body");
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&t.path("undeclared.cpp"), &[], "16", &dir);
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert_eq!(s.check.code(), Some(1), "{s:?}");
+    assert!(s.check.has_line("finding derived_changed lib::each<int>(int)::<definition>"), "{s:?}");
+    assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [1]);
+}
+
+/// Control for the limit: the same tree with only the declared change is
+/// labelled and consequence-only (what the label is for).
+#[test]
+fn wp288_limit_control_the_declared_change_alone() {
+    let t = same_body_tree("wp288-same-body-control");
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&example("swap_arguments.cpp"), &[], "16", &dir);
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [1]);
 }

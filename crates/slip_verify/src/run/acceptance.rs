@@ -61,11 +61,13 @@ pub enum Reason {
     /// are expected consequences of declared changes: the derived unit is
     /// reached through Kiln's instantiation links from an entity whose own
     /// unit is declared changed and in force (counter
-    /// `verify.findings.consequence`). `only`: no other finding is
-    /// determinate or listed here, and the tier would waive every other
-    /// finding (`verify.outcome.consequence_only`). A label: it never
+    /// `verify.findings.consequence`). `only`: no reason but this and
+    /// `tier_rule` applies to the observer, and the tier would waive every
+    /// other finding (`verify.outcome.consequence_only`). A label: it never
     /// accepts, and the observer stays `not_accepted`; the build and the
-    /// tests judge the candidate (`--candidate-patch`).
+    /// tests judge the candidate (`--candidate-patch`). Its limit: it
+    /// names the entity, not the edit, so an undeclared change in the
+    /// same entity as a declared one is labelled too.
     Consequence { n: u64, only: bool },
     /// `n` strict findings from notes (`--strict-names`, `--strict-strings`).
     Notes { n: u64 },
@@ -195,7 +197,7 @@ impl Acceptance {
     /// The lines a consumer prints after [`Acceptance::tier_line`] when an
     /// observer has a [`Reason::Consequence`] (§7.4), `None` otherwise:
     /// the `not_accepted` observers apart, those whose only differences
-    /// are expected consequences of declared changes (`only`), which the
+    /// are in entities holding a declared change (`only`), which the
     /// build and the tests judge, and the others. A label: it accepts
     /// nothing.
     pub fn consequence_line(&self) -> Option<String> {
@@ -210,20 +212,14 @@ impl Acceptance {
         }
         let not_accepted: Vec<_> =
             self.observers.iter().filter(|o| o.tier == Tier::NotAccepted).collect();
-        // Its tier rule is the consequence's own (R1 refuses a determinate
-        // finding); any other reason is another difference.
-        let only = not_accepted
-            .iter()
-            .filter(|o| {
-                consequence(o) == Some(true)
-                    && o.reasons
-                        .iter()
-                        .all(|r| matches!(r, Reason::Consequence { .. } | Reason::TierRule { .. }))
-            })
-            .count();
+        // `only` is settled over every reason of the observer
+        // ([`settle_only`]): its tier rule is the consequence's own (R1
+        // refuses a determinate finding), any other reason another
+        // difference.
+        let only = not_accepted.iter().filter(|o| consequence(o) == Some(true)).count();
         Some(format!(
-            "not accepted: {} observer(s)\n  {only} with expected consequences of declared \
-             changes only (build and tests judge)\n  {} with other differences",
+            "not accepted: {} observer(s)\n  {only} with differences only in entities holding \
+             a declared change (build and tests judge)\n  {} with other differences",
             not_accepted.len(),
             not_accepted.len() - only
         ))
@@ -330,6 +326,7 @@ impl Report {
                     reasons.push(Reason::PatternResidue { sites: p.sites });
                 }
                 reasons.extend(extra.remove(&pos).unwrap_or_default());
+                settle_only(&mut reasons);
                 ObserverAcceptance { position: pos, observer, main, state, tier, reasons }
             })
             .collect::<Vec<_>>();
@@ -396,11 +393,9 @@ fn not_accepted_reasons(nv: &super::NotVerified) -> Vec<Reason> {
                 }
             }
             if nv.consequence > 0 {
-                let only = nv.consequence_only
-                    && nv.notes == 0
-                    && !reasons.iter().any(
-                        |r| matches!(r, Reason::Finding { kind, .. } if !is_indeterminate(*kind)),
-                    );
+                // The shard's word; [`settle_only`] clears it once every
+                // reason of the observer is known.
+                let only = nv.consequence_only;
                 reasons.push(Reason::Consequence { n: nv.consequence, only });
             }
             if nv.notes > 0 {
@@ -418,7 +413,19 @@ fn not_accepted_reasons(nv: &super::NotVerified) -> Vec<Reason> {
     reasons
 }
 
-/// An `indeterminate` or `derived_indeterminate` finding kind.
-fn is_indeterminate(kind: FindingKind) -> bool {
-    matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
+/// §7.4 `consequence`'s `only`, once every reason of the observer is
+/// known (its findings and notes, `stale`, `spelling`,
+/// `ownership_pending`, `pattern_residue`): true only when no reason but
+/// the consequence and `tier_rule` applies. Any other reason, an
+/// `indeterminate` finding included, is another difference.
+fn settle_only(reasons: &mut [Reason]) {
+    let other =
+        reasons.iter().any(|r| !matches!(r, Reason::Consequence { .. } | Reason::TierRule { .. }));
+    if other {
+        for r in reasons.iter_mut() {
+            if let Reason::Consequence { only, .. } = r {
+                *only = false;
+            }
+        }
+    }
 }

@@ -959,7 +959,7 @@ pub fn run(
         ),
     ];
     fields.extend(staged.fields.iter().cloned());
-    let mut passed = staged.accepted;
+    let mut ran = None;
     if o.build {
         let built = build_step(
             &staged.state,
@@ -973,7 +973,7 @@ pub fn run(
         let (b, t) = built.as_ref().map_or((Ran::NotRun, Ran::NotRun), |b| (b.build, b.tests));
         say(out, &candidate::line(staged.accepted, &staged.state, b, t));
         fields.push(("candidate", candidate::json(staged.accepted, b, t)));
-        passed &= Judged::of(staged.accepted, b, t) == Some(Judged::Right);
+        ran = Some((b, t));
         if let Some(built) = built {
             fields.push(("build", built.rows));
         }
@@ -987,7 +987,16 @@ pub fn run(
         .map_err(|e| Failure::Error(format!("cannot write {}: {e}", result.display())))?;
     say(out, &format!("result {}", result.display()));
     reaper.reap().map_err(Failure::Error)?;
-    Ok(passed)
+    Ok(passes(staged.accepted, ran))
+}
+
+/// The exit status of `corpus script` (`spec/landed/edits/WP-092.md` §5):
+/// 0 when the result is accepted (strictly or by outcome) and, with
+/// `--build` (`ran` is the build and the tests), its candidate is
+/// [`Judged::Right`]. An accepted candidate not built, or built with no
+/// test run, is not right: it exits 1.
+fn passes(accepted: bool, ran: Option<(Ran, Ran)>) -> bool {
+    accepted && ran.is_none_or(|(b, t)| Judged::of(accepted, b, t) == Some(Judged::Right))
 }
 
 #[cfg(test)]
@@ -1056,6 +1065,22 @@ mod tests {
             "residue: dependent 0, not_compiled 0, not_planned 0, mention 0, refusals 0, \
              failed_runs 0, error_reports 0"
         );
+    }
+
+    /// The exit guard: with `--build` an accepted result exits 0 only when
+    /// its candidate built and its tests ran and passed; one not built or
+    /// built untested exits 1, as does any result not accepted.
+    #[test]
+    fn an_accepted_candidate_not_built_or_untested_exits_1() {
+        use Ran::{Failed, NotRun, Passed};
+        assert!(passes(true, None));
+        assert!(passes(true, Some((Passed, Passed))));
+        assert!(!passes(true, Some((NotRun, NotRun))), "not built");
+        assert!(!passes(true, Some((Passed, NotRun))), "built untested");
+        assert!(!passes(true, Some((Passed, Failed))));
+        assert!(!passes(true, Some((Failed, NotRun))));
+        assert!(!passes(false, None));
+        assert!(!passes(false, Some((Passed, Passed))), "a false refusal still exits 1");
     }
 
     /// `spec/edits.md` §8.6: with `--build` the candidate is built whatever

@@ -2479,3 +2479,32 @@ fn wp288_derived_from_keys_reaches_only_from_declared_entities() {
         assert_eq!(keys.derived_from_keys(&[]), Vec::<Digest>::new());
     });
 }
+
+/// `Keys::derived_from_keys` names a declared entity by a unit that is
+/// neither derived nor a part. Every part unit the walk writes (resolved,
+/// `default_argument`, operand, substitution) is in a derived group, so
+/// `!u.part` adds nothing to `!u.derived` there: this holds that premise
+/// on a snippet with each kind of part, and that a part's key, like any
+/// derived key, reaches nothing.
+#[test]
+fn wp288_every_part_unit_is_derived() {
+    let src = "template <class T> T tf(T t) { return t; }\n\
+               int a = tf(1);\n\
+               int da(int x = 3);\n\
+               int b = da();\n\
+               template <class T> struct box { T v; int f(int y = 2) { return y; } };\n\
+               int c = box<int>().f();\n\
+               template <class T> int each(T x) { auto l = [](int y) { return y; }; return l(1) + int(x); }\n\
+               int e = each(2);\n";
+    snippet(src, |input| {
+        let empty = RuleTable::empty();
+        let units = walk_units(input, &empty, ReadOnly::NO_FILE, &[], &[], &[]);
+        let parts: Vec<&WalkUnit> = units.iter().filter(|u| u.part).collect();
+        assert!(!parts.is_empty(), "{units:?}");
+        assert!(parts.iter().all(|u| u.derived), "{parts:?}");
+        let mut keys = Keys::new(input);
+        for u in parts {
+            assert_eq!(keys.derived_from_keys(&[u.key]), Vec::<Digest>::new(), "{u:?}");
+        }
+    });
+}
