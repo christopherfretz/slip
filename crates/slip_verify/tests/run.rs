@@ -2165,13 +2165,72 @@ fn one_sided_derived_reported_in_json_and_text_without_changing_verdict() {
     assert_eq!(post_site.get("column").and_then(Value::as_u64), Some(7));
 
     let text = r_ab.to_text();
-    assert!(text.contains("one_sided_derived only_pre"), "{text}");
-    assert!(text.contains("PreOnly<int>"), "{text}");
-    assert!(text.contains("at /src/pre.h:11:3"), "{text}");
-    assert!(text.contains("one_sided_derived only_post"), "{text}");
-    assert!(text.contains("PostOnly<int>"), "{text}");
-    assert!(text.contains("at /src/post.h:22:7"), "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    for (side, name, site) in [
+        ("only_pre", "PreOnly<int>", "  at /src/pre.h:11:3"),
+        ("only_post", "PostOnly<int>", "  at /src/post.h:22:7"),
+    ] {
+        let idx = lines
+            .iter()
+            .position(|l| l.contains(name))
+            .unwrap_or_else(|| panic!("missing {name} line:\n{text}"));
+        let prefix = format!("one_sided_derived {side} ");
+        assert!(
+            lines[idx].starts_with(&prefix),
+            "{name} line must start with {prefix:?}: {}\n{text}",
+            lines[idx]
+        );
+        assert_eq!(lines.get(idx + 1), Some(&"  first /src/a.cpp"), "{text}");
+        assert_eq!(lines.get(idx + 2), Some(&site), "{text}");
+    }
     assert!(text.contains("one_sided_derived: 2 only_pre, 1 only_post, 2 group(s)"), "{text}");
+}
+
+/// Each `one_sided_derived` text line names the side its entry is on
+/// (a mutant that prints the other side's name on the line must fail).
+#[test]
+fn one_sided_text_line_names_its_own_side() {
+    use slip_model::verdict::{OneSidedDerived, OneSidedDerivedSection, OneSidedSide};
+
+    let entry = |side, k, name: &str| OneSidedDerived {
+        side,
+        key: d(k),
+        file: b"/src/tu.cpp".to_vec(),
+        name: name.to_owned(),
+        site_file: b"/src/h.h".to_vec(),
+        line: 3,
+        column: 1,
+    };
+    let mut s = ok_shard(
+        1,
+        Verdict {
+            kind: VerdictKind::Verified,
+            pre: Digest([0x70; 32]),
+            rules: d(0x03),
+            reason: String::new(),
+            only_pre: 1,
+            only_post: 1,
+            used: vec![],
+            total: 0,
+            findings: vec![],
+        },
+        None,
+    );
+    s.one_sided_derived = Some(OneSidedDerivedSection {
+        entries: vec![
+            entry(OneSidedSide::Pre, 0x11, "PreOnly<int>"),
+            entry(OneSidedSide::Post, 0x22, "PostOnly<int>"),
+        ],
+    });
+    s.validate().expect("valid shard");
+
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add_at(0, &d(1), b"/src/a.cpp", Some(&s), MAP_OK);
+    let text = r.to_text();
+    let pre_line = text.lines().find(|l| l.contains("PreOnly<int>")).expect("a PreOnly line");
+    let post_line = text.lines().find(|l| l.contains("PostOnly<int>")).expect("a PostOnly line");
+    assert!(pre_line.starts_with("one_sided_derived only_pre "), "{pre_line}\n{text}");
+    assert!(post_line.starts_with("one_sided_derived only_post "), "{post_line}\n{text}");
 }
 
 /// WP-279, §7.1 `cause`, `causes` and `not_waived`: an indeterminate

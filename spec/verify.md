@@ -2754,8 +2754,9 @@ pub enum AtSums { Equal, Differing(Vec<(GroupClass, Vec<u8>)>) }
 pub fn at_sums(pre: &Digests, post: &Digests) -> AtSums;                    // §4.1
 
 pub struct Comparison { pub findings: Vec<Finding>, pub only_pre: u64, pub only_post: u64,
+                        pub one_sided_derived: Vec<OneSidedDerived>,
                         pub used: Vec<Digest>, pub notes: Vec<Digest> }   // notes: §4.4
-                        // only_pre, only_post: the unmarked one-sided keys of step 3
+                        // only_pre, only_post, one_sided_derived: the unmarked one-sided keys of step 3 (sorted by (side, file, key))
 pub enum CompareError {   // every variant: { class: GroupClass, file: Vec<u8>, post: bool }
     MissingUnits, UnitsNotAscending, BadFlags, CountMismatch, IndeterminateMismatch,
     DigestMismatch, DuplicateGroup,
@@ -3390,16 +3391,33 @@ changed files from the store, leaving the files on disk untouched.
    is a defect of the walk, not a fact about the subject: the job fails
    (`spec/exec.md` §5.4), it gives no verdict.
 6. If there is a finding and `locate` is not 0, name and localise the
-   first `locate` findings (§6.1). This parses the post-image once more.
+   first `locate` findings (§6.1) and the first `locate` entries of
+   `one_sided_derived` (the `only_pre` entries from step 4's pre-image
+   parse, the `only_post` entries from step 6's post-image parse). This
+   parses the post-image once more (`verify.reparsed` incremented).
+   Otherwise, if there are no findings (a `verified` verdict),
+   `one_sided_derived` is not empty, and `locate` is not 0: `only_pre`
+   entries are named and located from step 4's pre-image parse, and if
+   any of the first `locate` entries is `only_post`, step 6 parses the
+   post-image once more (`verify.reparsed` incremented, so 2 on a
+   `verified` shard) to name and locate those `only_post` entries. Because
+   `one_sided_derived` is report-only, if the post-image changed during
+   this `verified`-with-`only_post` second parse (failing G3's check that
+   the parse is `ok` with the same `inputs` and `tu` digest as step 1),
+   step 6 omits the post-side names and sites rather than withdrawing the
+   `verified` verdict to `unverifiable`.
 
 The parses of a job run one after another; no two are in memory together.
 A job whose observer verifies at the sums parses once; one that does not
-parses twice, or three times when it localises.
+parses twice, or three times when step 6 parses the post-image again
+(either to localise findings or to name `only_post` one-sided derived keys
+on a `verified` verdict with `locate` not 0).
 
 Steps 0 to 5 decide the verdict's `kind`, `total`, counts and `used`, and
 each finding's `kind`, `key`, `file`, `pre` and `post`. Step 6 fills
-`name` and `where` and can change nothing else, with one exception that
-only withdraws: guard G3.
+`name` and `where` (and the informational `one_sided_derived` names and
+first-mark positions) and can change nothing else, with one exception that
+only withdraws on the finding path: guard G3.
 
 ### 5.3 Guards and reasons
 
@@ -3425,7 +3443,7 @@ only withdraws: guard G3.
 | R1 | step 4: the pre-image parse is `ok` | `pre-image: no longer parses (<status>): <message>` |
 | G2 | step 4: its `inputs` are the pre shard's `inputs`, entry for entry | `pre-image: <path> changed since the map phase` (the first path, in path order, whose entry is not the same in both lists or is in one only) |
 | R2 | step 4: its `digests`, unit lists apart, equal the pre shard's | `pre-image: its digests are not those of the map shard` |
-| G3 | step 6: the second parse of the post-image is `ok` and gives the `inputs` and the `tu` digest of the first | `post-image: changed during the job` |
+| G3 | step 6 (finding path): the second parse of the post-image is `ok` and gives the `inputs` and the `tu` digest of the first (on the report-only `verified`-with-`only_post` path, failing this check omits post-side `one_sided_derived` names and sites instead of withdrawing the `verified` verdict) | `post-image: changed during the job` |
 
 `<status>` is the name of the status (`diagnosed`, `rejected`, `failed`);
 `<message>` the outcome's message; a path is written as its bytes where
@@ -3949,11 +3967,15 @@ from the chain and not from `file`.
 **When they are made.** The pre-image's names, traces and causes are taken
 while the parse of step 4 is in memory, after the comparison (which needs
 no syntax tree) has said which keys are wanted (the traced keys, `traced`
-below, which add the keys step 5's blame reads, WP-287). The post-image's need its
+below, which add the keys step 5's blame reads, WP-287, plus the first
+`locate` `only_pre` keys of `one_sided_derived`). The post-image's need its
 syntax tree again: step 6 parses the post-image a second time, digests it
 as step 1 did with detail `none`, checks guard G3 (§5.3), and takes its
-names, traces and causes. With `locate` 0 there is no second parse and no
-finding has a name.
+names, traces and causes (and on a `verified` verdict with `only_post`
+keys in the first `locate` entries of `one_sided_derived`, does the same
+for those `only_post` keys, omitting post-side names and sites rather
+than withdrawing `verified` if G3 does not hold). With `locate` 0 there
+is no second parse and no finding or one-sided entry has a name.
 
 **Interface.**
 
@@ -4086,8 +4108,16 @@ only when it applies.
   "identical": { "unchanged": <n>, "rule_matched": <n>,              Rule U (§5.5): only when one of
                  "verify.unchanged.walks_differ": <n>,                the first two is not 0
                  "walks_differ": [ <main path>, … ] },
+  "one_sided_derived": { "only_pre": <n>, "only_post": <n>,           only when only_pre > 0 or
+                         "listed": [ <OneSidedDerived>, … ] },        only_post > 0 or listed non-empty
   "run": <path of the run record>
 }
+
+OneSidedDerived := { "side": "only_pre" | "only_post", "key": <id>, "name": <str>,
+                     "file": <path>,
+                     "site": { "file": <path>, "line": <n>, "column": <n> } | null,
+                     "observers": <n>,
+                     "first": <main file of the first of them in plan order> }
 
 NotWaived    := { "rule": <str>, "cause": <str>, "kind": <str>, "keys": <n> }
 
@@ -4212,6 +4242,18 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `mismatch` shard is a finding of kind `strings_changed`, ranked with
   `names_changed`, turning the observer into `mismatch` and the run into
   `not_verified`.
+- `one_sided_derived` (`model.md` §8, section 68): present only when
+  `only_pre > 0`, `only_post > 0`, or at least one accepted compared shard
+  carries section 68 (`one_sided_derived`). `only_pre` and `only_post` sum
+  `Verdict.only_pre` and `Verdict.only_post` across accepted compared
+  shards. `listed` folds section 68 entries across those shards by
+  `(side, key)`, sorted by `(side, file, name, key)`: `observers` counts
+  the shards carrying the entry, `first` is the earliest observer's main
+  file in plan order, and `name`, `file` and `site` (`null` when both
+  `site_file` is empty and `line` is 0) come from the earliest observer
+  with a non-empty `name`, else the earliest observer (independent of
+  shard arrival order). Report-only: none of it reaches a state, a count
+  or the verdict.
 
 The text, on standard output:
 
@@ -4247,6 +4289,11 @@ defect: unmarked invalid declarations: <decls> in <observers> observer(s)   only
 verified_by_outcome <main file> keys <n>         per tier observer, at most 100, then `verified_by_outcome: <n> more`
   waived <cause> <kind> <n>                      each of its section's waived entries
   template <n> <name>                            each listed template, then `  templates: <n> more`
+one_sided_derived <only_pre|only_post> <key, first 16 digits> observers <n> <name>   at most 100 groups, in report order (when `one_sided_derived` is present)
+  first <main file>
+  at <file>:<line>:<column>                      first-mark site (or `at <file>` when line is 0 or site absent)
+one_sided_derived: <n> more                      when more than 100 groups
+one_sided_derived: <pre> only_pre, <post> only_post, <groups> group(s)
 wall <seconds, three decimals>
 peak_rss <bytes> <main file>                     as `parse` prints it (spec/exec.md §8.2)
 run <path of the run record>
@@ -4281,7 +4328,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.derived.only_pre`, `verify.derived.only_post` | derived keys counted by §4 step 3: one-sided and not marked |
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |
-| `verify.reparsed` | parses after the first: 0, 1 (the pre-image) or 2 (and the post-image again) |
+| `verify.reparsed` | parses after the first: 0, 1 (the pre-image) or 2 (and the post-image again, for findings or for `only_post` entries of `one_sided_derived` on a `verified` verdict with `locate` not 0) |
 | `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1; the traced keys, which include the keys step 5's blame reads, WP-287); present only when not 0 |
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |

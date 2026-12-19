@@ -1501,6 +1501,36 @@ fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 6] {
     ]
 }
 
+#[allow(clippy::too_many_arguments, reason = "optional non-zero counters gathered in Post::finish")]
+fn push_optional_counters(
+    counters: &mut Vec<Counter>,
+    operands_one_sided: u64,
+    unstable: u64,
+    panicked: u64,
+    pre_unmarked: u64,
+    cmdline_skipped_count: u64,
+    predefine_skipped_count: u64,
+    cmdline_once_guard_count: u64,
+    relaxed_stats: &RelaxedStats,
+) {
+    for (name, value) in [
+        ("verify.derived.operands_one_sided", operands_one_sided),
+        ("verify.traces.unstable", unstable),
+        ("verify.traces.panicked", panicked),
+        ("verify.invalid.unmarked.pre", pre_unmarked),
+        (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
+        (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
+        (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
+    ]
+    .into_iter()
+    .chain(relaxed_counters(relaxed_stats))
+    {
+        if value > 0 {
+            counters.push(Counter { name: name.to_owned(), value });
+        }
+    }
+}
+
 /// The counters of §7.2 that `finish` writes whatever their value: the
 /// verdict's totals, the differing groups and the reparsed units.
 fn verdict_counters(
@@ -1661,22 +1691,17 @@ impl Post {
             blame,
         } = self;
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
-        for (name, value) in [
-            ("verify.derived.operands_one_sided", operands_one_sided),
-            ("verify.traces.unstable", unstable),
-            ("verify.traces.panicked", panicked),
-            ("verify.invalid.unmarked.pre", pre_unmarked),
-            (slip_verify::run::CMDLINE_SKIPPED_COUNTER, cmdline_skipped_count),
-            (slip_verify::run::PREDEFINE_SKIPPED_COUNTER, predefine_skipped_count),
-            (slip_verify::run::CMDLINE_ONCE_GUARD_COUNTER, cmdline_once_guard_count),
-        ]
-        .into_iter()
-        .chain(relaxed_counters(&relaxed_stats))
-        {
-            if value > 0 {
-                counters.push(Counter { name: name.to_owned(), value });
-            }
-        }
+        push_optional_counters(
+            &mut counters,
+            operands_one_sided,
+            unstable,
+            panicked,
+            pre_unmarked,
+            cmdline_skipped_count,
+            predefine_skipped_count,
+            cmdline_once_guard_count,
+            &relaxed_stats,
+        );
         let refused = matches!(outcome, Some(Err(_)));
         let by_outcome = tier_counters(outcome, &v, &mut counters);
         let not_waived = if refused && by_outcome.is_none() { not_waived } else { Vec::new() };

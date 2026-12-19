@@ -6036,13 +6036,10 @@ fn assert_one_sided_report_contains(
         );
     }
     let text = report.to_text();
-    for needle in [
-        "one_sided_derived only_pre",
-        "PreOnlyTrait<int>",
-        "one_sided_derived only_post",
-        "PostOnlyTrait<int>",
-    ] {
-        assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+    for (side, needle) in [("only_pre", "PreOnlyTrait<int>"), ("only_post", "PostOnlyTrait<int>")] {
+        let prefix = format!("one_sided_derived {side} ");
+        let matched = text.lines().any(|l| l.starts_with(&prefix) && l.contains(needle));
+        assert!(matched, "missing line starting with {prefix:?} containing {needle:?} in:\n{text}");
     }
 }
 
