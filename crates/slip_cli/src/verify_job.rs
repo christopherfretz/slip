@@ -353,10 +353,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     }
     post.finding_causes = finding_causes(&comparison.findings, &pre_image.keys, &post.outcome_keys);
     // The `consequence` label (§7.4): read by no verdict and no tier.
-    (post.consequence, post.consequence_only) =
-        consequence_counts(&comparison.findings, &pre_image.consequences, |rest| {
-            tier(rest, &g, &pre_image, &pre.shard.counters, &post)
-        });
+    let (n, only) = consequence_counts(&comparison.findings, &pre_image.consequences, |rest| {
+        tier(rest, &g, &pre_image, &pre.shard.counters, &post)
+    });
+    post.counters.extend(consequence_counters(n, only));
     // WP-250: differences on a nomination are counted, never waived.
     let nominated =
         outcome::nominations(&comparison.findings, &pre_image.nominations, &post.nominations);
@@ -1332,14 +1332,6 @@ struct Post {
     finding_causes: BTreeMap<Digest, String>,
     /// Section 67 (§4 step 5 "Blame", WP-287).
     blame: Option<Blame>,
-    /// `verify.findings.consequence` (§7.4, §7.2): the determinate
-    /// `derived_changed` findings that are expected consequences of
-    /// declared changes. A label, read by no verdict.
-    consequence: u64,
-    /// `verify.outcome.consequence_only` (§7.4, §7.2): the observer has a
-    /// consequence, and the tier of §4 step 5 waives every other finding.
-    /// A label: the observer stays out of the tier.
-    consequence_only: bool,
 }
 
 /// The counters of WP-255 (`spec/verify.md` §7.2) for the `changed`
@@ -1488,8 +1480,6 @@ impl Post {
             not_waived: Vec::new(),
             finding_causes: BTreeMap::new(),
             blame: None,
-            consequence: 0,
-            consequence_only: false,
         }
     }
 
@@ -1548,8 +1538,6 @@ impl Post {
             not_waived,
             finding_causes,
             blame,
-            consequence,
-            consequence_only,
         } = self;
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
         for (name, value) in [
@@ -1566,14 +1554,6 @@ impl Post {
         {
             if value > 0 {
                 counters.push(Counter { name: name.to_owned(), value });
-            }
-        }
-        if v.kind == VerdictKind::Mismatch && consequence > 0 {
-            let name = slip_verify::run::CONSEQUENCE_COUNTER.to_owned();
-            counters.push(Counter { name, value: consequence });
-            if consequence_only {
-                let name = slip_verify::run::CONSEQUENCE_ONLY_COUNTER.to_owned();
-                counters.push(Counter { name, value: 1 });
             }
         }
         let refused = matches!(outcome, Some(Err(_)));
@@ -1677,6 +1657,21 @@ fn consequence_counts(
     let rest: Vec<Finding> = findings.iter().filter(|f| !is(f)).cloned().collect();
     let only = rest.is_empty() || matches!(tier(&rest), Some(Ok(b)) if b.keys == rest.len() as u64);
     (n, only)
+}
+
+/// The counters of §7.2 for [`consequence_counts`]'s `(n, only)`:
+/// `verify.findings.consequence` when `n` is not 0, and
+/// `verify.outcome.consequence_only` when `only` too. A label.
+fn consequence_counters(n: u64, only: bool) -> Vec<Counter> {
+    let mut v = Vec::new();
+    if n > 0 {
+        v.push(Counter { name: slip_verify::run::CONSEQUENCE_COUNTER.to_owned(), value: n });
+        if only {
+            let name = slip_verify::run::CONSEQUENCE_ONLY_COUNTER.to_owned();
+            v.push(Counter { name, value: 1 });
+        }
+    }
+    v
 }
 
 /// An `indeterminate` or `derived_indeterminate` finding; every other

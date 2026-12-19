@@ -1059,8 +1059,7 @@ fn wp288_a_candidate_not_accepted_is_built_and_counted() {
         "{out}"
     );
     let doc =
-        slip_model::json::parse(&std::fs::read(rename::new_path(&w.f.path(RESULT_FILE))).unwrap())
-            .unwrap();
+        json::parse(&std::fs::read(rename::new_path(&w.f.path(RESULT_FILE))).unwrap()).unwrap();
     let candidate = doc.get("candidate").unwrap();
     assert_eq!(candidate.get("accepted"), Some(&Value::Bool(false)));
     assert_eq!(candidate.get("judged").and_then(Value::as_str), Some("false_refusal"));
