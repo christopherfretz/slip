@@ -1170,6 +1170,7 @@ namespace api { using ::legacy::detail::operator~; }
                 through: vec![],
                 route_decls: vec![],
                 bringers: vec![],
+                past_bringer: false,
             };
             let plan =
                 session(unit, rule, world, &[using_row], (&image, &[]), true).unwrap().unwrap();
