@@ -87,3 +87,9 @@ rule without `created acme` rejected the right image too, with the same finding)
   `is_convertible` base-clause key, refused at R4 while Kiln charged it; `-string` is the same
   with a `std::string` operand. Both are verified since Kiln accounts the trait: WP-5033 for the
   class operand, WP-5061 for `std::string` (`docs/wp/WP-401.md`).
+- wp298: a failed attempt placed where the built-in operator was selected
+  (`spec/landed/verify/WP-298.md`), the `BitmaskEnum.h` shape. `a1-builtin-candidate-left`
+  (an operator row) and `a2-spec-builtin-candidate-gained` (a specialisation's `SPEC_BUILTIN` row)
+  are accepted through the holder; `w1-builtin-to-function`, `w2-function-to-builtin` and
+  `w3-spec-builtin-to-function` change the selection and keep the attempt's finding
+  (`holder/differs`). All observe at `-fclang-compat=19`.

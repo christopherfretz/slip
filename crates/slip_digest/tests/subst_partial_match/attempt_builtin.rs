@@ -187,7 +187,8 @@ BODY
 /// `spec/verify.md` §4 step 3 "Why it is sound" (WP-298): a variant of
 /// the bug class "a recorded selection read as no selection". Each body
 /// tries a failing template where a built-in operator is selected; `alt`
-/// declares the function that a wrong image would select instead.
+/// declares the function that a wrong image would select instead (the
+/// operator, or another conversion function of the operand).
 /// `holder` is the name prefix of every holder when the place proves, or
 /// the reason it does not.
 struct Variant {
@@ -234,6 +235,13 @@ const BUG_CLASS: &[Variant] = &[
         name: "class operand converted by a conversion function",
         body: "ALT int f() { C c; return ~c; }",
         alt: "constexpr int operator~(C) { return 7; }",
+        holder: Ok("outer::f()"),
+    },
+    Variant {
+        name: "the operand's conversion changes",
+        body: "struct K { operator int() const { return 1; }\nALT };\n\
+               int f() { K k; return ~k; }",
+        alt: "operator int() { return 2; }",
         holder: Ok("outer::f()"),
     },
     Variant {
