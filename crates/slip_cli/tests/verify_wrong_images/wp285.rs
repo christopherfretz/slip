@@ -152,7 +152,7 @@ fn assert_refused(r: &Renamed, out: &Out, kind: &str, holder: &str) {
     assert!(line(out, "tier ").is_some_and(|l| l.starts_with("tier not_accepted: ")), "{shown}");
     let finding = format!("finding {kind} {holder}: ");
     assert!(out.stdout.lines().any(|l| l.starts_with(&finding)), "{finding}: {shown}");
-    assert!(!out.stdout.lines().any(|l| l.starts_with("note: stringised")), "{shown}");
+    assert!(!out.stdout.lines().any(|l| l.starts_with("note: stringised argument")), "{shown}");
 }
 
 /// An edit of `set` at `(file, lo, hi)` to `pieces`, replacing the edit at
@@ -204,6 +204,7 @@ fn literal(text: &str) -> Piece {
 fn wp285_check_right_is_by_outcome() {
     let r = rename(CHECK, "right");
     assert_by_outcome(&r, &r.out, "t()", 1);
+    assert!(!r.out.stdout.contains("qualified name refused"), "{}", r.shown(&r.out));
     let checked = r.check(&r.set());
     assert_by_outcome(&r, &checked, "t()", 1);
 }
@@ -221,12 +222,17 @@ fn wp285_reg_lookup_is_by_outcome_and_lists_the_string() {
 /// `CHECK(::f(k)==3)` renamed: the rename edits the name alone, and the
 /// pre claim needs the reference's whole written range, qualifier included
 /// (`check_pre_string_claims`, WP-188). The literal stays strict and the
-/// rename is refused: fail closed, never accepted.
+/// rename is refused: fail closed, never accepted. The refusal is counted
+/// apart (§7.4 `string_qualified_name`): one site in one observer.
 #[test]
-fn wp285_qualified_rename_fails_closed() {
+fn wp285_qualified_rename_fails_closed_with_its_own_reason() {
     let r = rename(QUALIFIED, "rename");
     assert_refused(&r, &r.out, "changed", "t()");
+    let shown = r.shown(&r.out);
+    let note = "note: stringised qualified name refused: sites 1, observers 1";
+    assert!(r.out.stdout.lines().any(|l| l == note), "{shown}");
 }
+
 
 /// A literal made by concatenating a written literal and `#e`.
 #[test]
@@ -371,13 +377,18 @@ fn wp285_viability_is_changed() {
     assert_refused(&r, &r.out, "changed", "t()");
 }
 
-/// Attack "`#` in a nested macro": the stringized tokens come from another
-/// macro's body (`CHECK(CALL)`), not through argument hops. The rename
-/// refuses the site (`macro_body`); a hand-built edit of the body's `f`
-/// fails closed.
+/// `#` in a nested macro whose stringized tokens come from another macro's
+/// body (`CHECK(CALL)`, `CALL` expanded before `STR(e)` stringizes it),
+/// reached through plain argument hops. The rename refuses the site
+/// (`macro_body`). A hand-built set that edits the body's `f` with a claim
+/// is accepted by outcome: the made string is the spelling of the
+/// argument's tokens, the edited token is the claimed name, and its claim
+/// holds in this expansion on both sides (§4.4; the same under a
+/// namespace rule). The declaration's edit is literal, so the run has
+/// one obligation, the body's.
 #[test]
-fn wp285_nested_body_is_changed() {
-    let r = rename(NESTED_BODY, "wrong");
+fn wp285_nested_body_claimed_body_token_is_by_outcome() {
+    let r = rename(NESTED_BODY, "hand-built");
     let shown = r.shown(&r.out);
     assert!(r.out.stdout.lines().any(|l| l == "state refused"), "{shown}");
     assert!(r.out.stdout.contains("refusal site_refused macro_body: "), "{shown}");
@@ -390,12 +401,13 @@ fn wp285_nested_body_is_changed() {
     let key = refused_key(&set);
     set.state = slip_model::editset::SetState::Accepted;
     set.refusals.clear();
-    for (place, text) in [(decl, "renamed"), (at, "renamed")] {
+    let body = Piece::Spelled { key, text: b"renamed".to_vec() };
+    for (place, piece) in [(decl, literal("renamed")), (at, body)] {
         set.edits.push(Edit {
             file: place.0,
             lo: place.1,
             hi: place.2,
-            pieces: vec![Piece::Spelled { key, text: text.as_bytes().to_vec() }],
+            pieces: vec![piece],
             subjects: vec![],
             tiers: tiers::T0,
             macro_site: None,
@@ -406,18 +418,23 @@ fn wp285_nested_body_is_changed() {
         });
     }
     set.edits.sort_by_key(|e| (e.file, e.lo));
-    assert_refused(&r, &r.check(&set), "changed", "w()");
+    assert_by_outcome(&r, &r.check(&set), "w()", 1);
 }
 
 /// 4.7 row 8: G-pat stays behind the namespace rule. The rename adds
-/// `renamed(int)` to the overload set of `renamed(1L)`; the selection is
-/// the same, but without a namespace rule no set site is compared
-/// relaxed, so `u()` stays `changed` (the set arm's rule condition is
-/// unreachable here; `step_2r_kills_m8_namespace_rule_not_used` pins it).
+/// `renamed(int)` to the overload set of `renamed(1)` in `u()`, which now
+/// selects it over `m::renamed(long)`: `u()` is `changed`. Without a
+/// namespace rule no set site is recorded, so the set arm's rule
+/// condition is not reached at this level
+/// (`step_2r_kills_m8_namespace_rule_not_used` kills that mutant).
 #[test]
 fn wp285_set_site_stays_changed() {
     let r = rename(SET_SITE, "wrong");
-    assert_refused(&r, &r.out, "changed", "u()");
+    let shown = r.shown(&r.out);
+    assert_eq!(r.out.code(), Some(1), "{shown}");
+    assert!(r.out.stdout.lines().any(|l| l == "state not_verified"), "{shown}");
+    assert!(line(&r.out, "tier ").is_some_and(|l| l.starts_with("tier not_accepted: ")), "{shown}");
+    assert!(r.out.stdout.lines().any(|l| l.starts_with("finding changed u(): ")), "{shown}");
 }
 
 // ----- wrong images of a claim ------------------------------------------------------------

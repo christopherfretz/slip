@@ -2309,6 +2309,84 @@ fn wp285_fold_strings_without_a_namespace_rule_are_by_outcome() {
     assert!(a.observers[0].reasons.is_empty());
 }
 
+/// WP-285 (coordinator's decision on qualified names): a `mismatch`
+/// observer whose shard counts a string site kept strict because a mark
+/// is a qualified name (`verify.strings.qualified_name`) is not accepted
+/// with exactly the reasons `finding` and `string_qualified_name`, the
+/// latter counted apart (`sites`) in the text and the JSON. Under a
+/// namespace rule the counter is not read: the reasons are the finding's
+/// alone, as before.
+#[test]
+fn wp285_a_qualified_name_in_a_string_has_its_own_reason() {
+    use slip_model::verdict::Finding;
+    use slip_verify::run::STRING_QUALIFIED_COUNTER;
+    use slip_verify::run::acceptance::{Reason, Tier};
+
+    let fold = |decl: &Declared, uses: Vec<Use>| {
+        let (h, mut s, p) = verify_shard_with_relaxed(decl, uses, None);
+        for c in &mut s.counters {
+            if c.name == "verify.findings" || c.name == "verify.findings.changed" {
+                c.value = 1;
+            }
+        }
+        s.counters.push(Counter { name: STRING_QUALIFIED_COUNTER.to_owned(), value: 1 });
+        s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        let v = s.verdict.as_mut().unwrap();
+        v.kind = VerdictKind::Mismatch;
+        v.total = 1;
+        v.findings = vec![Finding {
+            kind: FindingKind::Changed,
+            key: Some(d(0x90)),
+            file: b"/src/m.cpp".to_vec(),
+            pre: Some(d(0x91)),
+            post: Some(d(0x92)),
+            name: "t()".to_owned(),
+            location: None,
+        }];
+        s.validate().expect("valid shard");
+        let mut rep = Report::new(h, decl);
+        rep.add(
+            &s.observer,
+            b"/src/m.cpp",
+            Some(&s),
+            Some(MapShard::Read { status: Status::Ok, id: p }),
+        );
+        rep
+    };
+    let rep = fold(&make_declared(vec![class_rule()]), vec![Use {
+        rule: 0,
+        via: 1,
+        direct: 0,
+        kept_via: 0,
+    }]);
+    assert_eq!(state_count(&rep, State::Mismatch), 1);
+    let a = rep.acceptance();
+    assert_eq!(a.run, Tier::NotAccepted, "{}", a.tier_line());
+    assert_eq!(a.observers[0].tier, Tier::NotAccepted);
+    assert_eq!(a.observers[0].reasons, vec![
+        Reason::Finding { kind: FindingKind::Changed, n: 1 },
+        Reason::StringQualifiedName { sites: 1 },
+    ]);
+    assert_eq!(a.observers[0].reasons[1].name(), "string_qualified_name");
+    let text = rep.strings_lines();
+    assert_eq!(text, "note: stringised qualified name refused: sites 1, observers 1\n");
+    let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
+    assert!(json.contains("\"string_qualified_name\": 1"), "{json}");
+    let json = slip_model::json::write_pretty(&a.to_json()).expect("json");
+    assert!(json.contains("\"string_qualified_name\""), "{json}");
+
+    // Under a namespace rule: the finding alone.
+    let rep = fold(&make_declared(vec![ns_rule()]), vec![Use {
+        rule: 0,
+        via: 1,
+        direct: 0,
+        kept_via: 0,
+    }]);
+    let a = rep.acceptance();
+    assert_eq!(a.observers[0].reasons, vec![Reason::Finding { kind: FindingKind::Changed, n: 1 }]);
+    assert!(rep.strings_lines().is_empty());
+}
+
 #[test]
 #[should_panic(expected = "Report::strict_strings after Report::add")]
 fn wp188_strict_strings_after_add_panics() {

@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
-    Requirement, Spelling, WalkInputs, check_pre_string_claims, exact_name_claims,
+    Requirement, Spelling, WalkInputs, check_pre_string_claims, exact_name_claims, qualified_name_claims,
     check_spellings_and_heads_with_requirements,
 };
 use slip_digest::{
@@ -45,7 +45,7 @@ use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
-use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit};
+use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
@@ -105,7 +105,7 @@ type PreParse = (
     Digests,
     Result<Comparison, CompareError>,
     Option<locate::Side>,
-    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>, Vec<(Digest, String)>),
+    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>, Vec<(Digest, String)>, u64),
 );
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
@@ -122,6 +122,10 @@ struct PreImage {
     nominations: Vec<(Digest, KeyKind)>,
     /// `slip_digest::Output::directive_nominees` of the pre-image (WP-255).
     nominees: Vec<(Digest, String)>,
+    /// Without a namespace rule, the pre-image's string sites a claim
+    /// marks that [`qualified_name_claims`] gives and that does not hold
+    /// (counter `verify.strings.qualified_name`, §7.4; WP-285).
+    string_qualified: u64,
 }
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
@@ -350,6 +354,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
             not_waived(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
     }
     post.finding_causes = finding_causes(&comparison.findings, &pre_image.keys, &post.outcome_keys);
+    // WP-285: string sites refused because a mark is a qualified name.
+    if pre_image.string_qualified > 0 {
+        let name = slip_verify::run::STRING_QUALIFIED_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: pre_image.string_qualified });
+    }
     // WP-250: differences on a nomination are counted, never waived.
     let nominated =
         outcome::nominations(&comparison.findings, &pre_image.nominations, &post.nominations);
@@ -464,6 +473,19 @@ pub fn step4_parse_options_for(declared: &Declared, sites_enabled: bool) -> Pars
 /// the rule supplies no step of G-str's argument.
 fn overlay_markable_edits(overlay: Option<&Overlay>) -> Vec<MarkableEdit> {
     overlay.map(markable_edits_from_overlay).unwrap_or_default()
+}
+
+/// How many string sites of the pre-image's relaxed units `relaxed` have
+/// a mark in `claims` (WP-285, counter `verify.strings.qualified_name`).
+fn qualified_string_sites(relaxed: &[RelaxedUnit], claims: &HashSet<u64>) -> u64 {
+    if claims.is_empty() {
+        return 0;
+    }
+    let sites = relaxed.iter().flat_map(|u| &u.sites);
+    let n = sites
+        .filter(|s| s.kind == SiteKind::String && s.marks.iter().any(|m| claims.contains(m)))
+        .count();
+    n as u64
 }
 
 /// Whether relaxed recording and walking are active for an overlay job with
@@ -1150,7 +1172,7 @@ fn pre_image(
                         let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
                             post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-                        let comparison = if relax_on {
+                        let (comparison, string_qualified) = if relax_on {
                             let mut pre_held = check_pre_string_claims(unit, input, edits);
                             // Without a namespace rule, the pre range too
                             // is exactly the name (WP-285).
@@ -1159,6 +1181,16 @@ fn pre_image(
                                     exact_name_claims(unit, input, edits, RelaxSide::Pre);
                                 pre_held.retain(|idx| exact.contains(idx));
                             }
+                            // A qualified reference's name in a stringized
+                            // argument never holds without a namespace rule:
+                            // count the sites it marks (WP-285).
+                            let string_qualified = if has_ns_rule {
+                                0
+                            } else {
+                                let mut q = qualified_name_claims(unit, input, edits);
+                                q.retain(|id| !pre_held.contains(id));
+                                qualified_string_sites(&out.relaxed, &q)
+                            };
                             let claim_holds =
                                 |id: u64| post_held.contains(&id) && pre_held.contains(&id);
                             let pre_alts = out
@@ -1180,9 +1212,22 @@ fn pre_image(
                                 pre_attempts: &out.attempts,
                                 post_attempts,
                             };
-                            compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx))
+                            let c = compare_groups_full(
+                                &pre_g,
+                                &post_g,
+                                post_alts,
+                                &exemptions,
+                                Some(&rcx),
+                            );
+                            (c, string_qualified)
                         } else {
-                            compare_groups_with_alternates(&pre_g, &post_g, post_alts, &exemptions)
+                            let c = compare_groups_with_alternates(
+                                &pre_g,
+                                &post_g,
+                                post_alts,
+                                &exemptions,
+                            );
+                            (c, 0)
                         };
                         let side = match &comparison {
                             Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
@@ -1194,7 +1239,12 @@ fn pre_image(
                             }
                             _ => None,
                         };
-                        let keys = (key_facts(&out), out.nomination_keys, out.directive_nominees);
+                        let keys = (
+                            key_facts(&out),
+                            out.nomination_keys,
+                            out.directive_nominees,
+                            string_qualified,
+                        );
                         (out.digests, comparison, side, keys)
                     })
                 })
@@ -1238,6 +1288,7 @@ fn pre_image(
             keys: pre_keys.0,
             nominations: pre_keys.1,
             nominees: pre_keys.2,
+            string_qualified: pre_keys.3,
         },
     )))
 }

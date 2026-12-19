@@ -4120,16 +4120,30 @@ mod case_scratch;
 // from holding: the holder is `changed`. Each wrong image has its right twin.
 // ===========================================================================
 
-/// A rename of the entity `kind` named `from` at the root to `to`, as the
-/// declaration states it (post name to pre name), and no namespace rule.
-fn wp285_rename_declared(kind: KeyKind, from: &str, to: &str) -> Declared {
+/// The rename of the entity `display` of observer `o` to `to`, as the
+/// declaration states it (post name to pre name, the key's own parent and
+/// discriminator), and no namespace rule.
+fn wp285_rename_declared(o: &Observer, display: &str, to: &str) -> Declared {
+    let k = Fx::parse_pre(o, |unit, subject| {
+        with_input(unit, subject, |input| {
+            let mut keys = Keys::new(input);
+            input
+                .ast
+                .decls
+                .ids()
+                .find(|&d| slip_digest::display_name(input.ast, d) == display)
+                .and_then(|d| keys.key(keys.entity(d)).ok())
+                .unwrap_or_else(|| panic!("wp285_rename_declared: no key of `{display}`"))
+        })
+        .unwrap()
+    });
     let rule = Rule {
-        parent: Parent::Root,
-        kind,
+        parent: k.parent,
+        kind: k.kind,
         name: Name::Identifier(to.as_bytes().to_vec()),
-        disc: None,
-        to_parent: Parent::Root,
-        to_name: Name::Identifier(from.as_bytes().to_vec()),
+        disc: k.disc,
+        to_parent: k.parent,
+        to_name: k.name,
     };
     Declared::new(vec![rule], vec![], vec![], vec![]).unwrap()
 }
@@ -4159,7 +4173,7 @@ fn wp285_c2_a_qualifier_in_the_post_mark_is_changed() {
     let o = fx.observer("a.cpp", &[], 0);
     fx.map_and_publish(&o);
     let key = fx.pre_key(&o, "zz()");
-    let decl = || wp285_rename_declared(KeyKind::Function, "zz", "yy");
+    let decl = || wp285_rename_declared(&o, "zz()", "yy");
     let right = wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
     assert_verified_with_strings("post-qualifier right", &right);
     let wrong =
@@ -4167,6 +4181,13 @@ fn wp285_c2_a_qualifier_in_the_post_mark_is_changed() {
     assert_mismatch_changed("post-qualifier wrong", &wrong);
 }
 
+/// C2 (pre side) and the coordinator's decision on qualified names. The
+/// rename's own edit of `::zz` edits the name alone: the pre claim needs
+/// the whole written range, so it fails closed, counted apart
+/// (`verify.strings.qualified_name`). An edit that takes the qualifier
+/// with the name (`::zz` to `yy`) has the whole range, but its pre mark is
+/// not exactly the name: the literal loses `::`, and the holder is
+/// `changed` (no qualified-name count: the claim's range is not a name).
 #[test]
 fn wp285_c2_a_qualifier_in_the_pre_mark_is_changed() {
     let src = format!("{WP285_ASSERT}int zz();\nvoid check() {{ ASSERT(::zz() == 0); }}\n");
@@ -4174,14 +4195,18 @@ fn wp285_c2_a_qualifier_in_the_pre_mark_is_changed() {
     let o = fx.observer("a.cpp", &[], 0);
     fx.map_and_publish(&o);
     let key = fx.pre_key(&o, "zz()");
-    let decl = || wp285_rename_declared(KeyKind::Function, "zz", "yy");
-    // The right twin keeps the qualifier outside the mark: `::yy() == 0`.
-    let right = wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
-    assert_verified_with_strings("pre-qualifier right", &right);
-    // The wrong image drops it with the edit: `yy() == 0`.
+    let decl = || wp285_rename_declared(&o, "zz()", "yy");
+    let qualified = |s: &Shard| {
+        s.counters.iter().find(|c| c.name == "verify.strings.qualified_name").map(|c| c.value)
+    };
+    let name_only =
+        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
+    assert_mismatch_changed("pre-qualifier name only", &name_only);
+    assert_eq!(qualified(&name_only), Some(1), "{:?}", name_only.counters);
     let wrong =
         wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("::zz", 0, spelled(0, "yy"))], decl());
     assert_mismatch_changed("pre-qualifier wrong", &wrong);
+    assert_eq!(qualified(&wrong), None, "{:?}", wrong.counters);
 }
 
 #[test]
@@ -4193,7 +4218,7 @@ fn wp285_c2_an_elaborated_keyword_in_the_post_mark_is_changed() {
     let o = fx.observer("a.cpp", &[], 0);
     fx.map_and_publish(&o);
     let key = fx.pre_key(&o, "zz");
-    let decl = || wp285_rename_declared(KeyKind::Class, "zz", "yy");
+    let decl = || wp285_rename_declared(&o, "zz", "yy");
     let right = wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
     assert_verified_with_strings("post-struct right", &right);
     let wrong = wp285_verify(

@@ -85,6 +85,13 @@ pub enum Reason {
     /// no comparison sees: the observer is by outcome at best, never
     /// strict.
     StringsChanged { n: u64 },
+    /// Without a namespace rule, `sites` string sites of a not accepted
+    /// observer kept strict because a mark is the name of a reference
+    /// written qualified (`::f`, `n::f`; counter
+    /// `verify.strings.qualified_name`, §7.2; WP-285): G-str's pre claim
+    /// needs the reference's whole written range, and an edit of the name
+    /// alone is not it. Counted apart from the findings it causes.
+    StringQualifiedName { sites: u64 },
 }
 
 impl Reason {
@@ -101,6 +108,7 @@ impl Reason {
             Reason::OwnershipPending => "ownership_pending",
             Reason::PatternResidue { .. } => "pattern_residue",
             Reason::StringsChanged { .. } => "strings_changed",
+            Reason::StringQualifiedName { .. } => "string_qualified_name",
         }
     }
 
@@ -118,6 +126,7 @@ impl Reason {
             Reason::Spelling { obligation } => m.push(("obligation", uv(*obligation))),
             Reason::PatternResidue { sites } => m.push(("sites", uv(*sites))),
             Reason::StringsChanged { n } => m.push(("n", uv(*n))),
+            Reason::StringQualifiedName { sites } => m.push(("sites", uv(*sites))),
             Reason::Residue | Reason::OwnershipPending => {}
         }
         obj(m)
@@ -290,6 +299,11 @@ impl Report {
                 };
                 if let Some(n) = strings {
                     reasons.push(Reason::StringsChanged { n });
+                }
+                if tier == Tier::NotAccepted
+                    && let Some(&sites) = self.string_qualified.get(&pos)
+                {
+                    reasons.push(Reason::StringQualifiedName { sites });
                 }
                 if let Some(p) = pattern.filter(|_| !in_outcome) {
                     reasons.push(Reason::PatternResidue { sites: p.sites });

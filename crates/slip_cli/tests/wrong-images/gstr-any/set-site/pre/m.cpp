@@ -5,4 +5,4 @@ namespace m { int renamed(long x) { return int(x); } }
 using namespace m;
 int f(int x) { return x + 1; }
 void t() { CHECK(f(k)==3); }
-int u() { return renamed(1L); }
+int u() { return renamed(1); }

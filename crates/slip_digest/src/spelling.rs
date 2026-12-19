@@ -869,6 +869,68 @@ pub fn exact_name_claims(
     exact
 }
 
+/// The claims of `edits` whose pre range is exactly the name of a
+/// resolved reference written qualified (`::f`, `n::f`: Kiln's record of
+/// the whole written name starts before the name), in this parse (WP-285).
+///
+/// [`check_pre_string_claims`] holds a claim only when its pre range is a
+/// reference's whole written range, qualifier included (WP-188): a rename
+/// edits the name alone, so a qualified reference inside a stringized
+/// argument never holds, and the literal stays strict. The caller counts
+/// the string sites such a claim marks (`verify.strings.qualified_name`),
+/// so that this refusal has a reason of its own (`spec/verify.md` §7.4
+/// `string_qualified_name`). It reads Kiln's ranges only, and decides
+/// nothing: a claim it returns is never held by [`check_pre_string_claims`]
+/// on account of that reference.
+pub fn qualified_name_claims(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    edits: &[MarkableEdit],
+) -> HashSet<u64> {
+    let mut out = HashSet::new();
+    if edits.is_empty() {
+        return out;
+    }
+    if !std::ptr::eq(unit.ast(), input.ast) || !std::ptr::eq(unit.sm(), input.sm) {
+        debug_assert!(false, "qualified_name_claims: the unit and the input are of two parses");
+        return out;
+    }
+    if !written::recorded(unit) {
+        return out;
+    }
+    let sm = unit.sm();
+    let ast = input.ast;
+    let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
+    // `(path, name lo, name hi)` of each reference written with more
+    // before its name than the name.
+    let mut qualified: Vec<(Vec<u8>, u32, u32)> = Vec::new();
+    for r in written::written_refs(unit) {
+        if !takes_part(r.role) {
+            continue;
+        }
+        let destructor = ast.decls.get(r.referent).kind() == DeclKind::CXXDestructor;
+        let Some(whole) = whole_written_range(unit, &r, destructor) else { continue };
+        let Ok(name) = ranges::file_range_or_why_in(&unit.tokens(), r.name) else { continue };
+        if whole.file != name.file || whole.lo >= name.lo || !text_is_bytes(sm, name.file) {
+            continue;
+        }
+        let path = paths.entry(name.file).or_insert_with(|| (input.subject_path)(name.file));
+        if path.is_empty() {
+            continue;
+        }
+        qualified.push((path.clone(), name.lo, name.hi));
+    }
+    for m in edits {
+        let (Ok(lo), Ok(hi)) = (u32::try_from(m.pre_lo), u32::try_from(m.pre_hi)) else {
+            continue;
+        };
+        if lo < hi && qualified.iter().any(|(p, l, h)| p == &m.file && *l == lo && *h == hi) {
+            out.insert(m.claim_id);
+        }
+    }
+    out
+}
+
 /// A resolved reference of [`check_pre_string_claims`]: the path, the
 /// bytes of its whole written range, its referent, and for a range in a
 /// replacement list its [`BodyRef`].

@@ -818,6 +818,12 @@ pub const CMDLINE_ONCE_GUARD_COUNTER: &str = "verify.ownership.cmdline_once_guar
 /// written only when not 0.
 pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
 
+/// §7.2, §7.4 (WP-285): without a namespace rule, the string sites of the
+/// pre-image a claim marks whose pre range is the name of a reference
+/// written qualified (`::f`, `n::f`), which G-str does not hold (the
+/// reason `string_qualified_name`); written only when not 0.
+pub const STRING_QUALIFIED_COUNTER: &str = "verify.strings.qualified_name";
+
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
 /// with no witness reaching a moved declaration (nothing looks a moved
@@ -1137,6 +1143,11 @@ pub struct Report {
     /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
     /// at best, never strict (§7.4 `strings_changed`, WP-285).
     strings_by_outcome: BTreeMap<u64, u64>,
+    /// Without a namespace rule, the observers whose shard counts string
+    /// sites refused because a mark is a qualified name
+    /// ([`STRING_QUALIFIED_COUNTER`]), by plan position: how many (§7.4
+    /// `string_qualified_name`, WP-285).
+    string_qualified: BTreeMap<u64, u64>,
     /// Section 33's fold (WP-118).
     rebuilt: RebuiltFold,
     /// Section 23's fold (WP-143 Item 5): per rule, `(references, observers)`
@@ -1278,6 +1289,7 @@ impl Report {
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
             strings_by_outcome: BTreeMap::new(),
+            string_qualified: BTreeMap::new(),
             identities: None,
             rebuilt,
             surplus: BTreeMap::new(),
@@ -2211,6 +2223,13 @@ impl Report {
             if n > 0 {
                 self.strings_by_outcome.insert(index, n);
             }
+        }
+        // §7.4 `string_qualified_name` (WP-285): the refusal of a qualified
+        // name in a stringized argument, counted apart.
+        if !self.relaxed_fold.has_namespace_rule
+            && let Some(n) = ours.and_then(|s| counter(s, STRING_QUALIFIED_COUNTER)).filter(|&n| n > 0)
+        {
+            self.string_qualified.insert(index, n);
         }
         if state == State::Mismatch && self.rebuilt.hints.values().any(|p| p.contains_key(&index)) {
             self.rebuilt.mismatch.insert(index);
@@ -3600,8 +3619,8 @@ impl Report {
 
     fn not_verified_json(&self) -> Vec<Value> {
         self.not_verified
-            .values()
-            .map(|n| {
+            .iter()
+            .map(|(pos, n)| {
                 let mut fields = vec![
                     ("observer", digest(&n.observer)),
                     ("main", bytes(&n.main)),
@@ -3616,6 +3635,10 @@ impl Report {
                 }
                 if n.nominations_clear > 0 {
                     fields.push(("nominations_clear", uv(n.nominations_clear)));
+                }
+                // §7.4 `string_qualified_name` (WP-285).
+                if let Some(&sites) = self.string_qualified.get(pos) {
+                    fields.push(("string_qualified_name", uv(sites)));
                 }
                 if !n.not_waived.is_empty() {
                     fields.push((
@@ -4274,9 +4297,21 @@ impl Report {
     /// §10.5, WP-285): [`Report::strings_text`]'s lines, every changed
     /// string literal's key with its file, name and count; empty when the
     /// run changed none.
+    ///
+    /// Then, without a namespace rule, one line when some observer kept a
+    /// string site strict because a mark is a qualified name (§7.4
+    /// `string_qualified_name`): how many sites, in how many observers.
     pub fn strings_lines(&self) -> String {
         let mut out = String::new();
         self.strings_text(&mut out);
+        if !self.string_qualified.is_empty() {
+            let sites = self.string_qualified.values().fold(0u64, |a, &n| a.saturating_add(n));
+            let _ = writeln!(
+                out,
+                "note: stringised qualified name refused: sites {sites}, observers {}",
+                self.string_qualified.len()
+            );
+        }
         out
     }
 

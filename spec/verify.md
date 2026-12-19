@@ -2783,7 +2783,16 @@ after `lo`) starts at `lo`, and at least one does
 (`slip_digest::spelling::exact_name_claims`, on each side's range). So no
 token beside the name (a qualifier, an elaborated-type keyword such as
 `struct`) is inside a mark, and a hand-built edit set cannot add one to or
-drop one from the literal. Under `--strict-strings` (§7.1) each such pair is a
+drop one from the literal. A **qualified reference** (`::f`, `n::f`) inside
+a stringized argument is not widened here: the pre claim still needs its
+whole written range, and a rename edits the name alone, so its literal
+stays strict and the holder is `changed` (fail closed). That refusal is
+counted apart: the job counts the pre-image's string sites a mark of such a
+claim reaches (`slip_digest::spelling::qualified_name_claims`: the claim's
+pre range is exactly the name of a resolved reference whose whole written
+range starts before it, and the claim does not hold) as
+`verify.strings.qualified_name` (§7.2), and a not accepted observer with it
+has the reason `string_qualified_name` (§7.4). Under `--strict-strings` (§7.1) each such pair is a
 finding of kind `strings_changed`, ranked with `names_changed`. Without a
 namespace rule the observer is accepted by outcome at best, never strict
 (§7.4 `strings_changed`).
@@ -4190,6 +4199,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
+| `verify.strings.qualified_name` | without a namespace rule, the pre-image's string sites with a mark whose claim's pre range is exactly the name of a reference written qualified (`::f`, `n::f`) and does not hold (§4.4, WP-285): the reason `string_qualified_name` of §7.4; only when not 0 |
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
@@ -4301,7 +4311,11 @@ strict findings from notes, `--strict-names`, `--strict-strings`),
 reason then), `strings_changed` (n: without a namespace rule, the changed
 string literals step 2r accepted in the observer, the sum of
 `Accepted.strings`; listed in every tier, and it keeps the observer from
-`strict`), `pattern_residue` (sites: unwaived unwitnessed pattern
+`strict`), `string_qualified_name` (sites: of a `not_accepted` observer
+without a namespace rule, `verify.strings.qualified_name`, §7.2: string
+sites kept strict because a mark is the name of a qualified reference, which
+G-str does not accept, §4.4; the findings they cause are listed under
+`finding` as well), `pattern_residue` (sites: unwaived unwitnessed pattern
 sites); then the reasons that bar the run and leave the tier as the
 comparison gave it: `stale` (rule, §9.2), `spelling` (obligation: the
 first observer in plan order that failed it, §10.3) and
@@ -4320,7 +4334,11 @@ changes). Without one the observer is accepted by outcome with the reason
 `strings_changed` observer makes `Report::verdict` `not_verified`, as an
 unwitnessed pattern site does), so the run is accepted by outcome, every
 changed literal listed (`rename` and `check` print the `note: stringised
-argument changed` lines after the `tier` and `identical:` lines).
+argument changed` lines after the `tier` and `identical:` lines). A run
+with a `string_qualified_name` observer prints one line after them,
+`note: stringised qualified name refused: sites <n>, observers <n>`, and the
+JSON report's `not_verified` entry of such an observer has
+`string_qualified_name` (its sites).
 
 The **run** tier: `strict` when the verdict is `verified`; else
 `by_outcome` when no observer is `not_accepted` and no run reason
@@ -4355,7 +4373,8 @@ tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> 
 pub enum Tier { Strict, ByOutcome, NotAccepted }
 pub enum Reason { Finding { kind: FindingKind, n: u64 }, Notes { n: u64 }, TierRule { rule: String },
                   Coverage { state: State }, Residue, Stale { rule: u64 }, Spelling { obligation: u64 },
-                  OwnershipPending, PatternResidue { sites: u64 }, StringsChanged { n: u64 } }
+                  OwnershipPending, PatternResidue { sites: u64 }, StringsChanged { n: u64 },
+                  StringQualifiedName { sites: u64 } }
 pub struct ObserverAcceptance { pub position: u64, pub observer: Digest, pub main: Vec<u8>,
                                 pub state: State, pub tier: Tier, pub reasons: Vec<Reason> }
 pub struct Acceptance { pub run: Tier, pub observers: Vec<ObserverAcceptance>,
