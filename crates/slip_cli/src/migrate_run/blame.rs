@@ -162,6 +162,10 @@ pub(super) fn place_range(
 /// candidate there.
 type SiteRanges = (Vec<(u64, u64)>, BTreeSet<Digest>, bool);
 
+/// An ordinary planned edit: its file, its ranges (a pair's token and `;`)
+/// and its subjects.
+type OrdinaryEdit<'a> = (u64, Vec<(u64, u64)>, &'a [Digest]);
+
 /// What blames the forced sites of `observer`'s files (`rejection`; also
 /// the files `inputs` names, the ones it read that the image left alone):
 /// the set's forced places (`classes`) and the fold's checks let through.
@@ -218,7 +222,7 @@ pub(super) fn reader(
     }
     // The ordinary planned edits of the reader's files: those at no forced
     // place, each with its ranges (a pair's token and `;`) and subjects.
-    let mut ordinary: Vec<(u64, Vec<(u64, u64)>, &[Digest])> = Vec::new();
+    let mut ordinary: Vec<OrdinaryEdit<'_>> = Vec::new();
     let read_file = |file: u64| path_of(file).is_some_and(|p| read.contains(p));
     for e in &set.edits {
         if !classes.contains_key(&(e.file, e.lo, e.hi)) && read_file(e.file) {
