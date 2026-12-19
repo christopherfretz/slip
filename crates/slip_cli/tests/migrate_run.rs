@@ -2990,6 +2990,9 @@ mod wp255_witness_census;
 #[path = "migrate_run/wp269_nested_opening.rs"]
 mod wp269_nested_opening;
 
+#[path = "migrate_run/wp269_macro_opening.rs"]
+mod wp269_macro_opening;
+
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
 
