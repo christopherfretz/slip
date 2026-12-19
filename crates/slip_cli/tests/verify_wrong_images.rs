@@ -1138,6 +1138,11 @@ wrong_images! {
     // through the outer key Kiln links it to (`subst:<outer key>`).
     wp391_nested_attempts_left => "wp391/a1-nested-attempts-left";
     wp391_nested_outer_callee_changed => "wp391/w1-nested-outer-callee-changed";
+    // WP-277: a cut forced in one arm of a conditional. The command that
+    // reads the other arm has an unchanged token stream and still declares
+    // the moved entity in the old namespace.
+    wp277_cut_unread_arm => "wp277/cut-unread-arm";
+    wp277_cut_unread_arm_right => "wp277/cut-unread-arm-right";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

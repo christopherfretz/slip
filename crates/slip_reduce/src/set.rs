@@ -234,6 +234,8 @@ pub(crate) struct Builder {
     /// `insert` claims that remain `insert` after §5.2.
     insert_claims: u64,
     reports: Vec<ReportRec>,
+    /// WP-277: the sites forced past a refusal, with its class.
+    forced: Vec<ReportRec>,
     changed: Vec<(Digest, PPlace, Vec<u8>, Sample)>,
     instances: Vec<InstanceRec>,
     failures: Vec<(FailureKind, String, Option<SourcePlace>, FailVal)>,
@@ -364,6 +366,14 @@ impl Builder {
         let Some((s, claims, observed)) = self.pending.take() else { return Ok(()) };
         let pid = self.pid(&s.path)?;
         let out = site(&s, claims, &observed, cx.selected);
+        if let Some(class) = &out.forced {
+            let sample = observed.iter().fold(Sample::default(), |mut all, (_, one)| {
+                all.join(one);
+                all
+            });
+            let note = slip_model::force::note(class);
+            self.forced.push((Some((pid, s.lo, s.hi)), Severity::Note, note, false, sample));
+        }
         self.sites += 1;
         let rejected_site = matches!(out.outcome, Outcome::Rejected { .. });
         let span = (at(pid, s.lo), at(pid, s.hi));
@@ -460,6 +470,14 @@ impl Builder {
         let Some((s, claims, observed)) = self.pending_insert.take() else { return Ok(()) };
         let pid = self.pid(&s.path)?;
         let out = insert_site(&s, claims, &observed, cx.selected);
+        if let Some(class) = &out.forced {
+            let sample = observed.iter().fold(Sample::default(), |mut all, (_, one)| {
+                all.join(one);
+                all
+            });
+            let note = slip_model::force::note(class);
+            self.forced.push((Some((pid, s.at, s.at)), Severity::Note, note, false, sample));
+        }
         self.sites += 1;
         let psite = PSite { pid, at: s.at, side: s.side, rank: s.rank };
         let rejected_site = matches!(out.outcome, InsertOutcome::Rejected { .. });
@@ -1435,9 +1453,10 @@ impl Builder {
             })
             .collect();
 
-        let reports: Vec<Reported> = self
+        let mut reports: Vec<Reported> = self
             .reports
             .iter()
+            .chain(&self.forced)
             .map(|(place, severity, message, attached, s)| Reported {
                 report: Report {
                     place: place.map(pl),
@@ -1449,6 +1468,10 @@ impl Builder {
                 first: first(s),
             })
             .collect();
+        if !self.forced.is_empty() {
+            reports.sort_by(|a, b| a.report.cmp(&b.report));
+            reports.dedup_by(|a, b| a.report == b.report);
+        }
         let failures: Vec<Failed> = self
             .failures
             .iter()

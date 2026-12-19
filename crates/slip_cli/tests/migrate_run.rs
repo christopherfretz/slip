@@ -62,9 +62,22 @@ fn write_cdb(dir: &Path, compiler: &Path, files: &[&str]) -> PathBuf {
 }
 
 fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
+    run_slip_envs(args, harness, &[])
+}
+
+/// [`run_slip_env`] with the variables `env` set (WP-277's forced proposals).
+fn run_slip_envs(
+    args: &[OsString],
+    harness: Option<&str>,
+    env: &[(&str, &str)],
+) -> (i32, String, String) {
     let mut cmd = proc::program(slip_bin());
     cmd.args(args);
     cmd.env_remove("SLIP_HARNESS");
+    for var in ["SLIP_FORCE_PROPOSE", "SLIP_FORCE_REFUTED", "SLIP_FORCE_REPIN_ROUNDS"] {
+        cmd.env_remove(var);
+    }
+    cmd.envs(env.iter().copied());
     // The refusal-chain census is off unless a test turns it on
     // (`migrate_run/requal_chains.rs`).
     cmd.env_remove("SLIP_REQUAL_CENSUS");
@@ -2469,6 +2482,9 @@ mod wp438_diagnostics;
 
 #[path = "migrate_run/wp259_image_lookup.rs"]
 mod wp259_image_lookup;
+
+#[path = "migrate_run/wp277_forced.rs"]
+mod wp277_forced;
 
 /// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
 /// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each

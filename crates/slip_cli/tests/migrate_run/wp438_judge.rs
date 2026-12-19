@@ -32,6 +32,19 @@ pub(super) fn run_with_options(
     additional: &[(&str, &str)],
     options: &[&str],
 ) -> Value {
+    run_with_env(root, limit, source, policy, additional, options, &[])
+}
+
+/// [`run_with_options`] with the variables `env` set.
+pub(super) fn run_with_env(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+    env: &[(&str, &str)],
+) -> Value {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -79,7 +92,7 @@ pub(super) fn run_with_options(
     ] {
         args.extend([flag.into(), path.into()]);
     }
-    let (code, out, err) = run_slip_env(&args, Some("1"));
+    let (code, out, err) = run_slip_envs(&args, Some("1"), env);
     assert_eq!(code, 0, "{out}\n{err}");
     json::parse(&fs::read(summary).unwrap()).unwrap()
 }

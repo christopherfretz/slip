@@ -662,7 +662,15 @@ impl Image {
         let parsed = match side {
             Side::Pre => observer,
             Side::Post => {
-                post = Observer { command: self.command(&observer.command), ..observer.clone() };
+                let mut command = self.command(&observer.command);
+                // WP-277 (J1): under forced proposals a post-image parse reads
+                // past Kiln's error limit (the default 20th error), so the
+                // judging and verifying parses see every error of the image.
+                // The last `-ferror-limit=` of the command wins.
+                if slip_model::force::propose() {
+                    command.argv.push(b"-ferror-limit=0".to_vec());
+                }
+                post = Observer { command, ..observer.clone() };
                 &post
             }
         };

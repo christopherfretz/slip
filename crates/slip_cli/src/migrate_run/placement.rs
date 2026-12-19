@@ -38,7 +38,9 @@ impl Pass {
                 .with_a6_observed_configurations(true),
             Self::Check(..) => PlacementOptions::off(),
             Self::Plan(names, closed) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
-                .with_a6_observed_configurations(!closed.arms.is_empty()),
+                .with_a6_observed_configurations(
+                    !closed.arms.is_empty() || slip_model::force::propose(),
+                ),
         }
     }
 
@@ -49,7 +51,11 @@ impl Pass {
             // direct cuts. They stay out of `options`, which requalification
             // sessions receive too: a session must not certify on A8 before
             // the database closes what it observed.
-            Self::Plan(_, closed) if !closed.is_empty() => Some(Policy::Checked(closed)),
+            // WP-277: under forced proposals every checked plan asks Kiln's
+            // per-command answers, closed by the database or not.
+            Self::Plan(_, closed) if !closed.is_empty() || slip_model::force::propose() => {
+                Some(Policy::Checked(closed))
+            }
             Self::Check(..) | Self::Plan(..) => None,
         }
     }
@@ -1236,6 +1242,20 @@ impl Report {
             ),
             ("a8", self.a8_json()),
         ])
+    }
+
+    /// WP-277: the A8 cuts and cut groups the database's closing rules
+    /// refused, by reason: under forced proposals a checked plan may write
+    /// them all the same (`slip_kiln`'s `admit_observed`, `admit_group`).
+    pub(super) fn forced_classes(&self) -> BTreeMap<String, u64> {
+        let mut out = BTreeMap::new();
+        for (_, reason) in self.observed_refused.values() {
+            *out.entry(format!("cut:{reason}")).or_insert(0) += 1;
+        }
+        for reason in self.groups_refused.values() {
+            *out.entry(format!("group:{reason}")).or_insert(0) += 1;
+        }
+        out
     }
 
     /// The summary's `assumptions.a8`: the closure of Kiln's observed-unit

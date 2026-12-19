@@ -1784,10 +1784,15 @@ fn fold_from_summary(
                                 detail: format!("ordinary_lookup row: {e}"),
                             }
                         })?;
+                    // WP-277: under forced proposals the same-side tie of a
+                    // dependent call's candidate set is off: the judges refute
+                    // the moves that break it.
+                    let tie = !slip_model::force::propose();
                     for hold in fact.rows {
                         let holder = hold.holder.expect("ordinary route has a holder");
                         let found = hold.routes[0].found;
                         match (holder, found) {
+                            _ if !tie => {}
                             (UnitRef::Keyed(a), UnitRef::Keyed(b)) if a != b => {
                                 ordinary_edges.entry(a).or_default().insert(b);
                                 ordinary_edges.entry(b).or_default().insert(a);

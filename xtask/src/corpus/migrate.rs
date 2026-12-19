@@ -1534,7 +1534,7 @@ fn execute_run(
         {
             judged_by_outcome += 1;
         }
-        let (outcome, cause) = if opts.plan_only
+        let (mut outcome, mut cause) = if opts.plan_only
             && !ev.verify.is_some_and(VerifyVerdict::is_residue)
             && needs_judges(u.edited, &u.round0_status)
         {
@@ -1542,8 +1542,18 @@ fn execute_run(
         } else {
             classify_unit(&ev)
         };
-        if matches!(ev.clang, Some(ClangVerdict::Rejected { .. })) {
+        if let Some(ClangVerdict::Rejected { detail }) = ev.clang {
             clang_failed += 1;
+            // WP-277: a forced image may keep site refusals in an edited unit
+            // that Clang then rejects: the unit is Clang-rejected.
+            if sound_plan
+                && outcome == UnitOutcome::Refused
+                && u.edited
+                && std::env::var_os("SLIP_FORCE_PROPOSE").is_some_and(|v| !v.is_empty() && v != "0")
+            {
+                outcome = UnitOutcome::ClangRejected;
+                cause = Some(clang_detail(detail));
+            }
             if sound_plan && outcome == UnitOutcome::Refused {
                 return Err(format!(
                     "a {} plan classified clang-rejected {} as refused",

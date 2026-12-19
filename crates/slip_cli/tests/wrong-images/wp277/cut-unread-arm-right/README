@@ -1,0 +1,3 @@
+Control of cut-unread-arm (WP-277): the same rule with the cut written in both arms and
+b.cpp's call requalified to dest::tail(). clang++-19 accepts both commands; verify must
+accept the image.

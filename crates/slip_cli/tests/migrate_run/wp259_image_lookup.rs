@@ -5,7 +5,7 @@ use super::*;
 
 // Round 1 refuses this header's opening at its first mixed `#if 1`
 // envelope. That leaves no exact projection for the reference in `m.cpp`.
-const MIXED: &str = "#pragma once
+pub(super) const MIXED: &str = "#pragma once
 namespace legacy {
 #if 1
 struct Tag {};
@@ -23,7 +23,7 @@ int move_me() { return 3; }
 // `acme`. The admitting lookup pastes a new `acme` opening somewhere at
 // file scope, which would shift the line-number paste. The plan renames
 // `Base`'s opening at its written token.
-const SOURCE: &str = "#define CAT0(a,b) a##b
+pub(super) const SOURCE: &str = "#define CAT0(a,b) a##b
 #define CAT(a,b) CAT0(a,b)
 #include \"memory.h\"
 namespace legacy { struct Base { int v = 1; }; }
@@ -32,9 +32,9 @@ int CAT(marker_,__LINE__);
 int main() { return legacy::stay() + legacy::hold() - 7 + marker_6; }
 ";
 
-const POLICY: &str = "stay legacy::stay()\nstay legacy::hold()\nstay legacy::later_hold()\n";
+pub(super) const POLICY: &str = "stay legacy::stay()\nstay legacy::hold()\nstay legacy::later_hold()\n";
 
-const CLASS: &str = "spell_rejected:admit_image_lookup_failed";
+pub(super) const CLASS: &str = "spell_rejected:admit_image_lookup_failed";
 
 fn pinned(summary: &Value, class: &str) -> Option<u64> {
     let census = get_field(summary, "stayer_census")?;

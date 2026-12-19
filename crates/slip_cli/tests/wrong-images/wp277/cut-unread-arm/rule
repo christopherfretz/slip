@@ -1,0 +1,3 @@
+relocate root => :: dest
+kept root::keep()
+kept root::a1()

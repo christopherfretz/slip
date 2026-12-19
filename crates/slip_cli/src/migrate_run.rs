@@ -169,8 +169,112 @@ struct RoundSummary {
     /// show why the round stopped.
     fold_error_detail: Option<String>,
     blocked_by_fold: u64,
+    /// WP-277: the forced sites the round's edit set holds (`slip_model::force`).
+    forced: Option<Forced>,
     wall_ns: u64,
     peaks: WorkerPeaks,
+}
+
+/// WP-277: the sites an edit set holds by force, each with the class of the
+/// refusal it was forced past (`forced <class>` reports at an edit, a kept
+/// range or an insertion that survived reduction).
+#[derive(Clone, Debug, Default)]
+struct Forced {
+    by_class: BTreeMap<String, u64>,
+    /// `(path, lo, hi, class)`, the pre-image range.
+    sites: BTreeSet<(Vec<u8>, u64, u64, String)>,
+    /// `(file, lo, hi)` of `sites`, the set's file index.
+    places: BTreeSet<(u64, u64, u64)>,
+    /// J4: by class, `[confirmed, refuted, no verdict]` by the verify
+    /// reading of the round's image (`publication::forced_verdicts`).
+    verdicts: Option<BTreeMap<String, [u64; 3]>>,
+    /// J2: the readers the round's gate refuted as a unit, with their main
+    /// file and the forced edits they took down.
+    refuted_units: Vec<(Digest, Vec<u8>, u64)>,
+}
+
+fn forced_census(set: &EditSet) -> Forced {
+    let edits: BTreeSet<(u64, u64, u64)> = set.edits.iter().map(|e| (e.file, e.lo, e.hi)).collect();
+    let inserted: BTreeSet<(u64, u64)> = set
+        .insertions
+        .edits
+        .iter()
+        .map(|e| (e.file, e.at))
+        .chain(set.insertions.kept.iter().map(|k| (k.file, k.at)))
+        .collect();
+    let mut out = Forced::default();
+    for r in &set.reports {
+        let (Some(class), Some(place)) =
+            (slip_model::force::class_of(&r.report.message), r.report.place)
+        else {
+            continue;
+        };
+        let Place { file, lo, hi } = place;
+        let held = edits.contains(&(file, lo, hi))
+            || set.kept.binary_search(&place).is_ok()
+            || (lo == hi && inserted.contains(&(file, lo)));
+        let Some(path) = set.files.get(usize::try_from(file).unwrap_or(usize::MAX)) else {
+            continue;
+        };
+        if held && out.sites.insert((path.path.clone(), lo, hi, class.to_owned())) {
+            *out.by_class.entry(class.to_owned()).or_insert(0) += 1;
+            out.places.insert((file, lo, hi));
+        }
+    }
+    out
+}
+
+/// J4: by class, the forced sites verify confirmed, refuted, or gave no
+/// verdict; null when no verify read the round's image.
+fn forced_verdicts_json(forced: &Forced) -> Value {
+    forced.verdicts.as_ref().map_or(Value::Null, |verdicts| {
+        Value::Object(
+            verdicts
+                .iter()
+                .map(|(class, [confirmed, refuted, none])| {
+                    let row = json_obj(vec![
+                        ("confirmed", json_u64(*confirmed)),
+                        ("refuted", json_u64(*refuted)),
+                        ("no_verdict", json_u64(*none)),
+                    ]);
+                    (class.clone(), row)
+                })
+                .collect(),
+        )
+    })
+}
+
+fn forced_json(forced: &Forced) -> Value {
+    let sites = forced
+        .sites
+        .iter()
+        .map(|(path, lo, hi, class)| {
+            json_obj(vec![
+                ("class", Value::Str(class.clone())),
+                ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
+                ("lo", json_u64(*lo)),
+                ("hi", json_u64(*hi)),
+            ])
+        })
+        .collect();
+    let refuted_units = forced
+        .refuted_units
+        .iter()
+        .map(|(observer, main, edits)| {
+            json_obj(vec![
+                ("observer", Value::Str(observer.to_string())),
+                ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
+                ("forced_edits", json_u64(*edits)),
+            ])
+        })
+        .collect();
+    json_obj(vec![
+        ("by_class", map_to_json(&forced.by_class)),
+        ("total", json_u64(forced.sites.len() as u64)),
+        ("verdicts", forced_verdicts_json(forced)),
+        ("refuted_units", Value::Array(refuted_units)),
+        ("sites", Value::Array(sites)),
+    ])
 }
 
 /// WP-250: one publication gate. `checked` is false when the pre-image could
@@ -624,6 +728,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     fold_error: Some(reason.clone()),
                     fold_error_detail: Some(e.to_string()),
                     blocked_by_fold: tracks.len() as u64,
+                    forced: None,
                     wall_ns: elapsed_ns(round_start),
                     peaks: WorkerPeaks::default(),
                 };
@@ -926,6 +1031,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         let mut judge_counts = judge::Counts::default();
         let mut judged_gate: Option<(GateRecord, publication::Repairs)> = None;
+        // WP-277: the round's forced sites as verify read them (J4), and the
+        // readers its gate refuted as a unit (J2).
+        let mut forced_verdicts = None;
+        let mut forced_units = Vec::new();
         final_judged = None;
         if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
             && failed.is_empty()
@@ -974,12 +1083,23 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     (&mains_of(&tracks), &brought),
                     (round, last_round),
                 );
+                if slip_model::force::propose() {
+                    forced_verdicts =
+                        Some(publication::forced_verdicts(&winner.set, &overlay, &verdict));
+                }
                 let record = gate_record(&verdict, &mut tracks);
                 if !repairs.is_empty() {
                     judge_counts.deferred.extend(winner.sites.iter().cloned());
                 }
                 judged_gate = Some((record, repairs));
             } else if let Some(winner) = winner {
+                if slip_model::force::propose()
+                    && let (Some(verdict), Some((_, overlay, _))) =
+                        (&winner.verdict, &winner.final_image)
+                {
+                    forced_verdicts =
+                        Some(publication::forced_verdicts(&winner.set, overlay, verdict));
+                }
                 edit_set_id = winner.set_id;
                 edit_set = winner.set;
                 final_judged = winner.final_image;
@@ -1070,6 +1190,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             round == a.max_rounds + growth_rounds + gate_rounds,
             a.max_pins,
         );
+        // WP-277: under forced proposals `SLIP_FORCE_REPIN_ROUNDS` bounds the
+        // re-plans after the first round; a capped run publishes its image.
+        let step = match step {
+            Step::Continue(_) if force_cap_reached(round) => Step::Stop("forced_cap"),
+            step => step,
+        };
         let mut stop_reason = match step {
             Step::Stop("pin_none")
                 if a.residue_budget != 0
@@ -1190,6 +1316,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &withheld,
                 verdict.checked.then_some(verdict),
             );
+            if slip_model::force::propose() {
+                forced_verdicts =
+                    Some(publication::forced_verdicts(&edit_set, &checked.image.1, verdict));
+            }
             if decision == publication::Decision::Publish {
                 gate = Some(gate_record(verdict, &mut tracks));
                 final_judged = Some(checked.image);
@@ -1209,12 +1339,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 pending = Some((gate_record(verdict, &mut tracks), repairs, true));
             }
         }
+        // WP-277: under forced proposals the gate's repairs are bounded
+        // (`SLIP_FORCE_REPIN_ROUNDS`), and a rejected image the gate cannot
+        // or may not repair is published as judged, for the corpus judges.
+        let repin_spent = force_cap_reached(round);
         if let Some((mut record, repairs, stops)) = pending {
-            if repairs.is_empty() {
-                if stops {
+            if repairs.is_empty() || repin_spent {
+                if stops && slip_model::force::propose() {
+                    "forced_unverified".clone_into(&mut stop_reason);
+                } else if stops {
                     "verify_rejected".clone_into(&mut stop_reason);
                 }
             } else {
+                let mains = mains_of(&tracks);
+                forced_units.extend(repairs.forced_units.iter().map(|(observer, edits)| {
+                    (*observer, mains.get(observer).cloned().unwrap_or_default(), *edits)
+                }));
                 record.pins_added = repairs.pins.len() as u64;
                 record.frozen_added = repairs.frozen.len() as u64;
                 record.holders_added = repairs.holders.len() as u64;
@@ -1311,6 +1451,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fold_error: None,
             fold_error_detail: None,
             blocked_by_fold: 0,
+            forced: slip_model::force::propose().then(|| Forced {
+                verdicts: forced_verdicts,
+                refuted_units: forced_units,
+                ..forced_census(&edit_set)
+            }),
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
         };
@@ -1601,6 +1746,12 @@ fn next_step(
         return Step::Stop("max_rounds");
     }
     Step::Continue(new_pins)
+}
+
+/// WP-277: whether round `round` (from 1) is the last a forced run may plan:
+/// `SLIP_FORCE_REPIN_ROUNDS` re-plans after the first are spent.
+fn force_cap_reached(round: u64) -> bool {
+    slip_model::force::repin_rounds().is_some_and(|cap| round > cap)
 }
 
 /// Each observer's main file.
@@ -2789,6 +2940,9 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     if let Some(gate) = &rs.publication {
         fields.push(("publication", publication_json(gate)));
     }
+    if let Some(forced) = &rs.forced {
+        fields.push(("forced", forced_json(forced)));
+    }
     json_obj(fields)
 }
 
@@ -2958,6 +3112,9 @@ fn render_summary_json(
     if !residue.is_empty() {
         fields.push(("residue", Value::Array(residue.iter().map(residue_json).collect())));
     }
+    if slip_model::force::propose() {
+        fields.push(("forced", forced_summary_json(rounds, placement, final_fold, pinned_by)));
+    }
     if let Some((last, previous)) = rounds.split_last()
         && let Some(mut total) = last.judge.clone()
     {
@@ -2977,6 +3134,68 @@ fn render_summary_json(
         fields.extend(judge_fields(&total));
     }
     json_obj(fields)
+}
+
+/// WP-277: the summary's `forced` object. `rounds`: each round's forced
+/// sites by class; `final`: the last round's; `placement`: the cuts and cut
+/// groups the database's closing rules refused, which the plan was allowed to
+/// write; `no_candidate`: the last round's refused sites by class (sites the
+/// planner had nothing to write for) beside the stayers its pins keep.
+fn forced_summary_json(
+    rounds: &[RoundSummary],
+    placement: &placement::Report,
+    final_fold: Option<&FoldOutput>,
+    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+) -> Value {
+    let per_round = rounds
+        .iter()
+        .map(|rs| {
+            json_obj(vec![
+                ("round", json_u64(rs.round)),
+                ("stop_reason", Value::Str(rs.stop_reason.clone())),
+                ("forced", rs.forced.as_ref().map_or(Value::Null, |f| map_to_json(&f.by_class))),
+                ("forced_total", json_u64(rs.forced.as_ref().map_or(0, |f| f.sites.len() as u64))),
+                ("verdicts", rs.forced.as_ref().map_or(Value::Null, forced_verdicts_json)),
+                (
+                    "refuted_units",
+                    json_u64(rs.forced.as_ref().map_or(0, |f| f.refuted_units.len() as u64)),
+                ),
+                ("no_candidate_sites", map_to_json(&rs.sites_by_reason)),
+                ("pins_added", json_u64(rs.pins_added)),
+                ("stayers", json_u64(rs.stayers)),
+                ("movers", json_u64(rs.movers)),
+                ("publication_pins", json_u64(rs.publication.as_ref().map_or(0, |g| g.pins_added))),
+            ])
+        })
+        .collect();
+    let last = rounds.last();
+    let mut floor: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    for (class, n) in last.map(|rs| &rs.sites_by_reason).into_iter().flatten() {
+        floor.entry(class.clone()).or_default().0 += n;
+    }
+    if let Some(fold) = final_fold {
+        for unit in &fold.stayer_units {
+            for class in pinned_by.get(unit).into_iter().flatten() {
+                floor.entry(class.clone()).or_default().1 += 1;
+            }
+        }
+    }
+    let floor = floor
+        .into_iter()
+        .map(|(class, (sites, stayers))| {
+            (class, json_obj(vec![("sites", json_u64(sites)), ("stayers", json_u64(stayers))]))
+        })
+        .collect::<Vec<_>>();
+    json_obj(vec![
+        ("repin_rounds", slip_model::force::repin_rounds().map_or(Value::Null, json_u64)),
+        ("rounds", Value::Array(per_round)),
+        (
+            "final",
+            last.and_then(|rs| rs.forced.as_ref()).map_or(Value::Null, |f| map_to_json(&f.by_class)),
+        ),
+        ("placement", map_to_json(&placement.forced_classes())),
+        ("no_candidate", Value::Object(floor)),
+    ])
 }
 
 fn residue_json(site: &ResidueSite) -> Value {

@@ -1,0 +1,6 @@
+A namespace cut written in one arm of a conditional only (WP-277, forced proposals). Two
+commands read a.h; the rule moves root's members after a1 to ::dest. The cut is forced at
+the `#if !SOME_MACRO` arm's `int a2();`. The second command (b.cpp, -DSOME_MACRO=1) never
+reads the cut: its token stream is unchanged, it calls root::tail() as written, and its
+image still declares root::tail where the declared mapping says the entity moved.
+clang++-19 -std=c++20 -I. accepts both commands of the post-image. Only verify can reject it.

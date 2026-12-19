@@ -753,7 +753,9 @@ impl<'r> Unit<'r> {
                 key,
                 &answer.assumed_external_macros,
                 &answer.assumed_observed_arms,
-            ) {
+            ) && !(slip_model::force::propose()
+                && matches!(checks, Some(crate::placement_checks::Policy::Checked(_))))
+            {
                 // Kiln admitted it: the refusal is Slip's arm policy.
                 return Err(PlacementRefusal::ArmsUnclosed);
             }
@@ -764,7 +766,7 @@ impl<'r> Unit<'r> {
             // on A8 even in a command whose fleet answer admits it.
             Some(crate::placement_checks::Policy::Discover) => true,
             Some(crate::placement_checks::Policy::Checked(closed)) => {
-                fleet.is_err() && !closed.observed.is_empty()
+                fleet.is_err() && (!closed.observed.is_empty() || slip_model::force::propose())
             }
             None => false,
         };

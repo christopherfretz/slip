@@ -365,6 +365,66 @@ pub(super) fn spell(
     checked(ask, out.candidate).map(|candidate| candidate.spelling)
 }
 
+/// WP-277 (forced proposals, `slip_model::force`): the spelling the planner
+/// computed for a refused name, without the certificate that refused it.
+/// The image path is written whatever its lookup or admission answered, an
+/// inline component is not passed over, and no declarator or split proof is
+/// asked. A dependent name with no recorded entity (`anchor_unnamed`) takes
+/// the rung-1 reroot of its written root, its anchor as Kiln recorded it at
+/// definition. `None` when there is nothing to write: the chain, the anchor
+/// token or a qualifier refuses, the view has no path, or the pieces would
+/// not lex as written where they stand.
+pub(super) fn forced_spelling(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    rung: Rung,
+    side: Side,
+    view: DeclId,
+) -> Option<Replacement> {
+    let ast = ask.unit.ast();
+    let (components, global) = chain(ast, ask.anchor).ok()?;
+    if components.len() != ask.qualifiers.len() + 1 {
+        return None;
+    }
+    let qualifiers = &components[..components.len() - 1];
+    if ask.head {
+        only_tokens(ask, qualifiers, global, None).ok()?;
+        let path = if rung == Rung::Reroot {
+            reroot(ask, true).ok()?.1
+        } else {
+            image_path(ask, side, view).ok()?.components.into_iter().map(|c| c.text).collect()
+        };
+        return Some(head_replacement(path));
+    }
+    let (anchor, unnamed) = match anchor_piece(ask, keys, false) {
+        Ok(anchor) => (anchor, false),
+        Err(Why::Spell(R::AnchorUnnamed)) => (anchor_piece(ask, keys, true).ok()?, true),
+        Err(_) => return None,
+    };
+    only_tokens(ask, qualifiers, global, Some(anchor.lo)).ok()?;
+    let form = if unnamed && !qualifiers.is_empty() { Form::Reroot } else { Form::from(rung) };
+    let unqualified = components.len() == 1 && !global;
+    let (lead, path) = if form == Form::Reroot {
+        reroot(ask, global).ok()?
+    } else {
+        let names: Vec<Vec<u8>> =
+            image_path(ask, side, view).ok()?.components.into_iter().map(|c| c.text).collect();
+        let (lead, dropped) = if form == Form::Written && !unqualified && !global {
+            relative(ask, &names).ok()?
+        } else {
+            (true, 0)
+        };
+        (lead, names.into_iter().skip(dropped).collect())
+    };
+    let rung_n = if form == Form::Reroot || (form == Form::Written && !(lead && !global)) {
+        1
+    } else {
+        3
+    };
+    let replacement = spelled(lead, path, anchor, rung_n);
+    spliced(ask, &replacement).then_some(replacement)
+}
+
 /// The concrete split session retries only an image lookup refusal.
 pub(super) fn may_retry_split_lookup(planned: &Result<Spelled, Why>) -> bool {
     matches!(planned, Err(Why::Spell(R::AdmitImageLookupFailed)))

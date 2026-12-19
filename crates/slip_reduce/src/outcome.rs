@@ -47,6 +47,21 @@ pub(crate) struct SiteOut {
     /// Every `replace` claim that remains a `replace` (a `mixed_set` one
     /// included): the edits of the site, by pieces, with their subjects.
     pub edits: Vec<(Vec<KPiece>, Vec<Digest>)>,
+    /// WP-277: the class of the refusal the site was forced past
+    /// (`slip_model::force`).
+    pub forced: Option<String>,
+}
+
+/// WP-277 (`slip_model::force`): refusals a site with no candidate of its
+/// own is forced past by keeping its bytes as written.
+fn kept_by_force(reason: Reason) -> bool {
+    matches!(
+        reason,
+        Reason::MacroBody
+            | Reason::DirectiveVisibilityUnknown
+            | Reason::Rebuilt
+            | Reason::Crossing
+    )
 }
 
 /// The observers of a set of claims of one site, each counted once: those
@@ -150,7 +165,8 @@ pub(crate) fn site(
     let least_subject = subjects.first().copied();
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
-    let outcome = if !mixed.is_empty() {
+    let forcing = at.lo < at.hi && slip_model::force::forces(&at.path, at.lo, at.hi);
+    let mut outcome = if !mixed.is_empty() {
         let mut m = None;
         for v in &mixed {
             m = least_macro(m, v.macro_site.clone());
@@ -182,7 +198,7 @@ pub(crate) fn site(
             sample: count(&replace_class),
             pins: None,
         }
-    } else if let Some((pieces, val)) = replaces.pop() {
+    } else if let Some((pieces, val)) = replaces.last().cloned() {
         if keep.is_empty() {
             Outcome::Live { pieces, val }
         } else {
@@ -203,13 +219,42 @@ pub(crate) fn site(
         Outcome::Nothing
     };
 
+    // WP-277: a refused or divergent site with a candidate writes it (the
+    // first by claim order); one with none keeps its bytes when its refusal
+    // is of a class forcing keeps. Neither pins.
+    let mut forced = None;
+    if forcing && let Outcome::Rejected { cause, reason, .. } = &outcome {
+        let (cause, reason) = (*cause, *reason);
+        let class = match cause {
+            Cause::Divergent => Some("divergent".to_owned()),
+            Cause::SiteRefused if !replaces.is_empty() || kept_by_force(reason) => {
+                Some(reason.name().to_owned())
+            }
+            _ => None,
+        };
+        if let Some(class) = class {
+            outcome = match replaces.first().cloned() {
+                Some((pieces, val)) => {
+                    edits.retain(|(p, _)| *p == pieces);
+                    Outcome::Live { pieces, val }
+                }
+                None => {
+                    edits.clear();
+                    keep.append(&mut refuse_class);
+                    Outcome::Kept
+                }
+            };
+            forced = Some(class);
+        }
+    }
+
     let blocking = if let Outcome::Live { .. } = outcome {
         (!unresolved.is_empty()).then(|| count(&unresolved))
     } else {
         let both: BTreeSet<Digest> = keep.union(&unresolved).copied().collect();
         (!both.is_empty()).then(|| count(&both))
     };
-    SiteOut { outcome, blocking, least_subject, edits }
+    SiteOut { outcome, blocking, least_subject, edits, forced }
 }
 
 /// What §5.4's table makes of an insertion site (WP-174).
@@ -240,6 +285,8 @@ pub(crate) struct InsertSiteOut {
     /// Every `insert` claim that remains an `insert` (a `mixed_set` one
     /// included): `(token, pieces, subjects)`.
     pub edits: Vec<(TokenRange, Vec<KPiece>, Vec<Digest>)>,
+    /// WP-277: as [`SiteOut::forced`].
+    pub forced: Option<String>,
 }
 
 /// §5.2's treatment and §5.4's table for an insertion site `(file, at, side,
@@ -313,7 +360,8 @@ pub(crate) fn insert_site(
     let least_subject = subjects.first().copied();
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
-    let outcome = if !mixed.is_empty() {
+    let forcing = slip_model::force::forces(&at.path, at.at, at.at);
+    let mut outcome = if !mixed.is_empty() {
         let mut m = None;
         for v in &mixed {
             m = least_macro(m, v.macro_site.clone());
@@ -345,7 +393,7 @@ pub(crate) fn insert_site(
             sample: count(&insert_class),
             pins: None,
         }
-    } else if let Some((token, pieces, val)) = inserts.pop() {
+    } else if let Some((token, pieces, val)) = inserts.last().cloned() {
         if keep.is_empty() {
             InsertOutcome::Live { token, pieces, val }
         } else {
@@ -366,5 +414,31 @@ pub(crate) fn insert_site(
         InsertOutcome::Nothing
     };
 
-    InsertSiteOut { outcome, least_subject, edits }
+    // WP-277: as in [`site`].
+    let mut forced = None;
+    if forcing && let InsertOutcome::Rejected { cause, reason, .. } = &outcome {
+        let (cause, reason) = (*cause, *reason);
+        let class = match cause {
+            Cause::Divergent => Some("divergent".to_owned()),
+            Cause::SiteRefused if !inserts.is_empty() || kept_by_force(reason) => {
+                Some(reason.name().to_owned())
+            }
+            _ => None,
+        };
+        if let Some(class) = class {
+            outcome = match inserts.first().cloned() {
+                Some((token, pieces, val)) => {
+                    edits.retain(|(t, p, _)| (*t, p) == (token, &pieces));
+                    InsertOutcome::Live { token, pieces, val }
+                }
+                None => {
+                    edits.clear();
+                    InsertOutcome::Kept
+                }
+            };
+            forced = Some(class);
+        }
+    }
+
+    InsertSiteOut { outcome, least_subject, edits, forced }
 }

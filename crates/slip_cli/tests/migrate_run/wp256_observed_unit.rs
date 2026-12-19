@@ -8,24 +8,25 @@
 use std::path::Path;
 
 use super::{
-    Value, case_scratch, fs, get_field, get_str, json, oracle, os, run_slip_env, test_root,
+    Value, case_scratch, fs, get_field, get_str, json, oracle, os, run_slip_env, run_slip_envs,
+    test_root,
 };
 
 /// The scope-changing arm of the A6 fixtures (`wp217_placement.rs`): it opens
 /// and closes a namespace through one macro name, so a command that takes it
 /// reads the namespace `legacy` at the same tokens, but fleet scope refuses
 /// every cut after it in that command.
-const SCOPE_ARM: &str = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+pub(super) const SCOPE_ARM: &str = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
                          #define WRAP }\nWRAP\n#endif\n";
 
-const LEGACY: &str = "namespace legacy {\ninline int move() { return 1; }\n\
+pub(super) const LEGACY: &str = "namespace legacy {\ninline int move() { return 1; }\n\
                       inline int stay() { return 2; }\ninline int other() { return 3; }\n}\n";
 
-const USES: &str = "{ return legacy::move() + legacy::stay() + legacy::other(); }\n";
+pub(super) const USES: &str = "{ return legacy::move() + legacy::stay() + legacy::other(); }\n";
 
-struct Run {
-    report: Value,
-    patch: String,
+pub(super) struct Run {
+    pub(super) report: Value,
+    pub(super) patch: String,
     store: std::path::PathBuf,
     /// Keeps the run's directory for the checks of its store.
     _root: case_scratch::Scratch,
@@ -34,6 +35,17 @@ struct Run {
 /// One closed-world run with `--placement-assumptions` over `units`, each
 /// `(name, source, flag)` compiled as `name.cpp` with `-std=c++17 flag`.
 fn run(label: &str, header: &str, units: &[(&str, String, &str)], stays: &str) -> Run {
+    run_env(label, header, units, stays, &[])
+}
+
+/// [`run`] with the variables `env` set.
+pub(super) fn run_env(
+    label: &str,
+    header: &str,
+    units: &[(&str, String, &str)],
+    stays: &str,
+    env: &[(&str, &str)],
+) -> Run {
     let root = test_root(&format!("wp256-{label}"));
     fs::write(root.join("h.h"), header).unwrap();
     let mut commands = Vec::new();
@@ -87,7 +99,7 @@ fn run(label: &str, header: &str, units: &[(&str, String, &str)], stays: &str) -
     ] {
         args.extend([flag.into(), path.as_os_str().to_owned()]);
     }
-    let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+    let (status, stdout, stderr) = run_slip_envs(&args, Some("1"), env);
     assert_eq!(status, 0, "{label}: {stdout}\n{stderr}");
     let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
     let patch = fs::read_to_string(&patch).unwrap_or_default();
@@ -127,7 +139,7 @@ fn used_a8(report: &Value) -> bool {
     })
 }
 
-fn moved(patch: &str) -> bool {
+pub(super) fn moved(patch: &str) -> bool {
     patch.contains("+namespace acme {") && patch.contains("acme::move()")
 }
 

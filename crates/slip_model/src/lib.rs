@@ -17,6 +17,7 @@ mod digest;
 pub mod digests;
 pub mod edits;
 pub mod editset;
+pub mod force;
 pub mod formats;
 pub mod hash;
 pub mod json;

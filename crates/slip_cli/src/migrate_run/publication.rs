@@ -101,6 +101,11 @@ pub(super) struct Verdict {
     pub nomination_only: BTreeSet<Digest>,
     /// Readers left unverified for a reason the gate does not act on.
     pub unverified: u64,
+    /// WP-277 (J4): the overlay files each checked reader read, and the
+    /// readers verify verified (or found unchanged), for the verdicts of
+    /// the forced sites ([`forced_verdicts`]).
+    pub reads: BTreeMap<Digest, BTreeSet<usize>>,
+    pub verified: BTreeSet<Digest>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -210,6 +215,11 @@ pub(super) fn verdict_of(
     definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
     let mut points = report.migration_error_points();
     let mut files = report.migration_post_files();
+    let reads: BTreeMap<Digest, BTreeSet<usize>> = files
+        .iter()
+        .filter(|(observer, _)| !no_pre_image.contains(*observer))
+        .map(|(observer, read)| (*observer, read.clone()))
+        .collect();
     let mut units = report.migration_finding_keys();
     let rejected: BTreeMap<_, _> = definite
         .rejected
@@ -228,6 +238,14 @@ pub(super) fn verdict_of(
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
         .count() as u64;
+    let verified = checked
+        .observers
+        .iter()
+        .filter(|row| row.tier != MigrationTier::Unverified)
+        .filter(|row| !rejected.contains_key(&row.observer))
+        .filter(|row| !no_pre_image.contains(&row.observer))
+        .map(|row| row.observer)
+        .collect();
     Verdict {
         checked: true,
         verify_round: round,
@@ -235,7 +253,42 @@ pub(super) fn verdict_of(
         rejected,
         nomination_only: definite.nomination_only,
         unverified,
+        reads,
+        verified,
     }
+}
+
+/// WP-277 (J4): the forced sites of `set` by class, each `[confirmed,
+/// refuted, no verdict]` by verify's reading `verdict` of its image
+/// `overlay`. A site is refuted when a reader of its file was rejected,
+/// confirmed when none was and one was verified, and has no verdict when
+/// no checked reader read its file (a site whose bytes did not change has
+/// none: verify reads only the overlay's files).
+pub(super) fn forced_verdicts(
+    set: &EditSet,
+    overlay: &Overlay,
+    verdict: &Verdict,
+) -> BTreeMap<String, [u64; 3]> {
+    let mut out: BTreeMap<String, [u64; 3]> = BTreeMap::new();
+    for (path, _, _, class) in super::forced_census(set).sites {
+        let index = overlay.files.iter().position(|f| f.path == path);
+        let readers =
+            verdict.reads.iter().filter(|(_, read)| index.is_some_and(|i| read.contains(&i)));
+        let (mut rejected, mut verified) = (false, false);
+        for (observer, _) in readers {
+            rejected |= verdict.rejected.contains_key(observer);
+            verified |= verdict.verified.contains(observer);
+        }
+        let slot = if rejected {
+            1
+        } else if verified {
+            0
+        } else {
+            2
+        };
+        out.entry(class).or_default()[slot] += 1;
+    }
+    out
 }
 
 /// What one gate does about its rejected readers.
@@ -247,6 +300,9 @@ pub(super) struct Repairs {
     /// WP-264: units that become bringer holders, whose names the next round
     /// walks with every bringer held (basis root extension 34).
     pub holders: BTreeSet<Digest>,
+    /// WP-277 (J2): the readers refuted as a unit, each with the forced
+    /// edits of the files it read, whose subjects it pins.
+    pub forced_units: BTreeMap<Digest, u64>,
 }
 
 impl Repairs {
@@ -285,6 +341,7 @@ pub(super) fn repairs(
             .collect()
     };
     let mut out = Repairs::default();
+    let forced: BTreeSet<(u64, u64, u64)> = super::forced_census(set).places;
     // A reader frozen for a failed round map is frozen again: its recovered
     // map would still contribute claims.
     let withheld = |o: &Digest| frozen.get(o).is_some_and(|f| withholds(&f.cause));
@@ -296,6 +353,21 @@ pub(super) fn repairs(
         }
     }
     for (observer, rejection) in &verdict.rejected {
+        // WP-277 (J2): a reader with a new post-image error refutes, as a
+        // unit, every forced edit of the files it read: Kiln's carets
+        // under-report (a macro body's error is at its invocation, an
+        // overload's at its callee), so they do not name the forced site.
+        if !forced.is_empty() && !rejection.points.is_empty() {
+            let refuted: Vec<&Edit> = edits_in(set, overlay, &rejection.files)
+                .filter(|edit| forced.contains(&(edit.file, edit.lo, edit.hi)))
+                .collect();
+            let under = open(&mut refuted.iter().copied());
+            if !under.is_empty() {
+                out.forced_units.insert(*observer, refuted.len() as u64);
+                out.pins.extend(under);
+                continue;
+            }
+        }
         let main = mains.get(observer).filter(|_| !frozen.contains_key(observer));
         let under = open(&mut edits_at(set, overlay, &rejection.points));
         // WP-264: verify's finding names a unit holding a name kept past a

@@ -202,6 +202,8 @@ pub(super) struct Winner {
     /// An accepted judged image that has a reader rejected outright, with
     /// the gate's reading of it (WP-250): it is repaired, not published.
     pub rejected: Option<(Arc<Overlay>, publication::Verdict)>,
+    /// WP-277 (J4): the gate's reading of the published judged image.
+    pub verdict: Option<publication::Verdict>,
 }
 
 pub(super) struct Basis<'a> {
@@ -432,6 +434,7 @@ impl Basis<'_> {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
                 let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
+                let published = verdict.rejected.is_empty().then(|| verdict.clone());
                 let rejected = (!verdict.rejected.is_empty()).then(|| (overlay.clone(), verdict));
                 let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
                 if final_image.is_some() {
@@ -441,7 +444,9 @@ impl Basis<'_> {
                     counts.post = pass.post;
                 }
                 let sites = choices.into_keys().collect();
-                return Ok((Some(Winner { set_id, set, final_image, sites, rejected }), counts));
+                let winner =
+                    Winner { set_id, set, final_image, sites, rejected, verdict: published };
+                return Ok((Some(winner), counts));
             }
             if exhausted {
                 // Re-fold with the ordinary pins of exhausted and blinded
@@ -475,6 +480,7 @@ impl Basis<'_> {
                         final_image: None,
                         sites: confirmed.into_keys().collect(),
                         rejected: None,
+                        verdict: None,
                     }),
                     counts,
                 ));

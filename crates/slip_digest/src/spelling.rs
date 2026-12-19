@@ -1157,6 +1157,19 @@ impl Check<'_, '_> {
                         && after(x)
                         && x.first.is_some_and(|f| !self.before(p.name_lo, f))
                 }));
+                // WP-277 (J3): under forced proposals a name answered by two
+                // rows at one location must be answered alike.
+                if slip_model::force::propose()
+                    && let Some(r) = next_ref
+                    && placed.iter().any(|x| {
+                        x.path == r.path
+                            && x.name_lo == r.name_lo
+                            && x.referent.is_some()
+                            && (x.referent != r.referent || x.role != r.role)
+                    })
+                {
+                    return Err(None);
+                }
                 let next_dep = self.nearest(
                     placed
                         .iter()
@@ -1384,13 +1397,15 @@ impl Check<'_, '_> {
     }
 
     /// The found set of the qualified unresolved name whose name starts
-    /// at `name_lo` and whose qualifier names namespace `ns`.
+    /// at `name_lo` and whose qualifier names namespace `ns`. Under forced
+    /// proposals (WP-277, J3) every such name must have the same found set.
     fn unresolved_found(&self, name_lo: Loc, ns: DeclId) -> Option<Vec<DeclId>> {
         use slip_kiln::kiln::ast::ExprId;
         use slip_kiln::kiln::ast::expr::ExprKind;
         use slip_kiln::kiln::ast::types::Nns;
         let ast = self.input.ast;
         let ns = self.keys.entity(ns);
+        let mut answer: Option<Option<Vec<DeclId>>> = None;
         for i in 1..=ast.exprs.len() {
             let e = ExprId::new(u32::try_from(i).ok()?);
             let n = ast.exprs.get(e);
@@ -1406,10 +1421,18 @@ impl Check<'_, '_> {
                 _ => continue,
             };
             if level == ns {
-                return crate::ns_refs::found_list(ast, e);
+                let found = crate::ns_refs::found_list(ast, e);
+                if !slip_model::force::propose() {
+                    return found;
+                }
+                match &answer {
+                    None => answer = Some(found),
+                    Some(first) if *first != found => return None,
+                    Some(_) => {}
+                }
             }
         }
-        None
+        answer.flatten()
     }
 
     /// The key of `origin` under the rules, or `None` when it has none or

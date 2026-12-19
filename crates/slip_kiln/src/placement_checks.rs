@@ -200,6 +200,9 @@ pub(crate) fn record_observed(observed: &mut Checks, cut: Cut, witness: Witness)
 pub(crate) fn admit_observed(policy: Option<&Policy<'_>>, key: &Digest, witness: &Witness) -> bool {
     match policy {
         Some(Policy::Discover) => true,
+        // WP-277: under forced proposals a checked plan writes a cut Kiln
+        // admitted in its command whatever the database's closing rule said.
+        Some(Policy::Checked(_)) if slip_model::force::propose() => true,
         Some(Policy::Checked(closed)) => closed.observed.get(key) == Some(witness),
         None => false,
     }
@@ -225,6 +228,7 @@ pub(crate) fn admit_group(
             groups.insert(group);
             true
         }
+        Some(Policy::Checked(_)) if slip_model::force::propose() => true,
         Some(Policy::Checked(closed)) => {
             !used_observed || closed.groups.contains(&cuts.iter().map(Cut::key).collect())
         }

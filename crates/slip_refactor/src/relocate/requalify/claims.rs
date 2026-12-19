@@ -1028,7 +1028,53 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     None
                                 };
                             }
+                            // WP-277: a refused name whose spelling the planner
+                            // computed is written with it and pins nothing. A
+                            // staying declarator whose placement is unproved is
+                            // kept as written.
+                            let mut forced = None;
+                            if let Err(why) = &planned
+                                && files(file).is_some_and(|f| {
+                                    slip_model::force::forces(
+                                        &f.path,
+                                        u64::from(lo),
+                                        u64::from(hi),
+                                    )
+                                })
+                            {
+                                let why = *why;
+                                let class = why_text(why);
+                                if retained_declarator
+                                    && why == Why::Other(Reason::DeclaratorPlacementUnknown)
+                                {
+                                    forced = Some((class, true));
+                                } else if let Some(r) =
+                                    spell::forced_spelling(&ask, keys, rung, view_side, view)
+                                {
+                                    forced = Some((class, false));
+                                    planned = Ok(spell::Spelled::Replace(r));
+                                }
+                            }
+                            if let Some((class, _)) = &forced {
+                                notes.push((
+                                    file,
+                                    u64::from(lo),
+                                    u64::from(hi),
+                                    slip_model::force::note(class),
+                                ));
+                            }
                             match planned {
+                                _ if forced.as_ref().is_some_and(|(_, keep)| *keep) => {
+                                    Stance::Keep
+                                }
+                                Ok(spell::Spelled::Replace(s)) if forced.is_some() => {
+                                    Stance::Replace {
+                                        pieces: s.pieces,
+                                        rung: s.rung,
+                                        unkeyed: s.unkeyed,
+                                        pins: Pins::default(),
+                                    }
+                                }
                                 Ok(spell::Spelled::Replace(s)) => Stance::Replace {
                                     pieces: s.pieces,
                                     rung: s.rung,

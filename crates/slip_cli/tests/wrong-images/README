@@ -79,3 +79,6 @@ rule without `created acme` rejected the right image too, with the same finding)
   `is_convertible` base-clause key, refused at R4 while Kiln charged it; `-string` is the same
   with a `std::string` operand. Both are verified since Kiln accounts the trait: WP-5033 for the
   class operand, WP-5061 for `std::string` (`docs/wp/WP-401.md`).
+- wp277: a namespace cut forced in one arm of a conditional (WP-277). The command that
+  never reads the cut keeps the entity in the old namespace although its token stream is
+  unchanged; verify must reject it. `-right` writes the cut in both arms.
