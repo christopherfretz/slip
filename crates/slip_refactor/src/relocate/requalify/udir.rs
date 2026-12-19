@@ -937,7 +937,8 @@ fn projected_pairs(
         return false;
     };
     // An untouched opening layout preserves the original nominee. A plan
-    // with a refused opening gets a new projection in its next round.
+    // with a refused opening projects its own round, and the next round
+    // projects again (`spec/migrate.md` §11.13).
     if world.retained_openings().is_none()
         || !set
             .values()

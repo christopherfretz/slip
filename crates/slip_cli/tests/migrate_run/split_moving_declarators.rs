@@ -17,6 +17,18 @@ fn run_with_policy_and_verify(
     policy_text: &str,
 ) -> (String, Value, Value) {
     let root = test_root(&format!("split-moving-{tag}"));
+    run_with_policy_and_verify_at(&root, tag, files, tus, policy_text)
+}
+
+/// [`run_with_policy_and_verify`] in `root`, which the caller keeps: the
+/// migrate store is `root/migrate-store`.
+pub(super) fn run_with_policy_and_verify_at(
+    root: &Path,
+    tag: &str,
+    files: &[(&str, &str)],
+    tus: &[&str],
+    policy_text: &str,
+) -> (String, Value, Value) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -155,9 +167,12 @@ int main() {
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
     assert!(rounds.len() >= 2, "expected multi-round deferral: {summary:?}");
+    // Kiln's in-place session answers for round 1's own partition
+    // (`spec/migrate.md` §11.13), so only the declarators it cannot certify
+    // there defer.
     assert!(
-        get_u64(&rounds[0], "lookup_retries").is_some_and(|n| n >= 6),
-        "all 6 IO declarators defer in round 1: {summary:?}"
+        get_u64(&rounds[0], "lookup_retries") == Some(2),
+        "two IO declarators defer in round 1: {summary:?}"
     );
     assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
     // Every IO declarator moved to acme::yaml::IO (value-return uses unrooted).
@@ -406,11 +421,14 @@ int main() {
 
 #[test]
 fn retained_declarator_behind_refused_opening_certifies_cleanly() {
-    // A retained (Side::S) declarator behind a refused macro opening has no
-    // exact-site proof in the first round, and a new leading `::` before its
-    // declarator-id could continue the type's nested-name (WP-252: on both
-    // sides). It is deferred as `DeclaratorPlacementUnknown`, then certified
-    // by Kiln once the opening settles, cleanly under Clang and strict Verify.
+    // A retained (Side::S) declarator behind a refused macro opening: a new
+    // leading `::` before its declarator-id could continue the type's
+    // nested-name (WP-252: on both sides), so its spelling needs Kiln's
+    // in-place session. That session answers for round 1's own partition
+    // although the opening is refused (`spec/migrate.md` §11.13), so nothing is
+    // deferred as `DeclaratorPlacementUnknown`; round 1 publishes nothing
+    // because of the opening's refusal, and round 2 keeps the declarator
+    // cleanly under Clang and strict Verify.
     const RO: &str = "#pragma once
 namespace legacy {
 namespace yaml {
@@ -445,9 +463,11 @@ int main() { ::legacy::yaml::Fixed f; return (f.run() == 5 && ::legacy::yaml::ok
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(1), "{summary:?}");
-    let deferred = get_field(&rounds[0], "block_refusals").unwrap();
-    assert_eq!(get_u64(deferred, "declarator_placement_unknown"), Some(1), "{summary:?}");
+    assert_eq!(rounds.len(), 2, "{summary:?}");
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(0), "{summary:?}");
+    let refused = get_field(&rounds[0], "block_refusals").unwrap();
+    assert_eq!(get_u64(refused, "include_split"), Some(1), "{summary:?}");
+    assert_eq!(get_u64(refused, "declarator_placement_unknown"), None, "{summary:?}");
     assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
     assert!(patch.contains("+int ::legacy::yaml::Fixed::run()"), "{patch}");
     assert!(!patch.contains("acme::yaml::Fixed"), "{patch}");

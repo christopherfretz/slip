@@ -184,15 +184,13 @@ fn wp218_reasks_the_lookup_after_the_openings_pin() {
     assert!(!patch.contains("+++ b/memory.h"), "{patch}");
 }
 
-#[test]
-fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
-    // Place `#include "memory.h"` before `MOVE`'s `CAT(marker_, __LINE__)` paste
-    // so Kiln's A7 paste check does not refuse `memory.h` at the opening on
-    // round 1. Round 1 refuses the opening on the first `#if 1` conditional
-    // envelope (`hold()` stays, pinning only `Tag`), which makes `adl_on_tag(Tag)`
-    // stay by ADL in round 2 and turns the second `#if 1` envelope mixed in the
-    // SAME opening, exercising the per-opening one-retry cap.
-    const HEADER: &str = "#pragma once\n\
+/// Round 1 refuses `memory.h`'s opening on the first `#if 1` conditional
+/// envelope (`hold()` stays, pinning only `Tag`), which makes
+/// `adl_on_tag(Tag)` stay by ADL in round 2 and turns the second `#if 1`
+/// envelope mixed in the SAME opening, exercising the per-opening one-retry
+/// cap. `#include "memory.h"` comes before `MOVE`'s `CAT(marker_, __LINE__)`
+/// paste so Kiln's A7 paste check does not refuse the opening on round 1.
+const RETRY_HEADER: &str = "#pragma once\n\
 namespace legacy {\n\
 #if 1\n\
 struct Tag {};\n\
@@ -204,7 +202,58 @@ int adl_on_tag(Tag) { return 2; }\n\
 int move_me() { return 3; }\n\
 #endif\n\
 }\n";
+
+#[test]
+fn wp218_repeated_opening_refusal_pins_lookup_after_one_retry() {
+    // The lookups need Kiln's in-place session, which answers in a round with
+    // a refused opening (`spec/migrate.md` §11.13). `legacy::sys` splits
+    // (`keep()` stays) and `use()` nominates `sys::fs` by a relative
+    // directive, so Kiln refuses that session (`DirectiveNomination`): the
+    // three split lookups (`detail::f`, `S` and `sys::g`) fail in round 1 and
+    // retry once. `legacy::other` moves on its own and publishes.
     let root = test_root("wp218-opening-retry-once");
+    let main_src = format!(
+        "#include \"memory.h\"\n{MOVE}\
+namespace legacy {{ namespace sys {{ namespace fs {{ int h() {{ return 0; }} }} int g() {{ return 0; }} }} }}\n\
+namespace legacy {{ namespace sys {{ int keep() {{ return 0; }} }} }}\n\
+namespace legacy {{ namespace other {{ int z() {{ return 0; }} }} }}\n\
+int use() {{ using namespace sys::fs; return h(); }}\n\
+int main() {{ return detail::f(S{{}}) - 1 + marker_9 + sys::g() + sys::keep() + use() + legacy::other::z(); }}\n"
+    );
+    let summary = run_with_options(
+        &root,
+        "0",
+        &main_src,
+        "stay legacy::hold()\nstay legacy::later_hold()\nstay legacy::sys::keep()\n",
+        &[("dep/lookup.h", LOOKUP), ("memory.h", RETRY_HEADER)],
+        &[],
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert_eq!(get_str(&summary, "plan_state"), Some("complete"), "{summary:?}");
+    let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
+    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(3), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
+    assert_eq!(get_u64(&rounds[1], "pins_added"), Some(4), "{summary:?}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("+namespace acme::detail"), "{patch}");
+    assert!(patch.contains("+namespace acme { namespace other {"), "{patch}");
+    assert!(patch.contains("+ acme::other::z(); }"), "{patch}");
+    wp343_compile_image(
+        "wp218-opening-retry-once",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+/// The same repeated opening refusal without the session refusal: Kiln's
+/// in-place session certifies the lookups in round 1, against round 1's own
+/// partition, so nothing retries and `detail` moves once the opening is cured
+/// (`spec/migrate.md` §11.13).
+#[test]
+fn wp218_repeated_opening_refusal_session_certifies_the_lookups() {
+    let root = test_root("wp218-opening-session");
     let main_src = format!(
         "#include \"memory.h\"\n{MOVE}int main() {{ return detail::f(S{{}}) - 1 + marker_9; }}\n"
     );
@@ -213,16 +262,24 @@ int move_me() { return 3; }\n\
         "0",
         &main_src,
         "stay legacy::hold()\nstay legacy::later_hold()\n",
-        &[("dep/lookup.h", LOOKUP), ("memory.h", HEADER)],
+        &[("dep/lookup.h", LOOKUP), ("memory.h", RETRY_HEADER)],
         &[],
     );
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     let rounds = get_field(&summary, "rounds").unwrap().as_array().unwrap();
-    assert_eq!(get_u64(&rounds[0], "lookup_retries"), Some(2), "{summary:?}");
-    assert_eq!(get_u64(&rounds[1], "lookup_retries"), Some(0), "{summary:?}");
-    assert!(get_u64(&rounds[1], "pins_added").is_some_and(|n| n >= 3), "{summary:?}");
+    assert!(rounds.len() > 1, "{summary:?}");
+    assert!(rounds.iter().all(|r| get_u64(r, "lookup_retries") == Some(0)), "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(!patch.contains("+namespace acme::detail"), "{patch}");
+    assert!(patch.contains("+namespace acme::detail {"), "{patch}");
+    assert!(patch.contains("::acme::detail::f(::acme::detail::S{})"), "{patch}");
+    assert!(!patch.contains("+++ b/memory.h"), "{patch}");
+    wp343_compile_image(
+        "wp218-opening-session",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
 }
 
 /// WP-450: a failed post-image parse has no digest mismatch to attribute.
