@@ -5994,5 +5994,132 @@ fn wp189_fr2_mf3_main_file_pattern_e2e() {
     }
 }
 
+fn assert_one_sided_report_contains(
+    v: &Shard,
+    m_id: Digest,
+    o: &Observer,
+    params: &Params,
+    declared: &Declared,
+) {
+    let header = slip_verify::run::Header {
+        plan: Digest([7; 32]),
+        round: 1,
+        declared: params.declared_id,
+        rules: declared.rules_id(),
+        image: vec![],
+        limit: params.limit as u64,
+        locate: params.locate as u64,
+        plan_observers: 1,
+        run: b"/run".to_vec(),
+    };
+    let mut report = slip_verify::run::Report::new(header, declared);
+    report.add_at(
+        0,
+        &v.observer,
+        &o.main.path,
+        Some(v),
+        Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m_id }),
+    );
+    assert_eq!(report.verdict(), slip_verify::run::RunVerdict::Verified);
+    let json = report.to_json();
+    let os = json.get("one_sided_derived").expect("one_sided_derived in report JSON");
+    let listed = os.get("listed").and_then(slip_model::json::Value::as_array).unwrap();
+    for (side, needle) in [("only_pre", "PreOnlyTrait<int>"), ("only_post", "PostOnlyTrait<int>")] {
+        assert!(
+            listed.iter().any(|e| {
+                e.get("side").and_then(slip_model::json::Value::as_str) == Some(side)
+                    && e.get("name")
+                        .and_then(slip_model::json::Value::as_str)
+                        .is_some_and(|n| n.contains(needle))
+            }),
+            "JSON missing {side} {needle}: {listed:?}"
+        );
+    }
+    let text = report.to_text();
+    for needle in [
+        "one_sided_derived only_pre",
+        "PreOnlyTrait<int>",
+        "one_sided_derived only_post",
+        "PostOnlyTrait<int>",
+    ] {
+        assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
+    }
+}
+
+#[test]
+fn one_sided_derived_named_and_located_on_verified_verdict() {
+    use slip_model::formats::content_id;
+    use slip_model::verdict::OneSidedSide;
+
+    let hdr = "\
+template <class T>
+struct PreOnlyTrait {
+    static constexpr int value = 1;
+};
+
+template <class T>
+struct PostOnlyTrait {
+    static constexpr int value = 1;
+};
+";
+    let pre_src = "#include \"traits.h\"\nint pick() { return PreOnlyTrait<int>::value; }\n";
+    let post_src = "#include \"traits.h\"\nint pick() { return PostOnlyTrait<int>::value; }\n";
+
+    let tree = Tree::new("one_sided_derived_report", &[("traits.h", hdr), ("a.cpp", pre_src)]);
+    write(&tree.post.join("a.cpp"), post_src);
+    let o = tree.observer();
+    let m = tree.map(&o);
+    let m_id = content_id(&m.to_bytes()).unwrap();
+
+    // Exempt `pick()` so the comparison has zero findings and a Verified
+    // verdict, leaving only the unmarked one-sided derived keys of
+    // `PreOnlyTrait<int>` (pre-only) and `PostOnlyTrait<int>` (post-only).
+    let base = tree.verify(&o);
+    let pick_key = base
+        .verdict
+        .as_ref()
+        .unwrap()
+        .findings
+        .iter()
+        .find(|f| f.name.contains("pick"))
+        .and_then(|f| f.key)
+        .expect("pick finding key");
+    let declared = Declared::new(vec![], vec![pick_key], vec![], vec![]).unwrap();
+    let params = tree.params(declared.clone());
+    let v = tree.verify_with(&o, &params).unwrap();
+    v.validate().unwrap();
+
+    let verdict = v.verdict.as_ref().unwrap();
+    assert_eq!(verdict.kind, VerdictKind::Verified);
+    assert_eq!(verdict.total, 0);
+    assert!(verdict.only_pre >= 1, "expected pre-only derived keys, got {verdict:?}");
+    assert!(verdict.only_post >= 1, "expected post-only derived keys, got {verdict:?}");
+
+    let sec = v.one_sided_derived.as_ref().expect("section 66 populated");
+    let pre_entries: Vec<_> = sec.entries.iter().filter(|e| e.side == OneSidedSide::Pre).collect();
+    let post_entries: Vec<_> =
+        sec.entries.iter().filter(|e| e.side == OneSidedSide::Post).collect();
+    assert!(
+        pre_entries.iter().any(|e| {
+            e.name.contains("PreOnlyTrait<int>")
+                && String::from_utf8_lossy(&e.site_file).ends_with("traits.h")
+                && (2..=4).contains(&e.line)
+        }),
+        "expected PreOnlyTrait<int> at traits.h:2..=4 under only_pre, got {pre_entries:?}"
+    );
+    assert!(pre_entries.iter().all(|e| !e.name.contains("PostOnlyTrait")), "{pre_entries:?}");
+    assert!(
+        post_entries.iter().any(|e| {
+            e.name.contains("PostOnlyTrait<int>")
+                && String::from_utf8_lossy(&e.site_file).ends_with("traits.h")
+                && (7..=9).contains(&e.line)
+        }),
+        "expected PostOnlyTrait<int> at traits.h:7..=9 under only_post, got {post_entries:?}"
+    );
+    assert!(post_entries.iter().all(|e| !e.name.contains("PreOnlyTrait")), "{post_entries:?}");
+
+    assert_one_sided_report_contains(&v, m_id, &o, &params, &declared);
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

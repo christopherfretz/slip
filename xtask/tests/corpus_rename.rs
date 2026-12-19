@@ -621,6 +621,7 @@ impl World {
                             read_only_cuts: None,
                             made_by: None,
                             by_outcome: None,
+                            one_sided_derived: None,
                         };
                         let sh_bytes = sh.to_bytes();
                         let sh_id = id(&sh_bytes);
@@ -793,6 +794,7 @@ impl World {
                 read_only_cuts: None,
                 made_by: None,
                 by_outcome: None,
+                one_sided_derived: None,
             };
             let bytes = sh.to_bytes();
             let sid = id(&bytes);
@@ -1943,6 +1945,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            one_sided_derived: None,
         };
         let bytes = sh.to_bytes();
         let sid = id(&bytes);
@@ -2253,6 +2256,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        one_sided_derived: None,
     }
 }
 

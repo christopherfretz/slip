@@ -189,6 +189,10 @@ pub struct Shard {
     /// `Verify`, status `Ok` and a `Mismatch` verdict whose `total` is its
     /// `keys`.
     pub by_outcome: Option<crate::verdict::ByOutcome>,
+    /// Section 66 (ignorable): listed unmarked one-sided derived keys counted
+    /// in `Verdict::only_pre` / `Verdict::only_post`, with side, display name,
+    /// and first-mark position. Report-only: never affects a verdict.
+    pub one_sided_derived: Option<crate::verdict::OneSidedDerivedSection>,
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key

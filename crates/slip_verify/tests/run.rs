@@ -132,6 +132,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        one_sided_derived: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -176,6 +177,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        one_sided_derived: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -2049,4 +2051,102 @@ fn s7_1_a_strict_note_keeps_a_tier_shard_out_of_the_tier() {
     let mut r = Report::new(header(vec![], 1), &Declared::none());
     r.add(&d(2), b"/b.cpp", Some(&noted), MAP_OK);
     assert_eq!(r.verified_by_outcome(), vec![d(2)]);
+}
+
+#[test]
+fn one_sided_derived_reported_in_json_and_text_without_changing_verdict() {
+    use slip_model::verdict::{OneSidedDerived, OneSidedDerivedSection, OneSidedSide};
+
+    let make_shard = |obs: u8, only_pre: u64, only_post: u64, entries: Vec<OneSidedDerived>| {
+        let mut s = ok_shard(
+            obs,
+            Verdict {
+                kind: VerdictKind::Verified,
+                pre: Digest([0x70; 32]),
+                rules: d(0x03),
+                reason: String::new(),
+                only_pre,
+                only_post,
+                used: vec![],
+                total: 0,
+                findings: vec![],
+            },
+            None,
+        );
+        s.one_sided_derived = Some(OneSidedDerivedSection { entries });
+        s.validate().expect("valid shard");
+        s
+    };
+    let entry = |side, k, name: &str, site_file: &[u8], line, column| OneSidedDerived {
+        side,
+        key: d(k),
+        file: b"/src/tu.cpp".to_vec(),
+        name: name.to_owned(),
+        site_file: site_file.to_vec(),
+        line,
+        column,
+    };
+
+    let s1 = make_shard(
+        1,
+        1,
+        1,
+        vec![
+            entry(OneSidedSide::Pre, 0x11, "PreOnly<int>", b"/src/pre.h", 11, 3),
+            entry(OneSidedSide::Post, 0x22, "PostOnly<int>", b"/src/post.h", 22, 7),
+        ],
+    );
+    let s2 = make_shard(
+        2,
+        1,
+        0,
+        vec![entry(OneSidedSide::Pre, 0x11, "PreOnly<int>", b"/src/pre.h", 11, 3)],
+    );
+
+    let mut r_ab = Report::new(header(vec![], 2), &Declared::none());
+    r_ab.add_at(0, &d(1), b"/src/a.cpp", Some(&s1), MAP_OK);
+    r_ab.add_at(1, &d(2), b"/src/b.cpp", Some(&s2), MAP_OK);
+
+    let mut r_ba = Report::new(header(vec![], 2), &Declared::none());
+    r_ba.add_at(1, &d(2), b"/src/b.cpp", Some(&s2), MAP_OK);
+    r_ba.add_at(0, &d(1), b"/src/a.cpp", Some(&s1), MAP_OK);
+
+    // Report-only: verdict stays verified.
+    assert_eq!(r_ab.verdict(), RunVerdict::Verified);
+    assert_eq!(r_ba.verdict(), RunVerdict::Verified);
+    // Shard-order independent JSON and text.
+    assert_eq!(r_ab.to_json(), r_ba.to_json());
+    assert_eq!(r_ab.to_text(), r_ba.to_text());
+
+    let j = r_ab.to_json();
+    let os = j.get("one_sided_derived").expect("one_sided_derived JSON member");
+    assert_eq!(os.get("only_pre").and_then(Value::as_u64), Some(2));
+    assert_eq!(os.get("only_post").and_then(Value::as_u64), Some(1));
+    let listed = os.get("listed").and_then(Value::as_array).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].get("side").and_then(Value::as_str), Some("only_pre"));
+    assert_eq!(listed[0].get("name").and_then(Value::as_str), Some("PreOnly<int>"));
+    assert_eq!(listed[0].get("observers").and_then(Value::as_u64), Some(2));
+    assert_eq!(listed[0].get("first").and_then(Value::as_str), Some("/src/a.cpp"));
+    let pre_site = listed[0].get("site").unwrap();
+    assert_eq!(pre_site.get("file").and_then(Value::as_str), Some("/src/pre.h"));
+    assert_eq!(pre_site.get("line").and_then(Value::as_u64), Some(11));
+    assert_eq!(pre_site.get("column").and_then(Value::as_u64), Some(3));
+
+    assert_eq!(listed[1].get("side").and_then(Value::as_str), Some("only_post"));
+    assert_eq!(listed[1].get("name").and_then(Value::as_str), Some("PostOnly<int>"));
+    assert_eq!(listed[1].get("observers").and_then(Value::as_u64), Some(1));
+    let post_site = listed[1].get("site").unwrap();
+    assert_eq!(post_site.get("file").and_then(Value::as_str), Some("/src/post.h"));
+    assert_eq!(post_site.get("line").and_then(Value::as_u64), Some(22));
+    assert_eq!(post_site.get("column").and_then(Value::as_u64), Some(7));
+
+    let text = r_ab.to_text();
+    assert!(text.contains("one_sided_derived only_pre"), "{text}");
+    assert!(text.contains("PreOnly<int>"), "{text}");
+    assert!(text.contains("at /src/pre.h:11:3"), "{text}");
+    assert!(text.contains("one_sided_derived only_post"), "{text}");
+    assert!(text.contains("PostOnly<int>"), "{text}");
+    assert!(text.contains("at /src/post.h:22:7"), "{text}");
+    assert!(text.contains("one_sided_derived: 2 only_pre, 1 only_post, 2 group(s)"), "{text}");
 }

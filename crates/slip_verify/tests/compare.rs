@@ -8,7 +8,9 @@ use slip_model::digests::{
 };
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
-use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
+use slip_model::verdict::{
+    Finding, FindingKind, OneSidedDerived, OneSidedSide, Verdict, VerdictKind,
+};
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_verify::compare::{NO_REASON, REASON_MAX};
 use slip_verify::{
@@ -111,11 +113,24 @@ fn f(kind: FindingKind, k: u8, file: &str, pre: Option<u8>, post: Option<u8>) ->
     }
 }
 
+fn os(side: OneSidedSide, k: u8, file: &str) -> OneSidedDerived {
+    OneSidedDerived {
+        side,
+        key: key(k),
+        file: file.as_bytes().to_vec(),
+        name: String::new(),
+        site_file: Vec::new(),
+        line: 0,
+        column: 0,
+    }
+}
+
 fn none() -> Comparison {
     Comparison {
         findings: vec![],
         only_pre: 0,
         only_post: 0,
+        one_sided_derived: vec![],
         used: vec![],
         operands_one_sided: 0,
         notes: vec![],
@@ -168,6 +183,7 @@ fn check_valid(v: &Verdict) {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        one_sided_derived: None,
     };
     if let Err(e) = shard.validate() {
         panic!("verdict rejected by slip_model: {e}\n{v:?}");
@@ -458,8 +474,22 @@ fn s4_3_derived_both_different() {
     // equal copies against one is R = {d1}, A = {}, a one-sided count.
     let pre = [deriv("/a.h", &[u(1, 1)]), deriv("/b.h", &[u(1, 1)])];
     let post = [deriv("/a.h", &[u(1, 1)])];
-    assert_eq!(plain(&pre, &post), Comparison { only_pre: 1, ..none() });
-    assert_eq!(plain(&post, &pre), Comparison { only_post: 1, ..none() });
+    assert_eq!(
+        plain(&pre, &post),
+        Comparison {
+            only_pre: 1,
+            one_sided_derived: vec![os(OneSidedSide::Pre, 1, "/b.h")],
+            ..none()
+        }
+    );
+    assert_eq!(
+        plain(&post, &pre),
+        Comparison {
+            only_post: 1,
+            one_sided_derived: vec![os(OneSidedSide::Post, 1, "/b.h")],
+            ..none()
+        }
+    );
     // And two copies against one other digest is `derived_changed`.
     let post = [deriv("/a.h", &[u(1, 2)])];
     assert_eq!(plain(&pre, &post), only(vec![f(DerivedChanged, 1, "/a.h", None, Some(2))]));
@@ -490,11 +520,38 @@ fn s4_3_derived_one_side_only_is_counted() {
     let pre = [deriv("/a.h", &[u(1, 1), u(2, 2), u(3, 3), u(5, 5)])];
     let post = [deriv("/a.h", &[u(2, 2), u(5, 5)]), deriv("/b.h", &[u(4, 4), u(6, 6)])];
     let c = plain(&pre, &post);
-    assert_eq!(c, Comparison { only_pre: 2, only_post: 2, ..none() });
+    assert_eq!(
+        c,
+        Comparison {
+            only_pre: 2,
+            only_post: 2,
+            one_sided_derived: vec![
+                os(OneSidedSide::Pre, 1, "/a.h"),
+                os(OneSidedSide::Pre, 3, "/a.h"),
+                os(OneSidedSide::Post, 4, "/b.h"),
+                os(OneSidedSide::Post, 6, "/b.h"),
+            ],
+            ..none()
+        }
+    );
     // Counted per key, not per unit.
     let pre = [deriv("/a.h", &[u(1, 1), u(1, 2)]), deriv("/b.h", &[u(1, 1)])];
-    assert_eq!(plain(&pre, &[]), Comparison { only_pre: 1, ..none() });
-    assert_eq!(plain(&[], &pre), Comparison { only_post: 1, ..none() });
+    assert_eq!(
+        plain(&pre, &[]),
+        Comparison {
+            only_pre: 1,
+            one_sided_derived: vec![os(OneSidedSide::Pre, 1, "/a.h")],
+            ..none()
+        }
+    );
+    assert_eq!(
+        plain(&[], &pre),
+        Comparison {
+            only_post: 1,
+            one_sided_derived: vec![os(OneSidedSide::Post, 1, "/a.h")],
+            ..none()
+        }
+    );
 }
 
 // §4 step 3: "every key that has a unit with the indeterminate flag in Vp
@@ -513,6 +570,10 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             ],
             only_pre: 1,
             only_post: 1,
+            one_sided_derived: vec![
+                os(OneSidedSide::Pre, 1, "/a.h"),
+                os(OneSidedSide::Post, 6, "/b.h"),
+            ],
             used: vec![],
             operands_one_sided: 0,
             notes: vec![],
@@ -543,6 +604,10 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             ],
             only_pre: 1,
             only_post: 1,
+            one_sided_derived: vec![
+                os(OneSidedSide::Pre, 2, "/a.h"),
+                os(OneSidedSide::Post, 6, "/b.h"),
+            ],
             used: vec![],
             operands_one_sided: 0,
             notes: vec![],
@@ -601,8 +666,35 @@ fn s4_3_operand_unit_on_one_side_only() {
     assert_eq!((c.only_pre, c.only_post, c.operands_one_sided), (0, 1, 1));
     // The parent removed with it (here a derived parent, counted too).
     let pre = [deriv("/a.h", &[u(1, 1), uo(9)])];
-    assert_eq!(plain(&pre, &[]), Comparison { only_pre: 2, ..none() });
-    assert_eq!(plain(&[], &pre), Comparison { only_post: 2, ..none() });
+    let mut pre_entries = vec![
+        os(OneSidedSide::Pre, 1, "/a.h"),
+        OneSidedDerived {
+            side: OneSidedSide::Pre,
+            key: op,
+            file: b"/a.h".to_vec(),
+            name: String::new(),
+            site_file: Vec::new(),
+            line: 0,
+            column: 0,
+        },
+    ];
+    pre_entries.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
+    let post_entries: Vec<OneSidedDerived> = pre_entries
+        .iter()
+        .cloned()
+        .map(|mut e| {
+            e.side = OneSidedSide::Post;
+            e
+        })
+        .collect();
+    assert_eq!(
+        plain(&pre, &[]),
+        Comparison { only_pre: 2, one_sided_derived: pre_entries, ..none() }
+    );
+    assert_eq!(
+        plain(&[], &pre),
+        Comparison { only_post: 2, one_sided_derived: post_entries, ..none() }
+    );
     // A declared parent removed with it: the parent's finding only.
     let pre = [decl("/a.h", &[u(1, 1)]), deriv("/a.h", &[uo(9)])];
     let c = plain(&pre, &[]);
@@ -611,7 +703,22 @@ fn s4_3_operand_unit_on_one_side_only() {
     // The same unit without the flag: any one-sided derived key.
     let pre = [decl("/a.h", &[u(1, 1)]), deriv("/a.h", &[Unit { flags: 0, ..uo(9) }])];
     let post = [decl("/a.h", &[u(1, 1)])];
-    assert_eq!(plain(&pre, &post), Comparison { only_pre: 1, ..none() });
+    assert_eq!(
+        plain(&pre, &post),
+        Comparison {
+            only_pre: 1,
+            one_sided_derived: vec![OneSidedDerived {
+                side: OneSidedSide::Pre,
+                key: op,
+                file: b"/a.h".to_vec(),
+                name: String::new(),
+                site_file: Vec::new(),
+                line: 0,
+                column: 0,
+            }],
+            ..none()
+        }
+    );
 }
 
 // §4 step 3 (WP-155): the mark is read on a unit only that image has. A
@@ -623,7 +730,14 @@ fn s4_3_the_mark_is_read_on_the_difference_only() {
     // Key 1: (1,1) marked in both, (1,2) only in pre, unmarked: counted.
     let pre = [deriv("/a.h", &[ue(1, 1), u(1, 2)])];
     let post = [deriv("/a.h", &[ue(1, 1)])];
-    assert_eq!(plain(&pre, &post), Comparison { only_pre: 1, ..none() });
+    assert_eq!(
+        plain(&pre, &post),
+        Comparison {
+            only_pre: 1,
+            one_sided_derived: vec![os(OneSidedSide::Pre, 1, "/a.h")],
+            ..none()
+        }
+    );
     // The same unit, marked in one image only: no difference at all.
     let pre = [deriv("/a.h", &[ue(1, 1), u(2, 2)])];
     let post = [deriv("/a.h", &[u(1, 1), u(2, 2)])];
@@ -636,8 +750,22 @@ fn s4_3_the_mark_is_read_on_the_difference_only() {
     // A one-sided unmarked key beside a marked key the other image has.
     let pre = [deriv("/a.h", &[u(1, 1)]), deriv("/b.h", &[ue(2, 2)])];
     let post = [deriv("/b.h", &[ue(2, 2)])];
-    assert_eq!(plain(&pre, &post), Comparison { only_pre: 1, ..none() });
-    assert_eq!(plain(&post, &pre), Comparison { only_post: 1, ..none() });
+    assert_eq!(
+        plain(&pre, &post),
+        Comparison {
+            only_pre: 1,
+            one_sided_derived: vec![os(OneSidedSide::Pre, 1, "/a.h")],
+            ..none()
+        }
+    );
+    assert_eq!(
+        plain(&post, &pre),
+        Comparison {
+            only_post: 1,
+            one_sided_derived: vec![os(OneSidedSide::Post, 1, "/a.h")],
+            ..none()
+        }
+    );
 }
 
 // §4 step 3 (WP-155): an indeterminate one-sided key stays
@@ -708,6 +836,7 @@ fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) ->
         findings,
         only_pre,
         only_post,
+        one_sided_derived: vec![],
         used,
         operands_one_sided: 0,
         notes: vec![],
@@ -726,13 +855,37 @@ fn s4_4_declared_on_one_side_derived_on_the_other_is_changed() {
     // Key 2 beside it, a plain one-sided derived key, is still counted.
     let d = [decl("/a.h", &[u(1, 1)]), deriv("/t.cpp", &[u(2, 2)])];
     let v = [deriv("/t.cpp", &[u(1, 5)])];
-    assert_eq!(plain(&d, &v), counts(vec![f(Changed, 1, "/a.h", Some(1), None)], 1, 0, &[]));
-    assert_eq!(plain(&v, &d), counts(vec![f(Changed, 1, "/a.h", None, Some(1))], 0, 1, &[]));
+    assert_eq!(
+        plain(&d, &v),
+        Comparison {
+            one_sided_derived: vec![os(OneSidedSide::Pre, 2, "/t.cpp")],
+            ..counts(vec![f(Changed, 1, "/a.h", Some(1), None)], 1, 0, &[])
+        }
+    );
+    assert_eq!(
+        plain(&v, &d),
+        Comparison {
+            one_sided_derived: vec![os(OneSidedSide::Post, 2, "/t.cpp")],
+            ..counts(vec![f(Changed, 1, "/a.h", None, Some(1))], 0, 1, &[])
+        }
+    );
     // The same digest on both sides changes nothing: the units are not
     // compared (a written unit against a made one).
     let v = [deriv("/t.cpp", &[u(1, 1)])];
-    assert_eq!(plain(&d, &v), counts(vec![f(Changed, 1, "/a.h", Some(1), None)], 1, 0, &[]));
-    assert_eq!(plain(&v, &d), counts(vec![f(Changed, 1, "/a.h", None, Some(1))], 0, 1, &[]));
+    assert_eq!(
+        plain(&d, &v),
+        Comparison {
+            one_sided_derived: vec![os(OneSidedSide::Pre, 2, "/t.cpp")],
+            ..counts(vec![f(Changed, 1, "/a.h", Some(1), None)], 1, 0, &[])
+        }
+    );
+    assert_eq!(
+        plain(&v, &d),
+        Comparison {
+            one_sided_derived: vec![os(OneSidedSide::Post, 2, "/t.cpp")],
+            ..counts(vec![f(Changed, 1, "/a.h", None, Some(1))], 0, 1, &[])
+        }
+    );
 }
 
 // §4 step 4 and §2.2: only `changed` prevents it, and is then used;
@@ -818,10 +971,19 @@ fn s4_4_with_a_multiplicity() {
 fn s4_4_with_the_key_under_a_collision() {
     let d = [decl("/a.h", &[ui(1, 1), ui(1, 2)])];
     let v = [deriv("/t.cpp", &[u(1, 3)])];
-    assert_eq!(plain(&d, &v), counts(vec![f(Indeterminate, 1, "/a.h", None, None)], 0, 1, &[]));
+    assert_eq!(
+        plain(&d, &v),
+        Comparison {
+            one_sided_derived: vec![os(OneSidedSide::Post, 1, "/t.cpp")],
+            ..counts(vec![f(Indeterminate, 1, "/a.h", None, None)], 0, 1, &[])
+        }
+    );
     assert_eq!(
         run(&v, &d, &ex(&[1], &[1], &[1])),
-        counts(vec![f(Indeterminate, 1, "/a.h", None, None)], 1, 0, &[])
+        Comparison {
+            one_sided_derived: vec![os(OneSidedSide::Pre, 1, "/t.cpp")],
+            ..counts(vec![f(Indeterminate, 1, "/a.h", None, None)], 1, 0, &[])
+        }
     );
     let d = [decl("/a.h", &[u(1, 1)])];
     let v = [deriv("/t.cpp", &[ui(1, 3), ui(1, 4)])];
@@ -850,10 +1012,22 @@ fn s4_4_step_1_comes_first() {
     let v = [deriv("/t.cpp", &[u(1, 3)])];
     let changed = ex(&[1], &[], &[]);
     let found = run(&d, &v, &changed);
-    assert_eq!(found, counts(vec![f(Indeterminate, 1, "/a.h", Some(1), None)], 0, 1, &[]));
+    assert_eq!(
+        found,
+        Comparison {
+            one_sided_derived: vec![os(OneSidedSide::Post, 1, "/t.cpp")],
+            ..counts(vec![f(Indeterminate, 1, "/a.h", Some(1), None)], 0, 1, &[])
+        }
+    );
     assert_eq!(verdict(found, dg(2), dg(3), 8).kind, VerdictKind::Mismatch);
     let found = run(&v, &d, &changed);
-    assert_eq!(found, counts(vec![f(Indeterminate, 1, "/a.h", None, Some(1))], 1, 0, &[]));
+    assert_eq!(
+        found,
+        Comparison {
+            one_sided_derived: vec![os(OneSidedSide::Pre, 1, "/t.cpp")],
+            ..counts(vec![f(Indeterminate, 1, "/a.h", None, Some(1))], 1, 0, &[])
+        }
+    );
     assert_eq!(verdict(found, dg(2), dg(3), 8).kind, VerdictKind::Mismatch);
     // With every exemption: still not verified.
     let all = ex(&[1], &[1], &[1]);
@@ -894,7 +1068,10 @@ fn s4_4_is_read_on_the_differences_of_v() {
     let post = [decl("/a.h", &[u(1, 2)]), deriv("/t.cpp", &[u(1, 5)])];
     assert_eq!(
         plain(&pre, &post),
-        counts(vec![f(Changed, 1, "/a.h", Some(1), Some(2))], 0, 1, &[])
+        Comparison {
+            one_sided_derived: vec![os(OneSidedSide::Post, 1, "/t.cpp")],
+            ..counts(vec![f(Changed, 1, "/a.h", Some(1), Some(2))], 0, 1, &[])
+        }
     );
 }
 

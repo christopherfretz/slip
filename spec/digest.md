@@ -1494,14 +1494,20 @@ Three kinds of key take another entity's name as the rules map it
   at namespace scope is renamed: a unit that does not instantiate the
   class keys the function by its own declaration, which needs the rule,
   and a unit that does accepts the same rule.
-  A member follows its patterns only where its own name is the
-  pattern's by construction, so that following gives the member its own
-  key under every table that renames nothing of the pattern (WP-131): an
-  identifier, an operator, `constructor`, `destructor`, a literal
-  operator, `deduction_guide`, and `unnamed_by` of one of those, are
-  written in the pattern and not substituted. A member whose name is a
-  **conversion** name does not take its pattern's name: the name is the
-  type converted to, which is the instantiation's (`W<bool>::operator
+  A member follows its patterns only where its own name is eligible to
+  be renamed through the pattern (WP-131), and replacing the instance's
+  name happens **only where a rule actually changed the name on the
+  pattern path** (directly on a pattern or through an outer pattern):
+  when no rule changed the pattern's name, the followed key keeps the
+  instance's own name (even when the pattern's unmapped name legitimately
+  differs from the instantiation's, such as a dependent using-declaration
+  for an inheriting constructor `using Derived::Base::Base;` or
+  `using T::T;`, which Kiln names by an identifier in the pattern and as
+  `constructor` in the instantiation). An identifier, an operator,
+  `constructor`, `destructor`, a literal operator, `deduction_guide`, and
+  `unnamed_by` of one of those follow their patterns; a member whose name
+  is a **conversion** name does not take its pattern's name: the name is
+  the type converted to, which is the instantiation's (`W<bool>::operator
   bool()`, instantiated from `W::operator T()`), so the pattern's name is
   another name. No rule renames a conversion function apart from its
   type, and the type digest in the member's own name is already in mapped

@@ -22,7 +22,9 @@ use slip_model::relaxed::{
     SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
-use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
+use slip_model::verdict::{
+    Finding, FindingKind, OneSidedDerived, OneSidedSide, Verdict, VerdictKind,
+};
 
 /// Longest `Verdict::reason`, in bytes (`spec/verify.md` §6, `spec/model.md` §8).
 pub const REASON_MAX: usize = 4096;
@@ -356,6 +358,10 @@ pub struct Comparison {
     pub only_pre: u64,
     /// Derived keys only the post-image has.
     pub only_post: u64,
+    /// Unmarked one-sided derived keys counted in `only_pre` / `only_post`,
+    /// strictly ascending by `(side, file, key)`. Report-only: [`verdict`]
+    /// does not change its `VerdictKind` for them.
+    pub one_sided_derived: Vec<OneSidedDerived>,
     /// Exemptions that prevented a finding; ascending, no two equal.
     pub used: Vec<Digest>,
     /// The `derived_changed` findings of step 3 that are an operand unit
@@ -1285,6 +1291,7 @@ pub fn compare_groups_full(
     // §4 step 3 and 2r, over V. No exemption applies to a derived key.
     let parents = operand_parents(&before, &after, &derived);
     let mut attempts = Vec::new();
+    let mut one_sided_derived = Vec::new();
     let (only_pre, only_post, operands_one_sided) = compare_derived(
         &derived,
         &step4,
@@ -1296,6 +1303,7 @@ pub fn compare_groups_full(
         &mut relaxed_stats,
         &parents,
         &mut attempts,
+        &mut one_sided_derived,
     )?;
     if let Some(cx) = relaxed
         && !attempts.is_empty()
@@ -1365,6 +1373,7 @@ pub fn compare_groups_full(
     }
 
     findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
+    one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
     accepted.sort_by_key(|a| (a.class, a.key));
     // Each key is visited once in D, so `used` has no two equal; it is in
     // key order already, sorted again to make that independent of `runs`.
@@ -1374,6 +1383,7 @@ pub fn compare_groups_full(
         findings,
         only_pre,
         only_post,
+        one_sided_derived,
         used,
         operands_one_sided,
         notes: Vec::new(),
@@ -1395,6 +1405,7 @@ fn compare_derived(
     relaxed_stats: &mut RelaxedStats,
     parents: &HashMap<Digest, (bool, bool)>,
     attempts: &mut Vec<Digest>,
+    one_sided_derived: &mut Vec<OneSidedDerived>,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
@@ -1453,8 +1464,38 @@ fn compare_derived(
             (true, false) if emitted(qk, &a) => {
                 findings.push(difference(FindingKind::DerivedOnlyPost, key, pk, qk));
             }
-            (false, true) => only_pre += 1,
-            (true, false) => only_post += 1,
+            (false, true) => {
+                only_pre += 1;
+                let file = first_file(pk, |o| o.differs)
+                    .or_else(|| first_file(pk, |_| true))
+                    .unwrap_or_default()
+                    .to_vec();
+                one_sided_derived.push(OneSidedDerived {
+                    side: OneSidedSide::Pre,
+                    key,
+                    file,
+                    name: String::new(),
+                    site_file: Vec::new(),
+                    line: 0,
+                    column: 0,
+                });
+            }
+            (true, false) => {
+                only_post += 1;
+                let file = first_file(qk, |o| o.differs)
+                    .or_else(|| first_file(qk, |_| true))
+                    .unwrap_or_default()
+                    .to_vec();
+                one_sided_derived.push(OneSidedDerived {
+                    side: OneSidedSide::Post,
+                    key,
+                    file,
+                    name: String::new(),
+                    site_file: Vec::new(),
+                    line: 0,
+                    column: 0,
+                });
+            }
         }
     }
     Ok((only_pre, only_post, operands_one_sided))
@@ -1660,6 +1701,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         mut findings,
         only_pre,
         only_post,
+        one_sided_derived: _,
         used,
         operands_one_sided: _,
         notes: _,

@@ -514,6 +514,7 @@ fn map_shard() -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        one_sided_derived: None,
     }
 }
 
@@ -636,6 +637,7 @@ fn verify_shard() -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        one_sided_derived: None,
     }
 }
 
@@ -900,6 +902,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        one_sided_derived: None,
     }
 }
 

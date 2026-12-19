@@ -1183,6 +1183,7 @@ impl Coordinator<'_> {
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            one_sided_derived: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,

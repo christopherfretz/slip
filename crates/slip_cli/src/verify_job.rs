@@ -48,7 +48,9 @@ use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
 use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
-use slip_model::verdict::{ByOutcome, FindingKind, Verdict, VerdictKind};
+use slip_model::verdict::{
+    ByOutcome, FindingKind, OneSidedDerivedSection, OneSidedSide, Verdict, VerdictKind,
+};
 use slip_model::{
     Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
 };
@@ -355,12 +357,15 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         &post.nomination_witnesses,
     ));
     drop(pre_image);
+    let mut one_sided = std::mem::take(&mut comparison.one_sided_derived);
+    one_sided.truncate(params.limit);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
     // Step 6: names, from a second parse of the post-image; G3.
     let locate_n = params.locate;
     if v.total > 0 && locate_n > 0 {
-        let keys = locate::wanted(&v.findings, locate_n);
+        let keys =
+            locate::wanted_with_one_sided(&v.findings, &one_sided, locate_n, OneSidedSide::Post);
         let existing = params.declared.existing();
         let existing_local = params.declared.existing_local();
         let take = |input: &slip_digest::Input<'_>| {
@@ -375,16 +380,56 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         match post_side {
             Some(post_side) if same => {
                 locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+                locate::fill_one_sided(
+                    &mut one_sided,
+                    locate_n,
+                    pre_side.as_ref(),
+                    Some(&post_side),
+                );
                 (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
             }
             _ => {
                 post.by_kind = [0; 8];
                 post.outcome = None;
                 post.operands_one_sided = 0;
+                one_sided.clear();
                 v = unverifiable("post-image: changed during the job", pre.id, rules_id);
             }
         }
+    } else if !one_sided.is_empty() && locate_n > 0 {
+        let post_keys = locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post);
+        let post_side = if post_keys.is_empty() {
+            None
+        } else {
+            let existing = params.declared.existing();
+            let existing_local = params.declared.existing_local();
+            let take = |input: &slip_digest::Input<'_>| {
+                locate::take(
+                    input,
+                    rules,
+                    files,
+                    existing,
+                    existing_local,
+                    &active_openings,
+                    &post_keys,
+                )
+            };
+            let again = post_again(params, through.as_ref(), observer, job.round, take);
+            post.reparsed += 1;
+            let (again_shard, side) = again?;
+            let same = again_shard.outcome.status == Status::Ok
+                && again_shard.inputs == shard.inputs
+                && side.as_ref().is_some_and(|s| *s.tu() == post.digests.tu);
+            // Report-only: if the post-image moved during this informational
+            // re-parse, omit post-side names rather than changing a verified
+            // verdict.
+            side.filter(|_| same)
+        };
+        locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), post_side.as_ref());
     }
+    post.one_sided_derived = (!one_sided.is_empty()
+        && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
+    .then_some(OneSidedDerivedSection { entries: one_sided });
     Ok(post.finish(&mut shard, v))
 }
 
@@ -1141,12 +1186,19 @@ fn pre_image(
                             compare_groups_with_alternates(&pre_g, &post_g, post_alts, &exemptions)
                         };
                         let side = match &comparison {
-                            Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
-                                let keys = locate::wanted(
-                                    &c.findings[..c.findings.len().min(limit)],
+                            Ok(c) if locate_n > 0 => {
+                                let kept_findings = &c.findings[..c.findings.len().min(limit)];
+                                let kept_one_sided =
+                                    &c.one_sided_derived[..c.one_sided_derived.len().min(limit)];
+                                let keys = locate::wanted_with_one_sided(
+                                    kept_findings,
+                                    kept_one_sided,
                                     locate_n,
+                                    OneSidedSide::Pre,
                                 );
-                                Some(locate::take(input, &no_rules, None, &[], &[], &[], &keys))
+                                (!keys.is_empty()).then(|| {
+                                    locate::take(input, &no_rules, None, &[], &[], &[], &keys)
+                                })
                             }
                             _ => None,
                         };
@@ -1284,6 +1336,9 @@ struct Post {
     /// The tier of §4 step 5 (WP-342): section 49 when the observer is
     /// in it, else the rule that kept it out.
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
+    /// Section 66 (`one_sided_derived`, ignorable): listed unmarked one-sided
+    /// derived keys with side, display name, and first-mark position.
+    one_sided_derived: Option<OneSidedDerivedSection>,
 }
 
 /// The counters of WP-255 (`spec/verify.md` §7.2) for the `changed`
@@ -1429,6 +1484,7 @@ impl Post {
             nomination_witnesses,
             nominees,
             outcome: None,
+            one_sided_derived: None,
         }
     }
 
@@ -1484,6 +1540,7 @@ impl Post {
             nomination_witnesses: _,
             nominees: _,
             outcome,
+            one_sided_derived,
         } = self;
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
         for (name, value) in [
@@ -1542,6 +1599,7 @@ impl Post {
         out.cmdline_skipped = cmdline_skipped;
         out.read_only_cuts = read_only_cuts;
         out.by_outcome = by_outcome;
+        out.one_sided_derived = one_sided_derived;
         out
     }
 }

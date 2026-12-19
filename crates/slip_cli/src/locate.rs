@@ -24,7 +24,7 @@ use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::digests::GroupClass;
 use slip_model::keys::RuleTable;
 use slip_model::transform::Ownership;
-use slip_model::verdict::{Finding, FindingKind, Site, Where};
+use slip_model::verdict::{Finding, FindingKind, OneSidedDerived, OneSidedSide, Site, Where};
 
 /// Longest `Finding::name`, in bytes (§6.1).
 const NAME_MAX: usize = 4096;
@@ -262,6 +262,66 @@ pub fn wanted(findings: &[Finding], locate: usize) -> Vec<Digest> {
     keys.sort_unstable();
     keys.dedup();
     keys
+}
+
+/// The keys of the first `locate` findings plus the keys of the first `locate`
+/// one-sided derived entries on `side`, sorted, no duplicates.
+pub fn wanted_with_one_sided(
+    findings: &[Finding],
+    one_sided: &[OneSidedDerived],
+    locate: usize,
+    side: OneSidedSide,
+) -> Vec<Digest> {
+    let mut keys: Vec<Digest> = findings.iter().take(locate).filter_map(|f| f.key).collect();
+    keys.extend(one_sided.iter().take(locate).filter(|e| e.side == side).map(|e| e.key));
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// The keys of the first `locate` one-sided derived entries on `side`, sorted,
+/// no duplicates.
+pub fn wanted_one_sided(
+    one_sided: &[OneSidedDerived],
+    locate: usize,
+    side: OneSidedSide,
+) -> Vec<Digest> {
+    let mut keys: Vec<Digest> =
+        one_sided.iter().take(locate).filter(|e| e.side == side).map(|e| e.key).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// Fills `name` and first-mark position `(site_file, line, column)` of the
+/// first `locate` one-sided derived entries from the side that holds each
+/// entry (`Pre` from `pre`, `Post` from `post`).
+pub fn fill_one_sided(
+    entries: &mut [OneSidedDerived],
+    locate: usize,
+    pre: Option<&Side>,
+    post: Option<&Side>,
+) {
+    for e in entries.iter_mut().take(locate) {
+        let side = match e.side {
+            OneSidedSide::Pre => pre,
+            OneSidedSide::Post => post,
+        };
+        let Some(side) = side else { continue };
+        if let Some(name) = side.name(&e.key) {
+            cut(name).clone_into(&mut e.name);
+        }
+        if let Some(site) = first_of_least(side, &e.key, |_| true) {
+            e.site_file = site.file;
+            if site.line > 0 && site.column > 0 {
+                e.line = site.line;
+                e.column = site.column;
+            } else {
+                e.line = 0;
+                e.column = 0;
+            }
+        }
+    }
 }
 
 /// Fills `name` and `location` of the first `locate` findings (§6.1);

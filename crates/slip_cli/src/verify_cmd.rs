@@ -637,6 +637,7 @@ mod tests {
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            one_sided_derived: None,
         }
         .to_bytes()
     }
