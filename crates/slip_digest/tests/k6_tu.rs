@@ -294,3 +294,6 @@ fn visit_result_alias_reads_the_built_root() {
         );
     }
 }
+
+#[path = "zz_review272_built_root.rs"]
+mod zz_review272_built_root;
