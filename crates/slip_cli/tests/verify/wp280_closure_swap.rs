@@ -451,6 +451,69 @@ enum Edit {
     Rename(&'static str, &'static str),
 }
 
+/// The image `slip migrate run` from `legacy` to `acme` publishes under
+/// `policy`, which must be accepted: refusal-free, the unit edited, not
+/// frozen, no refusal reason.
+fn migrated_image(f: &Fixture, policy: Option<&str>) -> String {
+    let mut args = vec![
+        "migrate",
+        "run",
+        "--db",
+        "cdb.json",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "--owned",
+        "s",
+        "--store",
+        "mstore",
+        "--rounds-dir",
+        "rounds",
+        "--summary",
+        "summary.json",
+        "--vfs",
+        "vfs.json",
+        "-j",
+        "1",
+    ];
+    if let Some(policy) = policy {
+        f.write("policy.txt", policy);
+        args.extend(["--policy", "policy.txt"]);
+    }
+    let mut cmd = proc::program(super::SLIP);
+    cmd.args(&args).current_dir(f.path("")).env("SLIP_HARNESS", "1");
+    cmd.env_remove("SLIP_REQUAL_CENSUS");
+    let out = run_bounded(cmd);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let summary = read_json(&f.path("summary.json"));
+    let field = |v: &Value, k: &str| v.get(k).cloned();
+    assert_eq!(
+        field(&summary, "stop_reason").as_ref().and_then(Value::as_str),
+        Some("refusal_free"),
+        "{out:?}"
+    );
+    let [unit] = summary.get("units").and_then(Value::as_array).unwrap() else {
+        panic!("one unit: {out:?}")
+    };
+    assert_eq!(field(unit, "edited"), Some(Value::Bool(true)), "{out:?}");
+    assert_eq!(field(unit, "frozen"), Some(Value::Bool(false)), "{out:?}");
+    assert_eq!(field(unit, "final_refusal_reasons"), Some(Value::Array(Vec::new())), "{out:?}");
+    // The published image: the overlay's file for `s/a.cpp`.
+    let vfs = read_json(&f.path("vfs.json"));
+    let file = vfs
+        .get("roots")
+        .and_then(Value::as_array)
+        .and_then(|r| r.first())
+        .and_then(|r| r.get("contents"))
+        .and_then(Value::as_array)
+        .and_then(|c| c.first())
+        .and_then(|c| c.get("external-contents"))
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("an overlay file: {out:?}"));
+    std::fs::read_to_string(file).unwrap()
+}
+
 /// The image `edit` makes of [`KEYLESS`]. Slip must accept it, the image
 /// must build to the pre-image's value, and the call in the closure must
 /// read `return <site>;`.
@@ -458,69 +521,7 @@ fn keyless_image(f: &Fixture, edit: &Edit, site: &str) -> String {
     f.write("s/a.cpp", KEYLESS);
     one_unit_db(f, "c++17");
     let post = match *edit {
-        Edit::Migrate(policy) => {
-            let mut args = vec![
-                "migrate",
-                "run",
-                "--db",
-                "cdb.json",
-                "--from",
-                "legacy",
-                "--to",
-                "acme",
-                "--owned",
-                "s",
-                "--store",
-                "mstore",
-                "--rounds-dir",
-                "rounds",
-                "--summary",
-                "summary.json",
-                "--vfs",
-                "vfs.json",
-                "-j",
-                "1",
-            ];
-            if let Some(policy) = policy {
-                f.write("policy.txt", policy);
-                args.extend(["--policy", "policy.txt"]);
-            }
-            let mut cmd = proc::program(super::SLIP);
-            cmd.args(&args).current_dir(f.path("")).env("SLIP_HARNESS", "1");
-            cmd.env_remove("SLIP_REQUAL_CENSUS");
-            let out = run_bounded(cmd);
-            assert_eq!(out.code(), Some(0), "{out:?}");
-            let summary = read_json(&f.path("summary.json"));
-            let field = |v: &Value, k: &str| v.get(k).cloned();
-            assert_eq!(
-                field(&summary, "stop_reason").as_ref().and_then(Value::as_str),
-                Some("refusal_free"),
-                "{out:?}"
-            );
-            let [unit] = summary.get("units").and_then(Value::as_array).unwrap() else {
-                panic!("one unit: {out:?}")
-            };
-            assert_eq!(field(unit, "edited"), Some(Value::Bool(true)), "{out:?}");
-            assert_eq!(field(unit, "frozen"), Some(Value::Bool(false)), "{out:?}");
-            assert_eq!(
-                field(unit, "final_refusal_reasons"),
-                Some(Value::Array(Vec::new())),
-                "{out:?}"
-            );
-            // The published image: the overlay's file for `s/a.cpp`.
-            let vfs = read_json(&f.path("vfs.json"));
-            let file = vfs
-                .get("roots")
-                .and_then(Value::as_array)
-                .and_then(|r| r.first())
-                .and_then(|r| r.get("contents"))
-                .and_then(Value::as_array)
-                .and_then(|c| c.first())
-                .and_then(|c| c.get("external-contents"))
-                .and_then(Value::as_str)
-                .unwrap_or_else(|| panic!("an overlay file: {out:?}"));
-            std::fs::read_to_string(file).unwrap()
-        }
+        Edit::Migrate(policy) => migrated_image(f, policy),
         Edit::Rename(from, to) => {
             f.write("r/a.cpp", KEYLESS);
             let dir = Fixture::text(&f.path("r"));
