@@ -32,6 +32,13 @@
 //! not accept a swap either (the in-place digest still differs); it would
 //! refuse `k7`'s twin, whose two specialisations then share one key
 //! (`collision`, digest §3.4).
+//!
+//! The last tests take a closure Kiln gives no key since WP-5445 through
+//! `slip migrate run` and `slip rename`. Slip does not refuse an edit site
+//! inside it: the site is written, the callee has its key, and verify
+//! compares the site. Each image is accepted and right, and its wrong twin
+//! (the call inside the closure names another function of the same
+//! signature) is rejected with a finding at that call.
 
 use super::{Fixture, Value, assert_verdict, groups, oracle, proc, run_bounded, u64_at};
 
@@ -64,27 +71,27 @@ fn text(shape: &Shape, a: u8, b: u8) -> String {
     shape.source.replace("@A@", &a.to_string()).replace("@B@", &b.to_string())
 }
 
-/// What `use()` returns in `source`, built by clang at the shape's standard.
-fn witness(f: &Fixture, shape: &Shape, side: &str, source: &str) -> i32 {
+/// What `use()` returns in `source`, built by clang at standard `std`.
+fn witness(f: &Fixture, std: &str, side: &str, source: &str) -> i32 {
     let main = f.write(
         &format!("witness/{side}.cpp"),
         &format!("{source}int main() {{ return use(); }}\n"),
     );
     let binary = f.path(&format!("witness/{side}"));
     let mut clang = oracle::oracle().link();
-    clang.env("TMPDIR", f.path("witness")).arg(format!("-std={}", shape.std)).arg(&main);
+    clang.env("TMPDIR", f.path("witness")).arg(format!("-std={std}")).arg(&main);
     clang.arg("-o").arg(&binary);
     let built = run_bounded(clang);
-    assert_eq!(built.code(), Some(0), "{} {side}: {built:?}", shape.name);
-    run_bounded(proc::built(&binary)).code().unwrap_or_else(|| panic!("{} {side}", shape.name))
+    assert_eq!(built.code(), Some(0), "{side}: {built:?}");
+    run_bounded(proc::built(&binary)).code().unwrap_or_else(|| panic!("{side}: no status"))
 }
 
 /// Verify of the image whose `a.cpp` is `post` against the pre-image
 /// `pre`, nothing declared.
 fn verify(shape: &Shape, which: &str, pre: &str, post: &str) -> (super::Out, Value) {
     let f = Fixture::new(&format!("wp280-{}-{which}", shape.name));
-    let before = witness(&f, shape, "pre", pre);
-    let after = witness(&f, shape, "post", post);
+    let before = witness(&f, shape.std, "pre", pre);
+    let after = witness(&f, shape.std, "post", post);
     if pre == post {
         assert_eq!(before, after, "{}", shape.name);
     } else {
@@ -92,19 +99,23 @@ fn verify(shape: &Shape, which: &str, pre: &str, post: &str) -> (super::Out, Val
     }
     f.write("s/a.cpp", pre);
     f.write("post/a.cpp", post);
-    let dir = Fixture::text(&f.path("s"));
-    f.write(
-        "cdb.json",
-        &format!(
-            "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ -std={} -c \
-             a.cpp\"}}]\n",
-            shape.std
-        ),
-    );
+    one_unit_db(&f, shape.std);
     let plan = f.parse();
     let root = Fixture::text(&f.path("s"));
     let image = Fixture::text(&f.path("post"));
     f.verify_report(&plan, &["--root", &root, "--post", &image])
+}
+
+/// `cdb.json`: `s/a.cpp` compiled at standard `std`.
+fn one_unit_db(f: &Fixture, std: &str) {
+    let dir = Fixture::text(&f.path("s"));
+    f.write(
+        "cdb.json",
+        &format!(
+            "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+             -std={std} -c a.cpp\"}}]\n"
+        ),
+    );
 }
 
 /// The groups of `report` that are not indeterminate.
@@ -409,4 +420,265 @@ int use() { return get(); }
         twin: Twin::Verified,
         swap: &[("changed", "get()")],
     });
+}
+
+// ----- a closure Kiln gives no key: migrations and renames through it ------------
+
+/// A lambda in a default member initialiser of a local class inside a
+/// generic lambda (C++17). Since Kiln WP-5445 Kiln gives that closure no
+/// identity key. A call inside it, `inc(v)`, is an edit site when `inc`
+/// moves or is renamed and its enclosing function does not, or the other
+/// way round. `decoy::inc` has `inc`'s signature and another result: the
+/// wrong twin of each image calls it from the closure instead.
+const KEYLESS: &str = "namespace decoy { inline int inc(int v) { return v + 2; } }
+namespace legacy {
+inline int inc(int v) { return v + 1; }
+inline int run(int a) {
+    auto gl = [](auto x) {
+        struct L { int (*f)(int) = [](int v) { return inc(v); }; };
+        return L{}.f(x);
+    };
+    return gl(a);
+}
+}
+int use() { return legacy::run(1); }
+";
+
+/// How the image is made: `slip migrate run` from `legacy` to `acme` under a
+/// policy, or `slip rename` of a function.
+enum Edit {
+    Migrate(Option<&'static str>),
+    Rename(&'static str, &'static str),
+}
+
+/// The image `edit` makes of [`KEYLESS`]. Slip must accept it, the image
+/// must build to the pre-image's value, and the call in the closure must
+/// read `return <site>;`.
+fn keyless_image(f: &Fixture, edit: &Edit, site: &str) -> String {
+    f.write("s/a.cpp", KEYLESS);
+    one_unit_db(f, "c++17");
+    let post = match *edit {
+        Edit::Migrate(policy) => {
+            let mut args = vec![
+                "migrate",
+                "run",
+                "--db",
+                "cdb.json",
+                "--from",
+                "legacy",
+                "--to",
+                "acme",
+                "--owned",
+                "s",
+                "--store",
+                "mstore",
+                "--rounds-dir",
+                "rounds",
+                "--summary",
+                "summary.json",
+                "--vfs",
+                "vfs.json",
+                "-j",
+                "1",
+            ];
+            if let Some(policy) = policy {
+                f.write("policy.txt", policy);
+                args.extend(["--policy", "policy.txt"]);
+            }
+            let mut cmd = proc::program(super::SLIP);
+            cmd.args(&args).current_dir(f.path("")).env("SLIP_HARNESS", "1");
+            cmd.env_remove("SLIP_REQUAL_CENSUS");
+            let out = run_bounded(cmd);
+            assert_eq!(out.code(), Some(0), "{out:?}");
+            let summary = read_json(&f.path("summary.json"));
+            let field = |v: &Value, k: &str| v.get(k).cloned();
+            assert_eq!(
+                field(&summary, "stop_reason").as_ref().and_then(Value::as_str),
+                Some("refusal_free"),
+                "{out:?}"
+            );
+            let [unit] = summary.get("units").and_then(Value::as_array).unwrap() else {
+                panic!("one unit: {out:?}")
+            };
+            assert_eq!(field(unit, "edited"), Some(Value::Bool(true)), "{out:?}");
+            assert_eq!(field(unit, "frozen"), Some(Value::Bool(false)), "{out:?}");
+            assert_eq!(
+                field(unit, "final_refusal_reasons"),
+                Some(Value::Array(Vec::new())),
+                "{out:?}"
+            );
+            // The published image: the overlay's file for `s/a.cpp`.
+            let vfs = read_json(&f.path("vfs.json"));
+            let file = vfs
+                .get("roots")
+                .and_then(Value::as_array)
+                .and_then(|r| r.first())
+                .and_then(|r| r.get("contents"))
+                .and_then(Value::as_array)
+                .and_then(|c| c.first())
+                .and_then(|c| c.get("external-contents"))
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("an overlay file: {out:?}"));
+            std::fs::read_to_string(file).unwrap()
+        }
+        Edit::Rename(from, to) => {
+            f.write("r/a.cpp", KEYLESS);
+            let dir = Fixture::text(&f.path("r"));
+            f.write(
+                "rcdb.json",
+                &format!(
+                    "[{{\"directory\": \"{dir}\", \"file\": \"a.cpp\", \"command\": \"clang++ \
+                     -std=c++17 -c a.cpp\"}}]\n"
+                ),
+            );
+            let out = f.slip(&[
+                "rename",
+                "--db",
+                "rcdb.json",
+                "--from",
+                from,
+                "--to",
+                to,
+                "--owned",
+                "r",
+                "--store",
+                "rstore",
+                "-j",
+                "1",
+                "--write",
+            ]);
+            assert_eq!(out.code(), Some(0), "{out:?}");
+            assert_eq!(out.last_line(), "written 1 file(s)", "{out:?}");
+            assert!(out.stdout.lines().any(|l| l == "state verified"), "{out:?}");
+            std::fs::read_to_string(f.path("r/a.cpp")).unwrap()
+        }
+    };
+    let closure = post.lines().find(|l| l.contains("struct L")).unwrap();
+    assert!(closure.contains(&format!("return {site}; }}; }};")), "{post}");
+    assert_eq!(witness(f, "c++17", "pre", KEYLESS), 2);
+    assert_eq!(witness(f, "c++17", "post", &post), 2, "the image keeps the value: {post}");
+    post
+}
+
+fn read_json(path: &std::path::Path) -> Value {
+    slip_model::json::parse(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// Verify of `post` against [`KEYLESS`] under the declared `rule`.
+fn keyless_verify(name: &str, rule: &str, post: &str) -> (super::Out, Value) {
+    let f = Fixture::new(name);
+    f.write("s/a.cpp", KEYLESS);
+    f.write("post/a.cpp", post);
+    one_unit_db(&f, "c++17");
+    let plan = f.parse();
+    f.write("rule.txt", rule);
+    let root = Fixture::text(&f.path("s"));
+    let image = Fixture::text(&f.path("post"));
+    let images = ["--root", root.as_str(), "--post", image.as_str()];
+    let mut extra = images.to_vec();
+    extra.extend(["--owned", "s"]);
+    let declared = super::declare(&f, &plan, "rule.txt", &extra);
+    assert_eq!(declared.code(), Some(0), "{declared:?}");
+    let mut extra = images.to_vec();
+    extra.extend(["--declared", "d.decl"]);
+    f.verify_report(&plan, &extra)
+}
+
+/// The key of `legacy::run(int)`, the unit whose stream holds the closure
+/// and the call in it.
+const RUN_KEY: &str = "9c14228b97b676600f9c535426e21dc25070e8a0ba9b91241747021d92834528";
+
+/// `edit` is accepted and right; under `rule`, verify accepts its image and
+/// rejects the wrong twin, comparing the call inside the closure: the
+/// finding is `changed` on `legacy::run(int)` (`RUN_KEY`) at the closure's
+/// line, `refers to legacy::inc(int)` before and `refers to decoy::inc(int)`
+/// after, with the instantiated call operator
+/// and the local class beside it.
+fn keyless_case(name: &str, edit: &Edit, rule: &str, site: &str) {
+    let f = Fixture::new(&format!("wp280-keyless-{name}"));
+    let post = keyless_image(&f, edit, site);
+    let wrong = post.replace(&format!("return {site}; }}; }};"), "return ::decoy::inc(v); }; };");
+    assert_eq!(witness(&f, "c++17", "wrong", &wrong), 3, "the twin is a wrong image");
+
+    let (out, report) = keyless_verify(&format!("wp280-keyless-{name}-right"), rule, &post);
+    assert_verdict(&out, &report, "verified");
+
+    let (out, report) = keyless_verify(&format!("wp280-keyless-{name}-wrong"), rule, &wrong);
+    assert_verdict(&out, &report, "not_verified");
+    let in_closure = "legacy::run(int)::local(0)::operator()<int>(int) const";
+    let pattern = "template <class> auto legacy::run(int)::local(0)::operator()\
+                   (type-parameter-0-0) const::local(0)::(anonymous class)";
+    assert_eq!(
+        groups(&report),
+        [
+            ("changed".to_owned(), "legacy::run(int)".to_owned()),
+            ("derived_changed".to_owned(), format!("{in_closure}::<definition>")),
+            ("derived_changed".to_owned(), format!("{in_closure}::local(0)::(anonymous class)")),
+            ("derived_changed".to_owned(), pattern.to_owned()),
+        ],
+        "{out:?}"
+    );
+    let groups = report.get("findings").and_then(|f| f.get("groups")).and_then(Value::as_array);
+    let first = &groups.unwrap()[0];
+    assert_eq!(first.get("key").and_then(Value::as_str), Some(RUN_KEY), "{out:?}");
+    for (side, callee) in [("pre", "legacy::inc(int)"), ("post", "decoy::inc(int)")] {
+        let at = first.get("where").and_then(|w| w.get(side)).unwrap();
+        assert_eq!(at.get("line").and_then(Value::as_u64), Some(6), "{side}: {out:?}");
+        let what = format!("refers to {callee}");
+        assert_eq!(at.get("what").and_then(Value::as_str), Some(what.as_str()), "{side}: {out:?}");
+    }
+}
+
+/// The whole namespace moves: the call in the closure is not edited.
+#[test]
+fn wp280_keyless_closure_migrate_whole_namespace() {
+    keyless_case("m1", &Edit::Migrate(None), "relocate legacy => :: acme\n", "inc(v)");
+}
+
+/// The enclosing function stays and `inc` moves: the call in the closure is
+/// requalified to `::acme::inc`.
+#[test]
+fn wp280_keyless_closure_migrate_enclosing_function_stays() {
+    keyless_case(
+        "m2",
+        &Edit::Migrate(Some("stay legacy::run\n")),
+        "relocate legacy => :: acme\nkept legacy::run(int)\n",
+        "::acme::inc(v)",
+    );
+}
+
+/// `inc` stays and the enclosing function moves: the call in the closure is
+/// requalified to `::legacy::inc`.
+#[test]
+fn wp280_keyless_closure_migrate_callee_stays() {
+    keyless_case(
+        "m3",
+        &Edit::Migrate(Some("stay legacy::inc\n")),
+        "relocate legacy => :: acme\nkept legacy::inc(int)\n",
+        "::legacy::inc(v)",
+    );
+}
+
+/// `slip rename` of the function the closure calls: the call in the closure
+/// is renamed.
+#[test]
+fn wp280_keyless_closure_rename_callee() {
+    keyless_case(
+        "r1",
+        &Edit::Rename("legacy::inc", "inc2"),
+        "relocate legacy::inc(int) => legacy :: inc2\n",
+        "inc2(v)",
+    );
+}
+
+/// `slip rename` of the enclosing function: the call in the closure is not
+/// edited.
+#[test]
+fn wp280_keyless_closure_rename_enclosing_function() {
+    keyless_case(
+        "r2",
+        &Edit::Rename("legacy::run", "run2"),
+        "relocate legacy::run(int) => legacy :: run2\n",
+        "inc(v)",
+    );
 }
