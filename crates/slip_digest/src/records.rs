@@ -1045,8 +1045,7 @@ mod tests {
                 &[],
             )
             .unwrap();
-            let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
-            let existing = [other_y];
+            let existing = [plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id];
             // Normal walk passes `key_agreement` (including counterfactuals).
             super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                 .expect("real walk passes counterfactual oracle");
