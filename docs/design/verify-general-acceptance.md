@@ -549,6 +549,28 @@ and §8, and `m4-trusted-base-gaps.md` §5.1, are the rules as built.
   (`#define REG(fn) (fn, register_fn(#fn, &fn))` and later `lookup("old_name")`), which no
   comparison sees. Under a namespace rule nothing changes: the migration's tiers and
   reports are byte-identical.
+- Qualified names (decided for WP-285): a qualified reference (`::f`, `n::f`) inside a
+  stringized argument stays refused. `slip rename` edits the name alone, and the pre claim
+  of WP-188 needs the reference's whole written range, so the literal stays strict and the
+  holder is `changed`. The refusal is counted apart: the job counts the string sites such a
+  claim marks (`verify.strings.qualified_name`), and a not accepted observer with any has
+  the closed reason `string_qualified_name` (sites). Widening it (a name-exact pre claim
+  without a namespace rule) is a change to the trusted base, left to a package of its own.
+- Rows 8 and 9 of 4.7 are pinned by unit tests: without a namespace rule the walk records
+  no set site, so the set arm is not reached by any image (row 8), and an edit set cannot
+  build swapped marks, since an overlay's claim ids follow its spans' order on both sides
+  (row 9). The system image of row 8 (`gstr-any/set-site`) is a rename that captures a
+  call, which stays `changed`.
+- A literal whose stringized tokens come from another macro's body, reached through plain
+  argument hops (`CHECK(CALL)` with `#define CALL f(k)==3`), is accepted when a claimed
+  edit of the body's name holds in the expansion on both sides: the made string is the
+  spelling of the argument's tokens, as 4.2 requires. `slip rename` itself refuses such a
+  site (`macro_body`); `gstr-any/nested-body` checks a hand-built set.
+- R2 stage 2 (4.6), not refined: the tier's `relaxed` count is every pair step 2r
+  accepted, string pairs included, so an operand unit's miss beside a string pair is
+  refused at R2 (`operands_beside_relaxed`) with or without a namespace rule. That fails
+  closed. The closure run's `not_waived.operands_beside_relaxed` row, for observers whose
+  accepted pairs are all string pairs, decides whether to refine it (section 9).
 
 ## 5. C. Declared behaviour changes and derived keys
 
