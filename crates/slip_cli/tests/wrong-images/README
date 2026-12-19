@@ -94,7 +94,12 @@ rule without `created acme` rejected the right image too, with the same finding)
   accepted by outcome with `strings_changed` and the changed string listed (never strict:
   `reg-lookup` reads the stringized name at run time). `nested-body` is refused by the rename
   (`macro_body`); a hand-built set with a claimed edit of the body's name is accepted by
-  outcome. `qualified` (`::f`) is refused, fail closed, with the reason `string_qualified_name`.
+  outcome, and the same set with an unclaimed body token edited (`3` to `(3)`) is `changed`.
+  `qualified` (`::f`) is refused, fail closed, with the reason `string_qualified_name`.
+  `attempt-kept`: the string is accepted, but the rename adds the template to another call's
+  candidates, where it fails in substitution with the selection unchanged; without a
+  namespace rule that failed attempt is not discharged (`derived_changed`,
+  `attempt/no-context`).
   The wrong images are the rename's own set where the rename must be refused (`bound-*`,
   `viability`, `set-site`: the rename captures a call), or that set changed by hand and given
   to `slip check` (a second edit in the argument, an operator in the edit, a spelled piece

@@ -30,6 +30,7 @@ const REG_LOOKUP: &str = "gstr-any/reg-lookup";
 const CONCAT: &str = "gstr-any/concat";
 const NESTED: &str = "gstr-any/nested";
 const NESTED_BODY: &str = "gstr-any/nested-body";
+const ATTEMPT_KEPT: &str = "gstr-any/attempt-kept";
 
 pub(super) const FIXTURES: &[&str] = &[
     CHECK,
@@ -45,6 +46,7 @@ pub(super) const FIXTURES: &[&str] = &[
     CONCAT,
     NESTED,
     NESTED_BODY,
+    ATTEMPT_KEPT,
 ];
 
 /// One rename of a fixture: its work directory, `pre/`, the plan, and what
@@ -60,6 +62,11 @@ struct Renamed {
 /// `slip rename --from f --to renamed` over the fixture `rel`, owning
 /// its `pre/`, without writing.
 fn rename(rel: &'static str, tag: &str) -> Renamed {
+    rename_with(rel, tag, &[])
+}
+
+/// [`rename`] with the further arguments `extra`.
+fn rename_with(rel: &'static str, tag: &str, extra: &[&str]) -> Renamed {
     let work =
         Scratch::from_root(common::work_root, &format!("wp285-{}-{tag}", rel.replace('/', "__")))
             .unwrap();
@@ -80,7 +87,10 @@ fn rename(rel: &'static str, tag: &str) -> Renamed {
             "store",
             "-j",
             "1",
-        ],
+        ]
+        .into_iter()
+        .chain(extra.iter().copied())
+        .collect::<Vec<_>>(),
     );
     Renamed { rel, work, pre, plan, out }
 }
@@ -405,7 +415,28 @@ fn wp285_viability_is_changed() {
 /// one obligation, the body's.
 #[test]
 fn wp285_nested_body_claimed_body_token_is_by_outcome() {
-    let r = rename(NESTED_BODY, "hand-built");
+    let (r, set) = nested_body_set(&[]);
+    assert_by_outcome(&r, &r.check(&set), "w()", 1);
+}
+
+/// The wrong twin of [`wp285_nested_body_claimed_body_token_is_by_outcome`]:
+/// the same hand-built set, and also `3` in `CALL`'s body, a token no
+/// claim names, edited to `(3)` by a literal edit. The value is the same;
+/// the made string is not (`f(k)==(3)`), and the changed bytes are outside
+/// every mark: `w()` is `changed`.
+#[test]
+fn wp285_nested_body_unclaimed_body_token_is_changed() {
+    let (r, set) = nested_body_set(&[("==3", 2, 3, "(3)")]);
+    assert_refused(&r, &r.check(&set), "changed", "w()");
+}
+
+/// The rename of `gstr-any/nested-body` (refused, `macro_body`) and a
+/// hand-built set: the declaration's `f` edited by a literal, the body's
+/// `f` of `CALL` by a piece spelled for the refused subject (its claim),
+/// and, for each `(needle, lo, hi, text)` of `extra`, bytes `lo..hi` of the
+/// first `needle` in `pre/m.cpp` edited by the literal `text`.
+fn nested_body_set(extra: &[(&str, usize, usize, &str)]) -> (Renamed, EditSet) {
+    let r = rename(NESTED_BODY, if extra.is_empty() { "hand-built" } else { "hand-built-wrong" });
     let shown = r.shown(&r.out);
     assert!(r.out.stdout.lines().any(|l| l == "state refused"), "{shown}");
     assert!(r.out.stdout.contains("refusal site_refused macro_body: "), "{shown}");
@@ -414,12 +445,17 @@ fn wp285_nested_body_claimed_body_token_is_by_outcome() {
     let at = (at.0, at.1, at.1 + 1);
     let mut decl = r.at(&set, "f(int x)", 0);
     decl.2 = decl.1 + 1;
-    // The refused set has no edit: build both from nothing.
+    // The refused set has no edit: build all of them from nothing.
     let key = refused_key(&set);
     set.state = slip_model::editset::SetState::Accepted;
     set.refusals.clear();
     let body = Piece::Spelled { key, text: b"renamed".to_vec() };
-    for (place, piece) in [(decl, literal("renamed")), (at, body)] {
+    let mut places = vec![(decl, literal("renamed")), (at, body)];
+    for &(needle, lo, hi, text) in extra {
+        let found = r.at(&set, needle, 0);
+        places.push(((found.0, found.1 + lo as u64, found.1 + hi as u64), literal(text)));
+    }
+    for (place, piece) in places {
         set.edits.push(Edit {
             file: place.0,
             lo: place.1,
@@ -435,7 +471,7 @@ fn wp285_nested_body_claimed_body_token_is_by_outcome() {
         });
     }
     set.edits.sort_by_key(|e| (e.file, e.lo));
-    assert_by_outcome(&r, &r.check(&set), "w()", 1);
+    (r, set)
 }
 
 /// 4.7 row 8: G-pat stays behind the namespace rule. The rename adds
@@ -488,4 +524,49 @@ fn wp285_other_entity_is_changed() {
     assert_eq!(out.code(), Some(1), "{shown}");
     assert!(out.stdout.lines().any(|l| l == "state not_verified"), "{shown}");
     assert!(line(&out, "tier ").is_some_and(|l| l.starts_with("tier not_accepted: ")), "{shown}");
+}
+
+/// C1 end to end: without a namespace rule no failed attempt is decided.
+/// In one observer, `t()`'s `CHECK(f(k)==3)` is accepted by G-str, and the
+/// rename of the template `f` to `renamed` adds it to the candidates of
+/// `renamed(1)` in `u()`, where it fails in substitution (`int::type`): a
+/// failed attempt in the post-image only. The call still selects
+/// `m::renamed(long)`, so its holder `u()` is the same in both images; a
+/// namespace rule would discharge the attempt through it. Without one it
+/// stays a `derived_changed` finding whose reason is `attempt/no-context`
+/// (`spec/verify.md` §4 step 3, §4 step 5 "Blame").
+#[test]
+fn wp285_attempt_beside_a_string_is_not_discharged_without_a_namespace_rule() {
+    let r = rename_with(ATTEMPT_KEPT, "wrong", &["--report", "report.json"]);
+    let shown = r.shown(&r.out);
+    assert_eq!(r.out.code(), Some(1), "{shown}");
+    assert!(r.out.stdout.lines().any(|l| l == "state not_verified"), "{shown}");
+    assert!(line(&r.out, "tier ").is_some_and(|l| l.starts_with("tier not_accepted: ")), "{shown}");
+    // The string is accepted by G-str: the attempt alone refuses.
+    let note =
+        format!("note: stringised argument changed {} t() (1)", path_str(&r.pre.join("m.cpp")));
+    assert!(r.out.stdout.lines().any(|l| l == note), "{note}: {shown}");
+    let findings: Vec<&str> = r.out.stdout.lines().filter(|l| l.starts_with("finding ")).collect();
+    assert_eq!(findings.len(), 1, "{shown}");
+    assert!(
+        findings[0].starts_with("finding derived_changed bindings in deduction of ")
+            && findings[0].contains(" renamed("),
+        "{shown}"
+    );
+    let bytes = std::fs::read(r.work.join("report.json")).expect("report.json");
+    let report = slip_model::json::parse(&bytes).expect("the report");
+    let classes: Vec<(String, u64)> = report
+        .get("classes")
+        .and_then(slip_model::json::Value::as_array)
+        .expect("classes")
+        .iter()
+        .map(|c| {
+            let class = c.get("class").and_then(slip_model::json::Value::as_str).expect("a class");
+            (
+                class.to_owned(),
+                c.get("keys").and_then(slip_model::json::Value::as_u64).expect("keys"),
+            )
+        })
+        .collect();
+    assert_eq!(classes, [("derived_changed attempt/no-context".to_owned(), 1)], "{shown}");
 }
