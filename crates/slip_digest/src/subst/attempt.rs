@@ -127,11 +127,27 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
         let adl = refs.adl_set_of(id);
         w.write_refs_sorted(s, adl.classes());
         w.write_refs_sorted(s, adl.enums());
-        let mut namespaces = Vec::with_capacity(adl.namespaces().len());
+        // One entry per mapped scope: the namespaces a rule maps to one
+        // key (a namespace the edit split) are that key's entry, their
+        // bringers united. Which candidates were found, and in which
+        // namespace, stays with the routes below.
+        let mut scopes: Vec<(Vec<u8>, Vec<DeclId>)> = Vec::with_capacity(adl.namespaces().len());
         for (ns, bringers) in adl.namespaces_with_bringers() {
+            let mut key = Stream::new();
+            scope(w, &mut key, ns);
+            s.absorb_stream(&key);
+            let key = key.as_bytes();
+            if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
+                all.extend_from_slice(bringers);
+            } else {
+                scopes.push((key.to_vec(), bringers.to_vec()));
+            }
+        }
+        let mut namespaces = Vec::with_capacity(scopes.len());
+        for (key, bringers) in scopes {
             let mut one = Stream::new();
-            scope(w, &mut one, ns);
-            w.write_refs_sorted(&mut one, bringers);
+            one.raw(&key);
+            w.write_refs_sorted(&mut one, &bringers);
             s.absorb_stream(&one);
             namespaces.push(one.as_bytes().to_vec());
         }

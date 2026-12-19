@@ -18,7 +18,7 @@ fn lookup_source(ns: &str, member: &str) -> String {
     LOOKUP.replace("NS", ns).replace("MEMBER", member)
 }
 
-fn failed_match(ast: &Ast) -> slip_kiln::kiln::ast::written_refs::SubstKeyId {
+pub(super) fn failed_match(ast: &Ast) -> slip_kiln::kiln::ast::written_refs::SubstKeyId {
     let refs = &ast.written_refs;
     let failed: Vec<_> = refs
         .subst_keys()
