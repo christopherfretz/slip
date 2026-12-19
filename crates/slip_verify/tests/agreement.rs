@@ -1881,10 +1881,14 @@ fn rule_u_a_job_that_did_not_compare_keeps_its_state() {
 // `__has_include` probed and not found, could now find), when an input
 // has none or no identities were given, and when the pre shard is not the
 // observer's `ok` map shard of the pre round with inputs.
+/// One case of `rule_u_identity_check_fails_closed`: what it attacks, the
+/// identities beside the overlay's, the pre shard.
+type IdentityCase = (&'static str, Option<BTreeMap<Vec<u8>, (u64, u64)>>, slip_model::Shard);
+
 #[test]
 fn rule_u_identity_check_fails_closed() {
     let run = rule_u_run();
-    let cases: Vec<(&str, Option<BTreeMap<Vec<u8>, (u64, u64)>>, slip_model::Shard)> = vec![
+    let cases: Vec<IdentityCase> = vec![
         ("read the overlay's file by path", Some(ids(&[])), pre_shard(0x10, &["/s/a.h"])),
         (
             "a hard link to an overlay file (identity, not path)",
