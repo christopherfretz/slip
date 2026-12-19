@@ -63,6 +63,10 @@ const CASES: &[(&str, &str, &str)] = &[
     ("generic lambda in function", "ALT int f() { auto l = [](auto t) { return ~t; }; return l(A); }", ALT_T),
     ("variable template", "ALT template <class T> constexpr int vt = ~T{};\nint f() { return vt<F>; }", ALT_T),
     ("alias/decltype in pattern", "ALT template <class T> using R = decltype(~T{});\nint f() { R<F> r = 0; return r; }", "constexpr long operator~(F) { return 7; }"),
+    ("dependent surrogate call in a specialisation", "struct S { using fp = int (*)(F); static int ff(F) { return 1; } operator fp() const { return ff; }\n template <class E, class = kit::if_mask<E>> int operator()(E) const;\nALT };\ntemplate <class T> int g(T t) { return t(A); }\nint f() { return g(S{}); }", "int operator()(F) const { return 2; }"),
+    ("dependent subscript on a class converting to a pointer", "struct P { int *p; operator int *() const { return p; }\n template <class E, class = kit::if_mask<E>> int &operator[](E) const;\nALT };\ntemplate <class T> int g(T q) { return q[A]; }\nint f() { int a[3] = {1, 2, 3}; return g(P{a}); }", "int &operator[](F) const { return *p; }"),
+    ("dependent binary in a specialisation", "ALT template <class T> int g(T t) { return t | B; }\nint f() { return g(A); }", ALT_P),
+    ("dependent conversion changes in a specialisation", "struct K { operator int() const { return 1; }\nALT };\ntemplate <class T> int g(T t) { return ~t; }\nint f() { return g(K{}); }", "operator int() { return 2; }"),
 ];
 
 fn units_of(o: &Output, keys: &[Digest]) -> Vec<(Digest, Digest)> {
