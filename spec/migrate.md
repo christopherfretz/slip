@@ -4632,6 +4632,52 @@ in the same session as any added directives. Slip requires the certificate
 to match the written range, root qualification and components of the planned
 edit. An uncertified retarget prevents this projection.
 
+The projection can read an existing written using-directive by a
+respelling (Kiln's `respelled_directives`). Each such directive needs an
+exact tier-0 edit in the plan: a rooted pair, a rooted follower whose
+nominee's moved counterpart is empty (`split_nominee_emptiness` is
+`Empty`), or, when the plan writes no edit for the directive, a whole
+respelling to the moved namespace (WP-263; `using namespace sys::fs;` to
+`using namespace ::acme::sys::fs;`). That last case is admitted only when
+Kiln's `split_retained_emptiness` of the nominee is `Ok(Empty)`. The other
+answers (`Declaration`, `AddedDirective`, `Forwarder`) or a refusal leave the
+directive without a required edit, and the projection refuses with
+`DirectiveNomination`.
+
+`Ok(Empty)` means that, across the observing unit, nothing of the nominee
+stays in its retained part. That rules out a declaration of any kind, a
+nested namespace opening, an alias, a directive, a forwarder, and a retained
+opening, segment or reopening of the nominee itself, so the edited unit has
+no retained namespace that a lookup could find. Kiln reads a directive as
+nominating the moved namespace by this same proof. Slip makes no emptiness
+or visibility decision of its own.
+
+The edit replaces the whole written nomination, from its leading `::` or
+first component to its last, with Kiln's certified spelling for the whole
+nomination (`respell_admissible_projected` over all written components),
+rooted. A nomination that is not contiguous tier-0 file text has no such
+edit. A directive written by a macro, whole or in part, never reaches this
+point: the directive classification refuses it first (`macro_body`, or
+`crossing` for a macro argument), before any projected session forms. That
+refusal currently pins nothing, so the run stops `pin_none` rather than
+ending as an ordinary refusal. This is a known defect that predates WP-263
+and is tracked as a follow-up; it is not the intended outcome.
+
+The plan must deliver the edit as this directive's own claim. The claim
+writes the same certified path over the same range and keeps the written
+terminal. In a function body the nominal image lookup refuses the
+nomination, and the claim writer asks the session in its place. At file or
+namespace scope the ordinary claim keeps the directive, because its
+written path still names the nominee in the whole-namespace view. When the
+session requires the respelling, the claim writer replaces that keep with
+it. A directive in a read-only file can need the edit, for example when the
+file finds nothing through it and its nominee still moves whole. No claim
+can write it there, so the session refuses and the site pins.
+
+A directive the plan pairs, such as one at namespace scope whose nominee
+keeps a member or is split, has an edit of its own. The pair keeps the
+retained nominee visible, so the moved-nominee respelling does not apply.
+
 Kiln WP-4731 can certify that an unqualified function or variable
 redeclaration with C language linkage denotes the same entity in the
 projection. The writer keeps the identifier when the certificate's
