@@ -226,6 +226,7 @@ fn map_shard(
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     };
     shard.validate().unwrap();
     shard

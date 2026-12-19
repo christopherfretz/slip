@@ -63,7 +63,8 @@
             "node": "CallExpr",
             "what": "refers to app::f(int)"
           }
-        }
+        },
+        "field": "CallExpr"
       },
       {
         "kind": "added",
@@ -89,7 +90,8 @@
             "node": "CallExpr",
             "what": ""
           }
-        }
+        },
+        "field": "no_pair"
       },
       {
         "kind": "derived_changed",
@@ -100,7 +102,9 @@
         "file": "/src/app/s.h",
         "pre": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
         "post": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
-        "where": null
+        "where": null,
+        "field": "rows",
+        "reason": "place/unswept"
       },
       {
         "kind": "indeterminate",
@@ -124,7 +128,21 @@
       "message": "",
       "findings": 4,
       "indeterminate": 1,
-      "listed": 3
+      "listed": 3,
+      "classes": [
+        {
+          "class": "added no_pair",
+          "keys": 1
+        },
+        {
+          "class": "changed CallExpr",
+          "keys": 1
+        },
+        {
+          "class": "derived_changed place/unswept",
+          "keys": 1
+        }
+      ]
     },
     {
       "observer": "0202020202020202020202020202020202020202020202020202020202020202",
@@ -133,7 +151,13 @@
       "message": "",
       "findings": 2,
       "indeterminate": 1,
-      "listed": 2
+      "listed": 2,
+      "classes": [
+        {
+          "class": "changed DeclRefExpr",
+          "keys": 1
+        }
+      ]
     },
     {
       "observer": "0404040404040404040404040404040404040404040404040404040404040404",
@@ -182,6 +206,28 @@
       "groups": 1,
       "observers": 1,
       "pre_equals_post": 0
+    }
+  ],
+  "classes": [
+    {
+      "class": "added no_pair",
+      "observers": 1,
+      "keys": 1
+    },
+    {
+      "class": "changed CallExpr",
+      "observers": 1,
+      "keys": 1
+    },
+    {
+      "class": "changed DeclRefExpr",
+      "observers": 1,
+      "keys": 1
+    },
+    {
+      "class": "derived_changed place/unswept",
+      "observers": 1,
+      "keys": 1
     }
   ],
   "run": "/store/runs/0001.run"

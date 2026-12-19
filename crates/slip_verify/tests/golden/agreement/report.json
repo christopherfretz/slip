@@ -43,6 +43,13 @@
       "observers": 0
     }
   ],
+  "overlay_read": [
+    {
+      "state": "verified",
+      "read": 2,
+      "not_read": 1
+    }
+  ],
   "agreement": {
     "rules": 3,
     "stale": [

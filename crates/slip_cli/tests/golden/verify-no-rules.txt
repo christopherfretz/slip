@@ -251,6 +251,24 @@ mismatch
           "keys": 1
         }
       ]
+    },
+    "blame": {
+      "names": [
+        "IntegerLiteral"
+      ],
+      "fields": [
+        {
+          "finding": 0,
+          "name": 0
+        }
+      ],
+      "reasons": [],
+      "classes": [
+        {
+          "class": "changed IntegerLiteral",
+          "keys": 1
+        }
+      ]
     }
   }
 }

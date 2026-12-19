@@ -712,6 +712,7 @@ fn fold_results(
             made_by: None,
             by_outcome: None,
             causes: None,
+            blame: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.validate().expect("valid verify shard");

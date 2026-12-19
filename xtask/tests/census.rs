@@ -176,6 +176,7 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

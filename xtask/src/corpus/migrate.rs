@@ -157,13 +157,19 @@ pub struct Env {
 }
 
 impl Env {
-    fn from_process() -> Self {
+    pub(crate) fn from_process() -> Self {
         Self {
             corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
             target_dir: std::env::var_os("CARGO_TARGET_DIR"),
             path: std::env::var_os("PATH"),
             probe_cache: None,
         }
+    }
+
+    /// Resolves `slip` using `--slip` if supplied, else builds it via Cargo
+    /// under `self.target_dir` (`CARGO_TARGET_DIR`).
+    pub(crate) fn find_slip(&self, repo: &Path, given: Option<&Path>) -> Result<PathBuf, String> {
+        slip_run::find_slip(repo, given, self.target_dir.as_deref())
     }
 }
 
@@ -779,8 +785,7 @@ pub fn run_recorded(
     rename::check_database(&layout.database()).map_err(e)?;
     let (owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
     let unobserved = resolve_unobserved(&c.name, &layout, opts);
-    let slip =
-        slip_run::find_slip(repo, opts.slip.as_deref(), env.target_dir.as_deref()).map_err(e)?;
+    let slip = env.find_slip(repo, opts.slip.as_deref()).map_err(e)?;
     let slip_bytes =
         fs::read(&slip).map_err(|err| Failure::Error(format!("{}: {err}", slip.display())))?;
     let slip_digest = content_digest(&slip_bytes).to_string();
@@ -1306,6 +1311,7 @@ fn execute_run(
     let mut verify_rss = RssPeaks::default();
     let mut kept: Option<KeptCounts> = None;
     let mut verify_cause_totals: Option<VerifyCauses> = None;
+    let mut verify_blame_totals: Option<VerifyBlame> = None;
     let has_residue = !summary.residue.sites.is_empty();
     let has_judge_sites = summary.certified_sites > 0;
     if (!judged_units.is_empty() || ((has_residue || has_judge_sites) && !opts.plan_only))
@@ -1473,6 +1479,7 @@ fn execute_run(
             }
             kept = Some(asked::kept_counts(&report)?);
             verify_cause_totals = Some(verify_causes(&report)?);
+            verify_blame_totals = Some(verify_blame(&report)?);
             break;
         }
         if has_residue
@@ -1620,6 +1627,11 @@ fn execute_run(
             say(out, &line);
         }
     }
+    if let Some(b) = &verify_blame_totals {
+        for line in verify_blame_lines(b) {
+            say(out, &line);
+        }
+    }
     let residue_fields = if opts.residue_budget > 0 {
         say(
             out,
@@ -1717,6 +1729,7 @@ fn execute_run(
         ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
         ("verify_causes", verify_cause_totals.as_ref().map_or(Value::Null, verify_causes_json)),
+        ("verify_blame", verify_blame_totals.as_ref().map_or(Value::Null, verify_blame_json)),
         ("moved_pct", summary.pins.moved_pct().map_or(Value::Null, Value::Float)),
         (
             "unobserved_files",
@@ -1885,6 +1898,9 @@ fn execute_run(
     if let Some(c) = &verify_cause_totals {
         history.push(("verify_causes", verify_causes_json(c)));
     }
+    if let Some(b) = &verify_blame_totals {
+        history.push(("verify_blame", verify_blame_json(b)));
+    }
 
     if fold_failed {
         say(out, "corpus migrate: FAILED (fold_error)");
@@ -2038,6 +2054,124 @@ pub fn verify_causes_lines(c: &VerifyCauses) -> Vec<String> {
             .map(|t| format!("{} {} {}={}/{}", t.rule, t.cause, t.kind, t.observers, t.keys))
             .collect();
         lines.push(format!("verify not_waived (observers/keys): {}", parts.join("; ")));
+    }
+    lines
+}
+
+/// One line of the verify report's `classes` table (`spec/verify.md`
+/// §7.1, WP-287): a class of determinate findings, its observers and
+/// findings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassTotal {
+    pub class: String,
+    pub observers: u64,
+    pub keys: u64,
+}
+
+/// One line of the verify report's `overlay_read` table (`spec/verify.md`
+/// §7.1, WP-287): a state, its observers that read a file of the overlay
+/// and those that did not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverlayReadTotal {
+    pub state: String,
+    pub read: u64,
+    pub not_read: u64,
+}
+
+/// What a corpus run prints of the verify report's blame (WP-287).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VerifyBlame {
+    pub classes: Vec<ClassTotal>,
+    pub overlay_read: Vec<OverlayReadTotal>,
+}
+
+/// The verify report's `classes` and `overlay_read` (`spec/verify.md`
+/// §7.1, WP-287), each empty when the report has none.
+///
+/// # Errors
+///
+/// A member that is not the shape §7.1 gives.
+pub fn verify_blame(report: &Value) -> Result<VerifyBlame, String> {
+    let rows = |name: &str| -> Result<&[Value], String> {
+        match get_field(report, name) {
+            None => Ok(&[]),
+            Some(v) => members(v).ok_or_else(|| format!("verify report `{name}` is not an array")),
+        }
+    };
+    let num = |row: &Value, name: &str, k: &str| {
+        get_u64(row, k).ok_or_else(|| format!("verify report `{name}` row without `{k}`"))
+    };
+    let text = |row: &Value, name: &str, k: &str| {
+        get_str(row, k)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("verify report `{name}` row without `{k}`"))
+    };
+    let mut out = VerifyBlame::default();
+    for row in rows("classes")? {
+        out.classes.push(ClassTotal {
+            class: text(row, "classes", "class")?,
+            observers: num(row, "classes", "observers")?,
+            keys: num(row, "classes", "keys")?,
+        });
+    }
+    for row in rows("overlay_read")? {
+        out.overlay_read.push(OverlayReadTotal {
+            state: text(row, "overlay_read", "state")?,
+            read: num(row, "overlay_read", "read")?,
+            not_read: num(row, "overlay_read", "not_read")?,
+        });
+    }
+    Ok(out)
+}
+
+/// The result's and history's `verify_blame` object (WP-287).
+pub fn verify_blame_json(b: &VerifyBlame) -> Value {
+    let classes = b
+        .classes
+        .iter()
+        .map(|t| {
+            Value::Object(vec![
+                ("class".to_owned(), Value::Str(t.class.clone())),
+                ("observers".to_owned(), u64_val(t.observers)),
+                ("keys".to_owned(), u64_val(t.keys)),
+            ])
+        })
+        .collect();
+    let overlay_read = b
+        .overlay_read
+        .iter()
+        .map(|t| {
+            Value::Object(vec![
+                ("state".to_owned(), Value::Str(t.state.clone())),
+                ("read".to_owned(), u64_val(t.read)),
+                ("not_read".to_owned(), u64_val(t.not_read)),
+            ])
+        })
+        .collect();
+    Value::Object(vec![
+        ("classes".to_owned(), Value::Array(classes)),
+        ("overlay_read".to_owned(), Value::Array(overlay_read)),
+    ])
+}
+
+/// The corpus line's blame totals (WP-287): one line for the classes of
+/// the determinate findings, `<class>=<observers>/<keys>` in the report's
+/// order, and one for the overlay reads, `<state>=<read>/<not_read>` in
+/// the order of the states; each only when not empty.
+pub fn verify_blame_lines(b: &VerifyBlame) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !b.classes.is_empty() {
+        let parts: Vec<String> =
+            b.classes.iter().map(|t| format!("{}={}/{}", t.class, t.observers, t.keys)).collect();
+        lines.push(format!("verify classes (observers/keys): {}", parts.join("; ")));
+    }
+    if !b.overlay_read.is_empty() {
+        let parts: Vec<String> = b
+            .overlay_read
+            .iter()
+            .map(|t| format!("{}={}/{}", t.state, t.read, t.not_read))
+            .collect();
+        lines.push(format!("verify overlay_read (read/not_read): {}", parts.join("; ")));
     }
     lines
 }

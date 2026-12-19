@@ -183,6 +183,49 @@ impl Causes {
     pub const RULES: [&'static str; 6] = ["inputs", "r1", "r2", "r3", "r4", "r5"];
 }
 
+/// Section 67 (`blame`, ignorable) of a verify shard (`spec/verify.md`
+/// §4 step 5 "Blame", §7.1; `spec/model.md` §8; WP-287): for each listed
+/// determinate finding the first field of its unit's stream where the two
+/// images differ, for each listed attempt the rule of §4 step 3 left the
+/// reason, and the classes of all the verdict's determinate findings.
+/// Informational: no verdict and no state reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Blame {
+    /// The fields and reasons `fields` and `reasons` name, strictly
+    /// ascending, each 1 to 4096 bytes and named by some entry.
+    pub names: Vec<String>,
+    /// One entry per listed determinate finding with a key, strictly
+    /// ascending by `finding`: its field.
+    pub fields: Vec<FindingName>,
+    /// One entry per listed `derived_changed` finding that is a failed
+    /// attempt the rule of §4 step 3 did not prove, strictly ascending by
+    /// `finding`: why.
+    pub reasons: Vec<FindingName>,
+    /// Per class (`<kind> <reason or field>`), how many of the verdict's
+    /// determinate findings, listed or not, have it. Strictly ascending by
+    /// `class`; not empty.
+    pub classes: Vec<BlameClass>,
+}
+
+/// One listed finding and a name ([`Blame::fields`], [`Blame::reasons`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FindingName {
+    /// The finding, an index into the verdict's `findings`.
+    pub finding: u64,
+    /// An index into [`Blame::names`].
+    pub name: u64,
+}
+
+/// How many determinate findings have one class ([`Blame::classes`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BlameClass {
+    /// The finding kind, a space, and the reason if the finding is an
+    /// attempt left unproven, else the field; 1 to 4096 bytes.
+    pub class: String,
+    /// Not 0.
+    pub keys: u64,
+}
+
 /// The cause of one listed finding ([`Causes::findings`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FindingCause {

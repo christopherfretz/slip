@@ -195,6 +195,13 @@ pub struct Shard {
     /// `Mismatch` verdict, and not empty. Informational (does not affect
     /// the verdict).
     pub causes: Option<crate::verdict::Causes>,
+    /// Section 67 (ignorable): the first differing field of each listed
+    /// determinate finding, the reason of each listed unproven attempt and
+    /// the classes of all determinate findings (`spec/verify.md` §4 step 5
+    /// "Blame", §7.1; WP-287); only for phase `Verify`, status `Ok` and a
+    /// `Mismatch` verdict, and not empty. Informational (does not affect
+    /// the verdict).
+    pub blame: Option<crate::verdict::Blame>,
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key

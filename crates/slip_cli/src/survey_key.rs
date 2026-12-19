@@ -446,6 +446,7 @@ mod tests {
             made_by,
             by_outcome: None,
             causes: None,
+            blame: None,
         }
     }
 

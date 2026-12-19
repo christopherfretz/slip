@@ -72,6 +72,7 @@ fn base_map_shard() -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

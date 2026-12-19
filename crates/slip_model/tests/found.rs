@@ -49,6 +49,7 @@ fn map_shard(found: Option<Found>) -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 
