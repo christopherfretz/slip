@@ -1,0 +1,16 @@
+# LLVM 19.1.7, paths relative to the llvm-project root. The six .cpp files are
+# the translation units; the eight headers are everything they include from LLVM.
+llvm/include/llvm/Demangle/Demangle.h
+llvm/include/llvm/Demangle/DemangleConfig.h
+llvm/include/llvm/Demangle/ItaniumDemangle.h
+llvm/include/llvm/Demangle/ItaniumNodes.def
+llvm/include/llvm/Demangle/MicrosoftDemangle.h
+llvm/include/llvm/Demangle/MicrosoftDemangleNodes.h
+llvm/include/llvm/Demangle/StringViewExtras.h
+llvm/include/llvm/Demangle/Utility.h
+llvm/lib/Demangle/DLangDemangle.cpp
+llvm/lib/Demangle/Demangle.cpp
+llvm/lib/Demangle/ItaniumDemangle.cpp
+llvm/lib/Demangle/MicrosoftDemangle.cpp
+llvm/lib/Demangle/MicrosoftDemangleNodes.cpp
+llvm/lib/Demangle/RustDemangle.cpp
