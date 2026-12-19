@@ -376,9 +376,10 @@ steps once (one rung), not once per reader.
 
 ## STATUS (head after b073d1d95: obligation feedback, keyless using anchor)
 
-PAUSED (coordinator reordered work) at the "WIP WP-277 (paused)" commit.
-Code for all five items is written and builds (`slip` binary only); NO
-tests written yet, NO mutants, fmt only (no lint, clippy or suites).
+PAUSED (second pause: the package is parked, last in the order) at the
+latest "WIP WP-277 (paused)" commit. Code for all five items is written and
+the `slip` binary builds; four unit tests written but not yet compiled;
+no integration tests, no mutants; fmt only (no lint, clippy or suites).
 Order of the brief: (1c), (1b), (4), (2), (3).
 
 ### Done (code)
@@ -426,43 +427,63 @@ Order of the brief: (1c), (1b), (4), (2), (3).
   r4 accepted. Final harness verify: verified 2, run_wide_failure false.
   Unforced: r1 judge image rejected by spelling, 3 pins; r2 accepted, final
   verify verified. => (1c) closes the loop on both paths (site pinned).
-- inv1 with (1b): forced, 1 round, accepted, `using ::acme::hash_value;`
-  written (site moved), final verify verified, no failed obligation.
-- NOT yet run: inv1 unforced with (1b); inv2 on/off with (1b) (expect the
-  set still refuted by a `changed` finding); inv3.
-- inv3 (new, for a permanent (1c) test that (1b) does not dissolve): the
-  same divergence with no using-declaration: `extra.h` declares
+- inv1 with (1b): forced AND unforced, 1 round, accepted,
+  `using ::acme::hash_value;` written (site moved), final verify verified
+  (3 obligations, none failed).
+- inv2 with (1b): forced: r1 the `found_split` site refuted by finding
+  `changed 7e8436af..` on a.cpp = unit `legacy::detail::get_hashable_data`
+  (the template holding the using-declaration and the call; its digest
+  differs because the call `hash_value(value)` no longer finds the APInt
+  overload that stayed in `legacy`); step 1, r2 step 2, r3 refused
+  (`at_step_2:found_split`, 2 pins), r4 accepted, verified. Unforced:
+  refuses `found_split`, pins 2, accepted, verified. Same as before (1b).
+  => what still catches a changed using-declaration set is verify's digest
+  comparison of the unit that uses the set (`changed` finding), not the
+  spelling obligation.
+- inv3 (for a permanent (1c) test that (1b) does not dissolve): the same
+  divergence with no using-declaration: `extra.h` declares
   `legacy::pick(int)`; `pick.h` declares `pick(long)` and a template whose
   body calls `legacy::pick(1)`; a.cpp includes extra.h then pick.h, b.cpp
-  only pick.h (each reader's anchor key differs). clang accepts both. Not
-  yet run through slip.
+  only pick.h (each reader's anchor key differs). clang accepts both. Its
+  run was stopped by the pause: NOT yet seen through slip.
+
+### Tests written (not yet compiled or run)
+
+- slip_verify tests/run/migration.rs
+  `wp277_each_reader_lists_the_obligations_it_failed` (accessor).
+- blame.rs `wp277_a_failed_spelling_obligation_blames_the_site_it_falls_in`.
+- publication.rs
+  `wp277_a_failed_spelling_obligation_steps_its_site_or_pins_its_edit`,
+  `wp277_a_no_verdict_site_lists_its_readers_reasons`.
 
 ### Next concrete steps
 
-1. Rebuild `slip` (`cargo build -p slip_cli --bin slip`), run inv1 unforced,
-   inv2 forced/unforced, inv3 forced/unforced (fixture run script: migrate
-   run, then parse into a clean store + overlay + `slip verify` rounds 1, 2
-   with `--harness-selection`).
-2. Permanent tests in `crates/slip_cli/tests/migrate_run/wp277_forced.rs`
-   (need a migrate run with `--declared` plus a final verify helper, cf.
-   `s2_linkage_identity.rs` `run_verify_report`): inv3 forced+unforced
-   (1c: site refuted/pinned, `blamed_from: spelling`, final verify
-   run_wide_failure false); inv1 forced (1b: one round, site moved, no
-   failed obligation); inv2 forced (set still refuted by `changed`). Unit
-   tests: verify accessor (slip_verify), `verdict_of`/`repairs` with a
-   spelling rejection (publication.rs), blame by spelling (blame.rs),
-   anchor keyless (slip_refactor, if a unit harness exists), round-file
-   fields (4)(2)(3).
-3. Mutants (hand, apply/run/revert): accessor returns empty; `verdict_of`
-   ignores spellings; `first_places` ignores spellings; `names_overload_set`
-   false; function clause dropped (inv1 should fail); round-file fields
+1. Run inv3 forced/unforced (fixture script: migrate run with `--declared`,
+   then parse into a clean store + overlay + `slip verify` rounds 1, 2 with
+   `--harness-selection`). If inv3 does not diverge, find another
+   no-using shape whose readers key the anchor differently.
+2. Integration tests in `crates/slip_cli/tests/migrate_run/wp277_forced.rs`:
+   a helper = `run_units_in` + `--declared` + an optional `--readonly`
+   dir, then the final verify (cf. `s2_linkage_identity.rs`
+   `run_verify_report`, `wp343_publish_overlay`). Tests: inv3 forced and
+   unforced ((1c): `blamed_from: spelling` / pins, final verify
+   run_wide_failure false); inv1 forced ((1b): 1 round, site moved, no
+   failed obligation); inv2 forced (refuted by `changed`, final verified);
+   round-file fields (4)(2)(3) asserted on a round-N.json (`--rounds-dir`).
+3. Compile and run the unit tests above.
+4. Mutants (hand, apply/run/revert): accessor returns empty; `verdict_of`
+   ignores spellings; `first_places` ignores spellings; `gate_points`
+   drops spellings (unforced); `names_overload_set` false; function clause
+   dropped (inv1 forced should then fail: b.cpp keyed); round-file fields
    dropped.
-4. (1b) handback: what still catches a changed set (inv2: the `changed`
-   finding, which unit key) and Kiln's record of a using-declaration's
-   targets (`Ast::using_shadows` / `using_named`, the `Using` as the row's
-   `enclosing`; slip already reads it in `survey_owned_refs.rs`
-   `record_using`; check spec/migrate.md kind 29 `owned_refs`).
-5. fmt, xtask lint, clippy -D warnings, suites (slip_cli all, slip_verify,
+5. (1b) handback: Kiln records a using-declaration's targets as its
+   shadows: `Ast::using_shadows(u)` / `Ast::using_named(u)` (target,
+   shadow, hider) at the Kiln pin (kiln_ast ast.rs), the `Using` being the
+   using-declarator row's `enclosing` (slip reads it in
+   `survey_owned_refs.rs` `record_using`; spec/migrate.md kind 29
+   `owned_refs`). The written-ref row itself (`WrittenRef`) carries one
+   `entity` (the first target this reader saw), no target list.
+6. fmt, xtask lint, clippy -D warnings, suites (slip_cli all, slip_verify,
    slip_kiln, slip_model, slip_reduce, slip_refactor, slip_digest), push,
    freeze, report.
 

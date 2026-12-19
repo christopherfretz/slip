@@ -452,6 +452,35 @@ mod tests {
         assert!(!blame(&old).blamed());
     }
 
+    /// WP-277 (1c): a reader whose post-image parsed and failed a spelling
+    /// obligation is blamed at the obligation's place: the forced site there
+    /// (by `Blame::Spelling`), not the other; a reader with an error 0 is
+    /// placed by error 0 only, whatever obligation it failed.
+    #[test]
+    fn wp277_a_failed_spelling_obligation_blames_the_site_it_falls_in() {
+        let (set, overlay, classes) = shape();
+        let blamed = |r: &ReaderBlame| -> Vec<(u64, Option<Blame>)> {
+            r.places.iter().map(|(place, p)| (place.1, p.by.clone())).collect()
+        };
+        let path = set.files[0].path.clone();
+        let blame = |r: &Rejection| reader(&set, &overlay, (READER, &NONE), r, &classes, &[]);
+
+        let failed =
+            Rejection { spellings: vec![CaretPlace::Image(0, 11)], ..rejection(vec![], &[]) };
+        assert!(failed.by_spelling());
+        assert_eq!(first_places(&failed), [&CaretPlace::Image(0, 11)]);
+        let spelling = Some(Blame::Spelling { observer: READER, path: path.clone(), offset: 11 });
+        assert_eq!(blamed(&blame(&failed)), [(10, spelling), (40, None)]);
+
+        let both = Rejection {
+            spellings: vec![CaretPlace::Image(0, 11)],
+            ..rejection(vec![(0, 36)], &[])
+        };
+        assert!(!both.by_spelling());
+        let error = Some(Blame::Error { observer: READER, path, offset: 36 });
+        assert_eq!(blamed(&blame(&both)), [(10, None), (40, error)]);
+    }
+
     /// WP-277 (b): error 0's spelling blames the forced site that holds it
     /// before its caret (a macro's expansion is the caret, the `#define`
     /// body the spelling); a spelling no site holds leaves the caret.

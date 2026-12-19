@@ -1198,6 +1198,73 @@ mod tests {
         assert_eq!(out.readers[&READER].blamed_from, "first_error");
     }
 
+    /// WP-277 (1c): a reader rejected for a spelling obligation it failed
+    /// (its post-image parsed) takes the refutation at the obligation's
+    /// place: under forcing the forced site there steps down (step 1, no pin,
+    /// no freeze), `blamed_from: spelling`; without forcing the edit there
+    /// pins its subjects, as an error point inside it would.
+    #[test]
+    fn wp277_a_failed_spelling_obligation_steps_its_site_or_pins_its_edit() {
+        let (set, overlay) = forced_shape();
+        let a = key(&set, 10, 20);
+        let spelled = |offset| {
+            let rejection = Rejection {
+                files: BTreeSet::from([0]),
+                spellings: vec![CaretPlace::Image(0, offset)],
+                ..Rejection::default()
+            };
+            Verdict { rejected: BTreeMap::from([(READER, rejection)]), ..Verdict::default() }
+        };
+        let out = forced_repairs(&set, &overlay, &spelled(11), &SiteLadder::new());
+        assert_eq!(out.steps, BTreeMap::from([(a.clone(), Rung::Keep)]));
+        assert!(out.pins.is_empty() && out.frozen.is_empty());
+        assert_eq!(out.readers[&READER].blamed_from, SPELLING);
+        assert!(matches!(out.sites[&a], SiteOutcome::Refuted(Blame::Spelling { offset: 11, .. })));
+
+        let plain = golden_set();
+        let at = spelled(plain.edits[0].lo + 1);
+        let stay = StaySetPart::default();
+        let out = repairs(
+            &plain,
+            &image(&plain),
+            &at,
+            (&BTreeSet::new(), &stay),
+            &BTreeMap::new(),
+            (&mains(), &BroughtKeeps::new()),
+            (2, false),
+            Forcing::none(),
+        );
+        assert_eq!(out.pins, plain.edits[0].subjects.iter().copied().collect());
+        assert!(out.frozen.is_empty());
+    }
+
+    /// WP-277 (2): a forced site with no verdict lists the reasons of the
+    /// checked readers of its file that verify left unverified; a site with
+    /// a verdict lists none.
+    #[test]
+    fn wp277_a_no_verdict_site_lists_its_readers_reasons() {
+        let (set, overlay) = forced_shape();
+        let verdict = Verdict {
+            reads: BTreeMap::from([(READER, BTreeSet::from([0])), (SECOND, BTreeSet::from([0]))]),
+            reasons: BTreeMap::from([
+                (READER, BTreeSet::from(["spelling"])),
+                (SECOND, BTreeSet::from(["spelling", "coverage"])),
+            ]),
+            ..Verdict::default()
+        };
+        let (verdicts, reasons) = forced_reading(&set, &overlay, &verdict);
+        assert!(verdicts.values().all(|slot| *slot == 2), "{verdicts:?}");
+        assert_eq!(reasons.len(), verdicts.len());
+        for counts in reasons.values() {
+            let expected = BTreeMap::from([("readers", 2), ("spelling", 2), ("coverage", 1)]);
+            assert_eq!(*counts, expected);
+        }
+        let verified = Verdict { verified: BTreeSet::from([READER]), ..verdict };
+        let (verdicts, reasons) = forced_reading(&set, &overlay, &verified);
+        assert!(verdicts.values().all(|slot| *slot == 0), "{verdicts:?}");
+        assert!(reasons.is_empty());
+    }
+
     /// WP-277 item 4: a reader whose error 0 has no place (the caret
     /// dropped) is not frozen first: the forced sites of its files go to
     /// step 2 together, as `collateral_reverted`, and it is recorded as

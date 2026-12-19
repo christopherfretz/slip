@@ -416,6 +416,39 @@ fn candidate_only_slots_use_each_readers_expected_key() {
     }));
 }
 
+/// WP-277 (1c): by reader, the obligations its section failed, each at its
+/// place in the image with its key, whether or not D-1 reads the slot as a
+/// candidate: the final verify fails the run on every one of them. A reader
+/// that failed none is absent.
+#[test]
+fn wp277_each_reader_lists_the_obligations_it_failed() {
+    use slip_verify::run::migration::CaretPlace;
+
+    let obligations = vec![
+        Obligation { file: 0, lo: 5, hi: 7, key: d(5) },
+        Obligation { file: 0, lo: 5, hi: 7, key: d(6) },
+    ];
+    let mut report = report_with_spellings(false, false, obligations.clone());
+    add_parse(&mut report, 0, with_spellings(verified(1), 2, &[0], &[(1, Some(d(5)))]));
+    add_parse(&mut report, 1, with_spellings(verified(2), 2, &[0], &[]));
+    let failures = report.migration_spelling_failures();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[&d(1)], [(CaretPlace::Image(0, 5), d(6))]);
+    assert!(report.run_wide_failure());
+
+    let mut both = report_with_spellings(false, false, obligations);
+    add_parse(&mut both, 0, with_spellings(verified(1), 2, &[0], &[(1, Some(d(5)))]));
+    add_parse(&mut both, 1, with_spellings(verified(2), 2, &[1], &[(0, Some(d(6)))]));
+    let failures = both.migration_spelling_failures();
+    assert_eq!(failures[&d(1)], [(CaretPlace::Image(0, 5), d(6))]);
+    assert_eq!(failures[&d(2)], [(CaretPlace::Image(0, 5), d(5))]);
+    // D-1 confirms the candidate-only slots; the failures are still listed.
+    let slots = [(0, SlotUse::CandidateOnly), (1, SlotUse::CandidateOnly)];
+    let judged = both.migration_verdicts(input(&[ordinary_site(&[(1, 0), (2, 1)], &slots)]));
+    assert_eq!(judged.unwrap().sites, [SiteAnswer::Confirmed]);
+    assert_eq!(both.migration_spelling_failures().len(), 2);
+}
+
 #[test]
 fn an_unkeyed_ordinary_answer_does_not_confirm_or_refute_its_site() {
     let mut report =
