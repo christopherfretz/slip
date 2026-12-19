@@ -138,12 +138,7 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let env = Env {
-        corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
-        target_dir: std::env::var_os("CARGO_TARGET_DIR"),
-        path: std::env::var_os("PATH"),
-        probe_cache: None,
-    };
+    let env = Env::from_process();
     let mut stdout = std::io::stdout();
     match run(repo, &o, &env, &mut stdout) {
         Ok(true) => ExitCode::SUCCESS,
@@ -533,11 +528,12 @@ fn stages(
     t: &Target,
     crun: &Run<'_>,
     database: &[u8],
+    env: &Env,
     out: &mut dyn Write,
 ) -> Result<Staged, String> {
     let work = &crun.work;
     let shared = &crun.shared;
-    let slip = slip_run::find_slip(repo, o.slip.as_deref(), None)?;
+    let slip = env.find_slip(repo, o.slip.as_deref())?;
     let transform =
         fs::canonicalize(&o.transform).map_err(|e| format!("{}: {e}", o.transform.display()))?;
     let db_path = work.join("compile_commands.json");
@@ -928,7 +924,7 @@ pub fn run(
     let out: &mut dyn Write = &mut lines;
 
     let sel = select(repo, o, t, &crun, &base, env, out).map_err(Failure::Error)?;
-    let staged = stages(repo, o, t, &crun, &sel.database, out).map_err(Failure::Error)?;
+    let staged = stages(repo, o, t, &crun, &sel.database, env, out).map_err(Failure::Error)?;
     let mut fields = vec![
         ("target", Value::Str(t.name.clone())),
         ("transform", Value::Str(o.transform.display().to_string())),

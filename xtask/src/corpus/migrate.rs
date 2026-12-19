@@ -157,13 +157,19 @@ pub struct Env {
 }
 
 impl Env {
-    fn from_process() -> Self {
+    pub(crate) fn from_process() -> Self {
         Self {
             corpus_dir: std::env::var_os("SLIP_CORPUS_DIR"),
             target_dir: std::env::var_os("CARGO_TARGET_DIR"),
             path: std::env::var_os("PATH"),
             probe_cache: None,
         }
+    }
+
+    /// Resolves `slip` using `--slip` if supplied, else builds it via Cargo
+    /// under `self.target_dir` (`CARGO_TARGET_DIR`).
+    pub(crate) fn find_slip(&self, repo: &Path, given: Option<&Path>) -> Result<PathBuf, String> {
+        slip_run::find_slip(repo, given, self.target_dir.as_deref())
     }
 }
 
@@ -779,8 +785,7 @@ pub fn run_recorded(
     rename::check_database(&layout.database()).map_err(e)?;
     let (owned, readonly, rebuilt) = resolve_ownership(&c.name, &layout, opts).map_err(e)?;
     let unobserved = resolve_unobserved(&c.name, &layout, opts);
-    let slip =
-        slip_run::find_slip(repo, opts.slip.as_deref(), env.target_dir.as_deref()).map_err(e)?;
+    let slip = env.find_slip(repo, opts.slip.as_deref()).map_err(e)?;
     let slip_bytes =
         fs::read(&slip).map_err(|err| Failure::Error(format!("{}: {err}", slip.display())))?;
     let slip_digest = content_digest(&slip_bytes).to_string();
