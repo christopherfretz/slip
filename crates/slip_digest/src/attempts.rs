@@ -59,7 +59,7 @@ use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::written_refs::{
     RefRole, SelectionPlace, SpecRef, SubstKeyId, SubstKind, SubstOutcome, TokenLessRole,
-    WrittenRef,
+    WrittenRef, WrittenRefs,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::written::{is_builtin_operator_entry, is_builtin_operator_spec_row};
@@ -167,9 +167,9 @@ fn spec_place(ast: &Ast, entry: &WrittenRef, s: &SpecRef) -> Place {
     Ok(s.spec)
 }
 
-/// The holder of `p`, or why it proves nothing.
-fn place(ast: &Ast, p: SelectionPlace) -> Place {
-    let refs = &ast.written_refs;
+/// The holder of `p`, a place in `refs` (the AST's table), or why it
+/// proves nothing.
+fn place(ast: &Ast, refs: &WrittenRefs, p: SelectionPlace) -> Place {
     match p {
         SelectionPlace::Written(id) => written_place(ast, refs.get(id)),
         SelectionPlace::Spec(id) => {
@@ -288,8 +288,9 @@ fn proof<'u>(
             SelectionPlace::Subst(_) => return Err(NO_OUTER),
             _ if !selection => return Err(NOT_SELECTION),
             _ => {
-                holders
-                    .extend_from_slice(place(ast, p).and_then(|h| units_of(h).ok_or(NO_HOLDER))?);
+                holders.extend_from_slice(
+                    place(ast, refs, p).and_then(|h| units_of(h).ok_or(NO_HOLDER))?,
+                );
             }
         }
     }
@@ -306,7 +307,7 @@ mod tests {
     use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
 
     use super::{
-        NO_SELECTION, PLACE_REASONS, spec_place, spec_place_proves, written_place,
+        NO_SELECTION, PLACE_REASONS, place, spec_place, spec_place_proves, written_place,
         written_place_proves,
     };
 
@@ -486,6 +487,46 @@ int use() { return g(A); }
             assert_eq!(spec_place(ast, &entry, &s), Ok(s.spec), "{s:?}");
             for (what, e, row) in no_selection {
                 assert_eq!(spec_place(ast, &e, &row), Err(NO_SELECTION), "{what}: {e:?} {row:?}");
+            }
+        });
+    }
+
+    /// WP-298 review round 1, through `place` itself: each changed row of
+    /// [`written_rows`] and [`spec_rows`], pushed into a copy of the table
+    /// (a changed entry with its specialisation's row under it), is a
+    /// place that gives `place/no-selection`; the real places give their
+    /// holders.
+    #[test]
+    fn wp298_r1_place_gives_no_selection_for_each_changed_row_of_the_table() {
+        with_places(|ast, places| {
+            let refs = &ast.written_refs;
+            let (r, no_selection) = written_rows(ast, &places);
+            let ((entry, s), spec_no_selection) = spec_rows(ast, &places);
+            for &p in &places {
+                let want = match p {
+                    SelectionPlace::Written(_) => r.enclosing,
+                    SelectionPlace::Spec(_) => Some(s.spec),
+                    _ => continue,
+                };
+                assert_eq!(place(ast, refs, p).ok(), want, "{p:?}");
+            }
+            let mut table = refs.clone();
+            for (what, row) in no_selection {
+                let id = table.push(row).expect("the table records rows");
+                assert_ne!(table.get(id), &r, "{what}: a row of its own");
+                let p = SelectionPlace::Written(id);
+                assert_eq!(place(ast, &table, p), Err(NO_SELECTION), "{what}: {row:?}");
+            }
+            for (what, e, row) in spec_no_selection {
+                let entry_id = if e == entry {
+                    row.entry
+                } else {
+                    table.push(e).expect("the table records rows")
+                };
+                let id = table.push_spec(SpecRef { entry: entry_id, ..row });
+                assert_ne!(table.spec(id), &s, "{what}: a row of its own");
+                let p = SelectionPlace::Spec(id);
+                assert_eq!(place(ast, &table, p), Err(NO_SELECTION), "{what}: {e:?} {row:?}");
             }
         });
     }
