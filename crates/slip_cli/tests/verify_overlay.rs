@@ -150,7 +150,8 @@ fn verify_jobs(t: &Tree, plan: &str) -> Vec<Digest> {
 
 // §8.2: with rules, every observer with an `ok` map shard gets a verify job,
 // `c.cpp` too, though it reads no file of the overlay; every shard is bound
-// to the run (verify.md §9.3).
+// to the run (verify.md §9.3). Rule U (verify.md §5.5): `c.cpp` is
+// `unchanged`, after its job ran (no rule matched a key of it).
 #[test]
 fn s8_2_with_rules_every_ok_observer_gets_a_job() {
     let t = Tree::new("rules");
@@ -160,9 +161,10 @@ fn s8_2_with_rules_every_ok_observer_gets_a_job() {
     assert_eq!(code, Some(0), "{out}{err}");
     assert_eq!(
         value(&out, "verify:"),
-        "verified 3, unchanged 0, mismatch 0, not_parsed 0, unverifiable 0, never_parsed 0, \
+        "verified 2, unchanged 1, mismatch 0, not_parsed 0, unverifiable 0, never_parsed 0, \
          failed 0"
     );
+    assert_eq!(value(&out, "identical:"), "unchanged 1, rule matched 0, walks differ 0");
     assert_eq!(verify_jobs(&t, &plan).len(), 3);
     let (overlay, declared) = (id(&out, "overlay"), id(&out, "declared"));
     let store = t.store();

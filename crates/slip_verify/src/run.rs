@@ -411,6 +411,23 @@ fn phase_name(p: Phase) -> &'static str {
     }
 }
 
+/// Whether the two walks of an observer have equal group sums, as a
+/// multiset (`spec/verify.md` §4.1): `pre` its map shard, `post` its verify
+/// shard. A shard with no `digests` has none to compare: not equal.
+fn equal_group_sums(pre: &Shard, post: &Shard) -> bool {
+    let sums = |s: &Shard| {
+        s.digests.as_ref().map(|d| {
+            let mut v: Vec<_> = d.groups.iter().map(slip_model::digests::Group::sum).collect();
+            v.sort();
+            v
+        })
+    };
+    match (sums(pre), sums(post)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
 fn judge(verify: Option<&Shard>, map: Option<MapShard>) -> Judged<'_> {
     let Some(shard) = verify else { return Judged::failed(None) };
     // A shard of another phase, or one that breaks an invariant of its
@@ -779,6 +796,27 @@ pub struct PendingAt {
     pub main: Vec<u8>,
     pub pending: slip_model::ownership::Pending,
 }
+
+/// Rule U's fold (`spec/verify.md` §5.5; [`Report::identical`]): over
+/// the observers given with their pre shard that read no overlay file and
+/// whose job compared (`verified` or `mismatch` before Rule U).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IdenticalFold {
+    /// Rule U made them `unchanged`.
+    pub unchanged: u64,
+    /// A rule matched a key of theirs (some `Use` with `via` not 0): the
+    /// comparison's verdict stands.
+    pub rule_matched: u64,
+    /// The counter [`WALKS_DIFFER_COUNTER`]: of the `unchanged` ones, those
+    /// whose two walks do not have equal group sums, by plan position, with
+    /// their main file. Not empty is a determinism defect.
+    pub walks_differ: BTreeMap<u64, Vec<u8>>,
+}
+
+/// The harness invariant of Rule U (`spec/verify.md` §5.5,
+/// `spec/harness.md` §9.6): an observer Rule U calls `unchanged` has equal
+/// group sums in its two walks. Must be 0.
+pub const WALKS_DIFFER_COUNTER: &str = "verify.unchanged.walks_differ";
 
 /// One read-only skipped conditional group site hidden by a command-line `-D`
 /// definition or `-U` undefine, folded across the run's accepted `ok` verify
@@ -1164,6 +1202,12 @@ pub struct Report {
     /// panicking).
     unmarked_invalid_observers: u64,
     unmarked_invalid_decls: u64,
+    /// Rule U (`spec/verify.md` §5.5, `spec/edits.md` §8.2): the observers
+    /// given with their pre shard ([`Report::add_unchanged_with_job_at`])
+    /// that read no overlay file, whose job compared: how many are
+    /// `unchanged`, and how many keep the comparison's verdict because a
+    /// rule matched a key of theirs (`via` not 0).
+    identical: IdenticalFold,
     /// Cross-observer ownership fold result (`spec/verify.md` §9.6, WP-150
     /// stage 3), attached by the caller after folding section 35 blobs.
     ownership: Option<OwnershipFoldResult>,
@@ -1286,6 +1330,7 @@ impl Report {
             existing_local_seen: vec![0; declared.existing_local().len()],
             unmarked_invalid_observers: 0,
             unmarked_invalid_decls: 0,
+            identical: IdenticalFold::default(),
             ownership: None,
             patterns: PatternsFold::default(),
             ownership_pending: BTreeMap::new(),
@@ -2058,7 +2103,6 @@ impl Report {
     /// If `position` is not less than the header's `plan_observers`, or
     /// was added before, or `observer` was: each is a defect of the caller
     /// (§7.3), which would otherwise let one observer stand for another.
-    #[allow(clippy::too_many_lines, reason = "one observer's state table, §7")]
     pub fn add_at(
         &mut self,
         position: u64,
@@ -2067,18 +2111,85 @@ impl Report {
         verify: Option<&Shard>,
         map: Option<MapShard>,
     ) {
+        self.add_inner("add_at", position, observer, main, (verify, map), None);
+    }
+
+    /// Rule U (§5.5, `spec/edits.md` §8.2): [`Report::add_at`] for an
+    /// observer that got a verify job, with `pre` its map shard of the
+    /// run's pre round as the caller read it for `map` (the same read, so
+    /// that `pre` is the shard whose content id `map` carries). Everything
+    /// `add_at` does is done: the state table, and the `rule_use`,
+    /// `binding`, `spellings`, ownership and other sections read and folded
+    /// as for the job's own verdict. Then only the comparison's verdict is
+    /// replaced: the observer is `Unchanged` when
+    ///
+    /// - the job's verdict is `verified` or `mismatch` as `add_at` accepts
+    ///   it (an `unverifiable`, `not_parsed` or `failed` job keeps its
+    ///   state);
+    /// - the trusted identity check holds of `pre`, as for
+    ///   [`Report::add_unchanged_at`]: it is this observer's map shard of
+    ///   the pre round, `ok`, with `inputs`, none of which is a file of the
+    ///   overlay by path or by identity ([`Report::identities`]), and every
+    ///   overlay file has an identity (an overlay replaces existing files
+    ///   and creates none, `spec/edits.md` §7.1: an entry with no identity
+    ///   is a path that finds nothing, which may be a file the image
+    ///   creates, and no observer is then unchanged);
+    /// - no `Use` of the job's `rule_use` has `via` other than 0: no rule
+    ///   matched a key of the observer, so its digests are the empty
+    ///   table's (`spec/digest.md` §3.4). A rule matches the key an edit
+    ///   produces: an identical image in which one matched holds an owned
+    ///   entity that already had the new name, which is not stale, and
+    ///   which only the comparison sees (§5.5).
+    ///
+    /// An `Unchanged` observer adds no finding, no tier and no used
+    /// exemption; its notes (§4.4) are folded for information and make no
+    /// finding. It counts as compared for the closed-world check. Its two
+    /// walks' group sums are compared ([`WALKS_DIFFER_COUNTER`]).
+    ///
+    /// # Panics
+    ///
+    /// As [`Report::add_at`].
+    pub fn add_unchanged_with_job_at(
+        &mut self,
+        position: u64,
+        observer: &Digest,
+        main: &[u8],
+        verify: Option<&Shard>,
+        map: Option<MapShard>,
+        pre: &Shard,
+    ) {
+        self.add_inner(
+            "add_unchanged_with_job_at",
+            position,
+            observer,
+            main,
+            (verify, map),
+            Some(pre),
+        );
+    }
+
+    #[allow(clippy::too_many_lines, reason = "one observer's state table, §7")]
+    fn add_inner(
+        &mut self,
+        what: &str,
+        position: u64,
+        observer: &Digest,
+        main: &[u8],
+        (verify, map): (Option<&Shard>, Option<MapShard>),
+        pre: Option<&Shard>,
+    ) {
         assert!(
             position < self.header.plan_observers,
-            "Report::add_at: position {position} is not in the plan of {}",
+            "Report::{what}: position {position} is not in the plan of {}",
             self.header.plan_observers
         );
         // Both checked before either is kept: a refused call changes
         // nothing.
         assert!(
             !self.positions.contains(&position),
-            "Report::add_at: position {position} added twice"
+            "Report::{what}: position {position} added twice"
         );
-        assert!(!self.observers.contains(observer), "Report::add_at: an observer added twice");
+        assert!(!self.observers.contains(observer), "Report::{what}: an observer added twice");
         if let Some(shard) = verify.filter(|s| s.phase == Phase::Verify) {
             self.record_residue_inputs(observer, shard);
         }
@@ -2113,7 +2224,23 @@ impl Report {
         // The notes of a shard that was compared (§4.4): read whatever the
         // option; under `--strict-names` / `--strict-strings`, each is a finding.
         let strict = self.fold_notes(index, main, ours, judged.state);
-        let state = if strict > 0 { State::Mismatch } else { judged.state };
+        // Rule U (§5.5): only the comparison's verdict is replaced, after
+        // every section was read as for the job's own verdict.
+        let unchanged = match (pre, ours) {
+            (Some(pre), Some(post))
+                if matches!(judged.state, State::Verified | State::Mismatch) =>
+            {
+                self.rule_u(index, observer, main, pre, post)
+            }
+            _ => false,
+        };
+        let state = if unchanged {
+            State::Unchanged
+        } else if strict > 0 {
+            State::Mismatch
+        } else {
+            judged.state
+        };
         if state == State::Mismatch && self.rebuilt.hints.values().any(|p| p.contains_key(&index)) {
             self.rebuilt.mismatch.insert(index);
         }
@@ -2209,6 +2336,9 @@ impl Report {
             }
             State::Mismatch | State::Verified | State::Unchanged => String::new(),
         };
+        // Its job compared (its sections are folded): evidence for the
+        // closed-world check as a `verified` or `mismatch` observer is.
+        self.compared += u64::from(unchanged);
         self.record_state(
             index,
             NotVerified {
@@ -2349,30 +2479,40 @@ impl Report {
     /// Why an observer given to [`Report::add_unchanged_at`] is not
     /// unchanged; `None` when it is.
     fn not_unchanged(&self, observer: &Digest, map: &Shard) -> Option<String> {
-        let Some(o) = &self.overlay else {
+        if self.overlay.is_none() {
             return Some("the observer got no verify job in a run without an overlay".to_owned());
-        };
+        }
         if self.has_rules() {
             return Some("the observer got no verify job in a run with rules".to_owned());
         }
+        self.not_identical(observer, map)
+            .map(|why| format!("the observer got no verify job and {why}"))
+    }
+
+    /// The trusted identity check of `spec/edits.md` §8.2, over `map`, the
+    /// observer's map shard of the pre round: why the observer may have
+    /// read an overlay file, or `None` when it read none. Fails closed: a
+    /// run with no overlay, an input or an overlay file with no identity,
+    /// or no identities given, is a reason.
+    fn not_identical(&self, observer: &Digest, map: &Shard) -> Option<String> {
+        let Some(o) = &self.overlay else {
+            return Some("the run has no overlay".to_owned());
+        };
         if map.observer != *observer || map.phase != Phase::Map || map.round != self.pre {
             return Some(format!(
-                "the observer got no verify job and its map shard is not its shard of phase map, \
-                 round {}",
+                "its map shard is not its shard of phase map, round {}",
                 self.pre
             ));
         }
         if map.outcome.status != Status::Ok {
-            return Some("the observer got no verify job and its map shard is not ok".to_owned());
+            return Some("its map shard is not ok".to_owned());
         }
         let Some(inputs) = &map.inputs else {
-            return Some(
-                "the observer got no verify job and its map shard has no inputs".to_owned(),
-            );
+            return Some("its map shard has no inputs".to_owned());
         };
         if let Some(read) = inputs.iter().find(|i| o.overlay.find(&i.path).is_some()) {
             return Some(format!(
-                "the observer got no verify job and its map shard read the overlay's {}",
+                "its map shard read the overlay's {}",
                 String::from_utf8_lossy(&read.path)
             ));
         }
@@ -2380,13 +2520,15 @@ impl Report {
         // read under another spelling (a hard link, a case-insensitive
         // volume).
         let Some(ids) = &self.identities else {
-            return Some(
-                "the observer got no verify job and the run gave no file identities".to_owned(),
-            );
+            return Some("the run gave no file identities".to_owned());
         };
+        // An overlay replaces existing files and creates none
+        // (`spec/edits.md` §7.1): an entry with no identity is a path that
+        // finds nothing, as a created file would be, which a lookup that
+        // failed in the pre-image could find now (§5.5 (b)).
         if let Some(path) = &ids.unknown {
             return Some(format!(
-                "the observer got no verify job and the overlay's {} has no identity",
+                "the overlay's {} has no identity",
                 String::from_utf8_lossy(path)
             ));
         }
@@ -2394,14 +2536,13 @@ impl Report {
             match ids.ids.get(&i.path) {
                 None => {
                     return Some(format!(
-                        "the observer got no verify job and its input {} has no identity",
+                        "its input {} has no identity",
                         String::from_utf8_lossy(&i.path)
                     ));
                 }
                 Some(id) if ids.overlaid.contains(id) => {
                     return Some(format!(
-                        "the observer got no verify job and its map shard read an overlay file \
-                         as {}",
+                        "its map shard read an overlay file as {}",
                         String::from_utf8_lossy(&i.path)
                     ));
                 }
@@ -2409,6 +2550,37 @@ impl Report {
             }
         }
         None
+    }
+
+    /// Rule U (§5.5) for an observer whose job's verdict, `post`, the state
+    /// table accepted as `verified` or `mismatch`: whether it is
+    /// `unchanged` (the identity check holds of `pre`, and no rule matched
+    /// a key of it). Folds [`IdenticalFold`].
+    fn rule_u(
+        &mut self,
+        index: u64,
+        observer: &Digest,
+        main: &[u8],
+        pre: &Shard,
+        post: &Shard,
+    ) -> bool {
+        if self.not_identical(observer, pre).is_some() {
+            return false;
+        }
+        if post.rule_use.as_ref().is_some_and(|u| u.uses.iter().any(|x| x.via != 0)) {
+            self.identical.rule_matched += 1;
+            return false;
+        }
+        self.identical.unchanged += 1;
+        if !equal_group_sums(pre, post) {
+            self.identical.walks_differ.insert(index, main.to_vec());
+        }
+        true
+    }
+
+    /// Rule U's fold ([`Report::add_unchanged_with_job_at`]).
+    pub fn identical(&self) -> &IdenticalFold {
+        &self.identical
     }
 
     /// Folds the `rule_use` of a `verified` or `mismatch` shard (§9.2): the
@@ -3214,8 +3386,47 @@ impl Report {
         if self.unmarked_invalid_decls > 0 {
             members.push(("unmarked_invalid", self.unmarked_invalid_json()));
         }
+        if let Some(v) = self.identical_json() {
+            members.push(("identical", v));
+        }
         members.push(("run", bytes(&h.run)));
         obj(members)
+    }
+
+    /// Rule U's fold (§5.5, §7.1): present when some observer given with
+    /// its pre shard read no overlay file and its job compared.
+    fn identical_json(&self) -> Option<Value> {
+        let f = &self.identical;
+        if f.unchanged == 0 && f.rule_matched == 0 {
+            return None;
+        }
+        Some(obj(vec![
+            ("unchanged", uv(f.unchanged)),
+            ("rule_matched", uv(f.rule_matched)),
+            (WALKS_DIFFER_COUNTER, uv(f.walks_differ.len() as u64)),
+            ("walks_differ", Value::Array(f.walks_differ.values().map(|m| bytes(m)).collect())),
+        ]))
+    }
+
+    /// Rule U's line (§5.5, `spec/edits.md` §10.5), when [`Report::identical`]
+    /// has an observer: `identical: unchanged <n>, rule matched <n>,
+    /// walks differ <n>`, and one `walks differ <main>` line per observer
+    /// of the counter.
+    pub fn identical_lines(&self) -> String {
+        let f = &self.identical;
+        if f.unchanged == 0 && f.rule_matched == 0 {
+            return String::new();
+        }
+        let mut s = format!(
+            "identical: unchanged {}, rule matched {}, walks differ {}\n",
+            f.unchanged,
+            f.rule_matched,
+            f.walks_differ.len()
+        );
+        for m in f.walks_differ.values() {
+            let _ = writeln!(s, "walks differ {}", escape(m));
+        }
+        s
     }
 
     fn patterns_json(&self) -> Value {

@@ -2494,6 +2494,20 @@ whether that observer has an entity a rule renames. With no rules, an
 observer that read no overlay file is `unchanged` and gets no job
 (`verify.md` §5.5).
 
+With rules, the trusted base decides such an observer's state by
+**Rule U** (`verify.md` §5.5): the coordinator gives the report, with
+the job's shard, the observer's map shard from the same read that gave
+the content id its verdict is checked against
+(`Report::add_unchanged_with_job_at`), and the report makes it
+`unchanged` when the identity check below holds of that map shard, the
+job's verdict is `verified` or `mismatch`, and no rule matched a key of
+the observer (no `Use` of its `rule_use` with `via` other than 0). The
+job's sections are folded as for its own verdict; only the comparison's
+verdict is replaced. An observer in which a rule matched a key keeps
+its comparison's verdict: an identical image can hold an owned entity
+that already had the new name, which is not stale and which only the
+comparison sees (`verify.md` §5.5, the counterexample).
+
 An observer **read** an overlay file if some path in the `inputs` of its
 map shard is the file: the overlay's path itself, or else a path that
 is the same file by identity (device and inode, links followed: a hard
@@ -2503,9 +2517,13 @@ path up once a run. An input it cannot look up, or an overlay file it
 cannot, is taken as read: the observer gets a job, which reads its
 files itself. The trusted base does not take the coordinator's choice
 for `unchanged`: it is given the identities found, by path, and refuses
-`unchanged` (the observer is `failed`) when one of the observer's inputs
-or one of the overlay's files has none, or when an input has the
-identity of an overlay file.
+`unchanged` (the observer is `failed`; under Rule U, it keeps its job's
+verdict) when one of the observer's inputs or one of the overlay's files
+has none, or when an input has the identity of an overlay file. An
+overlay creates no file (§7.1): an overlay file with no identity is a
+path that finds nothing, which a lookup that failed in the pre-image
+(an `#include` or `__has_include` probed and not found) could find in
+the post-image, so then no observer is unchanged (`verify.md` §5.5 (b)).
 
 ("Open questions": a trusted filter of keys in the map shard would let
 most observers that read no overlay file skip the job.)
@@ -3623,6 +3641,8 @@ overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
 tier: strict <n>, by_outcome <n>, not_accepted <n>   with a verify report (WP-287): `strict` verified and unchanged observers, `by_outcome` the report's `verified_by_outcome` (spec/verify.md §4 step 5, §7.1), `not_accepted` every other selected observer; report only
 agreement: stale <n>, unused rules <n>
+identical: unchanged <n>, rule matched <n>, walks differ <n>       Rule U (verify.md §5.5); omitted when the first two are 0
+walks differ <main file>                  one per observer of the third count, in plan order
 ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when both are 0 (WP-150)
 ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2)
                                           then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4

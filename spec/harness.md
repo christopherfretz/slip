@@ -3447,6 +3447,20 @@ is configured, and applying `--only`, `--limit` and `-j` follow §9.
 - **Exit status:** `0` clean, `1` not clean, `2` for any command or usage
   error.
 
+### 9.6 Invariant (c): Rule U's two walks agree
+
+An observer that Rule U makes `unchanged` (`spec/verify.md` §5.5) read
+no overlay file, and no rule matched a key of it: its job walks the same
+bytes with the same command under what is, for it, the empty table, as
+its map parse did. Its two walks therefore have equal group sums. The
+run report counts the observers for which they do not
+(`verify.unchanged.walks_differ`, in the report's `identical` member and
+the `identical:` line of `slip check` and `slip rename`, `spec/edits.md`
+§10.5), and names each. The count must be 0 on every run, corpus runs
+included; a count not 0 is a determinism defect of Kiln or of the walk,
+reported with the observers it names. It does not change the observer's
+state: Rule U's soundness rests on the identity check, not on the walks.
+
 ## 10. Demo 1
 
 The first demonstration of the trusted base on real code: a correct

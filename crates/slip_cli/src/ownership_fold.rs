@@ -512,8 +512,37 @@ impl<'a> OwnershipFolder<'a> {
         verify: Option<&Shard>,
         map: Option<MapShard>,
     ) -> Result<(), String> {
+        self.add_observer_with_pre(report, position, observer, main, verify, map, None)
+    }
+
+    /// [`OwnershipFolder::add_observer`] with `pre`, the observer's map
+    /// shard of the pre round as read for `map`, when the caller asks for
+    /// Rule U (`spec/verify.md` §5.5): the report is given the observer by
+    /// [`Report::add_unchanged_with_job_at`]. The ownership lists are
+    /// folded exactly as without it.
+    ///
+    /// # Errors
+    ///
+    /// As [`OwnershipFolder::add_observer`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_observer_with_pre(
+        &mut self,
+        report: &mut Report,
+        position: u64,
+        observer: &Digest,
+        main: &[u8],
+        verify: Option<&Shard>,
+        map: Option<MapShard>,
+        pre: Option<&Shard>,
+    ) -> Result<(), String> {
+        let add = |report: &mut Report| match pre {
+            Some(pre) => {
+                report.add_unchanged_with_job_at(position, observer, main, verify, map, pre);
+            }
+            None => report.add_at(position, observer, main, verify, map),
+        };
         let Some(will_fold) = report.preview_ownership(observer, verify, map) else {
-            report.add_at(position, observer, main, verify, map);
+            add(report);
             return Ok(());
         };
         let ids = verify
@@ -538,7 +567,7 @@ impl<'a> OwnershipFolder<'a> {
             report.add_failed_at(position, observer, main, reason);
             return Ok(());
         }
-        report.add_at(position, observer, main, verify, map);
+        add(report);
         if will_fold {
             self.folded_observers += 1;
             for list_id in resolved {

@@ -1616,6 +1616,50 @@ verify	wp053-wp268-fr4-unav-gnu-ctmem-def-al#1	post	derived_indeterminate legacy
 verify	wp053-wp268-fr4-unav-gnu-ctmem-def-al#1	post	indeterminate legacy::X::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a; unaccounted AttrNode/b
 verify	wp053-wp268-fr4-unav-pmacro-fn-def-xl#1	post	indeterminate legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/flags; unaccounted AttrNode/a; unaccounted AttrNode/b
 verify	wp053-wp268-fr4-unav-renum-enr-def-xl#1	post	indeterminate legacy::E	unaccounted AttrNode/kind; unaccounted AttrNode/flags; unaccounted AttrNode/a; unaccounted AttrNode/b
+verify	wp053-wp280-c1-swap#1	post	derived_indeterminate S::f()::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c1-swap#1	pre	derived_indeterminate S::f()::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c1-twin#1	post	derived_indeterminate S::f()::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c1-twin#1	pre	derived_indeterminate S::f()::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c2-swap#1	post	derived_indeterminate n::v::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c2-swap#1	pre	derived_indeterminate n::v::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c2-twin#1	post	derived_indeterminate n::v::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c2-twin#1	pre	derived_indeterminate n::v::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c3-swap#1	post	derived_indeterminate S::x::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c3-swap#1	pre	derived_indeterminate S::x::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c3-twin#1	post	derived_indeterminate S::x::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c3-twin#1	pre	derived_indeterminate S::x::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c5-swap#1	post	derived_indeterminate g<(lambda)>((lambda))	undeclared_local; collision
+verify	wp053-wp280-c5-swap#1	post	derived_indeterminate g<(lambda)>((lambda))::<definition>	undeclared_local; collision
+verify	wp053-wp280-c5-swap#1	post	derived_indeterminate g<(lambda)>((lambda))::<definition>::<operands>	undeclared_local; collision; unsupported operands/unwalked-local
+verify	wp053-wp280-c5-swap#1	post	derived_indeterminate n::A::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c5-swap#1	pre	derived_indeterminate g<(lambda)>((lambda))	undeclared_local; collision
+verify	wp053-wp280-c5-swap#1	pre	derived_indeterminate g<(lambda)>((lambda))::<definition>	undeclared_local; collision
+verify	wp053-wp280-c5-swap#1	pre	derived_indeterminate g<(lambda)>((lambda))::<definition>::<operands>	undeclared_local; collision; unsupported operands/unwalked-local
+verify	wp053-wp280-c5-swap#1	pre	derived_indeterminate n::A::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c5-twin#1	post	derived_indeterminate g<(lambda)>((lambda))	undeclared_local; collision
+verify	wp053-wp280-c5-twin#1	post	derived_indeterminate g<(lambda)>((lambda))::<definition>	undeclared_local; collision
+verify	wp053-wp280-c5-twin#1	post	derived_indeterminate g<(lambda)>((lambda))::<definition>::<operands>	undeclared_local; collision; unsupported operands/unwalked-local
+verify	wp053-wp280-c5-twin#1	post	derived_indeterminate n::A::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-c5-twin#1	pre	derived_indeterminate g<(lambda)>((lambda))	undeclared_local; collision
+verify	wp053-wp280-c5-twin#1	pre	derived_indeterminate g<(lambda)>((lambda))::<definition>	undeclared_local; collision
+verify	wp053-wp280-c5-twin#1	pre	derived_indeterminate g<(lambda)>((lambda))::<definition>::<operands>	undeclared_local; collision; unsupported operands/unwalked-local
+verify	wp053-wp280-c5-twin#1	pre	derived_indeterminate n::A::<operands>	undeclared_local; unsupported operands/dependent-body
+verify	wp053-wp280-g-swap#1	post	derived_indeterminate S<int>::<operands>	unsupported local/closure-owner; undeclared_local
+verify	wp053-wp280-g-swap#1	post	indeterminate S<int>	unsupported local/closure-owner; undeclared_local
+verify	wp053-wp280-g-swap#1	post	indeterminate S<int>::<static_assert>	unsupported local/closure-owner; undeclared_local; unaccounted local/numbering
+verify	wp053-wp280-g-swap#1	pre	derived_indeterminate S<int>::<operands>	unsupported local/closure-owner; undeclared_local
+verify	wp053-wp280-g-swap#1	pre	indeterminate S<int>	unsupported local/closure-owner; undeclared_local
+verify	wp053-wp280-g-swap#1	pre	indeterminate S<int>::<static_assert>	unsupported local/closure-owner; undeclared_local; unaccounted local/numbering
+verify	wp053-wp280-g-twin#1	post	derived_indeterminate S<int>::<operands>	unsupported local/closure-owner; undeclared_local
+verify	wp053-wp280-g-twin#1	post	indeterminate S<int>	unsupported local/closure-owner; undeclared_local
+verify	wp053-wp280-g-twin#1	post	indeterminate S<int>::<static_assert>	unsupported local/closure-owner; undeclared_local; unaccounted local/numbering
+verify	wp053-wp280-g-twin#1	pre	derived_indeterminate S<int>::<operands>	unsupported local/closure-owner; undeclared_local
+verify	wp053-wp280-g-twin#1	pre	indeterminate S<int>	unsupported local/closure-owner; undeclared_local
+verify	wp053-wp280-g-twin#1	pre	indeterminate S<int>::<static_assert>	unsupported local/closure-owner; undeclared_local; unaccounted local/numbering
+verify	wp053-wp280-k3-swap#1	post	derived_indeterminate S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
+verify	wp053-wp280-k3-swap#1	pre	derived_indeterminate S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
+verify	wp053-wp280-k3-twin#1	post	derived_indeterminate S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
+verify	wp053-wp280-k3-twin#1	pre	derived_indeterminate S<int>::f(int)::<default_argument 0>	undeclared_local; unaccounted local/numbering
 verify	wp053-wp285-first-decl#1	post	indeterminate template <class> int legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
 verify	wp053-wp285-first-decl#1	pre	indeterminate template <class> int legacy::a()	unaccounted AttrNode/kind; unaccounted AttrNode/a
 verify	wp053-wp285-review-v5-ct-static-data-ool#1	post	derived_indeterminate legacy::X::v::<operands>	unaccounted AttrNode/kind; unaccounted AttrNode/a; unaccounted AttrNode/b

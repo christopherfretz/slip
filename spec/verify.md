@@ -3550,6 +3550,40 @@ the overlay is in the `inputs` of its pre shard. Two things limit that:
   shard says so. In such a run an observer that would be unchanged gets
   a verify job all the same (`spec/edits.md` §8.2). Its post-image is
   its pre-image; the job is there for its `rule_use`.
+- **Rule U** (`slip check`, `slip rename`; `Report::add_unchanged_with_job_at`).
+  In such a run, an observer is `unchanged` when the trusted identity
+  check of `spec/edits.md` §8.2 holds of its map shard (no input is an
+  overlay file, by path or by identity, and every overlay file has an
+  identity: an overlay creates no file, `spec/edits.md` §7.1), its job's
+  shard is accepted by §7 with the verdict `verified` or `mismatch`, and
+  no `Use` of its `rule_use` has `via` other than 0 (no rule matched a
+  key of it, so its digests are the empty table's, `digest.md` §3.4).
+  The job still runs: its `rule_use`, `binding`, `spellings`, ownership
+  and other sections are checked and folded exactly as for its own
+  verdict, so a stale observer (§9.2) still makes the run not verified.
+  Only the comparison's verdict is replaced: the observer adds no
+  finding, no tier and no used exemption; its notes (§4.4) are folded
+  for information and make no finding under `--strict-names` or
+  `--strict-strings`; it counts as compared for the closed-world check.
+  A job that ends `unverifiable`, `not_parsed` or `failed` keeps that
+  state. **Why `via` must be 0.** Rules match the key the edit
+  produces (§2.1): an identical image in which a rule matched a key
+  holds an owned entity that already had the new name. That is not
+  stale (§9.2 counts `direct` and `kept_via`), and only the comparison
+  sees it. Counterexample: `h.h` defines `inline int f(int x) { return
+  x + 1; }` and two observers include it; `c.cpp` does not, and defines
+  `inline int renamed(int x) { return x * 2; }` and `int c() { return
+  renamed(1); }`. Renaming `f` to `renamed` leaves `c.cpp` byte-identical
+  with `via` 1 and `direct` 0, and the program then has two different
+  inline definitions of `renamed(int)`. Its comparison is `mismatch`
+  (the key `renamed` in the pre-image is `f` in the post-image), and the
+  verdict stands. An observer that still holds the old name `f` matches
+  no rule: Rule U applies, and it is stale by `direct`. **Invariant**:
+  an observer Rule U makes `unchanged` has equal group sums in its two
+  walks (Kiln and the walk are deterministic, and the empty table is
+  applied to the same bytes by both); the report counts the others
+  (`verify.unchanged.walks_differ`, §7.1 `identical`), and a count not
+  0 is a determinism defect (`spec/harness.md` §9.6).
 - An observer whose pre shard is not usable is never unchanged: there is
   no `inputs` to decide it from.
 
@@ -3930,7 +3964,7 @@ selected observer ends in one **state**:
 | State | When |
 |---|---|
 | `verified` | its shard of this run is `ok` and has the verdict `verified`, and its map shard is `ok` |
-| `unchanged` | it got no job (§5.5); not in M1 |
+| `unchanged` | it got no job (§5.5); or, with rules, Rule U holds of it (§5.5); not in M1 |
 | `mismatch` | its shard is `ok` and has the verdict `mismatch`, and its map shard is `ok` |
 | `not_parsed` | its shard is `diagnosed` or `rejected`, and its map shard is `ok`: the post-image does not parse where the pre-image did |
 | `unverifiable` | its shard is `ok` and has the verdict `unverifiable`, whatever its map shard is |
@@ -3958,8 +3992,8 @@ Two conditions over all observers are added to this verdict by M2:
 agreement between observers when there are rules (§9.3), and the spelled
 entities when the image is an overlay with obligations (§10.3). A run
 with no rule and no obligation is judged by the three lines above alone,
-and only in a run whose rules are empty can an observer be `unchanged`
-(§5.5).
+and in a run whose rules are not empty an observer is `unchanged` only
+by Rule U (§5.5), after its job ran.
 
 A run that was interrupted has no verdict and no report.
 
@@ -4008,6 +4042,9 @@ only when it applies.
                     "observers": <n>, "keys": <n> }, … ],              only when not empty (WP-279)
   "classes": [ { "class": <str>, "observers": <n>, "keys": <n> }, … ],  only when not empty (WP-287)
   "overlay_read": [ { "state": <state>, "read": <n>, "not_read": <n> }, … ],  only with an overlay (WP-287)
+  "identical": { "unchanged": <n>, "rule_matched": <n>,              Rule U (§5.5): only when one of
+                 "verify.unchanged.walks_differ": <n>,                the first two is not 0
+                 "walks_differ": [ <main path>, … ] },
   "run": <path of the run record>
 }
 
@@ -5304,9 +5341,11 @@ run's. Nor is its `rule_use` folded: it is checked as any other and not
 folded ("Which `rule_use` is folded", below).
 
 **Which observers.** The check is over every selected observer. With
-rules, no selected observer whose map shard is `ok` is `unchanged`
-(§5.5): each has a job, so each has a `rule_use` or is in a state that
-already keeps the run from being verified.
+rules, every selected observer whose map shard is `ok` has a job (§5.5),
+so each has a `rule_use` or is in a state that already keeps the run
+from being verified. One that Rule U makes `unchanged` (§5.5) had its
+`rule_use` folded as a `verified` or `mismatch` observer's is: it is
+stale, or holds a kept key, exactly as it would be without Rule U.
 
 **The run's verdict**, in full, with the additions in italics:
 
@@ -6411,6 +6450,19 @@ is pending, until Kiln records a range for it
   (each a failed job);
   the `binding`, `rule_use` and `spellings` sections; an unchanged
   observer with and without rules (§5.5).
+- Rule U (§5.5): `crates/slip_verify/tests/agreement.rs` `rule_u_*`
+  (a `verified` and a `mismatch` job of an identical image `unchanged`; a
+  stale identical image keeps the run not verified; a rule that matched
+  a key keeps the comparison; a job that did not compare keeps its
+  state; the identity check failing closed, by path, hard link, symbolic
+  link, an input or an overlay file with no identity, the probed include
+  the overlay would satisfy, a pre shard that is not the observer's `ok`
+  map shard of the pre round; the walks-differ counter), and
+  `crates/slip_cli/tests/wp283_rule_u.rs` (the right twin, the stale
+  wrong twin through `slip check --edits`, the twin whose identical image
+  already has the new name through `slip rename` and `slip check --edits`,
+  a hard and a symbolic link to an overlay file, and the right twin of a
+  script transform).
 
 ## Open questions
 
@@ -6465,8 +6517,8 @@ is pending, until Kiln records a range for it
   note is per key: the strings of a template's instantiations are noted
   per instantiation, and a pattern no translation unit instantiates has
   no string to note.
-- **Agreement costs a job per observer** (§9, §5): with rules, no
-  observer is unchanged. `spec/edits.md` ("Open questions") proposes a
+- **Agreement costs a job per observer** (§9, §5): with rules, every
+  observer gets a job, also one Rule U makes unchanged. `spec/edits.md` ("Open questions") proposes a
   filter of key ids in the map shard so that an observer that cannot have
   a renamed entity is shown not to, without a parse.
 - **Agreement for namespaces** (§9.2, "Stale for a namespace rule").
