@@ -912,19 +912,21 @@ fn wp287_the_first_holder_that_is_not_the_same_names_the_reason() {
     reasons_well_formed(&c);
 }
 
-/// WP-285 C1: without a namespace rule step 2r compares string sites
-/// alone. A rename whose observer has a changed string literal (accepted
-/// by G-str) and a one-sided failed attempt whose holder is the same in
-/// both images: with a namespace rule the attempt is discharged through
-/// the holder; without one it stays a `derived_changed` finding, as with
-/// no context (`spec/verify.md` §4 step 2r, step 3).
-#[test]
-fn wp285_without_a_namespace_rule_no_attempt_is_discharged() {
+/// WP-285 C1's tree: a caller whose string literal changed (accepted by
+/// G-str: claim 0 holds), a holder unit equal in both images, and a failed
+/// attempt `ATTEMPT` held by it: in the pre-image with digest 2, and in the
+/// post-image with digest `post` if any. Compared with or without a
+/// namespace rule.
+fn wp285_string_and_attempt(post: Option<u8>, has_namespace_rule: bool) -> Comparison {
     const HOLDER: u8 = 0x20;
     let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5), unit(HOLDER, 9)]);
     let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6), unit(HOLDER, 9)]);
     let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
-    let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
+    let post_v = group(
+        GroupClass::Derived,
+        b"a.cpp",
+        post.map(|g| attempt(ATTEMPT, g)).into_iter().collect(),
+    );
     let caller = |strict, payload| RelaxedUnit {
         class: GroupClass::Declared,
         key: d(CALLER),
@@ -945,40 +947,60 @@ fn wp285_without_a_namespace_rule_no_attempt_is_discharged() {
         }],
         name: "caller()".into(),
     };
-    let feeds = [feed(ATTEMPT, 2, Ok(vec![HOLDER]))];
+    let pre_feeds = [feed(ATTEMPT, 2, Ok(vec![HOLDER]))];
+    let post_feeds: Vec<AttemptFeed> =
+        post.map(|g| feed(ATTEMPT, g, Ok(vec![HOLDER]))).into_iter().collect();
     let pre = [caller(5, 3)];
     let post = [caller(6, 4)];
-    let compare = |has_namespace_rule: bool| {
-        let cx = RelaxedContext {
-            pre: &pre,
-            post: &post,
-            pre_alternates: &[],
-            has_namespace_rule,
-            namespace_rule_used: has_namespace_rule,
-            closed_world: None,
-            claim_holds: &|claim| claim == 0,
-            pre_attempts: &feeds,
-            post_attempts: &[],
-        };
-        compare_groups_relaxed(
-            &[&pre_d, &pre_v],
-            &[&post_d, &post_v],
-            &Exemptions::none(),
-            Some(&cx),
-        )
-        .expect("comparison")
+    let cx = RelaxedContext {
+        pre: &pre,
+        post: &post,
+        pre_alternates: &[],
+        has_namespace_rule,
+        namespace_rule_used: has_namespace_rule,
+        closed_world: None,
+        claim_holds: &|claim| claim == 0,
+        pre_attempts: &pre_feeds,
+        post_attempts: &post_feeds,
     };
-    let with = compare(true);
-    assert!(with.findings.is_empty(), "{:?}", with.findings);
-    assert_eq!(with.relaxed_stats.attempts_accepted, 1);
-    let without = compare(false);
-    // The string site is still accepted (G-str holds without a rule) ...
+    compare_groups_relaxed(&[&pre_d, &pre_v], &[&post_d, &post_v], &Exemptions::none(), Some(&cx))
+        .expect("comparison")
+}
+
+/// Without a namespace rule: the string site is still accepted (G-str
+/// holds without a rule), but the attempt is not discharged; WP-287's
+/// blame names why (no attempt is decided without a rule).
+fn assert_wp285_attempt_kept(without: &Comparison) {
     assert_eq!(without.accepted.len(), 1, "{:?}", without.findings);
     assert_eq!(without.accepted[0].strings, 1);
-    // ... but the attempt is not discharged.
     assert_eq!(without.findings.len(), 1, "{:?}", without.findings);
-    assert!(attempt_finding(&without), "{:?}", without.findings);
+    assert!(attempt_finding(without), "{:?}", without.findings);
     assert_eq!(without.relaxed_stats.attempts_accepted, 0);
-    // WP-287's blame names it: no attempt is decided without a rule.
-    assert_eq!(why(&without, ATTEMPT), Some(ATTEMPT_NO_CONTEXT), "{:?}", without.unproven);
+    assert_eq!(why(without, ATTEMPT), Some(ATTEMPT_NO_CONTEXT), "{:?}", without.unproven);
+}
+
+/// WP-285 C1: without a namespace rule step 2r compares string sites
+/// alone. A rename whose observer has a changed string literal (accepted
+/// by G-str) and a one-sided failed attempt whose holder is the same in
+/// both images: with a namespace rule the attempt is discharged through
+/// the holder; without one it stays a `derived_changed` finding, as with
+/// no context (`spec/verify.md` §4 step 2r, step 3).
+#[test]
+fn wp285_without_a_namespace_rule_no_attempt_is_discharged() {
+    let with = wp285_string_and_attempt(None, true);
+    assert!(with.findings.is_empty(), "{:?}", with.findings);
+    assert_eq!(with.relaxed_stats.attempts_accepted, 1);
+    assert_wp285_attempt_kept(&wp285_string_and_attempt(None, false));
+}
+
+/// WP-285 C1, the two-sided arm: the failed attempt is in both images with
+/// differing digests (both units differ, the `(false, false)` arm of the
+/// derived comparison), its holder the same. With a namespace rule it is
+/// discharged; without one it stays a `derived_changed` finding.
+#[test]
+fn wp285_without_a_namespace_rule_a_two_sided_attempt_is_not_discharged() {
+    let with = wp285_string_and_attempt(Some(3), true);
+    assert!(with.findings.is_empty(), "{:?}", with.findings);
+    assert_eq!(with.relaxed_stats.attempts_accepted, 1);
+    assert_wp285_attempt_kept(&wp285_string_and_attempt(Some(3), false));
 }
