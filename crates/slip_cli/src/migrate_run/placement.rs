@@ -1245,8 +1245,9 @@ impl Report {
     }
 
     /// WP-277: the A8 cuts and cut groups the database's closing rules
-    /// refused, by reason: under forced proposals a checked plan may write
-    /// them all the same (`slip_kiln`'s `admit_observed`, `admit_group`).
+    /// refused, by reason. Under forced proposals a cut with a checked answer
+    /// is admitted (`slip_kiln`'s `admit_observed`, `admit_group`), so what is
+    /// left here had no answer to force: the placement floor.
     pub(super) fn forced_classes(&self) -> BTreeMap<String, u64> {
         let mut out = BTreeMap::new();
         for (_, reason) in self.observed_refused.values() {

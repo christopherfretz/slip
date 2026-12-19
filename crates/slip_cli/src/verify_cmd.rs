@@ -307,6 +307,9 @@ pub(crate) fn verify_pass(
     let mut ownership_fold = OwnershipFolder::new(store);
     for o in selected {
         let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
+        if let Some(shard) = &verify {
+            report.count_parses(shard);
+        }
         // The comparison needs a map for parsed or diagnosed post-images.
         // Residue grading also uses the pre-image when the post job failed.
         let map = if report.has_residue_paths()

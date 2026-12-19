@@ -1,0 +1,10 @@
+A nested split that hides a global namespace (WP-277, forced proposals). The rule moves
+legacy to acme, so the nested legacy::moved becomes acme::moved. Inside a later opening of
+acme, under -DV only, an untouched inline function calls moved::x(), which found
+::moved::x before the move and now finds acme::moved, which has no x. The broken
+reference is not an edited site: only b.cpp (-DV) reads it. clang++-19 -std=c++20 rejects
+b.cpp's post-image ("no member named 'x' in namespace 'acme::moved'") and accepts a.cpp's.
+Expected: verify does not accept it: the post-image parse of b.cpp reports the error
+(`not_parsed`), and a migrate run's gate refutes that reader as a unit (a new post-image
+error), not through the error's caret. acme has an earlier untouched opening, so its
+`-right` control is not rejected for the namespace's first opening moving.

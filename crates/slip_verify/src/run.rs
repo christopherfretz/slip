@@ -960,6 +960,9 @@ pub struct Report {
     /// With D-1 verdicts: the keys of each `mismatch` observer's listed
     /// direct findings (`changed`, `removed`, `added`), by observer (WP-264).
     migration_findings: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// The verify shards of the run and the sum of their `verify.reparsed`
+    /// (the pre-image parse and the second parse of the post-image).
+    parses: (u64, u64),
     states: [u64; 7],
     /// Observers with an independently valid comparison, including those
     /// whose final grade is residue. This is evidence for closed-world checks.
@@ -1110,6 +1113,7 @@ impl Report {
             observers: BTreeSet::new(),
             migration_observers: None,
             migration_findings: BTreeMap::new(),
+            parses: (0, 0),
             states: [0; 7],
             compared: 0,
             indeterminate_only: 0,
@@ -2514,6 +2518,18 @@ impl Report {
 
     /// How many keys were noted `names_changed` in this run (each once,
     /// whatever the number of observers that noted it).
+    /// Counts one observer's verify `shard` among the run's parses.
+    pub fn count_parses(&mut self, shard: &Shard) {
+        self.parses.0 += 1;
+        self.parses.1 += counter(shard, "verify.reparsed").unwrap_or(0);
+    }
+
+    /// The run's verify shards (one post-image parse each) and their
+    /// reparses (`verify.reparsed`): the judging parses and the second ones.
+    pub fn parses(&self) -> (u64, u64) {
+        self.parses
+    }
+
     pub fn names_changed(&self) -> usize {
         self.names.len()
     }

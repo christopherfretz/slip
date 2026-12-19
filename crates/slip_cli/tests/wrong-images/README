@@ -82,3 +82,7 @@ rule without `created acme` rejected the right image too, with the same finding)
 - wp277: a namespace cut forced in one arm of a conditional (WP-277). The command that
   never reads the cut keeps the entity in the old namespace although its token stream is
   unchanged; verify must reject it. `-right` writes the cut in both arms.
+  `hidden-by-nested-split`: a nested split creates acme::moved, which hides ::moved for an
+  untouched call read only by a -DV command; its post-image does not compile.
+  `cut-in-closing-group`: a cut at a reopening inside a conditional group; each command
+  compiles but the link fails. Each has a `-right` control, which verify must accept.

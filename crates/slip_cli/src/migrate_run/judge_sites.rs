@@ -741,6 +741,7 @@ mod tests {
             unobserved: 0,
             blinded: 0,
             unattributed: BTreeSet::new(),
+            parses: (0, 0),
         };
         assert!(!pass.record_site(&site, checked.sites[0], &choice, &checked.observers));
         assert_eq!((pass.plan, pass.post, pass.unobserved), (0, 0, 1));

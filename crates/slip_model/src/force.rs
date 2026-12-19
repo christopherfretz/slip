@@ -81,7 +81,11 @@ fn refuted_sites() -> &'static Sites {
                 _ => None,
             };
             let Some((file, (lo, hi))) = parsed.filter(|(_, (lo, hi))| lo <= hi) else {
-                panic!("{REFUTED_ENV} {}: line {}: not <path>\\t<lo>\\t<hi>", path.to_string_lossy(), i + 1);
+                panic!(
+                    "{REFUTED_ENV} {}: line {}: not <path>\\t<lo>\\t<hi>",
+                    path.to_string_lossy(),
+                    i + 1
+                );
             };
             out.entry(file.as_bytes().to_vec()).or_default().insert((lo, hi));
         }
@@ -102,7 +106,10 @@ mod tests {
     /// A forced site's report names its class, and nothing else is one.
     #[test]
     fn notes_round_trip() {
-        assert_eq!(class_of(&note("spell_rejected:admit_names_other")), Some("spell_rejected:admit_names_other"));
+        assert_eq!(
+            class_of(&note("spell_rejected:admit_names_other")),
+            Some("spell_rejected:admit_names_other")
+        );
         assert_eq!(class_of(b"stringized x"), None);
     }
 }

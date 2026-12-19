@@ -1,0 +1,3 @@
+The control of hidden-by-nested-split: the same move with the untouched call written
+::moved::x(), so it finds the global namespace in both images. clang++-19 accepts both
+commands. Expected: verify accepts it.

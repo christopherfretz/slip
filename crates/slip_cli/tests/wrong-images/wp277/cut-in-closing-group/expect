@@ -1,0 +1,3 @@
+stale direct
+stale left root::tail()
+stale observers 1

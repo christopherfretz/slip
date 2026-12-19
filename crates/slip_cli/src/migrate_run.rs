@@ -185,9 +185,17 @@ struct Forced {
     sites: BTreeSet<(Vec<u8>, u64, u64, String)>,
     /// `(file, lo, hi)` of `sites`, the set's file index.
     places: BTreeSet<(u64, u64, u64)>,
-    /// J4: by class, `[confirmed, refuted, no verdict]` by the verify
+    /// The sites of `sites` no edit or keep of the set holds: forced as
+    /// written (the spelling the planner computed is the written one), or
+    /// dropped later by another rule.
+    unwritten: BTreeSet<(Vec<u8>, u64, u64, String)>,
+    /// By site of `sites`, the subjects of the edits that hold it: the units
+    /// its refusal would have pinned directly (the stayers it roots are these
+    /// and what their pins carry).
+    subjects: BTreeMap<(Vec<u8>, u64, u64, String), u64>,
+    /// J4: by site, 0 confirmed, 1 refuted or 2 no verdict by the verify
     /// reading of the round's image (`publication::forced_verdicts`).
-    verdicts: Option<BTreeMap<String, [u64; 3]>>,
+    verdicts: Option<BTreeMap<(Vec<u8>, u64, u64, String), usize>>,
     /// J2: the readers the round's gate refuted as a unit, with their main
     /// file and the forced edits they took down.
     refuted_units: Vec<(Digest, Vec<u8>, u64)>,
@@ -202,6 +210,20 @@ fn forced_census(set: &EditSet) -> Forced {
         .map(|e| (e.file, e.at))
         .chain(set.insertions.kept.iter().map(|k| (k.file, k.at)))
         .collect();
+    // A forced pair's note is at its directive's `;`, the insertion's token.
+    let tokens: BTreeSet<(u64, u64, u64)> =
+        set.insertions.edits.iter().map(|e| (e.file, e.token.lo, e.token.hi)).collect();
+    let subjects = |file: u64, lo: u64, hi: u64| -> u64 {
+        let replaced = set.edits.iter().filter(|e| (e.file, e.lo, e.hi) == (file, lo, hi));
+        let inserted = set.insertions.edits.iter().filter(|e| {
+            e.file == file && ((e.token.lo, e.token.hi) == (lo, hi) || (lo == hi && e.at == lo))
+        });
+        let keys: BTreeSet<Digest> = replaced
+            .flat_map(|e| e.subjects.iter().copied())
+            .chain(inserted.flat_map(|e| e.subjects.iter().copied()))
+            .collect();
+        keys.len() as u64
+    };
     let mut out = Forced::default();
     for r in &set.reports {
         let (Some(class), Some(place)) =
@@ -211,14 +233,20 @@ fn forced_census(set: &EditSet) -> Forced {
         };
         let Place { file, lo, hi } = place;
         let held = edits.contains(&(file, lo, hi))
-            || set.kept.binary_search(&place).is_ok()
-            || (lo == hi && inserted.contains(&(file, lo)));
+            || set.kept.contains(&place)
+            || (lo == hi && inserted.contains(&(file, lo)))
+            || tokens.contains(&(file, lo, hi));
         let Some(path) = set.files.get(usize::try_from(file).unwrap_or(usize::MAX)) else {
             continue;
         };
-        if held && out.sites.insert((path.path.clone(), lo, hi, class.to_owned())) {
+        let site = (path.path.clone(), lo, hi, class.to_owned());
+        if out.sites.insert(site.clone()) {
             *out.by_class.entry(class.to_owned()).or_insert(0) += 1;
             out.places.insert((file, lo, hi));
+            out.subjects.insert(site.clone(), subjects(file, lo, hi));
+            if !held {
+                out.unwritten.insert(site);
+            }
         }
     }
     out
@@ -228,8 +256,12 @@ fn forced_census(set: &EditSet) -> Forced {
 /// verdict; null when no verify read the round's image.
 fn forced_verdicts_json(forced: &Forced) -> Value {
     forced.verdicts.as_ref().map_or(Value::Null, |verdicts| {
+        let mut by_class: BTreeMap<&str, [u64; 3]> = BTreeMap::new();
+        for ((_, _, _, class), slot) in verdicts {
+            by_class.entry(class.as_str()).or_default()[*slot] += 1;
+        }
         Value::Object(
-            verdicts
+            by_class
                 .iter()
                 .map(|(class, [confirmed, refuted, none])| {
                     let row = json_obj(vec![
@@ -237,23 +269,31 @@ fn forced_verdicts_json(forced: &Forced) -> Value {
                         ("refuted", json_u64(*refuted)),
                         ("no_verdict", json_u64(*none)),
                     ]);
-                    (class.clone(), row)
+                    ((*class).to_owned(), row)
                 })
                 .collect(),
         )
     })
 }
 
+/// The name of a forced site's verdict slot.
+const VERDICTS: [&str; 3] = ["confirmed", "refuted", "no_verdict"];
+
 fn forced_json(forced: &Forced) -> Value {
     let sites = forced
         .sites
         .iter()
-        .map(|(path, lo, hi, class)| {
+        .map(|site| {
+            let (path, lo, hi, class) = site;
+            let verdict = forced.verdicts.as_ref().and_then(|v| v.get(site));
             json_obj(vec![
                 ("class", Value::Str(class.clone())),
                 ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
                 ("lo", json_u64(*lo)),
                 ("hi", json_u64(*hi)),
+                ("verdict", verdict.map_or(Value::Null, |&slot| Value::Str(VERDICTS[slot].into()))),
+                ("subjects", json_u64(forced.subjects.get(site).copied().unwrap_or(0))),
+                ("written", Value::Bool(!forced.unwritten.contains(site))),
             ])
         })
         .collect();
@@ -271,6 +311,7 @@ fn forced_json(forced: &Forced) -> Value {
     json_obj(vec![
         ("by_class", map_to_json(&forced.by_class)),
         ("total", json_u64(forced.sites.len() as u64)),
+        ("unwritten", json_u64(forced.unwritten.len() as u64)),
         ("verdicts", forced_verdicts_json(forced)),
         ("refuted_units", Value::Array(refuted_units)),
         ("sites", Value::Array(sites)),
@@ -296,6 +337,8 @@ struct GateRecord {
     frozen_added: u64,
     /// WP-264: units made bringer holders for the next round.
     holders_added: u64,
+    /// WP-277: verify's judging parses and their second parses.
+    parses: (u64, u64),
 }
 
 /// Per-observer tracking across rounds for `--summary`.
@@ -1767,6 +1810,7 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
         verify_round: verdict.verify_round,
         unverified: verdict.unverified,
         nomination_only: verdict.nomination_only.len() as u64,
+        parses: verdict.parses,
         ..GateRecord::default()
     };
     for observer in verdict.rejected.keys() {
@@ -2956,7 +3000,7 @@ fn publication_json(gate: &GateRecord) -> Value {
         });
         Value::Array(rows.collect())
     };
-    json_obj(vec![
+    let mut fields = vec![
         ("checked", Value::Bool(gate.checked)),
         ("verify_round", json_u64(gate.verify_round)),
         ("rejected", readers(&gate.rejected)),
@@ -2966,7 +3010,12 @@ fn publication_json(gate: &GateRecord) -> Value {
         ("pins_added", json_u64(gate.pins_added)),
         ("frozen_added", json_u64(gate.frozen_added)),
         ("holders_added", json_u64(gate.holders_added)),
-    ])
+    ];
+    if slip_model::force::propose() {
+        fields.push(("verify_parses", json_u64(gate.parses.0)));
+        fields.push(("verify_reparsed", json_u64(gate.parses.1)));
+    }
+    json_obj(fields)
 }
 
 fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
@@ -2974,7 +3023,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
         Value::Array(ids.iter().map(|id| Value::Str(id.to_string())).collect())
     };
     let passes = judge.passes.iter().map(|pass| {
-        json_obj(vec![
+        let mut fields = vec![
             ("verify_round", json_u64(pass.verify_round)),
             ("verify_cpu_ns", json_u64(pass.verify_cpu_ns)),
             ("overlay", Value::Str(pass.overlay.to_string())),
@@ -2987,7 +3036,12 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
             ("m4.rq.judge.blinded", json_u64(pass.blinded)),
             ("judge_unattributed", json_u64(pass.unattributed.len() as u64)),
             ("judge_unattributed_observers", observers(&pass.unattributed)),
-        ])
+        ];
+        if slip_model::force::propose() {
+            fields.push(("judge_parses", json_u64(pass.parses.0)));
+            fields.push(("judge_reparsed", json_u64(pass.parses.1)));
+        }
+        json_obj(fields)
     });
     [
         ("m4.rq.judge.offered_refusals", json_u64(judge.offered_refusals)),
@@ -3191,9 +3245,10 @@ fn forced_summary_json(
         ("rounds", Value::Array(per_round)),
         (
             "final",
-            last.and_then(|rs| rs.forced.as_ref()).map_or(Value::Null, |f| map_to_json(&f.by_class)),
+            last.and_then(|rs| rs.forced.as_ref())
+                .map_or(Value::Null, |f| map_to_json(&f.by_class)),
         ),
-        ("placement", map_to_json(&placement.forced_classes())),
+        ("placement_refused", map_to_json(&placement.forced_classes())),
         ("no_candidate", Value::Object(floor)),
     ])
 }

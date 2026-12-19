@@ -1,0 +1,8 @@
+An opening whose closing brace sits in a conditional group (WP-277, forced proposals):
+`#ifdef EARLY } namespace root { #endif`. The rule moves root's members after keep to
+::moved; the edit forced is the cut at the reopening inside the group, so a.cpp (-DEARLY)
+reads tail as moved::tail and calls it so, while t.cpp (no flag) reads tail as root::tail
+and defines root::tail. clang++-19 -std=c++20 accepts each edited command, but the link
+fails: undefined reference to `moved::tail()`. A per-command judge cannot see it.
+Expected: verify does not accept it. Its cross-command agreement finds t.cpp stale: the
+one declaration of tail is root::tail there where the declared mapping moves it.

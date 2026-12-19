@@ -150,6 +150,8 @@ pub(super) struct Pass {
     pub unobserved: u64,
     pub blinded: u64,
     pub unattributed: BTreeSet<Digest>,
+    /// WP-277: verify's judging parses of the pass and their second parses.
+    pub parses: (u64, u64),
 }
 
 impl Pass {
@@ -387,6 +389,7 @@ impl Basis<'_> {
                 unobserved: 0,
                 blinded: 0,
                 unattributed: checked.unattributed.clone(),
+                parses: report.parses(),
             };
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
@@ -869,6 +872,7 @@ mod tests {
             unobserved: 0,
             blinded: 0,
             unattributed: BTreeSet::new(),
+            parses: (0, 0),
         };
         assert!(pass.accepted(driver.rechecked(&report, &tracks)));
 

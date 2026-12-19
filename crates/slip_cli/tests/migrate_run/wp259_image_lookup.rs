@@ -32,7 +32,8 @@ int CAT(marker_,__LINE__);
 int main() { return legacy::stay() + legacy::hold() - 7 + marker_6; }
 ";
 
-pub(super) const POLICY: &str = "stay legacy::stay()\nstay legacy::hold()\nstay legacy::later_hold()\n";
+pub(super) const POLICY: &str =
+    "stay legacy::stay()\nstay legacy::hold()\nstay legacy::later_hold()\n";
 
 pub(super) const CLASS: &str = "spell_rejected:admit_image_lookup_failed";
 

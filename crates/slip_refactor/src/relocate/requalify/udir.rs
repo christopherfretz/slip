@@ -183,6 +183,9 @@ pub(super) struct Image {
     pub(super) withheld: AfterImage,
     pub(super) demoted: AfterImage,
     pub(super) sites: DirectiveSites,
+    /// WP-277: the pairs of `set` written under forced proposals where the
+    /// old leg's rule would refuse them, with that rule.
+    pub(super) forced: HashMap<DeclId, VisibilityArm>,
 }
 
 /// What [`after_image`] read, for the counters.
@@ -926,6 +929,7 @@ fn projected_pairs(
     withheld: &AfterImage,
     fallen: &HashSet<DeclId>,
     absent_fallen: &mut Vec<(DeclId, Vec<Vec<u8>>)>,
+    forced: &mut HashMap<DeclId, VisibilityArm>,
 ) -> bool {
     let ([old_root], [new_root]) = (rule.from.as_slice(), rule.to.as_slice()) else { return false };
     let (Ok(old_root), Ok(new_root)) =
@@ -1002,9 +1006,22 @@ fn projected_pairs(
             })
         };
         let arm = OldLeg::arm(known.as_ref());
-        *applied = if let Some(OldLeg::Absent { range, renamed }) = known
-            && let Some(edit) = retarget(range, renamed)
+        let retargeted = if let Some(OldLeg::Absent { range, renamed }) = known {
+            retarget(range, renamed)
+        } else {
+            None
+        };
+        // WP-277: under forced proposals a pair the old leg's rule refuses,
+        // and no retarget replaces, is written as the planner paired it.
+        if retargeted.is_none()
+            && unit
+                .real_path(*file)
+                .is_some_and(|path| slip_model::force::forces(path, *semi_lo, *at))
         {
+            forced.insert(directive, arm);
+            continue;
+        }
+        *applied = if let Some(edit) = retargeted {
             Applied { after: DirectiveAfter::Retarget, edit }
         } else {
             let edit = UdirEdit::RefuseVisibility {
@@ -1069,6 +1086,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     let mut demoted = AfterImage::new();
     let mut projected = false;
     let mut absent_fallen = Vec::new();
+    let mut forced = HashMap::new();
     loop {
         let decisions = set
             .iter()
@@ -1122,6 +1140,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                     &withheld,
                     &fallen,
                     &mut absent_fallen,
+                    &mut forced,
                 ) {
                     continue;
                 }
@@ -1145,7 +1164,8 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                         .count() as u64,
                 ),
             ];
-            return Ok((classifier, out, Image { set, withheld, demoted, sites }, counters));
+            let image = Image { set, withheld, demoted, sites, forced };
+            return Ok((classifier, out, image, counters));
         }
     }
 }

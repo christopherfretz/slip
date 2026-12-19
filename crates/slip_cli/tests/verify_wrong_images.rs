@@ -1143,6 +1143,19 @@ wrong_images! {
     // the moved entity in the old namespace.
     wp277_cut_unread_arm => "wp277/cut-unread-arm";
     wp277_cut_unread_arm_right => "wp277/cut-unread-arm-right";
+    // WP-277: a nested split (legacy::moved to acme::moved) hides ::moved for an
+    // untouched `moved::x()` in acme read only by the -DV command, whose
+    // post-image does not compile. Expected: not accepted (the broken
+    // reference is not an edited site; the gate refutes the reader as a unit).
+    wp277_hidden_by_nested_split => "wp277/hidden-by-nested-split";
+    wp277_hidden_by_nested_split_right => "wp277/hidden-by-nested-split-right";
+    // WP-277: a cut forced at a reopening inside `#ifdef EARLY } namespace root
+    // { #endif`. Each command compiles; the link fails (undefined
+    // `moved::tail()`). Expected: not accepted, since the one declaration of
+    // tail is two entities across the commands. If verify accepted it, a
+    // per-command judge would publish a wrong answer.
+    wp277_cut_in_closing_group => "wp277/cut-in-closing-group";
+    wp277_cut_in_closing_group_right => "wp277/cut-in-closing-group-right";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):

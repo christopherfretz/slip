@@ -57,10 +57,7 @@ pub(crate) struct SiteOut {
 fn kept_by_force(reason: Reason) -> bool {
     matches!(
         reason,
-        Reason::MacroBody
-            | Reason::DirectiveVisibilityUnknown
-            | Reason::Rebuilt
-            | Reason::Crossing
+        Reason::MacroBody | Reason::DirectiveVisibilityUnknown | Reason::Rebuilt | Reason::Crossing
     )
 }
 

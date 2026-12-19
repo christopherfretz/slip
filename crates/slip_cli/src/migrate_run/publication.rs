@@ -106,6 +106,9 @@ pub(super) struct Verdict {
     /// the forced sites ([`forced_verdicts`]).
     pub reads: BTreeMap<Digest, BTreeSet<usize>>,
     pub verified: BTreeSet<Digest>,
+    /// WP-277: verify's post-image parses (one per reader read) and their
+    /// second parses (`verify.reparsed`).
+    pub parses: (u64, u64),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -255,23 +258,24 @@ pub(super) fn verdict_of(
         unverified,
         reads,
         verified,
+        parses: report.parses(),
     }
 }
 
-/// WP-277 (J4): the forced sites of `set` by class, each `[confirmed,
-/// refuted, no verdict]` by verify's reading `verdict` of its image
-/// `overlay`. A site is refuted when a reader of its file was rejected,
-/// confirmed when none was and one was verified, and has no verdict when
-/// no checked reader read its file (a site whose bytes did not change has
-/// none: verify reads only the overlay's files).
+/// WP-277 (J4): the forced sites of `set`, each 0 (confirmed), 1 (refuted)
+/// or 2 (no verdict) by verify's reading `verdict` of its image `overlay`.
+/// A site is refuted when a reader of its file was rejected, confirmed when
+/// none was and one was verified, and has no verdict when no checked reader
+/// read its file (a site whose bytes did not change has none: verify reads
+/// only the overlay's files).
 pub(super) fn forced_verdicts(
     set: &EditSet,
     overlay: &Overlay,
     verdict: &Verdict,
-) -> BTreeMap<String, [u64; 3]> {
-    let mut out: BTreeMap<String, [u64; 3]> = BTreeMap::new();
-    for (path, _, _, class) in super::forced_census(set).sites {
-        let index = overlay.files.iter().position(|f| f.path == path);
+) -> BTreeMap<(Vec<u8>, u64, u64, String), usize> {
+    let mut out = BTreeMap::new();
+    for site in super::forced_census(set).sites {
+        let index = overlay.files.iter().position(|f| f.path == site.0);
         let readers =
             verdict.reads.iter().filter(|(_, read)| index.is_some_and(|i| read.contains(&i)));
         let (mut rejected, mut verified) = (false, false);
@@ -286,7 +290,7 @@ pub(super) fn forced_verdicts(
         } else {
             2
         };
-        out.entry(class).or_default()[slot] += 1;
+        out.insert(site, slot);
     }
     out
 }
@@ -361,9 +365,24 @@ pub(super) fn repairs(
             let refuted: Vec<&Edit> = edits_in(set, overlay, &rejection.files)
                 .filter(|edit| forced.contains(&(edit.file, edit.lo, edit.hi)))
                 .collect();
-            let under = open(&mut refuted.iter().copied());
+            let mut under = open(&mut refuted.iter().copied());
+            // A forced pair: its note is at its directive's `;`.
+            let indices = set_indices(set, overlay, &rejection.files);
+            let pairs: Vec<_> = set
+                .insertions
+                .edits
+                .iter()
+                .filter(|e| indices.contains(&e.file))
+                .filter(|e| forced.contains(&(e.file, e.token.lo, e.token.hi)))
+                .collect();
+            under.extend(
+                pairs
+                    .iter()
+                    .flat_map(|e| e.subjects.iter().copied())
+                    .filter(|key| !adopted.contains(key) && stay_set.get(key).is_none()),
+            );
             if !under.is_empty() {
-                out.forced_units.insert(*observer, refuted.len() as u64);
+                out.forced_units.insert(*observer, (refuted.len() + pairs.len()) as u64);
                 out.pins.extend(under);
                 continue;
             }
@@ -425,13 +444,18 @@ fn edits_in<'a>(
     overlay: &Overlay,
     files: &BTreeSet<usize>,
 ) -> impl Iterator<Item = &'a Edit> {
-    let indices: BTreeSet<u64> = files
+    let indices = set_indices(set, overlay, files);
+    set.edits.iter().filter(move |edit| indices.contains(&edit.file))
+}
+
+/// The set's file indices of the overlay files `files`.
+fn set_indices(set: &EditSet, overlay: &Overlay, files: &BTreeSet<usize>) -> BTreeSet<u64> {
+    files
         .iter()
         .filter_map(|&file| overlay.files.get(file))
         .filter_map(|file| set.files.iter().position(|f| f.path == file.path))
         .map(|index| index as u64)
-        .collect();
-    set.edits.iter().filter(move |edit| indices.contains(&edit.file))
+        .collect()
 }
 
 #[cfg(test)]

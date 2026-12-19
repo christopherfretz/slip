@@ -16,13 +16,13 @@ use super::{
 /// and closes a namespace through one macro name, so a command that takes it
 /// reads the namespace `legacy` at the same tokens, but fleet scope refuses
 /// every cut after it in that command.
-pub(super) const SCOPE_ARM: &str = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+const SCOPE_ARM: &str = "#ifdef A6_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
                          #define WRAP }\nWRAP\n#endif\n";
 
-pub(super) const LEGACY: &str = "namespace legacy {\ninline int move() { return 1; }\n\
+const LEGACY: &str = "namespace legacy {\ninline int move() { return 1; }\n\
                       inline int stay() { return 2; }\ninline int other() { return 3; }\n}\n";
 
-pub(super) const USES: &str = "{ return legacy::move() + legacy::stay() + legacy::other(); }\n";
+const USES: &str = "{ return legacy::move() + legacy::stay() + legacy::other(); }\n";
 
 pub(super) struct Run {
     pub(super) report: Value,
@@ -139,7 +139,7 @@ fn used_a8(report: &Value) -> bool {
     })
 }
 
-pub(super) fn moved(patch: &str) -> bool {
+fn moved(patch: &str) -> bool {
     patch.contains("+namespace acme {") && patch.contains("acme::move()")
 }
 

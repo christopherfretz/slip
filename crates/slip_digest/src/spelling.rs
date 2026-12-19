@@ -1405,7 +1405,8 @@ impl Check<'_, '_> {
         use slip_kiln::kiln::ast::types::Nns;
         let ast = self.input.ast;
         let ns = self.keys.entity(ns);
-        let mut answer: Option<Option<Vec<DeclId>>> = None;
+        let mut answer = None;
+        let mut answered = false;
         for i in 1..=ast.exprs.len() {
             let e = ExprId::new(u32::try_from(i).ok()?);
             let n = ast.exprs.get(e);
@@ -1425,14 +1426,14 @@ impl Check<'_, '_> {
                 if !slip_model::force::propose() {
                     return found;
                 }
-                match &answer {
-                    None => answer = Some(found),
-                    Some(first) if *first != found => return None,
-                    Some(_) => {}
+                if !answered {
+                    (answer, answered) = (found, true);
+                } else if answer != found {
+                    return None;
                 }
             }
         }
-        answer.flatten()
+        answer
     }
 
     /// The key of `origin` under the rules, or `None` when it has none or

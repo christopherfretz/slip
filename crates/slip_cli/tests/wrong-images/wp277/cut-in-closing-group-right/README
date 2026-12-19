@@ -1,0 +1,3 @@
+The control of cut-in-closing-group: the cut after the conditional group, so both
+commands read tail as moved::tail; t.cpp defines moved::tail. clang++-19 accepts both
+commands and the link succeeds. Expected: verify accepts it.

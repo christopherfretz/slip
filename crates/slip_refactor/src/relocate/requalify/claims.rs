@@ -503,7 +503,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         classifier,
         rows,
         dtor_conflicts,
-        udir::Image { set: after_image, withheld, demoted, sites: dir_sites },
+        udir::Image { set: after_image, withheld, demoted, sites: dir_sites, forced: dir_forced },
         udir_counters,
         mut claims,
         notes,
@@ -1035,11 +1035,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             let mut forced = None;
                             if let Err(why) = &planned
                                 && files(file).is_some_and(|f| {
-                                    slip_model::force::forces(
-                                        &f.path,
-                                        u64::from(lo),
-                                        u64::from(hi),
-                                    )
+                                    slip_model::force::forces(&f.path, u64::from(lo), u64::from(hi))
                                 })
                             {
                                 let why = *why;
@@ -1064,9 +1060,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 ));
                             }
                             match planned {
-                                _ if forced.as_ref().is_some_and(|(_, keep)| *keep) => {
-                                    Stance::Keep
-                                }
+                                _ if forced.as_ref().is_some_and(|(_, keep)| *keep) => Stance::Keep,
                                 Ok(spell::Spelled::Replace(s)) if forced.is_some() => {
                                     Stance::Replace {
                                         pieces: s.pieces,
@@ -1866,6 +1860,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
     write_directive_edits(image, (&rooted_via, &fallen_unseen), builder, files, &mut counters)?;
+    write_forced_pair_notes(&after_image, &dir_forced, builder);
     udir::refuse_unwritten_moved_targets(
         unit,
         rule,
@@ -2025,6 +2020,25 @@ fn write_directive_edits(
         }
     }
     write_kept_pairs((withheld, demoted, sites), fallen_unseen, builder, files, counters)
+}
+
+/// WP-277: the forced note of each pair written under forced proposals where
+/// the old leg's rule would refuse it (`directive_visibility_unknown`), at
+/// the directive's `;`, the range its refusal would take.
+fn write_forced_pair_notes(
+    after_image: &udir::AfterImage,
+    forced: &HashMap<DeclId, udir::VisibilityArm>,
+    builder: &mut MigrateClaimBuilder,
+) {
+    for (d, arm) in forced {
+        if let Some(udir::Applied {
+            edit: udir::UdirEdit::Pair { file, at, semi_lo, .. }, ..
+        }) = after_image.get(d)
+        {
+            let class = format!("{}:{}", Reason::DirectiveVisibilityUnknown.name(), arm.name());
+            builder.push_note(*file, *semi_lo, *at, slip_model::force::note(&class));
+        }
+    }
 }
 
 /// WP-351/361: a `keep` at the insertion site of each pair this unit withholds
