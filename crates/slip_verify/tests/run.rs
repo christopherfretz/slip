@@ -32,6 +32,8 @@ mod first_error;
 mod migration;
 #[path = "run/residue.rs"]
 mod residue;
+#[path = "run/zz_review_288.rs"]
+mod zz_review_288;
 
 // ---------------------------------------------------------------------------
 // Helpers
