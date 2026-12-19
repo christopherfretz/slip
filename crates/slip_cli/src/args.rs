@@ -78,6 +78,12 @@ pub const DEFAULT_STORE: &str = ".slip";
 /// `--worker-jobs` by default (§5.2).
 pub const DEFAULT_WORKER_JOBS: u64 = 1;
 
+/// `--worker-jobs` by default for `map --transform` (§5.2, WP-092 rule 3):
+/// each worker compiles the transform once, for its first job, so a worker
+/// that serves one job pays the whole compile. Provisional until WP-093
+/// has measured compile time per worker and memory growth across jobs.
+pub const DEFAULT_SCRIPT_WORKER_JOBS: u64 = 16;
+
 /// `--worker-stack` by default (§5.2): 1 GiB.
 pub const DEFAULT_WORKER_STACK: u64 = 1 << 30;
 
@@ -1283,7 +1289,11 @@ fn parse_map(args: &[OsString]) -> Result<Invocation, UsageError> {
     };
     let options = values.transform_options()?;
     needs_owned(&options, "map")?;
-    Ok(Invocation::Map(MapArgs { source, transform, options, run: values.run()? }))
+    let mut run = values.run()?;
+    if matches!(transform, MapTransform::Script { .. }) && values.one("--worker-jobs").is_none() {
+        run.worker_jobs = DEFAULT_SCRIPT_WORKER_JOBS;
+    }
+    Ok(Invocation::Map(MapArgs { source, transform, options, run }))
 }
 
 fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {

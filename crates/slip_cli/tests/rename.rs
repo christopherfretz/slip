@@ -490,12 +490,13 @@ fn s10_usage_errors() {
     assert_eq!(out.code(), Some(2), "{out:?}");
     assert!(out.stderr.contains("needs `--owned`"), "{out:?}");
     assert!(!t.path("store").exists(), "no store was made");
+    // §10.1 step 2 (WP-092): a transform that cannot be loaded (here, a
+    // relative path) stops `map` with the error of `api.md` §12, before
+    // the store is opened.
     let out = t.slip(&["map", "--plan", "abcd", "--transform", "x.cpp", "--owned", "src"]);
-    assert_eq!(out.code(), Some(2), "{out:?}");
-    assert!(
-        out.stderr.starts_with("slip: map: --transform needs a slip built with slip_script\n"),
-        "{out:?}"
-    );
+    assert_eq!(out.code(), Some(3), "{out:?}");
+    assert!(out.stderr.starts_with("slip: map: transform-option: "), "{out:?}");
+    assert!(out.stderr.contains("the path is not absolute"), "{out:?}");
     assert!(!t.path("store").exists(), "no store was made");
 }
 

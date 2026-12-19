@@ -441,9 +441,10 @@ fn s8_5_map_without_a_transform_is_m1s() {
 }
 
 // spec/edits.md §8.1: a unit with an error has no `edits`; a script
-// request fails the job with the message of WP-074 (WP-092 not landed);
-// a request whose file is not its content id, or that is not in the
-// store, fails the job.
+// request whose transform the worker cannot load fails the job (WP-092:
+// the coordinator loaded it before any worker started, so this is the
+// worker's failure, not a failed run); a request whose file is not its
+// content id, or that is not in the store, fails the job.
 #[test]
 fn s8_1_map_refusals() {
     let tree = Tree::new("map-refuse");
@@ -471,18 +472,15 @@ fn s8_1_map_refusals() {
     };
     let script_id = tree.store.publish_object(Object::Transform, &script.to_bytes()).unwrap();
     let a = tree.observer("a.cpp");
-    assert_eq!(
-        tree.map(&a, Some(script_id)).unwrap_err(),
-        "a script transform needs a worker built with slip_script"
-    );
+    let cannot_load = "internal error: the worker cannot load the transform the coordinator loaded";
+    let e = tree.map(&a, Some(script_id)).unwrap_err();
+    assert!(e.starts_with(cannot_load), "{e}");
     // Refused before anything is parsed (review R11): an observer whose
     // main file is not there gets the refusal, not the parse's
     // `diagnosed` shard, which a refusal after the parse would leave.
     let nowhere = observer_of(&tree.subject, "nowhere.cpp", 10);
-    assert_eq!(
-        tree.map(&nowhere, Some(script_id)).unwrap_err(),
-        "a script transform needs a worker built with slip_script"
-    );
+    let e = tree.map(&nowhere, Some(script_id)).unwrap_err();
+    assert!(e.starts_with(cannot_load), "{e}");
     assert_ne!(tree.map(&nowhere, None).unwrap().outcome.status, Status::Ok);
 
     // Another request's bytes under this id.

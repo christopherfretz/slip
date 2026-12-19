@@ -34,6 +34,7 @@ pub mod migrate;
 pub mod migrate_plot;
 pub mod rename;
 pub mod rows;
+pub mod script;
 pub mod support_tests;
 pub mod survey;
 pub mod target_tests;
@@ -735,6 +736,9 @@ pub fn main(repo: &Path, args: &[String]) -> ExitCode {
     }
     if args.first().map(String::as_str) == Some("migrate-plot") {
         return migrate_plot::main(repo, &args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("script") {
+        return script::main(repo, &args[1..]);
     }
     if args.first().map(String::as_str) == Some("support-tests") {
         return support_tests::main(repo, &args[1..]);

@@ -732,7 +732,7 @@ fn failed(
 }
 
 /// The name of a status (§3.5 rule 1).
-fn status_name(status: u8) -> String {
+pub fn status_name(status: u8) -> String {
     let errc = [
         Errc::InvalidHandle,
         Errc::WrongKind,

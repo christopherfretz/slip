@@ -23,6 +23,11 @@ commands:
          [--slip <path>] [--verify-timeout <seconds>] [--keep]
                                                end-to-end namespace migration on a corpus (§6.6)
   corpus migrate-plot <corpus>                 render migration convergence history (§6.6)
+  corpus script <target> --transform <file.cpp> [--transform-arg <option>]… [--build] [--keep]
+         [-j <n>] [--worker-jobs <n>] [--slip <path>] [--test-timeout <seconds>] [--fresh-baseline]
+                                               a constexpr transform over a target's selection:
+                                               map, reduce, check, apply; with --build, the
+                                               clang build and tests (WP-092)
   corpus support-tests llvm --from <ns> --to <ns> [--work <dir>] [--slip <path>] [-j <n>]
          [--max-rounds <n>] [--verify-timeout <seconds>] [--test-timeout <seconds>] [--keep]
                                                build and run SupportTests before and after
