@@ -27,6 +27,7 @@ finding derived_changed 1003000000000000 observers 1 app::S<int>
 finding indeterminate 1004000000000000 observers 1 app::g()
   first /src/app/other.cpp
 findings 6 total, 5 listed, 4 group(s)
+cause - groups 1 observers 1 pre_equals_post 0
 exemption changed 1021000000000000 observers 2
 exemption created 1022000000000000 observers 1
 exemption removed 1021000000000000 observers 2

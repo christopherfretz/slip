@@ -1305,6 +1305,7 @@ fn execute_run(
     let mut verify_verdicts: BTreeMap<String, VerifyVerdict> = BTreeMap::new();
     let mut verify_rss = RssPeaks::default();
     let mut kept: Option<KeptCounts> = None;
+    let mut verify_cause_totals: Option<VerifyCauses> = None;
     let has_residue = !summary.residue.sites.is_empty();
     let has_judge_sites = summary.certified_sites > 0;
     if (!judged_units.is_empty() || ((has_residue || has_judge_sites) && !opts.plan_only))
@@ -1471,6 +1472,7 @@ fn execute_run(
                     .retain(|id, verdict| judged.contains(id.as_str()) || verdict.is_residue());
             }
             kept = Some(asked::kept_counts(&report)?);
+            verify_cause_totals = Some(verify_causes(&report)?);
             break;
         }
         if has_residue
@@ -1613,6 +1615,11 @@ fn execute_run(
     if totals.unjudged > 0 {
         say(out, &format!("unjudged={} (plan only: no judge ran)", totals.unjudged));
     }
+    if let Some(c) = &verify_cause_totals {
+        for line in verify_causes_lines(c) {
+            say(out, &line);
+        }
+    }
     let residue_fields = if opts.residue_budget > 0 {
         say(
             out,
@@ -1709,6 +1716,7 @@ fn execute_run(
         ("policy", policy.as_ref().map_or(Value::Null, |(p, _)| p.clone())),
         ("witnesses", witnesses.as_deref().map_or(Value::Null, asked::witnesses_json)),
         ("kept", kept.as_ref().map_or(Value::Null, asked::kept_json)),
+        ("verify_causes", verify_cause_totals.as_ref().map_or(Value::Null, verify_causes_json)),
         ("moved_pct", summary.pins.moved_pct().map_or(Value::Null, Value::Float)),
         (
             "unobserved_files",
@@ -1874,6 +1882,9 @@ fn execute_run(
         witnesses.as_deref(),
         kept.as_ref(),
     ));
+    if let Some(c) = &verify_cause_totals {
+        history.push(("verify_causes", verify_causes_json(c)));
+    }
 
     if fold_failed {
         say(out, "corpus migrate: FAILED (fold_error)");
@@ -1889,6 +1900,146 @@ fn execute_run(
         say(out, "corpus migrate: ok");
     }
     Ok((!matches!(status, "error" | "vacuous"), history))
+}
+
+/// One line of the verify report's `causes` table (`spec/verify.md` §7.1,
+/// WP-279): a cause (`None`: groups no shard names a cause for), its
+/// groups, observers and groups with `pre` equal to `post`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CauseTotal {
+    pub cause: Option<String>,
+    pub groups: u64,
+    pub observers: u64,
+    pub pre_equals_post: u64,
+}
+
+/// One line of the verify report's `not_waived` (`spec/verify.md` §7.1,
+/// WP-279).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotWaivedTotal {
+    pub rule: String,
+    pub cause: String,
+    pub kind: String,
+    pub observers: u64,
+    pub keys: u64,
+}
+
+/// What a corpus run prints of the verify report's causes (WP-279).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VerifyCauses {
+    pub causes: Vec<CauseTotal>,
+    pub not_waived: Vec<NotWaivedTotal>,
+}
+
+/// The verify report's `causes` and `not_waived` (`spec/verify.md` §7.1,
+/// WP-279), each empty when the report has none.
+///
+/// # Errors
+///
+/// A member that is not the shape §7.1 gives.
+pub fn verify_causes(report: &Value) -> Result<VerifyCauses, String> {
+    let rows = |name: &str| -> Result<&[Value], String> {
+        match get_field(report, name) {
+            None => Ok(&[]),
+            Some(v) => members(v).ok_or_else(|| format!("verify report `{name}` is not an array")),
+        }
+    };
+    let num = |row: &Value, name: &str, k: &str| {
+        get_u64(row, k).ok_or_else(|| format!("verify report `{name}` row without `{k}`"))
+    };
+    let text = |row: &Value, name: &str, k: &str| {
+        get_str(row, k)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("verify report `{name}` row without `{k}`"))
+    };
+    let mut out = VerifyCauses::default();
+    for row in rows("causes")? {
+        let cause = match get_field(row, "cause") {
+            Some(Value::Null) => None,
+            _ => Some(text(row, "causes", "cause")?),
+        };
+        out.causes.push(CauseTotal {
+            cause,
+            groups: num(row, "causes", "groups")?,
+            observers: num(row, "causes", "observers")?,
+            pre_equals_post: num(row, "causes", "pre_equals_post")?,
+        });
+    }
+    for row in rows("not_waived")? {
+        out.not_waived.push(NotWaivedTotal {
+            rule: text(row, "not_waived", "rule")?,
+            cause: text(row, "not_waived", "cause")?,
+            kind: text(row, "not_waived", "kind")?,
+            observers: num(row, "not_waived", "observers")?,
+            keys: num(row, "not_waived", "keys")?,
+        });
+    }
+    Ok(out)
+}
+
+/// The result's and history's `verify_causes` object (WP-279).
+pub fn verify_causes_json(c: &VerifyCauses) -> Value {
+    let causes = c
+        .causes
+        .iter()
+        .map(|t| {
+            Value::Object(vec![
+                ("cause".to_owned(), t.cause.clone().map_or(Value::Null, Value::Str)),
+                ("groups".to_owned(), u64_val(t.groups)),
+                ("observers".to_owned(), u64_val(t.observers)),
+                ("pre_equals_post".to_owned(), u64_val(t.pre_equals_post)),
+            ])
+        })
+        .collect();
+    let not_waived = c
+        .not_waived
+        .iter()
+        .map(|t| {
+            Value::Object(vec![
+                ("rule".to_owned(), Value::Str(t.rule.clone())),
+                ("cause".to_owned(), Value::Str(t.cause.clone())),
+                ("kind".to_owned(), Value::Str(t.kind.clone())),
+                ("observers".to_owned(), u64_val(t.observers)),
+                ("keys".to_owned(), u64_val(t.keys)),
+            ])
+        })
+        .collect();
+    Value::Object(vec![
+        ("causes".to_owned(), Value::Array(causes)),
+        ("not_waived".to_owned(), Value::Array(not_waived)),
+    ])
+}
+
+/// The corpus line's per-cause totals (WP-279): one line for the causes
+/// of the indeterminate groups, `<cause>=<groups>/<observers>/<pre_equals_post>`
+/// in the report's order (`-` for groups no shard names a cause for), and
+/// one for what the tier did not waive, `<rule> <cause> <kind>=<observers>/<keys>`;
+/// each only when not empty.
+pub fn verify_causes_lines(c: &VerifyCauses) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !c.causes.is_empty() {
+        let parts: Vec<String> = c
+            .causes
+            .iter()
+            .map(|t| {
+                let cause = t.cause.as_deref().unwrap_or("-");
+                format!("{cause}={}/{}/{}", t.groups, t.observers, t.pre_equals_post)
+            })
+            .collect();
+        lines.push(format!(
+            "verify causes (groups/observers/pre_equals_post): {}",
+            parts.join("; ")
+        ));
+    }
+    if !c.not_waived.is_empty() {
+        let parts: Vec<String> = c
+            .not_waived
+            .iter()
+            .map(|t| format!("{} {} {}={}/{}", t.rule, t.cause, t.kind, t.observers, t.keys))
+            .collect();
+        lines.push(format!("verify not_waived (observers/keys): {}", parts.join("; ")));
+    }
+    lines
 }
 
 /// WP-404: `moved %` with its counts, `32.3%(916/2840)`, or `-` with no units.

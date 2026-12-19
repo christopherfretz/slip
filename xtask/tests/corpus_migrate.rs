@@ -6935,3 +6935,38 @@ fn target_run_with_static_closure_target_links_whole_archive_and_catches_undefin
     assert!(err3.contains("the baseline did not build and run cleanly"), "{err3}\n{t3}");
     assert!(!t3.contains("baseline: cached as"), "{t3}");
 }
+
+/// WP-279: the corpus line's per-cause totals come from the verify
+/// report's `causes` and `not_waived` (`spec/verify.md` §7.1), in the
+/// report's order, `-` for groups no shard names a cause for; a report
+/// without them prints nothing, and a malformed one is an error.
+#[test]
+fn wp279_verify_causes_lines_and_json() {
+    let report = json::parse(
+        br#"{"causes": [
+            {"cause": "unaccounted substitution/unaccounted", "groups": 284, "observers": 4, "pre_equals_post": 284},
+            {"cause": null, "groups": 2, "observers": 1, "pre_equals_post": 0}
+        ], "not_waived": [
+            {"rule": "r3", "cause": "unaccounted spelling/decltype", "kind": "alias", "observers": 4, "keys": 4}
+        ]}"#,
+    )
+    .unwrap();
+    let c = migrate::verify_causes(&report).unwrap();
+    assert_eq!(c.causes.len(), 2);
+    assert_eq!(c.causes[1].cause, None);
+    assert_eq!(
+        migrate::verify_causes_lines(&c),
+        [
+            "verify causes (groups/observers/pre_equals_post): \
+             unaccounted substitution/unaccounted=284/4/284; -=2/1/0",
+            "verify not_waived (observers/keys): r3 unaccounted spelling/decltype alias=4/4",
+        ]
+    );
+    let j = migrate::verify_causes_json(&c);
+    assert_eq!(migrate::verify_causes(&j).unwrap(), c);
+    let none = migrate::verify_causes(&json::parse(b"{}").unwrap()).unwrap();
+    assert!(migrate::verify_causes_lines(&none).is_empty());
+    for bad in [&br#"{"causes": 1}"#[..], br#"{"not_waived": [{"rule": "r3"}]}"#] {
+        assert!(migrate::verify_causes(&json::parse(bad).unwrap()).is_err());
+    }
+}

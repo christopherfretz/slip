@@ -14,10 +14,11 @@ use super::common::{
     read_list, read_record, read_str, read_uv,
 };
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, by_outcome, cmdline_skipped,
-    consulted, digests, edits, existing_use, facts, found, insertions, made_by, names, negatives,
-    open, owned_lists, ownership, ownership_pending, pins, read_container, read_only_cuts,
-    rebuilt_use, relaxed, render_container, seal, spellings, token_use, verdict, watched,
+    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, by_outcome, causes,
+    cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
+    names, negatives, open, owned_lists, ownership, ownership_pending, pins, read_container,
+    read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings, token_use, verdict,
+    watched,
 };
 
 const HEADER: u64 = 1;
@@ -49,6 +50,7 @@ const PINS: u64 = pins::SHARD_ID;
 const CMDLINE_SKIPPED: u64 = cmdline_skipped::ID;
 const READ_ONLY_CUTS: u64 = read_only_cuts::ID;
 const MADE_BY: u64 = made_by::ID;
+const CAUSES: u64 = causes::ID;
 const BY_OUTCOME: u64 = by_outcome::ID;
 const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 
@@ -93,6 +95,7 @@ enum Loc {
     ReadOnlyCuts(read_only_cuts::Loc),
     MadeBy(made_by::Loc),
     ByOutcome(by_outcome::Loc),
+    Causes(causes::Loc),
 }
 
 impl Loc {
@@ -129,6 +132,7 @@ impl Loc {
             Loc::ReadOnlyCuts(l) => l.path(),
             Loc::MadeBy(l) => l.path(),
             Loc::ByOutcome(l) => l.path(),
+            Loc::Causes(l) => l.path(),
         }
     }
 }
@@ -350,6 +354,10 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     if let Some((l, what)) = made_by::violation(s) {
         return Some((Loc::MadeBy(l), what));
     }
+    // `causes`, id 66 (ignorable; WP-279): last.
+    if let Some((l, what)) = causes::violation(s) {
+        return Some((Loc::Causes(l), what));
+    }
     None
 }
 
@@ -441,6 +449,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         ),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
+        (CAUSES, section(s.causes.as_ref(), causes::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -498,6 +507,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             INCOMPLETE,
             READ_ONLY_CUTS,
             MADE_BY,
+            CAUSES,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -536,6 +546,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         incomplete_sec,
         read_only_cuts,
         made_by,
+        causes_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -804,6 +815,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (causes, causes_at) = match causes_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = causes::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -837,6 +856,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         read_only_cuts,
         made_by,
         by_outcome,
+        causes,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -945,6 +965,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a by_outcome violation without by_outcome"),
                 |o| o.of(l),
             ),
+            Loc::Causes(l) => causes_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a causes violation without causes"), |o| o.of(l)),
         };
         return Err(malformed(at, what));
     }
@@ -954,7 +977,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 31] = [
+const SECTION_NAMES: [SectionName; 32] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -986,6 +1009,7 @@ const SECTION_NAMES: [SectionName; 31] = [
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
+    SectionName { id: CAUSES, name: "causes", required: false },
 ];
 
 #[allow(
@@ -1104,6 +1128,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.made_by {
         sections.push(("made_by", made_by::render(x)));
     }
+    if let Some(x) = &s.causes {
+        sections.push(("causes", causes::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
 
@@ -1146,6 +1173,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         incomplete_sec,
         read_only_cuts,
         made_by,
+        causes_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1247,6 +1275,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let made_by = made_by.map(|v| made_by::read(v, &sections.key("made_by"))).transpose()?;
     let by_outcome =
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
+    let causes = causes_sec.map(|v| causes::read(v, &sections.key("causes"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -1280,6 +1309,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         read_only_cuts,
         made_by,
         by_outcome,
+        causes,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
