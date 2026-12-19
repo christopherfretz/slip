@@ -64,6 +64,8 @@ pub struct MigratePlanWorker {
     pub transform_id: Digest,
     pub sites_dir: Option<std::path::PathBuf>,
     pub judge_sites: bool,
+    /// The refusal-chain census (`spec/harness.md` §6.6).
+    pub census: bool,
     placement: Option<placement::Pass>,
     fact_placement: Option<placement::Pass>,
 }
@@ -938,7 +940,7 @@ fn map_shard_migrate_plan(
                         Ok::<_, String>((digest_out, obs_facts))
                     })
                     .transpose()?;
-                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_judge_sites(
+                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_census(
                     unit,
                     rule,
                     ownership,
@@ -947,6 +949,7 @@ fn map_shard_migrate_plan(
                     &part_loader,
                     &classify_path,
                     mp.judge_sites,
+                    mp.census,
                 )?;
                 Ok::<_, String>(
                     facts.map(|(digest_out, obs_facts)| (digest_out, obs_facts, plan, rq)),
@@ -1019,7 +1022,9 @@ fn map_shard_migrate_plan(
             let judge = mp
                 .judge_sites
                 .then(|| ("judge", crate::migrate_run::judge_sites::encode(&plan.judge_sites)));
-            for (kind, encoded) in std::iter::once(regular).chain(judge) {
+            let census =
+                mp.census.then(|| ("chains", slip_refactor::relocate::chains::encode(&rq.chains)));
+            for (kind, encoded) in std::iter::once(regular).chain(judge).chain(census) {
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
                 let dst = dir.join(format!("{}.{kind}", observer.id));
                 std::fs::write(&tmp, &encoded)
@@ -1251,6 +1256,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
                 transform_id,
                 sites_dir: args.migrate_sites_dir.clone(),
                 judge_sites: args.migrate_judge_sites,
+                census: args.migrate_census,
                 placement,
                 fact_placement,
             }),

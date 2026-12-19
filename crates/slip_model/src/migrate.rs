@@ -4956,6 +4956,16 @@ impl<'a, L: BasisPartLoader> BasisLookup<'a, L> {
         self.root.extension(kind)
     }
 
+    /// Runs `f` with the lookups it makes left out of the consulted set: for an
+    /// observer that reads the basis beside the plan (the refusal-chain census,
+    /// `spec/harness.md` §6.6) and must not change what the plan consulted.
+    pub fn unrecorded<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let consulted = self.consulted.clone();
+        let out = f(self);
+        self.consulted = consulted;
+        out
+    }
+
     /// Returns the paths of files whose `FileBasisPart` was actually loaded.
     pub fn loaded_files(&self) -> Vec<&[u8]> {
         self.files.iter().filter_map(|(p, v)| v.as_ref().map(|_| p.as_slice())).collect()
