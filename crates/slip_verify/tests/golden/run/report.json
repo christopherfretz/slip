@@ -111,7 +111,8 @@
         "file": "/src/app/b.h",
         "pre": "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4",
         "post": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
-        "where": null
+        "where": null,
+        "cause": null
       }
     ]
   },
@@ -173,6 +174,14 @@
       "list": "removed",
       "key": "1023000000000000000000000000000000000000000000000000000000000000",
       "observers": 0
+    }
+  ],
+  "causes": [
+    {
+      "cause": null,
+      "groups": 1,
+      "observers": 1,
+      "pre_equals_post": 0
     }
   ],
   "run": "/store/runs/0001.run"

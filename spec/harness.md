@@ -2502,6 +2502,15 @@ and `wrong` are unchanged by it. Code: `xtask/src/corpus/asked.rs`.
   for a target without witnesses or a run without a fold), and `kept_held`, `kept_via` and `kept_held_0`
   when verify ran. `corpus migrate`'s result and line change only by these
   fields.
+- **Causes** (WP-279). From the same verify report (`spec/verify.md` §7.1,
+  `causes` and `not_waived`): the run prints, after the `unjudged` line,
+  `verify causes (groups/observers/pre_equals_post): <cause>=<g>/<o>/<s>; …`
+  in the report's order (`-` for the groups no shard names a cause for) and
+  `verify not_waived (observers/keys): <rule> <cause> <kind>=<o>/<k>; …`,
+  each only when not empty. The result and the history line gain
+  `verify_causes` (`{ causes, not_waived }`, the report's rows), `null` in
+  the result without a verify report. No verdict, status or count reads
+  them.
 
 ### 6.6.3 A target's tests before and after
 

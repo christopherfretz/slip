@@ -59,7 +59,14 @@
 //!   that template;
 //! - `refused <rule>` (WP-342): the verify shards count the tier's refusal
 //!   `verify.outcome.refused.<rule>` once and no other refusal (§7.2): the
-//!   rule that kept the observer out of the tier.
+//!   rule that kept the observer out of the tier;
+//! - `cause <groups> <cause>` (WP-279): the report's `causes` table has
+//!   `groups` indeterminate finding groups of that cause (`-`: none named,
+//!   §4 step 5 "Causes", §7.1);
+//! - `causes <n>` (WP-279): the table has exactly `n` rows;
+//! - `not_waived <rule> <kind> <keys> <cause>` (WP-279): the report's
+//!   `not_waived` has that rule, kind and cause, holding back `keys` keys
+//!   (§4 step 5 "What was not waived"); `not_waived none`: it has none.
 //!
 //! A wrong image whose rule asks for a namespace no pre-image has (a
 //! `created` line), or whose only finding is a namespace's, has a control
@@ -217,6 +224,11 @@ struct Run {
     waived: Vec<(String, String, u64)>,
     /// The tier observers' templates, `(keys, name)`.
     templates: Vec<(u64, String)>,
+    /// The report's `causes` table, `(cause, groups)`, `-` for none
+    /// (WP-279).
+    causes: Vec<(String, u64)>,
+    /// The report's `not_waived`, `(rule, kind, keys, cause)` (WP-279).
+    not_waived: Vec<(String, String, u64, String)>,
 }
 
 impl Run {
@@ -373,6 +385,8 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
                         tier: (0, 0),
                         waived: Vec::new(),
                         templates: Vec::new(),
+                        causes: Vec::new(),
+                        not_waived: Vec::new(),
                     };
                 }
                 _ => panic!("{rel}: slip declare refuses the rule: {}", out.stderr),
@@ -456,6 +470,7 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         .filter_map(|k| k.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect();
     let (tier, waived, templates) = tier_of(&report);
+    let (causes, not_waived) = causes_of(&report);
     Run {
         refused,
         declare_error: None,
@@ -470,7 +485,30 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         tier,
         waived,
         templates,
+        causes,
+        not_waived,
     }
+}
+
+/// What the report says of the causes (WP-279, `spec/verify.md` §7.1):
+/// its `causes` table and its `not_waived`, each empty when absent.
+#[allow(clippy::type_complexity, reason = "the two parts of `Run` it fills")]
+fn causes_of(report: &Value) -> (Vec<(String, u64)>, Vec<(String, String, u64, String)>) {
+    let list = |k: &str| report.get(k).and_then(Value::as_array).map_or(&[][..], |v| v);
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).expect("a string").to_owned();
+    let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).expect("a count");
+    let causes = list("causes")
+        .iter()
+        .map(|c| {
+            let cause = c.get("cause").and_then(Value::as_str).unwrap_or("-").to_owned();
+            (cause, n(c, "groups"))
+        })
+        .collect();
+    let not_waived = list("not_waived")
+        .iter()
+        .map(|e| (s(e, "rule"), s(e, "kind"), n(e, "keys"), s(e, "cause")))
+        .collect();
+    (causes, not_waived)
 }
 
 /// The counters `verify.outcome.*` that are not 0 in the verify shards of
@@ -633,8 +671,9 @@ fn check(rel: &str) {
 }
 
 /// The tier lines of an `expect` (WP-342): `tier <n>`, `waived <cause>
-/// <kind> <keys>`, `template <keys> <name>` and `refused <rule>`; false
-/// for another line.
+/// <kind> <keys>`, `template <keys> <name>` and `refused <rule>`, and the
+/// cause lines (WP-279): `cause <groups> <cause>`, `causes <n>` and
+/// `not_waived <rule> <kind> <keys> <cause>`; false for another line.
 fn check_tier(rel: &str, r: &Run, l: &str, work: &Path) -> bool {
     if let Some(n) = l.strip_prefix("tier ") {
         let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
@@ -653,6 +692,28 @@ fn check_tier(rel: &str, r: &Run, l: &str, work: &Path) -> bool {
         let refused: Vec<&(String, u64)> =
             outcome.iter().filter(|(n, _)| n.starts_with("verify.outcome.refused.")).collect();
         assert_eq!(refused, [&(name, 1)], "{rel}: the tier's refusal: {outcome:?} {r:?}");
+    } else if let Some(c) = l.strip_prefix("cause ") {
+        let (groups, cause) = c.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+        let groups: u64 = groups.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+        assert!(
+            r.causes.iter().any(|(c, g)| c == cause && *g == groups),
+            "{rel}: no cause `{groups} {cause}`: {r:?}"
+        );
+    } else if let Some(n) = l.strip_prefix("causes ") {
+        let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+        assert_eq!(r.causes.len(), n, "{rel}: the causes table: {r:?}");
+    } else if l == "not_waived none" {
+        assert!(r.not_waived.is_empty(), "{rel}: not_waived: {r:?}");
+    } else if let Some(w) = l.strip_prefix("not_waived ") {
+        let w: Vec<&str> = w.splitn(4, ' ').collect();
+        let [rule, kind, keys, cause] = w[..] else { panic!("{rel}: expect: {l}") };
+        let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+        assert!(
+            r.not_waived
+                .iter()
+                .any(|(r, k, n, c)| r == rule && k == kind && *n == keys && c == cause),
+            "{rel}: no not_waived `{rule} {kind} {keys} {cause}`: {r:?}"
+        );
     } else if let Some(t) = l.strip_prefix("template ") {
         let (keys, name) = t.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
         let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
@@ -1106,6 +1167,11 @@ wrong_images! {
     wp342_unheld_pre_image => "wp342/j8-unheld-pre";
     wp342_unit_pre_image_only => "wp342/j9-unit-pre-only";
     wp342_unit_post_image_only => "wp342/j10-unit-post-only";
+    // WP-279: the cause of every indeterminate finding and what each rule
+    // did not waive. An alias substituted through another alias's default
+    // template argument reaches the walk with no written form: R3 refuses
+    // its two spelling causes, the observer's only refusal.
+    wp279_r3_refuses_a_substituted_default_arguments_spelling => "wp279/r3-substituted-default-argument";
     // WP-360 (the review of WP-352): LLVM's `ExponentialBackoff.cpp` in
     // small. An engine built from a seed sequence is in the tier since Kiln
     // WP-4824 reads the `If_seed_seq` alias arguments as written. WP-362

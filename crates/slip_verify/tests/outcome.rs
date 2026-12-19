@@ -7,9 +7,9 @@
 
 use slip_model::digests::{Group, GroupClass, Unit};
 use slip_model::keys::KeyKind;
-use slip_model::verdict::{Finding, FindingKind, Waived, WaivedTemplate};
+use slip_model::verdict::{Finding, FindingKind, NotWaived, Waived, WaivedTemplate};
 use slip_model::{Counter, Digest};
-use slip_verify::outcome::{self, Image, KeyFacts, Refused, by_outcome};
+use slip_verify::outcome::{self, Image, KeyFacts, Refused, by_outcome, finding_cause, not_waived};
 
 fn d(b: u8) -> Digest {
     Digest([b; 32])
@@ -127,6 +127,20 @@ impl Case {
         let post = Image { keys: &self.post, groups: &post_groups, counters: &self.post_counters };
         by_outcome(&self.findings, &pre, &post, self.relaxed)
     }
+
+    /// What each rule did not waive (§4 step 5 "What was not waived").
+    fn not_waived(&self) -> Vec<NotWaived> {
+        let pre_groups = [&self.pre_group];
+        let post_groups = [&self.post_group];
+        let pre = Image { keys: &self.pre, groups: &pre_groups, counters: &self.pre_counters };
+        let post = Image { keys: &self.post, groups: &post_groups, counters: &self.post_counters };
+        not_waived(&self.findings, &pre, &post, self.relaxed)
+    }
+}
+
+/// One census entry.
+fn nw(rule: &str, cause: &str, kind: &str, keys: u64) -> NotWaived {
+    NotWaived { rule: rule.to_owned(), cause: cause.to_owned(), kind: kind.to_owned(), keys }
 }
 
 #[test]
@@ -549,4 +563,197 @@ fn wp255_dropped_directives_pair_by_scope_and_nominee() {
         |_| false,
     );
     assert!(none.is_empty(), "{none:?}");
+}
+
+/// WP-279, §4 step 5 "Causes": a finding's cause is the first cause the
+/// post-image's walk records for its key, else the pre-image's; none when
+/// neither walk has the key. Kills a mutant that prefers the pre-image or
+/// reads another than the first cause.
+#[test]
+fn wp279_a_finding_cause_is_the_post_walks_first_cause_else_the_pres() {
+    let c = Case::good();
+    // Key 1: pre [UNACC], post [UNACC, DIVERGED].
+    let mut post = c.post.clone();
+    post[0].causes = vec![DIVERGED.to_owned(), UNACC.to_owned()];
+    assert_eq!(finding_cause(&d(1), &c.pre, &post), Some(DIVERGED));
+    // Only the pre-image's walk has the key.
+    assert_eq!(finding_cause(&d(1), &c.pre, &post[1..]), Some(UNACC));
+    // Only the post-image's.
+    assert_eq!(finding_cause(&d(1), &c.pre[1..], &post), Some(DIVERGED));
+    // Neither: no cause (inputs that disagree).
+    assert_eq!(finding_cause(&d(3), &c.pre, &post), None);
+    // A walk that records no cause gives none, and the other image is not
+    // read in its place.
+    post[0].causes.clear();
+    assert_eq!(finding_cause(&d(1), &c.pre, &post), None);
+}
+
+/// WP-279: the census is empty exactly when the tier waives the findings,
+/// and names the rule the tier refuses by in every refusal case.
+#[test]
+fn wp279_not_waived_is_empty_exactly_when_the_tier_waives() {
+    assert_eq!(Case::good().not_waived(), Vec::new());
+    assert_eq!(Case::operands().not_waived(), Vec::new());
+    let mut cases = Vec::new();
+    let mut c = Case::good();
+    c.findings[1].kind = FindingKind::Changed;
+    cases.push(c);
+    let mut c = Case::good();
+    c.findings[0].key = None;
+    cases.push(c);
+    let mut c = Case::good();
+    c.post[0].kinds = vec![KeyKind::Class, KeyKind::Substitution];
+    cases.push(c);
+    let mut c = Case::operands();
+    c.relaxed = 1;
+    cases.push(c);
+    let mut c = Case::good();
+    c.post[0].causes.push("collision".to_owned());
+    cases.push(c);
+    let mut c = Case::good();
+    c.post_group = group(&[(1, 11), (2, 20), (3, 30)]);
+    cases.push(c);
+    let mut c = Case::good();
+    c.post_counters = counters(1);
+    cases.push(c);
+    let mut c = Case::good();
+    c.pre[0].causes = vec!["unaccounted substitution/off".to_owned()];
+    cases.push(c);
+    let mut c = Case::good();
+    c.findings.push(finding(FindingKind::DerivedIndeterminate, 3));
+    cases.push(c);
+    let mut c = Case::good();
+    c.findings.pop();
+    cases.push(c);
+    let mut c = Case::good();
+    c.findings.push(finding(FindingKind::DerivedIndeterminate, 1));
+    cases.push(c);
+    for c in cases {
+        let rule = c.run().unwrap_err().rule();
+        let n = c.not_waived();
+        assert!(n.iter().any(|e| e.rule == rule), "{rule}: {n:?}");
+        assert!(n.iter().all(|e| e.keys > 0), "{n:?}");
+        assert!(n.windows(2).all(|w| w[0] < w[1]), "{n:?}");
+    }
+    // No finding: nothing to census.
+    let mut c = Case::good();
+    c.findings.clear();
+    c.pre.clear();
+    c.post.clear();
+    assert_eq!(c.not_waived(), Vec::new());
+}
+
+/// WP-279: each rule's entry names the cause and what it sits on.
+#[test]
+fn wp279_not_waived_names_the_cause_each_rule_did_not_waive() {
+    // R1: a finding of another kind, under its key's walk cause; without
+    // a key, under `no_key`.
+    let mut c = Case::good();
+    c.findings[1].kind = FindingKind::DerivedChanged;
+    assert_eq!(c.not_waived(), vec![nw("r1", DIVERGED, "derived_changed", 1)]);
+    // Without a key, the walks' key 1 has no finding either.
+    let mut c = Case::good();
+    c.findings[0].key = None;
+    assert_eq!(
+        c.not_waived(),
+        vec![
+            nw("inputs", outcome::NO_FINDING, "post", 1),
+            nw("inputs", outcome::NO_FINDING, "pre", 1),
+            nw("r1", outcome::NO_KEY, "derived_indeterminate", 1),
+        ]
+    );
+    // R2: the refused image's first cause, under its key kinds.
+    let mut c = Case::good();
+    c.post[0].kinds = vec![KeyKind::Class, KeyKind::Substitution];
+    let kinds = format!("{}+{}", KeyKind::Class.name(), KeyKind::Substitution.name());
+    assert_eq!(c.not_waived(), vec![nw("r2", UNACC, &kinds, 1)]);
+    // R2: an operand unit's miss beside a relaxed pair.
+    let mut c = Case::operands();
+    c.relaxed = 1;
+    assert_eq!(c.not_waived(), vec![nw("r2", MISS_DISCARDED, outcome::BESIDE_RELAXED, 1)]);
+    // R3: every cause R3 does not waive, in either image (here one in
+    // each), with Kiln's key kind word; the key once under each.
+    let mut c = Case::good();
+    c.pre[0].causes.push("unaccounted spelling/decltype".to_owned());
+    c.post[0].causes.push("unaccounted spelling/converted-argument".to_owned());
+    c.pre[0].subst_kind = "alias".to_owned();
+    c.post[0].subst_kind = "alias".to_owned();
+    assert_eq!(
+        c.not_waived(),
+        vec![
+            nw("r3", "unaccounted spelling/converted-argument", "alias", 1),
+            nw("r3", "unaccounted spelling/decltype", "alias", 1),
+        ]
+    );
+    // R4: the key's first cause.
+    let mut c = Case::good();
+    c.post_group = group(&[(1, 10), (2, 21), (3, 30)]);
+    assert_eq!(c.not_waived(), vec![nw("r4", DIVERGED, "class", 1)]);
+    // R5: a counter and a sentinel, every finding under each.
+    let mut c = Case::good();
+    c.post_counters = counters(1);
+    c.pre[1].causes = vec!["unaccounted substitution/off".to_owned()];
+    assert_eq!(
+        c.not_waived(),
+        vec![
+            nw("r3", "unaccounted substitution/off", "class", 1),
+            nw("r5", "digest.instantiated.unheld", "post", 2),
+            nw("r5", "unaccounted substitution/off", "pre", 2),
+        ]
+    );
+    // A walk that records no cause, or no key kind, is named, not hidden.
+    let mut c = Case::good();
+    c.post_group = group(&[(1, 11), (2, 20), (3, 30)]);
+    c.pre[0].causes.clear();
+    c.post[0].causes.clear();
+    assert_eq!(c.not_waived(), vec![nw("r4", outcome::NO_CAUSE, "class", 1)]);
+    let mut c = Case::good();
+    c.post[0].kinds.clear();
+    assert_eq!(c.not_waived(), vec![nw("r2", UNACC, outcome::NO_KIND, 1)]);
+    // The inputs: a key no walk has, a repeated key, a key with no finding.
+    let mut c = Case::good();
+    c.findings.push(finding(FindingKind::DerivedIndeterminate, 3));
+    c.findings.push(finding(FindingKind::DerivedIndeterminate, 1));
+    c.post.remove(1);
+    c.pre.remove(1);
+    c.findings.remove(1);
+    c.pre.push(facts(4, &[UNACC], "set"));
+    assert_eq!(
+        c.not_waived(),
+        vec![
+            nw("inputs", outcome::DUPLICATE_KEY, "derived_indeterminate", 1),
+            nw("inputs", outcome::NO_FINDING, "pre", 1),
+            nw("inputs", outcome::NO_WALK, "derived_indeterminate", 1),
+        ]
+    );
+}
+
+/// WP-279: every rule is read, not only the first that fails: one
+/// observer's findings each count under their own rule.
+#[test]
+fn wp279_not_waived_reads_every_rule() {
+    let mut c = Case::good();
+    for k in 3..=5 {
+        c.findings.push(finding(FindingKind::DerivedIndeterminate, k));
+        c.pre.push(facts(k, &[UNACC], "t"));
+        c.post.push(facts(k, &[UNACC], "t"));
+    }
+    c.pre_group = group(&[(1, 10), (2, 20), (3, 30), (4, 40), (5, 50)]);
+    c.post_group = group(&[(1, 10), (2, 20), (3, 30), (4, 40), (5, 51)]);
+    c.findings[0].kind = FindingKind::Changed; // key 1: R1
+    c.post[1].kinds = vec![KeyKind::Class]; // key 2: R2
+    c.post[2].causes.push("error".to_owned()); // key 3: R3
+    // key 4 is waivable; key 5: R4.
+    c.post_counters = counters(2); // R5
+    assert_eq!(c.run().unwrap_err().rule(), "r5");
+    assert_eq!(
+        c.not_waived(),
+        vec![
+            nw("r1", UNACC, "changed", 1),
+            nw("r2", DIVERGED, KeyKind::Class.name(), 1),
+            nw("r3", "error", "class", 1),
+            nw("r4", UNACC, "class", 1),
+            nw("r5", "digest.instantiated.unheld", "post", 5),
+        ]
+    );
 }

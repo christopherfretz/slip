@@ -17,7 +17,9 @@ use slip_model::json::{self, Value};
 use slip_model::keys::{KeyKind, Name, Parent, Rule};
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::transform::Ownership;
-use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
+use slip_model::verdict::{
+    Causes, Finding, FindingCause, FindingKind, NotWaived, Site, Verdict, VerdictKind, Where,
+};
 use slip_model::{Binding, Counter, Digest, ExistingUse, Outcome, Phase, RuleUse, Shard, Status};
 use slip_verify::run::{Header, MapShard, Report, RunVerdict, State, run_verdict, state};
 
@@ -132,6 +134,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -176,6 +179,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -2049,4 +2053,116 @@ fn s7_1_a_strict_note_keeps_a_tier_shard_out_of_the_tier() {
     let mut r = Report::new(header(vec![], 1), &Declared::none());
     r.add(&d(2), b"/b.cpp", Some(&noted), MAP_OK);
     assert_eq!(r.verified_by_outcome(), vec![d(2)]);
+}
+
+/// WP-279, §7.1 `cause`, `causes` and `not_waived`: an indeterminate
+/// group carries the cause its shown finding's shard names (`null` where
+/// no `causes` section lists it); the run's table counts the groups and
+/// observers of each cause; a refused observer's `not_waived` is listed
+/// with it and summed for the run. A finding of another kind has no
+/// `cause` member.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one report read in JSON and text")]
+fn wp279_groups_carry_their_cause_and_the_run_counts_them() {
+    use FindingKind::*;
+    let names = |l: &[&str]| l.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let nw = |rule: &str, cause: &str, kind: &str, keys| NotWaived {
+        rule: rule.to_owned(),
+        cause: cause.to_owned(),
+        kind: kind.to_owned(),
+        keys,
+    };
+    let fc = |finding, cause| FindingCause { finding, cause };
+    let mut r = Report::new(header(vec![], 2), &Declared::none());
+    // Observer 1: key 1 (pre equal to post) and key 2 under causes A and
+    // B, key 3 changed; refused under R3 by B.
+    let mut equal = finding(DerivedIndeterminate, 1, "/a.h", "one");
+    equal.post = equal.pre;
+    let mut one = mismatch(
+        1,
+        vec![
+            finding(Changed, 3, "/a.h", "c"),
+            finding(Indeterminate, 2, "/a.h", "two"),
+            equal.clone(),
+        ],
+    );
+    one.causes = Some(Causes {
+        names: names(&["A", "B"]),
+        findings: vec![fc(1, 1), fc(2, 0)],
+        not_waived: vec![nw("r3", "B", "alias", 1)],
+    });
+    one.validate().expect("a valid shard");
+    r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+    // Observer 2: key 1 under A again, key 4 that no section names.
+    let mut two = mismatch(2, vec![equal, finding(DerivedIndeterminate, 4, "/a.h", "four")]);
+    two.causes = Some(Causes {
+        names: names(&["A"]),
+        findings: vec![fc(0, 0)],
+        not_waived: vec![nw("r3", "B", "alias", 2), nw("r4", "A", "class", 1)],
+    });
+    two.validate().expect("a valid shard");
+    r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+    let j = r.to_json();
+    let groups = j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap();
+    let cause_of = |name: &str| {
+        let g = groups.iter().find(|g| g.get("name").unwrap().as_str() == Some(name)).unwrap();
+        g.get("cause").cloned()
+    };
+    assert_eq!(cause_of("one"), Some(Value::Str("A".into())));
+    assert_eq!(cause_of("two"), Some(Value::Str("B".into())));
+    assert_eq!(cause_of("four"), Some(Value::Null));
+    assert_eq!(cause_of("c"), None);
+    let row = |v: &Value| {
+        (
+            v.get("cause").unwrap().as_str().map(str::to_owned),
+            ["groups", "observers", "pre_equals_post"].map(|k| v.get(k).unwrap().as_u64().unwrap()),
+        )
+    };
+    let causes: Vec<_> = j.get("causes").unwrap().as_array().unwrap().iter().map(row).collect();
+    assert_eq!(
+        causes,
+        vec![
+            (None, [1, 1, 0]),
+            (Some("A".to_owned()), [1, 2, 1]),
+            (Some("B".to_owned()), [1, 1, 0]),
+        ]
+    );
+    let run_nw: Vec<_> = j
+        .get("not_waived")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                ["rule", "cause", "kind"].map(|k| v.get(k).unwrap().as_str().unwrap().to_owned()),
+                ["observers", "keys"].map(|k| v.get(k).unwrap().as_u64().unwrap()),
+            )
+        })
+        .collect();
+    let s3 = |a: &str, b: &str, c: &str| [a.to_owned(), b.to_owned(), c.to_owned()];
+    assert_eq!(run_nw, vec![(s3("r3", "B", "alias"), [2, 3]), (s3("r4", "A", "class"), [1, 1])]);
+    let nv = j.get("not_verified").unwrap().as_array().unwrap();
+    let first = nv[0].get("not_waived").unwrap().as_array().unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].get("keys").unwrap().as_u64(), Some(1));
+    assert_eq!(nv[1].get("not_waived").unwrap().as_array().unwrap().len(), 2);
+    let t = r.to_text();
+    assert!(t.contains("\n  cause A\n"), "{t}");
+    assert!(t.contains("cause - groups 1 observers 1 pre_equals_post 0\n"), "{t}");
+    assert!(t.contains("cause A groups 1 observers 2 pre_equals_post 1\n"), "{t}");
+    assert!(t.contains("not_waived r3 B alias observers 2 keys 3\n"), "{t}");
+    // Without any section, every indeterminate group's cause is null:
+    // the residual is named, never dropped.
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(
+        &d(1),
+        b"/1.cpp",
+        Some(&mismatch(1, vec![finding(Indeterminate, 2, "/a.h", "x")])),
+        MAP_OK,
+    );
+    let j = r.to_json();
+    let causes: Vec<_> = j.get("causes").unwrap().as_array().unwrap().iter().map(row).collect();
+    assert_eq!(causes, vec![(None, [1, 1, 0])]);
+    assert_eq!(j.get("not_waived"), None);
 }

@@ -2222,6 +2222,50 @@ The observer is **verified** when there is no finding.
    exponential in the source. It is deterministic: it depends on the findings, the walks, the groups
    and the number of step 2r pairs only.
 
+   **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
+   finding whose key a walk has indeterminate names its *cause*: the
+   first cause the post-image's walk records for the key (`digest.md`
+   §2.5, §10 "Every cause is kept": the one the walk met first) when that
+   walk has the key indeterminate, else the pre-image's. The causes form
+   one closed set, the walk's own: a cause is printed as its class, a
+   space and, for every class but `error`, `collision`,
+   `undeclared_local` and `visibility_by_use`, its word: `unsupported
+   <word>`, `unaccounted <word>` or `pending <area>`, each word one of
+   the static words of `slip_digest` (`Cause`, `cause_word`), which this
+   step neither adds to nor renames. A finding neither walk has (inputs
+   that disagree, R5's last item) has no cause, and the report counts it
+   under `null`, never in another cause's row. The cause is informational:
+   no rule, state or verdict reads it. It goes in the shard's `causes`
+   section (`model.md` §8, id 66) for the listed findings (the verdict's
+   first `limit`), beside a `mismatch` verdict only.
+
+   **What was not waived** (WP-279). For an observer the tier refuses,
+   the `causes` section also lists, per `(rule, cause, kind)`, how many
+   findings (keys) each rule did not waive. Every rule is read over all
+   the findings, not only the first that failed, so the census says what
+   would still refuse once one rule is lifted:
+   - `r5`, once per precondition that fails, on every finding: `cause`
+     the counter (`digest.instantiated.unheld`,
+     `digest.operands.names.unclaimed`) or the sentinel cause, `kind` the
+     image (`pre`, `post`);
+   - each finding, then, under the first of R1, the inputs check, R2, R3
+     and R4 that it fails, in that order: `r1` for a finding of another
+     kind (`cause` its key's cause as above, else its finding kind; `kind`
+     its finding kind) or without a key (`cause` `no_key`); `inputs` for a
+     key another finding has (`duplicate_key`) or that neither walk has
+     indeterminate (`no_walk`); `r2` with the first cause of the image
+     whose unit kinds R2 refuses and those kinds joined by `+`, or with
+     kind `operands_beside_relaxed`; `r3` once under **each** cause of the
+     key, in either image, that R3 does not waive, with Kiln's key kind
+     word (the only rule under which one finding counts more than once);
+     `r4` with the key's cause and Kiln's key kind word;
+   - `inputs` per image, the keys its walk has indeterminate that no
+     finding has (`cause` `no_finding`, `kind` the image).
+   A walk that records no cause, or a key with no unit kind, is named
+   `no_cause` or `no_kind` (never in a consistent run). The census is
+   empty exactly when the tier waives the findings; it is pure, and
+   changes no verdict.
+
 **Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
 emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
 for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
@@ -3881,14 +3925,21 @@ only when it applies.
   "findings": { "total": <n>, "listed": <n>, "groups": [ <FindingGroup>, … ] },
   "not_verified": [ { "observer": <id>, "main": <path>, "state": <state>, "message": <str>,
                       "findings": <n>, "indeterminate": <n>, "listed": <n>,
-                      "nominations": <n> /* only when not 0; WP-250 */ }, … ],
+                      "nominations": <n> /* only when not 0; WP-250 */,
+                      "not_waived": [ <NotWaived>, … ] /* only when not empty; WP-279 */ }, … ],
   "exemptions": [ { "list": "changed" | "created" | "removed", "key": <id>, "observers": <n> }, … ],
   "names_changed": { "total": <n>, "listed": [ <NameNote>, … ] },     only with a note
   "strings": { "changed": <n>, "markers": <n>, "listed": [ <StringNote>, … ] },   only with a string note (WP-188)
   "unmarked_invalid": { "observers": <n>, "declarations": <n> },      only when > 0 (WP-136)
   "verified_by_outcome": [ <ByOutcome>, … ],                         only when not empty (WP-342)
+  "causes": [ { "cause": <str or null>, "groups": <n>, "observers": <n>,
+                "pre_equals_post": <n> }, … ],                        only with an indeterminate group (WP-279)
+  "not_waived": [ { "rule": <str>, "cause": <str>, "kind": <str>,
+                    "observers": <n>, "keys": <n> }, … ],              only when not empty (WP-279)
   "run": <path of the run record>
 }
+
+NotWaived    := { "rule": <str>, "cause": <str>, "kind": <str>, "keys": <n> }
 
 ByOutcome    := { "observer": <id>, "main": <path>, "keys": <n>,
                   "waived": [ { "cause": <str>, "kind": <str>, "keys": <n> }, … ],
@@ -3897,7 +3948,8 @@ ByOutcome    := { "observer": <id>, "main": <path>, "keys": <n>,
 FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
                   "file": <path>, "pre": <id or null>, "post": <id or null>,
-                  "where": <Where of spec/model.md §10, or null> }
+                  "where": <Where of spec/model.md §10, or null>,
+                  "cause": <str or null> /* indeterminate and derived_indeterminate only; WP-279 */ }
 
 NameNote     := { "key": <id>, "name": <str>, "file": <path>, "observers": <n>,
                   "first": <main file of the first of them in plan order> }
@@ -3943,6 +3995,20 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `derived_indeterminate`, or whose `verify.outcome.waived` is not the
   section's `keys`, or that has the counter without the section, is not
   believed: the observer is `failed` (§7).
+- `cause`, `causes` and `not_waived` (WP-279, §4 step 5 "Causes" and
+  "What was not waived"): an `indeterminate` or `derived_indeterminate`
+  group has `cause`, the cause the shard of its shown finding (the one
+  whose `file` and `name` the group gives) names for it, `null` when the
+  shard's `causes` section does not name one. `causes` has one row per
+  cause of those groups, `null` included (the residue no walk names is
+  counted, never folded into another row): how many groups, how many
+  observers list a finding of the cause, and how many of the groups have
+  `pre` equal to `post`; sorted by `groups` descending, then by cause
+  (`null` first). A refused observer's `not_verified` entry has its
+  shard's `not_waived`, and the run's `not_waived` sums them by `(rule,
+  cause, kind)`, in that order: `observers` counts the observers, `keys`
+  adds their `keys`. None of them reaches a state, a count or the
+  verdict.
 - `exemptions` has one entry for every key of every list of `Declared`,
   in the order `changed`, `created`, `removed` and then by key, with the
   number of observers whose verdict has the key in `used`. A verdict's
@@ -3992,11 +4058,14 @@ finding <kind> <key, first 16 digits> observers <n> <name>          at most 100 
                                                  (under --strict-names, `finding names_changed …`
                                                  and its `first` line, after the other groups)
   first <main file>
+  cause <cause>                                  an indeterminate group with a cause (WP-279)
   says <sentence>                                for derived_only_pre and derived_only_post only
                                                  (WP-155; spec/landed/verify/WP-155.md §3)
   pre  <file>:<line>:<column> <node> <what>      the two `where` lines only if it has one;
   post <file>:<line>:<column> <node> <what>      a site with an empty file prints `-`
 findings <total> total, <listed> listed, <groups> group(s)
+cause <cause or -> groups <n> observers <n> pre_equals_post <n>    each row of `causes` (WP-279)
+not_waived <rule> <cause> <kind> observers <n> keys <n>             each entry of `not_waived` (WP-279)
 exemption <list> <key, first 16 digits> observers <n>
 note: name-derived string changed: <name> @ <file>   per noted key, at most 100, in report order
 note: <n> more (see the report)                  when more than 100

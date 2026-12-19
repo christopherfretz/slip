@@ -1,0 +1,9 @@
+states indeterminate_only mismatch
+findings 1
+finding derived_indeterminate bindings in alias kit::result_t<type-parameter-0-0>
+tier 0
+refused r3
+causes 1
+cause 1 unaccounted spelling/converted-argument
+not_waived r3 alias 1 unaccounted spelling/converted-argument
+not_waived r3 alias 1 unaccounted spelling/decltype
