@@ -472,9 +472,13 @@ pub(super) fn after_image<L: BasisPartLoader>(
         if let Some(edit) = edit {
             out.insert(d, Applied { after, edit });
         } else if after == DirectiveAfter::PairStubbed {
-            // Kept as written, its old nominee is undeclared at it: refused (WP-267).
+            // Kept as written, its old nominee is undeclared at it: refused (WP-267,
+            // `stub_unproved`: no stub can serve a pair that is not written).
             read.unwritable += 1;
-            let edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
+            let mut edit = visibility_refusal(unit, exp, (&path, off), &decision.subjects)?;
+            if let UdirEdit::RefuseVisibility { arm, .. } = &mut edit {
+                *arm = VisibilityArm::StubUnproved;
+            }
             out.insert(d, Applied { after: DirectiveAfter::RefuseVisibility, edit });
         } else {
             read.unwritable += 1;

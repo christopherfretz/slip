@@ -19245,6 +19245,183 @@ int main() { return f(APInt{1}) && other::g(APInt{1}) && legacy::stays() == 2 ? 
     }
 }
 
+/// A `pair_stubbed` negative's outcome: refused at exactly `want` (each site's
+/// `directive_visibility_unknown` rule, or `""` for another reason), nothing
+/// written, and no verify run.
+fn wp267_assert_refused(done: &Done, want: &[(String, &str)]) {
+    let e = engine(done);
+    assert!(!e.accepted && !e.edited, "{}", done.summary());
+    let got: Vec<(String, &str)> =
+        e.refusals.iter().cloned().zip(e.refusal_codes.iter().map(String::as_str)).collect();
+    assert_eq!(got, want, "{}", done.summary());
+    for (rel, pre, _) in &done.fx.sources {
+        assert_eq!(&engine_text(done, rel), pre, "{rel} written");
+    }
+}
+
+/// `directive_visibility_unknown` at `text`'s `needle` in `rel`, its first `len`
+/// bytes.
+fn wp267_dvu(rel: &str, text: &str, needle: &str, skip: usize, len: usize) -> String {
+    let lo = text.find(needle).unwrap() + skip;
+    format!("directive_visibility_unknown {rel}+{lo}..{}", lo + len)
+}
+
+/// WP-267 review: a macro-spelled nomination of a `pair_stubbed` directive cannot
+/// be paired as text, so it is refused at its `using` (`stub_unproved`): kept as
+/// written, its old nominee is undeclared there. The translation unit's own pair,
+/// whose old leg is then read through it, is refused `old_leg_unproved`.
+#[test]
+fn wp267_a_macro_spelled_stubbed_directive_is_refused_stub_unproved() {
+    let kbtest = "#pragma once
+#include \"kb.h\"
+#define ZZ_LEGACY legacy
+namespace {
+using namespace ZZ_LEGACY;
+constexpr bool f(APInt a) { return 1ul == a; }
+}
+";
+    let source = "#include \"kbtest.h\"
+#include \"late.h\"
+using namespace legacy;
+int main() { return f(APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
+";
+    let files =
+        [("kb.h", WP267_KB), ("kbtest.h", kbtest), ("late.h", WP267_LATE), ("use.cpp", source)];
+    let done = converge("wp267_macro", &files, &[("use.cpp", &[])], "stay legacy::stays\n");
+    let semi = "using namespace legacy;".len() - 1;
+    wp267_assert_refused(
+        &done,
+        &[
+            (wp267_dvu("kbtest.h", kbtest, "using namespace ZZ_LEGACY", 0, 5), "stub_unproved"),
+            (wp267_dvu("use.cpp", source, "using namespace legacy;", semi, 1), "old_leg_unproved"),
+        ],
+    );
+}
+
+/// `kb.h` with a moving nested namespace `legacy::yaml`, and `late.h` with an empty
+/// opening of it in the later staying part: the image declares `legacy::yaml`
+/// there beside `acme::yaml`, so `yaml` found through the stubbed directive's pair
+/// after `late.h` is ambiguous.
+const WP267_KB_YAML: &str = "#pragma once
+namespace legacy {
+struct APInt { int v; };
+constexpr bool operator==(unsigned long, const APInt& a) { return a.v == 1; }
+namespace yaml { constexpr int y() { return 3; } }
+}
+";
+const WP267_LATE_YAML: &str =
+    "#pragma once\nnamespace legacy { constexpr int stays() { return 2; } namespace yaml { } }\n";
+
+/// WP-267 review (withheld): a name in a rebuilt file (`gen/use.inc`) that P0
+/// would respell through the `pair_stubbed` directive's pair (`yaml`, ambiguous
+/// through it) unpairs that directive (WP-379). Withheld from its pair, it would
+/// be kept as written with its old nominee undeclared there: it is refused at its
+/// `;` (`stub_unproved`) beside the `rebuilt` refusal, and nothing is written.
+#[test]
+fn wp267_a_stubbed_pair_a_rebuilt_name_unpairs_is_refused() {
+    let inc = "constexpr int g() { return yaml::y(); }\n";
+    let source = "#include \"kbtest.h\"
+#include \"late.h\"
+#include \"gen/use.inc\"
+int main() { return f(APInt{1}) && legacy::stays() == 2 && g() == 3 ? 0 : 1; }
+";
+    let files = [
+        ("kb.h", WP267_KB_YAML),
+        ("kbtest.h", WP267_KBTEST),
+        ("late.h", WP267_LATE_YAML),
+        ("gen/use.inc", inc),
+        ("use.cpp", source),
+    ];
+    let done = converge("wp267_unpaired", &files, &[("use.cpp", &[])], "stay legacy::stays\n");
+    let lo = inc.find("yaml").unwrap();
+    let semi = "using namespace legacy;".len() - 1;
+    wp267_assert_refused(
+        &done,
+        &[
+            (format!("rebuilt gen/use.inc+{lo}..{}", lo + 4), ""),
+            (
+                wp267_dvu("kbtest.h", WP267_KBTEST, "using namespace legacy;", semi, 1),
+                "stub_unproved",
+            ),
+        ],
+    );
+}
+
+/// WP-267 review (demoted): a macro-spelled follower (`using namespace ZZ_YAML;`)
+/// walks `yaml` through the `pair_stubbed` directive's pair, where it is ambiguous,
+/// and cannot be written from the global namespace, so the walk demotes the pair.
+/// Demoted, the directive would be kept as written with its old nominee undeclared
+/// there: it is refused at its `;` (`stub_unproved`), and nothing is written.
+#[test]
+fn wp267_a_stubbed_pair_a_follower_demotes_is_refused() {
+    let source = "#include \"kbtest.h\"
+#include \"late.h\"
+#define ZZ_YAML yaml
+using namespace ZZ_YAML;
+int main() { return f(APInt{1}) && legacy::stays() == 2 && y() == 3 ? 0 : 1; }
+";
+    let files = [
+        ("kb.h", WP267_KB_YAML),
+        ("kbtest.h", WP267_KBTEST),
+        ("late.h", WP267_LATE_YAML),
+        ("use.cpp", source),
+    ];
+    let done = converge("wp267_demoted", &files, &[("use.cpp", &[])], "stay legacy::stays\n");
+    let semi = "using namespace legacy;".len() - 1;
+    wp267_assert_refused(
+        &done,
+        &[(
+            wp267_dvu("kbtest.h", WP267_KBTEST, "using namespace legacy;", semi, 1),
+            "stub_unproved",
+        )],
+    );
+}
+
+/// WP-267 review (a session Kiln cannot answer): two `pair_stubbed` directives in
+/// one header, the first in an `extern "C++"` block. Kiln refuses the composed
+/// session with an error that names no pair conflict (`Unanswerable`: with two
+/// pairs it reads each directive's lexical context, and a linkage specification is
+/// not a namespace), so P0 drops every stub and asks for the projection again
+/// without them. Both stubbed directives are refused (`stub_unproved`), and the
+/// translation unit's own pair is read in that projection: its old leg is
+/// unproved, so it is refused too, and nothing is written.
+#[test]
+fn wp267_a_stub_session_kiln_cannot_answer_reads_the_pairs_without_stubs() {
+    let kbtest = "#pragma once
+#include \"kb.h\"
+extern \"C++\" {
+using namespace legacy;
+constexpr bool f(APInt a) { return 1ul == a; }
+}
+namespace {
+using namespace legacy;
+constexpr bool g(APInt a) { return 1ul == a; }
+}
+";
+    let source = "#include \"kbtest.h\"
+#include \"late.h\"
+using namespace legacy;
+int main() { return f(APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
+";
+    let files =
+        [("kb.h", WP267_KB), ("kbtest.h", kbtest), ("late.h", WP267_LATE), ("use.cpp", source)];
+    let done = converge("wp267_unanswered", &files, &[("use.cpp", &[])], "stay legacy::stays\n");
+    let dir = "using namespace legacy;";
+    let semi = dir.len() - 1;
+    let second = kbtest.rfind(dir).unwrap() + semi;
+    wp267_assert_refused(
+        &done,
+        &[
+            (wp267_dvu("kbtest.h", kbtest, dir, semi, 1), "stub_unproved"),
+            (
+                format!("directive_visibility_unknown kbtest.h+{second}..{}", second + 1),
+                "stub_unproved",
+            ),
+            (wp267_dvu("use.cpp", source, dir, semi, 1), "old_leg_unproved"),
+        ],
+    );
+}
+
 /// WP-267 negative (the condition on the respelling-only retarget): the unnamed
 /// namespace's directive reaches no mover, so U1 would retarget it to the movers'
 /// part, but a lookup after the later staying part (`late.h`) reaches that part
