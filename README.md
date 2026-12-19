@@ -74,7 +74,6 @@ kept 0; unresolved 0
 declared 058fc90e…: rules 1, exempt 0
 overlay d264a05f…: files 3, spellings 1
 verify: verified 2, unchanged 0, mismatch 0, not_parsed 0, unverifiable 0, never_parsed 0, failed 0
-tier: strict 2, by_outcome 0, not_accepted 0
 agreement: stale 0, unused rules 0
 spellings: passed 1, failed 0
 residue: dependent 0, not_compiled 0, not_planned 0; mentions 0

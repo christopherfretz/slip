@@ -53,9 +53,6 @@ pub fn result_summary(
             t.never_parsed,
             t.failed
         );
-        if let Some(r) = report {
-            let _ = out.write_all(tier_line(r).as_bytes());
-        }
         let _ = writeln!(
             out,
             "agreement: stale {}, unused rules {}",
@@ -99,32 +96,6 @@ pub fn result_summary(
     }
     let _ = writeln!(out, "result {result_id}");
     let _ = writeln!(out, "state {}", result.state.name());
-}
-
-/// The `tier:` line (§10.5, WP-287): the selected observers by the tier
-/// of `spec/verify.md` §4 step 5 they reached: `strict` (verified or
-/// unchanged), `by_outcome` (a mismatch the tier accepts, §7.1
-/// `verified_by_outcome`), `not_accepted` (every other). Report only: what
-/// a result permits does not read it (§8.5).
-pub fn tier_line(r: &Report) -> String {
-    let (strict, by_outcome, not_accepted) =
-        tier_counts(&r.states(), r.verified_by_outcome().len() as u64);
-    format!("tier: strict {strict}, by_outcome {by_outcome}, not_accepted {not_accepted}\n")
-}
-
-/// The three counts of [`tier_line`] from the report's states (in the
-/// order of `State::ALL`) and the number of `verified_by_outcome`
-/// observers, which are `mismatch` observers: `(strict, by_outcome,
-/// not_accepted)`, summing to the selected observers.
-pub fn tier_counts(states: &[u64], by_outcome: u64) -> (u64, u64, u64) {
-    use slip_verify::run::State;
-    let at = |s: State| {
-        State::ALL.iter().position(|&x| x == s).and_then(|i| states.get(i)).copied().unwrap_or(0)
-    };
-    let strict = at(State::Verified) + at(State::Unchanged);
-    let selected: u64 = states.iter().sum();
-    let not_accepted = selected.saturating_sub(strict).saturating_sub(by_outcome);
-    (strict, by_outcome, not_accepted)
 }
 
 /// Causes why `state` did not permit `--write` or `--patch` (WP-180 re-check e,
@@ -452,19 +423,6 @@ fn findings(report: &Report, rel: Option<&[u8]>, file: Option<&Path>, out: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // §10.5 (WP-287): `strict` counts verified and unchanged observers,
-    // `by_outcome` the mismatches the tier accepts, `not_accepted` the
-    // rest; a tier observer is never counted twice.
-    #[test]
-    fn wp287_the_tier_counts_strict_by_outcome_and_the_rest() {
-        // verified 2, unchanged 1, mismatch 4 (1 by outcome), not_parsed 1,
-        // unverifiable 0, never_parsed 1, failed 1.
-        assert_eq!(tier_counts(&[2, 1, 4, 1, 0, 1, 1], 1), (3, 1, 6));
-        assert_eq!(tier_counts(&[0, 0, 3, 0, 0, 0, 0], 3), (0, 3, 0));
-        assert_eq!(tier_counts(&[1, 0, 0, 0, 0, 0, 0], 0), (1, 0, 0));
-        assert_eq!(tier_counts(&[0; 7], 0), (0, 0, 0));
-    }
 
     #[test]
     fn line_and_column() {

@@ -3639,7 +3639,6 @@ rebuilt <path>: <n> name(s) the build would have to change; slip rename cannot m
 declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
-tier: strict <n>, by_outcome <n>, not_accepted <n>   with a verify report (WP-287): `strict` verified and unchanged observers, `by_outcome` the report's `verified_by_outcome` (spec/verify.md §4 step 5, §7.1), `not_accepted` every other selected observer; report only
 agreement: stale <n>, unused rules <n>
 identical: unchanged <n>, rule matched <n>, walks differ <n>       Rule U (verify.md §5.5); omitted when the first two are 0
 walks differ <main file>                  one per observer of the third count, in plan order
