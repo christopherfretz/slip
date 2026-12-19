@@ -10,7 +10,7 @@ use slip_exec::jobserver::Pool;
 use slip_exec::pool::{self, JobExtra, Options, PoolError, WorkerCommand};
 use slip_exec::process::ProcSampler;
 use slip_exec::store::{Access, Object, Store};
-use slip_model::transform::{Ownership, Rename, TargetKind, Transform, TransformKind};
+use slip_model::transform::{Ownership, Rename, Script, TargetKind, Transform, TransformKind};
 use slip_model::transform_run::{Step, StepName};
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
 
@@ -174,6 +174,89 @@ pub fn rename_request(
     Ok(request)
 }
 
+/// §3, §10.1: the request of a script: the transform `file` compiled
+/// once here, with the author's `options` and the resource directory of
+/// this `slip` (`spec/api.md` §2.1), its `TransformId` in the request
+/// (`docs/wp/WP-092.md` rule 1), the default budgets of `spec/api.md`
+/// §2.5, `indivisible` as given, and the ownership of `--owned`,
+/// `--readonly` and `--rebuilt` made real paths. The compile is the
+/// run record's `load` step.
+///
+/// A transform that does not load stops the command with the error of
+/// `spec/api.md` §12, before the store is opened: an `Input` failure
+/// (status 3) whose line names the error.
+fn script_request(
+    file: &std::path::Path,
+    options: &[std::ffi::OsString],
+    indivisible: bool,
+    transform_options: &TransformOptions,
+    steps: &mut Vec<Step>,
+) -> commands::Result<Transform> {
+    let author = options
+        .iter()
+        .map(|o| {
+            o.to_str().map(str::to_owned).ok_or_else(|| {
+                Failure::Usage(format!("`--transform-arg`: `{}` is not UTF-8", o.to_string_lossy()))
+            })
+        })
+        .collect::<commands::Result<Vec<String>>>()?;
+    let ownership = commands::ownership(
+        &transform_options.owned,
+        &transform_options.readonly,
+        &transform_options.rebuilt,
+    )?
+    .ok_or_else(|| Failure::Usage("a transform needs `--owned`".to_owned()))?;
+    let clock = Clock::start(StepName::Load);
+    let id = load_transform(file, &author);
+    steps.push(clock.end(None));
+    let id = id.map_err(|e| Failure::Input(format!("map: {e}")))?;
+    let budgets = slip_script::driver::Budgets::default();
+    let request = Transform {
+        kind: TransformKind::Script,
+        ownership,
+        indivisible,
+        rename: None,
+        script: Some(Script {
+            id,
+            file: args::os_bytes(file.as_os_str()).into_owned(),
+            options: author.iter().map(|o| o.as_bytes().to_vec()).collect(),
+            steps: budgets.steps,
+            bytes: budgets.bytes,
+            depth: u64::from(budgets.depth),
+        }),
+    };
+    request.validate().map_err(|e| Failure::Input(format!("the request: {e}")))?;
+    commands::entries_on_disk(&request.ownership)
+        .map_err(|e| Failure::Input(format!("the request: {e}")))?;
+    Ok(request)
+}
+
+/// Compiles the transform `file` once, on a thread with the stack a
+/// transform needs (`spec/api.md` §2.5 rule 5), and gives its
+/// `TransformId`; the error of `spec/api.md` §12 as its text if it does
+/// not load.
+fn load_transform(file: &std::path::Path, author: &[String]) -> Result<Digest, String> {
+    use slip_script::driver;
+    const MARGIN: usize = 1 << 20;
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find the slip binary: {e}"))?;
+    let resource = slip_script::resource::resource_dir(
+        &exe,
+        std::env::var_os(slip_script::resource::RESOURCE_DIR_VAR).as_deref(),
+    );
+    std::thread::scope(|s| {
+        let compiled = std::thread::Builder::new()
+            .name("slip-transform".into())
+            .stack_size(driver::STACK + MARGIN)
+            .spawn_scoped(s, || {
+                driver::with_transform(&resource, author, file, driver::STACK, |loaded| {
+                    loaded.map(|l| l.id()).map_err(|e| e.to_string())
+                })
+            })
+            .map_err(|e| format!("cannot start the thread that compiles the transform: {e}"))?;
+        compiled.join().unwrap_or_else(|_| Err("the compile of the transform panicked".to_owned()))
+    })
+}
+
 /// `a::b::c` as its components; an empty component stays (and is refused
 /// as no identifier).
 fn split_qualified(name: &[u8]) -> Vec<Vec<u8>> {
@@ -279,16 +362,13 @@ pub(crate) fn start(
 /// `slip map` (§10.1, §10.5): status 0 when every selected observer's
 /// shard is `ok` and no run failed, else 1 (with the plan's own status).
 pub(crate) fn main(a: &MapArgs, out: &mut dyn Write, err: &mut dyn Write) -> commands::Result<u8> {
-    let target = match &a.transform {
-        MapTransform::Rename(t) => t,
-        MapTransform::Script { .. } => {
-            return Err(Failure::Usage(
-                "map: --transform needs a slip built with slip_script".to_owned(),
-            ));
+    let mut record = Record::new();
+    let request = match &a.transform {
+        MapTransform::Rename(target) => request_of(target, &a.options)?,
+        MapTransform::Script { file, options, indivisible } => {
+            script_request(file, options, *indivisible, &a.options, &mut record.steps)?
         }
     };
-    let request = request_of(target, &a.options)?;
-    let mut record = Record::new();
     let store = open_store(&a.run.store, Access::Exclusive)?;
     let published = install_signals(&store, || {});
     let s = start(&store, &a.source, &a.run, &request, &mut record, out, err)?;

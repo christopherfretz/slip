@@ -2469,6 +2469,8 @@ mod wp438_diagnostics;
 
 #[path = "migrate_run/wp259_image_lookup.rs"]
 mod wp259_image_lookup;
+#[path = "migrate_run/wp263_unpaired_directive.rs"]
+mod wp263_unpaired_directive;
 
 /// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
 /// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each
@@ -2987,6 +2989,12 @@ mod wp406_paired_routes;
 #[path = "migrate_run/wp255_witness_census.rs"]
 mod wp255_witness_census;
 
+#[path = "migrate_run/wp269_nested_opening.rs"]
+mod wp269_nested_opening;
+
+#[path = "migrate_run/wp269_macro_opening.rs"]
+mod wp269_macro_opening;
+
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
 
@@ -3126,3 +3134,6 @@ mod pin_adoption;
 
 #[path = "migrate_run/requal_chains.rs"]
 mod requal_chains;
+
+#[path = "migrate_run/wp276_reader_veto.rs"]
+mod wp276_reader_veto;

@@ -89,6 +89,15 @@ pub struct ParseOptions<'a> {
     pub placement_checks: Option<&'a crate::placement_checks::Policy<'a>>,
     /// Fixed survey policy when the same parse also plans edits for this round.
     pub fact_placement: Option<PlacementPolicy<'a>>,
+    /// Run Kiln's front end, and so the closure, on the calling thread
+    /// (Kiln `FrontEndOptions::own_thread` `false`), not on a thread of
+    /// its own. The calling thread must have the stack the unit needs and
+    /// Kiln's stack guard installed for it. The thread that loaded a
+    /// programmable transform has both, and only it may run the transform
+    /// (`spec/api.md` §2.5 rule 5): the worker parses there so that the
+    /// transform is compiled once per process (`docs/wp/WP-092.md`
+    /// rule 2).
+    pub on_calling_thread: bool,
 }
 
 /// The placement options and the receipts for the answers that use them.
@@ -1470,6 +1479,7 @@ fn fe_options(
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
+    fe.own_thread = !options.on_calling_thread;
     fe
 }
 
@@ -1903,11 +1913,12 @@ mod tests {
     // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
     // (335, selection coverage), WP-5232 (336, deduction input provenance),
     // WP-5094/WP-5084/WP-5301/WP-5380 (337..345, satisfaction/constexpr
-    // evidence and transitive skipped-include closure), and WP-5417 (346,
-    // recorded using-directive call and operator candidates).
+    // evidence and transitive skipped-include closure), WP-5417 (346,
+    // recorded using-directive call and operator candidates), and WP-5437
+    // (347..349, compiler-run operator lookup rows and named gaps).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-346");
+        let base = test_dir("pch-349");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1926,8 +1937,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &346u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x0f4c_f8b4_514a_3f2bu64.to_le_bytes());
+        assert_eq!(&header[..4], &349u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xef7c_b831_aad0_b6ccu64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }

@@ -150,8 +150,12 @@ directories are in `spec/landed/api/WP-091-queries.md`.
 | §10.2 | `examples/rename/qualified-and-unqualified-uses` |  |
 | §10.2 | `examples/rename/use-through-a-using-declaration` |  |
 | §10.2 | `examples/rename/variable-of-the-same-name` |  |
+| §10.2 | `examples/rename_member/across-the-class` |  |
+| §10.2 | `examples/rename_member/name-in-a-macro-body` |  |
+| §10.2 | `examples/rename_member/new-name-taken` |  |
+| §10.2 | `examples/rename_member/not-a-member` |  |
 
-76 directories, 1 xfail.
+80 directories, 1 xfail.
 <!-- /api-table -->
 
 `effects/s5.4-r4-an-edit-of-a-tier-1-range` is in the §5.4 table of

@@ -1,0 +1,2 @@
+transform <id>
+report t.cpp:6:7-6:15 error "not renamed: the new name is already declared here"

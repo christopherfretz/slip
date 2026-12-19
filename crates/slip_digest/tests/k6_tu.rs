@@ -21,6 +21,8 @@
 mod common;
 
 use slip_digest::{Detail, Input, Options};
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::written_refs::SubstKind;
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::keys::RuleTable;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -79,6 +81,17 @@ fn digest_main(
     libcxx: bool,
     main: &str,
 ) -> (case_scratch::Scratch, slip_digest::Output) {
+    digest_main_with(name, std, libcxx, main, None)
+}
+
+/// [`digest_main`], digesting the AST `edit` changed (a copy of the parse's).
+fn digest_main_with(
+    name: &str,
+    std: &str,
+    libcxx: bool,
+    main: &str,
+    edit: Option<&(dyn Fn(&mut Ast) + Sync)>,
+) -> (case_scratch::Scratch, slip_digest::Output) {
     let dir =
         case_scratch::Scratch::from_root(common::work_root, name).unwrap().canonicalized().unwrap();
     std::fs::write(dir.join("main.cpp"), main).unwrap();
@@ -104,7 +117,14 @@ fn digest_main(
     let mut options = ParseOptions::default();
     options.written_refs = true;
     let (shard, out) = parse_observer_with(&observer, Phase::Map, 1, options, |unit| {
-        let (ast, sm) = (unit.ast(), unit.sm());
+        let edited = edit.map(|edit| {
+            let bytes = slip_kiln::kiln::snap::to_bytes(unit.ast());
+            let mut ast: Ast = slip_kiln::kiln::snap::from_bytes(&bytes).expect("decode AST");
+            ast.written_refs = unit.ast().written_refs.clone();
+            edit(&mut ast);
+            ast
+        });
+        let (ast, sm) = (edited.as_ref().unwrap_or(unit.ast()), unit.sm());
         let rules = RuleTable::empty();
         let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
         std::thread::scope(|scope| {
@@ -195,4 +215,102 @@ fn wp354_emplace_binding_in_a_substitution_key() {
         })
         .collect();
     assert!(local_ref.is_empty(), "no key of the TU is key/local-ref: {local_ref:?}");
+}
+
+/// `spec/digest-kinds.md` §4.4 "Spellings", rule 3 (d): a substitution
+/// key's single type root is read for its left-out facts as the run built
+/// it (Kiln §18.14.13, `KeySpelling::root`). libstdc++ 14's `std::visit`
+/// forms the alias key `__visit_result_t`, whose canonical root holds
+/// `variant_alternative<0, ...>` (a converted value) and an operand-less
+/// `decltype`; the built root spells both through `__get_t<0, _Variants>`.
+/// Without a built root (none recorded, or the record order-dependent)
+/// the unit keeps today's first cause, `spelling/converted-argument`; so it
+/// does when the recorded root is the canonical slot type itself, which
+/// shows the facts are read from the record's root.
+#[test]
+fn visit_result_alias_reads_the_built_root() {
+    let variant = std::fs::read_to_string("/usr/include/c++/14/variant")
+        .expect("libstdc++ 14 headers missing at /usr/include/c++/14");
+    assert!(variant.contains("using __visit_result_t"), "the shape this test needs");
+    let src = "#include <variant>\n\
+        struct Vis { int operator()(int) const { return 0; } };\n\
+        int use() { std::variant<int> v; return std::visit(Vis{}, v); }\n";
+    // Every unit of the alias (more than one key names it).
+    let name = "bindings in alias std::__detail::__variant::__visit_result_t";
+    let causes = |tag: &str, edit: Option<&(dyn Fn(&mut Ast) + Sync)>| {
+        let (_scratch, out) =
+            digest_main_with(&format!("visit-root-{tag}"), "c++17", false, src, edit);
+        let keys: Vec<Digest> =
+            out.names.iter().filter(|(_, n)| n.starts_with(name)).map(|(k, _)| *k).collect();
+        assert!(!keys.is_empty(), "{tag}: a unit named {name:?}");
+        let mut causes: Vec<String> = out
+            .causes
+            .iter()
+            .filter(|(k, _)| keys.contains(k))
+            .map(|(_, c)| format!("{c}"))
+            .collect();
+        causes.sort_unstable();
+        causes.dedup();
+        causes
+    };
+    let spelling = |c: &Vec<String>| -> Vec<String> {
+        c.iter().filter(|c| c.contains("spelling/")).cloned().collect()
+    };
+    // The alias keys the run built a root for.
+    let built = |ast: &Ast| -> Vec<_> {
+        let refs = &ast.written_refs;
+        refs.subst_keys()
+            .filter(|(id, k)| {
+                k.kind == SubstKind::Alias
+                    && refs.subst_spelling(*id).is_some_and(|r| r.root.is_some())
+            })
+            .map(|(id, _)| id)
+            .collect()
+    };
+
+    let read = causes("built", None);
+    assert!(spelling(&read).is_empty(), "the built root spells every position: {read:?}");
+
+    let no_root = |ast: &mut Ast| {
+        let ids = built(ast);
+        assert!(!ids.is_empty(), "the run built alias roots");
+        for id in ids {
+            let mut r = *ast.written_refs.subst_spelling(id).unwrap();
+            r.root = None;
+            ast.written_refs.set_subst_spelling(id, r);
+        }
+    };
+    let order_dependent = |ast: &mut Ast| {
+        for id in built(ast) {
+            ast.written_refs.mark_subst_spelling_order_dependent(id);
+        }
+    };
+    // The facts are read from the record's root, not merely the canonical walk
+    // skipped: with each built root replaced by the key's canonical slot type (a
+    // root still recorded and not order-dependent), the unit reads that type and
+    // shows the canonical root's cause again. A reader that skipped the built
+    // root's left-out facts instead of reading them would show none.
+    let canonical_as_built = |ast: &mut Ast| {
+        let ids = built(ast);
+        assert!(!ids.is_empty(), "the run built alias roots");
+        for id in ids {
+            let slots = ast.written_refs.subst_root(id).to_vec();
+            let [slot] = slots.as_slice() else { panic!("one slot") };
+            let mut r = *ast.written_refs.subst_spelling(id).unwrap();
+            r.root = Some(slot.as_type().expect("a type slot"));
+            ast.written_refs.set_subst_spelling(id, r);
+        }
+    };
+    for (tag, edit) in [
+        ("no-root", &no_root as &(dyn Fn(&mut Ast) + Sync)),
+        ("order", &order_dependent),
+        ("canonical-as-built", &canonical_as_built),
+    ] {
+        let canonical = causes(tag, Some(edit));
+        let spelled = spelling(&canonical);
+        assert!(
+            spelled.iter().any(|c| c.contains("spelling/converted-argument")),
+            "{tag}: the canonical root keeps today's cause: {canonical:?}"
+        );
+    }
 }

@@ -96,6 +96,12 @@ pub struct MapTask {
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
     /// under the stored basis (`docs/wp/WP-272.md`, N-D2).
     migrate_plan: Option<MigratePlanWorker>,
+    /// The transform thread of a script request (`docs/wp/WP-092.md` rule
+    /// 2), started at its first job.
+    script: transform::ScriptThread,
+    /// The transform thread's stack: the worker's `--worker-stack`; 0
+    /// (the default) is [`crate::args::DEFAULT_WORKER_STACK`].
+    script_stack: usize,
 }
 
 impl MapTask {
@@ -113,6 +119,52 @@ impl MapTask {
     ) -> Self {
         Self { survey_rule, migrate_plan, ..Self::default() }
     }
+}
+
+/// What the transform thread keeps from one script job to the next
+/// (`docs/wp/WP-092.md` rule 2): the loaded transform, and the store and
+/// the blobs published to it as [`MapTask`] keeps them.
+pub(crate) struct ScriptState<'l> {
+    pub(crate) loaded: transform::LoadedScript<'l>,
+    store: Option<Store>,
+    published: HashSet<Digest>,
+}
+
+impl<'l> ScriptState<'l> {
+    pub(crate) fn new(loaded: transform::LoadedScript<'l>) -> Self {
+        ScriptState { loaded, store: None, published: HashSet::new() }
+    }
+}
+
+/// The shard of the map job `job` of the script request `transform`
+/// (`request` its id), on the transform thread: the map job of a
+/// transform ([`map_shard`]) parsed on the calling thread, where the
+/// transform was loaded, with its ownership's owned lists as any map job
+/// of a script request forms them.
+///
+/// # Errors
+///
+/// As [`map_shard`]'s.
+pub(crate) fn map_script_job(
+    job: &Job,
+    transform: &Transform,
+    request: Digest,
+    state: &mut ScriptState<'_>,
+) -> Result<Shard, String> {
+    if state.store.as_ref().is_some_and(|s| s.root() != job.store_path()) {
+        state.published.clear();
+    }
+    let store = open_store(&mut state.store, job)?;
+    let owned = owned_for_map(None, Some(transform));
+    map_shard_with_reach_net(
+        &job.observer,
+        job.round,
+        true,
+        Some((transform, request)),
+        owned.map(|(id, o)| (id, o, store, &mut state.published)),
+        false,
+        Some(&mut state.loaded),
+    )
 }
 
 /// Reads, checks, and decodes the `Ownership` blob `id` (`Job.files`, WP-172),
@@ -265,14 +317,22 @@ impl Task for MapTask {
         // before anything is parsed.
         let transform = match &job.transform {
             None => None,
-            Some(id) => {
-                let t = transform::read_transform(store, id)?;
-                if t.kind == TransformKind::Script {
-                    return Err(transform::NO_SCRIPT.to_owned());
-                }
-                Some((t, *id))
-            }
+            Some(id) => Some((transform::read_transform(store, id)?, *id)),
         };
+        // docs/wp/WP-092.md: a script request's jobs run on the transform
+        // thread, which loaded the transform once.
+        if let Some((t, id)) = &transform
+            && t.kind == TransformKind::Script
+        {
+            if self.survey_rule.is_some() {
+                return Err("a survey map job with a transform".to_owned());
+            }
+            let stack = match self.script_stack {
+                0 => usize::try_from(crate::args::DEFAULT_WORKER_STACK).unwrap_or(usize::MAX),
+                n => n,
+            };
+            return self.script.run(job, t, *id, stack);
+        }
         let files = match job.files {
             None => None,
             Some(id) => Some((id, read_files(store, id, &mut self.kept_files)?)),
@@ -414,7 +474,7 @@ fn map_shard(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
 ) -> Result<Shard, String> {
-    map_shard_with_reach_net(observer, round, negatives, transform, owned, false)
+    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None)
 }
 
 fn map_shard_with_reach_net(
@@ -424,6 +484,7 @@ fn map_shard_with_reach_net(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
     reach_net: bool,
+    script: Option<&mut transform::LoadedScript<'_>>,
 ) -> Result<Shard, String> {
     let rules = RuleTable::empty();
     let options = Options {
@@ -458,6 +519,9 @@ fn map_shard_with_reach_net(
     if transform.is_some() || owned.is_some() {
         parse.pp_record = true;
     }
+    // A loaded transform runs only on the thread that loaded it, which
+    // parses (`docs/wp/WP-092.md` rule 2).
+    parse.on_calling_thread = script.is_some();
     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
     let directory = &observer.command.directory;
     let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
@@ -472,7 +536,7 @@ fn map_shard_with_reach_net(
         // complete, and only after a walk that succeeded.
         let edits = match (transform, &walked) {
             (Some((t, id)), Some(Ok(_))) => Some(with_input(unit, &identity, |input| {
-                transform::run_transform(t, id, unit, input)
+                transform::run_transform(t, id, unit, input, script)
             })),
             _ => None,
         };
@@ -1282,6 +1346,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
     task.map.survey_placement = survey_placement;
+    task.map.script_stack = options.stack_bytes;
     task.verify.closed_world = args.closed_world;
     task.verify.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
@@ -1525,7 +1590,8 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
-        let shard = super::map_shard_with_reach_net(&obs, 1, false, None, None, true).unwrap();
+        let shard =
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard
@@ -1589,7 +1655,8 @@ int use() { return hdr_a() + hdr_b(); }
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
-        let shard = super::map_shard_with_reach_net(&obs, 1, false, None, None, true).unwrap();
+        let shard =
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard

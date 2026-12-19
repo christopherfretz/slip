@@ -1111,7 +1111,13 @@ the failure point for `Failed` (`subst_fail`), not-reached entries and
 after-failure suffix, delegation identities and linked outcomes, and
 each reached row's lookup method, found declaration, naming class,
 using-directive, ADL set and routes (Kiln §18.14.12). References and child
-arguments use mapped entity keys. Region entries use the ordinal, kind
+arguments use mapped entity keys. The ADL set's associated namespaces are
+written one entry per mapped scope: two namespaces a rule maps to one key
+(a namespace the edit split) are one entry, with their bringers united, so
+the split alone does not change the attempt. The routes still name each
+candidate lookup found and the namespace it was found in, so a candidate
+the moved half adds changes the attempt
+(`subst_partial_match` `attempt_adl`). Region entries use the ordinal, kind
 and parameter position from `subst_region`. An entry outside the region
 refuses with `substitution/attempt-entry`. A missing failure point or a
 failed-child index without a linked key refuses with `substitution/failure`.
@@ -1150,7 +1156,11 @@ stops at a substituted parameter, at a typedef or alias's underlying
 type and at a deduced type), so the written arguments of an alias
 specialisation in a slot (`void_t<typename T::X>`) are read: the
 binding of `T::X` is in the unit even though the slot's canonical type
-is `void`. A Type or Expr slot holds one root. An alias has one Type
+is `void`. The left-out facts of a root of one `Type` slot are read
+from the root as the key's run built it, where Kiln keeps it and its
+record is not order-dependent (Kiln §18.14.13, `KeySpelling::root`):
+the slot's digest stays canonical (`digest-kinds.md` §4.4 "Spellings",
+rule 3 (d)). A Type or Expr slot holds one root. An alias has one Type
 slot. A non-type parameter type has one Type slot, the substituted and
 checked type (Kiln §18.14.10). A default has one Args slot with its
 converted argument. A failed alias, default or non-type parameter type
@@ -3641,6 +3651,11 @@ is recorded, so WP-327 retains that scheme.
 WP-336 reads the instantiation-dependent type written in a
 conversion-function-id from Kiln WP-4704's `conv_written_type` record.
 No baseline of scheme 4 is recorded, so WP-336 retains that scheme.
+
+A failed attempt's ADL set is written one entry per mapped scope
+(§2.5). A set whose namespaces map to distinct keys writes the same bytes
+as before. No baseline of scheme 4 is recorded, so the change retains
+that scheme.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
