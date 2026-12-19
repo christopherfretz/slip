@@ -56,7 +56,7 @@ keys  key=default:kit::get_t@6:7<...>#3 spelling decltype[0.0]=written:decltype(
 
 ## What the as-substituted, written-form default arguments read
 
-With `V` from `result_t<V>` and `N := 0` from `get_t<0, V>` (written at 7:37):
+With `V` from `result_t<V>` and `N := 0` from `get_t<0, V>` (the template-id at 7:37, its `0` at 7:43):
 
 - `A` = `decltype(kit::as(*(V *)nullptr))`, as written at 5:46
   (`class A = decltype(kit::as(*(V *)nullptr))`).
@@ -74,3 +74,22 @@ item by item, to written sources:
 
 A client should get this from the key's own record or from a stated link,
 without re-substituting the default arguments.
+
+## The item requested
+
+A spelling item for each converted value inside a key's root, the counterpart of the
+existing `decltype[i.j]` items, on the alias key's own record. On this repro, in the
+dump's notation:
+
+```
+keys  key=alias:kit::result_t@7:26<type-parameter-0-0> spelling converted[0.0]=written:0 @7:43
+```
+
+That is: root `0`, the first converted value in the root
+(`typename alt<0, decltype(...)>::type`), is the `0` written at 7:43 (through `get_t`'s
+`N`). The item's index and position follow the `decltype[i.j]` numbering of the same
+root. Together with the existing `decltype[0.0]=written:... @5:46`, every
+non-dependent piece of the alias key's root then has a written source on its own record.
+A value with no written source (a default that is itself a literal in the template
+head, for instance) would read `written:<text> @<its position in the default>`. A value
+Kiln cannot trace reads `canonical-only:<reason>`, as `arg[i]` does today.
