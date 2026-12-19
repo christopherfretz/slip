@@ -213,3 +213,62 @@ reverted.
 | error 0's record not taken from Kiln's records | `wp277_a_macro_body_error_carries_its_spelling_and_index` |
 | sidecar's second trailer (error 0's record) ignored | `wp277_the_sidecar_carries_error_0s_record_and_reads_without_it`, `wp277_the_sidecar_carries_the_index_and_reads_old_sidecars` |
 | summary's `first_error.diag_id` left null | `wp277_an_unplaced_first_error_carries_its_id_and_caret_as_fields` |
+
+## Known debt
+
+- `slip_kiln` session.rs `stack_exhausted_in` classifies Kiln's stack
+  guard fatal by its rendered message text (a `file:line:col: fatal error:
+  kiln: stack exhausted during <phase>` line). The Kiln record that would
+  replace it is the fatal's diagnostic id. Not fixed here.
+
+## STATUS (next head)
+
+Work on top of 309071e820 for the next head. Nothing below is coded yet.
+Only this notes section and the debt entry above are committed.
+
+- **Done:** the debt entry (item 3).
+- **(a) units cut by the error limit, per round:** already in the summary
+  at 309071e820, as the `forced.rounds[].post_image_parses.cut_by_error_limit`
+  and `cut_by_fatal` counts, plus the run total. Already present per round:
+  - `ladder`;
+  - `frozen_readers`;
+  - the gate's `unattributed`.
+
+  Still to add per round in `forced_summary_json` (migrate_run.rs):
+  - `judge_blinded`;
+  - `judge_unattributed` (from `rs.judge`);
+  - `rounds_to_quiescence` in the totals.
+- **(b) sites blinded because their unit was cut. Plan:**
+  - `slip_verify` run/migration.rs: add `cut_inputs` to `ObserverRow`,
+    filled in `ObserverRow::new` when its completeness is `Fatal` or
+    `ErrorLimit`, holding the paths of the post shard's inputs. Add
+    `Report::migration_cut_inputs()`; its keys are the cut readers.
+  - slip_cli judge.rs: add `Pass::blinded_by_cut`, counted in the
+    `choices.retain` loop when the answer is Blinded and any key of
+    `site.readers` is a cut reader. Put the count in a free function and
+    unit-test it there.
+  - Add `blinded_by_cut` to `Counts`.
+  - Summary: `m4.rq.judge.blinded_by_cut` per pass, and per round
+    `judge_blinded_by_cut` and `judge_blinded_other`.
+- **(c) files not read because of a cut. Plan:**
+  - For each cut reader, count the files in its pre-image inputs
+    (`UnitTrack::inputs`, from the map shards' inputs) that are missing from
+    its post shard's inputs (`migration_cut_inputs`).
+  - Report `cut_unread_files` and `cut_units_with_unread_files` per gate
+    (`gate_record` has the tracks) and per judge pass (`self.tracks`),
+    summed per round and over the run.
+  - Write a free function for the count and give it a unit test.
+- **The invariant test with >19 errors (item 2): not started.**
+  - The fixture must not rely on fold checks: they read only
+    `force::propose()`, not the rung, so `SLIP_FORCE_REFUTED` cannot turn
+    them off and the step-2 run would not plan as unforced.
+  - Candidate: the DVU-pair shape (`wp277_forces_a_dvu_pair_until_verify_refutes_it`)
+    with many directive pairs, or an unguarded header holding one forced
+    pair that is included more than 20 times. A unit cut there also stops
+    before `dep/late.h`, which would exercise (c) end to end.
+  - Assert `cut_by_error_limit >= 1` in the forced run.
+  - J1 mutant: probably does not fail it, because the all-refuted run's
+    image is the unforced, clean one. Say so if it is confirmed.
+- **Still to run before the freeze:** fmt, lint, clippy, and the full
+  slice suite (all slip_cli binaries, slip_verify, slip_kiln, slip_model,
+  slip_reduce, slip_refactor).
