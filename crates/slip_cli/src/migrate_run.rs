@@ -647,6 +647,8 @@ struct GateRecord {
     holders_added: u64,
     /// WP-277: verify's judging parses and their second parses.
     parses: (u64, u64),
+    /// WP-277: the post-images by how complete their parse was.
+    completeness: [u64; 4],
     /// WP-277: under forced proposals, the overlay verify read (`slip verify
     /// --overlay` regenerates a reader's diagnostics from it), and each
     /// rejected reader's audit record.
@@ -2323,6 +2325,7 @@ fn gate_record(
         unverified: verdict.unverified,
         nomination_only: verdict.nomination_only.len() as u64,
         parses: verdict.parses,
+        completeness: verdict.completeness,
         overlay: verdict.overlay.filter(|_| forcing),
         audits: if forcing {
             reader_audits(verdict, image.0, image.1, image.2)
@@ -3541,6 +3544,7 @@ fn publication_json(gate: &GateRecord) -> Value {
     if slip_model::force::propose() {
         fields.push(("verify_parses", json_u64(gate.parses.0)));
         fields.push(("verify_reparsed", json_u64(gate.parses.1)));
+        fields.push(("post_image_parses", completeness_json(gate.completeness)));
         let overlay = gate.overlay.map_or(Value::Null, |id| Value::Str(id.to_string()));
         fields.push(("overlay", overlay));
     }
@@ -3611,6 +3615,7 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
         if slip_model::force::propose() {
             fields.push(("judge_parses", json_u64(pass.parses.0)));
             fields.push(("judge_reparsed", json_u64(pass.parses.1)));
+            fields.push(("post_image_parses", completeness_json(pass.completeness)));
         }
         json_obj(fields)
     });
@@ -3826,6 +3831,7 @@ fn forced_summary_json(
                 ("stayers", json_u64(rs.stayers)),
                 ("movers", json_u64(rs.movers)),
                 ("publication_pins", json_u64(rs.publication.as_ref().map_or(0, |g| g.pins_added))),
+                ("post_image_parses", completeness_json(round_completeness(rs))),
             ])
         })
         .collect();
@@ -3909,12 +3915,50 @@ fn forced_summary_json(
         ("frozen_readers", frozen_readers_json(&frozen_readers)),
         ("readers_blamed_from_first_error", json_u64(readers_first_error)),
         ("readers_first_error_unplaced", json_u64(readers_unplaced)),
+        ("post_image_parses", completeness_json(total_completeness(rounds))),
         ("shadow_declined_names", json_u64(first_forced.map_or(0, |f| f.shadow_declined_names))),
         (
             "shadow_declined_on_forced_using",
             json_u64(first_forced.map_or(0, |f| f.shadow_on_forced_using)),
         ),
     ])
+}
+
+/// WP-277: post-images by how complete their parse was, as Kiln reported it
+/// (`slip_model::Completeness`).
+fn completeness_json(counts: [u64; 4]) -> Value {
+    let [fatal, limit, errors, clean] = counts;
+    json_obj(vec![
+        ("cut_by_fatal", json_u64(fatal)),
+        ("cut_by_error_limit", json_u64(limit)),
+        ("complete_with_errors", json_u64(errors)),
+        ("clean", json_u64(clean)),
+    ])
+}
+
+/// WP-277: the round's post-images by how complete their parse was: its
+/// judge passes' and its publication gate's verify parses.
+fn round_completeness(rs: &RoundSummary) -> [u64; 4] {
+    let passes = rs.judge.iter().flat_map(|j| &j.passes).map(|p| p.completeness);
+    let gate = rs.publication.iter().map(|g| g.completeness);
+    let mut out = [0; 4];
+    for counts in passes.chain(gate) {
+        for (sum, n) in out.iter_mut().zip(counts) {
+            *sum += n;
+        }
+    }
+    out
+}
+
+/// WP-277: [`round_completeness`] over every round.
+fn total_completeness(rounds: &[RoundSummary]) -> [u64; 4] {
+    let mut out = [0; 4];
+    for counts in rounds.iter().map(round_completeness) {
+        for (sum, n) in out.iter_mut().zip(counts) {
+            *sum += n;
+        }
+    }
+    out
 }
 
 fn residue_json(site: &ResidueSite) -> Value {

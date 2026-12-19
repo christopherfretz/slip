@@ -152,6 +152,8 @@ pub(super) struct Pass {
     pub unattributed: BTreeSet<Digest>,
     /// WP-277: verify's judging parses of the pass and their second parses.
     pub parses: (u64, u64),
+    /// WP-277: the pass's post-images by how complete their parse was.
+    pub completeness: [u64; 4],
 }
 
 impl Pass {
@@ -390,6 +392,7 @@ impl Basis<'_> {
                 blinded: 0,
                 unattributed: checked.unattributed.clone(),
                 parses: report.parses(),
+                completeness: report.migration_parse_completeness(),
             };
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
@@ -875,6 +878,7 @@ mod tests {
             blinded: 0,
             unattributed: BTreeSet::new(),
             parses: (0, 0),
+            completeness: [0; 4],
         };
         assert!(pass.accepted(driver.rechecked(&report, &tracks)));
 

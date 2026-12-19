@@ -31,6 +31,11 @@ Kiln is pinned at the diagnostic attribution records: every diagnostic
 record carries its caret's provenance (`caret.loc`, `caret.spelling`,
 `caret.expansions`).
 
+- **Kiln check (the `YAMLTraits.h` shape).** A macro whose body opens
+  `namespace llvm { namespace yaml {` and specializes a template that moved.
+  Error 0's caret is the expansion, and its spelling falls in the
+  `#define` body at the template's name. Kiln behaves as described.
+  Test: `wp277_a_macro_body_error_carries_its_spelling_and_index`.
 - **The index.** Each error point carries its index, its position among the
   parse's errors in emission order, counted before any caret is dropped. The
   verify sidecar carries the index and the spelling in a trailer after the
@@ -68,11 +73,33 @@ record carries its caret's provenance (`caret.loc`, `caret.spelling`,
   lists every forced site as refuted and compares the final patch and the
   stayers pinned by class with the unforced run.
 - **Mismatch messages.** A `mismatch` reader's message is its first finding:
-  its kind and its key.
+  its kind and its key. This changes the verify report's `not_verified`
+  message (`spec/verify.md` §7.1 is updated, and so are two goldens). The
+  standard-error line is unchanged.
 - **Census.** In the judged-rejected path the census reads the judge's
   winner, the set the verdicts and repairs read. Every forced site gets an
   outcome; `no_verdict`, `refuted_unrepaired` or `unchecked` are used where
-  neither the gate nor confirmation gave one.
+  neither the gate nor confirmation gave one. The census fix alone does not
+  remove every null outcome: without these fallbacks the admission and
+  shadow-declined fixtures still end with null outcomes.
+- **Post-image parse completeness** (`post_image_parses`). Each round, and
+  the total, sort the post-images into four groups: `cut_by_fatal`,
+  `cut_by_error_limit`, `complete_with_errors` and `clean`. A round counts
+  its judge passes' verify parses and its gate's; each gate and each pass
+  also carries its own counts.
+  - **Source.** What Kiln reports per unit. A verify parse shard carries
+    `kiln.fatal` (Kiln's `FrontEndReport::fatal`) and `kiln.error_limit`
+    (Kiln's fatal record `diag_too_many_errors`, matched by its diagnostic
+    id, never by its text). `Shard::completeness` reads them with the
+    outcome:
+    - error limit: `cut_by_error_limit`;
+    - another fatal: `cut_by_fatal`;
+    - errors and no fatal: `complete_with_errors`;
+    - no error: `clean`.
+  - **Not counted.** A reader with no parse shard (unchanged, refused or
+    failed).
+  - **Under forcing, `cut_by_error_limit` is 0 by construction**: the
+    post-image parse runs with `-ferror-limit=0` (J1).
 - **Summary.** Each round and the total carry:
   - `ladder` (sites at step 1, step 2 and step 3);
   - `site_outcomes.collateral_reverted`;
@@ -82,3 +109,23 @@ record carries its caret's provenance (`caret.loc`, `caret.spelling`,
   Each rejected reader carries `first_error` (its place and message) and
   `blamed_from` (`first_error`, `finding`, `file` or `none`), plus
   `unattributed` and `frozen`.
+
+### Mutant evidence
+
+Each mutant was applied by hand, run, seen to fail the named test, and
+reverted.
+
+| Mutant | Test that fails |
+| --- | --- |
+| index counted after dropping locationless errors | `wp277_the_index_counts_errors_before_any_caret_is_dropped` |
+| blame from any error point (the old behaviour) | `wp277_only_error_0_blames_by_its_place`, `wp277_an_unplaced_first_error_reverts_its_sites_before_freezing` |
+| gate reads every caret under forcing | `wp277_an_unplaced_first_error_reverts_its_sites_before_freezing` |
+| no step 1 (always step 2) | `wp277_a_refuted_site_steps_down_the_ladder` |
+| caret before spelling | `wp277_error_0_blames_at_its_spelling_first` |
+| unplaced reader frozen first | `wp277_an_unplaced_first_error_reverts_its_sites_before_freezing` |
+| a site at step 2 never reaches step 3 | `wp277_a_refuted_site_steps_down_the_ladder` |
+| sidecar trailer ignored | `wp277_the_sidecar_carries_the_index_and_reads_old_sidecars` |
+| mismatch message left empty | `wp277_a_mismatch_message_names_its_first_finding` |
+| census outcome left null | `wp277_forces_a_refused_admission_until_refuted`, `wp277_counts_shadow_declined_names_on_a_forced_using` |
+| ladder ignored by the planner | `wp277_forces_a_dvu_pair_until_verify_refutes_it` |
+| error-limit record not read | `wp277_a_verify_parse_records_how_complete_it_was` |

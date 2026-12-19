@@ -221,6 +221,9 @@ pub(super) struct ObserverRow {
     /// The ordinary section already accepted by `Report::read_sections`.
     spellings: Option<Spellings>,
     diagnostics: Option<PhysicalErrors>,
+    /// WP-277: how complete its post-image's parse was (`None`: no parse
+    /// shard, or one refused or failed).
+    completeness: Option<slip_model::Completeness>,
 }
 
 impl ObserverRow {
@@ -250,7 +253,8 @@ impl ObserverRow {
         } else {
             None
         };
-        Self { id, state, post_scope_known, post_files, spellings, diagnostics: None }
+        let completeness = post.and_then(Shard::completeness);
+        Self { id, state, post_scope_known, post_files, spellings, diagnostics: None, completeness }
     }
 
     fn spelling_answer(&self, index: usize) -> SiteAnswer {
@@ -489,6 +493,19 @@ impl Report {
     /// post-image did not parse, its parse's first error (WP-277).
     pub fn migration_messages(&self) -> BTreeMap<Digest, String> {
         self.not_verified.values().map(|row| (row.observer, row.message.clone())).collect()
+    }
+
+    /// WP-277: the post-images by how complete their parse was, indexed by
+    /// [`slip_model::Completeness`]: cut short by a fatal error, cut by the
+    /// error limit, complete with errors, clean. A reader with no parse
+    /// shard (unchanged, or refused or failed) counts in none.
+    pub fn migration_parse_completeness(&self) -> [u64; 4] {
+        let mut out = [0; 4];
+        let rows = self.migration_observers.iter().flat_map(BTreeMap::values);
+        for completeness in rows.filter_map(|row| row.completeness) {
+            out[completeness as usize] += 1;
+        }
+        out
     }
 
     /// The overlay files each reader read with its bound post-image content.

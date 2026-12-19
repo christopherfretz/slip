@@ -117,6 +117,9 @@ pub(super) struct Verdict {
     /// WP-277: verify's post-image parses (one per reader read) and their
     /// second parses (`verify.reparsed`).
     pub parses: (u64, u64),
+    /// WP-277: the post-images by how complete their parse was
+    /// (`Report::migration_parse_completeness`).
+    pub completeness: [u64; 4],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -312,6 +315,7 @@ pub(super) fn verdict_of(
         reads,
         verified,
         parses: report.parses(),
+        completeness: report.migration_parse_completeness(),
     }
 }
 

@@ -94,6 +94,26 @@ pub struct Counter {
     pub value: u64,
 }
 
+/// WP-277: the counter of a verify parse in which Kiln reported a fatal
+/// error (its error limit's included).
+pub const CUT_FATAL: &str = "kiln.fatal";
+/// WP-277: the counter of a verify parse Kiln's error limit stopped (its
+/// fatal record `diag_too_many_errors`).
+pub const CUT_ERROR_LIMIT: &str = "kiln.error_limit";
+
+/// WP-277: how complete a post-image's parse was, as Kiln reported it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Completeness {
+    /// Cut short by a fatal error other than the error limit's.
+    Fatal = 0,
+    /// Cut by the error limit.
+    ErrorLimit = 1,
+    /// Parsed to the end, with errors.
+    WithErrors = 2,
+    /// Parsed to the end without an error.
+    Clean = 3,
+}
+
 /// A shard (`spec/model.md` §8). Deterministic content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shard {
@@ -252,6 +272,19 @@ pub struct FoundPlace {
 }
 
 impl Shard {
+    /// WP-277: how complete the parse this shard records was: `None` for a
+    /// shard that is neither `ok` nor `diagnosed` (refused, failed).
+    pub fn completeness(&self) -> Option<Completeness> {
+        let has = |name: &str| self.counters.iter().any(|c| c.name == name && c.value != 0);
+        match self.outcome.status {
+            Status::Ok => Some(Completeness::Clean),
+            Status::Diagnosed if has(CUT_ERROR_LIMIT) => Some(Completeness::ErrorLimit),
+            Status::Diagnosed if has(CUT_FATAL) => Some(Completeness::Fatal),
+            Status::Diagnosed => Some(Completeness::WithErrors),
+            _ => None,
+        }
+    }
+
     /// WP-277: the fields of the shard's JSON rendering a gate's audit reads
     /// (`cargo xtask shard-dump`): `header`, `outcome`, its verdict's
     /// findings (kind, key, name; `null` with no verdict) and its spellings'

@@ -1313,17 +1313,42 @@ fn parse_observer_hooked<R: Send>(
         report.first_error.as_ref(),
         parsed.is_some(),
     )?;
-    match parsed {
+    let (mut shard, value) = match parsed {
         Some(seen) => {
             if outcome.status == Status::Diagnosed
                 && let (Some(out), Some(inputs)) = (points, &seen.diagnostic_inputs)
             {
                 inputs.append_diagnostics(report.errors, &report.diagnostics, &seen.inputs, out);
             }
-            Ok((shard(outcome, Some((seen.inputs, seen.tally))), Some(seen.value)))
+            (shard(outcome, Some((seen.inputs, seen.tally))), Some(seen.value))
         }
-        None => Ok((shard(outcome, None), None)),
+        None => (shard(outcome, None), None),
+    };
+    add_cut_counters(phase, &mut shard.counters, report.fatal, &report.diagnostics);
+    Ok((shard, value))
+}
+
+/// WP-277: how a verify parse (`phase`; a map parse records nothing) ended,
+/// as Kiln reports it: the counters `kiln.fatal` (its fatal flag, which the
+/// error limit's fatal record sets too) and `kiln.error_limit` (that record,
+/// `diag_too_many_errors`, among its diagnostics), each 1 when it applies
+/// and absent otherwise; the counters stay ascending by name.
+fn add_cut_counters(
+    phase: Phase,
+    counters: &mut Vec<Counter>,
+    fatal: bool,
+    diagnostics: &[kiln_diag::DiagRecord],
+) {
+    if phase != Phase::Verify {
+        return;
     }
+    let limit = diagnostics.iter().any(|d| d.id == Some(kiln_diag::DiagId::diag_too_many_errors));
+    for (name, applies) in [(slip_model::CUT_FATAL, fatal), (slip_model::CUT_ERROR_LIMIT, limit)] {
+        if applies {
+            counters.push(Counter { name: name.into(), value: 1 });
+        }
+    }
+    counters.sort_by(|a, b| a.name.cmp(&b.name));
 }
 
 fn parse_outcome(
@@ -1883,6 +1908,51 @@ mod tests {
         assert_eq!(out[0].index, Some(1));
         assert_eq!(out[0].primary.offset, 2);
         assert!(out[0].written());
+    }
+
+    /// WP-277: a verify parse records how it ended as Kiln reported it: a
+    /// fatal error (a missing header), its error limit (`-ferror-limit=1`
+    /// with two errors), errors to the end, or none.
+    #[test]
+    fn wp277_a_verify_parse_records_how_complete_it_was() {
+        use slip_model::Completeness;
+        let dir = test_dir("wp277-completeness");
+        let cases = [
+            ("fatal.cpp", "#include \"missing.h\"\nint x = 1;\n", None, Completeness::Fatal),
+            (
+                "limit.cpp",
+                "int a = b;\nint c = d;\n",
+                Some("-ferror-limit=1"),
+                Completeness::ErrorLimit,
+            ),
+            ("errors.cpp", "int a = b;\nint c = d;\n", None, Completeness::WithErrors),
+            ("clean.cpp", "int a = 1;\n", None, Completeness::Clean),
+        ];
+        for (name, source, flag, expected) in cases {
+            std::fs::write(dir.join(name), source).unwrap();
+            let mut args = vec!["c++", "-std=c++17"];
+            args.extend(flag);
+            args.push(name);
+            let obs = test_observer(&dir, &args);
+            let parse = |phase| {
+                super::parse_with_migration_diagnostics(
+                    &obs,
+                    phase,
+                    0,
+                    ParseOptions::default(),
+                    |_| (),
+                    None,
+                )
+                .unwrap()
+                .0
+            };
+            let shard = parse(Phase::Verify);
+            assert_eq!(shard.completeness(), Some(expected), "{name}: {:?}", shard.counters);
+            // A map parse records nothing of it.
+            let map = parse(Phase::Map);
+            assert!(map.counters.iter().all(|c| !c.name.starts_with("kiln.")), "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// WP-277: the shape of `YAMLTraits.h`. A macro whose body opens `namespace
