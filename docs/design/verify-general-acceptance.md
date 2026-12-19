@@ -519,6 +519,59 @@ in `crates/slip_cli/tests/wrong-images/gstr-any/`:
 | Rule mutant: marks compared as sets, not as sequences | a wrong image with two swapped marked names must stay `changed` |
 | Rule mutant: a claim that fails in the pre parse only is taken as holding | `changed` |
 
+### 4.8 Corrections and the owner's amendment (WP-285)
+
+They win over the text of sections 4.1 to 4.7; `spec/verify.md` §4 step 2r, §4.4, §7.4
+and §8, and `m4-trusted-base-gaps.md` §5.1, are the rules as built.
+
+- C1: "only the gate sites change" is false. `relaxed_active_for` gates the whole
+  `RelaxedContext`, which carried `has_namespace_rule: true` whatever the declaration,
+  and with it WP-345's discharge of failed attempts. The context now carries the
+  declaration's own `has_namespace_rule`, and the discharge runs only under a namespace
+  rule: without one every unmatched attempt stays a `derived_changed` finding, as with no
+  context. The set arm's `!has_namespace_rule` check is live again (a context without a
+  namespace rule now exists). Must-fail test: a rename, a changed string literal and a
+  one-sided failed deduction attempt whose holder is equal in the same observer give
+  `derived_changed`.
+- C2: without a namespace rule each mark is exactly the name on both sides. The post
+  side read the spelling check's `held`, which accepts any answering name that ends at the
+  range's end, so a hand-built edit set could put a prefix (a qualifier, `struct`) into
+  the literal; the pre side read the whole written range, qualifier included. Both now also
+  need every name Kiln records that answers the range to start at its start
+  (`spelling::exact_name_claims`). Under a namespace rule nothing changes: the qualifier
+  is the rule's mapping.
+- C3 (as amended by the owner: strict is retired, there is no `--require strict`):
+  without a namespace rule, an observer in which step 2r accepted a changed string literal
+  is accepted **by outcome** with the reason `strings_changed` (n: the literals), never
+  strict, and the run's strict verdict is not `verified`; the run is accepted by outcome.
+  Every changed literal is listed in the report and by `slip rename` and `slip check`. The
+  reason: a stringized name can be read at run time
+  (`#define REG(fn) (fn, register_fn(#fn, &fn))` and later `lookup("old_name")`), which no
+  comparison sees. Under a namespace rule nothing changes: the migration's tiers and
+  reports are byte-identical.
+- Qualified names (decided for WP-285): a qualified reference (`::f`, `n::f`) inside a
+  stringized argument stays refused. `slip rename` edits the name alone, and the pre claim
+  of WP-188 needs the reference's whole written range, so the literal stays strict and the
+  holder is `changed`. The refusal is counted apart: the job counts the string sites such a
+  claim marks (`verify.strings.qualified_name`), and a not accepted observer with any has
+  the closed reason `string_qualified_name` (sites). Widening it (a name-exact pre claim
+  without a namespace rule) is a change to the trusted base, left to a package of its own.
+- Rows 8 and 9 of 4.7 are pinned by unit tests: without a namespace rule the walk records
+  no set site, so the set arm is not reached by any image (row 8), and an edit set cannot
+  build swapped marks, since an overlay's claim ids follow its spans' order on both sides
+  (row 9). The system image of row 8 (`gstr-any/set-site`) is a rename that captures a
+  call, which stays `changed`.
+- A literal whose stringized tokens come from another macro's body, reached through plain
+  argument hops (`CHECK(CALL)` with `#define CALL f(k)==3`), is accepted when a claimed
+  edit of the body's name holds in the expansion on both sides: the made string is the
+  spelling of the argument's tokens, as 4.2 requires. `slip rename` itself refuses such a
+  site (`macro_body`); `gstr-any/nested-body` checks a hand-built set.
+- R2 stage 2 (4.6), not refined: the tier's `relaxed` count is every pair step 2r
+  accepted, string pairs included, so an operand unit's miss beside a string pair is
+  refused at R2 (`operands_beside_relaxed`) with or without a namespace rule. That fails
+  closed. The closure run's `not_waived.operands_beside_relaxed` row, for observers whose
+  accepted pairs are all string pairs, decides whether to refine it (section 9).
+
 ## 5. C. Declared behaviour changes and derived keys
 
 ### 5.1 The counterexample the sentence protects against

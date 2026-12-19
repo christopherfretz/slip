@@ -31,7 +31,9 @@ pub const FINDING_GROUPS_MAX: usize = 64;
 ///
 /// `report`, the verify phase's, gives the `tier` line after the
 /// `verify:` line (`spec/verify.md` §7.4, WP-284), the `not accepted:`
-/// line after it when an observer has a consequence, and the `rebuilt`,
+/// line after it when an observer has a consequence, the `note:
+/// stringised argument changed` lines after the `identical:` line
+/// (WP-285), and the `rebuilt`,
 /// `unused rebuilt`, `rebuilt file` and `hint:` lines after the
 /// `agreement:` line (WP-118, `spec/verify.md` §9.4): the result does not
 /// record them (limit L9).
@@ -71,6 +73,8 @@ pub fn result_summary(
         );
         if let Some(r) = report {
             let _ = out.write_all(r.identical_lines().as_bytes());
+            // WP-285: every changed string literal step 2r accepted.
+            let _ = out.write_all(r.strings_lines().as_bytes());
             if let Some(o) = r.ownership()
                 && (o.total_conflicts > 0 || o.total_unkeyable > 0)
             {
