@@ -204,6 +204,21 @@ struct Forced {
     /// entries themselves (kept as `sites` is).
     fold: BTreeMap<String, u64>,
     fold_sites: Vec<slip_reduce::fold::ForcedFold>,
+    /// The gate's repairs of the round's refutations.
+    repairs: ForcedRepairs,
+    /// The `shadow_declined` names (RQ-24) whose using-declaration's site the
+    /// set holds by force, and all the names it reports declined.
+    shadow_on_forced_using: u64,
+    shadow_declined_names: u64,
+}
+
+/// WP-277: what the round's publication gate did with refutations: its pins
+/// by cause (`publication::Repairs::causes`) and the readers it froze whole
+/// because no site took their refutation, with their main file.
+#[derive(Clone, Debug, Default)]
+struct ForcedRepairs {
+    pins_by_cause: BTreeMap<String, u64>,
+    unattributed: Vec<(Digest, Vec<u8>)>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -248,6 +263,12 @@ impl Forced {
         self
     }
 
+    /// The round's record with its gate's repairs.
+    fn with_repairs(mut self, repairs: ForcedRepairs) -> Self {
+        self.repairs = repairs;
+        self
+    }
+
     /// Drops the per-site list of a round neither first nor last, keeping its
     /// counts: the coordinator holds no site list per round.
     fn forget_sites(&mut self) {
@@ -268,9 +289,26 @@ fn forced_census(set: &EditSet) -> Forced {
         };
         found.push((class, place));
     }
+    // The `shadow_using` reports (claims' RQ-24 names declined through a
+    // using-declaration), at that declaration's site.
+    let shadows: BTreeSet<(u64, u64, u64, &[u8])> = set
+        .reports
+        .iter()
+        .filter_map(|r| {
+            let p = r.report.place?;
+            let name = r.report.message.strip_prefix(slip_model::force::SHADOW_USING)?;
+            Some((p.file, p.lo, p.hi, name))
+        })
+        .collect();
+    out.shadow_declined_names = shadows.len() as u64;
     if found.is_empty() {
         return out;
     }
+    let forced_places: BTreeSet<(u64, u64, u64)> =
+        found.iter().map(|(_, p)| (p.file, p.lo, p.hi)).collect();
+    out.shadow_on_forced_using =
+        shadows.iter().filter(|(f, lo, hi, _)| forced_places.contains(&(*f, *lo, *hi))).count()
+            as u64;
     // One pass over the set for the forced places only.
     let places: BTreeSet<(u64, u64, u64)> =
         found.iter().map(|(_, p)| (p.file, p.lo, p.hi)).collect();
@@ -378,7 +416,22 @@ fn forced_json(forced: &Forced) -> Value {
         ("sites", Value::Array(sites)),
         ("fold", map_to_json(&forced.fold)),
         ("fold_sites", Value::Array(forced.fold_sites.iter().map(forced_fold_json).collect())),
+        ("refutation_pins", map_to_json(&forced.repairs.pins_by_cause)),
+        ("unattributed", unattributed_json(&forced.repairs.unattributed)),
+        ("shadow_declined_names", json_u64(forced.shadow_declined_names)),
+        ("shadow_declined_on_forced_using", json_u64(forced.shadow_on_forced_using)),
     ])
+}
+
+/// The readers frozen whole for a refutation no site took.
+fn unattributed_json(readers: &[(Digest, Vec<u8>)]) -> Value {
+    let rows = readers.iter().map(|(observer, main)| {
+        json_obj(vec![
+            ("observer", Value::Str(observer.to_string())),
+            ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
+        ])
+    });
+    Value::Array(rows.collect())
 }
 
 /// One fold check let through by forced proposals (`FoldOutput::forced`).
@@ -387,11 +440,13 @@ fn forced_fold_json(entry: &slip_reduce::fold::ForcedFold) -> Value {
         (Value::Str(String::from_utf8_lossy(file).into_owned()), json_u64(*at))
     });
     let key = entry.key.map_or(Value::Null, |k| Value::Str(k.to_string()));
+    let repair = entry.repair.iter().map(|k| Value::Str(k.to_string())).collect();
     json_obj(vec![
         ("class", Value::Str(entry.class.clone())),
         ("path", path),
         ("offset", offset),
         ("key", key),
+        ("repair", Value::Array(repair)),
     ])
 }
 
@@ -1155,6 +1210,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // readers its gate refuted as a unit (J2).
         let mut forced_verdicts = None;
         let mut forced_units = Vec::new();
+        let mut forced_repairs = ForcedRepairs::default();
         final_judged = None;
         if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
             && failed.is_empty()
@@ -1202,6 +1258,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     &frozen,
                     (&mains_of(&tracks), &brought),
                     (round, last_round),
+                    &fold_out.forced,
                 );
                 if slip_model::force::propose() {
                     forced_verdicts =
@@ -1455,6 +1512,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     &frozen,
                     (&mains_of(&tracks), &brought),
                     (round, last_round),
+                    &fold_out.forced,
                 );
                 pending = Some((gate_record(verdict, &mut tracks), repairs, true));
             }
@@ -1475,6 +1533,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 forced_units.extend(repairs.forced_units.iter().map(|(observer, edits)| {
                     (*observer, mains.get(observer).cloned().unwrap_or_default(), *edits)
                 }));
+                forced_repairs.unattributed.extend(
+                    repairs.unattributed.iter().map(|observer| {
+                        (*observer, mains.get(observer).cloned().unwrap_or_default())
+                    }),
+                );
+                for key in &repairs.pins {
+                    let cause = repairs.causes.get(key).map_or(publication::FROZEN_CAUSE, |c| c);
+                    *forced_repairs.pins_by_cause.entry(cause.to_owned()).or_insert(0) += 1;
+                }
                 record.pins_added = repairs.pins.len() as u64;
                 record.frozen_added = repairs.frozen.len() as u64;
                 record.holders_added = repairs.holders.len() as u64;
@@ -1484,9 +1551,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     if !pins.adopted.contains(key) {
                         adopted_now.push((*key, PinSource::VerifyGate));
                     }
-                    pinned_by
-                        .entry(*key)
-                        .or_insert_with(|| BTreeSet::from([publication::FROZEN_CAUSE.to_owned()]));
+                    // WP-277: a pin a forced refutation attributed to a site
+                    // records its cause.
+                    let cause = repairs.causes.get(key).map_or(publication::FROZEN_CAUSE, |c| c);
+                    pinned_by.entry(*key).or_insert_with(|| BTreeSet::from([cause.to_owned()]));
                 }
                 pins.adopted.extend(repairs.pins);
                 frozen.extend(repairs.frozen);
@@ -1575,6 +1643,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 forced_census(&edit_set)
                     .with(forced_verdicts, forced_units)
                     .with_fold(&fold_out.forced)
+                    .with_repairs(forced_repairs)
             }),
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
@@ -3293,6 +3362,24 @@ fn forced_summary_json(
                 ("forced", rs.forced.as_ref().map_or(Value::Null, |f| map_to_json(&f.by_class))),
                 ("forced_total", json_u64(rs.forced.as_ref().map_or(0, |f| f.total))),
                 ("fold", rs.forced.as_ref().map_or(Value::Null, |f| map_to_json(&f.fold))),
+                (
+                    "refutation_pins",
+                    rs.forced
+                        .as_ref()
+                        .map_or(Value::Null, |f| map_to_json(&f.repairs.pins_by_cause)),
+                ),
+                (
+                    "unattributed",
+                    json_u64(rs.forced.as_ref().map_or(0, |f| f.repairs.unattributed.len() as u64)),
+                ),
+                (
+                    "shadow_declined_names",
+                    json_u64(rs.forced.as_ref().map_or(0, |f| f.shadow_declined_names)),
+                ),
+                (
+                    "shadow_declined_on_forced_using",
+                    json_u64(rs.forced.as_ref().map_or(0, |f| f.shadow_on_forced_using)),
+                ),
                 ("verdicts", rs.forced.as_ref().map_or(Value::Null, forced_verdicts_json)),
                 (
                     "refuted_units",
@@ -3307,6 +3394,21 @@ fn forced_summary_json(
         })
         .collect();
     let last = rounds.last();
+    // The shadow counts of the first round, the one that proposes every forced
+    // site before a refutation pins any.
+    let first_forced = rounds.first().and_then(|rs| rs.forced.as_ref());
+    // The refutations' pins by cause, and the readers frozen whole for one no
+    // site took, over every round.
+    let mut pins_by_cause: BTreeMap<String, u64> = BTreeMap::new();
+    let mut unattributed: Vec<(Digest, Vec<u8>)> = Vec::new();
+    for forced in rounds.iter().filter_map(|rs| rs.forced.as_ref()) {
+        for (cause, n) in &forced.repairs.pins_by_cause {
+            *pins_by_cause.entry(cause.clone()).or_insert(0) += n;
+        }
+        unattributed.extend(forced.repairs.unattributed.iter().cloned());
+    }
+    unattributed.sort();
+    unattributed.dedup();
     let mut floor: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     for (class, n) in last.map(|rs| &rs.sites_by_reason).into_iter().flatten() {
         floor.entry(class.clone()).or_default().0 += n;
@@ -3338,6 +3440,13 @@ fn forced_summary_json(
         ),
         ("placement_refused", map_to_json(&placement.forced_classes())),
         ("no_candidate", Value::Object(floor)),
+        ("refutation_pins", map_to_json(&pins_by_cause)),
+        ("unattributed", unattributed_json(&unattributed)),
+        ("shadow_declined_names", json_u64(first_forced.map_or(0, |f| f.shadow_declined_names))),
+        (
+            "shadow_declined_on_forced_using",
+            json_u64(first_forced.map_or(0, |f| f.shadow_on_forced_using)),
+        ),
     ])
 }
 

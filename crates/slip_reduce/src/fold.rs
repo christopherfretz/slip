@@ -827,15 +827,23 @@ pub struct ForcedFold {
     pub at: Option<(Vec<u8>, u64)>,
     /// The unit the check names.
     pub key: Option<Digest>,
+    /// The moving units whose pins would put the check right, sorted: what a
+    /// judge's refutation of this proposal pins, by its cause (the run's
+    /// publication gate). For an `adl_hold` row, the smallest repair of its
+    /// routes (the end its stayer left behind: `S4Adl`'s choice); for a split
+    /// link or unit, its moving ends; for `mover_unknown`, the unit. Empty when
+    /// no pin can (`unit_unknown`, `content_key_split`, a row no route of
+    /// which a stayer revives).
+    pub repair: Vec<Digest>,
 }
 
 impl ForcedFold {
-    fn site(class: impl Into<String>, file: &[u8], offset: u64) -> Self {
-        ForcedFold { class: class.into(), at: Some((file.to_vec(), offset)), key: None }
+    fn site(class: impl Into<String>, file: &[u8], offset: u64, repair: Vec<Digest>) -> Self {
+        ForcedFold { class: class.into(), at: Some((file.to_vec(), offset)), key: None, repair }
     }
 
-    fn unit(class: &str, key: Digest) -> Self {
-        ForcedFold { class: class.to_owned(), at: None, key: Some(key) }
+    fn unit(class: &str, key: Digest, repair: Vec<Digest>) -> Self {
+        ForcedFold { class: class.to_owned(), at: None, key: Some(key), repair }
     }
 }
 
@@ -2346,8 +2354,9 @@ fn fold_from_summary(
     // WP-277: under forced proposals each split link is a proposal of its own.
     if forcing {
         let stays = |k: &Digest| stay_set.contains_key(k);
-        for (dependent, _) in split_ties(&primary_to_dependents, &stays) {
-            forced.push(ForcedFold::unit("friend_first_declaration", dependent));
+        for (dependent, primary) in split_ties(&primary_to_dependents, &stays) {
+            let moving = if stays(&dependent) { primary } else { dependent };
+            forced.push(ForcedFold::unit("friend_first_declaration", dependent, vec![moving]));
         }
     } else {
         check_ties(&primary_to_dependents, &|k: &Digest| stay_set.contains_key(k))?;
@@ -2370,7 +2379,8 @@ fn fold_from_summary(
         if staying < info.units.len() && forcing {
             // WP-277: the entity stays with its staying units' text; the split is the
             // judges' to decide.
-            forced.push(ForcedFold::unit("friend_first_declaration", key));
+            let moving = info.units.iter().filter(|u| !stay_set.contains_key(*u)).copied();
+            forced.push(ForcedFold::unit("friend_first_declaration", key, moving.collect()));
         } else if staying < info.units.len() {
             let moving = info.units.iter().find(|u| !stay_set.contains_key(*u)).copied();
             return Err(FoldError::FriendFirstDeclaration {
@@ -2411,7 +2421,8 @@ fn fold_from_summary(
                 } else {
                     format!("adl_hold:{}", row.class.name())
                 };
-                forced.push(ForcedFold::site(class, file, row.site));
+                let repair = choose_row_repair(row, &stays).unwrap_or_default();
+                forced.push(ForcedFold::site(class, file, row.site, repair));
             }
         } else {
             check_holds(&all_lookup_holds, &stays)?;
@@ -2481,7 +2492,7 @@ fn fold_from_summary(
                 !all_member_units.contains(key) && !units_known(key) && !held_in_rebuilt_opening;
             if unknown && forcing {
                 // WP-277: exported as a stayer; the judges decide.
-                forced.push(ForcedFold::unit("unit_unknown", *key));
+                forced.push(ForcedFold::unit("unit_unknown", *key, Vec::new()));
             } else if unknown {
                 return Err(FoldError::UnitUnknown {
                     key: *key,
@@ -2521,7 +2532,7 @@ fn fold_from_summary(
             mover_units.insert(*key);
         } else if forcing {
             // WP-277: a mover with no unit text; its uses are written and judged.
-            forced.push(ForcedFold::unit("mover_unknown", *key));
+            forced.push(ForcedFold::unit("mover_unknown", *key, vec![*key]));
             mover_units.insert(*key);
         } else {
             return Err(FoldError::MoverUnknown { key: *key, name: Some(info.name.clone()) });
@@ -2537,7 +2548,7 @@ fn fold_from_summary(
         } else if all_member_units.contains(&scoped) {
             mover_units.insert(scoped);
         } else if forcing {
-            forced.push(ForcedFold::unit("mover_unknown", scoped));
+            forced.push(ForcedFold::unit("mover_unknown", scoped, vec![scoped]));
             mover_units.insert(scoped);
         } else {
             return Err(FoldError::MoverUnknown { key: scoped, name: Some(info.name.clone()) });
@@ -3406,6 +3417,7 @@ fn fold_from_summary(
                 class: "content_key_split".to_owned(),
                 at: Some(c.staying.clone()),
                 key: Some(c.id),
+                repair: Vec::new(),
             });
         }
         collisions

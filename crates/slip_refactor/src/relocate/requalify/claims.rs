@@ -69,7 +69,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
+use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId, WrittenRefs};
 use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::pp::{NoWritten, Place, SpelledIn};
 use slip_kiln::kiln::requal::{RequalSession, SplitSegmentRefusal};
@@ -1594,7 +1594,21 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     }
 
     let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
-    a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
+    let declined_through =
+        a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
+    // WP-277: under forced proposals each name declined through a
+    // using-declaration is reported at that declaration's site, so the run can
+    // count those whose declaration's refusal it forced
+    // (`shadow_declined_on_forced_using`). A count only: nothing else reads it.
+    if slip_model::force::propose() {
+        for (name, using) in declined_through {
+            let Some(path) = files(name.file).map(|f| f.path) else { continue };
+            let mut message = slip_model::force::SHADOW_USING.to_vec();
+            message.extend_from_slice(&path);
+            message.extend_from_slice(format!("\t{}\t{}", name.lo, name.hi).as_bytes());
+            builder.push_note(using.file, using.lo, using.hi, message);
+        }
+    }
 
     // WP-249 FR1 (review N, mutant `nospellcheck`): the "every `replace` sits at
     // an edited row's site" check is gone. It recomputed the guard of the D/N
@@ -3520,25 +3534,9 @@ fn claim_at(landings: &[Landing]) -> Option<At> {
     Some(at)
 }
 
-/// A-applied (253r3 §4, RQ-24; WP-249 item 9): every name that trusted a
-/// using-shadow because its using-declarator's edit would be written is
-/// refused `shadow_declined` when that declarator's claim refuses; a refused
-/// name that is itself a using-declarator declines in turn, to a fixed point.
-#[allow(clippy::too_many_arguments)]
-fn a_applied(
-    unit: &Unit<'_>,
-    sites: &Sites<'_, '_>,
-    file_cache: &mut FileCache<'_>,
-    classifier: &Classifier<'_, '_>,
-    keys: &Keys<'_>,
-    rows: &[Row],
-    claims: &mut Vec<Claim>,
-    main: FileId,
-) {
-    let ast = unit.ast();
-    let wr = &ast.written_refs;
-    // Each using-declaration's declarator anchors: the anchor of every name whose
-    // terminal row is a `using-decl` the declaration holds.
+/// Each using-declaration's declarator anchors: the anchor of every name whose
+/// terminal row is a `using-decl` the declaration holds, with the declaration.
+fn using_declarators(wr: &WrittenRefs, rows: &[Row]) -> HashMap<WrittenRefId, DeclId> {
     let proposal_of = |id| {
         let i = rows.binary_search_by_key(&id, |row| row.id).expect("classified qualifier row");
         rows[i].proposal
@@ -3564,18 +3562,45 @@ fn a_applied(
             declarator_of.insert(cur, u);
         }
     }
+    declarator_of
+}
+
+/// A-applied (253r3 §4, RQ-24; WP-249 item 9): every name that trusted a
+/// using-shadow because its using-declarator's edit would be written is
+/// refused `shadow_declined` when that declarator's claim refuses; a refused
+/// name that is itself a using-declarator declines in turn, to a fixed point.
+/// Returns each name so declined with the site of a declarator that declined
+/// it (WP-277's count).
+#[allow(clippy::too_many_arguments)]
+fn a_applied(
+    unit: &Unit<'_>,
+    sites: &Sites<'_, '_>,
+    file_cache: &mut FileCache<'_>,
+    classifier: &Classifier<'_, '_>,
+    keys: &Keys<'_>,
+    rows: &[Row],
+    claims: &mut Vec<Claim>,
+    main: FileId,
+) -> Vec<(At, At)> {
+    let ast = unit.ast();
+    let wr = &ast.written_refs;
+    let mut through = Vec::new();
+    let declarator_of = using_declarators(wr, rows);
     if declarator_of.is_empty() {
-        return;
+        return through;
     }
     let mut index: HashMap<WrittenRefId, usize> =
         claims.iter().enumerate().map(|(i, c)| (c.anchor, i)).collect();
     // The declined using-declarations, each with its declarator's pins (what
     // cures the declarator cures the names through its shadows).
     let mut declined: HashMap<DeclId, Pins> = HashMap::new();
+    // The site of a declarator that declined each using-declaration.
+    let mut declined_at: HashMap<DeclId, At> = HashMap::new();
     for (anchor, &u) in &declarator_of {
         if let Some(&i) = index.get(anchor)
             && let Stance::Refuse { pins, .. } = &claims[i].stance
         {
+            declined_at.entry(u).or_insert_with(|| claims[i].at.clone());
             let e = declined.entry(u).or_default();
             e.units.extend(pins.units.iter().copied());
             e.names.extend(pins.names.iter().copied());
@@ -3624,14 +3649,22 @@ fn a_applied(
                 index.insert(row.id, claims.len());
                 claims.push(Claim::one(row.id, at, stance, false));
             }
+            let name_at = claims[index[&row.id]].at.clone();
+            for u in &row.through {
+                if let Some(using) = declined_at.get(u) {
+                    through.push((name_at.clone(), using.clone()));
+                }
+            }
             if let Some(&u) = declarator_of.get(&row.id)
                 && !declined.contains_key(&u)
             {
                 declined.insert(u, own);
+                declined_at.entry(u).or_insert(name_at);
                 changed = true;
             }
         }
     }
+    through
 }
 
 #[cfg(test)]

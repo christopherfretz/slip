@@ -19,7 +19,7 @@ use slip_model::declared::Declared;
 use slip_model::editset::{Edit, EditSet};
 use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
-use slip_reduce::fold::FrozenMapFailure;
+use slip_reduce::fold::{ForcedFold, FrozenMapFailure};
 use slip_verify::run::Report;
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier};
 
@@ -320,6 +320,14 @@ pub(super) struct Repairs {
     /// WP-277 (J2): the readers refuted as a unit, each with the forced
     /// edits of the files it read, whose subjects it pins.
     pub forced_units: BTreeMap<Digest, u64>,
+    /// WP-277: under forced proposals, the cause of each pin a refutation
+    /// attributed to a site: `forced:<class>` for a forced edit or a fold
+    /// check let through (`FoldOutput::forced`), `verify_point` for an edit
+    /// under an error point.
+    pub causes: BTreeMap<Digest, String>,
+    /// WP-277: under forced proposals, the readers frozen whole because no
+    /// site took their refutation (the only freeze a refutation makes there).
+    pub unattributed: BTreeSet<Digest>,
 }
 
 impl Repairs {
@@ -341,6 +349,15 @@ impl Repairs {
 /// edits, a pin is not. A reader with no usable pre-image is frozen first,
 /// also when it was frozen for a failed round map.
 /// Empty when no repair is left: the caller withholds.
+///
+/// WP-277: under forced proposals a refutation a site takes never freezes the
+/// reader. After the forced edits of its files (J2), a fold check let through
+/// (`fold`, `FoldOutput::forced`) in a file it read, or naming a unit its
+/// findings name, pins that check's repair (`ForcedFold::repair`: the end of a
+/// split hold its stayer left behind). Then the edits under its error points
+/// are pinned, also in the last round. Only a reader none of these take is
+/// frozen, and listed in `Repairs::unattributed`.
+#[allow(clippy::too_many_arguments, reason = "the gate's inputs, one per source")]
 pub(super) fn repairs(
     set: &EditSet,
     overlay: &Overlay,
@@ -349,6 +366,7 @@ pub(super) fn repairs(
     frozen: &BTreeMap<Digest, FrozenMapFailure>,
     (mains, brought): (&BTreeMap<Digest, Vec<u8>>, &BroughtKeeps),
     (round, last_round): (u64, bool),
+    fold: &[ForcedFold],
 ) -> Repairs {
     let (adopted, stay_set) = settled;
     let open = |edits: &mut dyn Iterator<Item = &Edit>| -> BTreeSet<Digest> {
@@ -358,7 +376,8 @@ pub(super) fn repairs(
             .collect()
     };
     let mut out = Repairs::default();
-    let forced: BTreeSet<(u64, u64, u64)> = super::forced_census(set).places;
+    let forcing = slip_model::force::propose();
+    let classes = forced_classes(set);
     // A reader frozen for a failed round map is frozen again: its recovered
     // map would still contribute claims.
     let withheld = |o: &Digest| frozen.get(o).is_some_and(|f| withholds(&f.cause));
@@ -374,28 +393,20 @@ pub(super) fn repairs(
         // unit, every forced edit of the files it read: Kiln's carets
         // under-report (a macro body's error is at its invocation, an
         // overload's at its callee), so they do not name the forced site.
-        if !forced.is_empty() && !rejection.points.is_empty() {
-            let refuted: Vec<&Edit> = edits_in(set, overlay, &rejection.files)
-                .filter(|edit| forced.contains(&(edit.file, edit.lo, edit.hi)))
-                .collect();
-            let mut under = open(&mut refuted.iter().copied());
-            // A forced pair: its note is at its directive's `;`.
-            let indices = set_indices(set, overlay, &rejection.files);
-            let pairs: Vec<_> = set
-                .insertions
-                .edits
-                .iter()
-                .filter(|e| indices.contains(&e.file))
-                .filter(|e| forced.contains(&(e.file, e.token.lo, e.token.hi)))
-                .collect();
-            under.extend(
-                pairs
-                    .iter()
-                    .flat_map(|e| e.subjects.iter().copied())
-                    .filter(|key| !adopted.contains(key) && stay_set.get(key).is_none()),
-            );
+        if !classes.is_empty() && !rejection.points.is_empty() {
+            let (under, edits) =
+                j2_pins(set, overlay, rejection, &classes, settled, &mut out.causes);
             if !under.is_empty() {
-                out.forced_units.insert(*observer, (refuted.len() + pairs.len()) as u64);
+                out.forced_units.insert(*observer, edits);
+                out.pins.extend(under);
+                continue;
+            }
+        }
+        // WP-277: a fold check let through in a file the reader read, or naming
+        // a unit its findings name, takes the refutation: its repair is pinned.
+        if forcing {
+            let under = fold_pins(fold, overlay, rejection, settled, &mut out.causes);
+            if !under.is_empty() {
                 out.pins.extend(under);
                 continue;
             }
@@ -410,16 +421,114 @@ pub(super) fn repairs(
         } else {
             BTreeSet::new()
         };
-        if let Some(main) = main.filter(|_| (under.is_empty() && revert.is_empty()) || last_round) {
+        // WP-277: under forced proposals a site that takes the refutation is
+        // pinned in the last round too; only a refutation no site takes freezes.
+        let unattributed = under.is_empty() && revert.is_empty();
+        if let Some(main) = main.filter(|_| unattributed || (last_round && !forcing)) {
             let failure =
                 FrozenMapFailure { main_file: main.clone(), round, cause: FROZEN_CAUSE.to_owned() };
             out.frozen.insert(*observer, failure);
+            if forcing && unattributed {
+                out.unattributed.insert(*observer);
+            }
         } else if !under.is_empty() {
+            if forcing {
+                for &key in &under {
+                    out.causes.entry(key).or_insert_with(|| "verify_point".to_owned());
+                }
+            }
             out.pins.extend(under);
         } else if !revert.is_empty() {
             out.holders.extend(revert);
         } else {
-            out.pins.extend(open(&mut edits_in(set, overlay, &rejection.files)));
+            let all = open(&mut edits_in(set, overlay, &rejection.files));
+            if forcing {
+                for &key in &all {
+                    out.causes.entry(key).or_insert_with(|| "frozen_reader".to_owned());
+                }
+            }
+            out.pins.extend(all);
+        }
+    }
+    out
+}
+
+/// WP-277 (J2): the open subjects of the forced edits and pairs of the files
+/// `rejection` read, each with its site's cause, and how many forced edits
+/// they are.
+fn j2_pins(
+    set: &EditSet,
+    overlay: &Overlay,
+    rejection: &Rejection,
+    classes: &BTreeMap<(u64, u64, u64), String>,
+    (adopted, stay_set): (&BTreeSet<Digest>, &StaySetPart),
+    causes: &mut BTreeMap<Digest, String>,
+) -> (BTreeSet<Digest>, u64) {
+    let open = |key: &Digest| !adopted.contains(key) && stay_set.get(key).is_none();
+    let mut under = BTreeSet::new();
+    let mut add = |subjects: &[Digest], place: (u64, u64, u64)| {
+        for key in subjects.iter().filter(|k| open(k)) {
+            under.insert(*key);
+            causes.entry(*key).or_insert_with(|| format!("forced:{}", classes[&place]));
+        }
+    };
+    let mut count = 0;
+    for edit in edits_in(set, overlay, &rejection.files) {
+        if classes.contains_key(&(edit.file, edit.lo, edit.hi)) {
+            add(&edit.subjects, (edit.file, edit.lo, edit.hi));
+            count += 1;
+        }
+    }
+    // A forced pair: its note is at its directive's `;`.
+    let indices = set_indices(set, overlay, &rejection.files);
+    for e in set.insertions.edits.iter().filter(|e| indices.contains(&e.file)) {
+        if classes.contains_key(&(e.file, e.token.lo, e.token.hi)) {
+            add(&e.subjects, (e.file, e.token.lo, e.token.hi));
+            count += 1;
+        }
+    }
+    (under, count)
+}
+
+/// WP-277: the open repairs (`ForcedFold::repair`) of the fold checks let
+/// through in a file `rejection` read or naming a unit it names, each with
+/// its check's cause.
+fn fold_pins(
+    fold: &[ForcedFold],
+    overlay: &Overlay,
+    rejection: &Rejection,
+    (adopted, stay_set): (&BTreeSet<Digest>, &StaySetPart),
+    causes: &mut BTreeMap<Digest, String>,
+) -> BTreeSet<Digest> {
+    let mut under = BTreeSet::new();
+    for check in fold {
+        let read = check.at.as_ref().is_some_and(|(path, _)| {
+            let index = overlay.files.iter().position(|f| f.path == *path);
+            index.is_some_and(|i| rejection.files.contains(&i))
+        });
+        let named = check.key.iter().chain(&check.repair).any(|k| rejection.units.contains(k));
+        if !read && !named {
+            continue;
+        }
+        for &key in &check.repair {
+            if !adopted.contains(&key) && stay_set.get(&key).is_none() {
+                under.insert(key);
+                causes.entry(key).or_insert_with(|| format!("forced:{}", check.class));
+            }
+        }
+    }
+    under
+}
+
+/// WP-277: the forced sites of `set` (its `forced <class>` reports), by
+/// `(file, lo, hi)`, with their class.
+fn forced_classes(set: &EditSet) -> BTreeMap<(u64, u64, u64), String> {
+    let mut out = BTreeMap::new();
+    for r in &set.reports {
+        if let (Some(class), Some(p)) =
+            (slip_model::force::class_of(&r.report.message), r.report.place)
+        {
+            out.entry((p.file, p.lo, p.hi)).or_insert_with(|| class.to_owned());
         }
     }
     out
@@ -543,6 +652,7 @@ mod tests {
             &BTreeMap::new(),
             (&mains(), &BroughtKeeps::new()),
             (2, false),
+            &[],
         );
         assert_eq!(out.pins, set.edits[0].subjects.iter().copied().collect());
         assert!(out.frozen.is_empty());
@@ -561,6 +671,7 @@ mod tests {
             &BTreeMap::new(),
             (&mains(), &BroughtKeeps::new()),
             (4, true),
+            &[],
         );
         assert!(out.pins.is_empty());
         let frozen = &out.frozen[&READER];
@@ -582,6 +693,7 @@ mod tests {
             &BTreeMap::new(),
             (&mains(), &BroughtKeeps::new()),
             (1, false),
+            &[],
         );
         assert!(out.pins.is_empty());
         assert_eq!(out.frozen.keys().copied().collect::<Vec<_>>(), [READER]);
@@ -609,6 +721,7 @@ mod tests {
                 &BTreeMap::new(),
                 (&mains(), brought),
                 (2, last_round),
+                &[],
             )
         };
         let out = run(&at, &kept, false);
@@ -662,6 +775,7 @@ mod tests {
             &frozen,
             (&mains, &BroughtKeeps::new()),
             (3, false),
+            &[],
         );
         assert!(out.pins.is_empty());
         assert_eq!(out.frozen.keys().copied().collect::<Vec<_>>(), [READER, failed]);
@@ -679,6 +793,7 @@ mod tests {
             &frozen,
             (&BTreeMap::new(), &BroughtKeeps::new()),
             (3, false),
+            &[],
         );
         assert!(out.is_empty());
     }
@@ -730,6 +845,7 @@ mod tests {
                 &frozen,
                 (&mains(), &BroughtKeeps::new()),
                 (2, last_round),
+                &[],
             );
             assert!(out.frozen.is_empty());
             assert_eq!(out.pins, subjects(&set));
@@ -743,6 +859,7 @@ mod tests {
             &frozen,
             (&mains(), &BroughtKeeps::new()),
             (3, false),
+            &[],
         );
         assert!(out.is_empty());
     }

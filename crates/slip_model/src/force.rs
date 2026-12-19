@@ -30,6 +30,11 @@ pub const REFUTED_ENV: &str = "SLIP_FORCE_REFUTED";
 pub const REPIN_ROUNDS_ENV: &str = "SLIP_FORCE_REPIN_ROUNDS";
 /// The prefix of a forced site's report.
 pub const NOTE: &[u8] = b"forced ";
+/// The prefix of the report, at a using-declaration's site, of a name RQ-24
+/// declined through it (`shadow_declined`): the name's `<path>\t<lo>\t<hi>`
+/// follows. Written only under the switch, for the run's count of the names
+/// whose using-declaration's refusal was forced.
+pub const SHADOW_USING: &[u8] = b"shadow_using ";
 
 /// Whether forced proposals are on (`SLIP_FORCE_PROPOSE` set and not `0`).
 pub fn propose() -> bool {
