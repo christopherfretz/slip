@@ -1,0 +1,37 @@
+3:54-3:55  expr  'N' -> N@3:15 in=kit::alt_t@3:33
+3:57-3:58  type  'V' -> V@3:24 in=kit::alt_t@3:33
+3:50-3:53  nns  'alt' -> kit::alt@2:34 in=kit::alt_t@3:33
+3:61-3:65  type  'type' -> (dependent) q=3:50 in=kit::alt_t@3:33 dep-lookup=type-member
+4:20-4:21  type  'V' -> V@4:17 in=kit::as@4:23
+4:26-4:27  type  'V' -> V@4:17 in=v@4:29
+5:46-5:49  nns  'kit' -> kit@1:11 in=kit::get_t@6:7 routes=ord(::->kit@1:11)
+5:51-5:53  expr  'as' -> (dependent) q=5:46 in=kit::get_t@6:7 held routes=qual(kit@1:11->kit::as@4:23) def=1
+5:51-5:53  expr  'as' def=kit::as@4:23
+5:56-5:57  type  'V' -> V@5:24 in=kit::get_t@6:7
+5:87-5:88  expr  'N' -> N@5:15 in=kit::get_t@6:7
+5:90-5:91  type  'A' -> A@5:33 in=kit::get_t@6:7
+5:81-5:86  template  'alt_t' -> kit::alt_t@3:33 in=kit::get_t@6:7
+6:15-6:16  type  'T' -> T@5:77 in=kit::get_t@6:7
+7:46-7:47  type  'V' -> V@7:17 in=kit::result_t@7:26
+7:37-7:42  template  'get_t' -> kit::get_t@6:7 in=kit::result_t@7:26
+8:29-8:30  type  'V' -> V@8:17 in=kit::visit@8:32
+8:20-8:28  template  'result_t' -> kit::result_t@7:26 in=kit::visit@8:32
+8:38-8:39  type  'V' -> V@8:17 in=v@8:42
+12:23-12:24  expr  'x' -> x@12:11 in=legacy::g@12:5
+14:21-14:27  nns  'legacy' -> legacy@11:11 in=main@14:5 routes=ord(::->legacy@11:11)
+14:29-14:30  expr  'g' -> legacy::g@12:5 q=14:21 in=main@14:5 routes=qual(legacy@11:11->legacy::g@12:5)
+keys  key=alias:kit::result_t@7:26<type-parameter-0-0> rows=0 unaccounted=0 cert=1
+keys  key=alias:kit::result_t@7:26<type-parameter-0-0> delegation=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3
+keys  key=alias:kit::result_t@7:26<type-parameter-0-0> place=written:template@8:20
+keys  key=alias:kit::result_t@7:26<type-parameter-0-0> root[0]=typename alt<0, decltype(kit::as(*(V *)nullptr))>::type
+keys  key=alias:kit::result_t@7:26<type-parameter-0-0> spelling arg[0]=written:V
+keys  key=alias:kit::result_t@7:26<type-parameter-0-0> spelling decltype[0.0]=written:decltype(kit::as(*(V *)nullptr)) @5:46
+keys  key=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3 rows=0 unaccounted=0 cert=1
+keys  key=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3 place=subst:alias:kit::result_t@7:26<type-parameter-0-0>
+keys  key=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3 place=written:template@7:37
+keys  key=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3 root[0]=kit::alt_t<0, decltype(kit::as(*(V *)nullptr))>
+keys  key=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3 spelling arg[0]=written:0
+keys  key=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3 spelling arg[1]=written:V
+keys  key=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3 spelling arg[2]=canonical-only:default
+keys  key=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3 spelling arg-decltype[2.0]=written:decltype(kit::as(*(V *)nullptr)) @5:46
+keys  key=default:kit::get_t@6:7<0, type-parameter-0-0, decltype(kit::as(*(type-parameter-0-0 *)nullptr))>#3 spelling decltype[0.0]=written:decltype(kit::as(*(V *)nullptr)) @5:46

@@ -1,0 +1,6 @@
+# Both images compile (clang 19, C++17):
+clang++ -std=c++17 -fsyntax-only pre/a.cpp
+clang++ -std=c++17 -fsyntax-only post/a.cpp
+
+# The record dump (kiln_driver's `kiln` binary, built from Kiln 4b1053ef5):
+(cd pre && kiln -std=c++17 -fsyntax-only -fkiln-dump-written-ref-spellings a.cpp) > kiln-dump-pre.txt
