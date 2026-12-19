@@ -420,3 +420,62 @@ fn wp092_observers_that_disagree() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// `docs/wp/WP-092.md` test 3, `spec/edits.md` §4.6: a transform that
+/// fails in one observer (it divides by zero where a name is declared):
+/// that shard carries the failure and no claims, the other is complete;
+/// `api.runs` counts both runs and `api.runs.failed` the one.
+#[test]
+fn wp092_a_run_that_fails_in_one_observer() {
+    let t = Tree::new("fails-in-one");
+    t.write(
+        "fails.cpp",
+        "#include <slip/meta.h>\nusing namespace slip;\n\
+         consteval int divide(int a, int b) { return a / b; }\n\
+         consteval void transform() {\n  \
+         if (!lookup(\"lib::poison\").empty()) (void)divide(1, 0);\n}\n",
+    );
+    t.write("src/a.cpp", "namespace lib { int poison(); }\nint ua() { return 1; }\n");
+    t.write("src/b.cpp", "int ub() { return 2; }\n");
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&t.path("fails.cpp"), &[], "16", &dir);
+    assert!(s.map.has_line("map: selected 2, ok 2, not ok 0, failed runs 1"), "{s:?}");
+    assert_eq!(s.counter("api.runs"), 2, "{:?}", s.set.counters);
+    assert_eq!(s.counter("api.runs.failed"), 1, "{:?}", s.set.counters);
+    assert_eq!(s.set.failures.len(), 1, "{s:?}");
+    assert!(s.set.edits.is_empty(), "{s:?}");
+}
+
+/// `docs/wp/WP-092.md` test 4: a transform that does not compile stops
+/// `map` with `transform-compile` and its diagnostics before any worker
+/// starts: no round is mapped.
+#[test]
+fn wp092_a_transform_that_does_not_compile() {
+    let t = Tree::new("no-compile");
+    t.write("bad.cpp", "#include <slip/meta.h>\nconsteval void transform() { nope; }\n");
+    t.write("src/a.cpp", "int ua() { return 1; }\n");
+    t.db(&[("src/a.cpp", "")]);
+    let plan = t.plan();
+    let bad = t.path("bad.cpp");
+    let out = t.slip(
+        &[
+            "map",
+            "--plan",
+            &plan,
+            "--transform",
+            bad.to_str().unwrap(),
+            "--owned",
+            "src",
+            "--store",
+            "store",
+        ],
+        &[],
+    );
+    assert_eq!(out.code(), Some(3), "{out:?}");
+    assert!(out.stderr.starts_with("slip: map: transform-compile:"), "{out:?}");
+    assert!(out.stderr.contains("nope"), "{out:?}");
+    assert_eq!(out.stderr.matches("transform-compile").count(), 1, "once: {out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+}

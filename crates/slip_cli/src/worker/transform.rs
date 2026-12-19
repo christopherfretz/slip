@@ -276,16 +276,14 @@ impl ScriptThread {
             unreachable!("the thread was just started")
         };
         let answer = running.jobs.send(job.clone()).ok().and_then(|()| running.shards.recv().ok());
-        match answer {
-            Some(shard) => shard,
-            None => {
-                let message = match self.running.take().map(|r| r.handle.join()) {
-                    Some(Err(payload)) => panic_text(&*payload),
-                    _ => "it ended without a shard".to_owned(),
-                };
-                panic!("the transform thread panicked: {message}")
-            }
+        if let Some(shard) = answer {
+            return shard;
         }
+        let message = match self.running.take().map(|r| r.handle.join()) {
+            Some(Err(payload)) => panic_text(&*payload),
+            _ => "it ended without a shard".to_owned(),
+        };
+        panic!("the transform thread panicked: {message}")
     }
 
     /// Ends the transform thread, if one runs.

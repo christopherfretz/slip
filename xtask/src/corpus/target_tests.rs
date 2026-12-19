@@ -2708,7 +2708,7 @@ target_link_libraries(myapp PRIVATE mylib)
         fs::write(shared.src.join("lib.cpp"), lib_cpp).unwrap();
         fs::write(shared.src.join("app.cpp"), app_cpp).unwrap();
 
-        let corpus = corpus::Corpus {
+        let corpus = Corpus {
             name: "tiny".to_owned(),
             kiln: "tiny".to_owned(),
             url: String::new(),

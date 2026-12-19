@@ -273,6 +273,7 @@ impl Times {
 
     /// The summary lines: the compile once per worker, the run and the
     /// rest of the job (parse, digest, encode) per unit.
+    #[allow(clippy::cast_precision_loss, reason = "a count of jobs, far below 2^52")]
     pub fn lines(&self) -> Vec<String> {
         let per = |ns: u64| if self.jobs == 0 { 0.0 } else { secs(ns) / self.jobs as f64 };
         let rest_wall = self.job_wall.saturating_sub(self.run_wall);
@@ -541,12 +542,12 @@ fn stages(
     let mopts = targets::migrate_options(repo, t, &RunOptions::default());
     let (owned, readonly, rebuilt) = migrate::resolve_ownership(&t.corpus, shared, &mopts)?;
     let os = |s: &str| OsString::from(s);
-    let path = |p: &Path| p.as_os_str().to_owned();
+    let arg = |p: &Path| p.as_os_str().to_owned();
 
     let plan = slip_stage(
         &slip,
         "plan",
-        &[os("plan"), os("--db"), path(&db_path), os("--store"), path(&store)],
+        &[os("plan"), os("--db"), arg(&db_path), os("--store"), arg(&store)],
         &[],
         work,
         &[0],
@@ -559,9 +560,9 @@ fn stages(
         os("--plan"),
         os(&plan_id),
         os("--transform"),
-        path(&transform),
+        arg(&transform),
         os("--store"),
-        path(&store),
+        arg(&store),
         os("--worker-jobs"),
         os(&o.worker_jobs.unwrap_or(DEFAULT_WORKER_JOBS).to_string()),
     ];
@@ -570,7 +571,7 @@ fn stages(
     }
     for (flag, paths) in [("--owned", &owned), ("--readonly", &readonly), ("--rebuilt", &rebuilt)] {
         for p in paths {
-            args.extend([os(flag), path(p)]);
+            args.extend([os(flag), arg(p)]);
         }
     }
     if let Some(j) = o.jobs {
@@ -589,7 +590,7 @@ fn stages(
             os("--round"),
             os(&round),
             os("--store"),
-            path(&store),
+            arg(&store),
         ],
         &[],
         work,
@@ -618,7 +619,7 @@ fn stages(
             os("--edits"),
             os(&edits),
             os("--store"),
-            path(&store),
+            arg(&store),
         ],
         &[],
         work,
@@ -633,7 +634,7 @@ fn stages(
         say(out, &line);
     }
 
-    let mut patch = None;
+    let mut patch_file = None;
     if set.has_edits() {
         let file = work.join("transform.patch");
         let _ = fs::remove_file(&file);
@@ -645,14 +646,14 @@ fn stages(
                 os("--result"),
                 os(&check.id("result")?),
                 os("--patch"),
-                path(&file),
+                arg(&file),
                 os("--relative-to"),
-                path(&shared.src),
+                arg(&shared.src),
                 os("--allow-residue"),
                 os("--allow-partial"),
                 os("--allow-errors"),
                 os("--store"),
-                path(&store),
+                arg(&store),
             ],
             &[],
             work,
@@ -661,7 +662,7 @@ fn stages(
         )?;
         if apply.status == Some(0) && file.is_file() {
             say(out, &format!("patch {}", file.display()));
-            patch = Some(file);
+            patch_file = Some(file);
         }
     }
     let api = obj(set
@@ -694,7 +695,7 @@ fn stages(
             ]),
         ),
     ];
-    Ok(Staged { patch, verified: state == "verified", fields })
+    Ok(Staged { patch: patch_file, verified: state == "verified", fields })
 }
 
 /// With `--build`: the patch applied to a copy of the corpus, the test
@@ -737,16 +738,16 @@ fn build_and_compare(
             let tests = r.tests.clone().unwrap_or_default();
             let failed = tests.values().filter(|o| **o == TestOutcome::Failed).count();
             let c = compare(&b.first, &b.second, &tests);
-            line.push_str(&format!(
-                "; run exit {:?}: {} tests, {} failed; vs baseline: identical {}, differ {}, \
-                 flaky {}",
+            line = format!(
+                "{line}; run exit {:?}: {} tests, {} failed; vs baseline: identical {}, differ \
+                 {}, flaky {}",
                 r.exit,
                 tests.len(),
                 failed,
                 c.identical.len(),
                 c.differ.len(),
                 c.flakes.len()
-            ));
+            );
             ok &= c.differ.is_empty() && r.tests.is_some();
             for d in c.differ.iter().take(40) {
                 say(
@@ -808,6 +809,7 @@ fn build_and_compare(
 
 /// Runs `corpus script`; returns whether the run verified and, with
 /// `--build`, built and ran with no test that differs from the baseline.
+#[allow(clippy::too_many_lines, reason = "the selection, the stages and the build in order")]
 pub fn run(
     repo: &Path,
     o: &Options,
@@ -830,7 +832,7 @@ pub fn run(
     if !o.transform.is_file() {
         return Err(Failure::Usage(format!("{}: not a file", o.transform.display())));
     }
-    let path = env.path.clone().unwrap_or_default();
+    let search_path = env.path.clone().unwrap_or_default();
     let work = match &o.work {
         Some(w) => w.clone(),
         None => env
@@ -844,7 +846,7 @@ pub fn run(
     fs::create_dir_all(&work)
         .map_err(|e| Failure::Error(format!("cannot create {}: {e}", work.display())))?;
     let total = Instant::now();
-    let tools = Tools::find(row, Some(&path)).map_err(Failure::Error)?;
+    let tools = Tools::find(row, Some(&search_path)).map_err(Failure::Error)?;
     let jobs =
         Jobserver::of_caller(std::env::var_os("MAKEFLAGS").as_deref()).map_err(Failure::Error)?;
     let crun = Run {
@@ -852,7 +854,7 @@ pub fn run(
         shared,
         tools,
         jobs,
-        path,
+        path: search_path,
         work: work.clone(),
         test_timeout: o.test_timeout.unwrap_or(support_tests::DEFAULT_TEST_TIMEOUT),
     };
@@ -944,7 +946,7 @@ mod tests {
         t.add_line(&format!("{}\t0\t0\t800\t700\t200\t150\t7\t3", "b".repeat(64))).unwrap();
         assert_eq!((t.jobs, t.compiles, t.steps, t.host_calls), (2, 1, 12, 5));
         assert_eq!((t.job_wall, t.run_wall, t.compile_wall), (1800, 500, 100));
-        assert!(t.add_line("x\t1").unwrap_err().contains("9"));
+        assert!(t.add_line("x\t1").unwrap_err().contains("not 9"));
         assert!(t.lines()[0].starts_with("transform compile: 1 time(s)"));
     }
 }
