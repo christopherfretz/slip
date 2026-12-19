@@ -239,17 +239,16 @@ pub fn gets_job(ok: bool, has_rules: bool, read_overlay: bool) -> bool {
 /// the phase. A verdict is believed only against the one whose content id
 /// it names as its `pre` (verify.md §9.3, WP-114); the shard of that one
 /// read goes with it, and the report decides Rule U from it (verify.md
-/// §5.5, edits.md §8.2). With the diagnostic `sidecar` directory of the
-/// run (given only for an observer with one completed job), a `not_parsed`
-/// observer's first error point is recorded for the `not_parsed at residue`
-/// line (edits.md §10.5).
+/// §5.5, edits.md §8.2). With the run's diagnostic `sidecars`, a
+/// `not_parsed` observer's first error point is recorded for the
+/// `not_parsed at residue` line (edits.md §10.5).
 fn add_jobbed(
     input: &CheckInput<'_>,
     report: &mut Report,
     ownership_fold: &mut OwnershipFolder<'_>,
     i: usize,
     last: &HashMap<Digest, Option<Digest>>,
-    sidecar: Option<&Path>,
+    sidecars: Option<&verify_cmd::Sidecars<'_>>,
 ) -> Result<(), CommandError> {
     let store = input.store;
     let (o, position) = (&input.plan.observers[i], i as u64);
@@ -274,8 +273,8 @@ fn add_jobbed(
             pre.as_deref(),
         )
         .map_err(|e| CommandError::Input(format!("check: {e}")))?;
-    if let (Some(dir), Some(shard), Some(Some(id))) = (sidecar, &shard, last.get(&o.id))
-        && let Some(diagnostics) = crate::verify_diagnostics::read(dir, input.plan_id, *id, shard)
+    if let (Some(sidecars), Some(shard)) = (sidecars, &shard)
+        && let Some(diagnostics) = sidecars.read(last, &o.id, shard)
     {
         report.record_first_error_point(position, shard, &diagnostics);
     }
@@ -374,7 +373,7 @@ fn fold_verify_observers(
 ) -> Result<(), CommandError> {
     let store = input.store;
     let last = verify_cmd::last_shards(run);
-    let diagnostic_jobs = diagnostics.map(|_| verify_cmd::single_completed_jobs(&run.jobs));
+    let sidecars = diagnostics.map(|dir| verify_cmd::Sidecars::new(dir, input.plan_id, run));
     let mut ownership_fold = OwnershipFolder::new(store);
     for (k, &i) in input.selected.iter().enumerate() {
         if !pass.ok[k] {
@@ -383,10 +382,7 @@ fn fold_verify_observers(
         }
         let (o, position) = (&input.plan.observers[i], i as u64);
         if jobbed[k] {
-            let sidecar = diagnostics.filter(|_| {
-                diagnostic_jobs.as_ref().and_then(|jobs| jobs.get(&o.id)) == Some(&true)
-            });
-            add_jobbed(input, report, &mut ownership_fold, i, &last, sidecar)?;
+            add_jobbed(input, report, &mut ownership_fold, i, &last, sidecars.as_ref())?;
         } else {
             match map_shard(store, &input.plan_id, input.round, &o.id)? {
                 Some(map) => report.add_unchanged_at(position, &o.id, &o.main.path, &map),

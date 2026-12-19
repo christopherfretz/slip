@@ -24,6 +24,8 @@ use slip_model::verdict::{
 use slip_model::{Binding, Counter, Digest, ExistingUse, Outcome, Phase, RuleUse, Shard, Status};
 use slip_verify::run::{Header, MapShard, Report, RunVerdict, State, run_verdict, state};
 
+#[path = "run/first_error.rs"]
+mod first_error;
 #[path = "run/migration.rs"]
 mod migration;
 #[path = "run/residue.rs"]

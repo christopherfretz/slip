@@ -294,12 +294,15 @@ fn claim_row1(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) {
         debug_assert!(!name.unresolved, "REF_DEPENDENT_CALL with found_at_definition is dependent");
         // `found.how` is derived from `WrittenRef::default_how`, so requiring
         // `Lookup::Unqualified` already rejects qualified names (`qualifier !=
-        // NONE`) and member accesses (`REF_MEMBER`).
-        if found.how != Lookup::Unqualified
-            || found.is_empty()
-            || found.dependent_base()
-            || found.unresolved_using()
-        {
+        // NONE`) and member accesses (`REF_MEMBER`). A set that is not closed
+        // can grow at an instantiation: a dependent base of the class searched
+        // (`FOUND_DEPENDENT_BASE`), or an element that is a dependent
+        // using-declarator (`FOUND_UNRESOLVED_USING`, which Kiln also sets
+        // without the first for `using T::f;` in a block or in a class with
+        // no dependent base). An empty set needs no test here: with no
+        // element, none is a subject and none is named, and the match below
+        // claims it `unresolved`.
+        if found.how != Lookup::Unqualified || found.dependent_base() || found.unresolved_using() {
             ctx.claims.unresolved(&ctx.sites, name.name);
             return;
         }
@@ -330,6 +333,7 @@ fn claim_row1(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) {
     let subjects: Vec<KeyId> = subjects.into_iter().collect();
     match (subjects.is_empty(), other) {
         (true, _) if other_named => ctx.claims.keep(&ctx.sites, name.name),
+        // An empty set too (definition lookup found nothing).
         (true, _) => ctx.claims.unresolved(&ctx.sites, name.name),
         (false, false) => {
             if ctx.request.dependent == Dependent::Refuse {

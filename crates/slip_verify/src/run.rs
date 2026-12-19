@@ -1397,8 +1397,12 @@ impl Report {
     }
 
     /// Records the structured physical point `(input.path, byte_offset)` of a
-    /// `not_parsed` observer's first error diagnostic, validated against the
-    /// observer's verify `shard` inputs.
+    /// `not_parsed` observer's first error diagnostic (the `not_parsed at
+    /// residue` line, `spec/edits.md` §10.5). `diagnostics` are the shard's
+    /// sidecar as `verify_diagnostics::read` returns it: that read already
+    /// refuses a shard not `diagnosed`, a sidecar with no entry or with more
+    /// entries than the shard's errors, and a point outside its input
+    /// (`offset < size`), so none of those is checked again here.
     pub fn record_first_error_point(
         &mut self,
         position: u64,
@@ -1406,22 +1410,22 @@ impl Report {
         diagnostics: &[slip_model::MigrationDiagnostic],
     ) {
         let Some(entry) = self.not_verified.get(&position) else { return };
+        // The first entry is the first error only when every error has an
+        // entry: the Kiln reader (`append_diagnostics`) leaves out an error
+        // whose point it cannot place, so with fewer entries than errors the
+        // first entry can be a later error.
         if entry.state != State::NotParsed
-            || shard.outcome.status != Status::Diagnosed
-            || shard.outcome.errors == 0
-            || diagnostics.len() as u64 > shard.outcome.errors
+            || diagnostics.len() as u64 != shard.outcome.errors
             || self.verify_identity(shard, &entry.observer).is_err()
         {
             return;
         }
         let Some(first) = diagnostics.first() else { return };
-        let Some(inputs) = shard.inputs.as_deref() else { return };
-        let Some(input) = inputs.get(first.primary.input) else { return };
-        let offset = u64::from(first.primary.offset);
-        if offset >= input.size {
+        let Some(input) = shard.inputs.as_deref().and_then(|i| i.get(first.primary.input)) else {
             return;
-        }
-        self.first_error_points.insert(position, (input.path.clone(), offset));
+        };
+        self.first_error_points
+            .insert(position, (input.path.clone(), u64::from(first.primary.offset)));
     }
 
     /// `(plan_position, file_path, post_byte_offset)` of every `not_parsed`

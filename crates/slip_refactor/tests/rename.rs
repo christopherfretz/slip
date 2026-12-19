@@ -4959,7 +4959,8 @@ fn wp149_unserved_roles_refused_naming_role_and_place() {
 /// - enclosing scope already declares `new_name` -> `refuse(captured_at_instance)`
 ///   with a `note` naming the template and capturing declaration;
 /// - under `dependent: refuse` with no instantiation -> `unresolved`;
-/// - dependent base on enclosing class -> `unresolved`;
+/// - dependent base on the enclosing class (with a dependent using-declarator)
+///   -> `unresolved`;
 /// - empty definition-time lookup (pure ADL, uninstantiated) -> `unresolved`.
 #[test]
 fn s9_4_row1_definition_time_dependent_calls() {
@@ -5023,9 +5024,11 @@ fn s9_4_row1_definition_time_dependent_calls() {
         "{captured:?}"
     );
 
-    // 3. Dependent using-declarator in enclosing class: definition-time lookup
-    //    is not closed (`FOUND_UNRESOLVED_USING`), so `compute(x)` stays
-    //    `unresolved`.
+    // 3. Dependent using-declarator in a class with the dependent base it
+    //    names: Kiln's set has both `FOUND_DEPENDENT_BASE` and
+    //    `FOUND_UNRESOLVED_USING`, and the first of the two guards already
+    //    keeps `compute(x)` `unresolved` (the second alone:
+    //    `s9_4-row1-unresolved-using`).
     let dep_using_src = b"namespace n {\n\
         unsigned compute(unsigned x) { return x + 1; }\n\
         template <class T>\n\
@@ -5047,7 +5050,8 @@ fn s9_4_row1_definition_time_dependent_calls() {
     assert!(dep_using.refusals.is_empty(), "{dep_using:?}");
     assert_eq!((dep_using.edits.len(), dep_using.unresolved), (1, 2), "{dep_using:?}");
 
-    // 4. Empty definition-time lookup (pure ADL, uninstantiated): `unresolved`.
+    // 4. Empty definition-time lookup (pure ADL, uninstantiated): no element
+    //    is a subject or named like the old name, so `unresolved`.
     let adl_only_src = b"namespace n { unsigned compute(unsigned x) { return x + 1; } }\n\
         template <class T> unsigned call(T x) { return compute(x); }\n";
     let adl_only = end_to_end_with(
