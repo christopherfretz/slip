@@ -232,6 +232,15 @@ fn rule_u_wrong_twin_an_identical_image_that_keeps_the_old_name_is_stale() {
         assert!(e.pieces.iter().all(|p| !matches!(p, Piece::Copy(_))));
     }
     let out = t.check(&plan, &set, "less.edts");
+    // The refusal first: what a mutant that loses the stale pair breaks.
+    assert!(out.has_line("state not_verified"), "{out:?}");
+    assert!(out.has_line("agreement: stale 1, unused rules 0"), "{out:?}");
+    let suffix =
+        format!(": still declared under its old name in {}", t.path("src/c.cpp").display());
+    assert!(
+        out.stdout.lines().any(|l| l.starts_with("stale ") && l.ends_with(&suffix)),
+        "{suffix}: {out:?}"
+    );
     assert_eq!(out.code(), Some(1), "{out:?}");
     assert_eq!(
         out.line("verify: "),
@@ -242,14 +251,6 @@ fn rule_u_wrong_twin_an_identical_image_that_keeps_the_old_name_is_stale() {
         "{out:?}"
     );
     assert!(out.has_line("identical: unchanged 3, rule matched 0, walks differ 0"), "{out:?}");
-    assert!(out.has_line("agreement: stale 1, unused rules 0"), "{out:?}");
-    let suffix =
-        format!(": still declared under its old name in {}", t.path("src/c.cpp").display());
-    assert!(
-        out.stdout.lines().any(|l| l.starts_with("stale ") && l.ends_with(&suffix)),
-        "{suffix}: {out:?}"
-    );
-    assert!(out.has_line("state not_verified"), "{out:?}");
 }
 
 /// The third twin's tree: `f` is inline in the header, and `c.cpp`, which
