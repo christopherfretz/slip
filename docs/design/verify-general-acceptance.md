@@ -217,6 +217,40 @@ strict `verdict()` is untouched (but for O1, section 2.6), and so is every obser
 stays a projection: "The verdict stays `mismatch`, the observer's state and the run's
 verdict do not change" (step 5) remains true.
 
+**Corrections and the owner's amendment (WP-284). They win over the text of sections 2.2 to
+2.4; `spec/verify.md` §7.4 and `spec/edits.md` §8.5 are the rules as built.**
+
+- Amendment: strict verification is retired as a goal. Accepted by outcome is *the*
+  acceptance for every consumer. There is no `--require strict` option and no policy
+  parameter in `permits`; nothing is stored about a requirement. The strict and by-outcome
+  counts stay in reports and the tier line as labels only.
+- C1: strict is not "verified or unchanged". A verified observer with an unwitnessed pattern
+  site is `by_outcome` when the closed world waives the site, else `not_accepted` with
+  `pattern_residue`, as `migration_verdicts` said. A comparison that did not request the
+  closed world does not attribute its sites to observers, so any unwitnessed site there is
+  the run reason `pattern_residue`.
+- C2: `permits` stays fail closed. `verdict == Verified` used to stand in for blockers the
+  stored result does not hold (pending ownership, ownership conflicts, rejected kept keys,
+  pattern residue, a set refusal, failed runs, unparsed observers). So: `RSLT` version 5
+  stores the run's `RunReason` list and `permits` needs it empty; `VerifiedByOutcome` is
+  derived from `acceptance().run` after the unparsed row (a by-outcome run with an unparsed
+  observer and no `--allow-unparsed` is `not_verified`), and residue, refusals, failed runs
+  and error reports need `--allow-residue` and `--allow-errors` as for
+  `verified_with_residue`; `Tally.by_outcome` counts the observers that are `mismatch` and
+  in the tier, and the reader enforces `by_outcome <= mismatch`.
+- C3: the closed world is needed only beside a changed set site with `CHANGED_OWNED` or a
+  site the closed world waives (the comparison requested it); a transform passes
+  `requested = false`. `any_changed` above reads `any_owned`.
+- C4: a run whose every observer is by outcome (none strict, none unchanged) is permitted:
+  "at least one verified or unchanged" becomes "at least one observer in an accepted tier".
+- As built, the reason list is: per observer `finding`, `notes`, `tier_rule` (the rule of
+  the refusal counter; the shard records no cause), `coverage`, `residue`,
+  `pattern_residue`, and, without changing the tier, `stale`, `spelling` and
+  `ownership_pending`; run-wide `no_observer`, `partial`, `stale`, `spelling`,
+  `kept_rejected`, `ownership_conflict`, `ownership_pending`, `pattern_premise_incomplete`,
+  `pattern_residue`. `attempt` and `consequence` read facts of sections 5 and 7, and
+  `limits` is section 2.6's: none is in WP-284.
+
 ### 2.3 Where the by-outcome conclusion moves
 
 | Conclusion | Today | After |
@@ -224,32 +258,33 @@ verdict do not change" (step 5) remains true.
 | Observer passes R1 to R5 | `outcome::by_outcome`, every job | same |
 | Observer's tier and reasons | `run/migration.rs::migration_verdicts` | `run/acceptance.rs::Report::acceptance` |
 | Run's tier | `run.rs::outcome_verdict`, closed world required | `acceptance().run`, closed world required only beside accepted set sites |
-| May a consumer write | `conclude.rs::permits`, strict only | `permits(result, set, allow, accept)` with `accept: Strict or ByOutcome` |
-| Stored result | `State` has no by-outcome value | `State::VerifiedByOutcome`, `Tally.by_outcome` |
+| May a consumer write | `conclude.rs::permits`, strict only | `permits(result, set, allow)`: `VerifiedByOutcome` is accepted (amendment: no `accept` parameter) |
+| Stored result | `State` has no by-outcome value | `State::VerifiedByOutcome`, `Tally.by_outcome`, `run_reasons` |
 
-`edits.md` §8.5: container `RSLT` version 5 adds `State verified_by_outcome = 5` and
-`Tally.by_outcome: uv`. A writer writes version 5 only when the state is
-`verified_by_outcome`, so every existing result keeps its bytes and content id (the pattern
-versions 3 and 4 used). `permits` under `ByOutcome` replaces `t.mismatch == 0` with
-`t.mismatch == t.by_outcome` and accepts `State::VerifiedByOutcome`; every other condition
-(not partial, no stale, spellings, residue) is unchanged.
+`edits.md` §8.5: container `RSLT` version 5 adds `State verified_by_outcome = 5`,
+`Tally.by_outcome: uv` and `run_reasons: list<RunReason>` (C2). A writer writes version 5
+only when the state is `verified_by_outcome`, so every existing result keeps its bytes and
+content id (the pattern versions 3 and 4 used). For `VerifiedByOutcome`, `permits` replaces
+`t.mismatch == 0` with `t.mismatch == t.by_outcome` and needs `run_reasons` empty; every
+other condition (not partial, no stale, spellings, residue) is unchanged.
 
 ### 2.4 Each consumer's policy
 
-The trusted base decides the tier. The consumer decides only which tier it requires.
+The trusted base decides the tier. By the owner's amendment (section 2.2) no consumer
+chooses a tier: accepted by outcome is the acceptance of every consumer.
 
-| Consumer | Default to write a patch or tree | Flag | Prints |
-|---|---|---|---|
-| `slip migrate` | as today: its ladder and publication gate (`migrate.md`), reading `acceptance()` plus its own reasons | as today | moved %, strict, by outcome, not accepted |
-| `slip rename` | by outcome | `--require strict` | strict, by outcome, not accepted, limits |
-| `slip script check`, `apply` | by outcome | `--require strict` | same, plus consequences of declared sites |
-| any later transform | by outcome | `--require strict` | same |
+| Consumer | Writes a patch or tree when | Prints |
+|---|---|---|
+| `slip migrate` | as today: its ladder and publication gate (`migrate.md`), reading `acceptance()` plus its own reasons | moved %, strict, by outcome, not accepted |
+| `slip rename` | the run is accepted (strict or by outcome) and `permits` | the tier line: strict, by outcome, not accepted |
+| `slip check` (the script form), `apply` | the same | the same |
+| any later transform | the same | the same |
 
-The default is by outcome because that is the project's verify target (decision of
+By outcome is the acceptance because that is the project's verify target (decision of
 2026-12-07: what counts is that everything still resolves to the same entities), and the
-strict number is printed beside it everywhere.
+strict number is printed beside it everywhere, as a label.
 
-One export for all consumers: `--candidate-patch <path>`. It writes the patch of the edit
+One export for all consumers (not in WP-284): `--candidate-patch <path>`. It writes the patch of the edit
 set when the result does **not** permit a write, with a first line that says it is not
 verified, and changes no state. It is the non-migration form of what the migration's forced
 image already is. It is needed for "propose, then judge": without it build and tests cannot
@@ -483,6 +518,59 @@ in `crates/slip_cli/tests/wrong-images/gstr-any/`:
 | Rule mutant: the set arm loses its namespace-rule condition | an existing G-pat wrong image under `slip rename` must stay `changed` |
 | Rule mutant: marks compared as sets, not as sequences | a wrong image with two swapped marked names must stay `changed` |
 | Rule mutant: a claim that fails in the pre parse only is taken as holding | `changed` |
+
+### 4.8 Corrections and the owner's amendment (WP-285)
+
+They win over the text of sections 4.1 to 4.7; `spec/verify.md` §4 step 2r, §4.4, §7.4
+and §8, and `m4-trusted-base-gaps.md` §5.1, are the rules as built.
+
+- C1: "only the gate sites change" is false. `relaxed_active_for` gates the whole
+  `RelaxedContext`, which carried `has_namespace_rule: true` whatever the declaration,
+  and with it WP-345's discharge of failed attempts. The context now carries the
+  declaration's own `has_namespace_rule`, and the discharge runs only under a namespace
+  rule: without one every unmatched attempt stays a `derived_changed` finding, as with no
+  context. The set arm's `!has_namespace_rule` check is live again (a context without a
+  namespace rule now exists). Must-fail test: a rename, a changed string literal and a
+  one-sided failed deduction attempt whose holder is equal in the same observer give
+  `derived_changed`.
+- C2: without a namespace rule each mark is exactly the name on both sides. The post
+  side read the spelling check's `held`, which accepts any answering name that ends at the
+  range's end, so a hand-built edit set could put a prefix (a qualifier, `struct`) into
+  the literal; the pre side read the whole written range, qualifier included. Both now also
+  need every name Kiln records that answers the range to start at its start
+  (`spelling::exact_name_claims`). Under a namespace rule nothing changes: the qualifier
+  is the rule's mapping.
+- C3 (as amended by the owner: strict is retired, there is no `--require strict`):
+  without a namespace rule, an observer in which step 2r accepted a changed string literal
+  is accepted **by outcome** with the reason `strings_changed` (n: the literals), never
+  strict, and the run's strict verdict is not `verified`; the run is accepted by outcome.
+  Every changed literal is listed in the report and by `slip rename` and `slip check`. The
+  reason: a stringized name can be read at run time
+  (`#define REG(fn) (fn, register_fn(#fn, &fn))` and later `lookup("old_name")`), which no
+  comparison sees. Under a namespace rule nothing changes: the migration's tiers and
+  reports are byte-identical.
+- Qualified names (decided for WP-285): a qualified reference (`::f`, `n::f`) inside a
+  stringized argument stays refused. `slip rename` edits the name alone, and the pre claim
+  of WP-188 needs the reference's whole written range, so the literal stays strict and the
+  holder is `changed`. The refusal is counted apart: the job counts the string sites such a
+  claim marks (`verify.strings.qualified_name`), and a not accepted observer with any has
+  the closed reason `string_qualified_name` (sites). Widening it (a name-exact pre claim
+  without a namespace rule) is a change to the trusted base, left to a package of its own.
+- Rows 8 and 9 of 4.7 are pinned by unit tests: without a namespace rule the walk records
+  no set site, so the set arm is not reached by any image (row 8), and an edit set cannot
+  build swapped marks, since an overlay's claim ids follow its spans' order on both sides
+  (row 9). The system image of row 8 (`gstr-any/set-site`) is a rename that captures a
+  call, which stays `changed`.
+- A literal whose stringized tokens come from another macro's body, reached through plain
+  argument hops (`CHECK(CALL)` with `#define CALL f(k)==3`), is accepted when a claimed
+  edit of the body's name holds in the expansion on both sides: the made string is the
+  spelling of the argument's tokens, as 4.2 requires. `slip rename` itself refuses such a
+  site (`macro_body`); `gstr-any/nested-body` checks a hand-built set.
+- R2 stage 2 (4.6), not refined: the tier's `relaxed` count is every pair step 2r
+  accepted, string pairs included, so an operand unit's miss beside a string pair is
+  refused at R2 (`operands_beside_relaxed`) with or without a namespace rule. That fails
+  closed. The closure run's `not_waived.operands_beside_relaxed` row, for observers whose
+  accepted pairs are all string pairs, decides whether to refine it (section 9).
 
 ## 5. C. Declared behaviour changes and derived keys
 

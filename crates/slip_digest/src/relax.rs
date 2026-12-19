@@ -404,8 +404,8 @@ impl<'a> Relax<'a> {
     }
 
     /// Whether string sites (G-str) are switched on in production `slip verify`
-    /// (`true` in WP-188, active only for `OVLY` v2 overlays with markable
-    /// edits under a namespace rule).
+    /// (`true` in WP-188, active for `OVLY` v2 overlays with markable edits;
+    /// with or without a namespace rule since WP-285).
     pub const fn string_sites_enabled() -> bool {
         true
     }

@@ -16,9 +16,11 @@ kept 0; unresolved 1
 declared <id>: rules 1, exempt 0
 overlay <id>: files 1, spellings 0
 verify: verified 0, unchanged 0, mismatch 0, not_parsed 1, unverifiable 0, never_parsed 0, failed 0
+tier not_accepted: strict 0, by_outcome 0, not_accepted 1; run reasons no_observer
 agreement: stale 0, unused rules 1
 spellings: passed 0, failed 0
 residue: dependent 1, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state not_verified
 residue dependent: a.cpp:2:45
+not_parsed at residue dependent: a.cpp:2:45 (1 command(s); --dependent offer)

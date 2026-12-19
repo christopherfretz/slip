@@ -104,6 +104,8 @@ fn shard_value(
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
         one_sided_derived: None,
     }
 }
@@ -2910,6 +2912,8 @@ fn fold_rejects_observer_with_error_diagnostic() {
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            causes: None,
+            blame: None,
             one_sided_derived: None,
         };
         s.facts.as_mut().unwrap().blobs.sort();
@@ -4005,6 +4009,8 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
         one_sided_derived: None,
     };
     let bytes = shard.to_bytes();

@@ -347,6 +347,8 @@ fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
         one_sided_derived: None,
     }
 }
@@ -404,6 +406,7 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
                     notes: vec![],
                     accepted: vec![],
                     relaxed_stats: slip_verify::RelaxedStats::default(),
+                    unproven: Vec::new(),
                 })
             {
                 return Err(format!("at_sums: Equal, but the full comparison is {full:?}"));
@@ -594,6 +597,7 @@ fn s4_4_through_groups() {
             notes: vec![],
             accepted: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
+            unproven: Vec::new(),
         };
         assert_eq!(cmp, found);
         assert_eq!(through_groups(pre, post, &not_changed).0, found);

@@ -70,6 +70,35 @@ pub struct Tally {
     pub unverifiable: u64,
     pub never_parsed: u64,
     pub failed: u64,
+    /// Of `mismatch`, the observers accepted by outcome (`spec/verify.md`
+    /// §7.4, WP-284): 0 unless the state is `VerifiedByOutcome`, and
+    /// written in version 5 only.
+    pub by_outcome: u64,
+}
+
+/// Why a run is not accepted by outcome (`spec/verify.md` §7.4, WP-284):
+/// the closed list of run-wide reasons, in code order. A result stores
+/// them in version 5, and a by-outcome permission needs none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RunReason {
+    /// No observer is in an accepted tier.
+    NoObserver = 0,
+    /// The run selected fewer observers than the plan has.
+    Partial = 1,
+    /// A stale pair (§9.2).
+    Stale = 2,
+    /// A spelling obligation did not pass (§10.3).
+    Spelling = 3,
+    /// A kept key is held by an unfit entity, or by none (§9.2).
+    KeptRejected = 4,
+    /// The ownership fold has a conflict or an unkeyable entry (§9.6).
+    OwnershipConflict = 5,
+    /// An observer's ownership is pending (§9.3, section 44).
+    OwnershipPending = 6,
+    /// The closed-world premise is needed and does not hold (§1.1).
+    PatternPremiseIncomplete = 7,
+    /// An unwitnessed pattern site the closed world does not waive (§9.3).
+    PatternResidue = 8,
 }
 
 /// The verify phase's verdict (`spec/verify.md` §7, §9.3). The one type:
@@ -182,6 +211,9 @@ pub enum State {
     NotVerified = 2,
     Incomplete = 3,
     Refused = 4,
+    /// Every observer is accepted strictly or by outcome, and some by
+    /// outcome (`spec/verify.md` §7.4, WP-284); written in version 5.
+    VerifiedByOutcome = 5,
 }
 
 /// The result of one run of a transform (§8.5). `Result` in the spec.
@@ -223,4 +255,8 @@ pub struct TransformResult {
     /// strictly ascending by `(key, index, file, name)`; written in version 4
     /// when non-empty.
     pub unwitnessed_patterns: Vec<UnwitnessedPattern>,
+    /// The run-wide reasons the run is not accepted by outcome
+    /// (`spec/verify.md` §7.4, WP-284); strictly ascending; written in
+    /// version 5, and empty in a result of a lower version.
+    pub run_reasons: Vec<RunReason>,
 }

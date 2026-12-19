@@ -5,3 +5,6 @@ finding derived_indeterminate bindings in default argument 3 of kit::Head_base f
 tier 1
 waived substitution/unaccounted default_arg 2
 template 2 kit::Head_base
+causes 1
+cause 2 unaccounted substitution/unaccounted
+not_waived none

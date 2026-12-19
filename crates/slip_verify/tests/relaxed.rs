@@ -1226,6 +1226,44 @@ fn step_2r_kills_m7_marks_mismatch_and_empty() {
     assert_eq!(cmp_e.relaxed_stats.refused, 1);
 }
 
+/// WP-285 (design 4.7, rule mutant "marks compared as sets, not as
+/// sequences"): without a namespace rule, two marked names whose claims
+/// are swapped between the images (`[7, 8]` against `[8, 7]`), every claim
+/// holding, are refused; the same marks in the same order are accepted.
+/// An edit set cannot build the swap (an overlay's claim ids follow its
+/// spans' order on both sides), so the rule is pinned here.
+#[test]
+fn wp285_string_marks_are_a_sequence_without_a_namespace_rule() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let holds = |_: u64| true;
+    let unit = |dig: u8, payload: &[u8], marks: Vec<u64>| {
+        vec![relaxed_unit(GroupClass::Declared, 1, dig, b"sp", vec![string_site(payload, marks)])]
+    };
+    let compare = |pre_marks: Vec<u64>, post_marks: Vec<u64>| {
+        let ru_pre = unit(0x10, b"a", pre_marks);
+        let ru_post = unit(0x11, b"b", post_marks);
+        let cx = RelaxedContext {
+            pre: &ru_pre,
+            post: &ru_post,
+            has_namespace_rule: false,
+            pre_alternates: &[],
+            namespace_rule_used: false,
+            closed_world: None,
+            claim_holds: &holds,
+            pre_attempts: &[],
+            post_attempts: &[],
+        };
+        compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap()
+    };
+    let same = compare(vec![7, 8], vec![7, 8]);
+    assert_eq!(same.accepted.len(), 1, "control: {:?}", same.findings);
+    assert_eq!(same.accepted[0].strings, 1);
+    let swapped = compare(vec![7, 8], vec![8, 7]);
+    assert!(swapped.accepted.is_empty(), "swapped marks must refuse");
+    assert_eq!(swapped.relaxed_stats.refused, 1);
+}
+
 /// **SF7 / M8**: `namespace_rule_used` check on set sites.
 #[test]
 fn step_2r_kills_m8_namespace_rule_not_used() {
@@ -1546,6 +1584,8 @@ fn verify_shard_with_relaxed(
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
         one_sided_derived: None,
     };
     shard.validate().expect("valid shard");
@@ -1566,10 +1606,12 @@ fn accepted_entry(changed: Vec<ChangedSite>, strings: u64) -> Accepted {
     }
 }
 
-/// Kills mutation: "The fold's check of `strings` dropped."
+/// Kills mutation: "The fold's check of `strings` dropped." Since WP-285
+/// `strings > 0` needs no namespace rule; it still needs an overlay with
+/// spans, whatever the rules.
 #[test]
-fn fold_refuses_strings_without_namespace_rule_or_overlay_spans() {
-    // 1) No rules at all, shard has strings > 0 -> fold refuses shard (Failed, Incomplete).
+fn fold_refuses_strings_without_overlay_spans() {
+    // 1) No rules at all, no overlay, shard has strings > 0 -> fold refuses shard (Failed, Incomplete).
     let decl_none = make_declared(vec![]);
     let entry_str = accepted_entry(vec![], 1);
     let (h, s, pre_id) =
@@ -1584,9 +1626,10 @@ fn fold_refuses_strings_without_namespace_rule_or_overlay_spans() {
     assert_eq!(rep.verdict(), RunVerdict::Incomplete);
     assert_eq!(state_count(&rep, State::Failed), 1);
     let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
-    assert!(json.contains("strings > 0") && json.contains("no namespace rule"), "{json}");
+    assert!(json.contains("overlay with spans"), "{json}");
+    assert!(!json.contains("no namespace rule"), "{json}");
 
-    // 2) Class rule only (no namespace rule), shard has strings > 0 -> refused.
+    // 2) Class rule only (no namespace rule), no overlay, shard has strings > 0 -> refused.
     let decl_cls = make_declared(vec![class_rule()]);
     let (h2, s2, pre_id2) = verify_shard_with_relaxed(
         &decl_cls,
@@ -1602,6 +1645,8 @@ fn fold_refuses_strings_without_namespace_rule_or_overlay_spans() {
     );
     assert_eq!(rep2.verdict(), RunVerdict::Incomplete);
     assert_eq!(state_count(&rep2, State::Failed), 1);
+    let json2 = slip_model::json::write_pretty(&rep2.to_json()).expect("json");
+    assert!(json2.contains("overlay with spans"), "{json2}");
 
     // 3) Namespace rule present AND used, but image is NOT an overlay with spans -> refused!
     let decl_ns = make_declared(vec![ns_rule()]);
@@ -1908,6 +1953,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         exempt: Vec::new(),
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: c.unwitnessed_patterns.clone(),
+        run_reasons: Vec::new(),
     };
     res.validate().expect("v4 result with unwitnessed_patterns validates");
     assert!(
@@ -2189,6 +2235,160 @@ fn wp188_fold_strings_report_and_strict_strings() {
     let stext = rep_strict.to_text();
     assert!(stext.contains("finding strings_changed "), "{stext}");
     assert!(stext.contains("findings 1 total, 1 listed, 1 group(s)\n"), "{stext}");
+}
+
+/// WP-285 (C3): without a namespace rule, an `OVLY` v2 overlay with spans
+/// and a shard whose step 2r accepted a changed string literal: the fold
+/// keeps the observer `verified` and lists the string, the run's strict
+/// verdict is `not_verified`, and the acceptance puts the observer and the
+/// run `by_outcome` with the reason `strings_changed` (never strict). Under
+/// a namespace rule the same shard stays strict (`wp188_fold_strings_report_and_strict_strings`).
+#[test]
+fn wp285_fold_strings_without_a_namespace_rule_are_by_outcome() {
+    use slip_model::formats::content_id;
+    use slip_model::overlay::{Content, Overlay, OverlayFile, OverlaySpan};
+    use slip_verify::run::acceptance::{Reason, Tier};
+
+    let overlay = Overlay {
+        edits: d(0xaa),
+        files: vec![OverlayFile {
+            path: b"/src/a.h".to_vec(),
+            pre: Content { size: 20, content: d(0x11) },
+            post: Content { size: 20, content: d(0x22) },
+            spans: vec![OverlaySpan { pre_lo: 2, pre_hi: 10, post_lo: 2, post_hi: 10 }],
+        }],
+        spellings: Vec::new(),
+        heads: Vec::new(),
+        spelling_roles: Vec::new(),
+        residue: Vec::new(),
+    };
+    let ov_id = content_id(&overlay.to_bytes()).unwrap();
+    let mut entry = accepted_entry(vec![], 2);
+    entry.file = b"/src/a.h".to_vec();
+    entry.name = "check()".to_owned();
+    let fold = |decl: &Declared, uses: Vec<Use>| {
+        let (h, mut s, p) = verify_shard_with_relaxed(decl, uses, Some(vec![entry.clone()]));
+        s.binding.as_mut().unwrap().overlay = Some(ov_id);
+        let mut rep = Report::new(h, decl);
+        rep.overlay(ov_id, &overlay);
+        rep.add(
+            &s.observer,
+            b"/src/m.cpp",
+            Some(&s),
+            Some(MapShard::Read { status: Status::Ok, id: p }),
+        );
+        rep
+    };
+    for decl in [make_declared(vec![]), make_declared(vec![class_rule()])] {
+        let uses = if decl.rules().is_empty() {
+            vec![]
+        } else {
+            vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]
+        };
+        let rep = fold(&decl, uses);
+        assert_eq!(state_count(&rep, State::Verified), 1);
+        assert_eq!(rep.verdict(), RunVerdict::NotVerified);
+        assert_eq!(rep.strings_changed(), 1);
+        let a = rep.acceptance();
+        assert_eq!(a.run, Tier::ByOutcome, "{}", a.tier_line());
+        assert_eq!(a.counts(), [0, 1, 0]);
+        assert_eq!(a.observers[0].tier, Tier::ByOutcome);
+        assert_eq!(a.observers[0].reasons, vec![Reason::StringsChanged { n: 2 }]);
+        assert!(a.reasons.is_empty(), "{:?}", a.reasons);
+        assert_eq!(a.mismatch_by_outcome(), 0);
+        let text = rep.strings_lines();
+        assert!(
+            text.contains("note: stringised argument changed /src/a.h check() (2)\n"),
+            "{text}"
+        );
+        let json = slip_model::json::write_pretty(&a.to_json()).expect("json");
+        assert!(json.contains("\"strings_changed\""), "{json}");
+    }
+    // Under a namespace rule the same shard is strict, as before.
+    let decl_ns = make_declared(vec![ns_rule()]);
+    let rep = fold(&decl_ns, vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }]);
+    assert_eq!(rep.verdict(), RunVerdict::Verified);
+    let a = rep.acceptance();
+    assert_eq!(a.run, Tier::Strict);
+    assert_eq!(a.observers[0].tier, Tier::Strict);
+    assert!(a.observers[0].reasons.is_empty());
+}
+
+/// WP-285 (coordinator's decision on qualified names): a `mismatch`
+/// observer whose shard counts a string site kept strict because a mark
+/// is a qualified name (`verify.strings.qualified_name`) is not accepted
+/// with exactly the reasons `finding` and `string_qualified_name`, the
+/// latter counted apart (`sites`) in the text and the JSON. Under a
+/// namespace rule the counter is not read: the reasons are the finding's
+/// alone, as before.
+#[test]
+fn wp285_a_qualified_name_in_a_string_has_its_own_reason() {
+    use slip_model::verdict::Finding;
+    use slip_verify::run::STRING_QUALIFIED_COUNTER;
+    use slip_verify::run::acceptance::{Reason, Tier};
+
+    let fold = |decl: &Declared, uses: Vec<Use>| {
+        let (h, mut s, p) = verify_shard_with_relaxed(decl, uses, None);
+        for c in &mut s.counters {
+            if c.name == "verify.findings" || c.name == "verify.findings.changed" {
+                c.value = 1;
+            }
+        }
+        s.counters.push(Counter { name: STRING_QUALIFIED_COUNTER.to_owned(), value: 1 });
+        s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        let v = s.verdict.as_mut().unwrap();
+        v.kind = VerdictKind::Mismatch;
+        v.total = 1;
+        v.findings = vec![Finding {
+            kind: FindingKind::Changed,
+            key: Some(d(0x90)),
+            file: b"/src/m.cpp".to_vec(),
+            pre: Some(d(0x91)),
+            post: Some(d(0x92)),
+            name: "t()".to_owned(),
+            location: None,
+        }];
+        s.validate().expect("valid shard");
+        let mut rep = Report::new(h, decl);
+        rep.add(
+            &s.observer,
+            b"/src/m.cpp",
+            Some(&s),
+            Some(MapShard::Read { status: Status::Ok, id: p }),
+        );
+        rep
+    };
+    let rep = fold(
+        &make_declared(vec![class_rule()]),
+        vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
+    );
+    assert_eq!(state_count(&rep, State::Mismatch), 1);
+    let a = rep.acceptance();
+    assert_eq!(a.run, Tier::NotAccepted, "{}", a.tier_line());
+    assert_eq!(a.observers[0].tier, Tier::NotAccepted);
+    assert_eq!(
+        a.observers[0].reasons,
+        vec![
+            Reason::Finding { kind: FindingKind::Changed, n: 1 },
+            Reason::StringQualifiedName { sites: 1 },
+        ]
+    );
+    assert_eq!(a.observers[0].reasons[1].name(), "string_qualified_name");
+    let text = rep.strings_lines();
+    assert_eq!(text, "note: stringised qualified name refused: sites 1, observers 1\n");
+    let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
+    assert!(json.contains("\"string_qualified_name\": 1"), "{json}");
+    let json = slip_model::json::write_pretty(&a.to_json()).expect("json");
+    assert!(json.contains("\"string_qualified_name\""), "{json}");
+
+    // Under a namespace rule: the finding alone.
+    let rep = fold(
+        &make_declared(vec![ns_rule()]),
+        vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
+    );
+    let a = rep.acceptance();
+    assert_eq!(a.observers[0].reasons, vec![Reason::Finding { kind: FindingKind::Changed, n: 1 }]);
+    assert!(rep.strings_lines().is_empty());
 }
 
 #[test]

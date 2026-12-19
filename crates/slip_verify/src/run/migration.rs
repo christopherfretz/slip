@@ -7,6 +7,7 @@ use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
+use super::acceptance::{ObserverAcceptance, Reason, Tier};
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
 
 /// The canonical file, its pre-image content, and the half-open byte range.
@@ -583,7 +584,12 @@ impl Report {
             || !spelling_files.is_empty()
             || sites.answers.iter().any(|a| *a != SiteAnswer::Confirmed);
         let verdict = self.verdict_with_gate(run_wide_failure);
-        let by_outcome = self.outcome_observers();
+        // The comparison's tiers are the run's one acceptance result
+        // (`spec/verify.md` §7.4, WP-284); this report projects them and
+        // adds the migration's own reasons.
+        let acceptance = self.acceptance();
+        let tiers: BTreeMap<u64, &ObserverAcceptance> =
+            acceptance.observers.iter().map(|o| (o.position, o)).collect();
         let stale_observers: BTreeSet<_> = self.stale.keys().map(|&(_, pos)| pos).collect();
         let observers = entries
             .iter()
@@ -618,10 +624,13 @@ impl Report {
                 if closed_world_lost && matches!(state, State::Verified | State::Mismatch) {
                     reasons.insert(MigrationReason::OpenWorldEvidenceMissing);
                 }
-                let tier = if by_outcome.contains_key(&position) {
+                let accepted = tiers.get(&position);
+                let tier = if accepted.is_some_and(|a| a.tier == Tier::ByOutcome) {
                     MigrationTier::VerifiedByOutcome
                 } else {
-                    if self.pattern_residue().contains_key(&position) {
+                    if accepted.is_some_and(|a| {
+                        a.reasons.iter().any(|r| matches!(r, Reason::PatternResidue { .. }))
+                    }) {
                         reasons.insert(MigrationReason::PatternResidue);
                     }
                     provisional_tier(state, &mut reasons)

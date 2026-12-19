@@ -1,0 +1,18 @@
+CONTROL of the cause census (spec/verify.md §4 step 5 "Causes" and "What was not waived"): the
+rule's move, done right, whose only finding is one substitution unit the outcome tier refuses at
+R3. libstdc++'s std::visit in small: its return type, the alias result_t<V>, names get_t<0, V>,
+whose defaulted parameters A (a decltype) and T (alt_t<N, A>) are substituted when the alias is.
+The walk meets that substitution's root type as Kiln's canonical type, with no written form: a
+converted value argument (spelling/converted-argument) and a dependent decltype
+(spelling/decltype). Both causes are in each image and the unit's digest is equal, so the
+observer is indeterminate_only; R3 does not waive either cause, and no other rule refuses.
+The report names the finding's cause (the walk's first, converted-argument) and lists both causes
+under r3 in not_waived. Removing either the alias in between (get_t<0, V> written in visit's
+signature) or T's default leaves no finding.
+clang++-19 -std=c++17: both images compile; exit code 3 both.
+
+Since the walk reads a single type root's left-out facts from the root as the key's run built it
+(KeySpelling::root, digest-kinds §4.4 "Spellings", rule 3 (d)), the alias's positions are spelled
+through get_t<0, V>, whose arguments are written. Neither cause remains, the unit's digest is
+equal, and the move done right is verified: a control that must be accepted. The R3 census lines
+are covered by slip_verify's outcome tests and the wp342 fixtures.

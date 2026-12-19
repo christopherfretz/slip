@@ -385,13 +385,11 @@ TargetKind := any = 0 | function = 1 | variable = 2
 Dependent := offer = 0 | refuse = 1 | leave = 2
 ```
 
-`dependent` (since version 2, `docs/wp/WP-139.md`): `leave` (the
-default) does not read row 2 of §9.4: every dependent name is
-`unresolved`, residue `dependent` (§8.4), as before WP-139; `offer`
-edits the name every instantiation binds to a subject, and the run
-cannot verify such an edit until dependent names are compared mapped
-(§9.4, `docs/wp/WP-154.md`), which is why it is not the default;
-`refuse` refuses it, `refuse(instantiated)` (§9.4).
+`dependent` (since version 2, `docs/wp/WP-139.md`): `offer` (the
+default) proposes dependent sites where the planner has evidence (§9.4
+rows 1 and 2); `refuse` refuses dependent names bound to subjects in
+instantiations (`refuse(instantiated)`, §9.4); `leave` leaves dependent
+names `unresolved`, residue `dependent` (§8.4).
 A version-1 request is refused (`model.md` §2, `UnsupportedVersion`):
 it has no `dependent`, and reading it as `offer` would change what a
 request written before the offering form asked for.
@@ -2615,7 +2613,7 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2, 3, or 4, deterministic. One required section `result`
+Kind `RSLT`, version 2, 3, 4 or 5, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
@@ -2631,6 +2629,13 @@ not empty (so v2/v3 results remain byte-identical when empty). A reader
 reads versions 2 and 3 as `unwitnessed_patterns` empty, refuses a version-3
 container with neither `tokens` nor `reasons`, and refuses a version-4
 container with empty `unwitnessed_patterns` or `state == verified`.
+Version 5 (WP-284) adds the state `verified_by_outcome = 5`,
+`Tally.by_outcome` and `run_reasons: list<RunReason>` (`verify.md` §7.4);
+a writer writes version 5 iff `state` is `verified_by_outcome`, so every
+other result keeps the bytes and content id of its version 2, 3 or 4. A
+reader reads versions 2 to 4 as `by_outcome` 0 and `run_reasons` empty,
+refuses a version-5 container whose state is not `verified_by_outcome`,
+and one of a lower version whose state is.
 
 ```
 Result := scheme:    uv               1
@@ -2653,12 +2658,20 @@ Result := scheme:    uv               1
           exempt:    list<KeyId>      Declared.changed, repeated here for the report
           tokens:    Tokens           version 3 (WP-154): folded dependent-token records
           unwitnessed_patterns: list<UnwitnessedPattern>  version 4 (WP-189): unwitnessed G-pat sites (verify.md §9.3)
+          run_reasons: list<RunReason>  version 5 (WP-284): the run-wide reasons of verify.md §7.4, strictly
+                                      ascending; permits needs it empty
 
 UnwitnessedPattern := key: KeyId, file: bytes, name: str, index: uv   strictly ascending by (key, index, file, name); name <= 4096 bytes
 
 Tally := selected: uv, unparsed: uv, failed_runs: uv, error_reports: uv,
          verified: uv, unchanged: uv, mismatch: uv, not_parsed: uv, unverifiable: uv,
-         never_parsed: uv, failed: uv
+         never_parsed: uv, failed: uv,
+         by_outcome: uv              version 5 (WP-284): the `mismatch` observers accepted by
+                                     outcome (verify.md §7.4); 0 unless the state is verified_by_outcome
+
+RunReason := no_observer = 0 | partial = 1 | stale = 2 | spelling = 3 | kept_rejected = 4
+           | ownership_conflict = 5 | ownership_pending = 6 | pattern_premise_incomplete = 7
+           | pattern_residue = 8          verify.md §7.4
 
 RunVerdict := verified = 0 | not_verified = 1 | incomplete = 2
 
@@ -2683,6 +2696,7 @@ FailedTokenRow := token: uv, spec: opt<KeyId>, spec_name: str, found: opt<KeyId>
                   first: digest               first observer in plan order
 
 State := verified = 0 | verified_with_residue = 1 | not_verified = 2 | incomplete = 3 | refused = 4
+       | verified_by_outcome = 5      version 5 (WP-284)
 ```
 
 The seven states of `Tally` are those of `verify.md` §7, over the
@@ -2713,8 +2727,9 @@ every `agreement` entry's `direct` or `kept_via` not 0 (a stale pair,
 `spellings.failed` and `tokens.failed` empty (`verify.md` §9.3); the
 state the one rows 2 to 5 below give as far as the file decides them:
 `verified` and `verified_with_residue` only with the verdict `verified`
-and `unparsed` 0 or `allow_unparsed`; `not_verified` only with the
-verdict `not_verified`; `incomplete` never with it, and with the verdict
+and `unparsed` 0 or `allow_unparsed`; `verified_by_outcome` only with
+the verdict `not_verified` and `unparsed` 0 or `allow_unparsed`;
+`not_verified` only with the verdict `not_verified`; `incomplete` never with it, and with the verdict
 `verified` only when `unparsed` is not 0 without `allow_unparsed`; a
 `verified` result with no residue entry that is not a `mention` and
 `failed_runs` and `error_reports` 0; then `tokens` (WP-154):
@@ -2727,7 +2742,10 @@ read`, `not_instantiated <= unvouched`, `outcome_only <= unvouched`, and
 strictly ascending by `(token, spec, spec_name, found, name)` with
 `observers >= 1` and each entry's `token` present in `tokens.tokens`;
 and version 3 iff `tokens` is not empty or some `residue` has `reasons !=
-0`. The format checks nothing else: not a
+0`; then (WP-284) `run_reasons` strictly ascending, `by_outcome` at most
+`mismatch` and 0 unless the state is `verified_by_outcome`,
+`run_reasons` empty below version 5, and version 5 iff the state is
+`verified_by_outcome`. The format checks nothing else: not a
 residue's range against its file, nor whether a `verified_with_residue`
 has a reason (a refusal is in the edit set), which is conclude's (below).
 (The rows on failed spellings, on a residue's range, line and column, on
@@ -2739,17 +2757,27 @@ The state is the first that applies:
 1. `refused`: the edit set is refused.
 2. `not_verified`: the verdict is `not_verified`: some observer is
    `mismatch` or `not_parsed`, or is stale for a rule, or some spelling
-   obligation failed or was seen by no observer (`verify.md` §9.3).
+   obligation failed or was seen by no observer (`verify.md` §9.3); and
+   the run is not accepted by outcome (`verify.md` §7.4, WP-284).
 3. `incomplete`: the verdict is `incomplete` or absent (the run was
    cancelled); or `unparsed` is not 0 and the run was not given
-   `--allow-unparsed`. (The temporary condition on unchecked namespace
+   `--allow-unparsed` (`not_verified` instead for a run accepted by
+   outcome: its verdict). (The temporary condition on unchecked namespace
    rules was removed by WP-111: a namespace rule is checked by §9.2's
    counts.)
-4. `verified_with_residue`: everything that was applied is verified, and
+4. `verified_by_outcome` (WP-284): the verdict is `not_verified` and the
+   run is accepted by outcome (`verify.md` §7.4), with or without the
+   reasons of row 5, which `--write` reads as for row 5.
+5. `verified_with_residue`: everything that was applied is verified, and
    something that was asked or found was not done: the residue has an
    entry that is not a `mention`; or the edit set has a refusal (a group
    was rejected); or `failed_runs` or `error_reports` is not 0.
-5. `verified`.
+6. `verified`.
+
+Accepted by outcome is the acceptance of every consumer (`rename`,
+`check`, `apply` and the migration); strict and by outcome are labels
+of one accepted result, counted apart (`verify.md` §7.4). No option
+requires either, and the result stores no requirement.
 
 A report that is not of this run is read as none: another plan or
 round; states that do not add up to `selected` less `unparsed`; not of
@@ -2767,12 +2795,23 @@ row 3, no verdict, no state counted, every obligation `unseen`
 failed runs and `error` reports (`api.md` §2.8 rule 4, §7.4 rule 2).
 Neither is implied by the other or by anything else: by default a run
 with a failed run or an `error` report writes nothing, however good its
-verification. They
+verification. They act on `verified_by_outcome` (WP-284) as on
+`verified_with_residue`, with or without a reason. They
 never act on a `partial` result unless `--allow-partial` is given, nor
 on a result its edit set contradicts: its `edits`, `plan`, `round` and
-`transform` must be the set's, its verdict `verified` with no stale
-pair or failed spelling, and its counts the set's
-(`slip_verify::conclude::permits`, `spec/landed/verify/WP-070.md` §5). Under
+`transform` must be the set's, with no stale pair or failed spelling,
+and its counts the set's
+(`slip_verify::conclude::permits`, `spec/landed/verify/WP-070.md` §5).
+A `verified` or `verified_with_residue` result's verdict is `verified`
+and every observer `verified` or `unchanged`. A `verified_by_outcome`
+result's verdict is `not_verified`, its `run_reasons` empty, every
+`mismatch` observer by outcome (`mismatch == by_outcome`), every other
+observer `verified` or `unchanged`, and some observer `verified`,
+`unchanged` or by outcome (C4: a run whose every observer is by outcome
+is permitted). The result holds no `ownership`, `kept` or pattern fact
+of its own: its `run_reasons`, empty, stand for them, and conclude
+writes `verified_by_outcome` only from a run whose §7.4 tier is
+`by_outcome`, so none of them is ever read from the verdict alone. Under
 `--allow-unparsed` the main file of every unparsed observer is scanned as
 a file no observer read.
 
@@ -3133,8 +3172,8 @@ identifier is part of the pattern's digest (`digest.md` §8).
 
 | The name is | The front end gives | Claim |
 |---|---|---|
-| the unqualified callee of a dependent call | the declarations `S` found at the definition | `S` not empty and all subjects: `replace`. `S` not empty and none a subject: `keep`. Mixed: `refuse(mixed_set)`. `S` empty: next row |
-| any other dependent name (`T::f`, `x.f`, `x->f`, a call found only by argument-dependent lookup, `this->f` with a dependent base) | per instantiated specialisation, the entity the name resolved to | under `dependent: offer` (§3): every one a subject, and no instance captures `new_name`: `replace` (some instance captures `new_name`: `refuse(captured_at_instance)`, with a `note` report naming the specialisation and the declaration found; `refuse(instantiated)` under `dependent: refuse`). None a subject, and one a declaration named like the old name: `keep`. Mixed: `refuse(mixed_instances)`. No instantiation is evidence: `unresolved`. Under `dependent: leave` (the default): `unresolved`, row 2 not read |
+| the unqualified callee of a dependent call (when no instantiation is evidence) | the declarations `S` found at the definition (`WrittenRefs::found_at_definition`) | under `dependent: offer` (the default): `S` not empty and all subjects, and no enclosing scope captures `new_name`: `replace` (if an enclosing scope captures `new_name`: `refuse(captured_at_instance)`). `S` not empty and none a subject: `keep`. Mixed: `refuse(mixed_set)`. `S` empty (or definition lookup not closed by dependent base / unresolved using): `unresolved`. Under `dependent: refuse`: all-subject `S` is `unresolved`, none-a-subject is `keep`, mixed is `refuse(mixed_set)`. Under `dependent: leave`: `unresolved` |
+| any other dependent name (`T::f`, `x.f`, `x->f`, a call found only by argument-dependent lookup, `this->f` with a dependent base, or an unqualified call with instantiation rows) | per instantiated specialisation, the entity the name resolved to | under `dependent: offer` (the default, §3): every one a subject, and no instance captures `new_name`: `replace` (some instance captures `new_name`: `refuse(captured_at_instance)`, with a `note` report naming the specialisation and the declaration found; `refuse(instantiated)` under `dependent: refuse`). None a subject, and one a declaration named like the old name: `keep`. Mixed: `refuse(mixed_instances)`. No instantiation is evidence: `unresolved` (or row 1 above for an unqualified dependent call). Under `dependent: leave`: `unresolved`, neither row read |
 
 A `replace` here has a literal piece and **no `changed` entry**: no unit
 is withdrawn from the comparison for a token. The unit that holds the
@@ -3142,7 +3181,10 @@ name (its holder: the front end's innermost declaration whose extent
 holds it, `Keys::unit_of`) is therefore `changed` in every observer that
 sees it, and a run that edits a dependent name is accepted and **not
 verified** until the comparison maps the edited dependent tokens
-(`docs/wp/WP-154.md`). That is why `leave` is the default. WP-139 first
+(`docs/wp/WP-154.md`). `offer` is the default so a rename proposes dependent
+sites instead of silently breaking callers whose instantiations fail to parse
+on the post-image; `leave` stays available for runs that want dependent names
+left as residue. WP-139 first
 put the holder's key in `Declared.changed`; its second review showed
 that this withdrew every other name of the holder from the comparison,
 so that a non-dependent name beside the edited one could rebind to the
@@ -3166,7 +3208,7 @@ form, `docs/wp/WP-139.md`; the supervisor's ruling of 2026-11-23 on
   an instantiation that no longer parses). For the pattern itself this
   holds once its unit is compared with the edited tokens mapped
   (`docs/wp/WP-154.md`); until then the pattern differs and the run is
-  not verified, and `leave` is the default.
+  not verified (`leave` keeps dependent names untouched when desired).
 - Refusing instead makes the rename of any member that a template calls
   through its parameter impossible, where the evidence to do it
   correctly is in hand.
@@ -3230,11 +3272,12 @@ Read precisely (`docs/wp/WP-073.md`, `docs/wp/WP-139.md`):
 - **A dependent using-declarator** (`using T::f;`) is not claimed by
   row 2: what it names is §9.2's (the mixed follower of its
   instantiations), and its name stays `unresolved`.
-- **Row 1 at this pin** has not what it needs from the front end (the
-  join from a dependent entry to the declarations found at the
-  definition, `docs/requests/KR1-amendment-1.md` §2): a name row 1 would
-  decide is read by row 2 when an instantiation resolved it, and is
-  `unresolved` otherwise (`spec/landed/edits/WP-073.md`).
+- **Row 1** reads `WrittenRefs::found_at_definition` on unqualified
+  dependent call entries (`REF_DEPENDENT_CALL`, `QualLink::None`) when no
+  instantiation row is evidence and neither `FOUND_DEPENDENT_BASE` nor
+  `FOUND_UNRESOLVED_USING` is set. When instantiations are present, row 2
+  decides using the per-specialisation table and runs per-instance capture
+  checks.
 
 This is where rename guesses, and where it leans on verification most:
 
@@ -3497,7 +3540,7 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
      `TransformId` in the request (`docs/wp/WP-092.md`). `--indivisible`
      sets the request's flag. The budgets are the defaults of `api.md`
      §2.5.
-   - `--dependent offer|refuse|leave` (a rename; default `leave`) sets the
+   - `--dependent offer|refuse|leave` (a rename; default `offer`) sets the
      request's `dependent` (§3, §9.4). `map` and `rename` accept it; with
      `--transform` it is a usage error, and `reduce`, `check` and `apply`
      refuse it as an option not theirs.
@@ -3639,6 +3682,7 @@ rebuilt <path>: <n> name(s) the build would have to change; slip rename cannot m
 declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
+tier <strict|by_outcome|not_accepted>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …]   verify.md §7.4 (WP-284)
 agreement: stale <n>, unused rules <n>
 identical: unchanged <n>, rule matched <n>, walks differ <n>       Rule U (verify.md §5.5); omitted when the first two are 0
 walks differ <main file>                  one per observer of the third count, in plan order
@@ -3674,7 +3718,16 @@ exempt <key, first 16 digits> <reason>: <path>:<line>:<column>[ (not in force)]
 instances: <n> edited, <n> refused; a specialisation made only outside the run is not checked[; the run cannot verify a name edited here until dependent names are compared mapped]
 instance <edited|refused> <path>:<line>:<column>: <display of the specialisation>: <displays of the subjects, ", "-separated | another declaration> (<n> observer(s), first <main file>)
 residue <category>: <path>:<line>:<column>
+not_parsed at residue <dependent|not_compiled>: <path>:<line>:<column> (<n> command(s); <option>)
 ```
+
+When a rename's post-image fails to parse (`not_parsed`) and an observer's
+first error position matches a token the run itself listed as `dependent`
+or `not_compiled` residue, the report prints one `not_parsed at residue`
+line per matching site (the site, how many commands had their first error
+there, and the option that would propose it: `--dependent offer` for
+`dependent`, `--db` for `not_compiled`). Report only; it adds no refusal
+class and changes no state.
 
 **Names edited on instances** (`docs/wp/WP-139.md` item 3). The
 `instances:` heading and its `instance` lines are printed when the edit
@@ -3722,8 +3775,8 @@ Exit status (`exec.md` §8.5):
 
 | Status | `rename`, `check` | `map` | `reduce` | `apply` |
 |---|---|---|---|---|
-| 0 | state `verified`, and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
-| 1 | `not_verified`, `verified_with_residue` or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
+| 0 | state `verified`, or `verified_by_outcome` with no reason of row 5 (§8.5), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
+| 1 | `not_verified`, `verified_with_residue`, `verified_by_outcome` with a reason of row 5, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
 | 2 | usage | usage | usage | usage |
 | 3 | input error: as `parse`; a shard without the request; a stale file; a store with a journal; a transform that does not compile | the same | the same | an error: as `parse`; a store with a journal; a failed operation; `--recover` with a file it had to report, or a journal it refuses |
 | 4 | `incomplete` | — | — | — |
@@ -3770,7 +3823,7 @@ action:
   `never_parsed <n>`, `failed <n>`, `unparsed <n>` (unless
   `--allow-unparsed`), `failed_runs <n>`, or `verify incomplete` when the
   verify phase did not finish;
-- for `verified_with_residue`: `residue <n>` (non-mention entries, unless
+- for `verified_with_residue` and `verified_by_outcome`: `residue <n>` (non-mention entries, unless
   `--allow-residue`), `partial selection` (unless `--allow-partial`), and
   `error_reports <n>` (unless `--allow-errors`);
 - for `verified`: `partial selection` (unless `--allow-partial`) and

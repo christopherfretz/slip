@@ -158,6 +158,98 @@ pub struct WaivedTemplate {
     pub keys: u64,
 }
 
+/// Section 66 (`causes`, ignorable) of a verify shard (`spec/verify.md`
+/// §4 step 5 "Causes", §7.1; `spec/model.md` §8): the cause of each
+/// listed indeterminate finding, and, when the tier of step 5 refused the
+/// observer, what each rule did not waive. Informational: no verdict and
+/// no state reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Causes {
+    /// The causes `findings` names, strictly ascending, each 1 to 4096
+    /// bytes and named by some entry of `findings`.
+    pub names: Vec<String>,
+    /// One entry per listed `indeterminate` or `derived_indeterminate`
+    /// finding whose key a walk has indeterminate, strictly ascending by
+    /// `finding`.
+    pub findings: Vec<FindingCause>,
+    /// When the tier refused: per rule, cause and kind, how many keys the
+    /// rule did not waive. Strictly ascending by `(rule, cause, kind)`.
+    pub not_waived: Vec<NotWaived>,
+}
+
+impl Causes {
+    /// The rules a [`NotWaived`] names, ascending: the outcome rules and
+    /// `inputs` (findings and walks that disagree).
+    pub const RULES: [&'static str; 6] = ["inputs", "r1", "r2", "r3", "r4", "r5"];
+}
+
+/// Section 67 (`blame`, ignorable) of a verify shard (`spec/verify.md`
+/// §4 step 5 "Blame", §7.1; `spec/model.md` §8; WP-287): for each listed
+/// determinate finding the first field of its unit's stream where the two
+/// images differ, for each listed attempt the rule of §4 step 3 left the
+/// reason, and the classes of all the verdict's determinate findings.
+/// Informational: no verdict and no state reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Blame {
+    /// The fields and reasons `fields` and `reasons` name, strictly
+    /// ascending, each 1 to 4096 bytes and named by some entry.
+    pub names: Vec<String>,
+    /// One entry per listed determinate finding with a key, strictly
+    /// ascending by `finding`: its field.
+    pub fields: Vec<FindingName>,
+    /// One entry per listed `derived_changed` finding that is a failed
+    /// attempt the rule of §4 step 3 did not prove, strictly ascending by
+    /// `finding`: why.
+    pub reasons: Vec<FindingName>,
+    /// Per class (`<kind> <reason or field>`), how many of the verdict's
+    /// determinate findings, listed or not, have it. Strictly ascending by
+    /// `class`; not empty.
+    pub classes: Vec<BlameClass>,
+}
+
+/// One listed finding and a name ([`Blame::fields`], [`Blame::reasons`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FindingName {
+    /// The finding, an index into the verdict's `findings`.
+    pub finding: u64,
+    /// An index into [`Blame::names`].
+    pub name: u64,
+}
+
+/// How many determinate findings have one class ([`Blame::classes`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BlameClass {
+    /// The finding kind, a space, and the reason if the finding is an
+    /// attempt left unproven, else the field; 1 to 4096 bytes.
+    pub class: String,
+    /// Not 0.
+    pub keys: u64,
+}
+
+/// The cause of one listed finding ([`Causes::findings`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FindingCause {
+    /// The finding, an index into the verdict's `findings`.
+    pub finding: u64,
+    /// Its cause, an index into [`Causes::names`].
+    pub cause: u64,
+}
+
+/// What one outcome rule did not waive ([`Causes::not_waived`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NotWaived {
+    /// One of [`Causes::RULES`].
+    pub rule: String,
+    /// The cause as the walk prints it, or what stands for one
+    /// (`spec/verify.md` §4 step 5 "What was not waived").
+    pub cause: String,
+    /// What the cause sits on: a finding kind, key kinds, Kiln's key
+    /// kind word, or an image side.
+    pub kind: String,
+    /// How many findings (keys) it holds back; not 0.
+    pub keys: u64,
+}
+
 /// Which image holds an unmarked one-sided derived key counted by
 /// `spec/verify.md` §4 step 3 (`Verdict::only_pre` / `Verdict::only_post`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -198,7 +290,7 @@ pub struct OneSidedDerived {
     pub column: u64,
 }
 
-/// Section 66 (`one_sided_derived`, ignorable) of a verify shard: the first
+/// Section 68 (`one_sided_derived`, ignorable) of a verify shard: the first
 /// listed unmarked one-sided derived keys counted in `Verdict::only_pre` and
 /// `Verdict::only_post`. Present only on an `ok` verify shard with a
 /// `Verified` or `Mismatch` verdict when at least one entry is recorded.

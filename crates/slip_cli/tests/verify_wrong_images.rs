@@ -59,7 +59,20 @@
 //!   that template;
 //! - `refused <rule>` (WP-342): the verify shards count the tier's refusal
 //!   `verify.outcome.refused.<rule>` once and no other refusal (§7.2): the
-//!   rule that kept the observer out of the tier.
+//!   rule that kept the observer out of the tier;
+//! - `cause <groups> <cause>` (WP-279): the report's `causes` table has
+//!   `groups` indeterminate finding groups of that cause (`-`: none named,
+//!   §4 step 5 "Causes", §7.1);
+//! - `causes <n>` (WP-279): the table has exactly `n` rows;
+//! - `not_waived <rule> <kind> <keys> <cause>` (WP-279): the report's
+//!   `not_waived` has that rule, kind and cause, holding back `keys` keys
+//!   (§4 step 5 "What was not waived"); `not_waived none`: it has none.
+//! - `group_field <name> => <field>` and `group_reason <name> => <reason>`
+//!   (WP-287): the finding group named `<name>` has that `field` (the first
+//!   field where its two units differ) or `reason` (why an attempt was not
+//!   proven), `-` for none (§4 step 5 "Blame", §7.1);
+//! - `class <observers> <keys> <class>` (WP-287): the report's `classes`
+//!   table has that class, of `keys` findings over `observers` observers.
 //!
 //! A wrong image whose rule asks for a namespace no pre-image has (a
 //! `created` line), or whose only finding is a namespace's, has a control
@@ -82,6 +95,10 @@ mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
 
+#[path = "verify_wrong_images/wp284.rs"]
+mod wp284;
+#[path = "verify_wrong_images/wp285.rs"]
+mod wp285;
 #[path = "verify_wrong_images/wp291.rs"]
 mod wp291;
 
@@ -217,6 +234,17 @@ struct Run {
     waived: Vec<(String, String, u64)>,
     /// The tier observers' templates, `(keys, name)`.
     templates: Vec<(u64, String)>,
+    /// The report's `causes` table, `(cause, groups)`, `-` for none
+    /// (WP-279).
+    causes: Vec<(String, u64)>,
+    /// The report's `not_waived`, `(rule, kind, keys, cause)` (WP-279).
+    not_waived: Vec<(String, String, u64, String)>,
+    /// Each finding group's `(name, cause)`, `-` for none (WP-279).
+    group_causes: Vec<(String, String)>,
+    /// Each finding group's `(name, field, reason)`, `-` for none (WP-287).
+    group_blame: Vec<(String, String, String)>,
+    /// The report's `classes` table, `(class, observers, keys)` (WP-287).
+    classes: Vec<(String, u64, u64)>,
 }
 
 impl Run {
@@ -275,12 +303,11 @@ fn run(rel: &str, work: &Path) -> Run {
     run_with_post(rel, work, &fixtures().join(rel).join("post"))
 }
 
-/// [`run`] with `post` as the post-image.
-#[allow(clippy::too_many_lines, reason = "the commands of one fixture, in order")]
-fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
+/// The compilation database of the fixture `rel` over its `pre/` and
+/// `slip parse` of it in `work`: the canonical `pre/` and the plan.
+fn parse_fixture(rel: &str, work: &Path) -> (PathBuf, String) {
     let dir = fixtures().join(rel);
     let pre = std::fs::canonicalize(dir.join("pre")).expect("pre/");
-    let post = std::fs::canonicalize(post).expect("post/");
     let std_ = std::fs::read_to_string(dir.join("std"))
         .map_or("c++20".to_owned(), |s| s.trim().to_owned());
     let cxx = std::fs::read_to_string(dir.join("compiler"))
@@ -307,6 +334,15 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
     let out = slip(work, &["parse", "--db", "cdb.json", "--store", "store", "-j", "1"]);
     assert_eq!(out.code(), Some(0), "{rel}: slip parse: {}", out.stderr);
     let plan = out.value("plan").expect("slip parse prints the plan").to_owned();
+    (pre, plan)
+}
+
+/// [`run`] with `post` as the post-image.
+#[allow(clippy::too_many_lines, reason = "the commands of one fixture, in order")]
+fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
+    let dir = fixtures().join(rel);
+    let post = std::fs::canonicalize(post).expect("post/");
+    let (pre, plan) = parse_fixture(rel, work);
     let image = ["--root", path_str(&pre), "--post", path_str(&post)];
 
     let text = std::fs::read_to_string(dir.join("rule")).expect("rule");
@@ -373,6 +409,11 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
                         tier: (0, 0),
                         waived: Vec::new(),
                         templates: Vec::new(),
+                        causes: Vec::new(),
+                        not_waived: Vec::new(),
+                        group_causes: Vec::new(),
+                        group_blame: Vec::new(),
+                        classes: Vec::new(),
                     };
                 }
                 _ => panic!("{rel}: slip declare refuses the rule: {}", out.stderr),
@@ -406,15 +447,32 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         .map(|(k, _)| k.clone())
         .collect();
     states.sort();
-    let findings = report
+    let groups = report
         .get("findings")
         .and_then(|f| f.get("groups"))
         .and_then(Value::as_array)
-        .expect("findings.groups")
+        .expect("findings.groups");
+    let group_str = |g: &Value, k: &str, none: &str| {
+        g.get(k).and_then(Value::as_str).unwrap_or(none).to_owned()
+    };
+    let findings =
+        groups.iter().map(|g| (group_str(g, "kind", ""), group_str(g, "name", ""))).collect();
+    let group_causes =
+        groups.iter().map(|g| (group_str(g, "name", ""), group_str(g, "cause", "-"))).collect();
+    let group_blame = groups
         .iter()
         .map(|g| {
-            let s = |k: &str| g.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-            (s("kind"), s("name"))
+            (group_str(g, "name", ""), group_str(g, "field", "-"), group_str(g, "reason", "-"))
+        })
+        .collect();
+    let classes = report
+        .get("classes")
+        .and_then(Value::as_array)
+        .map_or(&[][..], |v| v)
+        .iter()
+        .map(|c| {
+            let n = |k: &str| c.get(k).and_then(Value::as_u64).expect("a count");
+            (group_str(c, "class", ""), n("observers"), n("keys"))
         })
         .collect();
     let stale = report
@@ -456,6 +514,7 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         .filter_map(|k| k.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect();
     let (tier, waived, templates) = tier_of(&report);
+    let (causes, not_waived) = causes_of(&report);
     Run {
         refused,
         declare_error: None,
@@ -470,7 +529,33 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         tier,
         waived,
         templates,
+        causes,
+        not_waived,
+        group_causes,
+        group_blame,
+        classes,
     }
+}
+
+/// What the report says of the causes (WP-279, `spec/verify.md` §7.1):
+/// its `causes` table and its `not_waived`, each empty when absent.
+#[allow(clippy::type_complexity, reason = "the two parts of `Run` it fills")]
+fn causes_of(report: &Value) -> (Vec<(String, u64)>, Vec<(String, String, u64, String)>) {
+    let list = |k: &str| report.get(k).and_then(Value::as_array).map_or(&[][..], |v| v);
+    let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).expect("a string").to_owned();
+    let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64).expect("a count");
+    let causes = list("causes")
+        .iter()
+        .map(|c| {
+            let cause = c.get("cause").and_then(Value::as_str).unwrap_or("-").to_owned();
+            (cause, n(c, "groups"))
+        })
+        .collect();
+    let not_waived = list("not_waived")
+        .iter()
+        .map(|e| (s(e, "rule"), s(e, "kind"), n(e, "keys"), s(e, "cause")))
+        .collect();
+    (causes, not_waived)
 }
 
 /// The counters `verify.outcome.*` that are not 0 in the verify shards of
@@ -633,8 +718,13 @@ fn check(rel: &str) {
 }
 
 /// The tier lines of an `expect` (WP-342): `tier <n>`, `waived <cause>
-/// <kind> <keys>`, `template <keys> <name>` and `refused <rule>`; false
-/// for another line.
+/// <kind> <keys>`, `template <keys> <name>` and `refused <rule>`, and the
+/// cause lines (WP-279): `cause <groups> <cause>`, `causes <n>`,
+/// `not_waived <rule> <kind> <keys> <cause>` and `group_cause <name> =>
+/// <cause>` (the cause of the finding group named `<name>`, `-` for none);
+/// the blame lines (WP-287): `group_field <name> => <field>`,
+/// `group_reason <name> => <reason>` and `class <observers> <keys>
+/// <class>`; false for another line.
 fn check_tier(rel: &str, r: &Run, l: &str, work: &Path) -> bool {
     if let Some(n) = l.strip_prefix("tier ") {
         let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
@@ -653,6 +743,52 @@ fn check_tier(rel: &str, r: &Run, l: &str, work: &Path) -> bool {
         let refused: Vec<&(String, u64)> =
             outcome.iter().filter(|(n, _)| n.starts_with("verify.outcome.refused.")).collect();
         assert_eq!(refused, [&(name, 1)], "{rel}: the tier's refusal: {outcome:?} {r:?}");
+    } else if let Some(c) = l.strip_prefix("cause ") {
+        let (groups, cause) = c.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+        let groups: u64 = groups.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+        assert!(
+            r.causes.iter().any(|(c, g)| c == cause && *g == groups),
+            "{rel}: no cause `{groups} {cause}`: {r:?}"
+        );
+    } else if let Some(g) = l.strip_prefix("group_cause ") {
+        let (name, cause) = g.split_once(" => ").unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+        let named: Vec<&(String, String)> =
+            r.group_causes.iter().filter(|(n, _)| n == name).collect();
+        assert_eq!(named.len(), 1, "{rel}: not one finding group named `{name}`: {r:?}");
+        assert_eq!(named[0].1, cause, "{rel}: the cause of `{name}`: {r:?}");
+    } else if let Some(g) = l.strip_prefix("group_field ") {
+        let (name, field) = g.split_once(" => ").unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+        let named: Vec<_> = r.group_blame.iter().filter(|(n, _, _)| n == name).collect();
+        assert_eq!(named.len(), 1, "{rel}: not one finding group named `{name}`: {r:?}");
+        assert_eq!(named[0].1, field, "{rel}: the field of `{name}`: {r:?}");
+    } else if let Some(g) = l.strip_prefix("group_reason ") {
+        let (name, reason) = g.split_once(" => ").unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+        let named: Vec<_> = r.group_blame.iter().filter(|(n, _, _)| n == name).collect();
+        assert_eq!(named.len(), 1, "{rel}: not one finding group named `{name}`: {r:?}");
+        assert_eq!(named[0].2, reason, "{rel}: the reason of `{name}`: {r:?}");
+    } else if let Some(c) = l.strip_prefix("class ") {
+        let c: Vec<&str> = c.splitn(3, ' ').collect();
+        let [observers, keys, class] = c[..] else { panic!("{rel}: expect: {l}") };
+        let n = |v: &str| -> u64 { v.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}")) };
+        assert!(
+            r.classes.iter().any(|(c, o, k)| c == class && *o == n(observers) && *k == n(keys)),
+            "{rel}: no class `{observers} {keys} {class}`: {r:?}"
+        );
+    } else if let Some(n) = l.strip_prefix("causes ") {
+        let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+        assert_eq!(r.causes.len(), n, "{rel}: the causes table: {r:?}");
+    } else if l == "not_waived none" {
+        assert!(r.not_waived.is_empty(), "{rel}: not_waived: {r:?}");
+    } else if let Some(w) = l.strip_prefix("not_waived ") {
+        let w: Vec<&str> = w.splitn(4, ' ').collect();
+        let [rule, kind, keys, cause] = w[..] else { panic!("{rel}: expect: {l}") };
+        let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
+        assert!(
+            r.not_waived
+                .iter()
+                .any(|(r, k, n, c)| r == rule && k == kind && *n == keys && c == cause),
+            "{rel}: no not_waived `{rule} {kind} {keys} {cause}`: {r:?}"
+        );
     } else if let Some(t) = l.strip_prefix("template ") {
         let (keys, name) = t.split_once(' ').unwrap_or_else(|| panic!("{rel}: expect: {l}"));
         let keys: u64 = keys.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
@@ -788,7 +924,7 @@ fn every_fixture_has_a_test() {
     }
     found.sort();
     let mut listed: Vec<String> =
-        ALL.iter().chain(wp291::FIXTURES).map(|s| (*s).to_owned()).collect();
+        ALL.iter().chain(wp285::FIXTURES).chain(wp291::FIXTURES).map(|s| (*s).to_owned()).collect();
     listed.sort();
     assert_eq!(found, listed);
 }
@@ -1106,6 +1242,11 @@ wrong_images! {
     wp342_unheld_pre_image => "wp342/j8-unheld-pre";
     wp342_unit_pre_image_only => "wp342/j9-unit-pre-only";
     wp342_unit_post_image_only => "wp342/j10-unit-post-only";
+    // WP-279: an alias substituted through another alias's default
+    // template argument. Its root reached the walk with no written form and
+    // R3 refused its two spelling causes; since the walk reads the root as
+    // the key's run built it, the move done right is verified.
+    wp279_a_substituted_default_argument_is_spelled_from_the_built_root => "wp279/r3-substituted-default-argument";
     // WP-360 (the review of WP-352): LLVM's `ExponentialBackoff.cpp` in
     // small. An engine built from a seed sequence is in the tier since Kiln
     // WP-4824 reads the `If_seed_seq` alias arguments as written. WP-362

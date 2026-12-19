@@ -1637,14 +1637,20 @@ nothing observable is turned off per test with `oracle: no-mutation
 
 ```
 cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
-        [--owned <path>]… [--expect <state>] [--accept] [--build] [--skip-census]
-        [-j <n>] [--slip <path>]
+        [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+        [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
+        [--skip-census] [-j <n>] [--slip <path>]
 ```
 
 runs `slip rename` over the corpus's database (§8) with a store under the
 corpus's build directory, `--allow-unparsed`, `--allow-residue`, and
 `--patch` (never `--write`: the corpus's source tree is shared and stays
-as fetched). `--owned` defaults to the corpus's source directory. It then
+as fetched). Ownership resolution is shared with `corpus migrate` (§6.6):
+relative `--owned`, `--readonly` and `--rebuilt` paths resolve against the
+corpus directory, `--owned` defaults to the corpus's source directory `src/`,
+and `--rebuilt` defaults to the corpus's build tree `build/` when that
+directory exists (so generated files in the build tree are marked rebuilt).
+`--dependent` forwards to `slip rename` (whose default is `offer`). It then
 checks, in order:
 
 1. **coverage**: every database entry excluded by the plan matches the
@@ -2502,6 +2508,23 @@ and `wrong` are unchanged by it. Code: `xtask/src/corpus/asked.rs`.
   for a target without witnesses or a run without a fold), and `kept_held`, `kept_via` and `kept_held_0`
   when verify ran. `corpus migrate`'s result and line change only by these
   fields.
+- **Causes** (WP-279). From the same verify report (`spec/verify.md` §7.1,
+  `causes` and `not_waived`): the run prints, after the `unjudged` line,
+  `verify causes (groups/observers/pre_equals_post): <cause>=<g>/<o>/<s>; …`
+  in the report's order (`-` for the groups no shard names a cause for) and
+  `verify not_waived (observers/keys): <rule> <cause> <kind>=<o>/<k>; …`,
+  each only when not empty. The result and the history line gain
+  `verify_causes` (`{ causes, not_waived }`, the report's rows), `null` in
+  the result without a verify report. No verdict, status or count reads
+  them.
+- **Blame** (WP-287). From the same verify report (`spec/verify.md` §7.1,
+  `classes` and `overlay_read`): the run prints, after the causes lines,
+  `verify classes (observers/keys): <class>=<o>/<k>; …` in the report's
+  order and `verify overlay_read (read/not_read): <state>=<r>/<n>; …` in
+  the order of the states, each only when not empty. The result and the
+  history line gain `verify_blame` (`{ classes, overlay_read }`, the
+  report's rows), `null` in the result without a verify report. No
+  verdict, status or count reads them.
 
 ### 6.6.3 A target's tests before and after
 

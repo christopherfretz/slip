@@ -913,7 +913,7 @@ fn s10_1_dependent_values() {
     assert_eq!(args::parse_dependent("offer".as_ref()), Ok(Dependent::Offer));
     assert_eq!(args::parse_dependent("refuse".as_ref()), Ok(Dependent::Refuse));
     assert_eq!(args::parse_dependent("leave".as_ref()), Ok(Dependent::Leave));
-    assert_eq!(Dependent::default(), Dependent::Leave);
+    assert_eq!(Dependent::default(), Dependent::Offer);
     for bad in ["", "Offer", "refused", "offer "] {
         let e = args::parse_dependent(bad.as_ref()).unwrap_err();
         assert!(e.0.contains("is not `offer`, `refuse` or `leave`"), "{bad:?}: {e:?}");
@@ -923,7 +923,7 @@ fn s10_1_dependent_values() {
 /// `spec/edits.md` §10.1 (`docs/wp/WP-076.md`, second fix round): `map`
 /// (a rename, not `--transform`) and `rename` take `--dependent` with each
 /// of its values into `TransformOptions::dependent`; not given, `None`
-/// (the request's default, `leave`); a bad value is the usage error of
+/// (the request's default, `offer`); a bad value is the usage error of
 /// `parse_dependent`; `reduce`, `check` and `apply` refuse the option as
 /// one not theirs.
 #[test]

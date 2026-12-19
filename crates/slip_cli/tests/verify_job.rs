@@ -6095,7 +6095,7 @@ struct PostOnlyTrait {
     assert!(verdict.only_pre >= 1, "expected pre-only derived keys, got {verdict:?}");
     assert!(verdict.only_post >= 1, "expected post-only derived keys, got {verdict:?}");
 
-    let sec = v.one_sided_derived.as_ref().expect("section 66 populated");
+    let sec = v.one_sided_derived.as_ref().expect("section 68 populated");
     let pre_entries: Vec<_> = sec.entries.iter().filter(|e| e.side == OneSidedSide::Pre).collect();
     let post_entries: Vec<_> =
         sec.entries.iter().filter(|e| e.side == OneSidedSide::Post).collect();

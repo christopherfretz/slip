@@ -779,8 +779,10 @@ pub fn read_record(ctx: &Ctx<'_>, ran: &Ran) -> Result<Record, String> {
             result.edits
         ));
     }
-    if matches!(result.state, State::Verified | State::VerifiedWithResidue)
-        && set.state != SetState::Accepted
+    if matches!(
+        result.state,
+        State::Verified | State::VerifiedWithResidue | State::VerifiedByOutcome
+    ) && set.state != SetState::Accepted
     {
         return Err(format!(
             "the result is {} and its edit set {} is not accepted",

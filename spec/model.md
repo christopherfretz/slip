@@ -690,6 +690,8 @@ the same bytes.
 | 50 | incomplete | no | `list<uv>` (`spec/landed/verify/WP-385.md` §5): the head obligations' members the observer read and left incomplete, part of `spellings` (26): strictly ascending, none in its `held` or `failed`, and with them at most its `seen`; present only with `spellings` and not empty (an empty one, or one without 26, is `Malformed` at its first payload byte, JSON path `sections.incomplete`); phase `verify`, status `ok`. Critical: a reader that predates it refuses the shard (WP-385) |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 | 65 | made_by | no | `MadeBy` (ignorable, `>= FIRST_IGNORABLE`; §8.13; `migrate.md` §10.1): `{ tool: digest, files: digest }`, the image of the process that wrote the shard and the `Ownership` blob id its map job carried (WP-254 fix round 3, design 254r2 §1.2); phase `map`, present only with `facts` (40) |
+| 66 | causes | no | `Causes` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 5 "Causes" and "What was not waived", §7.1): `{ names: list<str>, findings: list<{ finding: uv, cause: uv }>, not_waived: list<{ rule: str, cause: str, kind: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `findings`; `findings` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is `indeterminate` or `derived_indeterminate` with a key, its `cause` an index of `names`; `not_waived` strictly ascending by `(rule, cause, kind)`, `rule` one of `inputs`, `r1` to `r5`, each string 1 to 4096 bytes, `keys` not 0, empty beside `by_outcome` (49); not both lists empty; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
+| 67 | blame | no | `Blame` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 3 "Why an attempt is unproven", §4 step 5 "Blame", §7.1): `{ names: list<str>, fields: list<{ finding: uv, name: uv }>, reasons: list<{ finding: uv, name: uv }>, classes: list<{ class: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `fields` or `reasons`; `fields` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is determinate (not `indeterminate` or `derived_indeterminate`) with a key, its `name` an index of `names`; `reasons` the same, each finding `derived_changed`; `classes` not empty, strictly ascending by `class`, each `class` 1 to 4096 bytes and `keys` not 0; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -728,15 +730,17 @@ took section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
 `ownership_pending`; WP-193 took section 46 for `pins`; WP-180 limit (iii)
 took section 47 for `cmdline_skipped`; WP-220 fix round 2 took section 48
 for `rule_use` (29 retired); WP-385 took section 50 for `incomplete`; section 64 (ignorable,
-`>= FIRST_IGNORABLE`) is `read_only_cuts`).
+`>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes` and 67 `blame`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2),
 43 by WP-172, 44 by WP-180 (fix round 4), 46 by WP-193, 47 by WP-180 (limit (iii)
 follow-up) and 48 by WP-220 (fix round 2) as critical sections, and 64 by the read-only includer diagnostic
-(`read_only_cuts`) as an ignorable section (an older reader skips it without
-refusing the shard, while a reader that knows section 64 validates its
+(`read_only_cuts`), 65 by WP-254 (`made_by`), 66 by the cause census of
+the outcome tier (`causes`) and 67 by the blame detail of the verify report
+(`blame`, WP-287) as ignorable sections (an older reader skips one without
+refusing the shard, while a reader that knows the section validates its
 invariants as for any known section), without a change of the
 shard's version: a reader that predates a critical section refuses a shard that has it,
 and a shard without them reads as before (a map
@@ -1864,7 +1868,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
   `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
   `"rule_use"` (48), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
-  ignorable). Their members are
+  ignorable), `"causes"` (66, ignorable), `"blame"` (67, ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,
   `edits.md` §4, and §8.6–§8.11 (`Finding.where` is `"where"`), in field
   order, all required. A group's members are `"class"`, `"file"`,

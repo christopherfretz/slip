@@ -239,6 +239,36 @@ mismatch
       "overlay": null,
       "declared": "1df101a21fe96c2dbac45dc569ef03a35b2a1eed5ba122510a0f7413b44c1d6e",
       "pre": 0
+    },
+    "causes": {
+      "names": [],
+      "findings": [],
+      "not_waived": [
+        {
+          "rule": "r1",
+          "cause": "changed",
+          "kind": "changed",
+          "keys": 1
+        }
+      ]
+    },
+    "blame": {
+      "names": [
+        "IntegerLiteral"
+      ],
+      "fields": [
+        {
+          "finding": 0,
+          "name": 0
+        }
+      ],
+      "reasons": [],
+      "classes": [
+        {
+          "class": "changed IntegerLiteral",
+          "keys": 1
+        }
+      ]
     }
   }
 }

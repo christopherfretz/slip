@@ -711,6 +711,8 @@ fn fold_results(
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            causes: None,
+            blame: None,
             one_sided_derived: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));

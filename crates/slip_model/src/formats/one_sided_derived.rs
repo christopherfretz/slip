@@ -1,4 +1,4 @@
-//! Section 66 (`one_sided_derived`, ignorable) of a verify shard: the listed
+//! Section 68 (`one_sided_derived`, ignorable) of a verify shard: the listed
 //! unmarked one-sided derived keys counted by `spec/verify.md` §4 step 3
 //! (`Verdict::only_pre` and `Verdict::only_post`), with their side, display
 //! name, and first-mark position.
@@ -17,7 +17,7 @@
 //! Report-only: never affects a verdict. Present only on an `ok` verify shard
 //! with a `Verified` or `Mismatch` verdict, and the counts of `only_pre` /
 //! `only_post` entries never exceed `Verdict::only_pre` / `Verdict::only_post`.
-//! Because section 66 is ignorable (`>= FIRST_IGNORABLE`), older readers skip
+//! Because section 68 is ignorable (`>= FIRST_IGNORABLE`), older readers skip
 //! it without refusing the shard.
 
 use crate::json::Value;
@@ -33,7 +33,7 @@ use super::common::{
 };
 
 /// The ignorable section id (`spec/model.md` §8; `>= FIRST_IGNORABLE`).
-pub(super) const ID: u64 = 66;
+pub(super) const ID: u64 = 68;
 
 impl Enumeration for OneSidedSide {
     const TABLE: &'static [(Self, u64, &'static str)] =

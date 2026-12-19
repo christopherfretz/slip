@@ -189,7 +189,20 @@ pub struct Shard {
     /// `Verify`, status `Ok` and a `Mismatch` verdict whose `total` is its
     /// `keys`.
     pub by_outcome: Option<crate::verdict::ByOutcome>,
-    /// Section 66 (ignorable): listed unmarked one-sided derived keys counted
+    /// Section 66 (ignorable): the cause of each listed indeterminate
+    /// finding, and what the tier did not waive (`spec/verify.md` §4 step
+    /// 5 "Causes", §7.1); only for phase `Verify`, status `Ok` and a
+    /// `Mismatch` verdict, and not empty. Informational (does not affect
+    /// the verdict).
+    pub causes: Option<crate::verdict::Causes>,
+    /// Section 67 (ignorable): the first differing field of each listed
+    /// determinate finding, the reason of each listed unproven attempt and
+    /// the classes of all determinate findings (`spec/verify.md` §4 step 5
+    /// "Blame", §7.1; WP-287); only for phase `Verify`, status `Ok` and a
+    /// `Mismatch` verdict, and not empty. Informational (does not affect
+    /// the verdict).
+    pub blame: Option<crate::verdict::Blame>,
+    /// Section 68 (ignorable): listed unmarked one-sided derived keys counted
     /// in `Verdict::only_pre` / `Verdict::only_post`, with side, display name,
     /// and first-mark position. Report-only: never affects a verdict.
     pub one_sided_derived: Option<crate::verdict::OneSidedDerivedSection>,

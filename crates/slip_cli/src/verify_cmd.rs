@@ -303,7 +303,7 @@ pub(crate) fn verify_pass(
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
-    let diagnostic_jobs = diagnostics.as_ref().map(|_| single_completed_jobs(&summary.run.jobs));
+    let sidecars = diagnostics.as_deref().map(|dir| Sidecars::new(dir, plan_id, &summary.run));
     let mut ownership_fold = OwnershipFolder::new(store);
     for o in selected {
         let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
@@ -321,9 +321,8 @@ pub(crate) fn verify_pass(
         ownership_fold
             .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
             .map_err(input)?;
-        if let (Some(dir), Some(shard), Some(Some(id))) = (&diagnostics, &verify, last.get(&o.id))
-            && diagnostic_jobs.as_ref().and_then(|jobs| jobs.get(&o.id)) == Some(&true)
-            && let Some(diagnostics) = crate::verify_diagnostics::read(dir, plan_id, *id, shard)
+        if let (Some(sidecars), Some(shard)) = (&sidecars, &verify)
+            && let Some(diagnostics) = sidecars.read(&last, &o.id, shard)
         {
             let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
             report.migration_diagnostics(position, shard, pre.as_deref(), &diagnostics);
@@ -545,6 +544,37 @@ pub(crate) fn write_report(path: &Path, report: &json::Value) -> Result<()> {
     Ok(())
 }
 
+/// The migration diagnostics the verify workers of one run wrote beside
+/// their shards (`--verify-diagnostics-dir`), for `slip verify` and for
+/// `check`'s verify phase alike.
+pub(crate) struct Sidecars<'a> {
+    dir: &'a Path,
+    plan: Digest,
+    single: HashMap<Digest, bool>,
+}
+
+impl<'a> Sidecars<'a> {
+    pub(crate) fn new(dir: &'a Path, plan: Digest, run: &RunRecord) -> Sidecars<'a> {
+        Sidecars { dir, plan, single: single_completed_jobs(&run.jobs) }
+    }
+
+    /// The diagnostics of `observer`'s verify `shard`, the one its last
+    /// entry in `last` names; none unless the run gave the observer one
+    /// job, completed at its first attempt (see [`single_completed_jobs`]).
+    pub(crate) fn read(
+        &self,
+        last: &HashMap<Digest, Option<Digest>>,
+        observer: &Digest,
+        shard: &Shard,
+    ) -> Option<Vec<slip_model::MigrationDiagnostic>> {
+        if self.single.get(observer) != Some(&true) {
+            return None;
+        }
+        let id = (*last.get(observer)?)?;
+        crate::verify_diagnostics::read(self.dir, self.plan, id, shard)
+    }
+}
+
 // Eviction can restart a job with the same attempt number. Only a
 // single completed job can bind a sidecar that has no attempt nonce.
 fn single_completed_jobs(jobs: &[slip_model::Job]) -> HashMap<Digest, bool> {
@@ -558,7 +588,7 @@ fn single_completed_jobs(jobs: &[slip_model::Job]) -> HashMap<Digest, bool> {
     eligible
 }
 
-fn diagnostic_dir(
+pub(crate) fn diagnostic_dir(
     store: &Store,
     worker_args: &mut Vec<OsString>,
     enabled: bool,
@@ -637,6 +667,8 @@ mod tests {
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            causes: None,
+            blame: None,
             one_sided_derived: None,
         }
         .to_bytes()
@@ -693,6 +725,42 @@ mod tests {
         assert!(!eligible[&evicted]);
         assert!(!eligible[&retried]);
         assert!(!eligible[&twice]);
+    }
+
+    // Review round 2 (F6, M13): a sidecar has no attempt nonce, so the fold
+    // (`slip verify` and `check`'s verify phase, both through `Sidecars`)
+    // reads one only for an observer whose one job completed at its first
+    // attempt. The same sidecar, named by the observer's last shard, is not
+    // read after an eviction restarted the job, nor after a retry.
+    #[test]
+    fn sidecar_read_only_for_a_single_completed_job() {
+        use slip_model::{DiagnosticPoint, FileRef, MigrationDiagnostic};
+
+        let dir = case_scratch::Scratch::in_temp("slip-sidecar-single-job").unwrap();
+        let plan = Digest([9; 32]);
+        let observer = Digest([1; 32]);
+        let mut diagnosed = Shard::from_bytes(&shard(observer, "a.cpp:1:1: error: x")).unwrap();
+        diagnosed.outcome.status = Status::Diagnosed;
+        diagnosed.outcome.errors = 1;
+        diagnosed.inputs =
+            Some(vec![FileRef { path: b"/s/a.cpp".to_vec(), size: 8, content: Digest([7; 32]) }]);
+        let id = content_id(&diagnosed.to_bytes()).unwrap();
+        let entries = [MigrationDiagnostic {
+            primary: DiagnosticPoint { input: 0, offset: 3 },
+            candidates: vec![],
+        }];
+        crate::verify_diagnostics::write(&dir, plan, &diagnosed, &entries).unwrap();
+        let read = |jobs: Vec<slip_model::Job>| {
+            let run = record(jobs);
+            Sidecars::new(&dir, plan, &run).read(&last_shards(&run), &observer, &diagnosed)
+        };
+
+        assert_eq!(read(vec![job(observer, Some(id))]).as_deref(), Some(&entries[..]));
+        let evicted = slip_model::Job { end: End::KilledMemory, ..job(observer, None) };
+        assert_eq!(read(vec![evicted, job(observer, Some(id))]), None, "restarted after eviction");
+        let retried = slip_model::Job { attempt: 2, ..job(observer, Some(id)) };
+        assert_eq!(read(vec![retried]), None, "a second attempt");
+        assert_eq!(read(vec![]), None, "no job");
     }
 
     // §7: a shard is this run's only if its content id is the `shard` of

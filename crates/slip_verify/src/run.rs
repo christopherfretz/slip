@@ -38,14 +38,15 @@ use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
-    ByOutcome, Finding, FindingKind, OneSidedDerivedSection, OneSidedSide, Site, Verdict,
-    VerdictKind, Where,
+    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, OneSidedDerivedSection, OneSidedSide,
+    Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
 use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
+pub mod acceptance;
 pub mod migration;
 
 /// The report's format name (§7.1).
@@ -184,7 +185,7 @@ fn kind_index(kind: FindingKind) -> usize {
 }
 
 /// The name of a finding kind (`spec/verify.md` §6).
-fn kind_name(kind: FindingKind) -> &'static str {
+pub(crate) fn kind_name(kind: FindingKind) -> &'static str {
     match kind {
         FindingKind::Changed => "changed",
         FindingKind::Removed => "removed",
@@ -195,6 +196,75 @@ fn kind_name(kind: FindingKind) -> &'static str {
         FindingKind::DerivedOnlyPre => "derived_only_pre",
         FindingKind::DerivedOnlyPost => "derived_only_post",
     }
+}
+
+/// An `indeterminate` or `derived_indeterminate` finding: one that has a
+/// cause (§4 step 5 "Causes", WP-279).
+fn is_indeterminate(kind: FindingKind) -> bool {
+    matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
+}
+
+/// The cause of each listed finding of `verdict`, from `shard`'s `causes`
+/// section (§4 step 5 "Causes", WP-279), in the verdict's order: `None`
+/// for a finding the section does not list, or without the section.
+fn finding_causes<'a>(shard: Option<&'a Shard>, verdict: &Verdict) -> Vec<Option<&'a str>> {
+    let mut out = vec![None; verdict.findings.len()];
+    if let Some(c) = shard.and_then(|s| s.causes.as_ref()) {
+        for f in &c.findings {
+            let name = usize::try_from(f.cause).ok().and_then(|at| c.names.get(at));
+            let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
+            if let (Some(name), Some(slot)) = (name, slot) {
+                *slot = Some(name.as_str());
+            }
+        }
+    }
+    out
+}
+
+/// A group's `cause` (WP-279), `field` and `reason` (WP-287) lines of
+/// §7.1's text, each only when the group has it.
+fn group_detail_text(g: &FindingGroup, out: &mut String) {
+    for (word, v) in [("cause", &g.cause), ("field", &g.field), ("reason", &g.reason)] {
+        if let Some(v) = v {
+            let _ = writeln!(out, "  {word} {v}");
+        }
+    }
+}
+
+/// What a listed finding's shard says of it: its cause (section 66,
+/// WP-279), its field and reason (section 67, WP-287).
+#[derive(Clone, Copy, Debug, Default)]
+struct About<'a> {
+    cause: Option<&'a str>,
+    field: Option<&'a str>,
+    reason: Option<&'a str>,
+}
+
+/// The field and reason of each listed finding of `verdict`, from
+/// `shard`'s `blame` section (§4 step 5 "Blame", WP-287), in the
+/// verdict's order; `None` for a finding the section does not list, or
+/// without the section.
+fn finding_blame<'a>(
+    shard: Option<&'a Shard>,
+    verdict: &Verdict,
+) -> Vec<(Option<&'a str>, Option<&'a str>)> {
+    let mut out = vec![(None, None); verdict.findings.len()];
+    if let Some(b) = shard.and_then(|s| s.blame.as_ref()) {
+        for (list, reason) in [(&b.fields, false), (&b.reasons, true)] {
+            for f in list {
+                let name = usize::try_from(f.name).ok().and_then(|at| b.names.get(at));
+                let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
+                if let (Some(name), Some(slot)) = (name, slot) {
+                    if reason {
+                        slot.1 = Some(name.as_str());
+                    } else {
+                        slot.0 = Some(name.as_str());
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The value of the counter `name` of `shard`, if it has one. The counters
@@ -244,6 +314,15 @@ fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 8], String> 
         ));
     }
     Ok(counts)
+}
+
+/// The rule of the tier that refused a `mismatch` shard (§7.2, WP-342):
+/// `r1` to `r5` or `inputs`, from its counter
+/// `verify.outcome.refused.<rule>`, if it has one.
+fn tier_refusal(shard: &Shard) -> Option<String> {
+    shard.counters.iter().find_map(|c| {
+        c.name.strip_prefix("verify.outcome.refused.").filter(|_| c.value > 0).map(str::to_owned)
+    })
 }
 
 /// The `changed`, `removed` and `added` findings of a verdict: units of
@@ -535,6 +614,60 @@ struct FindingGroup {
     /// whose finding has a name, else of the first; and its position.
     shown: Finding,
     shown_at: u64,
+    /// The cause of the shown finding, from its shard's `causes` section
+    /// (§4 step 5 "Causes", WP-279); `None` for a finding that is not
+    /// indeterminate or that the section does not list.
+    cause: Option<String>,
+    /// The field and the reason of the shown finding, from its shard's
+    /// `blame` section (§4 step 5 "Blame", WP-287); `None` when the
+    /// section does not list it.
+    field: Option<String>,
+    reason: Option<String>,
+}
+
+/// The run's determinate findings of one class (§7.1 `classes`, WP-287).
+#[derive(Clone, Copy, Debug, Default)]
+struct ClassRow {
+    /// Observers whose `blame` section has the class.
+    observers: u64,
+    /// Their findings of the class, listed or not.
+    keys: u64,
+}
+
+/// The run's indeterminate finding groups of one cause (§7.1 `causes`,
+/// WP-279).
+#[derive(Clone, Debug, Default)]
+struct CauseRow {
+    /// Observers that list a finding of the cause.
+    observers: u64,
+    /// The plan position of the last observer counted.
+    last: Option<u64>,
+}
+
+/// One line of §7.1 `causes` (WP-279).
+struct CauseLine<'a> {
+    cause: Option<&'a str>,
+    groups: u64,
+    observers: u64,
+    /// Of `groups`, those whose shown finding has `pre` equal to `post`.
+    same: u64,
+}
+
+/// One entry of a not-verified observer's `not_waived` (§7.1, WP-279).
+fn not_waived_json(n: &NotWaived) -> Value {
+    obj(vec![
+        ("rule", Value::Str(n.rule.clone())),
+        ("cause", Value::Str(n.cause.clone())),
+        ("kind", Value::Str(n.kind.clone())),
+        ("keys", uv(n.keys)),
+    ])
+}
+
+/// One `(rule, cause, kind)` of the run's `not_waived` (§7.1, WP-279).
+#[derive(Clone, Copy, Debug, Default)]
+struct NotWaivedRow {
+    observers: u64,
+    keys: u64,
 }
 
 /// A key noted `names_changed` by at least one observer (§7.1, WP-112).
@@ -591,8 +724,26 @@ struct NotVerified {
     /// `verify.findings.nominations_clear`, WP-255): a mismatch whose direct
     /// findings are all of them is not a definite rejection.
     nominations_clear: u64,
+    /// When the tier refused the observer: what each rule did not waive,
+    /// its shard's `causes` section's `not_waived` (WP-279).
+    not_waived: Vec<NotWaived>,
+    /// The classes of its determinate findings, its shard's `blame`
+    /// section's `classes` (WP-287).
+    classes: Vec<BlameClass>,
+    /// Whether the image it was graded on read a file of the overlay
+    /// ([`Report::overlay_read`], WP-287); `None` when that is not known.
+    overlay_read: Option<bool>,
     /// The underlying verifier result when residue supplies the observer's grade.
     independent: Option<(State, String)>,
+    /// A `mismatch`'s findings by kind, in the order of [`BY_KIND`]
+    /// (`spec/verify.md` §7.4, WP-284).
+    kinds: [u64; 8],
+    /// A `mismatch`'s strict findings from notes (`--strict-names`,
+    /// `--strict-strings`).
+    notes: u64,
+    /// The rule of the tier that refused the observer: the `<rule>` of its
+    /// counter `verify.outcome.refused.<rule>` (§7.2), if it has one.
+    tier_refused: Option<String>,
 }
 
 /// §9.3 (WP-220 fix round 2): the entities `rule_use.named` lists agree
@@ -734,6 +885,12 @@ pub const CMDLINE_ONCE_GUARD_COUNTER: &str = "verify.ownership.cmdline_once_guar
 /// written only when not 0.
 pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
 
+/// §7.2, §7.4 (WP-285): without a namespace rule, the string sites of the
+/// pre-image a claim marks whose pre range is the name of a reference
+/// written qualified (`::f`, `n::f`), which G-str does not hold (the
+/// reason `string_qualified_name`); written only when not 0.
+pub const STRING_QUALIFIED_COUNTER: &str = "verify.strings.qualified_name";
+
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
 /// with no witness reaching a moved declaration (nothing looks a moved
@@ -751,7 +908,7 @@ pub const NOMINATIONS_WITNESSED_COUNTER: &str = "verify.findings.nominations_wit
 /// not 0.
 pub const NOMINATION_GAP_COUNTER_PREFIX: &str = "verify.findings.nomination_gap.";
 
-/// One folded group of unmarked one-sided derived keys (section 66,
+/// One folded group of unmarked one-sided derived keys (section 68,
 /// `one_sided_derived`) across compared observers. Report-only.
 #[derive(Clone, Debug)]
 struct OneSidedGroup {
@@ -905,6 +1062,9 @@ struct PatternsFold {
     /// is per changed site and over the run (`m4-trusted-base-gaps.md` §3.3).
     by_site: BTreeMap<(Digest, u64), PatternSite>,
     participants: BTreeMap<u64, (Digest, Vec<u8>)>,
+    /// Some folded changed set site has `CHANGED_OWNED`: the closed world
+    /// backs it (`spec/verify.md` §1.1, §7.4; WP-284).
+    any_owned: bool,
 }
 
 /// Summary of accepted G-pat pattern differences over a verify run
@@ -1035,6 +1195,22 @@ pub struct Report {
     groups: BTreeMap<(u8, Option<Digest>), FindingGroup>,
     /// By plan position.
     not_verified: BTreeMap<u64, NotVerified>,
+    /// The observers `verified` or `unchanged`, by plan position: the
+    /// observer, its main file and its state (`spec/verify.md` §7.4).
+    accepted: BTreeMap<u64, (Digest, Vec<u8>, State)>,
+    /// Per cause of a listed indeterminate finding (WP-279), its
+    /// observers; `None` for a finding no `causes` section lists.
+    cause_rows: BTreeMap<Option<String>, CauseRow>,
+    /// Per class of a determinate finding (WP-287), its observers and
+    /// findings, from the `blame` sections.
+    class_rows: BTreeMap<String, ClassRow>,
+    /// Per state (by [`State::index`]), the observers whose graded image
+    /// read a file of the overlay and those whose did not (WP-287); in a
+    /// run with an overlay only.
+    overlay_read: [(u64, u64); 7],
+    /// The `not_waived` of every refused observer's `causes` section,
+    /// by `(rule, cause, kind)` (WP-279).
+    not_waived: BTreeMap<(String, String, String), NotWaivedRow>,
     /// The observers whose verdict has the key in `used`, for every key of
     /// a list of `Declared`.
     used: BTreeMap<Digest, u64>,
@@ -1055,6 +1231,16 @@ pub struct Report {
     /// The notes `strings_changed` of the `verified` and `mismatch` shards
     /// (`Accepted` entries with `strings > 0`), by key.
     strings: BTreeMap<Digest, StringGroup>,
+    /// Without a namespace rule, the `verified` and `mismatch` observers in
+    /// which step 2r accepted a changed string literal, by plan position:
+    /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
+    /// at best, never strict (§7.4 `strings_changed`, WP-285).
+    strings_by_outcome: BTreeMap<u64, u64>,
+    /// Without a namespace rule, the observers whose shard counts string
+    /// sites refused because a mark is a qualified name
+    /// ([`STRING_QUALIFIED_COUNTER`]), by plan position: how many (§7.4
+    /// `string_qualified_name`, WP-285).
+    string_qualified: BTreeMap<u64, u64>,
     /// Section 33's fold (WP-118).
     rebuilt: RebuiltFold,
     /// Section 23's fold (WP-143 Item 5): per rule, `(references, observers)`
@@ -1131,9 +1317,12 @@ pub struct Report {
     one_sided_pre_total: u64,
     /// Sum of `Verdict::only_post` across accepted compared shards. Report-only.
     one_sided_post_total: u64,
-    /// Section 66 (`one_sided_derived`) folded across accepted compared shards,
+    /// Section 68 (`one_sided_derived`) folded across accepted compared shards,
     /// keyed by `(side, key)`. Report-only.
     one_sided_derived: BTreeMap<(OneSidedSide, Digest), OneSidedGroup>,
+    /// Structured physical point `(input_path, post_byte_offset)` of the first
+    /// error diagnostic for `not_parsed` observers that carried one.
+    first_error_points: BTreeMap<u64, (Vec<u8>, u64)>,
 }
 
 impl Report {
@@ -1191,6 +1380,11 @@ impl Report {
             listed: 0,
             groups: BTreeMap::new(),
             not_verified: BTreeMap::new(),
+            accepted: BTreeMap::new(),
+            cause_rows: BTreeMap::new(),
+            class_rows: BTreeMap::new(),
+            overlay_read: [(0, 0); 7],
+            not_waived: BTreeMap::new(),
             used,
             any_bad: false,
             all_good: true,
@@ -1199,6 +1393,8 @@ impl Report {
             pattern_residue: OnceCell::new(),
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
+            strings_by_outcome: BTreeMap::new(),
+            string_qualified: BTreeMap::new(),
             identities: None,
             rebuilt,
             surplus: BTreeMap::new(),
@@ -1225,6 +1421,7 @@ impl Report {
             one_sided_pre_total: 0,
             one_sided_post_total: 0,
             one_sided_derived: BTreeMap::new(),
+            first_error_points: BTreeMap::new(),
         }
     }
 
@@ -1271,6 +1468,44 @@ impl Report {
         self.stale_flat = OnceCell::new();
         self.outcomes = OnceCell::new();
         self.pattern_residue = OnceCell::new();
+    }
+
+    /// Records the structured physical point `(input.path, byte_offset)` of a
+    /// `not_parsed` observer's first error diagnostic (the `not_parsed at
+    /// residue` line, `spec/edits.md` §10.5). `diagnostics` are the shard's
+    /// sidecar as `verify_diagnostics::read` returns it: that read already
+    /// refuses a shard not `diagnosed`, a sidecar with no entry or with more
+    /// entries than the shard's errors, and a point outside its input
+    /// (`offset < size`), so none of those is checked again here.
+    pub fn record_first_error_point(
+        &mut self,
+        position: u64,
+        shard: &Shard,
+        diagnostics: &[slip_model::MigrationDiagnostic],
+    ) {
+        let Some(entry) = self.not_verified.get(&position) else { return };
+        // The first entry is the first error only when every error has an
+        // entry: the Kiln reader (`append_diagnostics`) leaves out an error
+        // whose point it cannot place, so with fewer entries than errors the
+        // first entry can be a later error.
+        if entry.state != State::NotParsed
+            || diagnostics.len() as u64 != shard.outcome.errors
+            || self.verify_identity(shard, &entry.observer).is_err()
+        {
+            return;
+        }
+        let Some(first) = diagnostics.first() else { return };
+        let Some(input) = shard.inputs.as_deref().and_then(|i| i.get(first.primary.input)) else {
+            return;
+        };
+        self.first_error_points
+            .insert(position, (input.path.clone(), u64::from(first.primary.offset)));
+    }
+
+    /// `(plan_position, file_path, post_byte_offset)` of every `not_parsed`
+    /// observer whose first error carried a structured diagnostic point.
+    pub fn not_parsed_first_errors(&self) -> impl Iterator<Item = (u64, &[u8], u64)> + '_ {
+        self.first_error_points.iter().map(|(&pos, (file, offset))| (pos, file.as_slice(), *offset))
     }
 
     /// The command directory of the observer at plan position `position`
@@ -1518,7 +1753,13 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                not_waived: Vec::new(),
+                classes: Vec::new(),
+                overlay_read: None,
                 independent: None,
+                kinds: [0; 8],
+                notes: 0,
+                tier_refused: None,
             },
             None,
         );
@@ -1891,16 +2132,12 @@ impl Report {
         }
         let any_changed = relaxed.iter().any(|a| !a.changed.is_empty());
         let any_strings = relaxed.iter().any(|a| a.strings > 0);
-        if !self.relaxed_fold.has_namespace_rule {
-            if any_strings {
-                return Err("the shard's relaxed section has strings > 0 and the declaration has \
-                     no namespace rule"
-                    .to_owned());
-            }
-            return Err(
-                "the shard has a relaxed section and the declaration has no namespace rule"
-                    .to_owned(),
-            );
+        // G-str needs no namespace rule (WP-285); G-pat's changed set sites
+        // do, and a used one.
+        if any_changed && !self.relaxed_fold.has_namespace_rule {
+            return Err("the shard's relaxed section has changed set sites and the declaration \
+                 has no namespace rule"
+                .to_owned());
         }
         if any_changed {
             let ns_used = s.rule_use.as_ref().is_some_and(|ru| {
@@ -2119,6 +2356,31 @@ impl Report {
         } else {
             judged.state
         };
+        // §7.4 `strings_changed` (WP-285): without a namespace rule a
+        // changed string literal step 2r accepted is a change of bytes a
+        // program can read at run time, which no comparison sees. The
+        // observer is never strict, and the run's strict verdict not
+        // `verified`.
+        if !self.relaxed_fold.has_namespace_rule
+            && matches!(state, State::Verified | State::Mismatch)
+        {
+            let n = ours
+                .and_then(|s| s.relaxed.as_deref())
+                .unwrap_or_default()
+                .iter()
+                .fold(0u64, |n, a| n.saturating_add(a.strings));
+            if n > 0 {
+                self.strings_by_outcome.insert(index, n);
+            }
+        }
+        // §7.4 `string_qualified_name` (WP-285): the refusal of a qualified
+        // name in a stringized argument, counted apart.
+        if !self.relaxed_fold.has_namespace_rule
+            && let Some(n) =
+                ours.and_then(|s| counter(s, STRING_QUALIFIED_COUNTER)).filter(|&n| n > 0)
+        {
+            self.string_qualified.insert(index, n);
+        }
         if state == State::Mismatch && self.rebuilt.hints.values().any(|p| p.contains_key(&index)) {
             self.rebuilt.mismatch.insert(index);
         }
@@ -2136,6 +2398,9 @@ impl Report {
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
+        let (mut kinds, mut tier_refused) = ([0; 8], None);
+        let mut not_waived = Vec::new();
+        let mut classes = Vec::new();
         if let Some((verdict, counts)) = judged.verdict {
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {
@@ -2150,6 +2415,8 @@ impl Report {
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
                 listed = verdict.findings.len() as u64 + strict;
                 direct = direct_findings(&counts);
+                kinds = counts;
+                tier_refused = ours.and_then(tier_refusal);
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
                 nominations_clear =
                     ours.and_then(|s| counter(s, NOMINATIONS_CLEAR_COUNTER)).unwrap_or(0);
@@ -2161,8 +2428,39 @@ impl Report {
                 }
                 self.total = self.total.saturating_add(findings);
                 self.listed = self.listed.saturating_add(listed);
-                for f in &verdict.findings {
-                    self.group(index, main, f);
+                let causes = finding_causes(ours, verdict);
+                let blame = finding_blame(ours, verdict);
+                for ((f, cause), (field, reason)) in verdict.findings.iter().zip(&causes).zip(blame)
+                {
+                    self.group(index, main, f, About { cause: *cause, field, reason });
+                }
+                classes = ours
+                    .and_then(|s| s.blame.as_ref())
+                    .map(|b| b.classes.clone())
+                    .unwrap_or_default();
+                for c in &classes {
+                    let row = self.class_rows.entry(c.class.clone()).or_default();
+                    row.observers += 1;
+                    row.keys = row.keys.saturating_add(c.keys);
+                }
+                for (f, cause) in verdict.findings.iter().zip(causes) {
+                    if is_indeterminate(f.kind) {
+                        let row = self.cause_rows.entry(cause.map(str::to_owned)).or_default();
+                        if row.last != Some(index) {
+                            row.observers += 1;
+                            row.last = Some(index);
+                        }
+                    }
+                }
+                not_waived = ours
+                    .and_then(|s| s.causes.as_ref())
+                    .map(|c| c.not_waived.clone())
+                    .unwrap_or_default();
+                for n in &not_waived {
+                    let id = (n.rule.clone(), n.cause.clone(), n.kind.clone());
+                    let row = self.not_waived.entry(id).or_default();
+                    row.observers += 1;
+                    row.keys = row.keys.saturating_add(n.keys);
                 }
                 if self.migration_observers.is_some() {
                     self.migration_findings
@@ -2197,7 +2495,13 @@ impl Report {
                 direct,
                 nominations,
                 nominations_clear,
+                not_waived,
+                classes,
+                overlay_read: None,
                 independent: None,
+                kinds,
+                notes: strict,
+                tier_refused,
             },
             ours,
         );
@@ -2243,6 +2547,7 @@ impl Report {
         self.invalidate_aggregate_caches();
         let why = self.not_unchanged(observer, map);
         let state = if why.is_none() { State::Unchanged } else { State::Failed };
+        let overlay_read = (map.observer == *observer).then(|| self.overlay_read(map)).flatten();
         if state == State::Unchanged {
             self.record_unmarked_invalid(counter(map, "digest.invalid.unmarked").unwrap_or(0));
         }
@@ -2259,13 +2564,22 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                not_waived: Vec::new(),
+                classes: Vec::new(),
+                overlay_read,
                 independent: None,
+                kinds: [0; 8],
+                notes: 0,
+                tier_refused: None,
             },
             None,
         );
     }
 
     fn record_state(&mut self, position: u64, mut entry: NotVerified, post: Option<&Shard>) {
+        if entry.overlay_read.is_none() {
+            entry.overlay_read = post.and_then(|s| self.overlay_read(s));
+        }
         if let Some(observers) = &mut self.migration_observers {
             let row = migration::ObserverRow::new(
                 entry.observer,
@@ -2283,11 +2597,34 @@ impl Report {
             entry.state = State::Unverifiable;
         }
         self.states[entry.state.index()] += 1;
+        match entry.overlay_read {
+            Some(true) => self.overlay_read[entry.state.index()].0 += 1,
+            Some(false) => self.overlay_read[entry.state.index()].1 += 1,
+            None => {}
+        }
         let accepted = matches!(entry.state, State::Verified | State::Unchanged);
         self.all_good &= accepted;
-        if !accepted {
+        if accepted {
+            self.accepted.insert(position, (entry.observer, entry.main, entry.state));
+        } else {
             self.not_verified.insert(position, entry);
         }
+    }
+
+    /// Whether the image `s` (a verify shard of this run, or the map shard
+    /// of an unchanged candidate) read a file of the overlay (§7.1
+    /// `overlay_read`, WP-287): one of its `inputs` is a file of the
+    /// overlay by path, or has the identity of one when identities were
+    /// given ([`Report::identities`]). `None` in a run without an overlay
+    /// or for a shard without `inputs`. Report only: no state reads it.
+    fn overlay_read(&self, s: &Shard) -> Option<bool> {
+        let o = self.overlay.as_ref()?;
+        let inputs = s.inputs.as_ref()?;
+        let by_path = inputs.iter().any(|i| o.overlay.find(&i.path).is_some());
+        let by_identity = self.identities.as_ref().is_some_and(|ids| {
+            inputs.iter().any(|i| ids.ids.get(&i.path).is_some_and(|id| ids.overlaid.contains(id)))
+        });
+        Some(by_path || by_identity)
     }
 
     /// Why an observer given to [`Report::add_unchanged_at`] is not
@@ -2506,7 +2843,7 @@ impl Report {
         if let Some(cuts) = &s.read_only_cuts {
             self.fold_read_only_cuts(index, main, cuts);
         }
-        // Section 66 (`one_sided_derived`, ignorable) and `Verdict::only_pre` /
+        // Section 68 (`one_sided_derived`, ignorable) and `Verdict::only_pre` /
         // `only_post`: report-only fold over every compared shard (including
         // observers Rule U later marks `unchanged`).
         if fold {
@@ -2629,6 +2966,7 @@ impl Report {
             for cs in &a.changed {
                 let witnessed = cs.rows > 0;
                 let owned = cs.flags & CHANGED_OWNED != 0;
+                self.patterns.any_owned |= owned;
                 let track = self.pattern_premise.requested;
                 match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
                     Some(entry) => {
@@ -2784,7 +3122,7 @@ impl Report {
 
     /// Folds one listed finding of the observer at plan position `index`
     /// into its group.
-    fn group(&mut self, index: u64, main: &[u8], f: &Finding) {
+    fn group(&mut self, index: u64, main: &[u8], f: &Finding, about: About<'_>) {
         let id = (kind_index(f.kind) as u8, f.key);
         match self.groups.get_mut(&id) {
             None => {
@@ -2795,6 +3133,9 @@ impl Report {
                     first_at: index,
                     shown: f.clone(),
                     shown_at: index,
+                    cause: about.cause.map(str::to_owned),
+                    field: about.field.map(str::to_owned),
+                    reason: about.reason.map(str::to_owned),
                 };
                 self.groups.insert(id, g);
             }
@@ -2813,6 +3154,9 @@ impl Report {
                 if (named && !shown_named) || (named == shown_named && index < g.shown_at) {
                     g.shown = f.clone();
                     g.shown_at = index;
+                    g.cause = about.cause.map(str::to_owned);
+                    g.field = about.field.map(str::to_owned);
+                    g.reason = about.reason.map(str::to_owned);
                 }
             }
         }
@@ -2826,7 +3170,10 @@ impl Report {
     }
 
     fn verdict_with_gate(&self, run_wide_failure: bool) -> RunVerdict {
-        let states = if self.any_bad || !self.pattern_residue().is_empty() {
+        let states = if self.any_bad
+            || !self.pattern_residue().is_empty()
+            || !self.strings_by_outcome.is_empty()
+        {
             RunVerdict::NotVerified
         } else if self.selected > 0 && self.all_good {
             RunVerdict::Verified
@@ -2951,20 +3298,14 @@ impl Report {
         rows
     }
 
-    fn outcome_verdict(&self, outcome: &OutcomeObservers<'_>) -> &'static str {
-        if self.verdict() == RunVerdict::Verified {
-            return "verified";
+    /// §9.3 `outcome_verdict`: the run's tier of [`Report::acceptance`]
+    /// (§7.4, WP-284), by its name in the report.
+    fn outcome_verdict(&self) -> &'static str {
+        match self.acceptance().run {
+            acceptance::Tier::Strict => "verified",
+            acceptance::Tier::ByOutcome => "verified_by_outcome",
+            acceptance::Tier::NotAccepted => "not_verified",
         }
-        if self.closed_world_complete()
-            && !self.run_wide_failure()
-            && self.stale_count == 0
-            && self.ownership_pending.is_empty()
-            && self.not_verified.keys().all(|pos| outcome.contains_key(pos))
-            && self.pattern_residue().keys().all(|pos| outcome.contains_key(pos))
-        {
-            return "verified_by_outcome";
-        }
-        "not_verified"
     }
 
     /// The groups in report order: by `(rank, name, key)` (§7.1).
@@ -3086,7 +3427,7 @@ impl Report {
             .into_iter()
             .map(|g| {
                 let f = &g.shown;
-                obj(vec![
+                let mut members = vec![
                     ("kind", Value::Str(kind_name(f.kind).to_owned())),
                     ("key", opt_digest(f.key.as_ref())),
                     ("name", Value::Str(f.name.clone())),
@@ -3096,7 +3437,17 @@ impl Report {
                     ("pre", opt_digest(f.pre.as_ref())),
                     ("post", opt_digest(f.post.as_ref())),
                     ("where", f.location.as_ref().map_or(Value::Null, where_json)),
-                ])
+                ];
+                if is_indeterminate(f.kind) {
+                    members.push(("cause", g.cause.clone().map_or(Value::Null, Value::Str)));
+                }
+                if let Some(field) = &g.field {
+                    members.push(("field", Value::Str(field.clone())));
+                }
+                if let Some(reason) = &g.reason {
+                    members.push(("reason", Value::Str(reason.clone())));
+                }
+                obj(members)
             })
             .collect();
         groups.extend(self.strict_names_groups());
@@ -3153,9 +3504,20 @@ impl Report {
             ("not_verified", Value::Array(not_verified)),
             ("exemptions", Value::Array(exemptions)),
         ]);
+        if !self.cause_rows.is_empty() {
+            members.push(("causes", self.causes_json()));
+        }
+        if !self.not_waived.is_empty() {
+            members.push(("not_waived", self.not_waived_json()));
+        }
+        if !self.class_rows.is_empty() {
+            members.push(("classes", self.classes_json()));
+        }
+        if self.overlay.is_some() {
+            members.push(("overlay_read", self.overlay_read_json()));
+        }
         if self.pattern_premise.declared {
-            members
-                .push(("outcome_verdict", Value::Str(self.outcome_verdict(&outcome).to_owned())));
+            members.push(("outcome_verdict", Value::Str(self.outcome_verdict().to_owned())));
         }
         if !outcome.is_empty() {
             members.push(self.by_outcome_json(&outcome));
@@ -3297,6 +3659,142 @@ impl Report {
         }
     }
 
+    /// §7.1 `causes` (WP-279): per cause of the listed indeterminate
+    /// finding groups (`null`: a group no `causes` section names), by
+    /// groups descending then cause.
+    fn cause_table(&self) -> Vec<CauseLine<'_>> {
+        let mut by: BTreeMap<Option<&str>, (u64, u64)> = BTreeMap::new();
+        for g in self.groups.values().filter(|g| is_indeterminate(g.shown.kind)) {
+            let row = by.entry(g.cause.as_deref()).or_default();
+            row.0 += 1;
+            if g.shown.pre.is_some() && g.shown.pre == g.shown.post {
+                row.1 += 1;
+            }
+        }
+        let mut out: Vec<CauseLine<'_>> = by
+            .into_iter()
+            .map(|(cause, (groups, same))| CauseLine {
+                cause,
+                groups,
+                observers: self
+                    .cause_rows
+                    .get(&cause.map(str::to_owned))
+                    .map_or(0, |r| r.observers),
+                same,
+            })
+            .collect();
+        out.sort_by(|a, b| b.groups.cmp(&a.groups).then_with(|| a.cause.cmp(&b.cause)));
+        out
+    }
+
+    fn causes_json(&self) -> Value {
+        Value::Array(
+            self.cause_table()
+                .into_iter()
+                .map(|c| {
+                    obj(vec![
+                        ("cause", c.cause.map_or(Value::Null, |c| Value::Str(c.to_owned()))),
+                        ("groups", uv(c.groups)),
+                        ("observers", uv(c.observers)),
+                        ("pre_equals_post", uv(c.same)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// §7.1 `not_waived` (WP-279): the refused observers' `not_waived`,
+    /// summed by `(rule, cause, kind)`, in that order.
+    fn not_waived_json(&self) -> Value {
+        Value::Array(
+            self.not_waived
+                .iter()
+                .map(|((rule, cause, kind), row)| {
+                    obj(vec![
+                        ("rule", Value::Str(rule.clone())),
+                        ("cause", Value::Str(cause.clone())),
+                        ("kind", Value::Str(kind.clone())),
+                        ("observers", uv(row.observers)),
+                        ("keys", uv(row.keys)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// §7.1 `classes` (WP-287): per class of the determinate findings of
+    /// the `blame` sections, its observers and findings, by class.
+    fn classes_json(&self) -> Value {
+        Value::Array(
+            self.class_rows
+                .iter()
+                .map(|(class, row)| {
+                    obj(vec![
+                        ("class", Value::Str(class.clone())),
+                        ("observers", uv(row.observers)),
+                        ("keys", uv(row.keys)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// §7.1 `overlay_read` (WP-287): per state of §7, in its order, the
+    /// observers whose graded image read a file of the overlay and those
+    /// whose did not; a state with neither is left out.
+    fn overlay_read_json(&self) -> Value {
+        Value::Array(
+            State::ALL
+                .iter()
+                .filter_map(|s| {
+                    let (read, not_read) = self.overlay_read[s.index()];
+                    (read + not_read > 0).then(|| {
+                        obj(vec![
+                            ("state", Value::Str(s.name().to_owned())),
+                            ("read", uv(read)),
+                            ("not_read", uv(not_read)),
+                        ])
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    fn blame_text(&self, out: &mut String) {
+        for (class, row) in &self.class_rows {
+            let _ = writeln!(out, "class {class} observers {} keys {}", row.observers, row.keys);
+        }
+        if self.overlay.is_some() {
+            for s in State::ALL {
+                let (read, not_read) = self.overlay_read[s.index()];
+                if read + not_read > 0 {
+                    let _ =
+                        writeln!(out, "overlay_read {} read {read} not_read {not_read}", s.name());
+                }
+            }
+        }
+    }
+
+    fn causes_text(&self, out: &mut String) {
+        for c in self.cause_table() {
+            let _ = writeln!(
+                out,
+                "cause {} groups {} observers {} pre_equals_post {}",
+                c.cause.unwrap_or("-"),
+                c.groups,
+                c.observers,
+                c.same
+            );
+        }
+        for ((rule, cause, kind), row) in &self.not_waived {
+            let _ = writeln!(
+                out,
+                "not_waived {rule} {cause} {kind} observers {} keys {}",
+                row.observers, row.keys
+            );
+        }
+    }
+
     /// §7.1 (WP-342): a `mismatch` observer is in the tier when its shard
     /// has a `by_outcome` section (which the state table checked); `shard`
     /// is `None` under a strict note, which makes another finding.
@@ -3396,8 +3894,8 @@ impl Report {
 
     fn not_verified_json(&self) -> Vec<Value> {
         self.not_verified
-            .values()
-            .map(|n| {
+            .iter()
+            .map(|(pos, n)| {
                 let mut fields = vec![
                     ("observer", digest(&n.observer)),
                     ("main", bytes(&n.main)),
@@ -3412,6 +3910,25 @@ impl Report {
                 }
                 if n.nominations_clear > 0 {
                     fields.push(("nominations_clear", uv(n.nominations_clear)));
+                }
+                // §7.4 `string_qualified_name` (WP-285).
+                if let Some(&sites) = self.string_qualified.get(pos) {
+                    fields.push(("string_qualified_name", uv(sites)));
+                }
+                if !n.not_waived.is_empty() {
+                    fields.push((
+                        "not_waived",
+                        Value::Array(n.not_waived.iter().map(not_waived_json).collect()),
+                    ));
+                }
+                if !n.classes.is_empty() {
+                    let classes = n.classes.iter().map(|c| {
+                        obj(vec![("class", Value::Str(c.class.clone())), ("keys", uv(c.keys))])
+                    });
+                    fields.push(("classes", Value::Array(classes.collect())));
+                }
+                if let Some(read) = n.overlay_read {
+                    fields.push(("overlay_read", Value::Bool(read)));
                 }
                 if let Some((state, message)) = &n.independent {
                     fields.push((
@@ -3894,7 +4411,7 @@ impl Report {
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
         if self.pattern_premise.declared {
-            let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict(&outcome));
+            let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
         }
         let groups = self.sorted_groups();
         let strict_names = if self.strict.names { self.sorted_names() } else { Vec::new() };
@@ -3908,6 +4425,7 @@ impl Report {
                 &[&text(&f.name)],
             );
             let _ = writeln!(out, "  first {}", path(&g.first));
+            group_detail_text(g, &mut out);
             if let Some(sentence) = says(f) {
                 let _ = writeln!(out, "  says {}", text(&sentence));
             }
@@ -3941,6 +4459,8 @@ impl Report {
             self.listed,
             groups.len() + strict_names.len() + strict_strings.len()
         );
+        self.causes_text(&mut out);
+        self.blame_text(&mut out);
         self.exemptions_text(&mut out);
         self.by_outcome_text(&mut out, &outcome);
         self.names_text(&mut out);
@@ -4055,6 +4575,28 @@ impl Report {
         if names.len() > TEXT_MAX {
             let _ = writeln!(out, "note: {} more (see the report)", names.len() - TEXT_MAX);
         }
+    }
+
+    /// The `strings_changed` lines of a transform's output (`spec/edits.md`
+    /// §10.5, WP-285): [`Report::strings_text`]'s lines, every changed
+    /// string literal's key with its file, name and count; empty when the
+    /// run changed none.
+    ///
+    /// Then, without a namespace rule, one line when some observer kept a
+    /// string site strict because a mark is a qualified name (§7.4
+    /// `string_qualified_name`): how many sites, in how many observers.
+    pub fn strings_lines(&self) -> String {
+        let mut out = String::new();
+        self.strings_text(&mut out);
+        if !self.string_qualified.is_empty() {
+            let sites = self.string_qualified.values().fold(0u64, |a, &n| a.saturating_add(n));
+            let _ = writeln!(
+                out,
+                "note: stringised qualified name refused: sites {sites}, observers {}",
+                self.string_qualified.len()
+            );
+        }
+        out
     }
 
     /// The lines of §7.1 `strings_changed` (`m4-trusted-base-gaps.md` §4.3,
@@ -4478,7 +5020,7 @@ impl Report {
             || !self.one_sided_derived.is_empty()
     }
 
-    /// Folds one compared shard's section 66 (`one_sided_derived`) into
+    /// Folds one compared shard's section 68 (`one_sided_derived`) into
     /// `self.one_sided_derived`, order-independently across shards.
     fn fold_one_sided_derived(
         &mut self,
@@ -4534,7 +5076,7 @@ impl Report {
         out
     }
 
-    /// JSON object for section 66 (`one_sided_derived`): total counts and every
+    /// JSON object for section 68 (`one_sided_derived`): total counts and every
     /// folded group with its side, key, display name, file, first-mark site,
     /// observer count and earliest observer main file.
     fn one_sided_derived_json(&self) -> Value {
@@ -4569,7 +5111,7 @@ impl Report {
         ])
     }
 
-    /// Text lines for section 66 (`one_sided_derived`), naming each folded
+    /// Text lines for section 68 (`one_sided_derived`), naming each folded
     /// unmarked one-sided derived key (side, key, observer count, name, first
     /// observer, and position). Report-only.
     pub fn one_sided_derived_text(&self, out: &mut String) {

@@ -605,6 +605,8 @@ fn map_shard(edits: Edits) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
         one_sided_derived: None,
     }
 }
@@ -682,6 +684,8 @@ fn small() -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
         one_sided_derived: None,
     }
 }

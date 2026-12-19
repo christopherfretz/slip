@@ -264,21 +264,6 @@ pub fn wanted(findings: &[Finding], locate: usize) -> Vec<Digest> {
     keys
 }
 
-/// The keys of the first `locate` findings plus the keys of the first `locate`
-/// one-sided derived entries on `side`, sorted, no duplicates.
-pub fn wanted_with_one_sided(
-    findings: &[Finding],
-    one_sided: &[OneSidedDerived],
-    locate: usize,
-    side: OneSidedSide,
-) -> Vec<Digest> {
-    let mut keys: Vec<Digest> = findings.iter().take(locate).filter_map(|f| f.key).collect();
-    keys.extend(one_sided.iter().take(locate).filter(|e| e.side == side).map(|e| e.key));
-    keys.sort_unstable();
-    keys.dedup();
-    keys
-}
-
 /// The keys of the first `locate` one-sided derived entries on `side`, sorted,
 /// no duplicates.
 pub fn wanted_one_sided(
@@ -322,6 +307,75 @@ pub fn fill_one_sided(
             }
         }
     }
+}
+
+/// Most keys of pair findings traced beyond the first `locate` findings
+/// for their field (§4 step 5 "Blame", WP-287), per image.
+pub const BLAME_KEYS: usize = 256;
+
+/// Whether `f` is a difference of one unit on each side: a `changed` or
+/// `derived_changed` finding with `pre` and `post` (§6.1 "The site of a
+/// difference"). Only such a finding has a field other than [`NO_PAIR`].
+pub fn is_pair(f: &Finding) -> bool {
+    matches!(f.kind, FindingKind::Changed | FindingKind::DerivedChanged)
+        && f.pre.is_some()
+        && f.post.is_some()
+}
+
+/// The keys a step 6 traces, sorted, no duplicates: those of [`wanted`]
+/// over the first `limit` of `findings` (all of the comparison's, in its
+/// order), and, when `locate` is not 0, the keys of the first
+/// [`BLAME_KEYS`] pair findings among all of them (WP-287), whose field
+/// [`field`] reads from their traces. Both images trace the same keys.
+pub fn traced(findings: &[Finding], limit: usize, locate: usize) -> Vec<Digest> {
+    let mut keys = wanted(&findings[..findings.len().min(limit)], locate);
+    if locate > 0 {
+        keys.extend(findings.iter().filter(|f| is_pair(f)).filter_map(|f| f.key).take(BLAME_KEYS));
+        keys.sort_unstable();
+        keys.dedup();
+    }
+    keys
+}
+
+/// The field of a determinate finding that is not a pair ([`is_pair`]):
+/// a unit on one side only, or more than one unmatched unit (§6.1).
+pub const NO_PAIR: &str = "no_pair";
+/// The field of a pair one of whose units has no trace: not traced (the
+/// key beyond [`BLAME_KEYS`], `locate` 0, no step 6, the pre-image not
+/// parsed again), or a unit [`Side::unstable`] counts, or after a panic.
+pub const UNTRACED: &str = "untraced";
+/// The field of a pair of §4 step 4: a declared (or `tu`) unit on one
+/// side and a derived one on the other, not compared field by field.
+pub const DECLARED_AND_DERIVED: &str = "declared_and_derived";
+
+/// The first field of the streams of `f`'s two units where they differ
+/// (§4 step 5 "Blame", WP-287): [`NO_PAIR`], [`UNTRACED`] or
+/// [`DECLARED_AND_DERIVED`]; else, at the first offset where the two
+/// streams differ (§6.1 "The site of a difference"), the pre-image
+/// trace's last section at or before it when the unit has sections (a
+/// substitution unit: `head`, `slots`, `rows`, `edges`, `attempt`), else
+/// the node of its last mark at or before it (the unit's key kind at
+/// offset 0, or a statement's or expression's kind). Names only: no
+/// verdict reads it.
+pub fn field(f: &Finding, pre: Option<&Side>, post: Option<&Side>) -> &'static str {
+    let (Some(key), Some(a), Some(b)) = (f.key, f.pre, f.post) else { return NO_PAIR };
+    if !is_pair(f) {
+        return NO_PAIR;
+    }
+    let (Some(pre), Some(post)) = (pre, post) else { return UNTRACED };
+    let (Some(ta), Some(tb)) = (pre.trace_of(&key, &a), post.trace_of(&key, &b)) else {
+        return UNTRACED;
+    };
+    if declared_and_derived(pre, post, &key, &a, &b) {
+        return DECLARED_AND_DERIVED;
+    }
+    let d = first_difference(&ta.stream, &tb.stream);
+    let at = ta.sections.partition_point(|&(_, offset)| offset <= d);
+    if let Some(&(label, _)) = at.checked_sub(1).map(|i| &ta.sections[i]) {
+        return label;
+    }
+    let at = ta.marks.partition_point(|m| m.offset <= d);
+    at.checked_sub(1).map_or(UNTRACED, |i| ta.marks[i].node)
 }
 
 /// Fills `name` and `location` of the first `locate` findings (§6.1);
@@ -770,5 +824,82 @@ mod tests {
         let mut h = vec![changed(1, 10, 11)];
         fill(&mut h, 1, Some(&bare), &unit(side(&[]), 1, 11, GroupClass::Declared, 1));
         assert!(h[0].location.is_none());
+    }
+
+    // §4 step 5 "Blame" (WP-287): `traced` is `wanted` over the first
+    // `limit` findings, and the keys of the first `BLAME_KEYS` pair
+    // findings among all of them; with `locate` 0, nothing.
+    #[test]
+    fn wp287_traced_adds_the_pair_findings() {
+        let mut f = vec![finding(FindingKind::Added, Some(d(9))), changed(7, 1, 2)];
+        f.push(Finding { post: None, ..changed(8, 1, 2) });
+        f.push(finding(FindingKind::Removed, Some(d(6))));
+        f.push(Finding { kind: FindingKind::DerivedChanged, ..changed(5, 1, 2) });
+        assert_eq!(traced(&f, 1, 1), [d(5), d(7), d(9)], "beyond limit and locate");
+        assert_eq!(traced(&f, 99, 99), [d(5), d(6), d(7), d(8), d(9)]);
+        assert!(traced(&f, 99, 0).is_empty());
+        let many: Vec<Finding> = (0..=255u8).chain([0; 10]).map(|k| changed(k, 1, 2)).collect();
+        assert_eq!(traced(&many, 1, 1).len(), BLAME_KEYS);
+        // A key past the first `BLAME_KEYS` pair findings is not traced.
+        let mut past: Vec<Finding> =
+            (0..BLAME_KEYS).map(|k| changed(u8::try_from(k % 200).unwrap(), 1, 2)).collect();
+        past.push(changed(250, 1, 2));
+        assert!(!traced(&past, 1, 1).contains(&d(250)));
+    }
+
+    /// A pair of sides with one unit of key 1 each, `class_pre` and
+    /// `class_post`, streams differing at offset `at`, the pre side's
+    /// trace with `sections`.
+    fn pair(
+        at: usize,
+        sections: Vec<(&'static str, u64)>,
+        class_pre: GroupClass,
+        class_post: GroupClass,
+    ) -> (Side, Side) {
+        let a = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let mut b = a;
+        b[at] = 99;
+        let marks = || vec![mark(0, "class", 1), mark(3, "CallExpr", 2), mark(6, "ReturnStmt", 3)];
+        let mut pre = with_unit(side(&[]), 1, 10, class_pre, &a, marks(), vec![]);
+        pre.traces[0].sections = sections;
+        let post = with_unit(side(&[]), 1, 11, class_post, &b, marks(), vec![]);
+        (pre, post)
+    }
+
+    // §4 step 5 "Blame": the field of a pair is the pre-image trace's last
+    // mark at or before the first difference, or, when the unit has
+    // sections, the last section at or before it (a section or mark at the
+    // offset itself counts); a one-sided or many-unit difference has none;
+    // a missing trace is `untraced`; §4 step 4 is `declared_and_derived`.
+    #[test]
+    fn wp287_field_is_the_mark_or_section_of_the_first_difference() {
+        use GroupClass::{Declared, Derived};
+        let f = changed(1, 10, 11);
+        for (at, node) in
+            [(0, "class"), (2, "class"), (3, "CallExpr"), (5, "CallExpr"), (7, "ReturnStmt")]
+        {
+            let (pre, post) = pair(at, vec![], Declared, Declared);
+            assert_eq!(field(&f, Some(&pre), Some(&post)), node, "byte {at}");
+        }
+        let sections = vec![("head", 1), ("slots", 2), ("rows", 4), ("edges", 7)];
+        for (at, label) in
+            [(0, "class"), (1, "head"), (2, "slots"), (3, "slots"), (6, "rows"), (7, "edges")]
+        {
+            let (pre, post) = pair(at, sections.clone(), Derived, Derived);
+            let g = Finding { kind: FindingKind::DerivedChanged, ..f.clone() };
+            assert_eq!(field(&g, Some(&pre), Some(&post)), label, "byte {at}");
+        }
+        let (pre, post) = pair(5, vec![], Declared, Derived);
+        assert_eq!(field(&f, Some(&pre), Some(&post)), DECLARED_AND_DERIVED);
+        let (pre, post) = pair(5, vec![], Declared, Declared);
+        assert_eq!(field(&f, None, Some(&post)), UNTRACED);
+        assert_eq!(field(&f, Some(&pre), None), UNTRACED);
+        assert_eq!(field(&f, Some(&side(&[])), Some(&post)), UNTRACED);
+        assert_eq!(field(&changed(1, 10, 12), Some(&pre), Some(&post)), UNTRACED);
+        assert_eq!(field(&Finding { pre: None, ..f.clone() }, Some(&pre), Some(&post)), NO_PAIR);
+        for kind in [FindingKind::Removed, FindingKind::Added, FindingKind::DerivedOnlyPre] {
+            let g = Finding { kind, ..f.clone() };
+            assert_eq!(field(&g, Some(&pre), Some(&post)), NO_PAIR, "{kind:?}");
+        }
     }
 }

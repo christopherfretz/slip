@@ -1,4 +1,4 @@
-//! Section 66 (`one_sided_derived`, ignorable) of a verify shard: binary and
+//! Section 68 (`one_sided_derived`, ignorable) of a verify shard: binary and
 //! JSON round-trips, ignorable framing, and every format invariant.
 
 use slip_model::container::{Reader, Writer};
@@ -91,6 +91,8 @@ fn verify_shard(
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
         one_sided_derived,
     }
 }
@@ -105,7 +107,7 @@ fn sample_section() -> OneSidedDerivedSection {
 }
 
 #[test]
-fn section_66_round_trips_binary_and_json() {
+fn section_68_round_trips_binary_and_json() {
     let s = verify_shard(1, 1, Some(sample_section()));
     let bytes = s.to_bytes();
     let decoded = Shard::from_bytes(&bytes).unwrap();
@@ -123,17 +125,17 @@ fn section_66_round_trips_binary_and_json() {
 }
 
 #[test]
-fn section_66_is_ignorable_and_absent_leaves_shard_unchanged() {
+fn section_68_is_ignorable_and_absent_leaves_shard_unchanged() {
     let with = verify_shard(1, 1, Some(sample_section()));
     let without = verify_shard(1, 1, None);
     let with_bytes = with.to_bytes();
     let r = Reader::open(&with_bytes, Shard::KIND, Shard::VERSION).unwrap();
     let ids: Vec<u64> = r.ids().collect();
-    assert!(ids.contains(&66), "expected section 66 in {ids:?}");
+    assert!(ids.contains(&68), "expected section 68 in {ids:?}");
 
-    // Stripping section 66 produces the exact shard without it.
+    // Stripping section 68 produces the exact shard without it.
     let mut w = Writer::new(Shard::KIND, Shard::VERSION);
-    for id in ids.into_iter().filter(|&id| id != 66) {
+    for id in ids.into_iter().filter(|&id| id != 68) {
         w.section(id, r.section(id).unwrap());
     }
     let stripped = w.finish();
@@ -142,7 +144,7 @@ fn section_66_is_ignorable_and_absent_leaves_shard_unchanged() {
 }
 
 #[test]
-fn section_66_shard_context_invariants() {
+fn section_68_shard_context_invariants() {
     let one = || {
         Some(OneSidedDerivedSection {
             entries: vec![entry(OneSidedSide::Pre, 1, b"/a.cpp", "A", b"/a.cpp", 1, 1)],
@@ -174,7 +176,7 @@ fn section_66_shard_context_invariants() {
 }
 
 #[test]
-fn section_66_entry_invariants() {
+fn section_68_entry_invariants() {
     let empty = verify_shard(1, 0, Some(OneSidedDerivedSection { entries: vec![] }));
     assert!(empty.validate().unwrap_err().contains("is empty"));
 
@@ -257,7 +259,7 @@ fn section_66_entry_invariants() {
     }
     let mut enc = Encoder::new();
     enc.count(1).uv(9).digest(&d(1)).bytes(b"/a.cpp").str("A").bytes(b"/a.cpp").uv(1).uv(1);
-    w.section(66, enc.as_bytes());
+    w.section(68, enc.as_bytes());
     let err = Shard::from_bytes(&w.finish()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Malformed);
 }

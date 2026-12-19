@@ -2222,6 +2222,78 @@ The observer is **verified** when there is no finding.
    exponential in the source. It is deterministic: it depends on the findings, the walks, the groups
    and the number of step 2r pairs only.
 
+   **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
+   finding whose key a walk has indeterminate names its *cause*: the
+   first cause the post-image's walk records for the key (`digest.md`
+   §2.5, §10 "Every cause is kept": the one the walk met first) when that
+   walk has the key indeterminate, else the pre-image's. The causes form
+   one closed set, the walk's own: a cause is printed as its class, a
+   space and, for every class but `error`, `collision`,
+   `undeclared_local` and `visibility_by_use`, its word: `unsupported
+   <word>`, `unaccounted <word>` or `pending <area>`, each word one of
+   the static words of `slip_digest` (`Cause`, `cause_word`), which this
+   step neither adds to nor renames. A finding neither walk has (inputs
+   that disagree, R5's last item) has no cause, and the report counts it
+   under `null`, never in another cause's row. The cause is informational:
+   no rule, state or verdict reads it. It goes in the shard's `causes`
+   section (`model.md` §8, id 66) for the listed findings (the verdict's
+   first `limit`), beside a `mismatch` verdict only.
+
+   **What was not waived** (WP-279). For an observer the tier refuses,
+   the `causes` section also lists, per `(rule, cause, kind)`, how many
+   findings (keys) each rule did not waive. Every rule is read over all
+   the findings, not only the first that failed, so the census says what
+   would still refuse once one rule is lifted:
+   - `r5`, once per precondition that fails, on every finding: `cause`
+     the counter (`digest.instantiated.unheld`,
+     `digest.operands.names.unclaimed`) or the sentinel cause, `kind` the
+     image (`pre`, `post`);
+   - each finding, then, under the first of R1, the inputs check, R2, R3
+     and R4 that it fails, in that order: `r1` for a finding of another
+     kind (`cause` its key's cause as above, else its finding kind; `kind`
+     its finding kind) or without a key (`cause` `no_key`); `inputs` for a
+     key another finding has (`duplicate_key`) or that neither walk has
+     indeterminate (`no_walk`); `r2` with the first cause of the image
+     whose unit kinds R2 refuses and those kinds joined by `+`, or with
+     kind `operands_beside_relaxed`; `r3` once under **each** cause of the
+     key, in either image, that R3 does not waive, with Kiln's key kind
+     word (the only rule under which one finding counts more than once);
+     `r4` with the key's cause and Kiln's key kind word;
+   - `inputs` per image, the keys its walk has indeterminate that no
+     finding has (`cause` `no_finding`, `kind` the image).
+   A walk that records no cause, or a key with no unit kind, is named
+   `no_cause` or `no_kind` (never in a consistent run). The census is
+   empty exactly when the tier waives the findings; it is pure, and
+   changes no verdict.
+
+   **Blame** (WP-287). Every determinate finding (any kind but
+   `indeterminate` and `derived_indeterminate`) of a `mismatch` names a
+   *class*: its kind, a space and either the reason step 3 names for a
+   kept attempt ("Why an attempt is unproven") or its *field*, the
+   first place where its two units differ:
+   - `no_pair`: the finding is not a `changed` or `derived_changed` with
+     a unit on each side (one side only, a name, a removal);
+   - `untraced`: no trace of the key's unit on one side (§6.1, the
+     traced keys), or no mark at or before the first differing byte;
+   - `declared_and_derived`: the key has a declared and a derived unit
+     on one side, so its trace is ambiguous;
+   - else the name of the trace's last section that starts at or before
+     the first byte where the two streams differ (a substitution unit's
+     `head`, `slots`, `rows`, `edges` or `attempt`, `digest.md` §2.5),
+     and without one the node of the trace's last mark at or before that
+     byte (a Clang node class, or the key kind of the unit's first mark).
+     Only the pre-image's trace is read, and only these names are used.
+   The traces are those of §6.1, over the traced keys, which add to the
+   located keys the keys of up to the first 256 `changed` and
+   `derived_changed` findings with a unit on each side; tracing changes
+   no digest, so the extra keys change no comparison. The shard's
+   `blame` section (`model.md` §8, id 67) has the classes of every
+   determinate finding (how many findings of each), and, for the listed
+   findings (the verdict's first `limit`), the field of each determinate
+   finding with a key and the reason of each kept attempt (a
+   `derived_changed` finding).
+   It is informational: no rule, state or verdict reads it.
+
 **Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
 emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
 for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
@@ -2288,9 +2360,14 @@ owned text in both images. At such an owned site a lost pre-image
 A gained `scoped == 4`, a gained `scoped == 3` and `scoped == 0` never
 pass. The `scoped == 1` hider conditions apply unchanged. These rules
 still require equality of the relaxed digest, including the selection
-rows in both images); or it is a string site accepted with a namespace rule in
-the declaration, equal non-empty `marks`, and every claim holding in both
-parses of this observer. If every site passes yet no site's strict payloads
+rows in both images); or it is a string site with equal non-empty `marks` and
+every claim holding in both parses of this observer, with or without a
+namespace rule (WP-285: no step of G-str's argument reads a rule; what the
+rule supplied in the migration is the claim's mapping, and a claim carries its
+own key). Without a namespace rule step 2r compares string sites alone: no set
+site passes (none is recorded), and no failed attempt is discharged through
+its selection (step 3: every unmatched attempt is a `derived_changed`
+finding, as with no context). If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
 `CompareError::RelaxedNoSiteDiff`. `Accepted::pattern` hashes `(class, key,
 frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
@@ -2424,6 +2501,39 @@ outer key is the same in both images or is itself proven, up the chain
 Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
 step 2r's context (`RelaxedContext`): a comparison without it keeps every
 unmatched attempt a finding.
+
+**Why an attempt is unproven** (WP-287). Each attempt the rule keeps as
+a finding names one reason, from a closed list of sixteen
+(`slip_verify::compare::UNPROVEN_REASONS`). The comparison works it out
+after the decision, reading the same records in the same order as the
+rule, and no rule, state or verdict reads it. It goes to the report
+only (step 5, "Blame"). The reason is the first that applies, over
+the key's unmatched digests, pre-image first:
+- `attempt/no-context`: the comparison has no step 2r context, or one
+  without a namespace rule (WP-285: string sites alone), so no
+  attempt is decided (not counted in `verify.relaxed.attempts_unproven`);
+- `attempt/not-attempt`: an unmatched unit of the key is not a failed
+  attempt;
+- `attempt/no-feed`: the image's walk records no places for the
+  unmatched digest;
+- the walk's own word for why the places prove nothing
+  (`slip_digest`'s attempt reasons, which this step neither adds to nor
+  renames): `place/incomplete` (Kiln's `PLACE_INCOMPLETE`),
+  `place/unswept` (an `unswept:*` site), `place/none` (no place),
+  `place/no-construct` (a specialisation's own entry),
+  `place/no-selection` (a row that records no selected function),
+  `place/no-holder-unit` (a holder without a unit the walk wrote),
+  `place/no-outer-unit` (an outer substitution without a unit the walk
+  wrote), `place/not-selection` (neither a selection attempt nor a
+  substitution place);
+- `attempt/no-holder`: the places have no holder and no outer key;
+- for the first holder whose units are not all equal and determinate:
+  `holder/indeterminate` when a unit of it is indeterminate,
+  `holder/string` when step 2r accepts it with a changed string site,
+  else `holder/differs`;
+- `outer/unproven`: every holder is the same, so an outer key
+  (`subst:<outer key>`, WP-391) is neither the same in both images nor
+  itself proven.
 
 Why one side only with a parent on both sides is always a difference
 that matters, never a removal to excuse: every binding of a name in an
@@ -2707,8 +2817,8 @@ row 1): a shard of another build is not "no note". Under the run's `--strict-nam
 accepted by step 2r (§4) with `Accepted.strings > 0` (recorded in shard
 section 45, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
 `name`, `count = Accepted.strings`), folded across `verified` and `mismatch`
-shards under the fold checks of §9.3 (namespace rule present and `OVLY` v2
-overlay with spans). For a claim kind 1 (spelled obligation) mark in step 2r,
+shards under the fold checks of §9.3 (an `OVLY` v2 overlay with spans; since
+WP-285 with or without a namespace rule). For a claim kind 1 (spelled obligation) mark in step 2r,
 the claim holds in an observer iff it holds in **both** parses of that same
 observer: *post*, the obligation is in this parse's `held` (§10.2); *pre*, the
 step-4 parse has at least one resolved written reference whose whole written
@@ -2723,12 +2833,44 @@ space, ownership has no effect there). When the range is a body range (tier
 `PpRecord::expansions_of`), each through Kiln's `Origin::Body` of an
 expansion of that definition: an expansion whose copy of the name is not a
 resolved reference with `K` (it is stringised only, or names another entity)
-keeps the claim from holding. The exact-range check is one-sided:
-*pre* requires an exact single-name range, while *post* uses §10.2's `held`
-(any answering reference ending at `hi`), so extra tokens before the name in
-the post range are caught on the substituted copy by `stream'` equality. Under
-`--strict-strings` (§7.1) each such pair is a finding of kind
-`strings_changed`, ranked with `names_changed`.
+keeps the claim from holding. Under a namespace rule the exact-range check is
+one-sided: *pre* requires an exact single-name range, while *post* uses
+§10.2's `held` (any answering reference ending at `hi`), so extra tokens before
+the name in the post range are caught on the substituted copy by `stream'`
+equality, and a qualifier is the rule's mapping. **Without a namespace rule**
+(WP-285) both sides also need the range to be exactly one name: every name
+Kiln records that answers it (§10.2 rule 1: it ends at `hi` and starts at or
+after `lo`) starts at `lo`, and at least one does
+(`slip_digest::spelling::exact_name_claims`, on each side's range). So no
+token beside the name (a qualifier, an elaborated-type keyword such as
+`struct`) is inside a mark, and a hand-built edit set cannot add one to or
+drop one from the literal. A **qualified reference** (`::f`, `n::f`) inside
+a stringized argument is not widened here: the pre claim still needs its
+whole written range, and a rename edits the name alone, so its literal
+stays strict and the holder is `changed` (fail closed). That refusal is
+counted apart: the job counts the pre-image's string sites a mark of such a
+claim reaches (`slip_digest::spelling::qualified_name_claims`: the claim's
+pre range is exactly the name of a resolved reference whose whole written
+range starts before it, and the claim does not hold) as
+`verify.strings.qualified_name` (§7.2), and a not accepted observer with it
+has the reason `string_qualified_name` (§7.4). Under `--strict-strings` (§7.1) each such pair is a
+finding of kind `strings_changed`, ranked with `names_changed`. Without a
+namespace rule the observer is accepted by outcome at best, never strict
+(§7.4 `strings_changed`).
+
+**Trusted base for every consumer** (WP-285). The string arm of step 2r, the
+claim checks above (`check_pre_string_claims`, `exact_name_claims` and the
+spelling check's `held`) and `slip_digest::relax_str` (conditions 1 to 5)
+are trusted for `slip rename`, `slip check` and every transform, not only
+under a namespace rule. Kiln's `Origin::Made { Stringize }` and `Origin::Arg`
+records, `PpRecord::made`, the regrouped flag, the spelling locations of the
+argument's tokens and of the literal's pieces, `PpRecord::expansions_of` and
+the written-reference rows are trusted inputs for every consumer: Slip
+decides no stringization itself and lexes nothing. The jobs of a run whose
+overlay has a markable span parse with `written` and `pp_record` on, on both
+sides. G-pat and G-dep stay behind the namespace rule: without one no set site
+is recorded, step 2r accepts none, and the fold refuses a shard with one
+(§9.3).
 
 ## 5. The verify job
 
@@ -3806,7 +3948,8 @@ from the chain and not from `file`.
 
 **When they are made.** The pre-image's names, traces and causes are taken
 while the parse of step 4 is in memory, after the comparison (which needs
-no syntax tree) has said which keys are wanted. The post-image's need its
+no syntax tree) has said which keys are wanted (the traced keys, `traced`
+below, which add the keys step 5's blame reads, WP-287). The post-image's need its
 syntax tree again: step 6 parses the post-image a second time, digests it
 as step 1 did with detail `none`, checks guard G3 (§5.3), and takes its
 names, traces and causes. With `locate` 0 there is no second parse and no
@@ -3833,6 +3976,13 @@ impl Side { pub fn tu(&self) -> &Digest; pub fn unstable(&self) -> u64; pub fn p
 pub fn take(input: &Input<'_>, rules: &RuleTable, keys: &[Digest]) -> Side;
 /// The keys of the first `locate` findings, sorted, no duplicates.
 pub fn wanted(findings: &[Finding], locate: usize) -> Vec<Digest>;
+/// The keys both images trace (WP-287): `wanted` over the first `limit` of the
+/// comparison's findings and, when `locate` is not 0, the keys of the first
+/// `BLAME_KEYS` (256) `changed` and `derived_changed` findings with `pre` and `post`.
+pub fn traced(findings: &[Finding], limit: usize, locate: usize) -> Vec<Digest>;
+/// The field of a finding (§4 step 5 "Blame"): `no_pair`, `untraced`,
+/// `declared_and_derived`, a section name or a mark's node.
+pub fn field(f: &Finding, pre: Option<&Side>, post: Option<&Side>) -> &'static str;
 /// Fills `name` and `location` of the first `locate` findings; changes no other field.
 pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &Side);
 /// `verify.traces.unstable` and `verify.traces.panicked` (§7.2) of the two sides.
@@ -3872,7 +4022,10 @@ The run has the verdict:
 
 - **verified**: at least one observer was selected, and every selected
   observer is `verified` or `unchanged`;
-- **not verified**: some observer is `mismatch` or `not_parsed`;
+- **not verified**: some observer is `mismatch` or `not_parsed`; or,
+  without a namespace rule, step 2r accepted a changed string literal in
+  some `verified` or `mismatch` observer (§7.4 `strings_changed`,
+  WP-285: it is accepted by outcome, never strictly);
 - **incomplete**: neither of those. A run over no observer is incomplete:
   nothing was checked.
 
@@ -3915,17 +4068,28 @@ only when it applies.
   "findings": { "total": <n>, "listed": <n>, "groups": [ <FindingGroup>, … ] },
   "not_verified": [ { "observer": <id>, "main": <path>, "state": <state>, "message": <str>,
                       "findings": <n>, "indeterminate": <n>, "listed": <n>,
-                      "nominations": <n> /* only when not 0; WP-250 */ }, … ],
+                      "nominations": <n> /* only when not 0; WP-250 */,
+                      "not_waived": [ <NotWaived>, … ] /* only when not empty; WP-279 */,
+                      "classes": [ { "class": <str>, "keys": <n> }, … ] /* only when not empty; WP-287 */,
+                      "overlay_read": <bool> /* only when known; WP-287 */ }, … ],
   "exemptions": [ { "list": "changed" | "created" | "removed", "key": <id>, "observers": <n> }, … ],
   "names_changed": { "total": <n>, "listed": [ <NameNote>, … ] },     only with a note
   "strings": { "changed": <n>, "markers": <n>, "listed": [ <StringNote>, … ] },   only with a string note (WP-188)
   "unmarked_invalid": { "observers": <n>, "declarations": <n> },      only when > 0 (WP-136)
   "verified_by_outcome": [ <ByOutcome>, … ],                         only when not empty (WP-342)
+  "causes": [ { "cause": <str or null>, "groups": <n>, "observers": <n>,
+                "pre_equals_post": <n> }, … ],                        only with an indeterminate group (WP-279)
+  "not_waived": [ { "rule": <str>, "cause": <str>, "kind": <str>,
+                    "observers": <n>, "keys": <n> }, … ],              only when not empty (WP-279)
+  "classes": [ { "class": <str>, "observers": <n>, "keys": <n> }, … ],  only when not empty (WP-287)
+  "overlay_read": [ { "state": <state>, "read": <n>, "not_read": <n> }, … ],  only with an overlay (WP-287)
   "identical": { "unchanged": <n>, "rule_matched": <n>,              Rule U (§5.5): only when one of
                  "verify.unchanged.walks_differ": <n>,                the first two is not 0
                  "walks_differ": [ <main path>, … ] },
   "run": <path of the run record>
 }
+
+NotWaived    := { "rule": <str>, "cause": <str>, "kind": <str>, "keys": <n> }
 
 ByOutcome    := { "observer": <id>, "main": <path>, "keys": <n>,
                   "waived": [ { "cause": <str>, "kind": <str>, "keys": <n> }, … ],
@@ -3934,7 +4098,10 @@ ByOutcome    := { "observer": <id>, "main": <path>, "keys": <n>,
 FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
                   "file": <path>, "pre": <id or null>, "post": <id or null>,
-                  "where": <Where of spec/model.md §10, or null> }
+                  "where": <Where of spec/model.md §10, or null>,
+                  "cause": <str or null> /* indeterminate and derived_indeterminate only; WP-279 */,
+                  "field": <str> /* only when its shard names one; WP-287 */,
+                  "reason": <str> /* only when its shard names one; WP-287 */ }
 
 NameNote     := { "key": <id>, "name": <str>, "file": <path>, "observers": <n>,
                   "first": <main file of the first of them in plan order> }
@@ -3980,6 +4147,38 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `derived_indeterminate`, or whose `verify.outcome.waived` is not the
   section's `keys`, or that has the counter without the section, is not
   believed: the observer is `failed` (§7).
+- `cause`, `causes` and `not_waived` (WP-279, §4 step 5 "Causes" and
+  "What was not waived"): an `indeterminate` or `derived_indeterminate`
+  group has `cause`, the cause the shard of its shown finding (the one
+  whose `file` and `name` the group gives) names for it, `null` when the
+  shard's `causes` section does not name one. `causes` has one row per
+  cause of those groups, `null` included (the residue no walk names is
+  counted, never folded into another row): how many groups, how many
+  observers list a finding of the cause, and how many of the groups have
+  `pre` equal to `post`; sorted by `groups` descending, then by cause
+  (`null` first). A refused observer's `not_verified` entry has its
+  shard's `not_waived`, and the run's `not_waived` sums them by `(rule,
+  cause, kind)`, in that order: `observers` counts the observers, `keys`
+  adds their `keys`. None of them reaches a state, a count or the
+  verdict.
+- `field`, `reason`, `classes` and `overlay_read` (WP-287, §4 step 5
+  "Blame"): a group has `field` and `reason` when the `blame` section of
+  the shard of its shown finding names them for that finding (`reason`
+  for a kept attempt only). `classes` has one row per class of the
+  `blame` sections, by class: `observers` counts the observers whose
+  section has it, `keys` adds their findings of it (listed or not); a
+  `not_verified` entry has its own shard's classes. `overlay_read` says,
+  per state of §7 in the table's order (a state with no such observer
+  left out), how many observers' graded image read a file of the overlay
+  and how many did not: an image read one when one of its shard's
+  `inputs` is a file of the overlay by path, or, when the run was given
+  file identities (device and file number, as for `unchanged`), has the
+  identity of one. A verify shard is the graded image of
+  an observer with one; an `unchanged` observer's is its map shard. An
+  observer whose shard has no `inputs` is counted in neither. A
+  `not_verified` entry has the observer's own `overlay_read`. Present
+  only in a run with an overlay. None of them reaches a state, a count or
+  the verdict.
 - `exemptions` has one entry for every key of every list of `Declared`,
   in the order `changed`, `created`, `removed` and then by key, with the
   number of observers whose verdict has the key in `used`. A verdict's
@@ -4029,11 +4228,18 @@ finding <kind> <key, first 16 digits> observers <n> <name>          at most 100 
                                                  (under --strict-names, `finding names_changed …`
                                                  and its `first` line, after the other groups)
   first <main file>
+  cause <cause>                                  an indeterminate group with a cause (WP-279)
+  field <field>                                  a group with a field (WP-287)
+  reason <reason>                                a group with a reason (WP-287)
   says <sentence>                                for derived_only_pre and derived_only_post only
                                                  (WP-155; spec/landed/verify/WP-155.md §3)
   pre  <file>:<line>:<column> <node> <what>      the two `where` lines only if it has one;
   post <file>:<line>:<column> <node> <what>      a site with an empty file prints `-`
 findings <total> total, <listed> listed, <groups> group(s)
+cause <cause or -> groups <n> observers <n> pre_equals_post <n>    each row of `causes` (WP-279)
+not_waived <rule> <cause> <kind> observers <n> keys <n>             each entry of `not_waived` (WP-279)
+class <class> observers <n> keys <n>             each row of `classes` (WP-287)
+overlay_read <state> read <n> not_read <n>       each row of `overlay_read` (WP-287)
 exemption <list> <key, first 16 digits> observers <n>
 note: name-derived string changed: <name> @ <file>   per noted key, at most 100, in report order
 note: <n> more (see the report)                  when more than 100
@@ -4076,7 +4282,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |
 | `verify.reparsed` | parses after the first: 0, 1 (the pre-image) or 2 (and the post-image again) |
-| `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1); present only when not 0 |
+| `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1; the traced keys, which include the keys step 5's blame reads, WP-287); present only when not 0 |
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
@@ -4090,6 +4296,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
+| `verify.strings.qualified_name` | without a namespace rule, the pre-image's string sites with a mark whose claim's pre range is exactly the name of a reference written qualified (`::f`, `n::f`) and does not hold (§4.4, WP-285): the reason `string_qualified_name` of §7.4; only when not 0 |
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
@@ -4162,6 +4369,121 @@ empty message.
 
 `add` keeps the findings of a shard and drops the shard; a report over
 4000 observers of 64 findings each holds a quarter of a million findings.
+
+### 7.4 Acceptance
+
+`Report::acceptance` (WP-284, `slip_verify::run::acceptance`, trusted
+base) is the one acceptance result every consumer reads: `slip rename`,
+`slip check` (the script form), `apply` through the stored result
+(`edits.md` §8.5), and the migration (§10.5, whose verdicts are a
+projection of it with the migration's own reasons added). No consumer
+decides a tier of its own, and none passes a policy: accepted by outcome
+is the acceptance; `strict` and `by_outcome` are labels of an accepted
+observer, counted apart, never a requirement. The result is computed
+from the fields the report holds; an observer's state (§7) and the run's
+verdict (`Report::verdict`) do not change (the verdict's own rule for a
+changed string literal without a namespace rule is §7's).
+
+Per observer, in plan order, a **tier** with its **reasons**:
+
+- `by_outcome`: the observer is in the outcome set: a `mismatch` in the
+  tier of §4 step 5, or an observer whose unwitnessed pattern sites the
+  closed world waives (§9.3), both as `outcome_observers` gives them (none
+  when the comparison requested the closed world and it is not complete).
+- `by_outcome` also: a `verified` observer in which, without a namespace
+  rule, step 2r accepted a changed string literal (§4.4; WP-285), with the
+  reason `strings_changed`.
+- `strict`: `verified` or `unchanged`, no unwitnessed pattern site (C1: an
+  unwitnessed site is never strict; a waived one is `by_outcome`, an
+  unwaived one `not_accepted` with `pattern_residue`), and, without a
+  namespace rule, no changed string literal accepted.
+- `not_accepted`: every other observer.
+
+The reasons, a closed list, each once, in this order: `finding` (kind,
+n: the findings by kind of a `mismatch` outside the tier), `notes` (n:
+strict findings from notes, `--strict-names`, `--strict-strings`),
+`tier_rule` (the rule of `verify.outcome.refused.<rule>`, §7.2),
+`coverage` (the state, for `not_parsed`, `unverifiable`, `never_parsed`,
+`failed`), `residue` (the observer read a residue file, §10.2: no other
+reason then), `strings_changed` (n: without a namespace rule, the changed
+string literals step 2r accepted in the observer, the sum of
+`Accepted.strings`; listed in every tier, and it keeps the observer from
+`strict`), `string_qualified_name` (sites: of a `not_accepted` observer
+without a namespace rule, `verify.strings.qualified_name`, §7.2: string
+sites kept strict because a mark is the name of a qualified reference, which
+G-str does not accept, §4.4; the findings they cause are listed under
+`finding` as well), `pattern_residue` (sites: unwaived unwitnessed pattern
+sites); then the reasons that bar the run and leave the tier as the
+comparison gave it: `stale` (rule, §9.2), `spelling` (obligation: the
+first observer in plan order that failed it, §10.3) and
+`ownership_pending` (§9.3).
+
+**Why a changed string is never strict** (WP-285). G-str (§4.4) proves that
+the only difference at the site is the spelling of a name whose change is
+declared, inside a string the source writes as "the spelling of this
+argument". It does not prove that no program reads that string: with
+`#define REG(fn) (fn, register_fn(#fn, &fn))` a registry keyed by the
+stringized name and a later `lookup("old_name")` change behaviour, and no
+comparison sees it (§8). Under a namespace rule the migration's own tiers
+and reports decide (the string notes are listed as before, nothing else
+changes). Without one the observer is accepted by outcome with the reason
+`strings_changed`, and the run's strict verdict is not `verified` (§7: a
+`strings_changed` observer makes `Report::verdict` `not_verified`, as an
+unwitnessed pattern site does), so the run is accepted by outcome, every
+changed literal listed (`rename` and `check` print the `note: stringised
+argument changed` lines after the `tier` and `identical:` lines). A run
+with a `string_qualified_name` observer prints one line after them,
+`note: stringised qualified name refused: sites <n>, observers <n>`, and the
+JSON report's `not_verified` entry of such an observer has
+`string_qualified_name` (its sites).
+
+The **run** tier: `strict` when the verdict is `verified`; else
+`by_outcome` when no observer is `not_accepted` and no run reason
+applies; else `not_accepted`. The run reasons, a closed list in this
+order (`RunReason` of `edits.md` §8.5):
+
+| Reason | When |
+|---|---|
+| `no_observer` | no observer is `strict` or `by_outcome` (C4: a run whose every observer is `by_outcome` has one) |
+| `partial` | fewer observers selected than the plan has |
+| `stale` | a stale pair (§9.2) |
+| `spelling` | an obligation did not pass (§10.3) |
+| `kept_rejected` | a kept key the run rejects (§9.2) |
+| `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
+| `ownership_pending` | an observer's ownership is pending (§9.3) |
+| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
+| `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
+
+A `strict` run may list a reason (`partial`, `pattern_residue`): the
+strict verdict is `Report::verdict`'s, and the stored result keeps its
+own rows for them (`edits.md` §8.5). Nothing here widens what R1 to R5
+accept: the outcome set is §4 step 5's, and the closed-world waiver
+§9.3's.
+
+`rename` and `check` print one line after `verify:`:
+
+```
+tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …]
+```
+
+```rust
+pub enum Tier { Strict, ByOutcome, NotAccepted }
+pub enum Reason { Finding { kind: FindingKind, n: u64 }, Notes { n: u64 }, TierRule { rule: String },
+                  Coverage { state: State }, Residue, Stale { rule: u64 }, Spelling { obligation: u64 },
+                  OwnershipPending, PatternResidue { sites: u64 }, StringsChanged { n: u64 },
+                  StringQualifiedName { sites: u64 } }
+pub struct ObserverAcceptance { pub position: u64, pub observer: Digest, pub main: Vec<u8>,
+                                pub state: State, pub tier: Tier, pub reasons: Vec<Reason> }
+pub struct Acceptance { pub run: Tier, pub observers: Vec<ObserverAcceptance>,
+                        pub reasons: Vec<RunReason> }
+impl Acceptance {
+    pub fn counts(&self) -> [u64; 3];          // per tier, in Tier's order
+    pub fn mismatch_by_outcome(&self) -> u64;  // the result's tally.by_outcome
+    pub fn tier_line(&self) -> String;
+    pub fn to_json(&self) -> slip_model::json::Value;
+}
+impl Report { pub fn acceptance(&self) -> Acceptance; }
+```
 
 ## 8. What this does not show
 
@@ -4345,7 +4667,9 @@ empty message.
   in the tree form), never silently `verified`. Specialisations made
   only outside the run remain outside verification, like any template
   instantiation.
-- **Stringised macro arguments read at run time** (WP-188). G-str (§4.4,
+- **Stringised macro arguments read at run time** (WP-188; without a
+  namespace rule WP-285: such an observer is accepted by outcome with
+  `strings_changed`, never strict, §7.4). G-str (§4.4,
   `digest.md` §9) shows that outside the marked runs (including every separator
   next to or between marked runs), a stringised argument literal is
   byte-for-byte what it was, and inside each marked run the pre-image bytes
@@ -5139,9 +5463,10 @@ round 2: per how, the rows and `named_more` add up to the sum of the
 `kept_unfit`, there are no more rows than its count), an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
 rules, one whose `relaxed` section (section 45, `model.md` §8.11, WP-187)
-contains an entry with both `changed` empty and `strings == 0`, is present when
-the declaration has no namespace rule (neither changed set sites nor
-`strings > 0` are accepted without a namespace rule), has any non-empty
+contains an entry with both `changed` empty and `strings == 0`, has any
+non-empty `changed` when the declaration has no namespace rule (changed set
+sites are accepted only under one; `strings > 0` is accepted without one
+since WP-285), has any non-empty
 `changed` without a namespace rule having a non-zero count in the shard's
 `rule_use`, or has any `strings > 0` when the image is not an overlay with
 spans, and one whose `spellings`
@@ -5332,7 +5657,8 @@ When comparison used the premise, `observers.strict_verified` counts
 strictly verified observers after accounting for pattern residue and
 missing coverage. The comparison-state counts of §7.1 are unchanged.
 For a closed-world plan, `outcome_verdict` is `verified`,
-`verified_by_outcome` or `not_verified`. The outcome tier still needs
+`verified_by_outcome` or `not_verified`: the run tier of §7.4 (`strict`,
+`by_outcome`, `not_accepted`). The outcome tier still needs
 the run-wide agreement, ownership and spelling checks to pass.
 When any selected observer could not be compared, a run that used the
 closed-world comparison reports a run-wide failure.
@@ -6046,6 +6372,11 @@ for the accepted tiers. Report residue as `unverified` with reason
 `residue` even when other failures also apply.
 The existing comparison states, findings and harness observer lists keep
 their existing meaning.
+
+The tier of each row is §7.4's (WP-284): a row is `verified_by_outcome`
+exactly when its observer's §7.4 tier is `by_outcome`, and a row whose
+§7.4 reasons hold `pattern_residue` has the reason `pattern_residue`; the
+reasons below are the migration's own, added to that one result.
 
 A changed observer can earn `verified` only with a strict local pass and
 `verified_by_outcome` only by passing the existing outcome rules, with all

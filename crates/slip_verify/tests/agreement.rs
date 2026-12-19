@@ -675,7 +675,8 @@ fn s9_4_s10_5_report_golden() {
 }
 
 // §9.4: the members, in their place. `overlay` after `image` (which is
-// `[]`); `agreement` and `spellings` after `exemptions`, before `run`.
+// `[]`); `agreement` and `spellings` after `exemptions`, before `run`;
+// §7.1 `overlay_read` (WP-287) between them, in a run with an overlay.
 #[test]
 fn s9_4_member_order() {
     let j = m2_report().to_json();
@@ -701,6 +702,7 @@ fn s9_4_member_order() {
             "findings",
             "not_verified",
             "exemptions",
+            "overlay_read",
             "agreement",
             "spellings",
             "run"
@@ -1292,6 +1294,8 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
         one_sided_derived: None,
     }
 }
