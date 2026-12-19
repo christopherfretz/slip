@@ -661,16 +661,19 @@ fn pair_edit(
     })
 }
 
-struct WrittenNomination {
-    names: Vec<Symbol>,
-    rooted: bool,
-    whole: FileRange,
+pub(super) struct WrittenNomination {
+    pub(super) names: Vec<Symbol>,
+    pub(super) rooted: bool,
+    pub(super) whole: FileRange,
     leader: FileRange,
 }
 
 /// The written path and its common tier-0 edit range. Contiguous names can
 /// be replaced without removing text such as comments between components.
-fn written_nomination(unit: &Unit<'_>, terminal: WrittenRefId) -> Option<WrittenNomination> {
+pub(super) fn written_nomination(
+    unit: &Unit<'_>,
+    terminal: WrittenRefId,
+) -> Option<WrittenNomination> {
     let ast = unit.ast();
     let refs = &ast.written_refs;
     let mut current = terminal;
