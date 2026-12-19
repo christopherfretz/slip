@@ -788,3 +788,266 @@ fn wp277_the_error_limit_switch_lifts_the_limit() {
         run_src(&test_root("wp277-limit-zero-off"), &files, &[("SLIP_FORCE_ERROR_LIMIT", "0")]);
     assert!(get_field(&off, "forced").is_none(), "{off:?}");
 }
+
+/// A run as the harness takes it: `migrate run` with `--declared` over
+/// `files` in a fresh root (each owned, or read-only when named in
+/// `readonly`; `units` the commands, in order), then the final verify of
+/// its image (a clean parse of the same commands, the run's overlay, round
+/// 1 over the run's units).
+struct HarnessRun {
+    summary: Value,
+    patch: String,
+    report: Value,
+}
+
+impl HarnessRun {
+    fn rounds(&self) -> &[Value] {
+        get_field(&self.summary, "rounds").and_then(Value::as_array).unwrap()
+    }
+
+    /// The final verify found nothing that fails the run: verified, and no
+    /// failed spelling obligation.
+    fn assert_final_verified(&self, tag: &str) {
+        wp343_verified(tag, &self.report, &self.patch);
+        assert_eq!(get_field(&self.report, "run_wide_failure"), Some(&Value::Bool(false)));
+        let spellings = get_field(&self.report, "spellings").unwrap();
+        let failed = get_field(spellings, "failed").and_then(Value::as_array);
+        assert!(failed.is_none_or(|f| f.is_empty()), "{tag}: {spellings:?}");
+    }
+}
+
+fn harness_run(
+    tag: &str,
+    files: &[(&str, &str)],
+    readonly: &[&str],
+    units: &[&str],
+    env: &[(&str, &str)],
+) -> HarnessRun {
+    let root = test_root(tag);
+    let mut scope = Vec::new();
+    for (name, text) in files {
+        fs::write(root.join(name), text).unwrap();
+        let flag = if readonly.contains(name) { "--readonly" } else { "--owned" };
+        scope.extend([OsString::from(flag), root.join(name).into()]);
+    }
+    let policy = root.join("policy");
+    fs::write(&policy, "").unwrap();
+    let cdb = write_cdb(&root, oracle::oracle().as_command_word(), units);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    args.extend(os(&["--closed-world", "--placement-assumptions"]));
+    args.extend(scope.iter().cloned());
+    for (flag, path) in [
+        ("--db", cdb.clone()),
+        ("--policy", policy),
+        ("--store", root.join("store")),
+        ("--summary", root.join("summary.json")),
+        ("--patch", root.join("final.patch")),
+        ("--vfs", root.join("vfs.json")),
+        ("--declared", root.join("declared.decl")),
+    ] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, out, err) = run_slip_envs(&args, Some("1"), env);
+    assert_eq!(code, 0, "{tag}: {out}\n{err}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+
+    let verify_store = root.join("verify-store");
+    let mut args = os(&["parse", "-j", "1"]);
+    args.extend([OsString::from("--db"), cdb.into()]);
+    args.extend([OsString::from("--store"), verify_store.clone().into()]);
+    args.extend(scope);
+    let (code, out, err) = run_slip_env(&args, None);
+    assert_eq!(code, 0, "{tag}: parse: {out}\n{err}");
+    let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).unwrap().trim().to_owned();
+    let overlay = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
+    wp343_publish_overlay(&root.join("store"), &verify_store, &overlay);
+    let Some(Value::Array(units)) = get_field(&summary, "units") else { panic!("{tag}: units") };
+    let ids: Vec<_> = units.iter().map(|u| get_str(u, "observer").unwrap()).collect();
+    let selection = root.join("verify-observers");
+    fs::write(&selection, ids.join("\n")).unwrap();
+    let report_path = root.join("verify-report.json");
+    let mut args = os(&["verify", "--round", "1", "--findings", "1000", "-j", "1"]);
+    args.extend(["--plan".into(), plan.into(), "--overlay".into(), overlay.to_string().into()]);
+    for (flag, path) in [
+        ("--store", verify_store),
+        ("--declared", root.join("declared.decl")),
+        ("--harness-selection", selection),
+        ("--report", report_path.clone()),
+    ] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
+    let report = json::parse(&fs::read(&report_path).unwrap()).unwrap();
+    HarnessRun { summary, patch, report }
+}
+
+/// The using-declaration shape of the WP-277 (1b)/(1c) fixtures: a
+/// function template's `using ::legacy::hash_value;` names an overload set
+/// (a template here, a non-template overload for `APInt` in `apint.h`) and
+/// the call after it finds the overload by the argument's type.
+const USING_HASHING: &str = "#pragma once\nnamespace legacy {\n\
+    class hash_code {\npublic:\n  unsigned long v;\n  hash_code(unsigned long x) : v(x) {}\n};\n\
+    template <typename T> hash_code hash_value(const T *ptr);\n\
+    namespace detail {\n\
+    template <typename T> unsigned long get_hashable_data(const T &value) {\n\
+      using ::legacy::hash_value;\n  return hash_value(value).v;\n}\n\
+    } // namespace detail\n\
+    template <typename T> unsigned long hash_combine(const T &v) {\n\
+      return detail::get_hashable_data(v);\n}\n\
+    template <typename T> hash_code hash_value(const T *ptr) {\n\
+      return hash_code(static_cast<unsigned long>(sizeof(ptr)));\n}\n\
+    } // namespace legacy\n";
+
+const USING_APINT: &str = "#pragma once\nnamespace legacy {\nclass hash_code;\n\
+    class APInt {\npublic:\n  int v;\n};\nhash_code hash_value(const APInt &);\n\
+    } // namespace legacy\n";
+
+const USING_B: &str = "#include \"hashing.h\"\nunsigned long use_b() {\n  int i = 0;\n\
+    const int *p = &i;\n  return legacy::hash_combine(p);\n}\n";
+
+/// WP-277 (1b): every overload moves (the `APInt` one is defined in an
+/// owned file), but the readers see different overload sets at the
+/// using-declaration (b.cpp sees the template only, a.cpp both). The
+/// declaration names the set, not one declaration of it, so its anchor
+/// takes no key: one round writes `using ::acme::hash_value;` and the
+/// final verify finds no failed obligation. Keyed by the entity each
+/// reader saw, b.cpp's slot failed the run.
+#[test]
+fn wp277_a_using_declaration_of_an_overload_set_is_spelled_without_a_key() {
+    let a = "#include \"apint.h\"\n#include \"hashing.h\"\nnamespace legacy {\n\
+             hash_code hash_value(const APInt &a) { return hash_code(static_cast<unsigned long>(a.v)); }\n\
+             } // namespace legacy\nunsigned long use_a() {\n  legacy::APInt x{1};\n\
+             return legacy::hash_combine(x);\n}\n";
+    let files =
+        [("apint.h", USING_APINT), ("hashing.h", USING_HASHING), ("a.cpp", a), ("b.cpp", USING_B)];
+    for (tag, env) in [("wp277-1b-forced", STEP2), ("wp277-1b-unforced", &[][..])] {
+        let run = harness_run(tag, &files, &[], &["a.cpp", "b.cpp"], env);
+        let moved = run
+            .patch
+            .lines()
+            .any(|l| l.strip_prefix('+').map(str::trim) == Some("using ::acme::hash_value;"));
+        assert!(moved, "{tag}: {}", run.patch);
+        assert_eq!(run.rounds().len(), 1, "{tag}: {:?}", run.summary);
+        assert_eq!(get_u64(&run.rounds()[0], "pins_added"), Some(0), "{tag}");
+        run.assert_final_verified(tag);
+    }
+}
+
+/// WP-277 (1b), the twin: the `APInt` overload is declared read-only, so it
+/// stays in `legacy` while the template moves: the set changed. The keyless
+/// anchor writes nothing new here (the forced site is the split of the
+/// set); verify's comparison still refutes it by `changed` on the unit
+/// that uses the set, the site is stepped down, refused and pinned, and the
+/// final image verifies.
+#[test]
+fn wp277_a_using_declaration_whose_set_changed_is_still_refuted() {
+    let a = "#include \"apint.h\"\n#include \"hashing.h\"\nunsigned long use_a() {\n\
+             legacy::APInt x{1};\n  return legacy::hash_combine(x);\n}\n";
+    let files =
+        [("apint.h", USING_APINT), ("hashing.h", USING_HASHING), ("a.cpp", a), ("b.cpp", USING_B)];
+    let tag = "wp277-1b-changed";
+    let run = harness_run(tag, &files, &["apint.h"], &["a.cpp", "b.cpp"], STEP2);
+    let first = get_field(&run.rounds()[0], "forced").unwrap();
+    let sites = get_field(first, "sites").and_then(Value::as_array).unwrap();
+    let split: Vec<_> =
+        sites.iter().filter(|s| get_str(s, "class") == Some("found_split")).collect();
+    assert_eq!(split.len(), 1, "{first:?}");
+    assert_eq!(get_str(split[0], "outcome"), Some("refuted"), "{first:?}");
+    let by = get_field(split[0], "blamed_by").unwrap();
+    assert_eq!((get_str(by, "by"), get_str(by, "kind")), (Some("finding"), Some("changed")));
+    assert_eq!(get_u64(first, "readers_blamed_from_spelling"), Some(0), "{first:?}");
+    let refused = run.rounds().iter().any(|r| {
+        let forced = get_field(r, "forced").unwrap();
+        get_field(forced, "refusals_by_rung")
+            .and_then(|m| get_u64(m, "at_step_2:found_split"))
+            .is_some_and(|n| n >= 1)
+    });
+    assert!(refused, "{:?}", run.summary);
+    assert!(run.patch.contains("using ::legacy::hash_value;"), "{}", run.patch);
+    run.assert_final_verified(tag);
+}
+
+/// The divergent-call shape of WP-277 (1c): the template's qualified call
+/// `legacy::pick(1)` resolves to `pick(int)` in a.cpp (which sees
+/// `extra.h`) and to `pick(long)` in b.cpp, and both move. Each reader's
+/// spelling obligation at the call is keyed by what it saw, so each fails
+/// the other's slot: the final verify fails such an image, whatever D-1
+/// says of the site.
+const PICK_EXTRA: &str = "#pragma once\nnamespace legacy {\nclass code;\ncode pick(int);\n\
+    } // namespace legacy\n";
+
+const PICK: &str = "#pragma once\nnamespace legacy {\nclass code {\npublic:\n\
+    unsigned long v;\n  code(unsigned long x) : v(x) {}\n};\ncode pick(long);\n\
+    template <typename T> unsigned long combine(const T &) {\n  return legacy::pick(1).v;\n}\n\
+    } // namespace legacy\n";
+
+const PICK_A: &str = "#include \"extra.h\"\n#include \"pick.h\"\nnamespace legacy {\n\
+    code pick(int) { return code(1); }\ncode pick(long) { return code(2); }\n\
+    } // namespace legacy\nunsigned long use_a() { return legacy::combine(1); }\n";
+
+const PICK_B: &str = "#include \"pick.h\"\nunsigned long use_b() { return legacy::combine(2); }\n";
+
+/// WP-277 (1c): a failed spelling obligation comes back to the gate. Forced,
+/// the divergent site at the call is refuted by the obligation
+/// (`blamed_by.by: spelling_obligation`, `readers_blamed_from_spelling`)
+/// and steps down until it is refused and pinned; the last image keeps
+/// `legacy::pick` and the final verify finds no failed obligation. Without
+/// the feedback the gate accepted the first image and the final verify
+/// failed the run.
+#[test]
+fn wp277_a_failed_spelling_obligation_refutes_its_forced_site() {
+    let files = [("extra.h", PICK_EXTRA), ("pick.h", PICK), ("a.cpp", PICK_A), ("b.cpp", PICK_B)];
+    let tag = "wp277-1c-forced";
+    let run = harness_run(tag, &files, &[], &["a.cpp", "b.cpp"], STEP2);
+    let first = get_field(&run.rounds()[0], "forced").unwrap();
+    let sites = get_field(first, "sites").and_then(Value::as_array).unwrap();
+    let divergent: Vec<_> =
+        sites.iter().filter(|s| get_str(s, "class") == Some("divergent")).collect();
+    assert_eq!(divergent.len(), 1, "{first:?}");
+    assert_eq!(get_str(divergent[0], "outcome"), Some("refuted"), "{first:?}");
+    let by = get_field(divergent[0], "blamed_by").unwrap();
+    assert_eq!(get_str(by, "by"), Some("spelling_obligation"), "{first:?}");
+    assert!(get_u64(first, "readers_blamed_from_spelling").unwrap() >= 1, "{first:?}");
+    let rejected = get_field(&run.rounds()[0], "publication")
+        .and_then(|g| get_field(g, "rejected"))
+        .and_then(Value::as_array)
+        .unwrap();
+    let by_spelling = rejected.iter().find(|r| get_str(r, "blamed_from") == Some("spelling"));
+    let message = by_spelling.and_then(|r| get_str(r, "message")).unwrap_or_default();
+    assert!(
+        message.starts_with("spelling ") && message.ends_with(" denotes_other"),
+        "{rejected:?}"
+    );
+    let per_round = get_field(forced(&run.summary), "rounds").and_then(Value::as_array).unwrap();
+    assert!(get_u64(&per_round[0], "readers_blamed_from_spelling").unwrap() >= 1);
+    let total = get_u64(forced(&run.summary), "readers_blamed_from_spelling").unwrap();
+    assert!(total >= 1, "{:?}", forced(&run.summary));
+    assert!(run.rounds().iter().any(|r| get_u64(r, "pins_added").unwrap() > 0));
+    let kept = run.patch.lines().filter(|l| l.contains("pick(1).v")).collect::<Vec<_>>();
+    assert_eq!(kept, ["   return legacy::pick(1).v;"], "{}", run.patch);
+    run.assert_final_verified(tag);
+}
+
+/// WP-277 (1c), without forcing: the judge's image of the same shape fails
+/// both readers' obligations at the call; the gate rejects them, the
+/// edits there pin their subjects, and the next image keeps `legacy::pick`
+/// and verifies with no failed obligation.
+#[test]
+fn wp277_a_failed_spelling_obligation_pins_an_unforced_edit() {
+    let files = [("extra.h", PICK_EXTRA), ("pick.h", PICK), ("a.cpp", PICK_A), ("b.cpp", PICK_B)];
+    let tag = "wp277-1c-unforced";
+    let run = harness_run(tag, &files, &[], &["a.cpp", "b.cpp"], &[]);
+    assert!(get_field(&run.summary, "forced").is_none(), "{:?}", run.summary);
+    let first = &run.rounds()[0];
+    assert!(get_u64(first, "pins_added").unwrap() > 0, "{first:?}");
+    let rejected = get_field(first, "publication")
+        .and_then(|g| get_field(g, "rejected"))
+        .and_then(Value::as_array)
+        .unwrap();
+    assert_eq!(rejected.len(), 2, "{first:?}");
+    let kept = run.patch.lines().filter(|l| l.contains("pick(1).v")).collect::<Vec<_>>();
+    assert_eq!(kept, ["   return legacy::pick(1).v;"], "{}", run.patch);
+    run.assert_final_verified(tag);
+}

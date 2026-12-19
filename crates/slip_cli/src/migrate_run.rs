@@ -4737,6 +4737,56 @@ mod tests {
         assert_eq!(plan.get("s8_units").and_then(Value::as_u64), Some(2));
     }
 
+    /// WP-277 (2)(3)(4): the round file carries, under `forced`, each no
+    /// verdict site's readers' reasons (`unverified_reasons`, null on a site
+    /// with none), the round's count of sites per reason
+    /// (`no_verdict_reasons`), the readers blamed from a spelling
+    /// obligation, the freezes that left a forced site, and the refusals by
+    /// rung; and, at the top, the unforced fold's error, absent without one.
+    #[test]
+    fn wp277_the_round_file_carries_the_forced_reading() {
+        let site = |lo: u64| (b"/src/a.h".to_vec(), lo, lo + 4, "divergent".to_owned());
+        let record = ForcedSite { subjects: 1, written: true, verdict: None };
+        let forced = Forced {
+            sites: BTreeMap::from([(site(10), record), (site(40), record)]),
+            total: 2,
+            refusals_by_rung: BTreeMap::from([("at_step_2:divergent".to_owned(), 3)]),
+            repairs: ForcedRepairs {
+                readers_spelling: 2,
+                frozen_forced_left: 1,
+                ..ForcedRepairs::default()
+            },
+            ..Forced::default()
+        };
+        let reasons =
+            BTreeMap::from([(site(10), BTreeMap::from([("readers", 2), ("spelling", 1)]))]);
+        let verdicts = BTreeMap::from([(site(10), 2), (site(40), 0)]);
+        let forced = forced.with(Some((verdicts, reasons)), Vec::new());
+        let json = round_to_json(&RoundSummary {
+            forced: Some(forced),
+            unforced_error: Some("fold failed".to_owned()),
+            ..RoundSummary::default()
+        });
+        assert_eq!(json.get("unforced_fold_error").and_then(Value::as_str), Some("fold failed"));
+        let forced = json.get("forced").unwrap();
+        let count = |name: &str| forced.get(name).and_then(Value::as_u64);
+        assert_eq!(count("readers_blamed_from_spelling"), Some(2));
+        assert_eq!(count("frozen_with_forced_left"), Some(1));
+        let by_rung = forced.get("refusals_by_rung").unwrap();
+        assert_eq!(by_rung.get("at_step_2:divergent").and_then(Value::as_u64), Some(3));
+        let no_verdict = forced.get("no_verdict_reasons").unwrap();
+        assert_eq!(no_verdict.get("readers").and_then(Value::as_u64), Some(1));
+        assert_eq!(no_verdict.get("spelling").and_then(Value::as_u64), Some(1));
+        let sites = forced.get("sites").and_then(Value::as_array).unwrap();
+        let first = sites[0].get("unverified_reasons").unwrap();
+        assert_eq!(first.get("readers").and_then(Value::as_u64), Some(2));
+        assert_eq!(first.get("spelling").and_then(Value::as_u64), Some(1));
+        assert_eq!(sites[1].get("unverified_reasons"), Some(&Value::Null));
+
+        let json = round_to_json(&RoundSummary::default());
+        assert!(json.get("unforced_fold_error").is_none());
+    }
+
     /// The judge-pair source has no end-to-end fixture today: the plan certifies
     /// guarded pairs, so no fixture's verify reports an ambiguity at one.
     #[test]
