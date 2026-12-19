@@ -7,8 +7,10 @@
 //! one owner that Kiln numbers in two numbering contexts could have
 //! byte-equal keys. A check that compared those keys before and after an
 //! edit would take an image in which the two closures trade places for
-//! the identity. Each `COLLIDING` shape is one Kiln found such a pair in;
-//! each `CONTROLS` shape is a C++17 variant Kiln found sound.
+//! the identity. The first tests below are the shapes Kiln found such a
+//! pair in; the controls are C++17 variants Kiln found sound, and one
+//! (`k7`) whose specialisations `g<A>` and `g<B>` are units keyed through
+//! the two closures.
 //!
 //! Each shape writes the bodies of its two closures as `@A@` and `@B@`.
 //! The pre-image has `A` return 1 and `B` 2. The swap image is the same
@@ -25,7 +27,11 @@
 //! instantiated members) the key is indeterminate and verify fails
 //! closed: the twin is refused too, with indeterminate findings only, so
 //! no swap can pass silently. Where verify numbers both closures, the twin
-//! is accepted.
+//! is accepted. Every verdict here is the same with Kiln before and after
+//! WP-5445. A verify that dropped a closure's number from its key would
+//! not accept a swap either (the in-place digest still differs); it would
+//! refuse `k7`'s twin, whose two specialisations then share one key
+//! (`collision`, digest §3.4).
 
 use super::{Fixture, Value, assert_verdict, groups, oracle, proc, run_bounded, u64_at};
 
