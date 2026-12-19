@@ -223,10 +223,11 @@ reverted.
 
 ## STATUS (next head)
 
-Coded on top of 309071e820 (not yet frozen): the counts (a)-(c), the per
-round judge counts, rounds to quiescence, and the invariant test past the
-error limit. Remaining: run the suites, fmt, lint, clippy; commit, push,
-freeze.
+FROZEN at the commit that adds this line (the branch head; it changes
+nothing but this section). Code head 0de65e8e18. Checked on it: fmt, lint,
+clippy `-D warnings`, and the slice suite (slip_cli all binaries,
+slip_verify, slip_kiln, slip_model, slip_reduce, slip_refactor): 136 test
+binaries, 5895 passed, 0 failed, 50 ignored.
 
 ## Where the counts are (summary JSON, forced runs only)
 
