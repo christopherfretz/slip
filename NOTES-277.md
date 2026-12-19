@@ -210,3 +210,6 @@ reverted.
 | census outcome left null | `wp277_forces_a_refused_admission_until_refuted`, `wp277_counts_shadow_declined_names_on_a_forced_using` |
 | ladder ignored by the planner | `wp277_forces_a_dvu_pair_until_verify_refutes_it` |
 | error-limit record not read | `wp277_a_verify_parse_records_how_complete_it_was` |
+| error 0's record not taken from Kiln's records | `wp277_a_macro_body_error_carries_its_spelling_and_index` |
+| sidecar's second trailer (error 0's record) ignored | `wp277_the_sidecar_carries_error_0s_record_and_reads_without_it`, `wp277_the_sidecar_carries_the_index_and_reads_old_sidecars` |
+| summary's `first_error.diag_id` left null | `wp277_an_unplaced_first_error_carries_its_id_and_caret_as_fields` |
