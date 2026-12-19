@@ -93,7 +93,7 @@ fn read_case(dir: &Path) -> Case {
         .unwrap_or_else(|e| panic!("{name}: test.txt: {e}"));
     let (mut target, mut kind, mut new_name, mut args, mut spec) =
         (None, None, None, Vec::new(), 0);
-    // The request's default (`leave`) unless the case names one.
+    // The request's default (`offer`) unless the case names one.
     let mut dependent = Dependent::default();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         let (k, v) = line.split_once(':').unwrap_or_else(|| panic!("{name}: bad line {line:?}"));
@@ -3546,6 +3546,7 @@ fn wp139_directories_decided_by_row_2() {
             || !case.args.is_empty()
             || case.dependent != Dependent::Offer
             || !case.name.starts_with("s9_4-")
+            || case.name.starts_with("s9_4-row1-")
         {
             continue;
         }
@@ -3568,13 +3569,16 @@ fn wp139_directories_decided_by_row_2() {
         if !r.refusals.is_empty() {
             continue;
         }
-        let row1_edited = matches!(
+        let holder_expected_to_differ = matches!(
             case.name.as_str(),
-            "conservative-dependent-name"
-                | "s9_4-dependent-call-all-subjects"
+            "s9_4-dependent-call-all-subjects"
                 | "s9_4-dependent-call-holder-without-key"
+                // Keeping `f(x)` (because `n::t(q::Q())` binds `q::f` by ADL)
+                // removes `n::f` from `n::t`'s definition-time lookup set, so
+                // `n::t`'s pattern genuinely changes.
+                | "s9_4-dependent-call-adl-finds-another"
         );
-        if r.instances.iter().any(|i| i.starts_with("edited ")) || row1_edited {
+        if r.instances.iter().any(|i| i.starts_with("edited ")) || holder_expected_to_differ {
             if case.name == "s9_4-dependent-call-holder-without-key" {
                 assert!(
                     r.refusals.is_empty()

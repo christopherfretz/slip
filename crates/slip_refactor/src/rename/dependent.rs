@@ -3,7 +3,7 @@
 //! **Row 1** (the unqualified callee of a dependent call when no
 //! instantiation is evidence) reads Kiln's definition-time lookup set
 //! (`Ast::written_refs.found_at_definition(name.entry)`, `REF_DEPENDENT_CALL`,
-//! `QualLink::None`). When definition-time unqualified lookup found a closed
+//! `Lookup::Unqualified`). When definition-time unqualified lookup found a closed
 //! non-empty candidate set (neither dependent-base nor unresolved-using):
 //! all subjects with no enclosing-scope capture of `new_name` gives `replace`
 //! (or `unresolved` under `dependent: refuse`; `refuse(captured_at_instance)`
@@ -138,7 +138,7 @@ use slip_kiln::kiln::ast::lookup::LookupFlags;
 use slip_kiln::kiln::ast::names::DeclName;
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::types::{Nns, TypeView};
-use slip_kiln::kiln::ast::written_refs::{QualLink, REF_DEPENDENT_CALL};
+use slip_kiln::kiln::ast::written_refs::REF_DEPENDENT_CALL;
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, NnsId, QualType, StmtId};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{self, AdlSetId, DependentName, Instance as Row, Lookup, Role};
@@ -272,15 +272,18 @@ fn claim(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName, rows: &[Row]) {
 /// when no instantiation is evidence, decided from Kiln's definition-time
 /// lookup set (`WrittenRefs::found_at_definition`).
 fn claim_row1(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) {
-    if name.unresolved || !matches!(name.role, Role::Expr | Role::Template) {
+    if !matches!(name.role, Role::Expr | Role::Template) {
         ctx.claims.unresolved(&ctx.sites, name.name);
         return;
     }
     let decls: Vec<DeclId> = {
         let ast = ctx.unit.ast();
         let entry = ast.written_refs.get(name.entry);
-        if entry.qualifier.link() != QualLink::None || (entry.extra_flags & REF_DEPENDENT_CALL) == 0
-        {
+        // Kiln's `note_dependent_call`, `note_pattern_found`, and `set_target`
+        // only attach `REF_DEPENDENT_CALL` and `found_at_definition` to
+        // `REF_DEPENDENT` entries (never `REF_UNRESOLVED`), so these two checks
+        // exclude unresolved entries without a redundant `name.unresolved` arm.
+        if (entry.extra_flags & REF_DEPENDENT_CALL) == 0 {
             ctx.claims.unresolved(&ctx.sites, name.name);
             return;
         }
@@ -288,6 +291,10 @@ fn claim_row1(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) {
             ctx.claims.unresolved(&ctx.sites, name.name);
             return;
         };
+        debug_assert!(!name.unresolved, "REF_DEPENDENT_CALL with found_at_definition is dependent");
+        // `found.how` is derived from `WrittenRef::default_how`, so requiring
+        // `Lookup::Unqualified` already rejects qualified names (`qualifier !=
+        // NONE`) and member accesses (`REF_MEMBER`).
         if found.how != Lookup::Unqualified
             || found.is_empty()
             || found.dependent_base()

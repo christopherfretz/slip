@@ -5,9 +5,7 @@
 //! groups, [`DETAIL_MAX`] lines of each other kind, each cut announced).
 
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsStr;
 use std::io::Write;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use slip_exec::store::Store;
@@ -319,48 +317,9 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
     });
     write_capped("residue", residue, d.result_record, out);
     if let Some(r) = d.report {
-        let at_residue =
-            not_parsed_at_residue_lines(r, d.plan, &d.result.residue, d.overlay, d.store, rel);
+        let at_residue = not_parsed_at_residue_lines(r, &d.result.residue, d.overlay, d.store, rel);
         write_capped("not_parsed at residue", at_residue.into_iter(), d.result_record, out);
     }
-}
-
-/// Parses `<file>:<line>:<col>: ...` from the first line of a `not_parsed`
-/// diagnostic message (`slip_kiln::parse`), returning `(file, line, col)` with
-/// positive 1-based line and column numbers.
-fn parse_first_error_pos(message: &str) -> Option<(&str, u64, u64)> {
-    let first = message.lines().next()?;
-    let mut start = 0;
-    while let Some(rel) = first[start..].find(": ") {
-        let end = start + rel;
-        let loc = &first[..end];
-        if let Some((rest, col_s)) = loc.rsplit_once(':')
-            && let Some((file, line_s)) = rest.rsplit_once(':')
-            && !file.is_empty()
-            && let (Ok(line), Ok(col)) = (line_s.parse::<u64>(), col_s.parse::<u64>())
-            && line > 0
-            && col > 0
-        {
-            return Some((file, line, col));
-        }
-        start = end + 2;
-    }
-    None
-}
-
-/// Resolves a diagnostic file path against the observer's compilation
-/// directory (if relative) and canonicalizes it when it exists on disk.
-fn resolve_error_file(file: &str, directory: Option<&[u8]>) -> Vec<u8> {
-    let p = Path::new(file);
-    let joined = if p.is_absolute() {
-        p.to_path_buf()
-    } else if let Some(dir) = directory.filter(|d| !d.is_empty()) {
-        Path::new(OsStr::from_bytes(dir)).join(p)
-    } else {
-        p.to_path_buf()
-    };
-    let resolved = slip_spelling::real_path(&joined).unwrap_or(joined);
-    resolved.as_os_str().as_bytes().to_vec()
 }
 
 /// 1-based `(line, column)` of byte offset `lo` in a file whose `\n` offsets
@@ -373,23 +332,25 @@ fn offset_line_col(nl: &[u64], lo: u64) -> (u64, u64) {
 
 #[derive(Clone, Copy)]
 struct ResidueToken {
+    post_lo: u64,
+    post_hi: u64,
+    line: u64,
     col: u64,
-    len: u64,
     category: Category,
 }
 
-/// For `not_parsed` observers whose first error position lands on a token the
-/// run listed as `dependent` or `not_compiled` residue, formats one line per
-/// site (`spec/edits.md` §10.5).
+/// For `not_parsed` observers whose first error position (from Kiln's
+/// structured diagnostic point) lands on a token the run listed as `dependent`
+/// or `not_compiled` residue, formats one line per site (`spec/edits.md`
+/// §10.5).
 fn not_parsed_at_residue_lines(
     report: &Report,
-    plan: &Plan,
     residue: &[Residue],
     overlay: Option<&Overlay>,
     store: &Store,
     rel: Option<&[u8]>,
 ) -> Vec<Vec<u8>> {
-    let errors: Vec<(u64, &str)> = report.not_parsed_messages().collect();
+    let errors: Vec<(u64, &[u8], u64)> = report.not_parsed_first_errors().collect();
     if errors.is_empty() {
         return Vec::new();
     }
@@ -401,52 +362,47 @@ fn not_parsed_at_residue_lines(
         return Vec::new();
     }
 
-    // Index residue tokens by canonical file and post-image line so shifted
-    // columns in edited files still match the post-image diagnostic position.
+    // Index residue tokens by file and post-image byte span `[post_lo, post_hi)`
+    // so shifted byte offsets in edited files match Kiln's post-image caret
+    // offset directly without text parsing or path re-resolution.
     let overlay_by_path: HashMap<&[u8], usize> = overlay
         .map(|o| o.files.iter().enumerate().map(|(i, f)| (f.path.as_slice(), i)).collect())
         .unwrap_or_default();
     let mut posts = overlay.map(|o| PostLines { store, overlay: o, newlines: HashMap::new() });
-    let mut by_file_line: HashMap<(&[u8], u64), Vec<ResidueToken>> = HashMap::new();
+    let mut by_file: HashMap<&[u8], Vec<ResidueToken>> = HashMap::new();
     for r in &relevant {
-        let len = r.hi.saturating_sub(r.lo).max(1);
-        let (post_line, post_col) = if let (Some(o), Some(posts)) = (overlay, posts.as_mut())
+        let (post_lo, post_hi, line, col) = if let (Some(o), Some(posts)) =
+            (overlay, posts.as_mut())
             && let Some(&fi) = overlay_by_path.get(r.file.as_slice())
-            && let Some((post_lo, _)) = o.files[fi].kept_post_range(r.lo, r.hi)
-            && let Some(nl) = posts.newlines_of(fi as u64)
-            && post_lo <= o.files[fi].post.size
         {
-            offset_line_col(nl, post_lo)
+            let Some((post_lo, post_hi)) = o.files[fi].kept_post_range(r.lo, r.hi) else {
+                continue;
+            };
+            if post_lo > o.files[fi].post.size {
+                continue;
+            }
+            let (line, col) = posts
+                .newlines_of(fi as u64)
+                .map_or((r.line, r.column), |nl| offset_line_col(nl, post_lo));
+            (post_lo, post_hi.max(post_lo + 1), line, col)
         } else {
-            (r.line, r.column)
+            (r.lo, r.hi.max(r.lo + 1), r.line, r.column)
         };
-        by_file_line.entry((r.file.as_slice(), post_line)).or_default().push(ResidueToken {
-            col: post_col,
-            len,
+        by_file.entry(r.file.as_slice()).or_default().push(ResidueToken {
+            post_lo,
+            post_hi,
+            line,
+            col,
             category: r.category,
         });
     }
 
     let mut counts: BTreeMap<(Vec<u8>, u64, u64), (Category, u64)> = BTreeMap::new();
-    for (pos, msg) in errors {
-        let Some((file, line, col)) = parse_first_error_pos(msg) else { continue };
-        let dir = usize::try_from(pos)
-            .ok()
-            .and_then(|i| plan.observers.get(i))
-            .map(|o| o.command.directory.as_slice());
-        let canon = resolve_error_file(file, dir);
-        let hits = by_file_line
-            .get(&(canon.as_slice(), line))
-            .or_else(|| by_file_line.get(&(file.as_bytes(), line)));
-        let Some(tokens) = hits else { continue };
-        if let Some(&tok) = tokens.iter().find(|t| col >= t.col && col < t.col + t.len) {
-            let key_file = if by_file_line.contains_key(&(canon.as_slice(), line)) {
-                canon
-            } else {
-                file.as_bytes().to_vec()
-            };
+    for (_pos, file, offset) in errors {
+        let Some(tokens) = by_file.get(file) else { continue };
+        if let Some(&tok) = tokens.iter().find(|t| offset >= t.post_lo && offset < t.post_hi) {
             counts
-                .entry((key_file, line, tok.col))
+                .entry((file.to_vec(), tok.line, tok.col))
                 .and_modify(|(_, n)| *n += 1)
                 .or_insert((tok.category, 1));
         }
@@ -599,24 +555,10 @@ mod tests {
         assert_eq!(json_bytes(Some(&hex)), b"/\xff");
     }
 
-    #[test]
-    fn parse_first_error_pos_reads_first_line_location() {
-        assert_eq!(
-            parse_first_error_pos(
-                "/src/set.h:12:34: use of undeclared identifier 'f'\nsecond line"
-            ),
-            Some(("/src/set.h", 12, 34))
-        );
-        assert_eq!(parse_first_error_pos("rel/h.h:1:1: err"), Some(("rel/h.h", 1, 1)));
-        assert_eq!(parse_first_error_pos("/src/set.h:0:1: bad line"), None);
-        assert_eq!(parse_first_error_pos("/src/set.h:1:0: bad col"), None);
-        assert_eq!(parse_first_error_pos("plain error without location"), None);
-    }
-
     fn diagnosed_verify_shard(
         observer: Digest,
         binding: slip_model::Binding,
-        message: String,
+        inputs: Vec<slip_model::FileRef>,
     ) -> slip_model::Shard {
         slip_model::Shard {
             observer,
@@ -626,9 +568,9 @@ mod tests {
                 status: slip_model::Status::Diagnosed,
                 errors: 1,
                 warnings: 0,
-                message,
+                message: "ignored display text".to_owned(),
             },
-            inputs: None,
+            inputs: Some(inputs),
             counters: Vec::new(),
             digests: None,
             verdict: None,
@@ -658,55 +600,22 @@ mod tests {
         }
     }
 
-    fn test_plan_for_dir(dir: &Path, count: u8) -> Plan {
-        use slip_model::{Command, FileRef, Language, Observer, Origin};
-        let observers = (1..=count)
-            .map(|tag| Observer {
-                id: Digest([tag; 32]),
-                main: FileRef {
-                    path: format!("/src/u{tag}.cpp").into_bytes(),
-                    size: 0,
-                    content: Digest([tag; 32]),
-                },
-                language: Language::Cxx,
-                command: Command {
-                    directory: dir.as_os_str().as_bytes().to_vec(),
-                    argv: vec![b"clang++".to_vec()],
-                    env: Vec::new(),
-                },
-                cost_hint: 0,
-                origins: vec![Origin { configuration: 0, entry: u64::from(tag) }],
-            })
-            .collect();
-        Plan {
-            tool_slip: "0".to_owned(),
-            tool_kiln: "0".to_owned(),
-            closed_world: false,
-            configurations: Vec::new(),
-            observers,
-            excluded: Vec::new(),
-        }
-    }
-
     #[test]
     fn not_parsed_at_residue_reports_dependent_not_compiled_and_shifted_columns() {
         use slip_exec::store::{Access, Store};
         use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
-        use slip_model::{Binding, Status};
+        use slip_model::{Binding, DiagnosticPoint, FileRef, MigrationDiagnostic, Status};
         use slip_verify::run::{Header, MapShard};
+        use std::os::unix::ffi::OsStrExt;
 
         let scratch =
             crate::case_scratch::Scratch::in_temp("slip-report-not-parsed-residue").unwrap();
         let dir = scratch.path();
         let store = Store::open(&dir.join("store"), Access::Exclusive).unwrap();
 
-        let (h_dep, h_nc) = (dir.join("dep.h"), dir.join("nc.h"));
-        std::fs::write(&h_dep, b"void g(); void x() { f(); }\n").unwrap();
-        std::fs::write(&h_nc, b"#if 0\nf();\n#endif\n").unwrap();
-        let h_dep_real = slip_spelling::real_path(&h_dep).unwrap();
-        let h_nc_real = slip_spelling::real_path(&h_nc).unwrap();
-        let h_dep_bytes = h_dep_real.as_os_str().as_bytes().to_vec();
-        let h_nc_bytes = h_nc_real.as_os_str().as_bytes().to_vec();
+        // Include `:1:2: ` in a file name to prove matching never parses display text.
+        let h_dep_bytes = dir.join("dep:1:2: .h").as_os_str().as_bytes().to_vec();
+        let h_nc_bytes = dir.join("nc.h").as_os_str().as_bytes().to_vec();
 
         // Pre-image of dep.h had "void f(); void x() { f(); }\n" (28 bytes),
         // edited to "void long_name(); void x() { f(); }\n" (36 bytes): the
@@ -714,6 +623,8 @@ mod tests {
         let post_bytes = b"void long_name(); void x() { f(); }\n";
         let post_digest = store.publish_blob(post_bytes).unwrap();
         let pre_digest = slip_model::hash::content_digest(b"void f(); void x() { f(); }\n");
+        let nc_bytes = b"#if 0\nf();\n#endif\n";
+        let nc_digest = slip_model::hash::content_digest(nc_bytes);
         let overlay = Overlay {
             edits: Digest([1; 32]),
             files: vec![OverlayFile {
@@ -728,7 +639,6 @@ mod tests {
             residue: Vec::new(),
         };
 
-        let plan = test_plan_for_dir(dir, 4);
         let declared = Declared::none();
         let header = Header {
             plan: Digest([9; 32]),
@@ -743,16 +653,28 @@ mod tests {
         };
         let binding = Binding { overlay: None, declared: Digest([2; 32]), pre: 0 };
         let map = MapShard::Read { status: Status::Ok, id: Digest([7; 32]) };
+        let inputs = vec![
+            FileRef {
+                path: h_dep_bytes.clone(),
+                size: post_bytes.len() as u64,
+                content: post_digest,
+            },
+            FileRef { path: h_nc_bytes.clone(), size: nc_bytes.len() as u64, content: nc_digest },
+        ];
         let mut report = Report::new(header, &declared);
-        for (pos, msg) in [
-            (0u64, format!("{}:1:30: use of undeclared identifier 'f'", h_dep_real.display())),
-            (1, "dep.h:1:30: undeclared 'f'".to_owned()),
-            (2, format!("{}:2:1: use of undeclared identifier 'f'", h_nc_real.display())),
-            (3, format!("{}:9:1: unrelated error", h_nc_real.display())),
-        ] {
-            let obs = &plan.observers[pos as usize];
-            let shard = diagnosed_verify_shard(obs.id, binding, msg);
-            report.add_at(pos, &obs.id, &obs.main.path, Some(&shard), Some(map));
+        for (pos, input_idx, offset) in [(0u64, 0usize, 29u32), (1, 0, 29), (2, 1, 6), (3, 1, 0)] {
+            let obs_id = Digest([(pos + 1) as u8; 32]);
+            let main = format!("/src/u{}.cpp", pos + 1).into_bytes();
+            let shard = diagnosed_verify_shard(obs_id, binding, inputs.clone());
+            report.add_at(pos, &obs_id, &main, Some(&shard), Some(map));
+            report.record_first_error_point(
+                pos,
+                &shard,
+                &[MigrationDiagnostic {
+                    primary: DiagnosticPoint { input: input_idx, offset },
+                    candidates: Vec::new(),
+                }],
+            );
         }
 
         let mk_res = |category, file: Vec<u8>, lo, line, column| Residue {
@@ -767,23 +689,21 @@ mod tests {
         let residue = vec![
             mk_res(Category::Dependent, h_dep_bytes, 21, 1, 22),
             mk_res(Category::NotCompiled, h_nc_bytes.clone(), 6, 2, 1),
-            mk_res(Category::Mention, h_nc_bytes, 0, 9, 1),
+            mk_res(Category::Mention, h_nc_bytes, 0, 1, 1),
         ];
 
-        let dir_real = slip_spelling::real_path(dir).unwrap();
         let lines = not_parsed_at_residue_lines(
             &report,
-            &plan,
             &residue,
             Some(&overlay),
             &store,
-            Some(dir_real.as_os_str().as_bytes()),
+            Some(dir.as_os_str().as_bytes()),
         );
         let text: Vec<String> = lines.into_iter().map(|b| String::from_utf8(b).unwrap()).collect();
         assert_eq!(
             text,
             vec![
-                "not_parsed at residue dependent: dep.h:1:30 (2 command(s); --dependent offer)"
+                "not_parsed at residue dependent: dep:1:2: .h:1:30 (2 command(s); --dependent offer)"
                     .to_owned(),
                 "not_parsed at residue not_compiled: nc.h:2:1 (1 command(s); --db)".to_owned(),
             ]

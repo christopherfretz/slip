@@ -533,7 +533,7 @@ pub(crate) fn write_report(path: &Path, report: &json::Value) -> Result<()> {
 
 // Eviction can restart a job with the same attempt number. Only a
 // single completed job can bind a sidecar that has no attempt nonce.
-fn single_completed_jobs(jobs: &[slip_model::Job]) -> HashMap<Digest, bool> {
+pub(crate) fn single_completed_jobs(jobs: &[slip_model::Job]) -> HashMap<Digest, bool> {
     let mut eligible = HashMap::new();
     for job in jobs {
         eligible
@@ -544,7 +544,7 @@ fn single_completed_jobs(jobs: &[slip_model::Job]) -> HashMap<Digest, bool> {
     eligible
 }
 
-fn diagnostic_dir(
+pub(crate) fn diagnostic_dir(
     store: &Store,
     worker_args: &mut Vec<OsString>,
     enabled: bool,

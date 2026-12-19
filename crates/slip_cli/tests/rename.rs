@@ -2866,5 +2866,127 @@ fn s9_4_row1_class_template_ctor_uninstantiated_dependent_call() {
     assert!(u_left.has_line("residue dependent: src/set.h:7:28"), "{u_left:?}");
 }
 
+// Row 1 in an observer that does not instantiate `t` (replace) and row 2 in
+// one whose instantiation selects `q::f` by argument-dependent lookup (keep):
+// the site must not be edited (`spec/edits.md` §5.4: `contested`).
+#[test]
+fn s9_4_row1_replace_meets_row2_keep_across_observers() {
+    let t = Tree::new("row1-vs-row2");
+    t.write(
+        "src/h.h",
+        "#pragma once\nnamespace n {\nvoid f(int);\ntemplate <class T> void t(T x) { f(x); }\n}\n",
+    );
+    t.write(
+        "src/q.h",
+        "#pragma once\nnamespace q { struct Q { operator int() const { return 0; } }; void f(Q); }\n",
+    );
+    t.write("src/b.cpp", "#include \"h.h\"\nvoid ub() { n::f(3); }\n");
+    t.write("src/c.cpp", "#include \"h.h\"\n#include \"q.h\"\nvoid uc() { n::t(q::Q()); }\n");
+    t.db(&["src/b.cpp", "src/c.cpp"]);
+    let plan = t.plan("store");
+    let r = t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "n::f",
+        "--to",
+        "g",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--relative-to",
+        ".",
+        "--patch",
+        "p.diff",
+    ]);
+    let patch = std::fs::read_to_string(t.path("p.diff")).unwrap_or_default();
+    assert!(
+        !patch.contains("{ g(x); }"),
+        "the dependent call in src/h.h must not be edited when one observer binds q::f: {r:?}\n{patch}"
+    );
+}
+
+// Two residue tokens on one line: the first error is on the second one; the
+// report must name that token's column, not the first one's.
+#[test]
+fn not_parsed_at_residue_names_the_failing_token_on_a_shared_line() {
+    let t = Tree::new("two-on-a-line");
+    t.write("src/h.h", "#pragma once\nnamespace n { struct S { void f(); }; void f(S); }\n");
+    t.write(
+        "src/a.cpp",
+        "#include \"h.h\"\nnamespace n { template <class T> void t(T x) { x.f(); f(x); } void u() { t(S()); } }\n",
+    );
+    t.db(&["src/a.cpp"]);
+    let plan = t.plan("store");
+    let r = t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "n::f",
+        "--to",
+        "g",
+        "--kind",
+        "function",
+        "--dependent",
+        "leave",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--relative-to",
+        ".",
+    ]);
+    let lines: Vec<&str> =
+        r.stdout.lines().filter(|l| l.starts_with("not_parsed at residue ")).collect();
+    assert_eq!(
+        lines,
+        vec!["not_parsed at residue dependent: src/a.cpp:2:55 (1 command(s); --dependent offer)"],
+        "{r:?}"
+    );
+}
+
+// A non-ASCII comment before the residue token on its line: matching by
+// Kiln's structured byte offset and reporting byte columns must agree.
+#[test]
+fn not_parsed_at_residue_after_non_ascii_on_the_line() {
+    let t = Tree::new("non-ascii");
+    t.write("src/h.h", "#pragma once\nnamespace n { struct S {}; void f(S); }\n");
+    t.write(
+        "src/a.cpp",
+        "#include \"h.h\"\nnamespace n { template <class T> void t(T x) { /* éé */ f(x); } void u() { t(S()); } }\n",
+    );
+    t.db(&["src/a.cpp"]);
+    let plan = t.plan("store");
+    let r = t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "n::f",
+        "--to",
+        "g",
+        "--kind",
+        "function",
+        "--dependent",
+        "leave",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--relative-to",
+        ".",
+    ]);
+    let lines: Vec<&str> =
+        r.stdout.lines().filter(|l| l.starts_with("not_parsed at residue ")).collect();
+    assert_eq!(
+        lines,
+        vec!["not_parsed at residue dependent: src/a.cpp:2:59 (1 command(s); --dependent offer)"],
+        "{r:?}"
+    );
+}
+
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;

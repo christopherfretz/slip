@@ -253,6 +253,11 @@ fn verify(
         input.selected.iter().zip(&jobbed).filter(|(_, j)| **j).map(|(&i, _)| i).collect();
     let mut worker = input.worker.clone();
     worker.args.extend(verify_cmd::worker_options(input.findings, input.locate));
+    let diagnostics = verify_cmd::diagnostic_dir(
+        store,
+        &mut worker.args,
+        input.transform.kind == TransformKind::Rename,
+    );
     let extra = JobExtra {
         transform: None,
         post: Some(Post {
@@ -300,7 +305,26 @@ fn verify(
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
     report.identities(pass.identities.clone());
-    let last = verify_cmd::last_shards(&summary.run);
+    fold_verify_observers(input, pass, &jobbed, &summary.run, diagnostics.as_deref(), &mut report)?;
+    record.steps.push(clock.end(run_id(&summary.run_path)));
+    let _ = err.write_all(report.error_lines().as_bytes());
+    if let Some(path) = input.report {
+        verify_cmd::write_report(path, &report.to_json()).map_err(command_error)?;
+    }
+    Ok(Some(report))
+}
+
+fn fold_verify_observers(
+    input: &CheckInput<'_>,
+    pass: &Pass,
+    jobbed: &[bool],
+    run: &slip_model::RunRecord,
+    diagnostics: Option<&Path>,
+    report: &mut Report,
+) -> Result<(), CommandError> {
+    let store = input.store;
+    let last = verify_cmd::last_shards(run);
+    let diagnostic_jobs = diagnostics.map(|_| verify_cmd::single_completed_jobs(&run.jobs));
     let mut ownership_fold = OwnershipFolder::new(store);
     for (k, &i) in input.selected.iter().enumerate() {
         if !pass.ok[k] {
@@ -314,17 +338,18 @@ fn verify(
             // The map shard as the store has it now, read again after the
             // phase: a verdict is believed only against the one whose
             // content id it names as its `pre` (verify.md §9.3, WP-114).
-            let map = verify_cmd::map_status(
-                store,
-                &input.plan_id,
-                input.round,
-                &o.id,
-                Some(&mut report),
-            )
-            .map_err(command_error)?;
+            let map =
+                verify_cmd::map_status(store, &input.plan_id, input.round, &o.id, Some(report))
+                    .map_err(command_error)?;
             ownership_fold
-                .add_observer(&mut report, position, &o.id, &o.main.path, shard.as_ref(), map)
+                .add_observer(report, position, &o.id, &o.main.path, shard.as_ref(), map)
                 .map_err(|e| CommandError::Input(format!("check: {e}")))?;
+            if let (Some(dir), Some(shard), Some(Some(id))) = (diagnostics, &shard, last.get(&o.id))
+                && diagnostic_jobs.as_ref().and_then(|jobs| jobs.get(&o.id)) == Some(&true)
+                && let Some(diags) = crate::verify_diagnostics::read(dir, input.plan_id, *id, shard)
+            {
+                report.record_first_error_point(position, shard, &diags);
+            }
             report.directory_at(position, &o.command.directory);
         } else {
             match map_shard(store, &input.plan_id, input.round, &o.id)? {
@@ -334,19 +359,14 @@ fn verify(
         }
     }
     let peak = ownership_fold
-        .finish(&mut report, input.findings as usize, &|pos| {
+        .finish(report, input.findings as usize, &|pos| {
             input.plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(|e| CommandError::Input(format!("check: {e}")))?;
     if report.has_rules() {
         report.set_ownership_counters(peak.counters());
     }
-    record.steps.push(clock.end(run_id(&summary.run_path)));
-    let _ = err.write_all(report.error_lines().as_bytes());
-    if let Some(path) = input.report {
-        verify_cmd::write_report(path, &report.to_json()).map_err(command_error)?;
-    }
-    Ok(Some(report))
+    Ok(())
 }
 
 /// The threads the jobserver gives without waiting, at least one (as

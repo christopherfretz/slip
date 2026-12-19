@@ -1505,4 +1505,29 @@ mod tests {
         );
         assert!(!left_out(Role::Label));
     }
+
+    // Deduplication in `dependents_of_filtered`: when two dependent entries
+    // share `(role, span, unresolved)` and only the later entry carries a
+    // `found_at_definition` set, the kept entry upgrades to the one with it.
+    #[test]
+    fn dependents_of_upgrades_duplicate_entry_to_one_with_found_at_definition() {
+        use kiln_ast::written_refs::FoundDecl;
+
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let first = t.push(entry(10, None, Role::Expr, RefQualifier::NONE)).expect("first");
+        let second = t.push(entry(10, None, Role::Expr, RefQualifier::NONE)).expect("second");
+        let set = t.intern_found(
+            &[FoundDecl { decl: DeclId::new(1), found: DeclId::new(1) }],
+            RefLookup::Unqualified,
+            0,
+        );
+        t.set_found(second, set);
+        assert!(t.found_at_definition(first).is_none());
+        assert!(t.found_at_definition(second).is_some());
+
+        let deps = dependents_of(&t);
+        assert_eq!(deps.len(), 1);
+        assert_eq!(deps[0].entry, second);
+    }
 }

@@ -1,0 +1,4 @@
+spec: edits.md §9.4 row 1 (enclosing class has a dependent base T alongside non-dependent base B with overloaded f: Kiln marks FOUND_DEPENDENT_BASE, so f(x) stays unresolved)
+from: n::B::f
+to: g
+kind: function
