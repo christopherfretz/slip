@@ -446,3 +446,36 @@ fn requal_chain_root_cut_carries_kilns_refusal() {
     );
     assert!(chain[10].contains(";record=kiln.requal.split;"), "{chain:?}");
 }
+
+/// WP-264 with the census (`spec/harness.md` §6.6): the pasted call of
+/// `wp264_resident_pasted_call_pins_its_bringer`. Once the gate makes `g` a
+/// bringer holder, the WP-398 walk's spelling of the pasted name is refused at
+/// its landing (`crossing`), and that refusal pins the bringer `R`. The census
+/// decides the same with it on and off, and records that refusal's chain.
+#[test]
+fn requal_census_records_a_bringer_holders_crossing_refusal() {
+    let m = "namespace legacy { template <class T> int do_f(T &, int) { return 1; } }
+namespace legacy { struct R {}; }
+namespace acme { int do_f(legacy::R &, int) { return 5; } }
+using namespace legacy;
+#define CALL(p) p##_f(r, 0)
+int g() { R r; return CALL(do); }
+int main() { return g() - 1; }
+";
+    let case = assert_census_inert(
+        "wp264-crossing",
+        &[("dep/base.h", BASE_RO), ("m.cpp", m)],
+        &["m.cpp"],
+        "stay legacy::do_f\n",
+    );
+    // Round 1 refuses nothing: the gate makes `g` a bringer holder after it.
+    for r in (1..=case.on.rounds()).filter(|&r| r != 2) {
+        assert!(case.on.chains(r).is_empty(), "round {r}: {:?}", case.on.chains(r));
+    }
+    let round2 = case.on.chains(2);
+    assert_eq!(round2.len(), 1, "{round2:?}");
+    let chain = chain_at(&round2, "m.cpp", offset(m, "CALL(do)"));
+    assert_eq!(chain[4], "legacy::do_f<legacy::R>(legacy::R &, int)", "{chain:?}");
+    assert_eq!(chain[7], "blocking=true", "{chain:?}");
+    assert_eq!(links(chain), ["p0=admitted", "located=refused:crossing"]);
+}
