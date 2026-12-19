@@ -46,12 +46,14 @@ impl Tier {
     }
 }
 
-/// Why an observer is not accepted, or what of it bars the run (§7.4):
-/// the closed list. An accepted observer lists only the reasons that bar
-/// the run (`Stale`, `Spelling`, `OwnershipPending`); its tier is the
-/// comparison's claim, which they do not change. An observer lists its
-/// own reasons first, in this order, then its unwaived pattern sites,
-/// then its stale rules, failed obligations and pending ownership.
+/// Why an observer is not accepted, why it is accepted by outcome and not
+/// strictly, or what of it bars the run (§7.4): the closed list. An
+/// accepted observer lists only the reasons that bar the run (`Stale`,
+/// `Spelling`, `OwnershipPending`) and `StringsChanged`; its tier is the
+/// comparison's claim, which the others do not change. An observer lists
+/// its own reasons first, in this order, then its changed strings, its
+/// unwaived pattern sites, its stale rules, failed obligations and
+/// pending ownership.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Reason {
     /// `n` findings of `kind` (§6) of a `mismatch` not in the tier.
@@ -77,6 +79,19 @@ pub enum Reason {
     /// `sites` unwitnessed pattern sites (§9.3) the closed world does not
     /// waive.
     PatternResidue { sites: u64 },
+    /// Without a namespace rule, step 2r accepted `n` changed string
+    /// literals in the observer, each the stringization of an edited name
+    /// (§4.4, WP-285). A program can read such a string at run time, which
+    /// no comparison sees: the observer is by outcome at best, never
+    /// strict.
+    StringsChanged { n: u64 },
+    /// Without a namespace rule, `sites` string sites of a not accepted
+    /// observer kept strict because a mark is the name of a reference
+    /// written qualified (`::f`, `n::f`; counter
+    /// `verify.strings.qualified_name`, §7.2; WP-285): G-str's pre claim
+    /// needs the reference's whole written range, and an edit of the name
+    /// alone is not it. Counted apart from the findings it causes.
+    StringQualifiedName { sites: u64 },
 }
 
 impl Reason {
@@ -92,6 +107,8 @@ impl Reason {
             Reason::Spelling { .. } => "spelling",
             Reason::OwnershipPending => "ownership_pending",
             Reason::PatternResidue { .. } => "pattern_residue",
+            Reason::StringsChanged { .. } => "strings_changed",
+            Reason::StringQualifiedName { .. } => "string_qualified_name",
         }
     }
 
@@ -102,12 +119,14 @@ impl Reason {
                 m.push(("kind", Value::Str(kind_name(*kind).to_owned())));
                 m.push(("n", uv(*n)));
             }
-            Reason::Notes { n } => m.push(("n", uv(*n))),
+            Reason::Notes { n } | Reason::StringsChanged { n } => m.push(("n", uv(*n))),
             Reason::TierRule { rule } => m.push(("rule", Value::Str(rule.clone()))),
             Reason::Coverage { state } => m.push(("state", Value::Str(state.name().to_owned()))),
             Reason::Stale { rule } => m.push(("rule", uv(*rule))),
             Reason::Spelling { obligation } => m.push(("obligation", uv(*obligation))),
-            Reason::PatternResidue { sites } => m.push(("sites", uv(*sites))),
+            Reason::PatternResidue { sites } | Reason::StringQualifiedName { sites } => {
+                m.push(("sites", uv(*sites)));
+            }
             Reason::Residue | Reason::OwnershipPending => {}
         }
         obj(m)
@@ -219,9 +238,11 @@ impl Report {
     /// the fields the report holds:
     ///
     /// - An observer is `by_outcome` when it is in the tier of §4 step 5
-    ///   or its unwitnessed pattern sites are all waived (§9.3);
-    ///   `strict` when it is `verified` or `unchanged` and has no
-    ///   unwitnessed pattern site; else `not_accepted`.
+    ///   or its unwitnessed pattern sites are all waived (§9.3), or when
+    ///   it is `verified` and, without a namespace rule, step 2r accepted
+    ///   a changed string literal in it (`strings_changed`, WP-285);
+    ///   `strict` when it is `verified` or `unchanged` with neither an
+    ///   unwitnessed pattern site nor such a literal; else `not_accepted`.
     /// - The run is `strict` when [`Report::verdict`] is `verified`;
     ///   `by_outcome` when no observer is `not_accepted` and no run-wide
     ///   reason applies (`no_observer` says no observer is accepted);
@@ -266,13 +287,24 @@ impl Report {
                     (nv.observer, nv.main.clone(), nv.state)
                 };
                 let strict = matches!(state, State::Verified | State::Unchanged);
+                let strings = self.strings_by_outcome.get(&pos).copied();
                 let tier = if in_outcome {
                     Tier::ByOutcome
                 } else if strict && pattern.is_none() {
-                    Tier::Strict
+                    // A changed string literal without a namespace rule is
+                    // accepted by outcome, never strict (WP-285).
+                    if strings.is_some() { Tier::ByOutcome } else { Tier::Strict }
                 } else {
                     Tier::NotAccepted
                 };
+                if let Some(n) = strings {
+                    reasons.push(Reason::StringsChanged { n });
+                }
+                if tier == Tier::NotAccepted
+                    && let Some(&sites) = self.string_qualified.get(&pos)
+                {
+                    reasons.push(Reason::StringQualifiedName { sites });
+                }
                 if let Some(p) = pattern.filter(|_| !in_outcome) {
                     reasons.push(Reason::PatternResidue { sites: p.sites });
                 }
