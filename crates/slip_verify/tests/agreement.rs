@@ -1738,3 +1738,372 @@ fn s9_4_stale_lines_name_their_entities() {
     assert!(json.contains(r#""name":"acme::s()"}],"entities_more""#), "{json}");
     assert!(json.contains(r#""name":"acme::s()","held":0,"via":1,"unfit":0"#), "{json}");
 }
+
+// ---------------------------------------------------------------------------
+// Rule U (`spec/verify.md` §5.5, `spec/edits.md` §8.2): an observer with a
+// job whose image is identical is `unchanged` when its job compared and no
+// rule matched a key of it. Mutants M-U1 to M-U5 of the package each fail a
+// test below or one of `crates/slip_cli/tests/wp283_rule_u.rs`.
+
+/// [`map_shard`] with the group sums of a shard of [`Run::ok`] (no group):
+/// the two walks agree.
+fn pre_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
+    let mut m = map_shard(obs, read);
+    m.digests = Some(slip_model::digests::Digests {
+        scheme: slip_model::digests::SCHEME,
+        tu: slip_model::digests::tu_digest(&[]),
+        groups: vec![],
+        alt: None,
+    });
+    m
+}
+
+/// A run with one rename rule and an overlay with no obligation (an
+/// observer that read no overlay file meets none).
+fn rule_u_run() -> Run {
+    Run::new(
+        vec![rule(KeyKind::Function, "renamed", "f")],
+        Some(Overlay { spellings: Vec::new(), ..overlay() }),
+    )
+}
+
+/// `run`'s report with `ids`, and `post` added at position 0 by the form
+/// that takes the pre shard.
+fn rule_u_report(
+    run: &Run,
+    ids: Option<BTreeMap<Vec<u8>, (u64, u64)>>,
+    post: &slip_model::Shard,
+    pre: &slip_model::Shard,
+) -> Report {
+    let mut r = report_with(run, ids);
+    let post = common::with_named(post);
+    r.add_unchanged_with_job_at(0, &post.observer, b"/m/a.cc", Some(&post), common::MAP_OK, pre);
+    r
+}
+
+fn findings_total(r: &Report) -> String {
+    let json = json::write_compact(&r.to_json()).unwrap();
+    let at = json.find(r#""findings":{"total":"#).expect("a findings member");
+    json[at..].split(',').next().unwrap().to_owned()
+}
+
+// §5.5 Rule U: a `verified` or a `mismatch` job of an observer that read no
+// overlay file, with no rule matching a key of it, is `unchanged`; the
+// mismatch's findings are not the run's; the run is verified.
+#[test]
+fn rule_u_identical_job_is_unchanged() {
+    let run = rule_u_run();
+    for post in [run.verified(0x10), run.mismatch(0x10)] {
+        let r = rule_u_report(&run, Some(ids(&[])), &post, &pre_shard(0x10, &[]));
+        assert_eq!(count(&r, State::Unchanged), 1, "{post:?}");
+        assert_eq!(count(&r, State::Mismatch) + count(&r, State::Verified), 0);
+        assert_eq!(r.verdict(), RunVerdict::Verified);
+        assert_eq!(r.identical().unchanged, 1);
+        assert_eq!(r.identical().rule_matched, 0);
+        assert!(r.identical().walks_differ.is_empty());
+        assert_eq!(findings_total(&r), r#""findings":{"total":0"#);
+        assert_eq!(r.error_lines(), "");
+        let json = json::write_compact(&r.to_json()).unwrap();
+        assert!(
+            json.contains(
+                r#""identical":{"unchanged":1,"rule_matched":0,"verify.unchanged.walks_differ":0,"walks_differ":[]}"#
+            ),
+            "{json}"
+        );
+        assert_eq!(r.identical_lines(), "identical: unchanged 1, rule matched 0, walks differ 0\n");
+    }
+}
+
+// M-U1 (§5.5, §9.2): the job's `rule_use` is folded for an identical image:
+// an observer that still holds the old name (`direct` 1, no `via`) is
+// `unchanged` and stale, and the run is not verified. Its use of the rule
+// counts (the rule is not unused).
+#[test]
+fn rule_u_stale_identical_observer_keeps_the_run_not_verified() {
+    let run = rule_u_run();
+    let v = run.verdict(VerdictKind::Verified);
+    let post = run.ok(0x10, v, &[], &[used(0, 0, 1)]);
+    let r = rule_u_report(&run, Some(ids(&[])), &post, &pre_shard(0x10, &[]));
+    assert_eq!(count(&r, State::Unchanged), 1);
+    assert_eq!(r.stale(), [stale(0, 0x10, 1)]);
+    assert!(r.unused().is_empty());
+    assert_eq!(r.verdict(), RunVerdict::NotVerified);
+}
+
+// M-U5 (§5.5, "Why `via` must be 0"): a rule matched a key of the identical
+// image (an owned entity that already had the new name: `via` 1, `direct`
+// 0, not stale). The comparison's verdict stands: `mismatch`, its finding
+// the run's, the run not verified.
+#[test]
+fn rule_u_a_rule_matched_key_keeps_the_comparison() {
+    let run = rule_u_run();
+    let mut post = run.mismatch(0x10);
+    post.rule_use.as_mut().unwrap().uses = vec![used(0, 1, 0)];
+    let r = rule_u_report(&run, Some(ids(&[])), &post, &pre_shard(0x10, &[]));
+    assert_eq!(count(&r, State::Unchanged), 0);
+    assert_eq!(count(&r, State::Mismatch), 1);
+    assert!(r.stale().is_empty());
+    assert_eq!(r.identical().unchanged, 0);
+    assert_eq!(r.identical().rule_matched, 1);
+    assert_eq!(findings_total(&r), r#""findings":{"total":1"#);
+    assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    assert_eq!(r.identical_lines(), "identical: unchanged 0, rule matched 1, walks differ 0\n");
+}
+
+// M-U4 (§5.5): an identical image whose job is `unverifiable`, `not_parsed`
+// or `failed` keeps that state.
+#[test]
+fn rule_u_a_job_that_did_not_compare_keeps_its_state() {
+    let run = rule_u_run();
+    let pre = pre_shard(0x10, &[]);
+    let r = rule_u_report(&run, Some(ids(&[])), &run.unverifiable(0x10, "post-image: x"), &pre);
+    assert_eq!(count(&r, State::Unverifiable), 1);
+    assert_eq!(r.verdict(), RunVerdict::Incomplete);
+    let r = rule_u_report(&run, Some(ids(&[])), &run.unparsed(0x10, Status::Diagnosed, "e"), &pre);
+    assert_eq!(count(&r, State::NotParsed), 1);
+    assert_eq!(r.verdict(), RunVerdict::NotVerified);
+    let r = rule_u_report(&run, Some(ids(&[])), &run.unparsed(0x10, Status::Failed, "e"), &pre);
+    assert_eq!(count(&r, State::Failed), 1);
+    // A shard of another run's binding is not this run's: `failed`.
+    let mut other = run.verified(0x10);
+    other.binding.as_mut().unwrap().pre = ROUND + 1;
+    let r = rule_u_report(&run, Some(ids(&[])), &other, &pre);
+    assert_eq!(count(&r, State::Failed), 1);
+    assert_eq!(r.identical().unchanged, 0);
+}
+
+// M-U2, M-U3 and the identity check (`spec/edits.md` §8.2, §7.1): the
+// comparison stands, and the observer is not `unchanged`, when the map
+// shard read an overlay file by path, or by identity (a hard link, or a
+// symbolic link, whose identity the coordinator finds with links followed),
+// when an overlay file has no identity (an overlay creates no file: an
+// entry with no identity is a path that finds nothing, as a created file
+// would be, which a lookup that failed in the pre-image, an `#include` or
+// `__has_include` probed and not found, could now find), when an input
+// has none or no identities were given, and when the pre shard is not the
+// observer's `ok` map shard of the pre round with inputs.
+/// One case of `rule_u_identity_check_fails_closed`: what it attacks, the
+/// identities beside the overlay's, the pre shard.
+type IdentityCase = (&'static str, Option<BTreeMap<Vec<u8>, (u64, u64)>>, slip_model::Shard);
+
+#[test]
+fn rule_u_identity_check_fails_closed() {
+    let run = rule_u_run();
+    let cases: Vec<IdentityCase> = vec![
+        ("read the overlay's file by path", Some(ids(&[])), pre_shard(0x10, &["/s/a.h"])),
+        (
+            "a hard link to an overlay file (identity, not path)",
+            Some(ids(&[("/s/hl.h", (1, 1))])),
+            pre_shard(0x10, &["/s/hl.h"]),
+        ),
+        (
+            "a symbolic link to an overlay file (links followed)",
+            Some(ids(&[("/s/sym.h", (1, 2))])),
+            pre_shard(0x10, &["/s/sym.h"]),
+        ),
+        ("an input with no identity", Some(ids(&[])), pre_shard(0x10, &["/s/d.h"])),
+        ("no identities given", None, pre_shard(0x10, &[])),
+        ("the pre shard of another observer", Some(ids(&[])), pre_shard(0x11, &[])),
+        ("the pre shard of another round", Some(ids(&[])), {
+            let mut m = pre_shard(0x10, &[]);
+            m.round = ROUND + 1;
+            m
+        }),
+        ("a pre shard that is not ok", Some(ids(&[])), {
+            let mut m = pre_shard(0x10, &[]);
+            m.outcome.status = Status::Diagnosed;
+            m
+        }),
+        ("a pre shard with no inputs", Some(ids(&[])), {
+            let mut m = pre_shard(0x10, &[]);
+            m.inputs = None;
+            m
+        }),
+    ];
+    // An overlay file with no identity: the probed include. The observer's
+    // map parse looked for `/s/c.h` and found nothing (section 28); an
+    // overlay entry there would be a file the image creates.
+    let mut missing = ids(&[]);
+    missing.remove(b"/s/c.h".as_slice());
+    let mut probed = pre_shard(0x10, &[]);
+    probed.negatives = Some(vec![b"/s/c.h".to_vec()]);
+    let cases = cases.into_iter().chain([(
+        "an overlay file with no identity (a probed include the overlay would satisfy)",
+        Some(missing),
+        probed,
+    )]);
+    for (why, ids, pre) in cases {
+        for (post, state) in
+            [(run.verified(0x10), State::Verified), (run.mismatch(0x10), State::Mismatch)]
+        {
+            let r = rule_u_report(&run, ids.clone(), &post, &pre);
+            assert_eq!(count(&r, State::Unchanged), 0, "{why}");
+            assert_eq!(count(&r, state), 1, "{why}");
+            assert_eq!(r.identical().unchanged + r.identical().rule_matched, 0, "{why}");
+            assert_eq!(r.identical_lines(), "", "{why}");
+        }
+    }
+}
+
+// The harness invariant (`spec/harness.md` §9.6): an observer Rule U makes
+// `unchanged` whose two walks have different group sums stays `unchanged`
+// (its soundness is the identity check's) and is counted and named.
+#[test]
+fn rule_u_walks_differ_is_counted() {
+    let run = rule_u_run();
+    let mut pre = pre_shard(0x10, &[]);
+    pre.digests = None;
+    let r = rule_u_report(&run, Some(ids(&[])), &run.verified(0x10), &pre);
+    assert_eq!(count(&r, State::Unchanged), 1);
+    assert_eq!(r.identical().walks_differ.len(), 1);
+    assert_eq!(
+        r.identical_lines(),
+        "identical: unchanged 1, rule matched 0, walks differ 1\nwalks differ /m/a.cc\n"
+    );
+    let json = json::write_compact(&r.to_json()).unwrap();
+    assert!(
+        json.contains(r#""verify.unchanged.walks_differ":1,"walks_differ":["/m/a.cc"]"#),
+        "{json}"
+    );
+    assert_eq!(slip_verify::run::WALKS_DIFFER_COUNTER, "verify.unchanged.walks_differ");
+}
+
+// §7.3: the form that takes the pre shard adds a plan position once, as
+// `add_at` does.
+#[test]
+#[should_panic(expected = "Report::add_unchanged_with_job_at: position 0 added twice")]
+fn rule_u_a_position_twice() {
+    let run = rule_u_run();
+    let mut r = report_with(&run, Some(ids(&[])));
+    let pre = pre_shard(0x10, &[]);
+    let post = common::with_named(&run.verified(0x10));
+    r.add_unchanged_with_job_at(0, &d(0x10), b"/m/a.cc", Some(&post), common::MAP_OK, &pre);
+    let post = common::with_named(&run.verified(0x11));
+    r.add_unchanged_with_job_at(0, &d(0x11), b"/m/b.cc", Some(&post), common::MAP_OK, &pre);
+}
+
+// §5.5 Rule U, round 1 of review: an observer Rule U makes `unchanged`
+// keeps that state under `--strict-names`: its job's `names_changed` note
+// is folded for information (the run's notes count it) and is no finding.
+#[test]
+fn rule_u_strict_names_note_is_information_only() {
+    use slip_model::names::{NameNote, NamesEntry};
+    let run = rule_u_run();
+    let mut post = run.verified(0x10);
+    let names = post.names.as_mut().unwrap();
+    names.units = vec![NamesEntry { key: key(1), names: d(0x33) }];
+    names.notes = vec![NameNote { key: key(1), file: b"/s/x.cpp".to_vec(), name: "n1".to_owned() }];
+    for strict in [false, true] {
+        let mut r = report_with(&run, Some(ids(&[])));
+        if strict {
+            r.strict_names();
+        }
+        let post = common::with_named(&post);
+        let pre = pre_shard(0x10, &[]);
+        r.add_unchanged_with_job_at(
+            0,
+            &post.observer,
+            b"/m/a.cc",
+            Some(&post),
+            common::MAP_OK,
+            &pre,
+        );
+        assert_eq!(count(&r, State::Unchanged), 1, "strict {strict}");
+        assert_eq!(count(&r, State::Mismatch), 0, "strict {strict}");
+        assert_eq!(r.verdict(), RunVerdict::Verified, "strict {strict}");
+        assert_eq!(findings_total(&r), r#""findings":{"total":0"#, "strict {strict}");
+        assert_eq!(r.names_changed(), 1, "strict {strict}");
+    }
+}
+
+// The same under `--strict-strings`: a run with a namespace rule over an
+// overlay with spans, the job's accepted pair with `strings` 1.
+#[test]
+fn rule_u_strict_strings_note_is_information_only() {
+    use slip_model::digests::GroupClass;
+    use slip_model::overlay::OverlaySpan;
+    use slip_model::relaxed::{Accepted, frame_digest, pattern_digest, relaxed_digest};
+    let mut o = Overlay { spellings: Vec::new(), ..overlay() };
+    o.files[0].spans = vec![OverlaySpan { pre_lo: 2, pre_hi: 4, post_lo: 2, post_hi: 6 }];
+    let run = Run::new(vec![rule(KeyKind::Namespace, "renamed", "f")], Some(o));
+    let mut post = run.verified(0x10);
+    let frame = frame_digest(b"sp", b"");
+    post.relaxed = Some(vec![Accepted {
+        class: GroupClass::Declared,
+        key: d(0x90),
+        relaxed: relaxed_digest(b"sp", b"", b"sel"),
+        pattern: pattern_digest(GroupClass::Declared, &d(0x90), &frame, &[]),
+        changed: vec![],
+        strings: 1,
+        file: b"/s/x.cpp".to_vec(),
+        name: "n::g()".to_owned(),
+    }]);
+    for strict in [false, true] {
+        let mut r = report_with(&run, Some(ids(&[])));
+        if strict {
+            r.strict_strings();
+        }
+        let post = common::with_named(&post);
+        let pre = pre_shard(0x10, &[]);
+        r.add_unchanged_with_job_at(
+            0,
+            &post.observer,
+            b"/m/a.cc",
+            Some(&post),
+            common::MAP_OK,
+            &pre,
+        );
+        assert_eq!(r.error_lines(), "", "strict {strict}");
+        assert_eq!(count(&r, State::Unchanged), 1, "strict {strict}");
+        assert_eq!(r.verdict(), RunVerdict::Verified, "strict {strict}");
+        assert_eq!(findings_total(&r), r#""findings":{"total":0"#, "strict {strict}");
+        assert_eq!(r.strings_changed(), 1, "strict {strict}");
+    }
+}
+
+// §5.5 Rule U: an observer it makes `unchanged` had a job that compared,
+// and counts as compared for the closed-world check: a run of two plan
+// observers, the other `verified`, with the closed world requested, is
+// complete.
+#[test]
+fn rule_u_counts_as_compared_for_the_closed_world() {
+    let mut run = rule_u_run();
+    run.plan_observers = 2;
+    let mut r = report_with(&run, Some(ids(&[])));
+    r.set_pattern_premise(true, true, false);
+    let post = common::with_named(&run.verified(0x10));
+    let pre = pre_shard(0x10, &[]);
+    r.add_unchanged_with_job_at(0, &post.observer, b"/m/a.cc", Some(&post), common::MAP_OK, &pre);
+    let other = common::with_named(&run.ok(0x11, run.verdict(VerdictKind::Verified), &[0], &[]));
+    r.add_at(1, &other.observer, b"/m/b.cc", Some(&other), common::MAP_OK);
+    assert_eq!(count(&r, State::Unchanged), 1);
+    assert_eq!(count(&r, State::Verified), 1);
+    let json = json::write_compact(&r.to_json()).unwrap();
+    assert!(json.contains(r#""closed_world_effective":true"#), "{json}");
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+}
+
+// §5.5 Rule U, §7.1 exemptions: only the comparison's verdict is replaced,
+// and an `unchanged` observer's verdict uses no exemption: one its job's
+// verdict names is listed with observers 0.
+#[test]
+fn rule_u_adds_no_used_exemption() {
+    let mut run = rule_u_run();
+    run.declared = slip_model::declared::Declared::new(
+        run.declared.rules().rules().to_vec(),
+        vec![key(1)],
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let mut v = run.verdict(VerdictKind::Verified);
+    v.used = vec![key(1)];
+    let post = run.ok(0x10, v, &[], &[]);
+    let r = rule_u_report(&run, Some(ids(&[])), &post, &pre_shard(0x10, &[]));
+    assert_eq!(count(&r, State::Unchanged), 1);
+    let j = r.to_json();
+    let ex = j.get("exemptions").unwrap().as_array().unwrap();
+    assert_eq!(ex.len(), 1);
+    assert_eq!(ex[0].get("list").unwrap().as_str(), Some("changed"));
+    assert_eq!(ex[0].get("observers").unwrap().as_u64(), Some(0));
+}
