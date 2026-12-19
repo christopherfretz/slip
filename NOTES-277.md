@@ -221,6 +221,46 @@ reverted.
   kiln: stack exhausted during <phase>` line). The Kiln record that would
   replace it is the fatal's diagnostic id. Not fixed here.
 
+## STATUS (round-1 freeze fix, in progress)
+
+Base 68724192f9 (not run on the hub). Hub result at 314d2e4e6 (error limit 0):
+bar not met, round 1 froze three readers (`first_error_outside_forced_sites`).
+
+### The read, checked against the code
+
+The coordinator's read ("the blame matcher counts only forced sites that carry
+an edit") is NOT what the code does; the effect (a same-round freeze) is right,
+the cause is different:
+
+- `blame::reader` builds its sites from `forced_classes(set)`: every
+  `forced <class>` report, with or without an edit. A kept no-candidate site
+  (`outcome.rs` `site`: `kept_by_force(macro_body)` -> `Outcome::Kept`, note at
+  the site's range) is a site there, with its own range. `holds` and
+  `at_point` match error 0's spelling against it. So the first reader's error
+  0 (spelling in the `#define` body) DOES blame the kept macro_body site: it is
+  `refuted` and steps to 2 (hub round 1: refuted 1, step2 1).
+- The gate (`publication::repairs`) walks the rejected readers one by one, in
+  digest order, and `step()` reads the rung from `out.steps` (this gate's own
+  steps) before `given.ladder`. The other three readers have the SAME error 0:
+  their blame hits the same site, now at `Refuse` in `out.steps`, so `step()`
+  returns false, `blamed_pins` returns None, the site goes to `step3` (hub:
+  step3 1), and the reader falls to the ordinary repair: `edits_at` over error
+  0's caret (the expansion at 2144:1) finds no edit, so `unattributed` and the
+  reader is frozen with `first_error_outside_forced_sites` (points non-empty).
+  Hub: frozen_added 3, unattributed 3, and those three readers' records carry
+  `blamed_from: first_error` AND `frozen: first_error_outside_forced_sites`
+  (that pair is the signature; `readers_blamed_from_first_error` should be 4).
+- `collateral_reverted` is 0 because the revert path (`revert_pins`) is never
+  reached: the readers were blamed (path (a)), and in path (b) the same
+  `out.steps` problem would also count a site another reader already reverted
+  as nothing left to revert (`reverted == 0` -> freeze).
+- So: the gate treats "stepped down by an earlier reader in THIS gate" as
+  "already at its own refusal before this round" (step 3). The fix: the step-3
+  test and the "nothing left" test read the ladder as it was before the gate.
+
+The ask stands as written (the behaviour it asks for is the fix); only the
+location differs.
+
 ## STATUS (next head)
 
 FROZEN at the commit that adds this line (the branch head; it changes
