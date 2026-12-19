@@ -3722,17 +3722,13 @@ const RV139_SHAPES: [(&str, &str, &[&str], &str); 4] = [
 #[test]
 fn wp139_second_review_shapes_are_not_verified() {
     for (name, text, target, holder) in RV139_SHAPES {
-        for new in ["h"] {
-            let r = rv139(name, text, target, new);
-            assert!(holder_differs(&r), "{name} {new}: {r:?}");
-            assert!(
-                r.differences
-                    .iter()
-                    .any(|d| d.starts_with("main.cpp: changed ") && d.contains(holder)),
-                "{name} {new}: {r:?}"
-            );
-            assert!(r.instances.iter().any(|i| i.starts_with("edited ")), "{name} {new}: {r:?}");
-        }
+        let r = rv139(name, text, target, "h");
+        assert!(holder_differs(&r), "{name}: {r:?}");
+        assert!(
+            r.differences.iter().any(|d| d.starts_with("main.cpp: changed ") && d.contains(holder)),
+            "{name}: {r:?}"
+        );
+        assert!(r.instances.iter().any(|i| i.starts_with("edited ")), "{name}: {r:?}");
     }
 }
 
