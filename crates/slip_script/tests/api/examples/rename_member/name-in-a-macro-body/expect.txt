@@ -1,0 +1,5 @@
+transform <id>
+edit 0 t.cpp:6:7-6:15 tiers 0 = identifier("new_name")
+edit 1 t.cpp:10:59-10:67 tiers 0 = identifier("lib::widget::old_name(int) const" "new_name")
+report t.cpp:10:40-10:54 error "the rename is incomplete: the name written here cannot be edited" attached
+renamed function "lib::widget" "new_name" disc 7067b06160f018e7c0a74a8385cb69e8cd95e63cad0229d98cc88a7d50cda853 -> "lib::widget" "old_name"

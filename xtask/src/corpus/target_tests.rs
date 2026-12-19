@@ -33,7 +33,7 @@ use crate::corpus::support_tests::{
     obj, secs, u64_val,
 };
 use crate::corpus::targets::{self, Item, RunOptions, Target};
-use crate::corpus::{self, Layout, rows};
+use crate::corpus::{self, Corpus, Layout, rows};
 use crate::slip_run;
 
 /// The first line of a baseline cache key: bump it when what a baseline
@@ -792,9 +792,48 @@ pub fn result_path(repo: &Path, target: &str) -> PathBuf {
     repo.join("bench").join("results").join("targets").join(format!("{target}.tests.json"))
 }
 
+/// The baseline cache key of `t` (`None` when the corpus has no fetch
+/// stamp), before anything is built: the fetched commit and the arguments
+/// the baseline side `base` is configured with (the row as it is now), its
+/// own directory written as `<side>`, the tools, the Kiln pin and the test
+/// list.
+pub(crate) fn baseline_key(
+    repo: &Path,
+    row: &Corpus,
+    tools: &Tools,
+    shared: &Layout,
+    base: &Side,
+    t: &Target,
+    path: &std::ffi::OsStr,
+) -> Result<Option<CacheKey>, String> {
+    let Ok(fetch) = fs::read_to_string(shared.fetch_stamp()) else { return Ok(None) };
+    let stamp = baseline_state(
+        &fetch,
+        &corpus::cmake_args(row, &base.layout(), &tools.cc, &tools.cxx),
+        &base.dir,
+    );
+    let mut ids = Vec::new();
+    for (name, p) in
+        [("cc", &tools.cc), ("cxx", &tools.cxx), ("cmake", &tools.cmake), ("make", &tools.make)]
+    {
+        ids.push((name, tool_identity(p)?));
+    }
+    let compiler = compiler_identity(&tools.cxx, path);
+    let kiln_pin = migrate::git_kiln_pin(repo);
+    Ok(Some(cache_key_with_closure_targets(
+        &row.name,
+        &stamp,
+        &kiln_pin,
+        &ids,
+        &compiler,
+        &t.tests,
+        &t.closure_targets,
+    )))
+}
+
 /// The baseline cache's root: `<target dir>/baseline` unless the options
 /// name one.
-fn cache_root(repo: &Path, o: &RunOptions, env: &Env) -> PathBuf {
+pub(crate) fn cache_root(repo: &Path, o: &RunOptions, env: &Env) -> PathBuf {
     o.baseline_root.clone().unwrap_or_else(|| {
         env.target_dir
             .as_deref()
@@ -806,9 +845,9 @@ fn cache_root(repo: &Path, o: &RunOptions, env: &Env) -> PathBuf {
 
 /// The freshly built baseline: test binaries (build + two runs) and extra
 /// closure targets (build only).
-struct BuiltBaseline {
-    bins: Vec<(Built, Vec<TestRun>)>,
-    extras: Vec<Built>,
+pub(crate) struct BuiltBaseline {
+    pub(crate) bins: Vec<(Built, Vec<TestRun>)>,
+    pub(crate) extras: Vec<Built>,
 }
 
 struct BaselineOutcome {
@@ -821,7 +860,7 @@ struct BaselineOutcome {
 /// The baseline of every binary and extra closure target, built one after
 /// another; each test binary is run twice when it built, and each extra
 /// `STATIC_LIBRARY` target is linked whole-archive with `-Wl,--no-undefined`.
-fn build_baseline(
+pub(crate) fn build_baseline(
     run: &Run<'_>,
     side: &Side,
     closures: &[BinClosure],
@@ -911,7 +950,10 @@ pub fn baseline_state(fetch: &str, args: &[String], side: &Path) -> String {
 }
 
 /// The baseline record of each binary.
-fn baseline_bins(closures: &[BinClosure], built: &[(Built, Vec<TestRun>)]) -> Vec<BaselineBin> {
+pub(crate) fn baseline_bins(
+    closures: &[BinClosure],
+    built: &[(Built, Vec<TestRun>)],
+) -> Vec<BaselineBin> {
     closures
         .iter()
         .zip(built)
@@ -931,7 +973,7 @@ fn baseline_bins(closures: &[BinClosure], built: &[(Built, Vec<TestRun>)]) -> Ve
 }
 
 /// The baseline record of each extra closure target.
-fn baseline_extras(extras: &[ExtraClosure], built: &[Built]) -> Vec<BaselineExtra> {
+pub(crate) fn baseline_extras(extras: &[ExtraClosure], built: &[Built]) -> Vec<BaselineExtra> {
     extras
         .iter()
         .zip(built)
@@ -953,7 +995,7 @@ pub fn store_clean(
     store_clean_with_extras(root, key, clean, bins, &[])
 }
 
-fn store_clean_with_extras(
+pub(crate) fn store_clean_with_extras(
     root: &Path,
     key: Option<&CacheKey>,
     clean: bool,
@@ -1393,43 +1435,9 @@ pub fn run(
     fs::create_dir_all(&work)
         .map_err(|e| Failure::Error(format!("cannot create {}: {e}", work.display())))?;
 
-    // The cache key, before anything is built: the fetched commit and the
-    // arguments the baseline side is configured with (the row as it is now),
-    // its own directory written as `<side>`.
     let base = Side { dir: work.join("baseline") };
     let migr = Side { dir: work.join("migrated") };
-    let state = fs::read_to_string(shared.fetch_stamp()).ok().map(|fetch| {
-        baseline_state(
-            &fetch,
-            &corpus::cmake_args(row, &base.layout(), &tools.cc, &tools.cxx),
-            &base.dir,
-        )
-    });
-    let key = match &state {
-        Some(stamp) => {
-            let mut ids = Vec::new();
-            for (name, p) in [
-                ("cc", &tools.cc),
-                ("cxx", &tools.cxx),
-                ("cmake", &tools.cmake),
-                ("make", &tools.make),
-            ] {
-                ids.push((name, tool_identity(p).map_err(Failure::Error)?));
-            }
-            let compiler = compiler_identity(&tools.cxx, &path);
-            let kiln_pin = migrate::git_kiln_pin(repo);
-            Some(cache_key_with_closure_targets(
-                &row.name,
-                stamp,
-                &kiln_pin,
-                &ids,
-                &compiler,
-                &t.tests,
-                &t.closure_targets,
-            ))
-        }
-        None => None,
-    };
+    let key = baseline_key(repo, row, &tools, &shared, &base, t, &path).map_err(Failure::Error)?;
     let croot = cache_root(repo, o, env).join(&row.name);
 
     let run = Run {

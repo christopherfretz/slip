@@ -1,0 +1,2 @@
+transform <id>
+report t.cpp:5:7-5:15 error "not renamed: the name also denotes something that is not a member function"

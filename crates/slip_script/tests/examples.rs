@@ -92,6 +92,14 @@ fn s10_2_the_rename_directories_run_the_example() {
     includes_the_example("rename", "rename_function.cpp");
 }
 
+/// `examples/rename_member/` runs `resource/examples/rename_member.cpp`,
+/// the member-function rename that the map job of a script runs on a
+/// corpus (`docs/wp/WP-092.md`).
+#[test]
+fn s10_the_rename_member_directories_run_the_example() {
+    includes_the_example("rename_member", "rename_member.cpp");
+}
+
 /// WP-132 item 5: no example of `resource/examples/` writes text. Every
 /// file there is run by some directory of `tests/api/examples/`, and every
 /// such directory whose run completes is run again asking for the counter

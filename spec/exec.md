@@ -676,8 +676,11 @@ resident size from `/proc/self` (0 if unavailable). On `Exit` or end of
 input it exits with status 0. The coordinator does not send `Exit`: closing
 the worker's standard input is its `Exit` (§5.6).
 
-A worker runs at most `--worker-jobs` jobs (default 1) and is then replaced
-by a new process. With the default every observer gets a fresh process, so
+A worker runs at most `--worker-jobs` jobs (default 1; 16 for `slip map
+--transform`, where each worker compiles the transform once, for its first
+job: provisional until WP-093 has measured compile time per worker and
+memory growth across jobs; an explicit `--worker-jobs` wins in both cases)
+and is then replaced by a new process. With the default every observer gets a fresh process, so
 `peak_rss` is that observer's alone. With a larger value the worker resets
 its peak counter between jobs where the system allows it
 (`/proc/self/clear_refs`); where it does not, `peak_rss` is reported as 0.
