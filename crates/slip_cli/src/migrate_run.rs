@@ -1218,6 +1218,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && tracks.iter().all(|t| t.round0_status == Status::Ok)
         {
             offers.add_readers(&tracks);
+            offers.withhold(&withheld);
             let observed = selected.iter().map(|o| o.id).collect();
             let basis = judge::Basis {
                 store: &store,
