@@ -1,0 +1,958 @@
+//! A script transform through the pipeline (`docs/wp/WP-092.md`): `slip
+//! map --transform` runs a constexpr C++ transform of
+//! `resource/examples/` once per observer, and its claims go through the
+//! reduce, check and apply of the native rename (`spec/edits.md` §10.1).
+//!
+//! Every subject has two translation units and a header both include, so
+//! that each claim in the header is made by two observers: where they
+//! agree the edit is shared; where they disagree the site is refused
+//! (§5.3, §5.5).
+
+#![cfg(target_os = "linux")]
+
+mod common;
+#[path = "../../../tests/common/oracle.rs"]
+mod oracle;
+#[path = "../../../tests/common/proc.rs"]
+mod proc;
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use slip_model::editset::{Cause, EditSet, SetState};
+
+const SLIP: &str = env!("CARGO_BIN_EXE_slip");
+const BOUND: Duration = Duration::from_mins(3);
+
+/// `resource/examples/<file>` of the repository.
+fn example(file: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource/examples").join(file)
+}
+
+struct Tree {
+    root: case_scratch::Scratch,
+}
+
+impl Tree {
+    fn new(name: &str) -> Tree {
+        let scratch =
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp092-{name}")).unwrap();
+        Tree { root: scratch.canonicalized().unwrap() }
+    }
+
+    fn path(&self, rel: &str) -> PathBuf {
+        self.root.join(rel)
+    }
+
+    fn write(&self, rel: &str, text: &str) {
+        let p = self.path(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    fn read(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.path(rel)).unwrap()
+    }
+
+    /// `cdb.json` compiling each `(unit, extra arguments)` as C++17.
+    fn db(&self, units: &[(&str, &str)]) {
+        let dir = self.root.to_str().unwrap();
+        let items: Vec<String> = units
+            .iter()
+            .map(|(u, extra)| {
+                format!(
+                    "{{\"directory\": \"{dir}\", \"file\": \"{u}\", \"command\": \"clang++ \
+                     -std=c++17 {extra} -c {u}\"}}"
+                )
+            })
+            .collect();
+        self.write("cdb.json", &format!("[\n{}\n]\n", items.join(",\n")));
+    }
+
+    /// Every file under `src/`, by relative path.
+    fn snapshot(&self) -> BTreeMap<String, String> {
+        let mut m = BTreeMap::new();
+        for e in std::fs::read_dir(self.path("src")).unwrap().flatten() {
+            let rel = format!("src/{}", e.file_name().to_str().unwrap());
+            m.insert(rel.clone(), self.read(&rel));
+        }
+        m
+    }
+
+    fn slip(&self, args: &[&str], env: &[(&str, &Path)]) -> Out {
+        let mut cmd = proc::program(SLIP);
+        cmd.args(args).current_dir(&*self.root);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        run_bounded(cmd)
+    }
+
+    fn plan(&self) -> String {
+        let out = self.slip(&["plan", "--db", "cdb.json", "--store", "store"], &[]);
+        assert_eq!(out.code(), Some(0), "{out:?}");
+        out.value("plan").unwrap().to_owned()
+    }
+
+    fn edit_set(&self, id: &str) -> EditSet {
+        let p = self.path("store").join("edits").join(format!("{id}.edts"));
+        EditSet::from_bytes(&std::fs::read(p).unwrap()).unwrap()
+    }
+
+    /// The four stages of §10.1 for `transform` with `args`: `map`,
+    /// `reduce`, `check` and, if the check verified, `apply --write`.
+    fn run(&self, transform: &Path, args: &[&str], jobs: &str, times: &Path) -> Stages {
+        let plan = self.plan();
+        let mut map = vec![
+            "map",
+            "--plan",
+            &plan,
+            "--transform",
+            transform.to_str().unwrap(),
+            "--owned",
+            "src",
+            "--store",
+            "store",
+            "-j",
+            "1",
+            "--worker-jobs",
+            jobs,
+        ];
+        for a in args {
+            map.extend(["--transform-arg", a]);
+        }
+        let map = self.slip(&map, &[("SLIP_TRANSFORM_TIMES", times)]);
+        let reduce =
+            self.slip(&["reduce", "--plan", &plan, "--round", "1", "--store", "store"], &[]);
+        let edits = reduce.id("edits");
+        let check = self.slip(
+            &["check", "--plan", &plan, "--round", "1", "--edits", &edits, "--store", "store"],
+            &[],
+        );
+        let apply = check.has_line("state verified").then(|| {
+            self.slip(
+                &["apply", "--result", &check.id("result"), "--write", "--store", "store"],
+                &[],
+            )
+        });
+        Stages { map, reduce, check, apply, set: self.edit_set(&edits) }
+    }
+}
+
+#[derive(Debug)]
+struct Stages {
+    map: Out,
+    reduce: Out,
+    check: Out,
+    apply: Option<Out>,
+    set: EditSet,
+}
+
+impl Stages {
+    fn counter(&self, name: &str) -> u64 {
+        self.set.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
+    }
+
+    /// The most observers that made one accepted edit.
+    fn most_observers(&self) -> u64 {
+        self.set.edits.iter().map(|e| e.observers).max().unwrap_or(0)
+    }
+}
+
+#[derive(Debug)]
+struct Out {
+    status: ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+impl Out {
+    fn code(&self) -> Option<i32> {
+        self.status.code()
+    }
+
+    fn value(&self, key: &str) -> Option<&str> {
+        self.stdout.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(' '))
+    }
+
+    fn id(&self, key: &str) -> String {
+        let v = self.value(key).unwrap_or_else(|| panic!("no `{key}` line: {self:?}"));
+        v.split(':').next().unwrap().to_owned()
+    }
+
+    fn has_line(&self, prefix: &str) -> bool {
+        self.stdout.lines().any(|l| l.starts_with(prefix))
+    }
+}
+
+fn run_bounded(mut cmd: Command) -> Out {
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().expect("start slip");
+    let stdout = reader(child.stdout.take().unwrap());
+    let stderr = reader(child.stderr.take().unwrap());
+    let status = wait_bounded(&mut child, BOUND);
+    Out { status, stdout: stdout.join().unwrap(), stderr: stderr.join().unwrap() }
+}
+
+fn reader(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = r.read_to_end(&mut bytes);
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+fn wait_bounded(child: &mut Child, bound: Duration) -> ExitStatus {
+    let deadline = Instant::now() + bound;
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("slip did not finish within {bound:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The lines the workers wrote under `dir` (`SLIP_TRANSFORM_TIMES`), as
+/// fields, one line per job.
+fn times(dir: &Path) -> Vec<Vec<String>> {
+    let mut lines = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        for line in std::fs::read_to_string(e.path()).unwrap().lines() {
+            lines.push(line.split('\t').map(str::to_owned).collect());
+        }
+    }
+    lines
+}
+
+const SWAP_HEADER: &str = "#pragma once
+namespace lib {
+int foo(int a, int b);
+int bar(int a, int b);
+inline int twice(int x) { return foo(x, 2 * x); }
+}
+";
+
+/// WP-092 rules 1 to 4 and 7: `swap_arguments.cpp` over two units and a
+/// header, the transform compiled once per worker, run once per observer;
+/// the header's call claimed by both observers alike, one shared edit
+/// group; checked, applied.
+#[test]
+fn wp092_swap_arguments_across_two_units() {
+    let t = Tree::new("swap");
+    t.write("src/lib.h", SWAP_HEADER);
+    t.write(
+        "src/a.cpp",
+        "#include \"lib.h\"\nint lib::foo(int a, int b) { return a - b; }\n\
+         int lib::bar(int a, int b) { return b - a; }\nint ua() { return lib::foo(1, 2); }\n",
+    );
+    t.write(
+        "src/b.cpp",
+        "#include \"lib.h\"\n#define ID(x) (x)\n\
+         int ub(int x) { return ID(lib::foo(x, 3)) + lib::twice(x); }\n",
+    );
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&example("swap_arguments.cpp"), &[], "16", &dir);
+    assert_eq!(s.map.code(), Some(0), "{s:?}");
+    assert!(s.map.has_line("map: selected 2, ok 2, not ok 0, failed runs 0"), "{s:?}");
+    assert_eq!(s.reduce.code(), Some(0), "{s:?}");
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.set.refusals.is_empty(), "{:?}", s.set.refusals);
+    // Three calls, three edits each; the header's made by both observers.
+    assert_eq!(s.set.edits.len(), 9, "{s:?}");
+    assert_eq!(s.most_observers(), 2, "{s:?}");
+    // WP-093 rule 1: one run per observer, none failed, the host's calls
+    // and the edits counted, summed over the shards.
+    assert_eq!(s.counter("api.runs"), 2, "{:?}", s.set.counters);
+    assert_eq!(s.counter("api.runs.failed"), 0);
+    assert!(s.counter("api.host_calls") > 0 && s.counter("api.steps") > 0);
+    assert_eq!(s.counter("api.edits"), 12, "{:?}", s.set.counters);
+    assert_eq!(s.check.code(), Some(0), "{s:?}");
+    assert!(s.check.has_line("state verified"), "{s:?}");
+    let apply = s.apply.as_ref().unwrap();
+    assert_eq!(apply.code(), Some(0), "{apply:?}");
+    assert!(t.read("src/lib.h").contains("return bar(2 * x, x);"), "{}", t.read("src/lib.h"));
+    assert!(t.read("src/a.cpp").contains("return lib::bar(2, 1);"));
+    assert!(t.read("src/b.cpp").contains("ID(lib::bar(3, x))"));
+    // WP-092 rule 2, WP-093 rule 2: one line per job; one worker (`-j 1`)
+    // took both jobs, and compiled the transform for the first only.
+    let lines = times(&dir);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "one worker");
+    let compiled = lines.iter().filter(|l| l[1] != "0").count();
+    assert_eq!(compiled, 1, "compiled once: {lines:?}");
+    assert!(lines.iter().all(|l| l.len() == 9 && l[5] != "0"), "{lines:?}");
+}
+
+/// WP-092 rule 2: the same request mapped with one job per worker and
+/// with 16 gives the same edit set and counters. (Rule 7, the digests
+/// with and without the transform, is test 6:
+/// `wp092_digests_with_and_without_the_transform`.)
+#[test]
+fn wp092_the_same_request_twice() {
+    let t = Tree::new("swap-twice");
+    t.write("src/lib.h", SWAP_HEADER);
+    t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::foo(1, 2); }\n");
+    t.write("src/b.cpp", "#include \"lib.h\"\nint ub() { return lib::twice(3); }\n");
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let plan = t.plan();
+    let swap = example("swap_arguments.cpp");
+    let map = |jobs: &str| {
+        t.slip(
+            &[
+                "map",
+                "--plan",
+                &plan,
+                "--transform",
+                swap.to_str().unwrap(),
+                "--owned",
+                "src",
+                "--store",
+                "store",
+                "--worker-jobs",
+                jobs,
+            ],
+            &[],
+        )
+    };
+    let one = map("1");
+    assert_eq!(one.code(), Some(0), "{one:?}");
+    let reduce_one = t.slip(&["reduce", "--plan", &plan, "--round", "1", "--store", "store"], &[]);
+    let two = map("16");
+    assert_eq!(two.code(), Some(0), "{two:?}");
+    assert_eq!(one.id("transform"), two.id("transform"));
+    let reduce_two = t.slip(&["reduce", "--plan", &plan, "--round", "2", "--store", "store"], &[]);
+    let a = t.edit_set(&reduce_one.id("edits"));
+    let b = t.edit_set(&reduce_two.id("edits"));
+    assert_eq!(a.edits, b.edits, "the same claims whatever the jobs per worker");
+    assert_eq!(a.counters, b.counters);
+}
+
+const MEMBER_HEADER: &str = "#pragma once
+namespace lib {
+struct widget {
+  int old_name(int) const;
+  int twice(int x) const { return old_name(x) + old_name(x); }
+};
+}
+";
+
+/// `rename_member.cpp` over two units and a header: the declaration and
+/// the inline uses in the header, the definition in one unit, uses through
+/// an object, a pointer and a macro argument in the other; the rule
+/// declared, so check verifies by comparing under the new name.
+#[test]
+fn wp092_rename_member_across_two_units() {
+    let t = Tree::new("member");
+    t.write("src/lib.h", MEMBER_HEADER);
+    t.write(
+        "src/a.cpp",
+        "#include \"lib.h\"\nint lib::widget::old_name(int x) const { return x; }\n",
+    );
+    t.write(
+        "src/b.cpp",
+        "#include \"lib.h\"\n#define ID(x) (x)\n\
+         int ub(const lib::widget& w, const lib::widget* p) {\n  \
+         return w.old_name(1) + p->old_name(2) + ID(w.old_name(3));\n}\n",
+    );
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let args = ["-DRENAME_FROM=\"lib::widget::old_name\"", "-DRENAME_TO=\"new_name\""];
+    let s = t.run(&example("rename_member.cpp"), &args, "16", &dir);
+    assert_eq!(s.map.code(), Some(0), "{s:?}");
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.set.refusals.is_empty(), "{:?}", s.set.refusals);
+    // Header: the declaration and two uses; a.cpp: the definition; b.cpp:
+    // three uses.
+    assert_eq!(s.set.edits.len(), 7, "{s:?}");
+    assert_eq!(s.most_observers(), 2, "{s:?}");
+    assert_eq!(s.counter("api.runs"), 2);
+    assert!(s.check.has_line("state verified"), "{s:?}");
+    assert!(s.check.has_line("declared "), "{s:?}");
+    assert_eq!(s.apply.as_ref().unwrap().code(), Some(0), "{s:?}");
+    let after = t.snapshot();
+    let all: String = after.values().cloned().collect();
+    assert!(!all.contains("old_name"), "{after:?}");
+    assert_eq!(all.matches("new_name").count(), 7, "{after:?}");
+}
+
+/// §5.3, §5.5: the observers disagree on the header's call: compiled with
+/// `-DWIDE` the replacement is another overload, so the spelling of the
+/// callee differs between them. The site is refused as divergent and its
+/// group with it; the call of the unit that only one observer sees is
+/// still edited.
+#[test]
+fn wp092_observers_that_disagree() {
+    let t = Tree::new("disagree");
+    t.write(
+        "src/lib.h",
+        "#pragma once\nnamespace lib {\nint foo(int a, int b);\n#ifdef WIDE\n\
+         int bar(long a, long b);\n#else\nint bar(int a, int b);\n#endif\n\
+         inline int twice(int x) { return foo(x, 2 * x); }\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::foo(1, 2); }\n");
+    t.write("src/b.cpp", "#include \"lib.h\"\nint ub() { return lib::twice(3); }\n");
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "-DWIDE")]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&example("swap_arguments.cpp"), &[], "16", &dir);
+    assert_eq!(s.map.code(), Some(0), "{s:?}");
+    assert!(
+        s.set.refusals.iter().any(|r| r.cause == Cause::Divergent && r.observers == 2),
+        "{:?}",
+        s.set.refusals
+    );
+    assert!(s.reduce.has_line("refused divergent"), "{s:?}");
+    let header = s.set.files.iter().position(|f| f.path.ends_with(b"src/lib.h")).unwrap() as u64;
+    assert!(s.set.edits.iter().all(|e| e.file != header), "no edit in the header: {s:?}");
+    assert_eq!(s.set.edits.len(), 3, "a.cpp's call is edited: {s:?}");
+}
+
+#[path = "../../../tests/common/scratch.rs"]
+mod case_scratch;
+
+/// `docs/wp/WP-092.md` test 3, `spec/edits.md` §4.6: a transform that
+/// fails in one observer (it divides by zero where a name is declared):
+/// that shard carries the failure and no claims, the other is complete;
+/// `api.runs` counts both runs and `api.runs.failed` the one.
+#[test]
+fn wp092_a_run_that_fails_in_one_observer() {
+    let t = Tree::new("fails-in-one");
+    t.write(
+        "fails.cpp",
+        "#include <slip/meta.h>\nusing namespace slip;\n\
+         consteval int divide(int a, int b) { return a / b; }\n\
+         consteval void transform() {\n  \
+         if (!lookup(\"lib::poison\").empty()) (void)divide(1, 0);\n}\n",
+    );
+    t.write("src/a.cpp", "namespace lib { int poison(); }\nint ua() { return 1; }\n");
+    t.write("src/b.cpp", "int ub() { return 2; }\n");
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&t.path("fails.cpp"), &[], "16", &dir);
+    assert!(s.map.has_line("map: selected 2, ok 2, not ok 0, failed runs 1"), "{s:?}");
+    assert_eq!(s.counter("api.runs"), 2, "{:?}", s.set.counters);
+    assert_eq!(s.counter("api.runs.failed"), 1, "{:?}", s.set.counters);
+    assert_eq!(s.set.failures.len(), 1, "{s:?}");
+    assert!(s.set.edits.is_empty(), "{s:?}");
+}
+
+/// `docs/wp/WP-092.md` test 4: a transform that does not compile stops
+/// `map` with `transform-compile` and its diagnostics before any worker
+/// starts: no round is mapped.
+#[test]
+fn wp092_a_transform_that_does_not_compile() {
+    let t = Tree::new("no-compile");
+    t.write("bad.cpp", "#include <slip/meta.h>\nconsteval void transform() { nope; }\n");
+    t.write("src/a.cpp", "int ua() { return 1; }\n");
+    t.db(&[("src/a.cpp", "")]);
+    let plan = t.plan();
+    let bad = t.path("bad.cpp");
+    let out = t.slip(
+        &[
+            "map",
+            "--plan",
+            &plan,
+            "--transform",
+            bad.to_str().unwrap(),
+            "--owned",
+            "src",
+            "--store",
+            "store",
+        ],
+        &[],
+    );
+    assert_eq!(out.code(), Some(3), "{out:?}");
+    assert!(out.stderr.starts_with("slip: map: transform-compile:"), "{out:?}");
+    assert!(out.stderr.contains("nope"), "{out:?}");
+    assert_eq!(out.stderr.matches("transform-compile").count(), 1, "once: {out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+}
+
+/// The request `id` (a `transform <id>` line) as `map` published it.
+fn request(t: &Tree, id: &str) -> slip_model::Transform {
+    let bytes = std::fs::read(t.path("store").join("transforms").join(format!("{id}.trfm")));
+    slip_model::Transform::from_bytes(&bytes.unwrap()).unwrap()
+}
+
+/// The counter `reduce.groups` of `set`.
+fn reduce_groups(set: &EditSet) -> u64 {
+    set.counters.iter().find(|c| c.name == "reduce.groups").map_or(0, |c| c.value)
+}
+
+/// `docs/wp/WP-092.md` test 9: `--indivisible` sets the request's flag
+/// (without it the flag is false), and reduce then makes one group of
+/// the whole set; a rename request still runs the native rename in a
+/// `slip` that links `slip_script` (WP-074's map job, here end to end).
+#[test]
+fn wp092_indivisible_and_the_native_rename() {
+    let t = Tree::new("indivisible");
+    t.write("src/lib.h", SWAP_HEADER);
+    t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::foo(1, 2); }\n");
+    t.write(
+        "src/b.cpp",
+        "#include \"lib.h\"\nint ub() { return lib::twice(3) + lib::foo(4, 5); }\n",
+    );
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "")]);
+    let plan = t.plan();
+    let swap = example("swap_arguments.cpp");
+    let map_reduce = |extra: &[&str]| {
+        let mut args = vec!["map", "--plan", &plan, "--owned", "src", "--store", "store"];
+        args.extend_from_slice(extra);
+        let map = t.slip(&args, &[]);
+        assert_eq!(map.code(), Some(0), "{map:?}");
+        let round = map.value("round").unwrap().to_owned();
+        let reduce =
+            t.slip(&["reduce", "--plan", &plan, "--round", &round, "--store", "store"], &[]);
+        assert_eq!(reduce.code(), Some(0), "{reduce:?}");
+        let set = t.edit_set(&reduce.id("edits"));
+        (request(&t, &map.id("transform")), reduce, set)
+    };
+    let swap = swap.to_str().unwrap();
+    // Three calls, one group each.
+    let (req, reduce, set) = map_reduce(&["--transform", swap]);
+    assert!(!req.indivisible);
+    assert_eq!(set.edits.len(), 9, "{set:?}");
+    assert_eq!(set.groups.len(), 3, "{set:?}");
+    assert_eq!(reduce_groups(&set), 3);
+    assert!(reduce.has_line("groups "), "{reduce:?}");
+    // The same calls, one group: the whole set, which lists none.
+    let (req, reduce, set) = map_reduce(&["--transform", swap, "--indivisible"]);
+    assert!(req.indivisible);
+    assert_eq!(req.kind, slip_model::transform::TransformKind::Script);
+    assert_eq!(set.edits.len(), 9, "{set:?}");
+    assert!(set.groups.is_empty(), "{set:?}");
+    assert_eq!(reduce_groups(&set), 1);
+    assert!(!reduce.has_line("groups "), "{reduce:?}");
+    // The native rename: no run of a transform, the names claimed.
+    let (req, _, set) = map_reduce(&["--from", "lib::bar", "--to", "baz"]);
+    assert_eq!(req.kind, slip_model::transform::TransformKind::Rename);
+    assert_eq!(set.state, SetState::Accepted, "{set:?}");
+    assert_eq!(set.edits.len(), 1, "the declaration of lib::bar: {set:?}");
+    assert!(set.counters.iter().all(|c| !c.name.starts_with("api.")), "{:?}", set.counters);
+}
+
+/// The children of `pid` whose command line contains `arg`.
+fn children_with(pid: u32, arg: &str) -> Vec<u32> {
+    let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+    dir.flatten()
+        .filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|p| {
+            let stat = std::fs::read_to_string(format!("/proc/{p}/stat")).unwrap_or_default();
+            let parent = stat.rsplit_once(')').and_then(|(_, r)| r.split_whitespace().nth(1));
+            parent == Some(&pid.to_string())
+                && std::fs::read(format!("/proc/{p}/cmdline"))
+                    .is_ok_and(|c| String::from_utf8_lossy(&c).contains(arg))
+        })
+        .collect()
+}
+
+/// The CPU time, nanoseconds, of the thread of `pid` named `name`, if
+/// that thread exists.
+fn thread_cpu(pid: u32, name: &str) -> Option<u64> {
+    for e in std::fs::read_dir(format!("/proc/{pid}/task")).ok()?.flatten() {
+        let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
+        if comm.trim() == name {
+            let stat = std::fs::read_to_string(e.path().join("schedstat")).ok()?;
+            return stat.split_ascii_whitespace().next()?.parse().ok();
+        }
+    }
+    None
+}
+
+/// Whether `pid` is gone (or a zombie nobody has reaped yet).
+fn gone(pid: u32) -> bool {
+    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Err(_) => true,
+        Ok(stat) => stat.rsplit_once(')').is_some_and(|(_, a)| a.trim_start().starts_with('Z')),
+    }
+}
+
+/// A transform that loops (to its step budget) in an observer that
+/// declares `lib::spin`, and ends at once in any other.
+const SPIN: &str = "#include <slip/meta.h>\nconsteval void transform() {\n  \
+                    if (slip::lookup(\"lib::spin\").empty()) return;\n  \
+                    unsigned long n = 0;\n  for (;;) ++n;\n}\n";
+
+/// `docs/wp/WP-092.md` test 7, rule 5, `spec/exec.md` §7: `SIGINT` while
+/// the worker runs a transform that loops ends `map` by the signal: no
+/// `map:` line, no shard of the round, no worker left, no lock. The
+/// worker is interrupted in the run, not in its compile: first the same
+/// transform maps a unit where it ends, which gives the CPU time of a
+/// compile and a job; the interrupted worker's transform thread has used
+/// four times that, and a second more, when the signal is sent. (The
+/// loop's default budget, 2^32 steps, is far longer.)
+#[test]
+fn wp092_sigint_during_a_run_that_loops() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let t = Tree::new("sigint-loop");
+    t.write("spin.cpp", SPIN);
+    t.write("src/a.cpp", "int ua() { return 1; }\n");
+    t.db(&[("src/a.cpp", "")]);
+    let spin = t.path("spin.cpp");
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let map_args = |plan: &str| -> Vec<String> {
+        ["map", "--plan", plan, "--transform", spin.to_str().unwrap()]
+            .into_iter()
+            .chain(["--owned", "src", "--store", "store", "-j", "1"])
+            .map(str::to_owned)
+            .collect()
+    };
+    let plan = t.plan();
+    let quick = t.slip(
+        &map_args(&plan).iter().map(String::as_str).collect::<Vec<_>>(),
+        &[("SLIP_TRANSFORM_TIMES", &dir)],
+    );
+    assert!(quick.has_line("map: selected 1, ok 1, not ok 0, failed runs 0"), "{quick:?}");
+    let lines = times(&dir);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let field = |i: usize| lines[0][i].parse::<u64>().unwrap();
+    let threshold = 4 * (field(2) + field(4)) + 1_000_000_000;
+
+    t.write("src/a.cpp", "namespace lib { int spin(); }\nint ua() { return 1; }\n");
+    let plan = t.plan();
+    let mut cmd = proc::program(SLIP);
+    cmd.args(map_args(&plan))
+        .current_dir(&*t.root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let stdout = reader(child.stdout.take().unwrap());
+    let stderr = reader(child.stderr.take().unwrap());
+    let pid = child.id();
+    let deadline = Instant::now() + Duration::from_mins(2);
+    let worker = loop {
+        let running = children_with(pid, "__worker")
+            .into_iter()
+            .find(|&w| thread_cpu(w, "slip-transform").is_some_and(|cpu| cpu > threshold));
+        if let Some(w) = running {
+            break w;
+        }
+        assert!(child.try_wait().unwrap().is_none(), "map ended before the signal");
+        assert!(Instant::now() < deadline, "no worker ran the transform for {threshold} ns");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let sent = proc::tool("kill").args(["-INT", &pid.to_string()]).status().unwrap();
+    assert!(sent.success());
+    let status = wait_bounded(&mut child, Duration::from_mins(1));
+    let out = Out { status, stdout: stdout.join().unwrap(), stderr: stderr.join().unwrap() };
+    assert_eq!(out.status.signal(), Some(2), "{out:?}");
+    assert!(!out.has_line("map:"), "{out:?}");
+    let round = out.value("round").unwrap();
+    let deadline = Instant::now() + Duration::from_mins(1);
+    while !gone(worker) {
+        assert!(Instant::now() < deadline, "the worker {worker} is left");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let shards = t.path("store").join("shards").join(&plan).join(format!("map.{round}"));
+    let written = std::fs::read_dir(&shards).map_or(0, |d| d.flatten().count());
+    assert_eq!(written, 0, "no shard of the round");
+    assert!(!t.path("store").join("lock").exists());
+}
+
+/// The map task with a script request built by hand (as `tasks.rs` builds
+/// a rename's): WP-092 tests 5, 6 and 8, which need a budget or an id the
+/// command does not give. Two observers, `a.cpp` and `b.cpp`, of a header
+/// with a call `swap_arguments.cpp` edits.
+struct TaskTree {
+    base: case_scratch::Scratch,
+    subject: PathBuf,
+    store: slip_exec::store::Store,
+    plan_id: slip_model::Digest,
+    observers: Vec<slip_model::Observer>,
+}
+
+fn os_bytes(p: &Path) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt as _;
+    p.as_os_str().as_bytes().to_vec()
+}
+
+impl TaskTree {
+    fn new(name: &str) -> TaskTree {
+        use slip_model::{Command as Cmd, Configuration, Digest, FileRef, Language, Observer};
+        use slip_model::{Origin, Plan};
+        let scratch =
+            case_scratch::Scratch::from_root(common::work_root, &format!("wp092-task-{name}"))
+                .unwrap();
+        let base = scratch.canonicalized().unwrap();
+        let subject = base.join("s");
+        std::fs::create_dir_all(&subject).unwrap();
+        std::fs::write(subject.join("lib.h"), SWAP_HEADER).unwrap();
+        std::fs::write(
+            subject.join("a.cpp"),
+            "#include \"lib.h\"\nint ua() { return lib::foo(1, 2); }\n",
+        )
+        .unwrap();
+        std::fs::write(subject.join("b.cpp"), "#include \"lib.h\"\nint ub() { return 3; }\n")
+            .unwrap();
+        let store =
+            slip_exec::store::Store::open(&base.join("store"), slip_exec::store::Access::Shared)
+                .unwrap();
+        let mut observers: Vec<Observer> = ["a.cpp", "b.cpp"]
+            .iter()
+            .zip(0..)
+            .map(|(m, entry)| {
+                let path = os_bytes(&subject.join(m));
+                let command = Cmd {
+                    directory: os_bytes(&subject),
+                    argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), path.clone()],
+                    env: Vec::new(),
+                };
+                Observer {
+                    id: command.observer_id(),
+                    command,
+                    language: Language::Cxx,
+                    main: FileRef { path, size: 0, content: Digest([0; 32]) },
+                    cost_hint: 1,
+                    origins: vec![Origin { configuration: 0, entry }],
+                }
+            })
+            .collect();
+        observers.sort_by_key(|o| o.id);
+        let plan = Plan {
+            closed_world: false,
+            tool_slip: "s".into(),
+            tool_kiln: "k".into(),
+            configurations: vec![Configuration {
+                name: "default".into(),
+                database: FileRef {
+                    path: b"/cdb.json".to_vec(),
+                    size: 1,
+                    content: Digest([1; 32]),
+                },
+            }],
+            observers: observers.clone(),
+            excluded: vec![],
+        };
+        let plan_id = store.publish_plan(&plan.to_bytes()).unwrap();
+        TaskTree { base, subject, store, plan_id, observers }
+    }
+
+    /// The request of the transform `file` with the id `id` and a budget
+    /// of `steps`, published.
+    fn script(&self, file: &Path, id: slip_model::Digest, steps: u64) -> slip_model::Digest {
+        use slip_model::transform::{Ownership, Script, Transform, TransformKind};
+        let t = Transform {
+            kind: TransformKind::Script,
+            ownership: Ownership {
+                owned: vec![os_bytes(&self.subject)],
+                readonly: vec![],
+                rebuilt: Vec::new(),
+            },
+            indivisible: false,
+            rename: None,
+            script: Some(Script {
+                id,
+                file: os_bytes(file),
+                options: Vec::new(),
+                steps,
+                bytes: 256 << 20,
+                depth: 4096,
+            }),
+        };
+        self.store.publish_object(slip_exec::store::Object::Transform, &t.to_bytes()).unwrap()
+    }
+
+    /// The map job of each observer, in turn, on one task (one worker).
+    fn map_all(
+        &self,
+        transform: Option<slip_model::Digest>,
+    ) -> Vec<Result<slip_model::Shard, String>> {
+        use slip_exec::worker::Task as _;
+        let mut task = slip_cli::worker::MapTask::new();
+        self.observers
+            .iter()
+            .map(|o| {
+                let job = slip_exec::worker::Job {
+                    store: os_bytes(self.store.root()),
+                    plan: self.plan_id,
+                    phase: slip_model::Phase::Map,
+                    round: 1,
+                    observer: o.clone(),
+                    transform,
+                    post: None,
+                    files: None,
+                };
+                let shard = task.run(&job)?;
+                shard.validate().unwrap();
+                Ok(shard)
+            })
+            .collect()
+    }
+}
+
+/// The `TransformId` of `file`, compiled here as a worker compiles it.
+fn transform_id(file: &Path) -> slip_model::Digest {
+    use slip_script::driver;
+    let resource = slip_script::resource::resource_dir(Path::new(""), None);
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .stack_size(driver::STACK + (1 << 20))
+            .spawn_scoped(s, || {
+                driver::with_transform(&resource, &[], file, driver::STACK, |l| {
+                    l.map(|l| l.id()).map_err(|e| e.to_string())
+                })
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+            .unwrap()
+    })
+}
+
+/// `docs/wp/WP-092.md` test 5, rule 5: a step budget of 1000 and a
+/// transform that loops: every shard is `ok` with the failure
+/// `step_budget` and no claims, in bounded time.
+#[test]
+fn wp092_a_step_budget_ends_a_loop() {
+    let t = TaskTree::new("steps");
+    let looping = t.base.join("loop.cpp");
+    std::fs::write(
+        &looping,
+        "#include <slip/meta.h>\nconsteval void transform() {\n  unsigned long n = 0;\n  \
+         for (;;) ++n;\n}\n",
+    )
+    .unwrap();
+    let id = t.script(&looping, transform_id(&looping), 1000);
+    let started = Instant::now();
+    let shards = t.map_all(Some(id));
+    assert!(started.elapsed() < Duration::from_mins(1), "{:?}", started.elapsed());
+    assert_eq!(shards.len(), 2);
+    for shard in shards {
+        let shard = shard.unwrap();
+        assert_eq!(shard.outcome.status, slip_model::Status::Ok, "{:?}", shard.outcome);
+        let edits = shard.edits.expect("edits");
+        let failure = edits.failure.as_ref().expect("a failed run");
+        assert_eq!(failure.kind, slip_model::edits::FailureKind::StepBudget, "{edits:?}");
+        assert!(edits.claims.is_empty(), "{edits:?}");
+    }
+}
+
+/// `docs/wp/WP-092.md` test 6, rule 7: the digests and names of a shard do
+/// not depend on the transform: each observer mapped with
+/// `swap_arguments.cpp` (which edits the header's call and `a.cpp`'s) and
+/// with no transform has byte-equal digests and names.
+#[test]
+fn wp092_digests_with_and_without_the_transform() {
+    let t = TaskTree::new("digests");
+    let swap = example("swap_arguments.cpp").canonicalize().unwrap();
+    let id = t.script(&swap, transform_id(&swap), 1 << 32);
+    let with = t.map_all(Some(id));
+    let without = t.map_all(None);
+    for (with, without) in with.into_iter().zip(without) {
+        let (with, without) = (with.unwrap(), without.unwrap());
+        assert_eq!(with.outcome.status, slip_model::Status::Ok, "{:?}", with.outcome);
+        assert_eq!(without.outcome.status, slip_model::Status::Ok);
+        assert!(!with.edits.as_ref().unwrap().claims.is_empty(), "the transform edits");
+        assert!(without.edits.is_none());
+        assert!(with.digests.is_some());
+        assert_eq!(with.digests, without.digests);
+        assert_eq!(with.names, without.names);
+    }
+}
+
+/// `docs/wp/WP-092.md` test 8, rule 1, `spec/edits.md` §3: the transform's
+/// file rewritten between the command's load (the request's id) and the
+/// worker's: every job of the worker fails, no shard is made, and the
+/// message names both ids.
+#[test]
+fn wp092_a_transform_rewritten_after_the_load() {
+    let t = TaskTree::new("rewritten");
+    let file = t.base.join("swap.cpp");
+    let text = std::fs::read_to_string(example("swap_arguments.cpp")).unwrap();
+    std::fs::write(&file, &text).unwrap();
+    let loaded = transform_id(&file);
+    let id = t.script(&file, loaded, 1 << 32);
+    std::fs::write(&file, format!("{text}\nconsteval int changed() {{ return 1; }}\n")).unwrap();
+    let now = transform_id(&file);
+    assert_ne!(loaded, now);
+    let jobs = t.map_all(Some(id));
+    assert_eq!(jobs.len(), 2);
+    for job in jobs {
+        let e = job.unwrap_err();
+        assert!(e.contains("TransformId"), "{e}");
+        assert!(e.contains(&loaded.to_string()) && e.contains(&now.to_string()), "{e}");
+    }
+}
+
+/// `spec/edits.md` §4.6, with `docs/wp/WP-092.md` test 3: the run fails in
+/// one observer (`b.cpp`, compiled with `-DPOISON`) while the other claims
+/// the header's edits. The failed observer claims nothing, and the check
+/// says `verified_with_residue`: `apply --write` writes nothing, while
+/// `apply --patch` with `--allow-residue --allow-partial --allow-errors`
+/// (the flags `cargo xtask corpus script` applies with) writes the patch,
+/// which that command's `--build` therefore builds only when asked
+/// (`--build-unverified`).
+#[test]
+fn wp092_a_failed_run_beside_edits_is_residue() {
+    let t = Tree::new("fails-beside");
+    t.write(
+        "fails_swap.cpp",
+        "#include <slip/meta.h>\n#define transform swap_inner\n\
+         #include <../examples/swap_arguments.cpp>\n#undef transform\n\
+         consteval int divide(int a, int b) { return a / b; }\n\
+         consteval void transform() {\n  \
+         if (!slip::lookup(\"lib::poison\").empty()) (void)divide(1, 0);\n  swap_inner();\n}\n",
+    );
+    t.write(
+        "src/lib.h",
+        "#pragma once\nnamespace lib {\nint foo(int a, int b);\nint bar(int a, int b);\n\
+         #ifdef POISON\nint poison();\n#endif\n\
+         inline int twice(int x) { return foo(x, 2 * x); }\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::foo(1, 2); }\n");
+    t.write(
+        "src/b.cpp",
+        "#include \"lib.h\"\nint ub() { return lib::twice(3) + lib::foo(4, 5); }\n",
+    );
+    t.db(&[("src/a.cpp", ""), ("src/b.cpp", "-DPOISON")]);
+    let before = t.snapshot();
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&t.path("fails_swap.cpp"), &[], "16", &dir);
+    assert!(s.map.has_line("map: selected 2, ok 2, not ok 0, failed runs 1"), "{s:?}");
+    assert!(s.reduce.has_line("failed run not_constant: division by zero (1 observer(s)"), "{s:?}");
+    assert!(!s.set.edits.is_empty(), "{s:?}");
+    assert!(s.check.has_line("state verified_with_residue"), "{s:?}");
+    let write = s.apply.as_ref().expect("apply --write was tried");
+    assert_eq!(write.code(), Some(1), "{write:?}");
+    assert!(write.stderr.contains("nothing was written"), "{write:?}");
+    assert_eq!(t.snapshot(), before, "nothing written");
+    let patch = t.path("x.patch");
+    let root = t.path("src");
+    let out = t.slip(
+        &[
+            "apply",
+            "--result",
+            &s.check.id("result"),
+            "--patch",
+            patch.to_str().unwrap(),
+            "--relative-to",
+            root.to_str().unwrap(),
+            "--allow-residue",
+            "--allow-partial",
+            "--allow-errors",
+            "--store",
+            "store",
+        ],
+        &[],
+    );
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(text.contains("+int ua() { return lib::bar(2, 1); }"), "{text}");
+}

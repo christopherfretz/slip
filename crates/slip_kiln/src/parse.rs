@@ -89,6 +89,15 @@ pub struct ParseOptions<'a> {
     pub placement_checks: Option<&'a crate::placement_checks::Policy<'a>>,
     /// Fixed survey policy when the same parse also plans edits for this round.
     pub fact_placement: Option<PlacementPolicy<'a>>,
+    /// Run Kiln's front end, and so the closure, on the calling thread
+    /// (Kiln `FrontEndOptions::own_thread` `false`), not on a thread of
+    /// its own. The calling thread must have the stack the unit needs and
+    /// Kiln's stack guard installed for it. The thread that loaded a
+    /// programmable transform has both, and only it may run the transform
+    /// (`spec/api.md` §2.5 rule 5): the worker parses there so that the
+    /// transform is compiled once per process (`docs/wp/WP-092.md`
+    /// rule 2).
+    pub on_calling_thread: bool,
 }
 
 /// The placement options and the receipts for the answers that use them.
@@ -1469,6 +1478,7 @@ fn fe_options(
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
+    fe.own_thread = !options.on_calling_thread;
     fe
 }
 

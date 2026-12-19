@@ -1086,3 +1086,24 @@ fn wp257_toolchain_options() {
     assert!(usage_error(&["toolchain", "--unknown"]).contains("--unknown"));
     assert!(usage_error(&["toolchain", "extra"]).contains("extra"));
 }
+
+// §5.2 (`docs/wp/WP-092.md` rule 3): `map --transform` starts its workers
+// with 16 jobs each unless `--worker-jobs` says otherwise; a rename map
+// keeps 1.
+#[test]
+fn wp092_script_worker_jobs() {
+    let jobs = |extra: &[&str], transform: bool| {
+        let what: &[&str] =
+            if transform { &["--transform", "t.cpp"] } else { &["--from", "f", "--to", "g"] };
+        let words = [&["map", "--plan", "abcd", "--owned", "src"][..], what, extra].concat();
+        match parse(&words) {
+            Ok(Invocation::Map(m)) => m.run.worker_jobs,
+            other => panic!("{words:?}: {other:?}"),
+        }
+    };
+    assert_eq!(jobs(&[], true), args::DEFAULT_SCRIPT_WORKER_JOBS);
+    assert_eq!(args::DEFAULT_SCRIPT_WORKER_JOBS, 16);
+    assert_eq!(jobs(&["--worker-jobs", "1"], true), 1);
+    assert_eq!(jobs(&[], false), DEFAULT_WORKER_JOBS);
+    assert_eq!(jobs(&["--worker-jobs", "4"], false), 4);
+}

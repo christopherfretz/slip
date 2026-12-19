@@ -13,6 +13,7 @@ xtask/src/corpus/asked.rs 1 subject
 xtask/src/corpus/build_env.rs 2 build
 xtask/src/corpus/migrate.rs 5 subject
 xtask/src/corpus/rename.rs 1 subject
+xtask/src/corpus/script.rs 1 subject
 xtask/src/corpus/support_tests.rs 5 build
 xtask/src/corpus/survey.rs 1 subject
 xtask/src/corpus/target_tests.rs 1 build

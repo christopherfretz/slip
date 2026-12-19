@@ -12,5 +12,6 @@ pub mod output;
 pub mod resource;
 #[cfg(feature = "testing")]
 pub mod script_test;
+pub mod shard;
 pub mod subject;
 pub mod wire;

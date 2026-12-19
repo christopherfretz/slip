@@ -1014,4 +1014,75 @@ mod tests {
         // Residents in the destination: keep.
         assert_eq!(decide(&[tu(&mv, &st)], true, true, &stays, &none_below), Keep);
     }
+
+    /// WP-269: one observer of a translation-unit directive under `legacy` that
+    /// reaches the mover `k(1)` through Kiln's exact witnesses (all moving), with no
+    /// direct member before it and `nested_before` as its nested before-sample.
+    fn nested_only<'a>(
+        legacy: &'a [Vec<u8>],
+        reached: &'a [Digest],
+        nested_before: &'a [Digest],
+    ) -> SeenDirective<'a> {
+        let mut s = seen(legacy, reached, &[]);
+        s.before_nested_sample = nested_before;
+        s.nested_mover_without_prior_member = true;
+        s.tu_scope = true;
+        s.witnesses = Witnesses::Exact { all_move: true };
+        s
+    }
+
+    /// WP-269 (the `ms_demangle` shape), on WP-266's nested movers' view: a moving
+    /// member nested below the nominee, declared before the directive in Kiln's
+    /// order, shows the new root open there (its opening is written to the new
+    /// root), in every observer, and the cut sample hides no stayer.
+    #[test]
+    fn wp269_nested_movers_view_holds_in_every_observer() {
+        use DirectiveAfter::{RefuseVisibility, Retarget};
+
+        let legacy = vec![b"legacy".to_vec()];
+        let reached = [k(1)];
+        let (nested_mover, nested_stayer) = ([k(2)], [k(9)]);
+        let stays = |key: &Digest| *key == k(9);
+        let no_stayer = |_: &[Vec<u8>]| (false, false);
+        let below = |_: &[Vec<u8>]| (false, true);
+        let opened = nested_only(&legacy, &reached, &nested_mover);
+        assert_eq!(decide(&[opened], false, true, &stays, &no_stayer), Retarget);
+
+        // (b) The nested mover comes after the directive (reached, but not in the
+        // before-sample, which is cut at the directive in Kiln's order): no view.
+        let after = nested_only(&legacy, &reached, &[]);
+        assert_eq!(decide(&[after], false, true, &stays, &no_stayer), RefuseVisibility, "(b)");
+
+        // (c) Every observer (command) needs the view: an opening that one
+        // command's conditional arm drops leaves that observer without it.
+        assert_eq!(
+            decide(&[opened, after], false, true, &stays, &no_stayer),
+            RefuseVisibility,
+            "(c)"
+        );
+        assert_eq!(
+            decide(&[after, opened], false, true, &stays, &no_stayer),
+            RefuseVisibility,
+            "(c)"
+        );
+        assert_eq!(decide(&[opened, opened], false, true, &stays, &no_stayer), Retarget);
+
+        // (a) Only a nested member that moves is in an opening the plan writes to
+        // the new root: an observer whose earlier nested member stays has none.
+        let mut old_root = nested_only(&legacy, &reached, &nested_stayer);
+        old_root.nested_mover_without_prior_member = false;
+        assert_eq!(
+            decide(&[opened, old_root], false, true, &stays, &below),
+            RefuseVisibility,
+            "(a)"
+        );
+
+        // A cut nested sample may hide a stayer, so it shows the view only where
+        // nothing below the nominee stays; a whole one shows it either way.
+        let mut cut = opened;
+        cut.has_more_before_nested = true;
+        assert_eq!(decide(&[cut], false, true, &stays, &no_stayer), Retarget, "(cut)");
+        assert_eq!(decide(&[cut], false, true, &stays, &below), RefuseVisibility, "(cut)");
+        assert_eq!(decide(&[opened], false, true, &stays, &below), Retarget, "(cut)");
+    }
 }

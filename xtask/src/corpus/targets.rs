@@ -968,7 +968,7 @@ pub struct Selection {
 /// Configures a scratch build of `c` with a file API query, reads the
 /// closures of `t`'s tests, takes out the excluded units and filters the
 /// corpus database to the rest.
-fn closure_selection(
+pub(crate) fn closure_selection(
     t: &Target,
     c: &Corpus,
     layout: &Layout,
