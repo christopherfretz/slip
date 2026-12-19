@@ -1433,7 +1433,15 @@ The rest of profile mode:
      it, and a default template argument, from the argument as written;
      (c) `templ::partial_spec_info`, from the partial specialisation's
      arguments as written (`PartialSpecInfo::args`). A canonical argument
-     with no spelling is `spelling/arg`.
+     with no spelling is `spelling/arg`;
+     (d) a substitution key's root (digest §2.5) whose one slot is a
+     `Type`, and whose spelling record Kiln keeps not order-dependent,
+     from the root as the key's run built it (Kiln §18.14.13,
+     `KeySpelling::root`), not from the canonical root: the slot's digest
+     stays the canonical type's. A key without that root, or whose record
+     is order-dependent, reads the canonical root, with the causes above
+     (`k6_tu` `visit_result_alias_reads_the_built_root`; verify
+     `visit_built_root`).
   4. *Sugar that names another unit stops the walk.* A typedef or alias
      (a `Typedef` type, a `Using` type naming one) and an alias template
      specialisation are an `Alias` entry with the `Ref` of the
