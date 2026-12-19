@@ -3123,3 +3123,6 @@ mod pin_adoption;
 
 #[path = "migrate_run/requal_chains.rs"]
 mod requal_chains;
+
+#[path = "migrate_run/zz271_noclaim.rs"]
+mod zz271_noclaim;
