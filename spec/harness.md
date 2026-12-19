@@ -1643,8 +1643,9 @@ cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
 
 runs `slip rename` over the corpus's database (§8) with a store under the
 corpus's build directory, `--allow-unparsed`, `--allow-residue`, and
-`--patch` (never `--write`: the corpus's source tree is shared and stays
-as fetched). `--owned` defaults to the corpus's source directory. It then
+`--candidate-patch` (`spec/edits.md` §8.6: the patch whatever the state,
+its first line saying whether the result is accepted; never `--write`:
+the corpus's source tree is shared and stays as fetched). `--owned` defaults to the corpus's source directory. It then
 checks, in order:
 
 1. **coverage**: every database entry excluded by the plan matches the
@@ -1815,9 +1816,8 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   4. `expected unparsed observer <path> is <outcome>` (suffixed
      `(+<m> more)` when more than one expected unparsed observer parsed,
      changed outcome, or is absent from the plan).
-- **2 (`state`)** also fails a `verified` or `verified_with_residue` run
-  that wrote no patch (its `--patch` refused at apply, `spec/edits.md`
-  §7.2).
+- **2 (`state`)** also fails an accepted run that wrote no patch (its
+  `--candidate-patch` refused, `spec/edits.md` §7.2, §8.6).
 - **3 (`determinism`).** `slip reduce --plan <plan> --round <round> --store <store>` (and
   `-j`); status 0 or 1 with the run's edit set id passes, its lines
   printed after `reduce| `.
@@ -1839,7 +1839,13 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   crash; that direction fails loudly. Up to 20 failing
   commands are printed with their exit description and first crash or
   error line.
-- **5 (`build`).** Before `slip` runs (in addition to the always-on
+- **5 (`build`).** It runs when no check before it failed but `state`
+  (WP-288: the candidate is built whatever the state). The build judges
+  the candidate: `candidate: <accepted|NOT accepted> (state <s>); build
+  pass|FAIL: wrong <n>, false refusals <n>`, `wrong` 1 for an accepted
+  result whose build fails, a false refusal for a result not accepted
+  whose build passes (this check builds; it runs no tests). Before `slip`
+  runs (in addition to the always-on
   database check above): the tools are found, the file system of the
   corpus directory must have at least twice the bytes of `src/`'s
   regular files free (`df -Pk`), and a `rename-copy/` or `rename-build/`
@@ -1882,7 +1888,10 @@ What the command fixes beyond that (`xtask/src/corpus/rename.rs`):
   `measured`: the transform run's
   `wall_ns`, per step `wall_ns`, `cpu_ns` and `peak_rss`, per phase
   record §7.1's measurements, and each of the six checks' `wall_ns`
-  (`measured.checks`, in the same order). No absolute
+  (`measured.checks`, in the same order), then `candidate` (WP-288:
+  `accepted`, `judged` one of `right`, `wrong`, `false_refusal`,
+  `refused` or null when the build did not run, and the counts `wrong`
+  and `false_refusals`, 0 or 1; not compared). No absolute
   path is in it. The ids are not compared: every `slip rename` takes the
   store's next round, and the round is in every id after the plan's.
   The exact members are compared with the file there;

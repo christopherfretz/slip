@@ -895,9 +895,8 @@ fn wp092_a_transform_rewritten_after_the_load() {
 /// the header's edits. The failed observer claims nothing, and the check
 /// says `verified_with_residue`: `apply --write` writes nothing, while
 /// `apply --patch` with `--allow-residue --allow-partial --allow-errors`
-/// (the flags `cargo xtask corpus script` applies with) writes the patch,
-/// which that command's `--build` therefore builds only when asked
-/// (`--build-unverified`).
+/// (the flags it once applied with) writes the patch; `cargo xtask corpus
+/// script` now builds every candidate (`--candidate-patch`, WP-288).
 #[test]
 fn wp092_a_failed_run_beside_edits_is_residue() {
     let t = Tree::new("fails-beside");
@@ -955,4 +954,248 @@ fn wp092_a_failed_run_beside_edits_is_residue() {
     assert_eq!(out.code(), Some(0), "{out:?}");
     let text = std::fs::read_to_string(&patch).unwrap();
     assert!(text.contains("+int ua() { return lib::bar(2, 1); }"), "{text}");
+}
+
+/// WP-288: a header whose function template calls `lib::foo`, which
+/// `swap_arguments.cpp` rewrites and declares changed (the template's own
+/// unit, in force); its instantiation `each<int>` changes with it, a
+/// `derived_changed` no exemption reaches (`spec/verify.md` §4 step 3).
+/// A second template calls `lib::lt`, which the transform
+/// `undeclared.cpp` edits without declaring it.
+fn consequence_tree(name: &str) -> Tree {
+    let t = Tree::new(name);
+    t.write(
+        "src/lib.h",
+        "#pragma once\nnamespace lib {\nint foo(int a, int b);\nint bar(int a, int b);\n\
+         int lt(int a, int b);\n\
+         template <class T> int each(T x) { return foo(1, 2) + int(x); }\n\
+         template <class T> int other(T x) { return lt(3, 4) + int(x); }\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::each(2) + lib::other(3); }\n");
+    t.db(&[("src/a.cpp", "")]);
+    t.write(
+        "undeclared.cpp",
+        "#include <slip/meta.h>\n#define transform swap_inner\n\
+         #include <../examples/swap_arguments.cpp>\n#undef transform\n\
+         consteval void transform() {\n  swap_inner();\n  \
+         for (slip::info e : slip::lookup(\"lib::lt\"))\n    \
+         if (slip::is_function(e))\n      \
+         for (slip::info call : slip::calls_to(e))\n        \
+         slip::replace(slip::extent_of(slip::arguments_as_written(call)[0]), \
+         slip::text(\"5\"));\n}\n",
+    );
+    t
+}
+
+/// The counter `name` of each verify shard of round 1 (one per observer).
+fn verify_counters(t: &Tree, name: &str) -> Vec<u64> {
+    let plans: Vec<_> =
+        std::fs::read_dir(t.path("store/shards")).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(plans.len(), 1, "{plans:?}");
+    let mut values = Vec::new();
+    for e in std::fs::read_dir(plans[0].join("verify.1")).unwrap().flatten() {
+        let shard = slip_model::Shard::from_bytes(&std::fs::read(e.path()).unwrap()).unwrap();
+        values.push(shard.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value));
+    }
+    values
+}
+
+/// `check` again over the round's edit set, with `extra` arguments.
+fn check_again(t: &Tree, s: &Stages, extra: &[&str]) -> Out {
+    let plan = t.plan();
+    let edits = s.reduce.id("edits");
+    let mut args =
+        vec!["check", "--plan", &plan, "--round", "1", "--edits", &edits, "--store", "store"];
+    args.extend(extra);
+    t.slip(&args, &[])
+}
+
+const CONSEQUENCE_LINES: &str = "not accepted: 1 observer(s)\n  \
+    1 with expected consequences of declared changes only (build and tests judge)\n  \
+    0 with other differences\n";
+
+/// WP-288 (`spec/verify.md` §7.4 `consequence`, design
+/// `verify-general-acceptance` §5.3): the instantiation of a template whose
+/// own unit is declared changed changes with it. The finding stays (no
+/// exemption reaches a derived key), labelled an expected consequence: a
+/// label only. The result is `not_verified`, `apply --patch` refuses it
+/// (`permits` is false), and the lines say the observer has expected
+/// consequences only.
+#[test]
+fn wp288_a_derived_consequence_of_a_declared_change_is_labelled() {
+    let t = consequence_tree("consequence");
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&example("swap_arguments.cpp"), &[], "16", &dir);
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert_eq!(s.check.code(), Some(1), "{s:?}");
+    assert!(s.check.has_line("finding derived_changed lib::each<int>(int)::<definition>"), "{s:?}");
+    assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.waived"), [0], "never in the tier");
+    // A label never accepts: `apply` refuses the result.
+    let out = t.slip(
+        &["apply", "--result", &s.check.id("result"), "--patch", "x.patch", "--store", "store"],
+        &[],
+    );
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(!t.path("x.patch").exists());
+}
+
+/// WP-288: a `derived_changed` in the same observer that no declared
+/// change reaches (the instantiation of a template the transform edits
+/// without declaring it) keeps `finding`: of the two, only `each<int>`'s
+/// is a consequence, and the observer has other differences.
+#[test]
+fn wp288_an_unrelated_derived_change_is_not_labelled() {
+    let t = consequence_tree("unrelated");
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&t.path("undeclared.cpp"), &[], "16", &dir);
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert!(
+        s.check.has_line("finding derived_changed lib::other<int>(int)::<definition>"),
+        "{s:?}"
+    );
+    assert!(s.check.has_line("finding derived_changed lib::each<int>(int)::<definition>"), "{s:?}");
+    assert_eq!(verify_counters(&t, "verify.findings.derived_changed"), [2]);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [0]);
+    assert!(
+        s.check.stdout.contains(
+            "not accepted: 1 observer(s)\n  0 with expected consequences of declared changes \
+             only (build and tests judge)\n  1 with other differences\n"
+        ),
+        "{}",
+        s.check.stdout
+    );
+}
+
+/// WP-288 (`spec/edits.md` §8.6): `--candidate-patch` writes the patch of
+/// a result that is not accepted, its first line saying so, and changes
+/// nothing else: the same result, state, lines and exit status as the
+/// check without it. A refused file (outside `--relative-to`) is not
+/// written, and that changes nothing either.
+#[test]
+fn wp288_the_candidate_patch_never_changes_the_check() {
+    let t = consequence_tree("candidate");
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&example("swap_arguments.cpp"), &[], "16", &dir);
+    let without = check_again(&t, &s, &[]);
+    assert_eq!(without.code(), Some(1), "{without:?}");
+    let root = t.path("src");
+    let file = t.path("c.patch");
+    let with = check_again(
+        &t,
+        &s,
+        &["--candidate-patch", file.to_str().unwrap(), "--relative-to", root.to_str().unwrap()],
+    );
+    assert_eq!(with.code(), without.code(), "{with:?}");
+    let result = without.id("result");
+    assert_eq!(with.id("result"), result);
+    let words = "NOT accepted (state not_verified); the build and the tests judge it";
+    let line = format!("candidate patch {}: {words}", file.display());
+    let others: Vec<&str> = with.stdout.lines().filter(|l| *l != line).collect();
+    assert_eq!(others, without.stdout.lines().collect::<Vec<_>>(), "{with:?}");
+    assert_eq!(with.stdout.lines().count(), others.len() + 1, "{with:?}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let first = text.lines().next().unwrap();
+    assert_eq!(first, format!("# slip candidate patch of result {result}: {words}"));
+    assert!(
+        text.contains("+template <class T> int each(T x) { return bar(2, 1) + int(x); }"),
+        "{text}"
+    );
+    assert!(!text.contains("accepted patch"), "{text}");
+    // A file `--patch` would refuse: not written, the status the same.
+    let elsewhere = t.path("src").join("..").join("other");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let refused = check_again(
+        &t,
+        &s,
+        &[
+            "--candidate-patch",
+            t.path("d.patch").to_str().unwrap(),
+            "--relative-to",
+            elsewhere.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(refused.code(), without.code(), "{refused:?}");
+    assert_eq!(refused.stdout, without.stdout, "{refused:?}");
+    assert!(refused.stderr.contains("--candidate-patch"), "{refused:?}");
+    assert!(!t.path("d.patch").exists());
+}
+
+/// WP-288 (`spec/edits.md` §8.6): `rename` with `--candidate-patch` on an
+/// accepted result: the header says accepted, and the patch is the one
+/// `--patch` writes after it; the status is that of the run without it.
+#[test]
+fn wp288_an_accepted_candidate_says_accepted() {
+    let t = Tree::new("candidate-rename");
+    t.write("src/lib.h", "#pragma once\nint old_name(int a);\n");
+    t.write(
+        "src/a.cpp",
+        "#include \"lib.h\"\nint old_name(int a) { return a; }\nint u = old_name(1);\n",
+    );
+    t.db(&[("src/a.cpp", "")]);
+    let root = t.path("src");
+    let rename = |extra: &[&str]| {
+        let mut args = vec![
+            "rename",
+            "--from",
+            "old_name",
+            "--to",
+            "new_name",
+            "--db",
+            "cdb.json",
+            "--owned",
+            "src",
+            "--store",
+            "store",
+            "--relative-to",
+            root.to_str().unwrap(),
+        ];
+        args.extend(extra);
+        t.slip(&args, &[])
+    };
+    let (c, p) = (t.path("c.patch"), t.path("p.patch"));
+    let both = rename(&["--candidate-patch", c.to_str().unwrap(), "--patch", p.to_str().unwrap()]);
+    assert_eq!(both.code(), Some(0), "{both:?}");
+    assert!(both.has_line("state verified"), "{both:?}");
+    let words = "accepted (state verified)";
+    assert!(both.has_line(&format!("candidate patch {}: {words}", c.display())), "{both:?}");
+    let candidate = std::fs::read_to_string(&c).unwrap();
+    let patch = std::fs::read_to_string(&p).unwrap();
+    let (first, rest) = candidate.split_once('\n').unwrap();
+    assert_eq!(first, format!("# slip candidate patch of result {}: {words}", both.id("result")));
+    assert_eq!(rest, patch);
+    let same = rename(&["--candidate-patch", p.to_str().unwrap(), "--patch", p.to_str().unwrap()]);
+    assert_eq!(same.code(), Some(2), "{same:?}");
+}
+
+/// WP-288, the shape of the experiment that motivated the label: the
+/// rewritten call is inside a lambda in a function template's body (the
+/// declared site's holder), and the template's instantiation changes with
+/// it. Labelled a consequence, only; still `not_verified`.
+#[test]
+fn wp288_a_consequence_through_a_lambda_in_a_template() {
+    let t = Tree::new("consequence-lambda");
+    t.write(
+        "src/lib.h",
+        "#pragma once\nnamespace lib {\nint foo(int a, int b);\nint bar(int a, int b);\n\
+         template <class T> int each(T x) {\n  \
+         auto l = [](int y) { return foo(y, 2); };\n  return l(1) + int(x);\n}\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::each(2); }\n");
+    t.db(&[("src/a.cpp", "")]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&example("swap_arguments.cpp"), &[], "16", &dir);
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert!(s.check.has_line("finding derived_changed lib::each<int>(int)::<definition>"), "{s:?}");
+    assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
 }

@@ -30,7 +30,8 @@ pub const FINDING_GROUPS_MAX: usize = 64;
 /// finished (a verdict).
 ///
 /// `report`, the verify phase's, gives the `tier` line after the
-/// `verify:` line (`spec/verify.md` §7.4, WP-284), and the `rebuilt`,
+/// `verify:` line (`spec/verify.md` §7.4, WP-284), the `not accepted:`
+/// line after it when an observer has a consequence, and the `rebuilt`,
 /// `unused rebuilt`, `rebuilt file` and `hint:` lines after the
 /// `agreement:` line (WP-118, `spec/verify.md` §9.4): the result does not
 /// record them (limit L9).
@@ -56,7 +57,11 @@ pub fn result_summary(
             t.failed
         );
         if let Some(r) = report {
-            let _ = writeln!(out, "{}", r.acceptance().tier_line());
+            let acceptance = r.acceptance();
+            let _ = writeln!(out, "{}", acceptance.tier_line());
+            if let Some(line) = acceptance.consequence_line() {
+                let _ = writeln!(out, "{line}");
+            }
         }
         let _ = writeln!(
             out,

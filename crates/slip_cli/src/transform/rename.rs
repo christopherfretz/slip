@@ -156,6 +156,13 @@ pub(crate) fn main(
             }
             _ => None,
         };
+        // §8.6: the candidate changes no state and not the status.
+        if let Some(file) = &a.candidate_patch
+            && !interrupted()
+        {
+            let relative_to = a.options.relative_to.as_deref();
+            apply::write_candidate(&store, checked.result_id, file, relative_to, out, err);
+        }
         Ok((set_id, set, checked, applied))
     })();
     let published_record = record.publish(&store, s.plan_id, s.round, s.transform_id);

@@ -473,6 +473,48 @@ impl<'a> Keys<'a> {
         out
     }
 
+    /// The keys [`Keys::derived`] lists for every entity of this
+    /// translation unit that has a unit of its own (not a part) in a
+    /// declared group with a key in `keys` (strictly ascending), sorted,
+    /// without duplicates: the units reached through an instantiation
+    /// from such an entity (`spec/verify.md` §7.4, `consequence`). A key
+    /// in `keys` that only a derived unit has names no entity here, so
+    /// nothing is reached from it: a declaration cannot name a derived
+    /// key into this list. Runs the walk once, as `derived` does.
+    pub fn derived_from_keys(&mut self, keys: &[Digest]) -> Vec<Digest> {
+        debug_assert!(keys.is_sorted(), "keys ascending");
+        if keys.is_empty() || self.rules.refused().is_some() {
+            return Vec::new();
+        }
+        let (input, rules, read_only, existing, existing_local, existing_openings) = (
+            self.input,
+            self.rules,
+            self.read_only,
+            self.existing,
+            self.existing_local,
+            self.existing_openings,
+        );
+        let written = self.written.get_or_insert_with(|| {
+            let mut by: HashMap<DeclId, Vec<WalkUnit>> = HashMap::new();
+            for u in
+                walk_units(input, rules, read_only, existing, existing_local, existing_openings)
+            {
+                by.entry(u.entity).or_default().push(u);
+            }
+            by
+        });
+        let declared = |u: &WalkUnit| !u.derived && !u.part && keys.binary_search(&u.key).is_ok();
+        let entities: Vec<DeclId> = written
+            .iter()
+            .filter(|(_, units)| units.iter().any(declared))
+            .map(|(&e, _)| e)
+            .collect();
+        let mut out: Vec<Digest> = entities.into_iter().flat_map(|e| self.derived(e)).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// `spec/verify.md` §2.1: the rule under which a post-image where `e`
     /// is declared `new_name` in the same scope has `e`'s key. Read from
     /// [`Keys::key`]: the rule's parents are both that key's parent (the

@@ -46,14 +46,15 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--dependent offer|refuse|leave]
                   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
-                  [--write | --patch <file>] [--relative-to <dir>] [--report <file>]
+                  [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
+                  [--report <file>]
                   [--allow-residue] [--allow-unparsed] [--allow-partial] [--allow-errors]
                   [--residue-ext <list>] [--findings <n>] [--locate <n>]
                   [the store, selection, memory, timeout and worker options of parse]
        slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
        slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
                   [--report <file>] [--allow-unparsed] [--residue-ext <list>]
-                  [--findings <n>] [--locate <n>]
+                  [--candidate-patch <file> [--relative-to <dir>]] [--findings <n>] [--locate <n>]
                   [the store, selection, memory, timeout and worker options of parse]
        slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
                   [--allow-residue] [--allow-partial] [--allow-errors] [--store <dir>]
@@ -346,6 +347,9 @@ pub struct RenameArgs {
     pub target: RenameTarget,
     /// `--write` or `--patch <file>`; `None`: nothing outside the store.
     pub output: Option<ApplyAction>,
+    /// `--candidate-patch <file>` (`spec/edits.md` §8.6): the patch of the
+    /// edit set whatever the result, marked as a candidate.
+    pub candidate_patch: Option<PathBuf>,
     pub report: Option<PathBuf>,
     pub findings: u64,
     pub locate: u64,
@@ -364,10 +368,14 @@ pub struct CheckArgs {
     pub edits: OsString,
     /// `--declared <id or file>`, as given.
     pub declared: Option<OsString>,
+    /// `--candidate-patch <file>` (`spec/edits.md` §8.6): the patch of the
+    /// edit set whatever the result, marked as a candidate.
+    pub candidate_patch: Option<PathBuf>,
     pub report: Option<PathBuf>,
     pub findings: u64,
     pub locate: u64,
-    /// `--allow-unparsed`, `--residue-ext`.
+    /// `--allow-unparsed`, `--residue-ext`, `--relative-to` (with
+    /// `--candidate-patch` only).
     pub options: TransformOptions,
     pub run: RunArgs,
 }
@@ -1309,6 +1317,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--rebuilt",
         "--write",
         "--patch",
+        "--candidate-patch",
         "--relative-to",
         "--report",
         "--allow-residue",
@@ -1335,10 +1344,17 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
     };
     let options = values.transform_options()?;
     needs_owned(&options, "rename")?;
+    let candidate_patch = values.one("--candidate-patch").map(PathBuf::from);
+    if let (Some(c), Some(ApplyAction::Patch(p))) = (&candidate_patch, &output)
+        && c == p
+    {
+        return usage("`--patch` and `--candidate-patch` name the same file");
+    }
     Ok(Invocation::Rename(RenameArgs {
         source,
         target,
         output,
+        candidate_patch,
         report: values.one("--report").map(PathBuf::from),
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
@@ -1356,12 +1372,18 @@ fn parse_check(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--report",
         "--allow-unparsed",
         "--residue-ext",
+        "--candidate-patch",
+        "--relative-to",
         "--findings",
         "--locate",
     ];
     let values = options_only_with(args, &with_run_options(&own), TRANSFORM_FLAGS, &["--only"])?;
     let plan = values.plan("check")?;
     let options = values.transform_options()?;
+    let candidate_patch = values.one("--candidate-patch").map(PathBuf::from);
+    if candidate_patch.is_none() && options.relative_to.is_some() {
+        return usage("`check` takes `--relative-to` with `--candidate-patch` only");
+    }
     let Some(round) = options.round else { return usage("`check` needs `--round`") };
     let Some(edits) = options.edits.clone() else { return usage("`check` needs `--edits`") };
     Ok(Invocation::Check(CheckArgs {
@@ -1369,6 +1391,7 @@ fn parse_check(args: &[OsString]) -> Result<Invocation, UsageError> {
         round,
         edits,
         declared: options.declared.clone(),
+        candidate_patch,
         report: values.one("--report").map(PathBuf::from),
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),

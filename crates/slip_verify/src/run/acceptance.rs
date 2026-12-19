@@ -54,8 +54,19 @@ impl Tier {
 /// then its stale rules, failed obligations and pending ownership.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Reason {
-    /// `n` findings of `kind` (§6) of a `mismatch` not in the tier.
+    /// `n` findings of `kind` (§6) of a `mismatch` not in the tier: its
+    /// `derived_changed` findings less its consequences.
     Finding { kind: FindingKind, n: u64 },
+    /// `n` `derived_changed` findings of a `mismatch` not in the tier that
+    /// are expected consequences of declared changes: the derived unit is
+    /// reached through Kiln's instantiation links from an entity whose own
+    /// unit is declared changed and in force (counter
+    /// `verify.findings.consequence`). `only`: no other finding is
+    /// determinate or listed here, and the tier would waive every other
+    /// finding (`verify.outcome.consequence_only`). A label: it never
+    /// accepts, and the observer stays `not_accepted`; the build and the
+    /// tests judge the candidate (`--candidate-patch`).
+    Consequence { n: u64, only: bool },
     /// `n` strict findings from notes (`--strict-names`, `--strict-strings`).
     Notes { n: u64 },
     /// The tier refused the observer: its rule (`r1` to `r5`, or `inputs`,
@@ -84,6 +95,7 @@ impl Reason {
     pub fn name(&self) -> &'static str {
         match self {
             Reason::Finding { .. } => "finding",
+            Reason::Consequence { .. } => "consequence",
             Reason::Notes { .. } => "notes",
             Reason::TierRule { .. } => "tier_rule",
             Reason::Coverage { .. } => "coverage",
@@ -101,6 +113,10 @@ impl Reason {
             Reason::Finding { kind, n } => {
                 m.push(("kind", Value::Str(kind_name(*kind).to_owned())));
                 m.push(("n", uv(*n)));
+            }
+            Reason::Consequence { n, only } => {
+                m.push(("n", uv(*n)));
+                m.push(("only", Value::Bool(*only)));
             }
             Reason::Notes { n } => m.push(("n", uv(*n))),
             Reason::TierRule { rule } => m.push(("rule", Value::Str(rule.clone()))),
@@ -174,6 +190,43 @@ impl Acceptance {
             line.push_str(&names.join(" "));
         }
         line
+    }
+
+    /// The lines a consumer prints after [`Acceptance::tier_line`] when an
+    /// observer has a [`Reason::Consequence`] (§7.4), `None` otherwise:
+    /// the `not_accepted` observers apart, those whose only differences
+    /// are expected consequences of declared changes (`only`), which the
+    /// build and the tests judge, and the others. A label: it accepts
+    /// nothing.
+    pub fn consequence_line(&self) -> Option<String> {
+        let consequence = |o: &&ObserverAcceptance| {
+            o.reasons.iter().find_map(|r| match r {
+                Reason::Consequence { only, .. } => Some(*only),
+                _ => None,
+            })
+        };
+        if !self.observers.iter().any(|o| consequence(&o).is_some()) {
+            return None;
+        }
+        let not_accepted: Vec<_> =
+            self.observers.iter().filter(|o| o.tier == Tier::NotAccepted).collect();
+        // Its tier rule is the consequence's own (R1 refuses a determinate
+        // finding); any other reason is another difference.
+        let only = not_accepted
+            .iter()
+            .filter(|o| {
+                consequence(o) == Some(true)
+                    && o.reasons
+                        .iter()
+                        .all(|r| matches!(r, Reason::Consequence { .. } | Reason::TierRule { .. }))
+            })
+            .count();
+        Some(format!(
+            "not accepted: {} observer(s)\n  {only} with expected consequences of declared \
+             changes only (build and tests judge)\n  {} with other differences",
+            not_accepted.len(),
+            not_accepted.len() - only
+        ))
     }
 
     /// The JSON form (§7.4).
@@ -336,9 +389,19 @@ fn not_accepted_reasons(nv: &super::NotVerified) -> Vec<Reason> {
     match nv.state {
         State::Mismatch => {
             for (i, &n) in nv.kinds.iter().enumerate() {
+                let kind = BY_KIND[i].0;
+                let n = if kind == FindingKind::DerivedChanged { n - nv.consequence } else { n };
                 if n > 0 {
-                    reasons.push(Reason::Finding { kind: BY_KIND[i].0, n });
+                    reasons.push(Reason::Finding { kind, n });
                 }
+            }
+            if nv.consequence > 0 {
+                let only = nv.consequence_only
+                    && nv.notes == 0
+                    && !reasons.iter().any(
+                        |r| matches!(r, Reason::Finding { kind, .. } if !is_indeterminate(*kind)),
+                    );
+                reasons.push(Reason::Consequence { n: nv.consequence, only });
             }
             if nv.notes > 0 {
                 reasons.push(Reason::Notes { n: nv.notes });
@@ -353,4 +416,9 @@ fn not_accepted_reasons(nv: &super::NotVerified) -> Vec<Reason> {
         State::Verified | State::Unchanged => {}
     }
     reasons
+}
+
+/// An `indeterminate` or `derived_indeterminate` finding kind.
+fn is_indeterminate(kind: FindingKind) -> bool {
+    matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
 }

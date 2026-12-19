@@ -2822,6 +2822,41 @@ overlay and the shards stay, for the report and for diagnosis. **Repair**
 (changing the edit set in response to findings and verifying again) is
 M4; its hook is that a result names everything a second round needs.
 
+### 8.6 The candidate patch
+
+`--candidate-patch <file>` of `rename` and `check` (WP-288) writes the
+patch of the result's overlay whatever its state, for the build and the
+tests to judge: one export for every consumer. It is not `--patch`: it
+asks no permission of §8.5, acts on a result that is not accepted, and
+changes nothing else. The result, its state, the transform run record,
+the other lines and the exit status (§10.5) are those of the same run
+without it. The file is §7.2's patch with one line before it:
+
+```
+# slip candidate patch of result <id>: accepted (state <state>)
+# slip candidate patch of result <id>: NOT accepted (state <state>); the build and the tests judge it
+```
+
+the first when the state is `verified`, `verified_with_residue` or
+`verified_by_outcome` (`verify.md` §7.4: accepted), the second for every
+other state. A candidate of a result that is not accepted is never an
+accepted patch: what it is, the header says, and the command prints the
+same words on its line `candidate patch <file>: <words>`. `patch`
+skips the line as text before the first file. A refused result has no
+overlay: no file is written, and the command says so on standard error
+(`slip: --candidate-patch <file>: the result is refused: it has no
+overlay; not written`); a file `--patch` would refuse (§7.2: not owned,
+not spelled as on disk, stale, outside `--relative-to`) is refused the
+same way, with its reason. `--relative-to` of `check` is taken with
+`--candidate-patch` only; `rename` takes `--patch` and
+`--candidate-patch` together when they name different files.
+
+A consumer that builds and tests a candidate counts each run as one of
+four outcomes: accepted, and the build or the tests fail (`wrong`);
+not accepted, and they pass (a false refusal); and the two right ones
+(`cargo xtask corpus script --build`, `corpus rename --build`,
+`harness.md`). The count judges acceptance; it never changes it.
+
 ## 9. Native rename
 
 `slip::refactor::rename` at Level A
@@ -3553,10 +3588,11 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
 
 `slip rename` is the whole run of a native rename: steps 1 to 3 with a
 rename request, then `reduce`, then `check`, then, with `--write` or
-`--patch` and a state that permits it (§8.5), what `apply` does. It
-publishes one transform run record for all of it and prints the report
-(§10.5). `rename` without `--write` or `--patch` changes nothing outside
-the store.
+`--patch` and a state that permits it (§8.5), what `apply` does, and,
+with `--candidate-patch`, writes the candidate (§8.6). It publishes one
+transform run record for all of it and prints the report (§10.5).
+`rename` without `--write`, `--patch` or `--candidate-patch` changes
+nothing outside the store.
 
 The whole run of a script as one command is M3's
 (`docs/demos/demo-3.md`); until it exists a script is run as `map`,
@@ -3587,7 +3623,8 @@ The whole run of a script as one command is M3's
   such observer, its main file and the argument or file G1 matched
   (WP-174 I0; `reduce` refuses such a set itself). `--report <file>` writes the verify
   phase's report (`verify.md` §7.1, §9.4, §10.5); `--findings` and
-  `--locate` are `verify`'s (`exec.md` §8.7).
+  `--locate` are `verify`'s (`exec.md` §8.7). `--candidate-patch <file>`
+  (with `--relative-to <dir>`) writes the candidate (§8.6).
 - `apply --result` performs §7.2 or §7.3 for a published result.
 - `apply --recover` is §7.3's recovery. It is the only command that runs
   on a store with a journal.

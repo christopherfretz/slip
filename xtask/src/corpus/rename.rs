@@ -28,6 +28,7 @@
 
 use super::build_env::{BuildEnv, Jobserver};
 use crate::census;
+use crate::corpus::candidate::{self, Judged};
 use crate::corpus::rows::{ExpectedExcluded, ExpectedUnparsed};
 use crate::corpus::{self, Corpus, Ctx, Layout, build_tree, judge, rows};
 use crate::invariants::{self, Failure, Side};
@@ -602,6 +603,28 @@ pub fn check_coverage(
 /// A state that permits a patch: verified, with residue, or by outcome.
 fn accepted(state: State) -> bool {
     matches!(state, State::Verified | State::VerifiedWithResidue | State::VerifiedByOutcome)
+}
+
+/// The judgement of the candidate of a result in `state` by the `build`
+/// check's outcome (`spec/edits.md` §8.6): `None` when the build did not
+/// run. `corpus rename` builds and runs no tests: its build is the judge.
+pub fn judge_build(state: State, build: Option<&Outcome>) -> Option<Judged> {
+    match build? {
+        Outcome::Ok(_) => Some(Judged::of(accepted(state), true)),
+        Outcome::Fail(_) => Some(Judged::of(accepted(state), false)),
+        Outcome::Skipped(_) | Outcome::NotRun => None,
+    }
+}
+
+/// Whether a check before `build` that failed stops it: any but `state`
+/// (`spec/edits.md` §8.6: the candidate is built whatever the state).
+pub fn build_blocked(checks: &[Check]) -> bool {
+    checks.iter().any(|c| c.name != "state" && matches!(c.outcome, Outcome::Fail(_)))
+}
+
+/// Whether the state named `name` is accepted ([`accepted`]).
+pub fn accepted_name(name: &str) -> bool {
+    state_named(name).is_some_and(accepted)
 }
 
 /// Check 2 (`state`): the state is `expect`, or `verified`,
@@ -1682,16 +1705,24 @@ impl Rename<'_> {
             }
         });
         let mut made = false;
-        gate(&mut checks, out, "build", &mut |out| {
-            if let Some(why) = &no_image {
-                Outcome::Skipped(why.clone())
-            } else if let Some((build_env, build_tmp, jobs)) = build {
-                made = true;
-                self.build_in(build_tmp, build_env, jobs, out).unwrap_or_else(Outcome::Fail)
-            } else {
-                Outcome::Skipped("not asked: --build".to_owned())
-            }
-        });
+        // `spec/edits.md` §8.6: the candidate is built whatever the state,
+        // so a failed `state` check alone does not stop the build.
+        let t = Instant::now();
+        let outcome = if build_blocked(&checks) {
+            Outcome::NotRun
+        } else if let Some(why) = &no_image {
+            Outcome::Skipped(why.clone())
+        } else if let Some((build_env, build_tmp, jobs)) = build {
+            made = true;
+            self.build_in(build_tmp, build_env, jobs, out).unwrap_or_else(Outcome::Fail)
+        } else {
+            Outcome::Skipped("not asked: --build".to_owned())
+        };
+        let c = Check { name: "build", outcome, wall_ns: ns(t) };
+        say(out, &c.line());
+        checks.push(c);
+        let judged = judge_build(state, checks.last().map(|c| &c.outcome));
+        say(out, &candidate::line(accepted(state), state.name(), "build", judged));
         gate(&mut checks, out, "back", &mut |out| {
             if let Some(why) = &no_image {
                 Outcome::Skipped(why.clone())
@@ -1712,7 +1743,7 @@ impl Rename<'_> {
                 }
             }
         }
-        let same = self.write_result(&records, &checks, passed, out)?;
+        let same = self.write_result(&records, &checks, judged, passed, out)?;
         let failed: Vec<&str> = checks
             .iter()
             .filter(|c| matches!(c.outcome, Outcome::Fail(_)))
@@ -1728,7 +1759,8 @@ impl Rename<'_> {
         Ok(failed.is_empty())
     }
 
-    /// `slip rename` over the corpus's database, writing the patch.
+    /// `slip rename` over the corpus's database, writing the candidate
+    /// patch (`spec/edits.md` §8.6) whatever the state.
     fn rename(&self, owned: &[PathBuf], out: &mut dyn Write) -> Result<Ran, String> {
         let p = &self.paths;
         std::fs::create_dir_all(&p.files)
@@ -1756,7 +1788,7 @@ impl Rename<'_> {
             p.store.clone().into(),
             "--allow-unparsed".into(),
             "--allow-residue".into(),
-            "--patch".into(),
+            "--candidate-patch".into(),
             p.patch.clone().into(),
             "--relative-to".into(),
             self.layout.src.clone().into(),
@@ -2177,6 +2209,7 @@ impl Rename<'_> {
         &self,
         r: &Records,
         checks: &[Check],
+        judged: Option<Judged>,
         passed: bool,
         out: &mut dyn Write,
     ) -> Result<bool, String> {
@@ -2191,7 +2224,11 @@ impl Rename<'_> {
             })
             .collect();
         let h = Header { corpus: self.c, opts: self.opts, owned };
-        let doc = result_json(&h, r, checks);
+        let mut doc = result_json(&h, r, checks);
+        if let Value::Object(members) = &mut doc {
+            members
+                .push(("candidate".to_owned(), candidate::json(accepted(r.result.state), judged)));
+        }
         let text = json::write_pretty(&doc).map_err(|e| format!("the result file: {e}"))?;
         let path = result_path(self.repo, &self.c.name, &self.target);
         let shown = path.strip_prefix(self.repo).unwrap_or(&path).display().to_string();
@@ -2321,6 +2358,32 @@ mod tests {
         assert_eq!(parse_df(text), Some(60_000_000 * 1024));
         assert_eq!(parse_df("Filesystem\n"), None);
         assert_eq!(parse_df(""), None);
+    }
+
+    /// `spec/edits.md` §8.6: the build check judges the candidate of a
+    /// result in any state: `wrong` for an accepted one that fails, a false
+    /// refusal for one not accepted that builds, nothing when it did not run.
+    #[test]
+    fn the_build_judges_the_candidate() {
+        let ok = Outcome::Ok("built".to_owned());
+        let fail = Outcome::Fail("build: make".to_owned());
+        assert_eq!(judge_build(State::Verified, Some(&ok)), Some(Judged::Right));
+        assert_eq!(judge_build(State::VerifiedByOutcome, Some(&fail)), Some(Judged::Wrong));
+        assert_eq!(judge_build(State::NotVerified, Some(&ok)), Some(Judged::FalseRefusal));
+        assert_eq!(judge_build(State::NotVerified, Some(&fail)), Some(Judged::Refused));
+        assert_eq!(judge_build(State::NotVerified, Some(&Outcome::NotRun)), None);
+        assert_eq!(judge_build(State::Verified, Some(&Outcome::Skipped(String::new()))), None);
+        assert_eq!(judge_build(State::Verified, None), None);
+        assert!(accepted_name("verified_by_outcome") && !accepted_name("not_verified"));
+        let check = |name, outcome| Check { name, outcome, wall_ns: 0 };
+        let state_failed = [
+            check("coverage", Outcome::Ok(String::new())),
+            check("state", Outcome::Fail("state not_verified".to_owned())),
+            check("determinism", Outcome::Ok(String::new())),
+        ];
+        assert!(!build_blocked(&state_failed), "a candidate not accepted is built");
+        let coverage_failed = [check("coverage", Outcome::Fail(String::new()))];
+        assert!(build_blocked(&coverage_failed));
     }
 
     #[test]
