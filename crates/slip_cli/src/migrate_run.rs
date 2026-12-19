@@ -36,7 +36,7 @@ use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::{
-    BasisPartLoader, DirectiveFallback, MigrateRule, Policy, local_unit_key,
+    BasisPartLoader, BringerHolders, DirectiveFallback, MigrateRule, Policy, local_unit_key,
 };
 use slip_model::overlay::{HeadMember, ResidueSite};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
@@ -190,6 +190,8 @@ struct GateRecord {
     unverified: u64,
     pins_added: u64,
     frozen_added: u64,
+    /// WP-264: units made bringer holders for the next round.
+    holders_added: u64,
 }
 
 /// Per-observer tracking across rounds for `--summary`.
@@ -511,6 +513,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut frozen = BTreeMap::new();
     // WP-361: the directive fallback set, by real path and offset. It only grows.
     let mut fallback: BTreeSet<(Vec<u8>, u64)> = BTreeSet::new();
+    // WP-264: the bringer holders (basis root extension 34). They only grow.
+    let mut bringer_holders: BTreeSet<Digest> = BTreeSet::new();
     let mut rounds: Vec<RoundSummary> = Vec::new();
     let mut final_stop_reason = "no_rounds".to_owned();
     let mut final_edit_set: Option<(Digest, EditSet)> = None;
@@ -554,6 +558,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .into_iter()
                 .collect(),
         };
+        fold_opts.bringer_holders =
+            BringerHolders { units: bringer_holders.iter().copied().collect() };
 
         let fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
@@ -715,6 +721,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut tally = ContestTally::default();
         let mut retained = RetainedSpellings::new();
         let mut heads = HeadObligations::new();
+        let mut brought = publication::BroughtKeeps::new();
         let mut planned = 0u64;
         let mut unparsed = 0u64;
         let mut h_violation = 0u64;
@@ -753,7 +760,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 let sites_file = sites_dir.join(format!("{}.sites", obs.id));
                 let raw = fs::read(&sites_file)
                     .map_err(|e| Failure::Input(format!("{}: {e}", sites_file.display())))?;
-                let sites = crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
+                let (sites, kept_past) =
+                    crate::worker::decode_site_proposals(&raw).map_err(Failure::Input)?;
                 if let (Some(offers), Some(id)) = (&mut judge_offers, shard_id) {
                     let path = sites_dir.join(format!("{}.judge", obs.id));
                     match fs::read(&path) {
@@ -772,6 +780,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                 }
                 tally.add(&sites);
+                // A bringer holder keeps no name past a bringer; the filter
+                // only makes the set's growth plain.
+                let keeps: BTreeSet<Digest> =
+                    kept_past.into_iter().filter(|u| !bringer_holders.contains(u)).collect();
+                if !keeps.is_empty() {
+                    brought.insert(obs.id, keeps);
+                }
                 if let Some(evidence) = track.rounds.last_mut() {
                     record_proposals(
                         &sites,
@@ -956,7 +971,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     &verdict,
                     (&pins.adopted, &fold_out.stay_set),
                     &frozen,
-                    &mains_of(&tracks),
+                    (&mains_of(&tracks), &brought),
                     (round, last_round),
                 );
                 let record = gate_record(&verdict, &mut tracks);
@@ -1188,7 +1203,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     verdict,
                     (&pins.adopted, &fold_out.stay_set),
                     &frozen,
-                    &mains_of(&tracks),
+                    (&mains_of(&tracks), &brought),
                     (round, last_round),
                 );
                 pending = Some((gate_record(verdict, &mut tracks), repairs, true));
@@ -1202,6 +1217,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             } else {
                 record.pins_added = repairs.pins.len() as u64;
                 record.frozen_added = repairs.frozen.len() as u64;
+                record.holders_added = repairs.holders.len() as u64;
                 pins_added += record.pins_added;
                 frozen_added += record.frozen_added;
                 for key in &repairs.pins {
@@ -1214,6 +1230,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
                 pins.adopted.extend(repairs.pins);
                 frozen.extend(repairs.frozen);
+                bringer_holders.extend(repairs.holders);
                 gate_rounds += 1;
                 "continue".clone_into(&mut stop_reason);
             }
@@ -2794,6 +2811,7 @@ fn publication_json(gate: &GateRecord) -> Value {
         ("unverified", json_u64(gate.unverified)),
         ("pins_added", json_u64(gate.pins_added)),
         ("frozen_added", json_u64(gate.frozen_added)),
+        ("holders_added", json_u64(gate.holders_added)),
     ])
 }
 
