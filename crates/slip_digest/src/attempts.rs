@@ -391,6 +391,9 @@ int use() { return g(A); }
         (*r, no_selection)
     }
 
+    /// A changed `Spec` place: what changed, the pattern entry, the row.
+    type ChangedSpec = (&'static str, WrittenRef, SpecRef);
+
     /// The one `Spec` place of [`SRC`]'s deductions (`~t` in `g<F>`) with
     /// its pattern entry, and the pair with one field changed in each way
     /// that must stay `place/no-selection`: a row with no entity and no
@@ -399,7 +402,7 @@ int use() { return g(A); }
     fn spec_rows(
         ast: &Ast,
         places: &[SelectionPlace],
-    ) -> ((WrittenRef, SpecRef), Vec<(&'static str, WrittenRef, SpecRef)>) {
+    ) -> ((WrittenRef, SpecRef), Vec<ChangedSpec>) {
         let refs = &ast.written_refs;
         let rows: Vec<SpecRef> = places
             .iter()
