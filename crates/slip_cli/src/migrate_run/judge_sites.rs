@@ -502,6 +502,9 @@ pub(super) fn choose<'a>(
 }
 
 #[cfg(test)]
+mod zz_review_292;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
