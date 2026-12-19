@@ -224,7 +224,9 @@ fn wp354_emplace_binding_in_a_substitution_key() {
 /// `variant_alternative<0, ...>` (a converted value) and an operand-less
 /// `decltype`; the built root spells both through `__get_t<0, _Variants>`.
 /// Without a built root (none recorded, or the record order-dependent)
-/// the unit keeps today's first cause, `spelling/converted-argument`.
+/// the unit keeps today's first cause, `spelling/converted-argument`; so it
+/// does when the recorded root is the canonical slot type itself, which
+/// shows the facts are read from the record's root.
 #[test]
 fn visit_result_alias_reads_the_built_root() {
     let variant = std::fs::read_to_string("/usr/include/c++/14/variant")
@@ -283,9 +285,27 @@ fn visit_result_alias_reads_the_built_root() {
             ast.written_refs.mark_subst_spelling_order_dependent(id);
         }
     };
-    for (tag, edit) in
-        [("no-root", &no_root as &(dyn Fn(&mut Ast) + Sync)), ("order", &order_dependent)]
-    {
+    // The facts are read from the record's root, not merely the canonical walk
+    // skipped: with each built root replaced by the key's canonical slot type (a
+    // root still recorded and not order-dependent), the unit reads that type and
+    // shows the canonical root's cause again. A reader that skipped the built
+    // root's left-out facts instead of reading them would show none.
+    let canonical_as_built = |ast: &mut Ast| {
+        let ids = built(ast);
+        assert!(!ids.is_empty(), "the run built alias roots");
+        for id in ids {
+            let slots = ast.written_refs.subst_root(id).to_vec();
+            let [slot] = slots.as_slice() else { panic!("one slot") };
+            let mut r = *ast.written_refs.subst_spelling(id).unwrap();
+            r.root = Some(slot.as_type().expect("a type slot"));
+            ast.written_refs.set_subst_spelling(id, r);
+        }
+    };
+    for (tag, edit) in [
+        ("no-root", &no_root as &(dyn Fn(&mut Ast) + Sync)),
+        ("order", &order_dependent),
+        ("canonical-as-built", &canonical_as_built),
+    ] {
         let canonical = causes(tag, Some(edit));
         let spelled = spelling(&canonical);
         assert!(
