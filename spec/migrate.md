@@ -770,9 +770,13 @@ keyless name. `09` §7:
   found through the directive is on the movers' side under the converged
   stay set (a key that moves; a namespace with a mover and no stayer in
   it or below it), the directive is retargeted: every lookup through it
-  used the movers' part, and the image directive names that part. An
-  unkeyed witness is never shown to move. Otherwise the per-file decision
-  is `refuse_visibility` (code 3), with the reached moving units and the
+  used the movers' part, and the image directive names that part. WP-269:
+  each observer is one command, so a nested opening in a conditional arm
+  that some command does not take gives that observer no view, and a
+  nested opening after the directive gives none (the nested sample is cut
+  at the directive in Kiln's translation-unit order). An unkeyed witness is
+  never shown to move. Otherwise the per-file decision is
+  `refuse_visibility` (code 3), with the reached moving units and the
   moving keys of the exact witnesses as subjects: a list Kiln cannot give
   exactly (`unknown`) refuses as before, and a stayer found through the
   directive (an unselected candidate included) keeps it from naming the
