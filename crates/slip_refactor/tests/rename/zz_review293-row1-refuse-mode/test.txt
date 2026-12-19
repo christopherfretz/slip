@@ -1,0 +1,5 @@
+spec: edits.md §9.4 row 1 under dependent: refuse
+from: n::f
+to: g
+kind: function
+dependent: refuse

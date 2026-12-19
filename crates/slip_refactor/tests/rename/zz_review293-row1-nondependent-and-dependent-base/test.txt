@@ -1,0 +1,4 @@
+spec: edits.md §9.4 row 1 (lookup found B::f through a class that also has a dependent base T: the set is not closed, FOUND_DEPENDENT_BASE, so unresolved, never replace)
+from: n::B::f
+to: g
+kind: function

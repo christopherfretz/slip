@@ -1,0 +1,10 @@
+subjects:
+  9f28e21c seed - rule=yes n::f(int)
+links:
+claims:
+  main.cpp:2:6+1 replace "g" t0 votes=1 none [9f28e21c]
+  main.cpp:3:34+1 keep t0 votes=1 none
+  main.cpp:5:56+1 keep t0 votes=1 none
+changed:
+instances:
+  main.cpp:3:34+1 385546d9 n::t<q::Q>(q::Q) []

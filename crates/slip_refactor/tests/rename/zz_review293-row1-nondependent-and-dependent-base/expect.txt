@@ -1,0 +1,7 @@
+subjects:
+  36cceb9c seed - rule=yes n::B::f(int)
+links:
+claims:
+  main.cpp:2:24+1 replace "g" t0 votes=1 none [36cceb9c]
+  main.cpp:3:52+1 replace spell(36cceb9c, "g") t0 votes=1 none [36cceb9c]
+changed:

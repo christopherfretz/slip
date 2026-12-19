@@ -1,0 +1,4 @@
+spec: edits.md §9.4 (an instantiation where argument-dependent lookup picks q::f: row 2 decides, never row 1 replace; renaming would silently convert Q to int)
+from: n::f
+to: g
+kind: function
