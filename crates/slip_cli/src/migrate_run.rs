@@ -175,78 +175,128 @@ struct RoundSummary {
     peaks: WorkerPeaks,
 }
 
+/// WP-277: a forced site, `(path, lo, hi, class)`, its pre-image range.
+type ForcedKey = (Vec<u8>, u64, u64, String);
+
 /// WP-277: the sites an edit set holds by force, each with the class of the
-/// refusal it was forced past (`forced <class>` reports at an edit, a kept
-/// range or an insertion that survived reduction).
+/// refusal it was forced past (a `forced <class>` report of the set). Its
+/// size is one entry per forced site (not per command); a round's site list
+/// is kept only for the first and the last round (`forget_sites`).
 #[derive(Clone, Debug, Default)]
 struct Forced {
     by_class: BTreeMap<String, u64>,
-    /// `(path, lo, hi, class)`, the pre-image range.
-    sites: BTreeSet<(Vec<u8>, u64, u64, String)>,
+    /// By `(path, lo, hi, class)`, the pre-image range: the site's record.
+    sites: BTreeMap<ForcedKey, ForcedSite>,
+    /// The number of sites, and of those no edit or keep of the set holds
+    /// (forced as written: the spelling computed is the written one, or a
+    /// later rule dropped the edit).
+    total: u64,
+    unwritten: u64,
     /// `(file, lo, hi)` of `sites`, the set's file index.
     places: BTreeSet<(u64, u64, u64)>,
-    /// The sites of `sites` no edit or keep of the set holds: forced as
-    /// written (the spelling the planner computed is the written one), or
-    /// dropped later by another rule.
-    unwritten: BTreeSet<(Vec<u8>, u64, u64, String)>,
-    /// By site of `sites`, the subjects of the edits that hold it: the units
-    /// its refusal would have pinned directly (the stayers it roots are these
-    /// and what their pins carry).
-    subjects: BTreeMap<(Vec<u8>, u64, u64, String), u64>,
-    /// J4: by site, 0 confirmed, 1 refuted or 2 no verdict by the verify
-    /// reading of the round's image (`publication::forced_verdicts`).
-    verdicts: Option<BTreeMap<(Vec<u8>, u64, u64, String), usize>>,
+    /// J4: by class, `[confirmed, refuted, no verdict]` by the verify reading
+    /// of the round's image; `None` when no verify read it.
+    verdicts: Option<BTreeMap<String, [u64; 3]>>,
     /// J2: the readers the round's gate refuted as a unit, with their main
     /// file and the forced edits they took down.
     refuted_units: Vec<(Digest, Vec<u8>, u64)>,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct ForcedSite {
+    /// The subjects of the edits that hold the site: the units its refusal
+    /// would have pinned directly (the stayers it roots are these and what
+    /// their pins carry).
+    subjects: u64,
+    written: bool,
+    /// 0 confirmed, 1 refuted, 2 no verdict (`publication::forced_verdicts`).
+    verdict: Option<usize>,
+}
+
+impl Forced {
+    /// The round's record with verify's per-site `verdicts` and the gate's
+    /// refuted `units`.
+    fn with(
+        mut self,
+        verdicts: Option<BTreeMap<ForcedKey, usize>>,
+        units: Vec<(Digest, Vec<u8>, u64)>,
+    ) -> Self {
+        if let Some(verdicts) = verdicts {
+            let mut by_class: BTreeMap<String, [u64; 3]> = BTreeMap::new();
+            for (site, slot) in verdicts {
+                by_class.entry(site.3.clone()).or_default()[slot] += 1;
+                if let Some(record) = self.sites.get_mut(&site) {
+                    record.verdict = Some(slot);
+                }
+            }
+            self.verdicts = Some(by_class);
+        }
+        self.refuted_units = units;
+        self
+    }
+
+    /// Drops the per-site list of a round neither first nor last, keeping its
+    /// counts: the coordinator holds no site list per round.
+    fn forget_sites(&mut self) {
+        self.sites = BTreeMap::new();
+        self.places = BTreeSet::new();
+    }
+}
+
 fn forced_census(set: &EditSet) -> Forced {
-    let edits: BTreeSet<(u64, u64, u64)> = set.edits.iter().map(|e| (e.file, e.lo, e.hi)).collect();
-    let inserted: BTreeSet<(u64, u64)> = set
-        .insertions
-        .edits
-        .iter()
-        .map(|e| (e.file, e.at))
-        .chain(set.insertions.kept.iter().map(|k| (k.file, k.at)))
-        .collect();
-    // A forced pair's note is at its directive's `;`, the insertion's token.
-    let tokens: BTreeSet<(u64, u64, u64)> =
-        set.insertions.edits.iter().map(|e| (e.file, e.token.lo, e.token.hi)).collect();
-    let subjects = |file: u64, lo: u64, hi: u64| -> u64 {
-        let replaced = set.edits.iter().filter(|e| (e.file, e.lo, e.hi) == (file, lo, hi));
-        let inserted = set.insertions.edits.iter().filter(|e| {
-            e.file == file && ((e.token.lo, e.token.hi) == (lo, hi) || (lo == hi && e.at == lo))
-        });
-        let keys: BTreeSet<Digest> = replaced
-            .flat_map(|e| e.subjects.iter().copied())
-            .chain(inserted.flat_map(|e| e.subjects.iter().copied()))
-            .collect();
-        keys.len() as u64
-    };
     let mut out = Forced::default();
+    let mut found = Vec::new();
     for r in &set.reports {
         let (Some(class), Some(place)) =
             (slip_model::force::class_of(&r.report.message), r.report.place)
         else {
             continue;
         };
+        found.push((class, place));
+    }
+    if found.is_empty() {
+        return out;
+    }
+    // One pass over the set for the forced places only.
+    let places: BTreeSet<(u64, u64, u64)> =
+        found.iter().map(|(_, p)| (p.file, p.lo, p.hi)).collect();
+    let mut holders: BTreeMap<(u64, u64, u64), BTreeSet<Digest>> = BTreeMap::new();
+    let mut hold = |place: (u64, u64, u64), subjects: &[Digest]| {
+        if places.contains(&place) {
+            holders.entry(place).or_default().extend(subjects.iter().copied());
+        }
+    };
+    for e in &set.edits {
+        hold((e.file, e.lo, e.hi), &e.subjects);
+    }
+    for e in &set.insertions.edits {
+        // A forced pair's note is at its directive's `;`, the insertion's token.
+        hold((e.file, e.token.lo, e.token.hi), &e.subjects);
+        hold((e.file, e.at, e.at), &e.subjects);
+    }
+    for k in &set.kept {
+        hold((k.file, k.lo, k.hi), &[]);
+    }
+    for k in &set.insertions.kept {
+        hold((k.file, k.at, k.at), &[]);
+    }
+    for (class, place) in found {
         let Place { file, lo, hi } = place;
-        let held = edits.contains(&(file, lo, hi))
-            || set.kept.contains(&place)
-            || (lo == hi && inserted.contains(&(file, lo)))
-            || tokens.contains(&(file, lo, hi));
         let Some(path) = set.files.get(usize::try_from(file).unwrap_or(usize::MAX)) else {
             continue;
         };
+        let holding = holders.get(&(file, lo, hi));
+        let record = ForcedSite {
+            subjects: holding.map_or(0, |keys| keys.len() as u64),
+            written: holding.is_some(),
+            verdict: None,
+        };
         let site = (path.path.clone(), lo, hi, class.to_owned());
-        if out.sites.insert(site.clone()) {
+        if out.sites.insert(site, record).is_none() {
             *out.by_class.entry(class.to_owned()).or_insert(0) += 1;
             out.places.insert((file, lo, hi));
-            out.subjects.insert(site.clone(), subjects(file, lo, hi));
-            if !held {
-                out.unwritten.insert(site);
-            }
+            out.total += 1;
+            out.unwritten += u64::from(!record.written);
         }
     }
     out
@@ -255,11 +305,7 @@ fn forced_census(set: &EditSet) -> Forced {
 /// J4: by class, the forced sites verify confirmed, refuted, or gave no
 /// verdict; null when no verify read the round's image.
 fn forced_verdicts_json(forced: &Forced) -> Value {
-    forced.verdicts.as_ref().map_or(Value::Null, |verdicts| {
-        let mut by_class: BTreeMap<&str, [u64; 3]> = BTreeMap::new();
-        for ((_, _, _, class), slot) in verdicts {
-            by_class.entry(class.as_str()).or_default()[*slot] += 1;
-        }
+    forced.verdicts.as_ref().map_or(Value::Null, |by_class| {
         Value::Object(
             by_class
                 .iter()
@@ -269,7 +315,7 @@ fn forced_verdicts_json(forced: &Forced) -> Value {
                         ("refuted", json_u64(*refuted)),
                         ("no_verdict", json_u64(*none)),
                     ]);
-                    ((*class).to_owned(), row)
+                    (class.clone(), row)
                 })
                 .collect(),
         )
@@ -283,17 +329,17 @@ fn forced_json(forced: &Forced) -> Value {
     let sites = forced
         .sites
         .iter()
-        .map(|site| {
-            let (path, lo, hi, class) = site;
-            let verdict = forced.verdicts.as_ref().and_then(|v| v.get(site));
+        .map(|((path, lo, hi, class), record)| {
+            let verdict =
+                record.verdict.map_or(Value::Null, |slot| Value::Str(VERDICTS[slot].into()));
             json_obj(vec![
                 ("class", Value::Str(class.clone())),
                 ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
                 ("lo", json_u64(*lo)),
                 ("hi", json_u64(*hi)),
-                ("verdict", verdict.map_or(Value::Null, |&slot| Value::Str(VERDICTS[slot].into()))),
-                ("subjects", json_u64(forced.subjects.get(site).copied().unwrap_or(0))),
-                ("written", Value::Bool(!forced.unwritten.contains(site))),
+                ("verdict", verdict),
+                ("subjects", json_u64(record.subjects)),
+                ("written", Value::Bool(record.written)),
             ])
         })
         .collect();
@@ -310,10 +356,11 @@ fn forced_json(forced: &Forced) -> Value {
         .collect();
     json_obj(vec![
         ("by_class", map_to_json(&forced.by_class)),
-        ("total", json_u64(forced.sites.len() as u64)),
-        ("unwritten", json_u64(forced.unwritten.len() as u64)),
+        ("total", json_u64(forced.total)),
+        ("unwritten", json_u64(forced.unwritten)),
         ("verdicts", forced_verdicts_json(forced)),
         ("refuted_units", Value::Array(refuted_units)),
+        ("sites_listed", Value::Bool(forced.sites.len() as u64 == forced.total)),
         ("sites", Value::Array(sites)),
     ])
 }
@@ -1494,16 +1541,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fold_error: None,
             fold_error_detail: None,
             blocked_by_fold: 0,
-            forced: slip_model::force::propose().then(|| Forced {
-                verdicts: forced_verdicts,
-                refuted_units: forced_units,
-                ..forced_census(&edit_set)
-            }),
+            forced: slip_model::force::propose()
+                .then(|| forced_census(&edit_set).with(forced_verdicts, forced_units)),
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
         };
         write_round_record(a.rounds_dir.as_deref(), &rs)?;
         rounds.push(rs);
+        // WP-277: only the first and the last round keep their forced sites.
+        if let [_, .., before, _] = rounds.as_mut_slice()
+            && let Some(forced) = &mut before.forced
+        {
+            forced.forget_sites();
+        }
 
         // Re-fold guard pins before applying the image. On a pin or round
         // limit, report the stop with an empty image.
@@ -3208,7 +3258,7 @@ fn forced_summary_json(
                 ("round", json_u64(rs.round)),
                 ("stop_reason", Value::Str(rs.stop_reason.clone())),
                 ("forced", rs.forced.as_ref().map_or(Value::Null, |f| map_to_json(&f.by_class))),
-                ("forced_total", json_u64(rs.forced.as_ref().map_or(0, |f| f.sites.len() as u64))),
+                ("forced_total", json_u64(rs.forced.as_ref().map_or(0, |f| f.total))),
                 ("verdicts", rs.forced.as_ref().map_or(Value::Null, forced_verdicts_json)),
                 (
                     "refuted_units",

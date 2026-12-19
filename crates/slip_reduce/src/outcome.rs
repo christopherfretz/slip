@@ -230,16 +230,13 @@ pub(crate) fn site(
             _ => None,
         };
         if let Some(class) = class {
-            outcome = match replaces.first().cloned() {
-                Some((pieces, val)) => {
-                    edits.retain(|(p, _)| *p == pieces);
-                    Outcome::Live { pieces, val }
-                }
-                None => {
-                    edits.clear();
-                    keep.append(&mut refuse_class);
-                    Outcome::Kept
-                }
+            outcome = if let Some((pieces, val)) = replaces.first().cloned() {
+                edits.retain(|(p, _)| *p == pieces);
+                Outcome::Live { pieces, val }
+            } else {
+                edits.clear();
+                keep.append(&mut refuse_class);
+                Outcome::Kept
             };
             forced = Some(class);
         }
@@ -423,15 +420,12 @@ pub(crate) fn insert_site(
             _ => None,
         };
         if let Some(class) = class {
-            outcome = match inserts.first().cloned() {
-                Some((token, pieces, val)) => {
-                    edits.retain(|(t, p, _)| (*t, p) == (token, &pieces));
-                    InsertOutcome::Live { token, pieces, val }
-                }
-                None => {
-                    edits.clear();
-                    InsertOutcome::Kept
-                }
+            outcome = if let Some((token, pieces, val)) = inserts.first().cloned() {
+                edits.retain(|(t, p, _)| (*t, p) == (token, &pieces));
+                InsertOutcome::Live { token, pieces, val }
+            } else {
+                edits.clear();
+                InsertOutcome::Kept
             };
             forced = Some(class);
         }

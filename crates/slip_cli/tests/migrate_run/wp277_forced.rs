@@ -73,10 +73,20 @@ fn wp277_forces_a_refused_admission_until_refuted() {
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("::acme::Base b;"), "{patch}");
 
-    let refuted = root.join("refuted.tsv");
-    let rows: String = sites.iter().map(|(path, lo, hi)| format!("{path}\t{lo}\t{hi}\n")).collect();
-    fs::write(&refuted, rows).unwrap();
+    // The second run has its own root: the listed paths are moved into it.
     let again = test_root("wp277-admission-refuted");
+    let (from, to) = (root.to_string_lossy(), again.to_string_lossy());
+    let refuted = root.join("refuted.tsv");
+    let mut rows = String::new();
+    for (path, lo, hi) in &sites {
+        rows.push_str(&path.replacen(from.as_ref(), &to, 1));
+        for field in [lo.to_string(), hi.to_string()] {
+            rows.push('\t');
+            rows.push_str(&field);
+        }
+        rows.push('\n');
+    }
+    fs::write(&refuted, rows).unwrap();
     let tsv = refuted.to_string_lossy().into_owned();
     let env = [STEP2[0], ("SLIP_FORCE_REFUTED", tsv.as_str())];
     let summary = run_with_env(&again, "0", wp259::SOURCE, wp259::POLICY, &additional, &[], &env);
@@ -118,4 +128,115 @@ fn wp277_cut_in_a_closing_group_stays_refused() {
     assert_eq!(get_u64(floor, "cut:refused_live"), Some(1), "{forced:?}");
     let none = get_field(get_field(forced, "no_candidate").unwrap(), "include_split");
     assert!(none.and_then(|c| get_u64(c, "sites")).is_some_and(|n| n > 0), "{forced:?}");
+}
+
+/// The site of the coordinator's census (a dvu pair at a using-directive's
+/// `;`, rule `old_leg_unrenamed`): `t.h`'s directive in an unnamed namespace
+/// has no earlier staying opening of its nominee and no certified rename, and
+/// `a.cpp`'s comes after a read-only opening the projection does not answer
+/// (`old_leg_unproved`; the shape of `pin_adoption.rs`'s
+/// `a_pair_whose_old_leg_is_unanswered_names_old_leg_unproved`). The edit
+/// forced: each pair written as the planner paired it (`using namespace
+/// legacy; using namespace ::acme;`), pinning nothing. Expected: step 1
+/// publishes the forced image unverified (`forced_unverified`), each site
+/// reported with its class, its two subjects and verify's verdict `refuted`
+/// (t.h's old leg names a namespace the image no longer has there); step 2
+/// refutes `a.cpp`'s reader as a unit, pins both subjects and ends as main
+/// does, with both units staying.
+#[test]
+fn wp277_forces_a_dvu_pair_until_verify_refutes_it() {
+    let files = [
+        (
+            "h.h",
+            "#pragma once\nnamespace legacy { struct APInt { int v; };\n\
+             inline bool operator==(unsigned long, const APInt&) { return true; } }\n",
+        ),
+        (
+            "t.h",
+            "#pragma once\n#include \"h.h\"\nnamespace {\nusing namespace legacy;\n\
+             inline bool f(APInt a) { return 1ul == a; }\n}\n",
+        ),
+        ("dep/late.h", "#pragma once\nnamespace legacy { inline int stays() { return 2; } }\n"),
+        (
+            "a.cpp",
+            "#include \"t.h\"\n#include \"dep/late.h\"\nusing namespace legacy;\n\
+             int user() { return f(APInt{1}) + stays(); }\n",
+        ),
+    ];
+    let run = |tag: &str, env: &[(&str, &str)]| -> (Value, String) {
+        let root = test_root(&format!("wp277-dvu-{tag}"));
+        let src = root.join("src");
+        let dep = src.join("dep");
+        fs::create_dir_all(&dep).unwrap();
+        for (path, text) in files {
+            fs::write(src.join(path), text).unwrap();
+        }
+        let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (flag, path) in [
+            ("--db", cdb),
+            ("--owned", src.clone()),
+            ("--readonly", dep),
+            ("--store", root.join("store")),
+            ("--summary", root.join("summary.json")),
+            ("--relative-to", src),
+            ("--patch", root.join("final.patch")),
+            ("--vfs", root.join("vfs.json")),
+        ] {
+            args.extend([OsString::from(flag), path.into()]);
+        }
+        let (code, out, err) = run_slip_envs(&args, Some("1"), env);
+        assert_eq!(code, 0, "{tag}: {out}\n{err}");
+        let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+        (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
+    };
+    let site = |summary: &Value, round: usize| -> Vec<(String, String, String, u64)> {
+        let round = &rounds_of(summary)[round];
+        let sites = get_field(get_field(round, "forced").unwrap(), "sites").unwrap();
+        sites
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                let path = get_str(s, "path").unwrap();
+                let file = path.rsplit('/').next().unwrap().to_owned();
+                let class = get_str(s, "class").unwrap().to_owned();
+                let verdict = get_str(s, "verdict").unwrap_or("none").to_owned();
+                (class, file, verdict, get_u64(s, "subjects").unwrap())
+            })
+            .collect()
+    };
+    let expected = vec![
+        (
+            "directive_visibility_unknown:old_leg_unproved".to_owned(),
+            "a.cpp".to_owned(),
+            "refuted".to_owned(),
+            2,
+        ),
+        (
+            "directive_visibility_unknown:old_leg_unrenamed".to_owned(),
+            "t.h".to_owned(),
+            "refuted".to_owned(),
+            2,
+        ),
+    ];
+
+    let (off, _) = run("off", &[]);
+    assert!(get_field(&off, "forced").is_none(), "{off:?}");
+    assert_eq!(pinned(&off, "directive_visibility_unknown"), Some(2), "{off:?}");
+
+    let (step1, patch) = run("step1", STEP1);
+    assert_eq!(get_str(&step1, "stop_reason"), Some("forced_unverified"), "{step1:?}");
+    assert_eq!(site(&step1, 0), expected, "{:?}", forced(&step1));
+    assert!(patch.contains("using namespace legacy; using namespace ::acme;"), "{patch}");
+
+    let (step2, _) = run("step2", STEP2);
+    assert_eq!(site(&step2, 0), expected, "{:?}", forced(&step2));
+    let units = get_field(&rounds_of(&step2)[0], "forced")
+        .and_then(|f| get_field(f, "refuted_units"))
+        .and_then(Value::as_array)
+        .map_or(0, <[Value]>::len);
+    assert_eq!(units, 1, "{:?}", forced(&step2));
+    assert_eq!(get_str(&step2, "stop_reason"), Some("refusal_free"), "{step2:?}");
+    assert_eq!(pinned(&step2, "verify_rejected"), Some(2), "{step2:?}");
 }

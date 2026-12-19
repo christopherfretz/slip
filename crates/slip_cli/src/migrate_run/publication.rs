@@ -103,7 +103,8 @@ pub(super) struct Verdict {
     pub unverified: u64,
     /// WP-277 (J4): the overlay files each checked reader read, and the
     /// readers verify verified (or found unchanged), for the verdicts of
-    /// the forced sites ([`forced_verdicts`]).
+    /// the forced sites ([`forced_verdicts`]). Both empty unless forced
+    /// proposals are on.
     pub reads: BTreeMap<Digest, BTreeSet<usize>>,
     pub verified: BTreeSet<Digest>,
     /// WP-277: verify's post-image parses (one per reader read) and their
@@ -218,9 +219,12 @@ pub(super) fn verdict_of(
     definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
     let mut points = report.migration_error_points();
     let mut files = report.migration_post_files();
+    // WP-277: kept only under forced proposals (one set of file indices per
+    // reader, for the verdicts of the forced sites).
+    let forcing = slip_model::force::propose();
     let reads: BTreeMap<Digest, BTreeSet<usize>> = files
         .iter()
-        .filter(|(observer, _)| !no_pre_image.contains(*observer))
+        .filter(|(observer, _)| forcing && !no_pre_image.contains(*observer))
         .map(|(observer, read)| (*observer, read.clone()))
         .collect();
     let mut units = report.migration_finding_keys();
@@ -244,6 +248,7 @@ pub(super) fn verdict_of(
     let verified = checked
         .observers
         .iter()
+        .filter(|_| forcing)
         .filter(|row| row.tier != MigrationTier::Unverified)
         .filter(|row| !rejected.contains_key(&row.observer))
         .filter(|row| !no_pre_image.contains(&row.observer))
@@ -272,17 +277,25 @@ pub(super) fn forced_verdicts(
     set: &EditSet,
     overlay: &Overlay,
     verdict: &Verdict,
-) -> BTreeMap<(Vec<u8>, u64, u64, String), usize> {
-    let mut out = BTreeMap::new();
-    for site in super::forced_census(set).sites {
-        let index = overlay.files.iter().position(|f| f.path == site.0);
-        let readers =
-            verdict.reads.iter().filter(|(_, read)| index.is_some_and(|i| read.contains(&i)));
-        let (mut rejected, mut verified) = (false, false);
-        for (observer, _) in readers {
-            rejected |= verdict.rejected.contains_key(observer);
-            verified |= verdict.verified.contains(observer);
+) -> BTreeMap<super::ForcedKey, usize> {
+    // By overlay file: whether a reader of it was rejected, and whether one
+    // was verified. One pass over the readers.
+    let mut by_file: BTreeMap<usize, (bool, bool)> = BTreeMap::new();
+    for (observer, read) in &verdict.reads {
+        let rejected = verdict.rejected.contains_key(observer);
+        let verified = verdict.verified.contains(observer);
+        for &file in read {
+            let seen = by_file.entry(file).or_default();
+            seen.0 |= rejected;
+            seen.1 |= verified;
         }
+    }
+    let index: BTreeMap<&[u8], usize> =
+        overlay.files.iter().enumerate().map(|(i, f)| (f.path.as_slice(), i)).collect();
+    let mut out = BTreeMap::new();
+    for site in super::forced_census(set).sites.into_keys() {
+        let seen = index.get(site.0.as_slice()).and_then(|i| by_file.get(i));
+        let (rejected, verified) = seen.copied().unwrap_or_default();
         let slot = if rejected {
             1
         } else if verified {

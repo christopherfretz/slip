@@ -2516,12 +2516,13 @@ impl Report {
         v
     }
 
-    /// How many keys were noted `names_changed` in this run (each once,
-    /// whatever the number of observers that noted it).
-    /// Counts one observer's verify `shard` among the run's parses.
-    pub fn count_parses(&mut self, shard: &Shard) {
-        self.parses.0 += 1;
-        self.parses.1 += counter(shard, "verify.reparsed").unwrap_or(0);
+    /// WP-277: counts one observer's verify `shard`, if it has one, among
+    /// the run's parses.
+    pub fn count_parses(&mut self, shard: Option<&Shard>) {
+        if let Some(shard) = shard {
+            self.parses.0 += 1;
+            self.parses.1 += counter(shard, "verify.reparsed").unwrap_or(0);
+        }
     }
 
     /// The run's verify shards (one post-image parse each) and their
@@ -2530,6 +2531,8 @@ impl Report {
         self.parses
     }
 
+    /// How many keys were noted `names_changed` in this run (each once,
+    /// whatever the number of observers that noted it).
     pub fn names_changed(&self) -> usize {
         self.names.len()
     }

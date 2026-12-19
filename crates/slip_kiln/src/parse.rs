@@ -747,15 +747,18 @@ impl<'r> Unit<'r> {
         .map_err(PlacementRefusal::Kiln)
         .and_then(|answer| {
             let key = || crate::placement_checks::direct(self, file, offset).into_iter().collect();
-            if !self.check_placement(
+            // WP-277: under forced proposals a checked plan writes the cut
+            // despite the failed closing rule.
+            let forced = slip_model::force::propose()
+                && matches!(checks, Some(crate::placement_checks::Policy::Checked(_)));
+            let closed = self.check_placement(
                 options,
                 checks,
                 key,
                 &answer.assumed_external_macros,
                 &answer.assumed_observed_arms,
-            ) && !(slip_model::force::propose()
-                && matches!(checks, Some(crate::placement_checks::Policy::Checked(_))))
-            {
+            );
+            if !closed && !forced {
                 // Kiln admitted it: the refusal is Slip's arm policy.
                 return Err(PlacementRefusal::ArmsUnclosed);
             }

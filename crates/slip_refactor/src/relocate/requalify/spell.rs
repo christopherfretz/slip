@@ -417,7 +417,7 @@ pub(super) fn forced_spelling(
         (lead, names.into_iter().skip(dropped).collect())
     };
     let rung_n =
-        if form == Form::Reroot || (form == Form::Written && !(lead && !global)) { 1 } else { 3 };
+        if form == Form::Reroot || (form == Form::Written && (!lead || global)) { 1 } else { 3 };
     let replacement = spelled(lead, path, anchor, rung_n);
     spliced(ask, &replacement).then_some(replacement)
 }

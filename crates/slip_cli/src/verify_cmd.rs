@@ -221,6 +221,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
 /// store and has checked map provenance and that this round can store verify
 /// shards.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines)]
 pub(crate) fn verify_pass(
     a: &VerifyArgs,
     store: &Store,
@@ -307,9 +308,7 @@ pub(crate) fn verify_pass(
     let mut ownership_fold = OwnershipFolder::new(store);
     for o in selected {
         let verify = this_runs_shard(store, &plan_id, a.round, o, &last)?;
-        if let Some(shard) = &verify {
-            report.count_parses(shard);
-        }
+        report.count_parses(verify.as_ref());
         // The comparison needs a map for parsed or diagnosed post-images.
         // Residue grading also uses the pre-image when the post job failed.
         let map = if report.has_residue_paths()

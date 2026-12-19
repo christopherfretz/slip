@@ -921,6 +921,7 @@ fn prove_old_leg(
 /// Rechecks the active pairs and the possible fallback refusals against the
 /// same exact opening projection. The new-only retarget is also checked at
 /// the written site.
+#[allow(clippy::too_many_arguments)]
 fn projected_pairs(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -1055,6 +1056,7 @@ pub(super) type UdirCounters = Vec<(&'static str, u64)>;
 ///
 /// As [`after_image`] and [`fallback_set`], and a row that fits no class or has no
 /// holder.
+#[allow(clippy::too_many_lines)]
 pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     unit: &'u Unit<'u>,
     rule: &'c MigrateRule,
