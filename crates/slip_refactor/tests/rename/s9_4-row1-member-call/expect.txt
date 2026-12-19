@@ -1,0 +1,9 @@
+subjects:
+  d53c5070 seed - rule=yes n::S::f(int)
+  e5c2642c seed - rule=yes n::S::f(double)
+links:
+claims:
+  main.cpp:2:17+1 replace "g" t0 votes=1 none [d53c5070]
+  main.cpp:2:30+1 replace "g" t0 votes=1 none [e5c2642c]
+  main.cpp:3:55+1 unresolved t0 votes=1 none
+changed:

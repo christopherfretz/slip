@@ -1,5 +1,5 @@
-# The unqualified callee of a dependent call, under `--dependent leave` (the default): the name is `unresolved` (residue `dependent`) and left; every instantiation of the post-image fails to find `f`. Not verified.
+# The unqualified callee of a dependent call, under `--dependent leave`: the name is `unresolved` (residue `dependent`) and left; every instantiation of the post-image fails to find `f`, and the report prints `not_parsed at residue`. Not verified.
 spec: edits §9.4
 spec: edits §8.4
-run: rename --from a::f --to g
+run: rename --from a::f --to g --dependent leave
 state: not_verified

@@ -1277,6 +1277,9 @@ pub struct Report {
     /// cut, so `read_only_cuts_text` prints notes only for `mismatch` or stale
     /// observers.
     read_only_cuts_mismatch: BTreeSet<u64>,
+    /// Structured physical point `(input_path, post_byte_offset)` of the first
+    /// error diagnostic for `not_parsed` observers that carried one.
+    first_error_points: BTreeMap<u64, (Vec<u8>, u64)>,
 }
 
 impl Report {
@@ -1370,6 +1373,7 @@ impl Report {
             read_only_cuts: BTreeMap::new(),
             read_only_cuts_more: BTreeMap::new(),
             read_only_cuts_mismatch: BTreeSet::new(),
+            first_error_points: BTreeMap::new(),
         }
     }
 
@@ -1416,6 +1420,44 @@ impl Report {
         self.stale_flat = OnceCell::new();
         self.outcomes = OnceCell::new();
         self.pattern_residue = OnceCell::new();
+    }
+
+    /// Records the structured physical point `(input.path, byte_offset)` of a
+    /// `not_parsed` observer's first error diagnostic (the `not_parsed at
+    /// residue` line, `spec/edits.md` §10.5). `diagnostics` are the shard's
+    /// sidecar as `verify_diagnostics::read` returns it: that read already
+    /// refuses a shard not `diagnosed`, a sidecar with no entry or with more
+    /// entries than the shard's errors, and a point outside its input
+    /// (`offset < size`), so none of those is checked again here.
+    pub fn record_first_error_point(
+        &mut self,
+        position: u64,
+        shard: &Shard,
+        diagnostics: &[slip_model::MigrationDiagnostic],
+    ) {
+        let Some(entry) = self.not_verified.get(&position) else { return };
+        // The first entry is the first error only when every error has an
+        // entry: the Kiln reader (`append_diagnostics`) leaves out an error
+        // whose point it cannot place, so with fewer entries than errors the
+        // first entry can be a later error.
+        if entry.state != State::NotParsed
+            || diagnostics.len() as u64 != shard.outcome.errors
+            || self.verify_identity(shard, &entry.observer).is_err()
+        {
+            return;
+        }
+        let Some(first) = diagnostics.first() else { return };
+        let Some(input) = shard.inputs.as_deref().and_then(|i| i.get(first.primary.input)) else {
+            return;
+        };
+        self.first_error_points
+            .insert(position, (input.path.clone(), u64::from(first.primary.offset)));
+    }
+
+    /// `(plan_position, file_path, post_byte_offset)` of every `not_parsed`
+    /// observer whose first error carried a structured diagnostic point.
+    pub fn not_parsed_first_errors(&self) -> impl Iterator<Item = (u64, &[u8], u64)> + '_ {
+        self.first_error_points.iter().map(|(&pos, (file, offset))| (pos, file.as_slice(), *offset))
     }
 
     /// The command directory of the observer at plan position `position`
