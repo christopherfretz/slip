@@ -10,3 +10,9 @@ The report names the finding's cause (the walk's first, converted-argument) and 
 under r3 in not_waived. Removing either the alias in between (get_t<0, V> written in visit's
 signature) or T's default leaves no finding.
 clang++-19 -std=c++17: both images compile; exit code 3 both.
+
+Since the walk reads a single type root's left-out facts from the root as the key's run built it
+(KeySpelling::root, digest-kinds §4.4 "Spellings", rule 3 (d)), the alias's positions are spelled
+through get_t<0, V>, whose arguments are written. Neither cause remains, the unit's digest is
+equal, and the move done right is verified: a control that must be accepted. The R3 census lines
+are covered by slip_verify's outcome tests and the wp342 fixtures.

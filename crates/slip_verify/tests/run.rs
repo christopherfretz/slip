@@ -2166,3 +2166,61 @@ fn wp279_groups_carry_their_cause_and_the_run_counts_them() {
     assert_eq!(causes, vec![(None, [1, 1, 0])]);
     assert_eq!(j.get("not_waived"), None);
 }
+
+/// The `causes` section of a shard: cause `names`, and per finding
+/// `(finding, cause)` (WP-279).
+fn wp279_causes(names: &[&str], findings: &[(u64, u64)]) -> Causes {
+    Causes {
+        names: names.iter().map(|n| (*n).to_owned()).collect(),
+        findings: findings
+            .iter()
+            .map(|&(finding, cause)| FindingCause { finding, cause })
+            .collect(),
+        not_waived: vec![],
+    }
+}
+
+/// §7.1: a group's `cause` is the one the shard of its SHOWN finding names.
+/// Observer 1 lists key 1 with no name (cause A); observer 2 lists it with
+/// a name (cause B), so the group shows observer 2's finding: cause B.
+#[test]
+fn wp279_a_group_carries_the_cause_of_the_finding_it_shows() {
+    use FindingKind::*;
+    let mut r = Report::new(header(vec![], 2), &Declared::none());
+    let mut one = mismatch(1, vec![finding(DerivedIndeterminate, 1, "/a.h", "")]);
+    one.causes = Some(wp279_causes(&["A"], &[(0, 0)]));
+    one.validate().expect("a valid shard");
+    r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+    let mut two = mismatch(2, vec![finding(DerivedIndeterminate, 1, "/a.h", "named")]);
+    two.causes = Some(wp279_causes(&["B"], &[(0, 0)]));
+    two.validate().expect("a valid shard");
+    r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+    let j = r.to_json();
+    let groups = j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].get("name").unwrap().as_str(), Some("named"));
+    assert_eq!(groups[0].get("cause"), Some(&Value::Str("B".into())), "{groups:?}");
+}
+
+/// §7.1: `observers` counts observers, not findings: one observer listing
+/// two findings of cause A is one observer.
+#[test]
+fn wp279_the_causes_table_counts_observers_not_findings() {
+    use FindingKind::*;
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    let mut one = mismatch(
+        1,
+        vec![
+            finding(DerivedIndeterminate, 1, "/a.h", "one"),
+            finding(DerivedIndeterminate, 2, "/a.h", "two"),
+        ],
+    );
+    one.causes = Some(wp279_causes(&["A"], &[(0, 0), (1, 0)]));
+    one.validate().expect("a valid shard");
+    r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+    let j = r.to_json();
+    let rows = j.get("causes").unwrap().as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get("groups").unwrap().as_u64(), Some(2));
+    assert_eq!(rows[0].get("observers").unwrap().as_u64(), Some(1), "{rows:?}");
+}

@@ -757,3 +757,16 @@ fn wp279_not_waived_reads_every_rule() {
         ]
     );
 }
+
+/// R2 refuses the PRE image only (its key has a class unit); the post
+/// image's first cause is another. The census names the refused image's
+/// first cause, as the spec says, not the shown (post) image's.
+#[test]
+fn wp279_r2_names_the_refused_images_first_cause() {
+    let mut c = Case::good();
+    c.pre[0].kinds = vec![KeyKind::Class];
+    c.pre[0].causes = vec![DIVERGED.to_owned()];
+    c.post[0].causes = vec![UNACC.to_owned()];
+    assert_eq!(c.run().unwrap_err().rule(), "r2");
+    assert_eq!(c.not_waived(), vec![nw("r2", DIVERGED, KeyKind::Class.name(), 1)]);
+}

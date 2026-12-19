@@ -75,11 +75,13 @@ rule without `created acme` rejected the right image too, with the same finding)
   `std::mt19937` seeded from a `std::seed_seq`, is in the tier since Kiln WP-4824 reads the
   arguments of libstdc++'s `_If_seed_seq` aliases as written.
 - wp279: the cause census of the outcome tier (spec/verify.md §4 step 5 "Causes" and "What was
-  not waived"). `r3-substituted-default-argument` is the move done right whose one finding is a
-  substitution unit R3 refuses: libstdc++'s `std::visit` return type in small, an alias whose
-  substituted default template argument reaches the walk with no written form
-  (`spelling/converted-argument`, `spelling/decltype`). The report names the finding's cause and
-  lists both causes under `r3`; the `wp342` fixtures carry `cause` and `not_waived` lines too.
+  not waived"). `r3-substituted-default-argument` is libstdc++'s `std::visit` return type in
+  small, an alias whose substituted default template argument reached the walk with no written
+  form (`spelling/converted-argument`, `spelling/decltype`), so R3 refused the move done right.
+  Since the walk reads that root as the key's run built it, it is a control and is accepted.
+  The `wp342` fixtures carry `cause` and `not_waived` lines, and `j6-causes-each-side` names each
+  group's own cause (`group_cause`), so a cause taken from the wrong image moves a line even where
+  the per-cause counts stay equal.
 - wp386: named flips of Kiln WP-5018 (`docs/wp/WP-386.md`, K1). `k1-is-convertible-base-clause` is
   LLVM's `FileOutputBuffer.cpp` in small: a right image whose pre-image alone forms an
   `is_convertible` base-clause key, refused at R4 while Kiln charged it; `-string` is the same
