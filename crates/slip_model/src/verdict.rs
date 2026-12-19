@@ -157,3 +157,52 @@ pub struct WaivedTemplate {
     pub name: String,
     pub keys: u64,
 }
+
+/// Section 66 (`causes`, ignorable) of a verify shard (`spec/verify.md`
+/// §4 step 5 "Causes", §7.1; `spec/model.md` §8): the cause of each
+/// listed indeterminate finding, and, when the tier of step 5 refused the
+/// observer, what each rule did not waive. Informational: no verdict and
+/// no state reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Causes {
+    /// The causes `findings` names, strictly ascending, each 1 to 4096
+    /// bytes and named by some entry of `findings`.
+    pub names: Vec<String>,
+    /// One entry per listed `indeterminate` or `derived_indeterminate`
+    /// finding whose key a walk has indeterminate, strictly ascending by
+    /// `finding`.
+    pub findings: Vec<FindingCause>,
+    /// When the tier refused: per rule, cause and kind, how many keys the
+    /// rule did not waive. Strictly ascending by `(rule, cause, kind)`.
+    pub not_waived: Vec<NotWaived>,
+}
+
+impl Causes {
+    /// The rules a [`NotWaived`] names, ascending: the outcome rules and
+    /// `inputs` (findings and walks that disagree).
+    pub const RULES: [&'static str; 6] = ["inputs", "r1", "r2", "r3", "r4", "r5"];
+}
+
+/// The cause of one listed finding ([`Causes::findings`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FindingCause {
+    /// The finding, an index into the verdict's `findings`.
+    pub finding: u64,
+    /// Its cause, an index into [`Causes::names`].
+    pub cause: u64,
+}
+
+/// What one outcome rule did not waive ([`Causes::not_waived`]).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NotWaived {
+    /// One of [`Causes::RULES`].
+    pub rule: String,
+    /// The cause as the walk prints it, or what stands for one
+    /// (`spec/verify.md` §4 step 5 "What was not waived").
+    pub cause: String,
+    /// What the cause sits on: a finding kind, key kinds, Kiln's key
+    /// kind word, or an image side.
+    pub kind: String,
+    /// How many findings (keys) it holds back; not 0.
+    pub keys: u64,
+}
