@@ -449,6 +449,14 @@ fn wp277_blames_the_site_under_the_error_and_clears_the_other() {
     assert_eq!(points.len(), 1, "{reader:?}");
     assert!(get_str(&points[0], "path").unwrap().ends_with("h.h"), "{reader:?}");
     assert_eq!(get_u64(&points[0], "line"), Some(8), "{reader:?}");
+    // Error 0 also carries Kiln's id and caret as fields: the caret is the
+    // place the gate computed from the image.
+    let first = get_field(reader, "first_error").unwrap();
+    assert!(get_str(first, "diag_id").is_some_and(|id| !id.is_empty()), "{first:?}");
+    let caret = get_field(first, "caret").unwrap();
+    assert!(get_str(caret, "file").unwrap().ends_with("h.h"), "{first:?}");
+    assert_eq!(get_u64(caret, "line"), Some(8), "{first:?}");
+    assert_eq!(get_u64(caret, "col"), get_u64(&points[0], "column"), "{first:?}");
 
     // The next gate: `EndOf` changed, which blames the second check by its
     // finding; the shard the record names holds that finding.

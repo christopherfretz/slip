@@ -50,6 +50,20 @@ record carries its caret's provenance (`caret.loc`, `caret.spelling`,
   before.
 - **Error 0 with no place** (no index, or a caret with no file place) blames
   nothing by points. The reader is recorded as `first_error_unplaced`.
+- **Error 0's record.** Each verify parse also records its error 0 as Kiln
+  gives it, placed or not (`FirstErrorRecord`): `diag_id` (Kiln's
+  `DiagId::name`), `caret` (`file`, `line`, `col`: the record location
+  Kiln prints, presumed file and line, byte column), `physical` (`file`,
+  `offset`: Kiln's `Physical::Known`, unaffected by `#line`) and `spelling`
+  (`file`, `offset`: `TokenSite::spelling` when it is a source file). Error
+  0 is the first error or fatal record in emission order, the one index 0
+  counts. The sidecar carries it in a second trailer; a sidecar with the
+  record and no point is written, so an unplaced error 0 with no other
+  placed error still reaches the summary. A sidecar without the trailer
+  reads as no record (unknown). The message stays text: nothing reads a
+  place out of it. The one reader that did (`slip_reduce` fold's
+  `observer_error_file`, a file out of a map shard's message when the
+  shard had no inputs) now falls back to the observer digest.
 - **The undo ladder, per site** (keyed by path, lo and hi; every reader of
   the site sees the same rung):
   - **Step 1.** A refuted candidate keeps its reference as written, with no
@@ -98,17 +112,84 @@ record carries its caret's provenance (`caret.loc`, `caret.spelling`,
     - no error: `clean`.
   - **Not counted.** A reader with no parse shard (unchanged, refused or
     failed).
-  - **Under forcing, `cut_by_error_limit` is 0 by construction**: the
-    post-image parse runs with `-ferror-limit=0` (J1).
+  - **The error limit applies** (J1 dropped, see below): the command's own
+    `-ferror-limit=`, else Kiln's default of 19, so `cut_by_error_limit`
+    counts the broken post-images Kiln cut, under forcing too.
 - **Summary.** Each round and the total carry:
   - `ladder` (sites at step 1, step 2 and step 3);
   - `site_outcomes.collateral_reverted`;
   - `frozen_readers` (each with its reason);
   - `readers_blamed_from_first_error` and `readers_first_error_unplaced`.
 
-  Each rejected reader carries `first_error` (its place and message) and
+  Each rejected reader carries `first_error` (its place in the image `at`
+  when placed, Kiln's record as fields `diag_id`, `caret`, `physical` and
+  `spelling`, null when not known, and the message as text) and
   `blamed_from` (`first_error`, `finding`, `file` or `none`), plus
   `unattributed` and `frozen`.
+
+## J1 dropped: who reads errors past error 0
+
+The branch's first commit made every forced post-image parse run with
+`-ferror-limit=0` (J1), so that the judge and the gate saw every error.
+With blame from error 0 only, the readers of a post-image's errors are:
+
+- **Gate blame, J2 and step 3** (`migrate_run/blame.rs` `first_places`;
+  `publication.rs` `Rejection::gate_points` under forcing, `repairs`):
+  error 0 only. Any limit of 1 or more keeps error 0, so the limit changes
+  nothing here.
+- **The gate's ordinary repair** (`edits_at` over `gate_points(true)`):
+  error 0's caret only under forcing.
+- **Findings**: only a post-image that parsed has them. No error, no limit.
+- **Completeness** (`post_image_parses`): counts only. A unit the limit
+  cut is now `cut_by_error_limit`, not `complete_with_errors`.
+- **Verify's `errors != total` check** (`slip_kiln` parse.rs,
+  `append_diagnostics`): it compares the job engine's error count with the
+  report's total (driver plus job). The limit's fatal record is counted by
+  the same engine on both sides (`kiln_diag` engine test: 20 records, 20
+  errors), so the check does not change.
+- **D-1 and the judge** (`slip_verify` run/migration.rs): they read EVERY
+  written caret, not only error 0:
+  - `AttributedErrors::match_points` (a caret in a site's slots refutes
+    it; `site_answer` and the extra readers in `CheckedSites::add`);
+  - `AttributedErrors::covers` (every error attributed);
+  - `ambiguity_candidates` (pair repairs, `judge_pairs::repairs`).
+
+  None of them needs errors past the limit. Without forcing, they have
+  always run under the limit, and the invariant "every site at step 2 plans
+  as unforced" needs the forced judge to read what the unforced one reads.
+  With J1, a forced judge saw more carets than an unforced one. Dropping J1
+  restores that. What the limit changes in them:
+  - A site whose only error comes after the cut is no longer `Refuted` by a
+    point. A reader that did not parse makes it `Blinded`. A blinded site
+    keeps its candidate, and a pass with a blinded site is never accepted
+    (`judge.rs` `Pass::accepted`). The cost is more passes, never a wrong
+    answer.
+  - **`covers` never holds for a cut unit.** Kiln's limit fatal
+    (`diag_too_many_errors`) has no location (`kiln_diag` engine.rs,
+    `Physical::NoLocation`), so it never becomes a point, yet it counts in
+    `total`. Such a reader is always in the judge's `unattributed`. That
+    set feeds `judge_unattributed` in the summary, and `check_stringized`,
+    which reads only `mismatch` readers (parsed post-images, no errors). The
+    "all errors covered" logic therefore decides nothing differently. Only
+    the reported count can grow.
+  - An ambiguity error past the cut gives no pair repair on that pass.
+- **The files a cut unit read.** A fatal error stops preprocessing (Kiln
+  `kiln_parse` tokens.rs: "the rest of the input is never preprocessed"),
+  so a cut post-image reads fewer files. Its `post_files` shrink. These read
+  them:
+  - J4's `forced_verdicts`: a forced site in a file the cut reader never
+    reached gets no refutation from that reader. It is confirmed only if
+    another reader verified the file.
+  - J2's file fallback (`blame::reader`): unaffected for the files the
+    reader's pre-image read, because those are added from its inputs. Only
+    files the post-image alone would have reached are lost.
+  - D-1's `read_file`: conservative (Blinded or Unobserved, never
+    Confirmed).
+- **Cost**: a broken post-image stops after the limit instead of parsing
+  every cascade error.
+
+Nothing needs errors past the first, so J1 is dropped (`image.rs`
+`parse_unit` again parses the post-image with the command as given).
 
 ### Mutant evidence
 

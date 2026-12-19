@@ -327,8 +327,16 @@ pub(crate) fn verify_pass(
             && diagnostic_jobs.as_ref().and_then(|jobs| jobs.get(&o.id)) == Some(&true)
             && let Some(diagnostics) = crate::verify_diagnostics::read(dir, plan_id, *id, shard)
         {
-            let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
-            report.migration_diagnostics(position, shard, pre.as_deref(), &diagnostics);
+            // A sidecar with error 0's record and no point binds no caret:
+            // the reader's errors stay unbound, as with no sidecar.
+            if !diagnostics.points.is_empty() {
+                let points = &diagnostics.points;
+                let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, points)?;
+                report.migration_diagnostics(position, shard, pre.as_deref(), points);
+            }
+            if let Some(first) = diagnostics.first_error {
+                report.migration_first_error(position, shard, first);
+            }
         }
         report.directory_at(position, &o.command.directory);
     }

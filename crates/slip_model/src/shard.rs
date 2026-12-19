@@ -87,6 +87,60 @@ impl MigrationDiagnostic {
     }
 }
 
+/// WP-277: a parse's error 0 (its first error or fatal diagnostic in
+/// Kiln's emission order) as Kiln records it, in fields: never read out of
+/// the message's text. Kept whether or not its caret has a place in the
+/// parse's inputs, so an unplaced error 0 still names what and where it is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FirstErrorRecord {
+    /// Kiln's diagnostic id (`DiagId::name`); `None` for a free-text
+    /// diagnostic.
+    pub diag_id: Option<String>,
+    /// The caret as Kiln prints it (its record location); `None` for a
+    /// locationless diagnostic.
+    pub caret: Option<CaretPosition>,
+    /// The caret's physical buffer and byte offset, unaffected by `#line`
+    /// (Kiln's `Physical::Known`); `None` when Kiln has no unique physical
+    /// place (built-in, no location, ambiguous).
+    pub physical: Option<SourceOffset>,
+    /// Where the caret's token is spelled, when Kiln reports a source file
+    /// (`TokenSite::spelling`); `None` otherwise.
+    pub spelling: Option<SourceOffset>,
+}
+
+/// A caret as Kiln prints it: the presumed file (after `#line`), its
+/// 1-based line, and its 1-based byte column.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaretPosition {
+    pub file: String,
+    pub line: u32,
+    pub col: u32,
+}
+
+/// A physical path, as Kiln loaded it, and a 0-based byte offset in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceOffset {
+    pub file: String,
+    pub offset: u32,
+}
+
+/// What one verify parse gives for attribution: its errors with a caret in
+/// its inputs ([`MigrationDiagnostic`]) and its error 0's record
+/// ([`FirstErrorRecord`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MigrationDiagnostics {
+    pub points: Vec<MigrationDiagnostic>,
+    pub first_error: Option<FirstErrorRecord>,
+}
+
+impl MigrationDiagnostics {
+    /// Forgets everything recorded.
+    pub fn clear(&mut self) {
+        self.points.clear();
+        self.first_error = None;
+    }
+}
+
 /// A deterministic quantity, named `word.word` in lower-case ASCII.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Counter {

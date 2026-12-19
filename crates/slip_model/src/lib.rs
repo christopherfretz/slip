@@ -58,8 +58,9 @@ pub use plan::{
 pub use result::TransformResult;
 pub use run::{End, Job, Run, RunRecord};
 pub use shard::{
-    CUT_ERROR_LIMIT, CUT_FATAL, Completeness, Counter, DiagnosticPoint, Found, FoundPlace, MadeBy,
-    MigrationDiagnostic, Outcome, Phase, Shard, Status,
+    CUT_ERROR_LIMIT, CUT_FATAL, CaretPosition, Completeness, Counter, DiagnosticPoint,
+    FirstErrorRecord, Found, FoundPlace, MadeBy, MigrationDiagnostic, MigrationDiagnostics,
+    Outcome, Phase, Shard, SourceOffset, Status,
 };
 pub use spellings::Spellings;
 pub use token_use::TokenUse;

@@ -136,6 +136,10 @@ pub(super) struct Rejection {
     /// did not parse): what blames a forced site, and its audit record.
     pub findings: BTreeMap<Digest, &'static str>,
     pub message: String,
+    /// WP-277: its parse's error 0 as Kiln records it (its id, caret,
+    /// physical place and spelling as fields), placed in the image or not;
+    /// `None` when not known. Kept under forced proposals only.
+    pub first_record: Option<slip_model::FirstErrorRecord>,
 }
 
 impl Rejection {
@@ -274,6 +278,7 @@ pub(super) fn verdict_of(
     let mut units = report.migration_finding_keys();
     let mut findings = if forcing { report.migration_finding_kinds() } else { BTreeMap::new() };
     let mut messages = if forcing { report.migration_messages() } else { BTreeMap::new() };
+    let mut records = if forcing { report.migration_first_errors() } else { BTreeMap::new() };
     let rejected: BTreeMap<_, _> = definite
         .rejected
         .iter()
@@ -284,6 +289,7 @@ pub(super) fn verdict_of(
                 units: units.remove(&observer).unwrap_or_default(),
                 findings: findings.remove(&observer).unwrap_or_default(),
                 message: messages.remove(&observer).unwrap_or_default(),
+                first_record: records.remove(&observer),
             };
             (observer, rejection)
         })

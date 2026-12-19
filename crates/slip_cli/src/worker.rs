@@ -1164,7 +1164,7 @@ impl Task for VerifyTask {
         let store = open_store(&mut self.store, job)?;
         let (declared, image, params) =
             make_params(store, post, self.limit, self.locate, self.closed_world, self.kept.take())?;
-        let mut points = Vec::new();
+        let mut points = slip_model::MigrationDiagnostics::default();
         let shard = verify_caching_diagnostics(
             store,
             job,

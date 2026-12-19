@@ -25,7 +25,7 @@ use slip_exec::store::{Object, Store};
 use slip_exec::worker::PostImage;
 use slip_kiln::{Lookups, ParseOptions, Unit, parse_with_migration_diagnostics};
 use slip_model::formats::content_id;
-use slip_model::{Command, Digest, MigrationDiagnostic, Observer, Overlay, Phase, Shard, Status};
+use slip_model::{Command, Digest, MigrationDiagnostics, Observer, Overlay, Phase, Shard, Status};
 
 use crate::args::ImageArgs;
 
@@ -655,22 +655,14 @@ impl Image {
         phase: Phase,
         round: u64,
         options: ParseOptions<'_>,
-        diagnostics: Option<&mut Vec<MigrationDiagnostic>>,
+        diagnostics: Option<&mut MigrationDiagnostics>,
         f: impl FnOnce(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> R + Send,
     ) -> Result<(Shard, Option<R>), String> {
         let post;
         let parsed = match side {
             Side::Pre => observer,
             Side::Post => {
-                let mut command = self.command(&observer.command);
-                // WP-277 (J1): under forced proposals a post-image parse reads
-                // past Kiln's error limit (the default 20th error), so the
-                // judging and verifying parses see every error of the image.
-                // The last `-ferror-limit=` of the command wins.
-                if slip_model::force::propose() {
-                    command.argv.push(b"-ferror-limit=0".to_vec());
-                }
-                post = Observer { command, ..observer.clone() };
+                post = Observer { command: self.command(&observer.command), ..observer.clone() };
                 &post
             }
         };

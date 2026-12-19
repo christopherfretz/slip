@@ -14,8 +14,9 @@ use kiln_driver::front_end::{
 use slip_model::formats::clip_message;
 use slip_model::hash::content_digest;
 use slip_model::{
-    Counter, DiagnosticPoint, Digest, FileRef, MigrationDiagnostic, Observer, Outcome, Phase,
-    Shard, Status,
+    CaretPosition, Counter, DiagnosticPoint, Digest, FileRef, FirstErrorRecord,
+    MigrationDiagnostic, MigrationDiagnostics, Observer, Outcome, Phase, Shard, SourceOffset,
+    Status,
 };
 
 use crate::check::{
@@ -1177,7 +1178,7 @@ pub fn parse_with_migration_diagnostics<R: Send>(
     round: u64,
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
-    points: Option<&mut Vec<MigrationDiagnostic>>,
+    points: Option<&mut MigrationDiagnostics>,
 ) -> Result<(Shard, Option<R>), String> {
     parse_observer_hooked(observer, phase, round, options, f, |_| {}, points)
 }
@@ -1214,7 +1215,7 @@ fn parse_observer_hooked<R: Send>(
     options: ParseOptions<'_>,
     f: impl FnOnce(&Unit<'_>) -> R + Send,
     before_collect: impl FnOnce(&FrontEnd<'_, '_>) + Send,
-    mut points: Option<&mut Vec<MigrationDiagnostic>>,
+    mut points: Option<&mut MigrationDiagnostics>,
 ) -> Result<(Shard, Option<R>), String> {
     if let Some(out) = &mut points {
         out.clear();
@@ -1313,15 +1314,12 @@ fn parse_observer_hooked<R: Send>(
         report.first_error.as_ref(),
         parsed.is_some(),
     )?;
+    if let Some(out) = points.filter(|_| outcome.status == Status::Diagnosed) {
+        let errors = (report.errors, report.diagnostics.as_slice(), report.first_error.as_ref());
+        record_diagnostics(out, errors, parsed.as_ref());
+    }
     let (mut shard, value) = match parsed {
-        Some(seen) => {
-            if outcome.status == Status::Diagnosed
-                && let (Some(out), Some(inputs)) = (points, &seen.diagnostic_inputs)
-            {
-                inputs.append_diagnostics(report.errors, &report.diagnostics, &seen.inputs, out);
-            }
-            (shard(outcome, Some((seen.inputs, seen.tally))), Some(seen.value))
-        }
+        Some(seen) => (shard(outcome, Some((seen.inputs, seen.tally))), Some(seen.value)),
         None => (shard(outcome, None), None),
     };
     add_cut_counters(phase, &mut shard.counters, report.fatal, &report.diagnostics);
@@ -1349,6 +1347,64 @@ fn add_cut_counters(
         }
     }
     counters.sort_by(|a, b| a.name.cmp(&b.name));
+}
+
+/// A diagnosed parse's evidence for attribution (`out`), from its report's
+/// error total, records and first error (`errors`): WP-277's error 0 record,
+/// whether or not its caret binds to an input, and the errors' carets bound
+/// to the parse's inputs when they can be (`seen`).
+fn record_diagnostics<R>(
+    out: &mut MigrationDiagnostics,
+    (total, records, first): (u32, &[kiln_diag::DiagRecord], Option<&FirstError>),
+    seen: Option<&Seen<R>>,
+) {
+    out.first_error = first_error_record(records, first);
+    if let Some(seen) = seen
+        && let Some(inputs) = &seen.diagnostic_inputs
+    {
+        inputs.append_diagnostics(total, records, &seen.inputs, &mut out.points);
+    }
+}
+
+/// WP-277: a parse's error 0 as Kiln records it: its first diagnostic of
+/// level error or fatal in emission order (the one
+/// [`MigrationDiagnostic::index`] 0 counts; Kiln's `FirstError` is the same
+/// diagnostic, read when the records hold none). Its id, its caret as Kiln
+/// prints it, its physical place and its spelling are Kiln's fields, never
+/// the message's text.
+fn first_error_record(
+    diagnostics: &[kiln_diag::DiagRecord],
+    first: Option<&FirstError>,
+) -> Option<FirstErrorRecord> {
+    let offset =
+        |p: &kiln_diag::PhysicalLoc| SourceOffset { file: p.path.clone(), offset: p.offset };
+    let diag_id = |id: Option<kiln_diag::DiagId>| id.map(|id| id.name().to_owned());
+    let error = |d: &&kiln_diag::DiagRecord| {
+        matches!(d.level, kiln_diag::Level::Error | kiln_diag::Level::Fatal)
+    };
+    if let Some(d) = diagnostics.iter().find(error) {
+        return Some(FirstErrorRecord {
+            diag_id: diag_id(d.id),
+            caret: d.location.as_ref().map(|at| CaretPosition {
+                file: at.presumed_file.clone(),
+                line: at.line,
+                col: at.column,
+            }),
+            physical: d.physical.loc().map(offset),
+            spelling: d.caret.spelled_at().map(offset),
+        });
+    }
+    let e = first?;
+    Some(FirstErrorRecord {
+        diag_id: diag_id(e.id),
+        caret: e.at.as_ref().map(|at| CaretPosition {
+            file: at.file.clone(),
+            line: at.line,
+            col: at.column,
+        }),
+        physical: e.physical.loc().map(offset),
+        spelling: None,
+    })
 }
 
 fn parse_outcome(
@@ -1808,7 +1864,10 @@ mod tests {
     use std::sync::Arc;
 
     use slip_model::hash::content_digest;
-    use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
+    use slip_model::{
+        Command, Digest, FileRef, FirstErrorRecord, Language, MigrationDiagnostics, Observer,
+        Origin, Phase, Status,
+    };
 
     use super::{ParseOptions, merge_inputs, parse_observer_hooked, path_bytes, read_consulted};
 
@@ -1908,6 +1967,13 @@ mod tests {
         assert_eq!(out[0].index, Some(1));
         assert_eq!(out[0].primary.offset, 2);
         assert!(out[0].written());
+        // Error 0 has no caret, and its record still names it.
+        let first = super::first_error_record(&diagnostics, None).unwrap();
+        let unplaced = FirstErrorRecord {
+            diag_id: Some("sema_ambiguous_reference".to_owned()),
+            ..FirstErrorRecord::default()
+        };
+        assert_eq!(first, unplaced);
     }
 
     /// WP-277: a verify parse records how it ended as Kiln reported it: a
@@ -1972,16 +2038,17 @@ mod tests {
                       int x = not_declared;\n";
         std::fs::write(dir.join("main.cpp"), source).unwrap();
         let obs = test_observer(&dir, &["c++", "-std=c++17", "main.cpp"]);
-        let mut out = Vec::new();
+        let mut all = MigrationDiagnostics::default();
         let (shard, _) = super::parse_with_migration_diagnostics(
             &obs,
             Phase::Verify,
             0,
             ParseOptions::default(),
             |_| (),
-            Some(&mut out),
+            Some(&mut all),
         )
         .unwrap();
+        let out = &all.points;
         assert_eq!(shard.outcome.status, Status::Diagnosed, "{}", shard.outcome.message);
         assert_eq!(out.len(), shard.outcome.errors as usize, "{out:?}");
         let at = |needle: &str| u32::try_from(source.find(needle).unwrap()).unwrap();
@@ -1992,6 +2059,15 @@ mod tests {
         assert!(spelling.offset >= at("#define") && spelling.offset < at("struct S"));
         assert_eq!(spelling.offset, at("MappingTraits<Type>"));
         assert!(!out[0].written());
+        // Its record: Kiln's id, its caret as Kiln prints it (line 5, column
+        // 1), its physical place and its spelling, as fields.
+        let first = all.first_error.as_ref().expect("error 0's record");
+        assert!(first.diag_id.as_deref().is_some_and(|id| !id.is_empty()), "{first:?}");
+        let caret = first.caret.as_ref().expect("a caret");
+        assert!(caret.file.ends_with("main.cpp"), "{caret:?}");
+        assert_eq!((caret.line, caret.col), (5, 1));
+        assert_eq!(first.physical.as_ref().map(|p| p.offset), Some(at("DECLARE(S)")));
+        assert_eq!(first.spelling.as_ref().map(|p| p.offset), Some(at("MappingTraits<Type>")));
         // The last error: written where it is.
         let last = out.last().unwrap();
         assert_eq!(last.index, Some(u32::try_from(out.len() - 1).unwrap()));

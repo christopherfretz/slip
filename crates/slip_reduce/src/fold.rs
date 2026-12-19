@@ -311,7 +311,7 @@ impl FoldOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObserverError {
     pub observer: Digest,
-    /// Observer file path (from `Shards::observer_file`, diagnostic message, or observer digest).
+    /// Observer file path (from `Shards::observer_file`, the shard's inputs, or observer digest).
     pub file: String,
     /// Error count reported on the shard (`Outcome::errors`).
     pub errors: u64,
@@ -1011,9 +1011,9 @@ fn is_tu_source_path(path: &[u8]) -> bool {
 
 /// Extracts the observer file name for `ObserverErrors` (`09` §3.1, SF-A): prefers
 /// `Shards::observer_file`, then the shard's main input path from `shard.inputs`
-/// (preferring a unique source file over included headers, else `inputs[0]`), then
-/// a `<file>:<line>:<col>:` prefix from the first error diagnostic, falling back to
-/// the observer digest.
+/// (preferring a unique source file over included headers, else `inputs[0]`),
+/// falling back to the observer digest. The message is text: no place is read
+/// out of it.
 fn observer_error_file(shards: &dyn Shards, index: usize, shard: &Shard, obs: Digest) -> String {
     if let Some(f) = shards.observer_file(index)
         && !f.is_empty()
@@ -1030,20 +1030,6 @@ fn observer_error_file(shards: &dyn Shards, index: usize, shard: &Shard, obs: Di
             return String::from_utf8_lossy(&first_src.path).into_owned();
         }
         return String::from_utf8_lossy(&inputs[0].path).into_owned();
-    }
-    let msg = shard.outcome.message.as_str();
-    if let Some(colon_space) = msg.find(": ") {
-        let prefix = &msg[..colon_space];
-        let mut parts = prefix.rsplitn(3, ':');
-        if let (Some(col), Some(line), Some(file)) = (parts.next(), parts.next(), parts.next())
-            && !file.is_empty()
-            && !line.is_empty()
-            && !col.is_empty()
-            && line.bytes().all(|b| b.is_ascii_digit())
-            && col.bytes().all(|b| b.is_ascii_digit())
-        {
-            return file.to_owned();
-        }
     }
     obs.to_string()
 }

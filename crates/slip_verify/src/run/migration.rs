@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
-use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
+use slip_model::{DiagnosticPoint, Digest, FirstErrorRecord, MigrationDiagnostic, Shard, Status};
 
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
 
@@ -221,6 +221,9 @@ pub(super) struct ObserverRow {
     /// The ordinary section already accepted by `Report::read_sections`.
     spellings: Option<Spellings>,
     diagnostics: Option<PhysicalErrors>,
+    /// WP-277: its post-image parse's error 0 as Kiln records it, placed in
+    /// the image or not (`None`: not known).
+    first_error: Option<FirstErrorRecord>,
     /// WP-277: how complete its post-image's parse was (`None`: no parse
     /// shard, or one refused or failed).
     completeness: Option<slip_model::Completeness>,
@@ -254,7 +257,16 @@ impl ObserverRow {
             None
         };
         let completeness = post.and_then(Shard::completeness);
-        Self { id, state, post_scope_known, post_files, spellings, diagnostics: None, completeness }
+        Self {
+            id,
+            state,
+            post_scope_known,
+            post_files,
+            spellings,
+            diagnostics: None,
+            first_error: None,
+            completeness,
+        }
     }
 
     fn spelling_answer(&self, index: usize) -> SiteAnswer {
@@ -473,6 +485,17 @@ impl Report {
             .collect()
     }
 
+    /// WP-277: error 0's record ([`FirstErrorRecord`]) of each reader whose
+    /// post-image did not parse, from its bound parse, placed or not.
+    pub fn migration_first_errors(&self) -> BTreeMap<Digest, FirstErrorRecord> {
+        self.migration_observers
+            .iter()
+            .flat_map(BTreeMap::values)
+            .filter(|row| row.state == State::NotParsed)
+            .filter_map(|row| Some((row.id, row.first_error.clone()?)))
+            .collect()
+    }
+
     /// The keys of each `mismatch` reader's listed direct findings (a
     /// changed, removed or added unit), by reader (WP-264): the units its
     /// rejection names when its post-image parsed.
@@ -643,6 +666,29 @@ impl Report {
                 ambiguity_candidates,
                 carets,
             });
+        }
+    }
+
+    /// WP-277: error 0's record `first`, from the exact parse whose points
+    /// [`Self::migration_diagnostics`] binds, kept for a reader whose
+    /// post-image did not parse whether or not its caret binds to the image.
+    /// Its fields are Kiln's: nothing reads a place out of the message.
+    pub fn migration_first_error(&mut self, position: u64, shard: &Shard, first: FirstErrorRecord) {
+        let Some(row) = self.migration_observers.as_ref().and_then(|rows| rows.get(&position))
+        else {
+            return;
+        };
+        if row.state != State::NotParsed
+            || shard.outcome.status != Status::Diagnosed
+            || shard.outcome.errors == 0
+            || self.verify_identity(shard, &row.id).is_err()
+        {
+            return;
+        }
+        if let Some(row) =
+            self.migration_observers.as_mut().and_then(|rows| rows.get_mut(&position))
+        {
+            row.first_error = Some(first);
         }
     }
 

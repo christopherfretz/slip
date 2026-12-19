@@ -4,15 +4,21 @@ use std::path::Path;
 
 use slip_model::formats::content_id;
 use slip_model::wire::{Decoder, Encoder};
-use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
+use slip_model::{
+    CaretPosition, DiagnosticPoint, Digest, FirstErrorRecord, MigrationDiagnostic,
+    MigrationDiagnostics, Shard, SourceOffset, Status,
+};
 
 pub fn write(
     dir: &Path,
     plan: Digest,
     shard: &Shard,
-    diagnostics: &[MigrationDiagnostic],
+    all: &MigrationDiagnostics,
 ) -> std::io::Result<()> {
-    if shard.outcome.status != Status::Diagnosed || diagnostics.is_empty() {
+    let diagnostics = &all.points;
+    if shard.outcome.status != Status::Diagnosed
+        || (diagnostics.is_empty() && all.first_error.is_none())
+    {
         return Ok(());
     }
     let id = content_id(&shard.to_bytes()).map_err(std::io::Error::other)?;
@@ -44,6 +50,31 @@ pub fn write(
             }
         }
     }
+    // WP-277: a second trailer, error 0's record (0: none, 1: a record
+    // follows): its id, its caret, its physical place and its spelling, each
+    // 0 (none) or 1 and its fields. A sidecar without it has none: unknown.
+    match &all.first_error {
+        None => {
+            e.uv(0);
+        }
+        Some(first) => {
+            e.uv(1);
+            match &first.diag_id {
+                None => e.uv(0),
+                Some(id) => e.uv(1).str(id),
+            };
+            match &first.caret {
+                None => e.uv(0),
+                Some(at) => e.uv(1).str(&at.file).uv(u64::from(at.line)).uv(u64::from(at.col)),
+            };
+            for place in [&first.physical, &first.spelling] {
+                match place {
+                    None => e.uv(0),
+                    Some(at) => e.uv(1).str(&at.file).uv(u64::from(at.offset)),
+                };
+            }
+        }
+    }
     let path = dir.join(id.to_string());
     let tmp = crate::verify_cmd::beside(&path);
     std::fs::write(&tmp, e.into_bytes())?;
@@ -54,12 +85,11 @@ fn encode_point(e: &mut Encoder, point: DiagnosticPoint) {
     e.uv(point.input as u64).uv(u64::from(point.offset));
 }
 
-pub fn read(
-    dir: &Path,
-    plan: Digest,
-    id: Digest,
-    shard: &Shard,
-) -> Option<Vec<MigrationDiagnostic>> {
+/// The sidecar of the diagnosed shard `id` of `plan`: none when it is
+/// missing, bound to another shard or malformed, or holds neither a point
+/// nor error 0's record. A sidecar written before a trailer reads as that
+/// trailer's fields unknown.
+pub fn read(dir: &Path, plan: Digest, id: Digest, shard: &Shard) -> Option<MigrationDiagnostics> {
     if shard.outcome.status != Status::Diagnosed {
         return None;
     }
@@ -69,10 +99,10 @@ pub fn read(
         return None;
     }
     let count = d.count().ok()?;
-    if count == 0 || count as u64 > shard.outcome.errors {
+    if count as u64 > shard.outcome.errors {
         return None;
     }
-    let inputs = shard.inputs.as_deref()?;
+    let inputs = shard.inputs.as_deref().unwrap_or_default();
     let point = |d: &mut Decoder<'_>| {
         let input = usize::try_from(d.uv().ok()?).ok()?;
         let offset = u32::try_from(d.uv().ok()?).ok()?;
@@ -98,8 +128,45 @@ pub fn read(
             };
         }
     }
+    let first_error = if d.remaining() != 0 { first_error(&mut d)? } else { None };
     d.finish().ok()?;
-    Some(diagnostics)
+    if diagnostics.is_empty() && first_error.is_none() {
+        return None;
+    }
+    Some(MigrationDiagnostics { points: diagnostics, first_error })
+}
+
+/// The second trailer: `Some(None)` for no record, `None` when malformed.
+#[allow(clippy::option_option, reason = "malformed apart from no record")]
+fn first_error(d: &mut Decoder<'_>) -> Option<Option<FirstErrorRecord>> {
+    let present = |d: &mut Decoder<'_>| match d.uv().ok()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    };
+    if !present(d)? {
+        return Some(None);
+    }
+    let diag_id = if present(d)? { Some(d.str().ok()?.to_owned()) } else { None };
+    let caret = if present(d)? {
+        let file = d.str().ok()?.to_owned();
+        let line = u32::try_from(d.uv().ok()?).ok()?;
+        let col = u32::try_from(d.uv().ok()?).ok()?;
+        Some(CaretPosition { file, line, col })
+    } else {
+        None
+    };
+    let mut offset = || -> Option<Option<SourceOffset>> {
+        if !present(d)? {
+            return Some(None);
+        }
+        let file = d.str().ok()?.to_owned();
+        let offset = u32::try_from(d.uv().ok()?).ok()?;
+        Some(Some(SourceOffset { file, offset }))
+    };
+    let physical = offset()?;
+    let spelling = offset()?;
+    Some(Some(FirstErrorRecord { diag_id, caret, physical, spelling }))
 }
 
 #[cfg(test)]
@@ -184,8 +251,9 @@ mod tests {
                 candidates: vec![point(3)],
             },
         ];
-        write(&dir, plan, &shard, &diagnostics).unwrap();
-        assert_eq!(read(&dir, plan, id, &shard), Some(diagnostics.clone()));
+        let all = MigrationDiagnostics { points: diagnostics.clone(), first_error: None };
+        write(&dir, plan, &shard, &all).unwrap();
+        assert_eq!(read(&dir, plan, id, &shard), Some(all));
 
         // The form before WP-277: the same bytes without the trailer.
         let mut e = Encoder::new();
@@ -199,6 +267,8 @@ mod tests {
         }
         std::fs::write(dir.join(id.to_string()), e.into_bytes()).unwrap();
         let old = read(&dir, plan, id, &shard).unwrap();
+        assert_eq!(old.first_error, None);
+        let old = old.points;
         assert_eq!(
             old,
             [
@@ -211,6 +281,61 @@ mod tests {
         // A trailer with a spelling tag of 3 is no sidecar.
         let mut bytes = std::fs::read(dir.join(id.to_string())).unwrap();
         bytes.extend([1, 3, 1, 1]);
+        std::fs::write(dir.join(id.to_string()), bytes).unwrap();
+        assert_eq!(read(&dir, plan, id, &shard), None);
+    }
+
+    /// WP-277: error 0's record (Kiln's id, its caret, its physical place,
+    /// its spelling) round-trips as fields, with points and without any (an
+    /// unplaced error 0 alone); a sidecar written before the record (the
+    /// first trailer only) reads as no record, its points unchanged.
+    #[test]
+    fn wp277_the_sidecar_carries_error_0s_record_and_reads_without_it() {
+        let dir = case_scratch::Scratch::in_temp("slip-wp277-first-error").unwrap();
+        let (plan, shard) = (Digest([9; 32]), diagnosed());
+        let id = content_id(&shard.to_bytes()).unwrap();
+        let point = |offset| DiagnosticPoint { input: 0, offset };
+        let first = FirstErrorRecord {
+            diag_id: Some("sema_undeclared_var_use".to_owned()),
+            caret: Some(CaretPosition { file: "/s/b.h".to_owned(), line: 12, col: 7 }),
+            physical: Some(SourceOffset { file: "/s/b.h".to_owned(), offset: 301 }),
+            spelling: Some(SourceOffset { file: "/s/m.h".to_owned(), offset: 44 }),
+        };
+        let placed = MigrationDiagnostic {
+            primary: point(50),
+            spelling: Some(point(50)),
+            index: Some(1),
+            candidates: vec![],
+        };
+        // With a point, and alone; and a record with every field unknown.
+        let bare = FirstErrorRecord::default();
+        for all in [
+            MigrationDiagnostics { points: vec![placed.clone()], first_error: Some(first.clone()) },
+            MigrationDiagnostics { points: vec![], first_error: Some(first.clone()) },
+            MigrationDiagnostics { points: vec![], first_error: Some(bare) },
+        ] {
+            write(&dir, plan, &shard, &all).unwrap();
+            assert_eq!(read(&dir, plan, id, &shard), Some(all));
+        }
+
+        // Neither a point nor a record: no sidecar is written.
+        let before = std::fs::read(dir.join(id.to_string())).unwrap();
+        write(&dir, plan, &shard, &MigrationDiagnostics::default()).unwrap();
+        assert_eq!(std::fs::read(dir.join(id.to_string())).unwrap(), before);
+
+        // Written before the record: the first trailer only.
+        let mut e = Encoder::new();
+        e.digest(&plan).digest(&id).count(1);
+        encode_point(&mut e, placed.primary);
+        e.count(0);
+        e.uv(2).uv(1);
+        std::fs::write(dir.join(id.to_string()), e.into_bytes()).unwrap();
+        let old = read(&dir, plan, id, &shard).unwrap();
+        assert_eq!(old, MigrationDiagnostics { points: vec![placed], first_error: None });
+
+        // A record's presence tag of 2 is no sidecar.
+        let mut bytes = std::fs::read(dir.join(id.to_string())).unwrap();
+        bytes.push(2);
         std::fs::write(dir.join(id.to_string()), bytes).unwrap();
         assert_eq!(read(&dir, plan, id, &shard), None);
     }

@@ -668,6 +668,8 @@ struct ReaderAudit {
     points: Vec<ErrorPoint>,
     /// Error 0's place (its caret, else its spelling), when it has one.
     first_error: Option<ErrorPoint>,
+    /// Error 0 as Kiln records it, placed or not.
+    first_record: Option<slip_model::FirstErrorRecord>,
     findings: Vec<(&'static str, Digest)>,
     repair: Option<publication::ReaderRepair>,
 }
@@ -744,6 +746,7 @@ fn reader_audits(
             message: rejection.message.clone(),
             points,
             first_error,
+            first_record: rejection.first_record.clone(),
             findings: rejection.findings.iter().map(|(key, kind)| (*kind, *key)).collect(),
             repair: None,
         };
@@ -3552,9 +3555,11 @@ fn publication_json(gate: &GateRecord) -> Value {
 }
 
 /// WP-277: a rejected reader's audit record (`ReaderAudit`) as fields of its
-/// publication row: `first_error` is error 0's place (placed or not, with
-/// the reader's message: a parse's message is its first error's
-/// `file:line:col: text`), `blamed_from` what attributed it.
+/// publication row: `first_error` is error 0: its place in the image when it
+/// has one (`at`), Kiln's record of it as fields whether placed or not
+/// (`diag_id`, `caret` with its file, line and column, `physical` and
+/// `spelling` with a file and an offset; null when not known), and the
+/// reader's message as text only; `blamed_from` what attributed it.
 fn audit_fields(audit: &ReaderAudit) -> Vec<(&'static str, Value)> {
     let point_json = |point: &ErrorPoint| {
         let (line, column) =
@@ -3574,9 +3579,30 @@ fn audit_fields(audit: &ReaderAudit) -> Vec<(&'static str, Value)> {
             ("key", Value::Str(key.to_string())),
         ])
     });
+    let record = audit.first_record.as_ref();
+    let offset_json = |at: Option<&slip_model::SourceOffset>| {
+        at.map_or(Value::Null, |at| {
+            json_obj(vec![
+                ("file", Value::Str(at.file.clone())),
+                ("offset", json_u64(u64::from(at.offset))),
+            ])
+        })
+    };
+    let caret = record.and_then(|r| r.caret.as_ref()).map_or(Value::Null, |at| {
+        json_obj(vec![
+            ("file", Value::Str(at.file.clone())),
+            ("line", json_u64(u64::from(at.line))),
+            ("col", json_u64(u64::from(at.col))),
+        ])
+    });
+    let diag_id = record.and_then(|r| r.diag_id.clone()).map_or(Value::Null, Value::Str);
     let first_error = json_obj(vec![
         ("placed", Value::Bool(audit.first_error.is_some())),
         ("at", audit.first_error.as_ref().map_or(Value::Null, point_json)),
+        ("diag_id", diag_id),
+        ("caret", caret),
+        ("physical", offset_json(record.and_then(|r| r.physical.as_ref()))),
+        ("spelling", offset_json(record.and_then(|r| r.spelling.as_ref()))),
         ("message", Value::Str(audit.message.clone())),
     ]);
     let repair = audit.repair.as_ref();
@@ -4614,5 +4640,46 @@ mod tests {
         let pin_none = BTreeMap::from([("macro_body".to_owned(), 1)]);
         assert_eq!(line, MacroLine { held: 12, pin_none, edited_t1: 4, edited_t2: 6 });
         assert_eq!(MacroLine::of(&[]), MacroLine::default());
+    }
+
+    /// WP-277: an unplaced error 0 (no place in the image) still carries
+    /// Kiln's id and its caret as fields of the reader's `first_error`, with
+    /// its physical place and spelling; the message stays text. Not known:
+    /// every field null.
+    #[test]
+    fn wp277_an_unplaced_first_error_carries_its_id_and_caret_as_fields() {
+        let record = slip_model::FirstErrorRecord {
+            diag_id: Some("pp_file_not_found".to_owned()),
+            caret: Some(slip_model::CaretPosition { file: "/s/b.h".to_owned(), line: 3, col: 10 }),
+            physical: Some(slip_model::SourceOffset { file: "/s/b.h".to_owned(), offset: 41 }),
+            spelling: None,
+        };
+        let audit = ReaderAudit {
+            message: "the message, as text".to_owned(),
+            first_record: Some(record),
+            ..ReaderAudit::default()
+        };
+        let fields = json_obj(audit_fields(&audit));
+        let first = fields.get("first_error").unwrap();
+        assert_eq!(first.get("placed"), Some(&Value::Bool(false)), "{first:?}");
+        assert_eq!(first.get("at"), Some(&Value::Null));
+        assert_eq!(first.get("diag_id"), Some(&Value::Str("pp_file_not_found".to_owned())));
+        let caret = json_obj(vec![
+            ("file", Value::Str("/s/b.h".to_owned())),
+            ("line", json_u64(3)),
+            ("col", json_u64(10)),
+        ]);
+        assert_eq!(first.get("caret"), Some(&caret), "{first:?}");
+        let physical =
+            json_obj(vec![("file", Value::Str("/s/b.h".to_owned())), ("offset", json_u64(41))]);
+        assert_eq!(first.get("physical"), Some(&physical), "{first:?}");
+        assert_eq!(first.get("spelling"), Some(&Value::Null));
+        assert_eq!(first.get("message"), Some(&Value::Str("the message, as text".to_owned())));
+
+        let unknown = json_obj(audit_fields(&ReaderAudit::default()));
+        let first = unknown.get("first_error").unwrap();
+        for key in ["diag_id", "caret", "physical", "spelling"] {
+            assert_eq!(first.get(key), Some(&Value::Null), "{key}: {first:?}");
+        }
     }
 }
