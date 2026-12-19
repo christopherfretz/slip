@@ -103,14 +103,30 @@ fn id_of(out: &Out, key: &str) -> String {
     v.split(':').next().unwrap().trim().to_owned()
 }
 
-/// The script form of the fixture `rel`: the round of a script that edits
-/// nothing (`rename_member.cpp` of a name no unit declares) gives the
-/// transform; its `check` is given the set of [`whole_files`] and the
-/// declared changes of the fixture's rule.
-fn check_form(rel: &str) -> Out {
-    let work =
-        Scratch::from_root(common::work_root, &format!("wp284-check-{}", rel.replace('/', "__")))
-            .unwrap();
+/// How the round that `check` is given is mapped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Round {
+    /// A native rename of a name no unit declares: it edits nothing and
+    /// compiles nothing.
+    Native,
+    /// A script that edits nothing (`rename_member.cpp` of a name no unit
+    /// declares), compiled by `slip map`.
+    Script,
+}
+
+/// The check form of the fixture `rel`: a round that edits nothing gives
+/// the transform; its `check` is given the set of [`whole_files`] and the
+/// declared changes of the fixture's rule. `check` concludes from the set
+/// and the round's shards, whatever request mapped the round, so every
+/// image is checked over a [`Round::Native`] round, and one of them over
+/// a [`Round::Script`] round too, which concludes alike
+/// ([`wp284_a_script_round_concludes_as_a_native_one`]).
+fn check_form(rel: &str, round: Round) -> Out {
+    let work = Scratch::from_root(
+        common::work_root,
+        &format!("wp284-check-{round:?}-{}", rel.replace('/', "__")),
+    )
+    .unwrap();
     let dir = fixtures().join(rel);
     let post = std::fs::canonicalize(dir.join("post")).expect("post/");
     let (pre, plan) = parse_fixture(rel, &work);
@@ -129,11 +145,17 @@ fn check_form(rel: &str) -> Out {
     assert_eq!(out.code(), Some(0), "{rel}: slip declare: {}", out.stderr);
 
     let script = example("rename_member.cpp");
-    let mut args = vec!["map", "--plan", &plan, "--transform", path_str(&script)];
+    let mut args = vec!["map", "--plan", &plan];
+    match round {
+        Round::Native => args.extend(["--from", "wp284::none::wp284_unused", "--to", "g"]),
+        Round::Script => {
+            args.extend(["--transform", path_str(&script)]);
+            args.extend(["--transform-arg", "-DRENAME_FROM=\"wp284::none::wp284_unused\""]);
+            args.extend(["--transform-arg", "-DRENAME_TO=\"g\""]);
+        }
+    }
     args.extend(&owned);
     args.extend(["--store", "store", "-j", "1"]);
-    args.extend(["--transform-arg", "-DRENAME_FROM=\"wp284::none::f\""]);
-    args.extend(["--transform-arg", "-DRENAME_TO=\"g\""]);
     let out = slip(&work, &args);
     assert_eq!(out.code(), Some(0), "{rel}: slip map: {}", out.stderr);
     let out = slip(&work, &["reduce", "--plan", &plan, "--round", "1", "--store", "store"]);
@@ -171,7 +193,7 @@ fn line<'a>(out: &'a Out, prefix: &str) -> Option<&'a str> {
 /// The check form of `rel` concludes `want`: its state, its tier line
 /// and its exit status.
 fn assert_check_form(rel: &str, want: Want) {
-    let out = check_form(rel);
+    let out = check_form(rel, Round::Native);
     let shown = format!("{rel}: {:?}\n{}\n{}", out.code(), out.stdout, out.stderr);
     let (state, tier, code) = match want {
         Want::Strict => ("state verified", "tier strict: ", 0),
@@ -180,6 +202,12 @@ fn assert_check_form(rel: &str, want: Want) {
     };
     assert!(out.stdout.lines().any(|l| l == state), "{shown}");
     assert!(line(&out, "tier ").is_some_and(|l| l.starts_with(tier)), "{shown}");
+    // The native request's scan of a name no file spells adds nothing.
+    assert_eq!(
+        line(&out, "residue:"),
+        Some("residue: dependent 0, not_compiled 0, not_planned 0; mentions 0"),
+        "{shown}"
+    );
     assert_eq!(out.code(), Some(code), "{shown}");
 }
 
@@ -237,4 +265,28 @@ fn wp284_every_wp342_and_wp345_image_has_a_check_form() {
     let mut listed: Vec<String> = CHECKED.iter().map(|s| (*s).to_owned()).collect();
     listed.sort();
     assert_eq!(found, listed);
+}
+
+/// The lines of a `check` that conclude: the verify counts, the tier,
+/// agreement, spellings and the states, with the exit status. (The
+/// `residue:` line is the rename request's scan of the old name, which a
+/// script request has not; its counts are 0 here.)
+fn conclusion(out: &Out) -> (Vec<&str>, Option<i32>) {
+    let keep = ["verify:", "tier ", "agreement:", "spellings:", "state "];
+    let lines = out.stdout.lines().filter(|l| keep.iter().any(|k| l.starts_with(k))).collect();
+    (lines, out.code())
+}
+
+/// `check` concludes from the set and the round's shards: a round mapped
+/// by a script that edits nothing concludes as the native round every
+/// image above is checked over, for a right twin accepted by outcome and
+/// for a wrong image.
+#[test]
+fn wp284_a_script_round_concludes_as_a_native_one() {
+    for rel in ["wp342/c1-control", "wp342/w5-callee-flip"] {
+        let native = check_form(rel, Round::Native);
+        let script = check_form(rel, Round::Script);
+        assert!(native.stdout.lines().any(|l| l.starts_with("tier ")), "{rel}: {}", native.stdout);
+        assert_eq!(conclusion(&script), conclusion(&native), "{rel}:\n{}", script.stdout);
+    }
 }

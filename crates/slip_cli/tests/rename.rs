@@ -2821,3 +2821,6 @@ fn wp284_by_outcome_with_not_compiled_residue_needs_allow_residue() {
     assert_eq!(out.code(), Some(1), "{out:?}");
     assert!(t.read("src/b.cpp").starts_with("int made();\n"));
 }
+
+#[path = "rename/wp284_wrong_images.rs"]
+mod wp284_wrong_images;

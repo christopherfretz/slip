@@ -1239,6 +1239,73 @@ fn s8_5_apply_permits_table() {
     }
 }
 
+/// §10.5 (WP-284, round 1): the exit status of `rename` and `check` for a
+/// `verified_by_outcome` result is 0 only when what was asked was done and
+/// the result has no reason a `verified_with_residue` has. Each reason
+/// alone gives 1, also when the option that permits it let the tree be
+/// written: residue, an unwitnessed pattern, a refusal in the set, a
+/// failed run, an `error` report.
+#[test]
+fn s10_5_wp284_by_outcome_status_reads_every_reason() {
+    use slip_cli::status;
+    use slip_cli::transform::check::status_of;
+    type Reason = fn(&mut TransformResult);
+    let fx = Fx::new("by-outcome-status");
+    let (_, plain, out) = fx.reduced(&Fx::script(&fx), &agreeing());
+    out.expect(0);
+    let (overlay, _) = fx.overlay(plain);
+    let result = fx.result(plain, Some(overlay), State::VerifiedByOutcome);
+    let set = fx.edit_set(plain);
+    assert!(!set.has_refusals());
+    assert_eq!((result.tally.selected, result.tally.verified, result.tally.mismatch), (2, 1, 1));
+    assert_eq!(result.tally.by_outcome, 1);
+    assert_eq!(status_of(&result, &set, true), status::OK);
+    assert_eq!(status_of(&result, &set, false), status::FINDINGS, "the write was refused");
+
+    let reasons: [(&str, Reason); 4] = [
+        ("residue", |r| {
+            r.residue.push(Residue {
+                category: Category::Dependent,
+                file: b"/a.cc".to_vec(),
+                lo: 0,
+                hi: 1,
+                line: 1,
+                column: 1,
+                reasons: 0,
+            });
+        }),
+        ("unwitnessed pattern", |r| {
+            r.unwitnessed_patterns.push(slip_model::relaxed::UnwitnessedPattern {
+                key: K,
+                file: b"/a.cc".to_vec(),
+                name: "f".to_owned(),
+                index: 0,
+            });
+        }),
+        ("failed run", |r| r.tally.failed_runs = 1),
+        ("error report", |r| r.tally.error_reports = 1),
+    ];
+    for (what, reason) in reasons {
+        let mut r = result.clone();
+        reason(&mut r);
+        assert_eq!(status_of(&r, &set, true), status::FINDINGS, "{what}");
+    }
+
+    // A refusal in the set: the contested edit of a divisible request is a
+    // rejected group.
+    let fx = Fx::new("by-outcome-status-refusal");
+    let mut shards = agreeing();
+    shards[0].1.claims.push(keep("b.cc", F_B[1]));
+    let (_, refused, out) = fx.reduced(&Fx::script(&fx), &shards);
+    out.expect(0);
+    let (overlay, _) = fx.overlay(refused);
+    let result = fx.result(refused, Some(overlay), State::VerifiedByOutcome);
+    let set = fx.edit_set(refused);
+    assert!(set.has_refusals());
+    assert_eq!((result.tally.failed_runs, result.tally.error_reports), (0, 0));
+    assert_eq!(status_of(&result, &set, true), status::FINDINGS, "a refusal");
+}
+
 /// §7.3 step 1, §7.2, §10.5: a file changed since the result: the write
 /// and the patch are refused (`stale_file`, status 1), the tree is left
 /// as it is and no patch is written.
