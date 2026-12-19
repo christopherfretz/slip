@@ -1,5 +1,3 @@
-# pending
-# needs: K-a, the join from a dependent entry to its unresolved-lookup expression and the declarations found at the definition (docs/requests/KR1-amendment-1.md §2; not in the pin: spec/landed/edits/WP-073.md, "Kiln at the pin"); until then unresolved
 subjects:
   75693c92 seed - rule=yes n::f(long)
 links:

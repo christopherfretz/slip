@@ -38,12 +38,12 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--name <target>]...
        slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   (--from <qualified name> --to <identifier> [--kind function|variable]
-                   [--dependent offer|refuse|leave]
+                   [--dependent offer|refuse|leave] (default: offer)
                    | --transform <file.cpp> [--transform-arg <option>]... [--indivisible])
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [the store, selection, memory, timeout and worker options of parse]
        slip rename --from <qualified name> --to <identifier> [--kind function|variable]
-                  [--dependent offer|refuse|leave]
+                  [--dependent offer|refuse|leave] (default: offer)
                   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [--write | --patch <file>] [--relative-to <dir>] [--report <file>]
@@ -424,11 +424,11 @@ pub struct TransformOptions {
     pub declared: Option<OsString>,
     /// `--result <id>`: 4 to 64 hexadecimal digits, lower-cased.
     pub result: Option<String>,
-    /// `--dependent offer|refuse|leave` (`spec/edits.md` §10.1,
-    /// `docs/wp/WP-139.md` item 4): the rename request's `dependent`;
-    /// `None`, not given (the request's default, `leave`). `map` (with
-    /// `--from` and `--to`, not `--transform`) and `rename` accept it;
-    /// `check`, `reduce` and `apply` refuse it as an option not theirs.
+    /// `--dependent offer|refuse|leave` (`spec/edits.md` §10.1): the rename
+    /// request's `dependent`; `None`, not given (the request's default,
+    /// `offer`). `map` (with `--from` and `--to`, not `--transform`) and
+    /// `rename` accept it; `check`, `reduce` and `apply` refuse it as an
+    /// option not theirs.
     pub dependent: Option<slip_model::transform::Dependent>,
 }
 

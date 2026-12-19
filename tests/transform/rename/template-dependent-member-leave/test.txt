@@ -1,5 +1,5 @@
-# `t.f()` under the default `leave`: `unresolved` (residue `dependent`); the instantiation of the post-image does not parse. Not verified.
+# `t.f()` under `--dependent leave`: `unresolved` (residue `dependent`); the instantiation of the post-image does not parse, and the report prints `not_parsed at residue`. Not verified.
 spec: edits §9.4
 spec: edits §8.4
-run: rename --from a::S::f --to g
+run: rename --from a::S::f --to g --dependent leave
 state: not_verified

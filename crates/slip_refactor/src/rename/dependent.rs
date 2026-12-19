@@ -1,21 +1,25 @@
 //! Dependent names (§9.4).
 //!
-//! **Row 1** (the unqualified callee of a dependent call, and the
-//! declarations found at the definition) waits for Kiln: K-a, the join
-//! from a dependent entry to its unresolved-lookup expression
-//! (`docs/requests/KR1-amendment-1.md` §2), is not in the pin
-//! (`spec/landed/edits/WP-073.md`, "Kiln at the pin"). A name row 1 would
-//! decide is read by row 2 when an instantiation resolved it.
+//! **Row 1** (the unqualified callee of a dependent call when no
+//! instantiation is evidence) reads Kiln's definition-time lookup set
+//! (`Ast::written_refs.found_at_definition(name.entry)`, `REF_DEPENDENT_CALL`,
+//! `QualLink::None`). When definition-time unqualified lookup found a closed
+//! non-empty candidate set (neither dependent-base nor unresolved-using):
+//! all subjects with no enclosing-scope capture of `new_name` gives `replace`
+//! (or `unresolved` under `dependent: refuse`; `refuse(captured_at_instance)`
+//! on capture); none a subject (and one named like `old`) gives `keep`;
+//! mixed gives `refuse(mixed_set)`; empty gives `unresolved`.
 //!
 //! **Row 2** (`T::f`, `x.f`, `x->f`, a call found by argument-dependent
-//! lookup at instantiation, `this->f` with a dependent base), per
-//! instantiated specialisation, from the front end's own table: Kiln's
-//! stage 4 (its WP-1933, `kiln/spec/ast.md` §18.9; in the pin since
-//! `docs/wp/WP-066.md`), read through [`written::instances`]. Each row
-//! says, for one dependent entry of the pattern and one specialisation
-//! the observer made, what the name denotes there. `docs/wp/WP-139.md`
-//! item 9: WP-127's join of the instantiation's expressions by token
-//! location is gone, and is not kept as a second source.
+//! lookup at instantiation, `this->f` with a dependent base, or an
+//! unqualified call that has instantiation rows), per instantiated
+//! specialisation, from the front end's own table: Kiln's stage 4 (its
+//! WP-1933, `kiln/spec/ast.md` §18.9; in the pin since `docs/wp/WP-066.md`),
+//! read through [`written::instances`]. Each row says, for one dependent
+//! entry of the pattern and one specialisation the observer made, what the
+//! name denotes there. `docs/wp/WP-139.md` item 9: WP-127's join of the
+//! instantiation's expressions by token location is gone, and is not kept as
+//! a second source.
 //!
 //! For one dependent name, the rows that are **evidence** are those with
 //! an entity: a row without one (the name stayed unresolved in that
@@ -89,13 +93,12 @@
 //!   provider reached through any base (virtual or non-virtual) counts as
 //!   a capture and refuses.
 //!
-//! Row 2 is read only under `dependent: offer` or `refuse`. Under
-//! `leave`, the request's default until dependent names are compared
-//! mapped (`docs/wp/WP-154.md`), every dependent name is `unresolved`
-//! (residue `dependent`), as before this package. A `replace` here gives
-//! no `changed` entry: no unit is withdrawn from the comparison for a
-//! token (WP-139's second review), so the holder of an edited name
-//! differs and the run is not verified, loudly, until then.
+//! Row 1 and row 2 are read under `dependent: offer` (the default) or
+//! `refuse`. Under `leave`, every dependent name is `unresolved` (residue
+//! `dependent`). A `replace` here gives no `changed` entry: no unit is
+//! withdrawn from the comparison for a token (WP-139's second review), so
+//! the holder of an edited name differs and the run is not verified until
+//! dependent names are compared mapped (`docs/wp/WP-154.md`).
 //!
 //! A row whose entity is not named like the old name is not a subject
 //! and is counted with those that "do not" bind one, but alone it makes
@@ -135,6 +138,7 @@ use slip_kiln::kiln::ast::lookup::LookupFlags;
 use slip_kiln::kiln::ast::names::DeclName;
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::types::{Nns, TypeView};
+use slip_kiln::kiln::ast::written_refs::{QualLink, REF_DEPENDENT_CALL};
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, NnsId, QualType, StmtId};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{self, AdlSetId, DependentName, Instance as Row, Lookup, Role};
@@ -213,14 +217,19 @@ struct Capture {
     kind: CaptureKind,
 }
 
-/// Claims `name` from its rows.
+/// Claims `name` from its instantiation rows (row 2), or from Kiln's
+/// definition-time lookup set (row 1) when no instantiation is evidence.
 fn claim(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName, rows: &[Row]) {
-    // `dependent: leave` (the default): row 2 is not read (§9.4).
+    // `dependent: leave`: neither row 1 nor row 2 is read (§9.4).
     if name.role == Role::UsingDecl || ctx.request.dependent == Dependent::Leave {
         ctx.claims.unresolved(&ctx.sites, name.name);
         return;
     }
     let bound: Vec<Bound> = rows.iter().filter_map(|r| bound(ctx, *r)).collect();
+    if bound.is_empty() {
+        claim_row1(ctx, name);
+        return;
+    }
     let subjects: BTreeSet<KeyId> = bound.iter().filter_map(|b| b.subject).collect();
     let other = bound.iter().any(|b| b.subject.is_none());
     let other_named = bound.iter().any(|b| b.subject.is_none() && b.named);
@@ -257,6 +266,106 @@ fn claim(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName, rows: &[Row]) {
             record(ctx, name.name, &bound);
         }
     }
+}
+
+/// Row 1 (`spec/edits.md` §9.4): the unqualified callee of a dependent call
+/// when no instantiation is evidence, decided from Kiln's definition-time
+/// lookup set (`WrittenRefs::found_at_definition`).
+fn claim_row1(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) {
+    if name.unresolved || !matches!(name.role, Role::Expr | Role::Template) {
+        ctx.claims.unresolved(&ctx.sites, name.name);
+        return;
+    }
+    let decls: Vec<DeclId> = {
+        let ast = ctx.unit.ast();
+        let entry = ast.written_refs.get(name.entry);
+        if entry.qualifier.link() != QualLink::None || (entry.extra_flags & REF_DEPENDENT_CALL) == 0
+        {
+            ctx.claims.unresolved(&ctx.sites, name.name);
+            return;
+        }
+        let Some(found) = ast.written_refs.found_at_definition(name.entry) else {
+            ctx.claims.unresolved(&ctx.sites, name.name);
+            return;
+        };
+        if found.how != Lookup::Unqualified
+            || found.is_empty()
+            || found.dependent_base()
+            || found.unresolved_using()
+        {
+            ctx.claims.unresolved(&ctx.sites, name.name);
+            return;
+        }
+        found.decls.iter().map(|fd| fd.decl).collect()
+    };
+
+    let mut subjects = BTreeSet::new();
+    let mut other = false;
+    let mut other_named = false;
+    for raw in decls {
+        let e = ctx.unit.ast().strip_shadow(raw);
+        let named = decls::name_of(ctx.unit.ast(), e) == Some(ctx.old);
+        let subject = if named {
+            let o = super::origin_of(ctx, e);
+            ctx.subjects.of_decl(ctx.keys, o)
+        } else {
+            None
+        };
+        if let Some(k) = subject {
+            subjects.insert(k);
+        } else {
+            other = true;
+            if named {
+                other_named = true;
+            }
+        }
+    }
+    let subjects: Vec<KeyId> = subjects.into_iter().collect();
+    match (subjects.is_empty(), other) {
+        (true, _) if other_named => ctx.claims.keep(&ctx.sites, name.name),
+        (true, _) => ctx.claims.unresolved(&ctx.sites, name.name),
+        (false, false) => {
+            if ctx.request.dependent == Dependent::Refuse {
+                ctx.claims.unresolved(&ctx.sites, name.name);
+            } else {
+                let found = row1_captures(ctx, name);
+                if found.is_empty() {
+                    ctx.claims.replace(&ctx.sites, name.name, &subjects, Written::Literal);
+                } else {
+                    ctx.claims.refuse(&ctx.sites, name.name, &subjects, Reason::CapturedAtInstance);
+                    record_captures(ctx, name.name, &found);
+                }
+            }
+        }
+        (false, true) => {
+            ctx.claims.refuse(&ctx.sites, name.name, &subjects, Reason::MixedSet);
+        }
+    }
+}
+
+/// Checks ordinary unqualified enclosing-scope lookup at the template
+/// definition for a non-subject declaration named `new_name` (row 1).
+fn row1_captures(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) -> Vec<Capture> {
+    let ast = ctx.unit.ast();
+    let Ok(new_str) = std::str::from_utf8(ctx.new) else { return Vec::new() };
+    let Some(new_sym) = ast.symbols().get(new_str) else { return Vec::new() };
+    let new_dn = DeclName::ident(new_sym);
+    let old_dn =
+        std::str::from_utf8(ctx.old).ok().and_then(|s| ast.symbols().get(s)).map(DeclName::ident);
+    let Some(enc) = name.enclosing else { return Vec::new() };
+    let mut has_class_new_name = None;
+    let mut out = Vec::new();
+    check_unqualified_enclosing(
+        ctx,
+        Some(enc),
+        enc,
+        old_dn,
+        new_dn,
+        DEFAULT_LIMITS,
+        &mut has_class_new_name,
+        &mut out,
+    );
+    out
 }
 
 /// The row as evidence: `None` when it has no entity.

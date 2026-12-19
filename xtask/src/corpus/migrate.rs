@@ -601,37 +601,28 @@ fn parse_limit(arg: &str, value: &str, min: u64) -> Result<u64, String> {
 /// omitting `--readonly` alongside it defaults to [`LLVM_DEFAULT_READONLY`]),
 /// and omitting `--rebuilt` adds `<corpus>/build` iff it exists.
 /// Resolved `(owned, readonly, rebuilt)` directory lists.
-pub type ResolvedOwnership = (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>);
+pub use crate::corpus::ResolvedOwnership;
 
 pub fn resolve_ownership(
     corpus: &str,
     layout: &Layout,
     opts: &Options,
 ) -> Result<ResolvedOwnership, String> {
-    let resolve = |p: &Path| {
-        if p.is_absolute() { p.to_path_buf() } else { layout.dir.join(p) }
-    };
-    let owned: Vec<PathBuf> = if opts.owned.is_empty() {
-        if corpus == "llvm" {
-            LLVM_DEFAULT_OWNED.iter().map(|s| resolve(Path::new(s))).collect()
-        } else {
-            return Err(format!("corpus `{corpus}` needs at least one `--owned <path>`"));
-        }
+    let (default_owned, default_readonly): (corpus::DefaultOwned<'_>, &[&str]) = if corpus == "llvm"
+    {
+        (corpus::DefaultOwned::Paths(&LLVM_DEFAULT_OWNED), &LLVM_DEFAULT_READONLY)
     } else {
-        opts.owned.iter().map(|p| resolve(p)).collect()
+        (corpus::DefaultOwned::Paths(&[]), &[])
     };
-    let readonly: Vec<PathBuf> =
-        if opts.readonly.is_empty() && opts.owned.is_empty() && corpus == "llvm" {
-            LLVM_DEFAULT_READONLY.iter().map(|s| resolve(Path::new(s))).collect()
-        } else {
-            opts.readonly.iter().map(|p| resolve(p)).collect()
-        };
-    let rebuilt: Vec<PathBuf> = if opts.rebuilt.is_empty() {
-        if layout.build.is_dir() { vec![layout.build.clone()] } else { Vec::new() }
-    } else {
-        opts.rebuilt.iter().map(|p| resolve(p)).collect()
-    };
-    Ok((owned, readonly, rebuilt))
+    corpus::resolve_ownership(
+        corpus,
+        layout,
+        &opts.owned,
+        &opts.readonly,
+        &opts.rebuilt,
+        default_owned,
+        default_readonly,
+    )
 }
 
 /// Resolves `--unobserved` paths for `corpus` under `layout`.

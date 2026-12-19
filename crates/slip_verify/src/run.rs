@@ -1196,6 +1196,14 @@ impl Report {
         self.pattern_residue = OnceCell::new();
     }
 
+    /// `(plan_position, message)` of every `not_parsed` observer in plan order.
+    pub fn not_parsed_messages(&self) -> impl Iterator<Item = (u64, &str)> + '_ {
+        self.not_verified
+            .iter()
+            .filter(|(_, entry)| entry.state == State::NotParsed)
+            .map(|(&pos, entry)| (pos, entry.message.as_str()))
+    }
+
     /// The command directory of the observer at plan position `position`
     /// (its plan command's `directory`), for the `hint:` line (WP-118
     /// R1.3). Kept only for a position whose shard hinted a file: a caller

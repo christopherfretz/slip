@@ -1,4 +1,4 @@
-# spec/pitfalls.md row R07 subject 2: the probed member itself is renamed, and `if constexpr (requires { t.f(); })` would take its other branch. The probe's name is dependent and left (`unresolved`); not verified.
+# spec/pitfalls.md row R07 subject 2: the probed member itself is renamed. Under the default `--dependent offer`, `t.f()` inside `requires { t.f(); }` is edited on the instantiation so the probe holds, while the template pattern differs (`not_verified` until WP-154 compares dependent tokens mapped).
 spec: pitfalls §3
 spec: edits §9.4
 run: rename --from a::S::f --to g

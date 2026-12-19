@@ -385,13 +385,11 @@ TargetKind := any = 0 | function = 1 | variable = 2
 Dependent := offer = 0 | refuse = 1 | leave = 2
 ```
 
-`dependent` (since version 2, `docs/wp/WP-139.md`): `leave` (the
-default) does not read row 2 of §9.4: every dependent name is
-`unresolved`, residue `dependent` (§8.4), as before WP-139; `offer`
-edits the name every instantiation binds to a subject, and the run
-cannot verify such an edit until dependent names are compared mapped
-(§9.4, `docs/wp/WP-154.md`), which is why it is not the default;
-`refuse` refuses it, `refuse(instantiated)` (§9.4).
+`dependent` (since version 2, `docs/wp/WP-139.md`): `offer` (the
+default) proposes dependent sites where the planner has evidence (§9.4
+rows 1 and 2); `refuse` refuses dependent names bound to subjects in
+instantiations (`refuse(instantiated)`, §9.4); `leave` leaves dependent
+names `unresolved`, residue `dependent` (§8.4).
 A version-1 request is refused (`model.md` §2, `UnsupportedVersion`):
 it has no `dependent`, and reading it as `offer` would change what a
 request written before the offering form asked for.
@@ -3115,8 +3113,8 @@ identifier is part of the pattern's digest (`digest.md` §8).
 
 | The name is | The front end gives | Claim |
 |---|---|---|
-| the unqualified callee of a dependent call | the declarations `S` found at the definition | `S` not empty and all subjects: `replace`. `S` not empty and none a subject: `keep`. Mixed: `refuse(mixed_set)`. `S` empty: next row |
-| any other dependent name (`T::f`, `x.f`, `x->f`, a call found only by argument-dependent lookup, `this->f` with a dependent base) | per instantiated specialisation, the entity the name resolved to | under `dependent: offer` (§3): every one a subject, and no instance captures `new_name`: `replace` (some instance captures `new_name`: `refuse(captured_at_instance)`, with a `note` report naming the specialisation and the declaration found; `refuse(instantiated)` under `dependent: refuse`). None a subject, and one a declaration named like the old name: `keep`. Mixed: `refuse(mixed_instances)`. No instantiation is evidence: `unresolved`. Under `dependent: leave` (the default): `unresolved`, row 2 not read |
+| the unqualified callee of a dependent call (when no instantiation is evidence) | the declarations `S` found at the definition (`WrittenRefs::found_at_definition`) | under `dependent: offer` (the default): `S` not empty and all subjects, and no enclosing scope captures `new_name`: `replace` (if an enclosing scope captures `new_name`: `refuse(captured_at_instance)`). `S` not empty and none a subject: `keep`. Mixed: `refuse(mixed_set)`. `S` empty (or definition lookup not closed by dependent base / unresolved using): `unresolved`. Under `dependent: leave`: `unresolved` |
+| any other dependent name (`T::f`, `x.f`, `x->f`, a call found only by argument-dependent lookup, `this->f` with a dependent base, or an unqualified call with instantiation rows) | per instantiated specialisation, the entity the name resolved to | under `dependent: offer` (the default, §3): every one a subject, and no instance captures `new_name`: `replace` (some instance captures `new_name`: `refuse(captured_at_instance)`, with a `note` report naming the specialisation and the declaration found; `refuse(instantiated)` under `dependent: refuse`). None a subject, and one a declaration named like the old name: `keep`. Mixed: `refuse(mixed_instances)`. No instantiation is evidence: `unresolved` (or row 1 above for an unqualified dependent call). Under `dependent: leave`: `unresolved`, neither row read |
 
 A `replace` here has a literal piece and **no `changed` entry**: no unit
 is withdrawn from the comparison for a token. The unit that holds the
@@ -3124,7 +3122,10 @@ name (its holder: the front end's innermost declaration whose extent
 holds it, `Keys::unit_of`) is therefore `changed` in every observer that
 sees it, and a run that edits a dependent name is accepted and **not
 verified** until the comparison maps the edited dependent tokens
-(`docs/wp/WP-154.md`). That is why `leave` is the default. WP-139 first
+(`docs/wp/WP-154.md`). `offer` is the default so a rename proposes dependent
+sites instead of silently breaking callers whose instantiations fail to parse
+on the post-image; `leave` stays available for runs that want dependent names
+left as residue. WP-139 first
 put the holder's key in `Declared.changed`; its second review showed
 that this withdrew every other name of the holder from the comparison,
 so that a non-dependent name beside the edited one could rebind to the
@@ -3148,7 +3149,7 @@ form, `docs/wp/WP-139.md`; the supervisor's ruling of 2026-11-23 on
   an instantiation that no longer parses). For the pattern itself this
   holds once its unit is compared with the edited tokens mapped
   (`docs/wp/WP-154.md`); until then the pattern differs and the run is
-  not verified, and `leave` is the default.
+  not verified (`leave` keeps dependent names untouched when desired).
 - Refusing instead makes the rename of any member that a template calls
   through its parameter impossible, where the evidence to do it
   correctly is in hand.
@@ -3212,11 +3213,12 @@ Read precisely (`docs/wp/WP-073.md`, `docs/wp/WP-139.md`):
 - **A dependent using-declarator** (`using T::f;`) is not claimed by
   row 2: what it names is §9.2's (the mixed follower of its
   instantiations), and its name stays `unresolved`.
-- **Row 1 at this pin** has not what it needs from the front end (the
-  join from a dependent entry to the declarations found at the
-  definition, `docs/requests/KR1-amendment-1.md` §2): a name row 1 would
-  decide is read by row 2 when an instantiation resolved it, and is
-  `unresolved` otherwise (`spec/landed/edits/WP-073.md`).
+- **Row 1** reads `WrittenRefs::found_at_definition` on unqualified
+  dependent call entries (`REF_DEPENDENT_CALL`, `QualLink::None`) when no
+  instantiation row is evidence and neither `FOUND_DEPENDENT_BASE` nor
+  `FOUND_UNRESOLVED_USING` is set. When instantiations are present, row 2
+  decides using the per-specialisation table and runs per-instance capture
+  checks.
 
 This is where rename guesses, and where it leans on verification most:
 
@@ -3479,7 +3481,7 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
      `TransformId` in the request (`docs/wp/WP-092.md`). `--indivisible`
      sets the request's flag. The budgets are the defaults of `api.md`
      §2.5.
-   - `--dependent offer|refuse|leave` (a rename; default `leave`) sets the
+   - `--dependent offer|refuse|leave` (a rename; default `offer`) sets the
      request's `dependent` (§3, §9.4). `map` and `rename` accept it; with
      `--transform` it is a usage error, and `reduce`, `check` and `apply`
      refuse it as an option not theirs.
@@ -3654,7 +3656,16 @@ exempt <key, first 16 digits> <reason>: <path>:<line>:<column>[ (not in force)]
 instances: <n> edited, <n> refused; a specialisation made only outside the run is not checked[; the run cannot verify a name edited here until dependent names are compared mapped]
 instance <edited|refused> <path>:<line>:<column>: <display of the specialisation>: <displays of the subjects, ", "-separated | another declaration> (<n> observer(s), first <main file>)
 residue <category>: <path>:<line>:<column>
+not_parsed at residue <dependent|not_compiled>: <path>:<line>:<column> (<n> command(s); <option>)
 ```
+
+When a rename's post-image fails to parse (`not_parsed`) and an observer's
+first error position matches a token the run itself listed as `dependent`
+or `not_compiled` residue, the report prints one `not_parsed at residue`
+line per matching site (the site, how many commands had their first error
+there, and the option that would propose it: `--dependent offer` for
+`dependent`, `--db` for `not_compiled`). Report only; it adds no refusal
+class and changes no state.
 
 **Names edited on instances** (`docs/wp/WP-139.md` item 3). The
 `instances:` heading and its `instance` lines are printed when the edit
