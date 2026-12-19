@@ -31,7 +31,7 @@ mod rename;
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::source::FileId;
-use slip_model::edits::{Edits, Stance};
+use slip_model::edits::Edits;
 use slip_model::{Counter, Digest, FileRef, Transform};
 
 /// `spec/edits.md` §9.7: the native rename over one parsed observer.
@@ -92,24 +92,11 @@ pub fn run_counted(
     Ok((edits, counters))
 }
 
-/// The `edits.*` counters of §6.3 for `edits`, with `edits.refs` given;
-/// sorted by name.
+/// The `edits.*` counters of §6.3 for `edits`
+/// ([`Edits::section_counters`]), with `edits.refs` given; sorted by name.
 fn counters(edits: &Edits, refs: u64) -> Vec<Counter> {
-    let stance = |s: Stance| edits.claims.iter().filter(|c| c.stance == s).count() as u64;
-    let mut out = vec![
-        ("edits.changed", edits.changed.len() as u64),
-        ("edits.claims", edits.claims.len() as u64),
-        ("edits.claims.keep", stance(Stance::Keep)),
-        ("edits.claims.refuse", stance(Stance::Refuse)),
-        ("edits.claims.replace", stance(Stance::Replace)),
-        ("edits.claims.unresolved", stance(Stance::Unresolved)),
-        ("edits.files", edits.files.len() as u64),
-        ("edits.groups", edits.groups.len() as u64),
-        ("edits.links", edits.links.len() as u64),
-        ("edits.refs", refs),
-        ("edits.reports", edits.reports.len() as u64),
-        ("edits.subjects", edits.subjects.len() as u64),
-    ];
-    out.sort_by(|a, b| a.0.cmp(b.0));
-    out.into_iter().map(|(name, value)| Counter { name: name.to_owned(), value }).collect()
+    let mut out = edits.section_counters();
+    out.push(Counter { name: "edits.refs".to_owned(), value: refs });
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }

@@ -1,0 +1,10 @@
+transform <id>
+edit 0 t.cpp:7:7-7:15 tiers 0 = identifier("new_name")
+edit 1 t.cpp:8:30-8:38 tiers 0 = identifier("lib::widget::old_name(int) const" "new_name")
+edit 2 t.cpp:10:13-10:21 tiers 0 = identifier("new_name")
+edit 3 t.cpp:13:52-13:60 tiers 0 = identifier("lib::widget::old_name(int) const" "new_name")
+edit 4 t.cpp:14:12-14:20 tiers 0 = identifier("lib::widget::old_name(int) const" "new_name")
+edit 5 t.cpp:14:29-14:37 tiers 0 = identifier("lib::widget::old_name(int) const" "new_name")
+edit 6 t.cpp:14:60-14:68 tiers 1 = identifier("lib::widget::old_name(int) const" "new_name")
+edit 7 t.cpp:15:25-15:33 tiers 0 = identifier("lib::widget::old_name(int) const" "new_name")
+renamed function "lib::widget" "new_name" disc 7067b06160f018e7c0a74a8385cb69e8cd95e63cad0229d98cc88a7d50cda853 -> "lib::widget" "old_name"

@@ -526,6 +526,33 @@ pub struct Edits {
     pub insert_groups: Vec<Vec<GroupMember>>,
 }
 
+impl Edits {
+    /// The `edits.*` counters a map shard of a transform carries
+    /// (`spec/edits.md` §6.3), sorted by name: `edits.changed`,
+    /// `edits.claims` and one per stance, `edits.files`, `edits.groups`,
+    /// `edits.links`, `edits.reports`, `edits.subjects`. A producer adds
+    /// its own (the native rename's `edits.refs`, a run's `api.*`).
+    pub fn section_counters(&self) -> Vec<crate::Counter> {
+        let stance = |s: Stance| self.claims.iter().filter(|c| c.stance == s).count() as u64;
+        [
+            ("edits.changed", self.changed.len() as u64),
+            ("edits.claims", self.claims.len() as u64),
+            ("edits.claims.keep", stance(Stance::Keep)),
+            ("edits.claims.refuse", stance(Stance::Refuse)),
+            ("edits.claims.replace", stance(Stance::Replace)),
+            ("edits.claims.unresolved", stance(Stance::Unresolved)),
+            ("edits.files", self.files.len() as u64),
+            ("edits.groups", self.groups.len() as u64),
+            ("edits.links", self.links.len() as u64),
+            ("edits.reports", self.reports.len() as u64),
+            ("edits.subjects", self.subjects.len() as u64),
+        ]
+        .into_iter()
+        .map(|(name, value)| crate::Counter { name: name.to_owned(), value })
+        .collect()
+    }
+}
+
 impl Piece {
     /// The tag of §4.2.
     pub fn tag(&self) -> u64 {
