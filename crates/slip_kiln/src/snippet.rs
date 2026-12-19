@@ -1323,6 +1323,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses,
         dump_odr_uses,
         odr_uses_off,
+        drain_inst_chains,
+        no_ns_layout,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1486,6 +1488,10 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses,
         dump_odr_uses,
         odr_uses_off,
+        // Kiln WP-5447 / WP-5457: tooling flags for diagnostic instantiation chains
+        // and declined namespace-layout recording (`-fkiln-no-ns-layout`).
+        drain_inst_chains,
+        no_ns_layout,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.

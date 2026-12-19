@@ -874,10 +874,14 @@ impl Tally {
 }
 
 /// The digest tests' header lines (`crates/slip_digest/tests/common`):
-/// `// std:`, `// args:`, `// target:`.
-fn header(main: &str) -> (String, Vec<String>, Option<String>) {
-    let (mut std, mut args, mut target) = ("c++20".to_owned(), Vec::new(), None);
+/// `// std:`, `// args:`, `// target:`, `// module:`.
+fn header(main: &str) -> (String, Vec<String>, Option<String>, bool) {
+    let (mut std, mut args, mut target, mut has_module) =
+        ("c++20".to_owned(), Vec::new(), None, false);
     for line in main.lines() {
+        if line == "#include \"side.h\"" {
+            continue;
+        }
         let Some(rest) = line.strip_prefix("// ") else { break };
         let Some((key, value)) = rest.split_once(": ") else { break };
         match key {
@@ -886,11 +890,12 @@ fn header(main: &str) -> (String, Vec<String>, Option<String>) {
                 args = value.split(' ').filter(|a| !a.is_empty()).map(str::to_owned).collect();
             }
             "target" => target = Some(value.trim().to_owned()),
+            "module" => has_module = true,
             "errors" => {}
             _ => break,
         }
     }
-    (std, args, target)
+    (std, args, target, has_module)
 }
 
 /// Writes one side of the test `dir` under `root/<n>` and returns the
@@ -916,6 +921,12 @@ fn write_side(
     } else {
         files.get(if b_side { "b.cpp" } else { "a.cpp" })?.clone()
     };
+    let (std, args, target, has_module) = header(&main);
+    // Module fixtures need precompiled `.pcm` interfaces; without them Kiln
+    // hits fatal `module not found` and WP-5444 withholds the cut-short unit.
+    if has_module {
+        return None;
+    }
     std::fs::write(out.join("main.cpp"), &main).ok()?;
     for (name, text) in &files {
         if !matches!(name.as_str(), "t.cpp" | "a.cpp" | "b.cpp" | "expect.txt") {
@@ -927,7 +938,6 @@ fn write_side(
             std::fs::write(out.join(name), text).ok()?;
         }
     }
-    let (std, args, target) = header(&main);
     let mut line = vec!["clang++".to_owned(), format!("-std={std}")];
     line.extend(target.map(|t| format!("--target={t}")));
     line.extend(args);

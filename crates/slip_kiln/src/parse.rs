@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use kiln_driver::args::Args;
 use kiln_driver::front_end::{
-    Content, FirstError, FrontEnd, FrontEndError, FrontEndOptions, run_front_end,
+    Content, FirstError, FrontEnd, FrontEndError, FrontEndOptions, Withheld, run_front_end,
 };
 use slip_model::formats::clip_message;
 use slip_model::hash::content_digest;
@@ -1312,11 +1312,11 @@ fn parse_observer_hooked<R: Send>(
     if let Some((path, why)) = report.overlay_failures.first() {
         return Err(format!("the overlay's {} failed to load: {why}", path.display()));
     }
-    let parsed = report.value.transpose()?;
+    let (errors, warnings, first_error, diagnostics, parsed) = unpack_report(report)?;
     let outcome = parse_outcome(
-        u64::from(report.errors),
-        u64::from(report.warnings),
-        report.first_error.as_ref(),
+        u64::from(errors),
+        u64::from(warnings),
+        first_error.as_ref(),
         parsed.is_some(),
     )?;
     match parsed {
@@ -1324,12 +1324,33 @@ fn parse_observer_hooked<R: Send>(
             if outcome.status == Status::Diagnosed
                 && let (Some(out), Some(inputs)) = (points, &seen.diagnostic_inputs)
             {
-                inputs.append_diagnostics(report.errors, &report.diagnostics, &seen.inputs, out);
+                inputs.append_diagnostics(errors, &diagnostics, &seen.inputs, out);
             }
             Ok((shard(outcome, Some((seen.inputs, seen.tally))), Some(seen.value)))
         }
         None => Ok((shard(outcome, None), None)),
     }
+}
+
+type UnpackedReport<R> =
+    (u32, u32, Option<FirstError>, Vec<kiln_diag::DiagRecord>, Option<Seen<R>>);
+
+/// Extracts metadata and any completed parse value under Kiln WP-5444's
+/// withhold contract: `Complete` yields `Some(seen)`, while
+/// `Withheld::CutShort`, `Withheld::NotParsed`, and any future `Withheld`
+/// variant fail closed as `None` (not parsed).
+fn unpack_report<R>(
+    mut report: kiln_driver::front_end::FrontEndReport<Result<Seen<R>, String>>,
+) -> Result<UnpackedReport<R>, String> {
+    let errors = report.errors;
+    let warnings = report.warnings;
+    let first_error = report.first_error.take();
+    let diagnostics = std::mem::take(&mut report.diagnostics);
+    let parsed = match report.into_value() {
+        Ok(seen) => Some(seen?),
+        Err(Withheld::CutShort(_) | Withheld::NotParsed | _) => None,
+    };
+    Ok((errors, warnings, first_error, diagnostics, parsed))
 }
 
 fn parse_outcome(
@@ -1915,11 +1936,13 @@ mod tests {
     // (335, selection coverage), WP-5232 (336, deduction input provenance),
     // WP-5094/WP-5084/WP-5301/WP-5380 (337..345, satisfaction/constexpr
     // evidence and transitive skipped-include closure), WP-5417 (346,
-    // recorded using-directive call and operator candidates), and WP-5437
-    // (347..349, compiler-run operator lookup rows and named gaps).
+    // WP-5417 (346, recorded using-directive call and operator candidates),
+    // WP-5437 (347..349, compiler-run operator lookup rows and named gaps),
+    // WP-5447 (350, written-site diagnostics), and WP-5450 (351, formed type
+    // of class/alias template-id rows).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-349");
+        let base = test_dir("pch-351");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1938,8 +1961,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &349u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xef7c_b831_aad0_b6ccu64.to_le_bytes());
+        assert_eq!(&header[..4], &351u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0xa9c4_aa2c_81f0_5596u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
@@ -1988,7 +2011,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &223u32.to_le_bytes(), "expected current image format 223");
+        assert_eq!(&img.bytes[..4], &224u32.to_le_bytes(), "expected current image format 224");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -2001,12 +2024,12 @@ mod tests {
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Kiln image format advanced through WP-5380 to 223. Since Kiln
+        // Kiln image format advanced through WP-5450 to 224. Since Kiln
         // WP-5111, a source capsule with an incompatible declaration image
         // replays its source instead of diagnosing, while a truncated image
         // section that bypasses the header gate still fails in sema with
         // `unsupported version`.
-        img.bytes[..4].copy_from_slice(&222u32.to_le_bytes());
+        img.bytes[..4].copy_from_slice(&223u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let replayed = parse_with_pcm(&old_pcm);
         assert_eq!(replayed.outcome.status, Status::Ok, "{:?}", replayed.outcome);
@@ -2017,7 +2040,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        img.bytes = 222u32.to_le_bytes().to_vec();
+        img.bytes = 223u32.to_le_bytes().to_vec();
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
