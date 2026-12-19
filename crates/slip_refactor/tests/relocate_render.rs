@@ -16380,18 +16380,19 @@ fn wp266_assert_retargeted(done: &Done) {
     }
 }
 
-/// WP-266 F2, Kiln request (directive witnesses, `UnresolvedName`; the survey test
-/// `wp266_kiln_gap_lambda_capture_anchor_row_is_an_unresolved_name` pins the record):
-/// the fixture of `wp319_directive_with_a_nested_stayer_in_another_observer_retargets`,
-/// which retargets on Kiln's exact witnesses, with one more header before the
-/// directive. `fn.h` copies a `fn<int()>` (a partial specialization's instance) into
-/// a lambda capture, and Kiln reads that token-less `lambda-capture` anchor row,
-/// which runs no lookup, as an unresolved name that the directive may serve. The
-/// witnesses are `Unknown`, so the directive keeps its refusal until Kiln clears such
-/// rows (the shape of `AMDGPUMetadata.cpp` and of every unit that includes
-/// `StringRef.h`).
+/// Kiln -1918 (WP-5436) closed the WP-266 F2 `UnresolvedName` gap (the survey test
+/// `wp273_kiln_closed_gap_lambda_capture_anchor_row_is_not_a_witness` pins the
+/// record): the fixture of
+/// `wp319_directive_with_a_nested_stayer_in_another_observer_retargets`, with one
+/// more header before the directive. `fn.h` copies a `fn<int()>` (a partial
+/// specialization's instance) into a lambda capture; that token-less anchor row runs
+/// no lookup, and Kiln no longer reads it as an unresolved name. The witnesses are
+/// exact, so the directive is retargeted like the fixture without `fn.h`: edited,
+/// clang accepts it, no refusal, and verify accepts it (the shape of
+/// `AMDGPUMetadata.cpp` and of every unit that includes `StringRef.h`). Before the pin
+/// move this shape kept its refusal.
 #[test]
-fn wp266_kiln_gap_an_anchor_row_before_the_directive_keeps_the_refusal() {
+fn wp273_kiln_closed_gap_an_anchor_row_before_the_directive_retargets() {
     let fn_h = "#pragma once
 template <class F> struct fn;
 template <class R> struct fn<R()> { int v = 0; };
@@ -16409,26 +16410,26 @@ static_assert(task() == 7);
         ("other.cpp", "namespace legacy::other { int stays() { return 8; } }\n"),
     ];
     let done = converge(
-        "wp266_gap_anchor_row",
+        "wp273_closed_anchor_row",
         &files,
         &[("use.cpp", &[]), ("other.cpp", &[])],
         "stay legacy::other::stays",
     );
     assert!(done.stays("legacy::other::stays"), "{}", done.summary());
     assert!(!done.stays("legacy::task()"), "{}", done.summary());
-    wp319_assert_directive_visibility_refused(&done, source);
+    wp266_assert_retargeted(&done);
 }
 
-/// WP-266 F2, Kiln request (directive witnesses, `NoRouteEvidence`; the survey test
-/// `wp266_kiln_gap_out_of_line_member_parameter_has_no_route_evidence` pins the
+/// Kiln -1918 (WP-5436) closed the WP-266 F2 `NoRouteEvidence` gap (the survey test
+/// `wp273_kiln_closed_gap_out_of_line_member_parameter_has_route_evidence` pins the
 /// record): the parameter type of a member defined outside its class after the
-/// directive is found in `legacy` without the directive, but Kiln cannot show it, so
-/// the witnesses are `Unknown` and the directive keeps its refusal (the shape of
-/// `raw_ostream &BranchProbability::print(raw_ostream &OS) const`). The control, an
-/// `int` parameter, has Kiln's exact answer (the qualifier `P` moves) and is
-/// retargeted.
+/// directive is found in `legacy` without the directive, and Kiln now shows it, so
+/// the witnesses are exact and the directive is retargeted like the `int` control:
+/// edited, clang accepts it, no refusal, and verify accepts it (the shape of
+/// `raw_ostream &BranchProbability::print(raw_ostream &OS) const`). Before the pin
+/// move this shape kept its refusal.
 #[test]
-fn wp266_kiln_gap_an_out_of_line_member_parameter_keeps_the_refusal() {
+fn wp273_kiln_closed_gap_an_out_of_line_member_parameter_retargets() {
     let shared = |param: &str| {
         format!(
             "#pragma once
@@ -16452,15 +16453,15 @@ struct P {{ int print({param} o) const; }};
 using namespace legacy;
 int P::print(Out &o) const { return o.n; }
 ";
-    let done = run_one("wp266_gap_out_of_line", "Out &", source);
+    let done = run_one("wp273_closed_out_of_line", "Out &", source);
     assert!(done.stays("legacy::other::stays"), "{}", done.summary());
     assert!(!done.stays("legacy::P"), "{}", done.summary());
-    wp319_assert_directive_visibility_refused(&done, source);
+    wp266_assert_retargeted(&done);
     let control = "#include \"shared.h\"
 using namespace legacy;
 int P::print(int o) const { return o; }
 ";
-    let done = run_one("wp266_gap_out_of_line_control", "int", control);
+    let done = run_one("wp273_closed_out_of_line_control", "int", control);
     assert!(!done.stays("legacy::P"), "{}", done.summary());
     wp266_assert_retargeted(&done);
 }
