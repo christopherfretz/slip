@@ -1260,7 +1260,12 @@ pub fn friend_target(ast: &Ast, fd: DeclId) -> FriendTarget {
 /// names is its own entity, so the origin of a call does not depend on
 /// whether the class template was instantiated before it.
 pub fn origin(unit: &Unit<'_>, referent: DeclId) -> DeclId {
-    let ast = unit.ast();
+    origin_in(unit.ast(), referent)
+}
+
+/// [`origin`] over the AST alone, for a reader that holds no [`Unit`] (the
+/// digest's walk, `spec/digest.md` §8.2).
+pub fn origin_in(ast: &Ast, referent: DeclId) -> DeclId {
     let mut d = referent;
     for _ in 0..ORIGIN_LIMIT {
         let next = match (ast.spec_info(d), ast.partial_spec_info(d)) {

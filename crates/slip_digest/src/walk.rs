@@ -614,6 +614,10 @@ pub(crate) struct Walk<'a> {
     /// written or read by the walk. `None` unless asked for, so the ordinary
     /// walk allocates nothing and does not touch it.
     pub reach: Option<crate::reach::ReachBits>,
+    /// The dependent name nodes written with their old spelling under
+    /// `Options::tokens` (`tokens.rs`, `spec/digest.md` §8.2); empty
+    /// without tokens.
+    pub(crate) respell: crate::tokens::Respell,
     /// How many references to an entity the walk has written
     /// (`Walk::write_ref`, and a type digest that holds one,
     /// `TypeRef::refs`): an operand is written only if its walk moved it
@@ -1046,6 +1050,7 @@ impl<'a> Walk<'a> {
             names: None,
             const_names: FastMap::default(),
             reach: None,
+            respell: crate::tokens::Respell::default(),
             op_refs: 0,
             op_counts: crate::operands::Counts::default(),
             subst_counts: crate::subst::Counts::default(),
@@ -2036,6 +2041,7 @@ fn run_decided<R>(
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
     w.ensure_ns_table();
+    w.init_respell(options.tokens);
     let mut written: Vec<Written> = Vec::new();
     // The names digests (digest §9 "The names digest"): by the index in
     // `written` of the entity's unit, which its resolved units' strings
@@ -2329,6 +2335,17 @@ fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
         value: crate::units::unmarked_invalid(w.ast),
     });
     crate::ns_refs::counters(w, counters);
+    // Dependent names compared mapped (`tokens.rs`): counted only when the
+    // walk was given tokens, so no other walk's output moves.
+    if w.respell.declared {
+        for (name, value) in [
+            ("digest.tokens.at_token", w.respell.at_token),
+            ("digest.tokens.respelled", w.respell.respelled),
+            ("digest.tokens.rows_failed", w.respell.rows_failed),
+        ] {
+            counters.push(slip_model::Counter { name: name.to_owned(), value });
+        }
+    }
 }
 
 /// `Output::name_strings` from the names digests `fed` (by index in

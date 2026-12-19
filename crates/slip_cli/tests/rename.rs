@@ -2186,26 +2186,24 @@ fn rename_dependent(t: &Tree, extra: &[&str]) -> Out {
 // `spec/edits.md` §10.1, §10.5, §9.4 (WP-139 item 4, `docs/wp/WP-076.md`
 // second fix round): `rename --dependent offer` edits the dependent name
 // bound by every instantiation to the subject. The report has the
-// `instances:` heading, which says the run cannot verify the name, and
-// one `instance edited` line; the holder differs until dependent names are
-// compared mapped (WP-154), so the state is `not_verified`, status 1.
+// `instances:` heading and one `instance edited` line; the edited name is a
+// declared token and its holder is compared with the name mapped
+// (`spec/digest.md` §8.2, WP-294), so the state is `verified`, status 0.
 #[test]
 fn s10_1_rename_dependent_offer_edits_an_instance() {
     let t = dependent_tree("dependent-offer");
     let before = t.snapshot();
     let out = rename_dependent(&t, &["--dependent", "offer"]);
-    assert_eq!(out.code(), Some(1), "{out:?}");
-    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
     assert!(out.has_line("edit 2 in 1 file(s);"), "{out:?}");
-    // The holder `call` differs (WP-154 turns it around).
-    assert!(out.has_line("verify: verified 0, unchanged 0, mismatch 1,"), "{out:?}");
-    assert!(out.has_line("finding changed template <class> int call("), "{out:?}");
+    assert!(out.has_line("verify: verified 1, unchanged 0, mismatch 0,"), "{out:?}");
+    assert!(!out.has_line("finding "), "{out:?}");
     assert!(out.has_line("kept 0; unresolved 0"), "{out:?}");
     assert!(
         out.has_line(
             "instances: 1 edited, 0 refused; a specialisation made only outside the run is not \
-             checked; the run cannot verify a name edited here until dependent names are \
-             compared mapped"
+             checked"
         ),
         "{out:?}"
     );
@@ -2217,10 +2215,9 @@ fn s10_1_rename_dependent_offer_edits_an_instance() {
         ),
         "{out:?}"
     );
-    // §10.5: the instance lines come right after the finding (no exempt line here).
+    // §10.5: the instance lines come right after the heading.
     let lines: Vec<&str> = out.stdout.lines().collect();
     let heading = lines.iter().position(|l| l.starts_with("instances:")).unwrap();
-    assert!(lines[heading - 1].starts_with("finding changed "), "{out:?}");
     assert!(lines[heading + 1].starts_with("instance edited "), "{out:?}");
     assert!(out.has_line("residue: dependent 0,"), "{out:?}");
     assert_eq!(t.snapshot(), before, "nothing written without `--write`");
@@ -2240,7 +2237,7 @@ fn s10_1_rename_dependent_default_offers_and_leave_reports_residue() {
     assert!(default_out.has_line("kept 0; unresolved 0"), "{default_out:?}");
     assert!(default_out.has_line("residue: dependent 0,"), "{default_out:?}");
     assert!(
-        default_out.has_line("verify: verified 0, unchanged 0, mismatch 1, not_parsed 0,"),
+        default_out.has_line("verify: verified 1, unchanged 0, mismatch 0, not_parsed 0,"),
         "{default_out:?}"
     );
 
@@ -2619,33 +2616,26 @@ fn wp247_rename_and_check_print_the_cmdline_once_guard_note() {
 #[allow(clippy::too_many_lines, reason = "checks 4 N-E2 refusal cause paths end to end")]
 #[test]
 fn wp180_ne2_refusal_names_cause_across_paths() {
-    // 1. Residue (`verified_with_residue` without `--allow-residue`).
-    let dep_tree = dependent_tree("ne2-residue");
-    let dep_plan = dep_tree.plan("store");
-    let out = dep_tree.slip(&[
-        "rename",
-        "--plan",
-        &dep_plan,
-        "--from",
-        "m::h",
-        "--to",
-        "k",
-        "--owned",
-        "src",
-        "--store",
-        "store",
-        "--dependent",
-        "offer",
-        "--write",
+    // 1. Residue (`verified_with_residue` without `--allow-residue`): a
+    // dependent name no instantiation decides is residue `dependent`. (A
+    // dependent name every instantiation binds to the subject is edited and
+    // verified since WP-294, so it no longer gives a refused state.)
+    let res_tree = Tree::new("ne2-residue");
+    res_tree.write(
+        "src/main.cpp",
+        "namespace m { struct A { int h() { return 1; } }; }\ntemplate <class T> int call(T t) { \
+         return t.h(); }\nint u() { return m::A().h(); }\n",
+    );
+    res_tree.db(&["src/main.cpp"]);
+    let res_plan = res_tree.plan("store");
+    let out = res_tree.slip(&[
+        "rename", "--plan", &res_plan, "--from", "m::A::h", "--to", "k", "--owned", "src",
+        "--store", "store", "--write",
     ]);
     assert_eq!(out.code(), Some(1), "{out:?}");
-    assert!(
-        out.stderr.contains("its state `verified_with_residue` (residue ")
-            || out.stderr.contains("its state `not_verified` ("),
-        "{}",
-        out.stderr
-    );
+    assert!(out.stderr.contains("its state `verified_with_residue` (residue "), "{}", out.stderr);
     // Dependent-leave produces `not_verified` with `not_parsed 1`.
+    let dep_tree = dependent_tree("ne2-leave");
     let out_leave = rename_dependent(&dep_tree, &["--dependent", "leave", "--write"]);
     assert_eq!(out_leave.code(), Some(1), "{out_leave:?}");
     assert!(
@@ -2791,13 +2781,17 @@ fn s9_4_class_template_ctor_unqualified_dependent_call() {
         t.slip(&args)
     };
 
+    // The dependent name is a declared token, and its holder (the
+    // constructor's pattern) is compared with the name mapped: verified in
+    // both observers (`spec/digest.md` §8.2, WP-294).
     let offered = run(&[]);
     assert!(offered.has_line("edit 2 in 2 file(s);"), "{offered:?}");
     assert!(offered.has_line("residue: dependent 0,"), "{offered:?}");
     assert!(
-        offered.has_line("verify: verified 0, unchanged 0, mismatch 2, not_parsed 0,"),
+        offered.has_line("verify: verified 2, unchanged 0, mismatch 0, not_parsed 0,"),
         "{offered:?}"
     );
+    assert!(offered.has_line("state verified"), "{offered:?}");
     assert!(!offered.has_line("not_parsed at residue"), "{offered:?}");
 
     let left = run(&["--dependent", "leave"]);
@@ -2857,7 +2851,7 @@ fn s9_4_row1_class_template_ctor_uninstantiated_dependent_call() {
     assert!(u_offered.has_line("edit 3 in 3 file(s);"), "{u_offered:?}");
     assert!(u_offered.has_line("residue: dependent 0,"), "{u_offered:?}");
     assert!(
-        u_offered.has_line("verify: verified 0, unchanged 0, mismatch 1, not_parsed 0,"),
+        u_offered.has_line("verify: verified 1, unchanged 0, mismatch 0, not_parsed 0,"),
         "{u_offered:?}"
     );
     assert!(!u_offered.has_line("instances:"), "{u_offered:?}");

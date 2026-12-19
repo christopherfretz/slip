@@ -3419,6 +3419,7 @@ mod tests {
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             let out = crate::digest(&input, &options);
@@ -3534,6 +3535,7 @@ G<n::R> gr;
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::walk::run_with(&input, &options, |w, written, _| {
@@ -3622,6 +3624,7 @@ G<n::R> gr;
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::walk::run_with(&input, &options, |w, _, _| f(w));
@@ -3844,6 +3847,7 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             let out = crate::digest(&input, &options);
@@ -3964,6 +3968,7 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::walk::run_kept(&input, &options, &[], |w, written, _| {

@@ -153,6 +153,7 @@ pub fn take(
         names: true,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     let run = trace(input, &options, keys);

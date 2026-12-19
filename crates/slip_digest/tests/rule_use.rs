@@ -76,6 +76,7 @@ fn walk(input: &Input<'_>, rules: &RuleTable, rule_use: bool) -> Output {
             names: true,
             rule_use,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         },
     )
@@ -414,6 +415,7 @@ fn uses_and_lists(src: &str, rules: &RuleTable) -> String {
                         names: true,
                         rule_use: true,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: true,
                     },
                 );

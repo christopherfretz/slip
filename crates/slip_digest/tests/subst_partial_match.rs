@@ -253,6 +253,7 @@ fn inspect_std(
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         let o = digest(&input, &opts);
@@ -1311,6 +1312,7 @@ fn digest_after_edit(
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         out = Some(digest(&input, &opts));

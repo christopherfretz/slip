@@ -734,6 +734,7 @@ mod tests {
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             };
             RESCAN_STMTS.with(|c| c.set(rescan));

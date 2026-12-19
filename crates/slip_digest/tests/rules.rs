@@ -660,6 +660,7 @@ fn digest_with(
             names: true,
             rule_use,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         },
         kept,
@@ -1640,6 +1641,7 @@ fn fixed_through_entries(
                         names: false,
                         rule_use: true,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     };
                     slip_digest::digest(&input, &options)
@@ -2860,6 +2862,7 @@ fn skipped_unmatched_indeterminate() {
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             };
             let pre_files = [("main.cpp", pre_src), ("own.h", own_h), ("dep.h", dep_h)];
@@ -2912,6 +2915,7 @@ fn skipped_unmatched_indeterminate() {
                         names: true,
                         rule_use: true,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     };
                     digest(
@@ -3067,6 +3071,7 @@ fn skipped_unmatched_indeterminate() {
                     names: true,
                     rule_use: true,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 let tr_out = digest(
@@ -3205,6 +3210,7 @@ fn wp180_symlink_and_path_spelling_match() {
                 names: true,
                 rule_use: true,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             };
             slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest")
@@ -3285,6 +3291,7 @@ fn wp180_w1_skipped_group_in_tainted_file_cause_and_opener() {
                     names: true,
                     rule_use: true,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 let out = slip_digest::digest(
@@ -3381,6 +3388,7 @@ fn wp180_m1_zz_p13_xmacro_both_orders() {
                         names: true,
                         rule_use: true,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     };
                     let out = slip_digest::digest(
@@ -3521,6 +3529,7 @@ fn wp180_snippet_digest(files: &[(&str, &str)], readonly: &[&str]) -> (Output, s
                     names: true,
                     rule_use: true,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 slip_digest::digest(
@@ -3828,6 +3837,7 @@ fn wp180_disk_shard_edited(
             names: true,
             rule_use: true,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         slip_digest::map::with_input(unit, &subject, |input| {
@@ -3982,6 +3992,7 @@ fn wp180_fr2_mf2_imported_context_skipped_conds() {
                         names: true,
                         rule_use: true,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     };
                     slip_digest::digest(
@@ -5040,6 +5051,7 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
                     names: true,
                     rule_use: true,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 let out = slip_digest::digest(
@@ -7425,6 +7437,7 @@ fn wp180_fr3_counted(root: &Path, main_rel: &str) -> (u64, slip_digest::DigestWo
             names: true,
             rule_use: true,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         let (_out, digest_work) =
@@ -7808,6 +7821,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: true,
                             },
                         )
@@ -7924,6 +7938,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                                     names: true,
                                     rule_use: true,
                                     reach_net: false,
+                                    tokens: &[],
                                     owned_lists: false,
                                 },
                                 &kept,
@@ -8881,6 +8896,7 @@ fn item9_fixture_coverage(dir: &Path) -> Result<(Vec<CoverageDiff>, Item9Spaces)
                     names: false,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: true,
                 },
             )

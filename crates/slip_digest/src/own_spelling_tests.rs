@@ -41,6 +41,7 @@ fn units_of(input: &Input<'_>) -> BTreeMap<String, U> {
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         },
     );

@@ -1448,6 +1448,7 @@ mod tests {
                     names: true,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 let o = crate::digest(&input, &options);

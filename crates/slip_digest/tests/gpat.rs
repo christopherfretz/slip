@@ -336,6 +336,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                     rule_use: false,
                     owned_lists: false,
                     reach_net: false,
+                    tokens: &[],
                 };
                 let u_out = digest(&input, &u_opts);
                 for needle in spec.existing_names {
@@ -366,6 +367,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 rule_use: !spec.rules.is_empty(),
                 owned_lists: false,
                 reach_net: false,
+                tokens: &[],
             };
             let base = digest(&input, &opts);
             let tables = spec
@@ -475,6 +477,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             rule_use: false,
             owned_lists: false,
             reach_net: false,
+            tokens: &[],
         };
         let base = digest(&input, &opts);
         let tables = spec
@@ -3797,6 +3800,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             rule_use: true,
                             owned_lists: false,
                             reach_net: false,
+                            tokens: &[],
                         };
                         let tables = RelaxTables::from_written_refs(&ast.written_refs, None);
                         let out_ns = digest_relaxed(
@@ -3818,6 +3822,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             rule_use: false,
                             owned_lists: false,
                             reach_net: false,
+                            tokens: &[],
                         };
                         let out_empty = digest_relaxed(
                             &input,

@@ -257,6 +257,7 @@ mod stmt;
 mod stream;
 mod subst;
 mod templ;
+mod tokens;
 pub mod trace;
 pub mod tree;
 mod types;
@@ -372,6 +373,13 @@ pub struct Options<'a> {
     /// `read_only` is the run's files; inert (`false` reads nothing and
     /// changes no byte).
     pub owned_lists: bool,
+    /// The dependent name tokens a rename respelled (`Declared.tokens`,
+    /// `spec/verify.md` §2): the walk of the post-image writes such a name
+    /// as its old spelling where the rows of its entry say each instantiated
+    /// use denotes a subject a rule renames (`spec/digest.md` §8.2). Empty
+    /// everywhere but a verify job's post-image walk: then nothing is read
+    /// and no byte moves.
+    pub tokens: &'a [slip_model::declared::Token],
 }
 
 /// Kiln's witness answer for the directives of one using-directive key

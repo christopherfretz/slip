@@ -502,6 +502,13 @@ impl Walk<'_> {
     /// it is asked for once per declaration of an entity declared only by
     /// instantiations.
     pub(crate) fn key_bytes(&mut self, d: DeclId) -> Option<Vec<u8>> {
+        let (e, key) = self.own_key(d)?;
+        Some(self.map_key(e, None, key).to_bytes())
+    }
+
+    /// `d`'s entity and its key before any rule maps it; `None` when it has
+    /// no key. Not memoised, as [`Walk::key_bytes`].
+    pub(crate) fn own_key(&mut self, d: DeclId) -> Option<(DeclId, Key)> {
         if !matches!(self.key(d), KeyRes::Key { .. }) {
             return None;
         }
@@ -518,7 +525,7 @@ impl Walk<'_> {
         self.unit = saved;
         self.bytes = bytes;
         self.leave();
-        computed.ok().map(|(key, _)| self.map_key(e, None, key).to_bytes())
+        computed.ok().map(|(key, _)| (e, key))
     }
 
     /// `key`: the mapped `KeyId` as a `digest` (digest-kinds §1.3).

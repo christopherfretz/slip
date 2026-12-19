@@ -613,6 +613,7 @@ fn post_walk(
                         names: false,
                         rule_use: !rules.is_empty(),
                         reach_net: false,
+                        tokens: params.declared.tokens(),
                         owned_lists: false,
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
@@ -804,6 +805,7 @@ fn overlay_walk<'o>(
                         names: false,
                         rule_use: !rules.is_empty(),
                         reach_net: false,
+                        tokens: params.declared.tokens(),
                         owned_lists: false,
                     };
                     let output = match tables {
@@ -1077,6 +1079,7 @@ fn pre_image(
         names: false,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     let sites_on = sites_enabled_for_edits(edits);

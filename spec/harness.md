@@ -1606,7 +1606,9 @@ wrong, so the harness gets it wrong on purpose. From the run's edit set
 it makes, one at a time:
 
 - the edit set without edit `i`, for every `i` if there are at most 8
-  edits, else for `i = ⌊k·n/8⌋`, `k = 0..7`;
+  edits, else for `i = ⌊k·n/8⌋`, `k = 0..7` (with it go the instances at
+  its range, which no other edit or site refusal has: an instance stands
+  at one, `spec/edits.md` §6.1);
 - the edit set with one more edit: the pieces of the first edit, at a
   `kept` range (the first 4 in order);
 - the edit set with the `key` of one spelled piece replaced by its

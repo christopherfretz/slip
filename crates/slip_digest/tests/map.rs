@@ -100,6 +100,7 @@ fn walk(
         names: true,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     let (shard, walked) =
@@ -123,6 +124,7 @@ fn map_shard(o: &Observer) -> Result<Shard, String> {
         names: false,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     let identity = |p: &[u8]| p.to_vec();
@@ -756,6 +758,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
             names: false,
             rule_use: true,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         let off = Options { rule_use: false, ..on };
@@ -830,6 +833,7 @@ fn wp172_map_unit_owned_non_input_buffer_without_decl_succeeds() {
                         names: false,
                         rule_use: false,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     },
                     &identity,

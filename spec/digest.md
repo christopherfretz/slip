@@ -2766,6 +2766,54 @@ same candidates and of the exact same kinds, and equal `sel`:
    resistance), so the strict unit digests cannot differ (`verify.md` §4 step
    2r treats that contradiction as a `CompareError`).
 
+
+### 8.2 A declared dependent token (WP-294)
+
+A rename that edits a dependent name declares the token it wrote
+(`Declared.tokens`, `spec/verify.md` §2; `spec/landed/edits/WP-154.md`):
+a post-image file, a byte range, the name before (`was`) and after
+(`now`). Only the verify job's walk of the post-image is given the
+tokens (`Options::tokens`); every other walk is given none and nothing
+below runs.
+
+Before any unit is written, the walk decides, for each pattern node of
+a dependent name (Kiln `spec/ast.md` §18.9.4: `PatternNode::Expr` of an
+`UnresolvedLookupExpr`, a `DependentScopeDeclRefExpr` or a
+`CXXDependentScopeMemberExpr`), whether it is **respelled**:
+
+1. its entry's name range (§18.2, the name alone), taken to where it is
+   spelled, starts at a declared token's file and `lo`, and the node's
+   name is the identifier `now`;
+2. **every** row of the entry in this parse (Kiln's per-specialisation
+   table, §18.9) has an entity, and that entity's origin
+   (`slip_kiln::written::origin`) gets its key, under the run's rules and
+   ownership, through a rule that applies to the origin and whose `name`
+   is `now` and `to_name` is `was`. An entry with no row passes: no
+   specialisation of this observer depends on it.
+
+A respelled node writes its name as `Name::Identifier(was)` (the name
+word of `digest-kinds.md` §4.6) wherever the name is written into a
+unit's own stream; inside a key, a type or a profile it is written as
+spelled. Nothing else changes: the found set of an unresolved call is
+written as before (its references mapped by the rules), each
+specialisation writes the entity it resolved to by its mapped key, and
+every other name of the holder is compared as before. So the holder's
+digest is equal only when the token is its one difference and each
+instantiated use denotes a renamed subject; a node that fails rule 2 is
+written as `now` and the holder is `changed`.
+
+The walk counts `digest.tokens.at_token` (pattern nodes at a token
+with its new name), `digest.tokens.respelled` and
+`digest.tokens.rows_failed`, only when given tokens.
+
+**What it does not check.** It reads the post-image's rows only. What
+the name bound before is compared through the units that write it (each
+specialisation); where none does and the outcome is equal, a different
+binding is not seen (`spec/landed/edits/WP-154.md` §6.2, "It is
+one-sided"). An observer that instantiates nothing at the token respells
+it vacuously: its holder is equal, and the evidence is another
+observer's.
+
 ## 9. Values that come from names and positions
 
 `__func__`, `__PRETTY_FUNCTION__` and the fields of `std::source_location`

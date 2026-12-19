@@ -2471,6 +2471,7 @@ mod tests {
                     names: true,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 let (o, work) = crate::digest_counted(&input, &options);
@@ -2609,6 +2610,7 @@ mod tests {
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::digest(&input, &options)
@@ -3110,6 +3112,7 @@ CB<lib::X> cb;
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::digest(&input, &options)
@@ -3512,6 +3515,7 @@ CB<lib::X> cb;
                                         names: true,
                                         rule_use: false,
                                         reach_net: false,
+                                        tokens: &[],
                                         owned_lists: false,
                                     };
                                     crate::digest(&input, &options)
