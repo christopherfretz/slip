@@ -19462,3 +19462,6 @@ int main() { return f(legacy::APInt{1}) && legacy::stays() == 2 ? 0 : 1; }
         assert_eq!(&engine_text(&done, rel), pre, "{rel} written");
     }
 }
+
+#[path = "zz_review267/zz_probes.rs"]
+mod zz_review267;
