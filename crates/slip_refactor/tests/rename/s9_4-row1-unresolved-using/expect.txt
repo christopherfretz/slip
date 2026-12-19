@@ -1,0 +1,8 @@
+subjects:
+  9f28e21c seed - rule=yes n::f(int)
+links:
+claims:
+  main.cpp:2:6+1 replace "g" t0 votes=1 none [9f28e21c]
+  main.cpp:3:43+1 unresolved t0 votes=1 none
+  main.cpp:3:46+1 unresolved t0 votes=1 none
+changed:

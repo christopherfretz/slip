@@ -58,8 +58,9 @@ usage: cargo xtask corpus list
        cargo xtask corpus status <name>
        cargo xtask corpus path <name> [--db]
        cargo xtask corpus rename <name> --from <name> --to <identifier> [--kind <k>]
-               [--owned <path>]… [--expect <state>] [--accept] [--build] [--skip-census]
-               [-j <n>] [--slip <path>]
+               [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+               [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
+               [--skip-census] [-j <n>] [--slip <path>]
        cargo xtask corpus survey <name> [--rung <n>] [--from <name>] [--to <name>]
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unlisted-readonly] [--policy <file>] [--only <substring>]… [--limit <n>]
@@ -135,6 +136,62 @@ impl Layout {
     fn partial(&self) -> PathBuf {
         self.dir.join("src.partial")
     }
+}
+
+/// Resolved `(owned, readonly, rebuilt)` directory lists for a corpus command.
+pub type ResolvedOwnership = (Vec<PathBuf>, Vec<PathBuf>, Vec<PathBuf>);
+
+/// Default `--owned` policy when the caller passes no `--owned`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultOwned<'a> {
+    /// Whole source tree (`layout.src`), as `corpus rename` uses.
+    SourceDir,
+    /// Corpus-relative default paths (`corpus migrate` on `llvm`); empty errors.
+    Paths(&'a [&'a str]),
+}
+
+/// Resolves `--owned`, `--readonly` and `--rebuilt` for `corpus` under `layout`.
+///
+/// Relative paths resolve against `layout.dir`. When `owned` is empty,
+/// `default_owned` supplies it (and `readonly`, if also empty, takes
+/// `default_readonly`). When `rebuilt` is empty, `layout.build` is added iff it
+/// is an existing directory.
+pub fn resolve_ownership(
+    corpus: &str,
+    layout: &Layout,
+    owned: &[PathBuf],
+    readonly: &[PathBuf],
+    rebuilt: &[PathBuf],
+    default_owned: DefaultOwned<'_>,
+    default_readonly: &[&str],
+) -> Result<ResolvedOwnership, String> {
+    let resolve = |p: &Path| {
+        if p.is_absolute() { p.to_path_buf() } else { layout.dir.join(p) }
+    };
+    let resolved_owned: Vec<PathBuf> = if owned.is_empty() {
+        match default_owned {
+            DefaultOwned::SourceDir => vec![layout.src.clone()],
+            DefaultOwned::Paths([]) => {
+                return Err(format!("corpus `{corpus}` needs at least one `--owned <path>`"));
+            }
+            DefaultOwned::Paths(defaults) => {
+                defaults.iter().map(|s| resolve(Path::new(s))).collect()
+            }
+        }
+    } else {
+        owned.iter().map(|p| resolve(p)).collect()
+    };
+    let resolved_readonly: Vec<PathBuf> = if readonly.is_empty() && owned.is_empty() {
+        default_readonly.iter().map(|s| resolve(Path::new(s))).collect()
+    } else {
+        readonly.iter().map(|p| resolve(p)).collect()
+    };
+    let resolved_rebuilt: Vec<PathBuf> = if rebuilt.is_empty() {
+        if layout.build.is_dir() { vec![layout.build.clone()] } else { Vec::new() }
+    } else {
+        rebuilt.iter().map(|p| resolve(p)).collect()
+    };
+    Ok((resolved_owned, resolved_readonly, resolved_rebuilt))
 }
 
 /// The message for a tool that is not on `PATH`.

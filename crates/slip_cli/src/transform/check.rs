@@ -239,13 +239,16 @@ pub fn gets_job(ok: bool, has_rules: bool, read_overlay: bool) -> bool {
 /// the phase. A verdict is believed only against the one whose content id
 /// it names as its `pre` (verify.md §9.3, WP-114); the shard of that one
 /// read goes with it, and the report decides Rule U from it (verify.md
-/// §5.5, edits.md §8.2).
+/// §5.5, edits.md §8.2). With the run's diagnostic `sidecars`, a
+/// `not_parsed` observer's first error point is recorded for the
+/// `not_parsed at residue` line (edits.md §10.5).
 fn add_jobbed(
     input: &CheckInput<'_>,
     report: &mut Report,
     ownership_fold: &mut OwnershipFolder<'_>,
     i: usize,
     last: &HashMap<Digest, Option<Digest>>,
+    sidecars: Option<&verify_cmd::Sidecars<'_>>,
 ) -> Result<(), CommandError> {
     let store = input.store;
     let (o, position) = (&input.plan.observers[i], i as u64);
@@ -270,6 +273,11 @@ fn add_jobbed(
             pre.as_deref(),
         )
         .map_err(|e| CommandError::Input(format!("check: {e}")))?;
+    if let (Some(sidecars), Some(shard)) = (sidecars, &shard)
+        && let Some(diagnostics) = sidecars.read(last, &o.id, shard)
+    {
+        report.record_first_error_point(position, shard, &diagnostics);
+    }
     report.directory_at(position, &o.command.directory);
     Ok(())
 }
@@ -294,6 +302,11 @@ fn verify(
         input.selected.iter().zip(&jobbed).filter(|(_, j)| **j).map(|(&i, _)| i).collect();
     let mut worker = input.worker.clone();
     worker.args.extend(verify_cmd::worker_options(input.findings, input.locate));
+    let diagnostics = verify_cmd::diagnostic_dir(
+        store,
+        &mut worker.args,
+        input.transform.kind == TransformKind::Rename,
+    );
     let extra = JobExtra {
         transform: None,
         post: Some(Post {
@@ -341,7 +354,26 @@ fn verify(
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
     report.identities(pass.identities.clone());
-    let last = verify_cmd::last_shards(&summary.run);
+    fold_verify_observers(input, pass, &jobbed, &summary.run, diagnostics.as_deref(), &mut report)?;
+    record.steps.push(clock.end(run_id(&summary.run_path)));
+    let _ = err.write_all(report.error_lines().as_bytes());
+    if let Some(path) = input.report {
+        verify_cmd::write_report(path, &report.to_json()).map_err(command_error)?;
+    }
+    Ok(Some(report))
+}
+
+fn fold_verify_observers(
+    input: &CheckInput<'_>,
+    pass: &Pass,
+    jobbed: &[bool],
+    run: &slip_model::RunRecord,
+    diagnostics: Option<&Path>,
+    report: &mut Report,
+) -> Result<(), CommandError> {
+    let store = input.store;
+    let last = verify_cmd::last_shards(run);
+    let sidecars = diagnostics.map(|dir| verify_cmd::Sidecars::new(dir, input.plan_id, run));
     let mut ownership_fold = OwnershipFolder::new(store);
     for (k, &i) in input.selected.iter().enumerate() {
         if !pass.ok[k] {
@@ -350,7 +382,7 @@ fn verify(
         }
         let (o, position) = (&input.plan.observers[i], i as u64);
         if jobbed[k] {
-            add_jobbed(input, &mut report, &mut ownership_fold, i, &last)?;
+            add_jobbed(input, report, &mut ownership_fold, i, &last, sidecars.as_ref())?;
         } else {
             match map_shard(store, &input.plan_id, input.round, &o.id)? {
                 Some(map) => report.add_unchanged_at(position, &o.id, &o.main.path, &map),
@@ -359,19 +391,14 @@ fn verify(
         }
     }
     let peak = ownership_fold
-        .finish(&mut report, input.findings as usize, &|pos| {
+        .finish(report, input.findings as usize, &|pos| {
             input.plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(|e| CommandError::Input(format!("check: {e}")))?;
     if report.has_rules() {
         report.set_ownership_counters(peak.counters());
     }
-    record.steps.push(clock.end(run_id(&summary.run_path)));
-    let _ = err.write_all(report.error_lines().as_bytes());
-    if let Some(path) = input.report {
-        verify_cmd::write_report(path, &report.to_json()).map_err(command_error)?;
-    }
-    Ok(Some(report))
+    Ok(())
 }
 
 /// The threads the jobserver gives without waiting, at least one (as

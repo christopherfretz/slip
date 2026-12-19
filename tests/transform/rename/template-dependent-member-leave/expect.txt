@@ -23,3 +23,4 @@ residue: dependent 1, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state not_verified
 residue dependent: a.cpp:2:45
+not_parsed at residue dependent: a.cpp:2:45 (1 command(s); --dependent offer)

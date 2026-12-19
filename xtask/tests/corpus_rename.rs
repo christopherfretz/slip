@@ -3324,3 +3324,72 @@ fn wp283_accept_refuses_a_run_reporting_a_configuration_file() {
         }
     }
 }
+
+/// `corpus rename` shares ownership resolution with `corpus migrate`:
+/// `<corpus>/build` is passed as `--rebuilt` by default (and remapped to
+/// `rename-build` in `back`), and explicit `--readonly`, `--rebuilt`, and
+/// `--dependent` flags resolve relative to `<corpus>/`, forward to `slip rename`,
+/// and remap into the copy/build trees for `back`.
+#[test]
+fn s6_5_ownership_rebuilt_readonly_and_dependent_forwarded() {
+    // 1. Default run: `--rebuilt <corpus>/build` is added automatically and
+    //    remapped to `<corpus>/rename-build` in `back`.
+    let w = World::new("rename-default-rebuilt");
+    w.records(&Run1::of(State::Verified));
+    let (r, out) = w.run(&["--build", "-j", "2"]);
+    assert!(matches!(r, Ok(true)), "{r:?}\n{out}");
+    let log = w.log();
+    let dir = w.dir().display().to_string();
+    let forward = log.lines().find(|l| l.starts_with("rename --from lib::f")).unwrap();
+    let back = log.lines().find(|l| l.starts_with("rename --from lib::h")).unwrap();
+    assert!(forward.contains(&format!("--rebuilt {dir}/build")), "{forward}");
+    assert!(!forward.contains("--dependent"), "{forward}");
+    assert!(back.contains(&format!("--rebuilt {dir}/rename-build")), "{back}");
+    assert!(!back.contains("--dependent"), "{back}");
+
+    // 2. Explicit `--readonly`, `--rebuilt`, and `--dependent`: relative paths
+    //    resolve under `<corpus>/` (matching `corpus migrate`) and remap in `back`.
+    let w2 = World::new("rename-explicit-ownership");
+    w2.records(&Run1::of(State::Verified));
+    std::fs::create_dir_all(w2.src.join("third_party")).unwrap();
+    std::fs::create_dir_all(w2.dir().join("build/gen")).unwrap();
+    let ext_ro = w2.f.path("external-ro");
+    std::fs::create_dir_all(&ext_ro).unwrap();
+    let (r2, out2) = w2.run(&[
+        "--readonly",
+        "src/third_party",
+        "--readonly",
+        ext_ro.to_str().unwrap(),
+        "--rebuilt",
+        "build/gen",
+        "--dependent",
+        "leave",
+        "--build",
+        "-j",
+        "2",
+    ]);
+    assert!(matches!(r2, Ok(true)), "{r2:?}\n{out2}");
+    let log2 = w2.log();
+    let dir2 = w2.dir().display().to_string();
+    let forward2 = log2.lines().find(|l| l.starts_with("rename --from lib::f")).unwrap();
+    let back2 = log2.lines().find(|l| l.starts_with("rename --from lib::h")).unwrap();
+    assert!(forward2.contains(&format!("--readonly {dir2}/src/third_party")), "{forward2}");
+    assert!(forward2.contains(&format!("--readonly {}", ext_ro.display())), "{forward2}");
+    assert!(forward2.contains(&format!("--rebuilt {dir2}/build/gen")), "{forward2}");
+    assert!(forward2.contains("--dependent leave"), "{forward2}");
+    assert!(back2.contains(&format!("--readonly {dir2}/rename-copy/third_party")), "{back2}");
+    assert!(back2.contains(&format!("--readonly {}", ext_ro.display())), "{back2}");
+    assert!(back2.contains(&format!("--rebuilt {dir2}/rename-build/gen")), "{back2}");
+    assert!(back2.contains("--dependent leave"), "{back2}");
+
+    // 3. Invalid and duplicate `--dependent` are usage errors before slip runs.
+    let w3 = World::new("rename-bad-dependent");
+    w3.records(&Run1::of(State::Verified));
+    for bad in
+        [&["--dependent", "bogus"][..], &["--dependent", "offer", "--dependent", "leave"][..]]
+    {
+        let (res, _) = w3.run(bad);
+        assert!(matches!(res, Err(Failure::Usage(_))), "{bad:?}: {res:?}");
+    }
+    assert!(w3.log().is_empty());
+}

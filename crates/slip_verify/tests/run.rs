@@ -26,6 +26,8 @@ use slip_verify::run::{Header, MapShard, Report, RunVerdict, State, run_verdict,
 
 #[path = "run/acceptance.rs"]
 mod acceptance;
+#[path = "run/first_error.rs"]
+mod first_error;
 #[path = "run/migration.rs"]
 mod migration;
 #[path = "run/residue.rs"]

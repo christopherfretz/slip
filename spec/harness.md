@@ -1637,15 +1637,21 @@ nothing observable is turned off per test with `oracle: no-mutation
 
 ```
 cargo xtask corpus rename <corpus> --from <name> --to <identifier> [--kind <k>]
-        [--owned <path>]… [--expect <state>] [--accept] [--build] [--test <binary>]…
-        [--skip-census] [-j <n>] [--slip <path>]
+        [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
+        [--dependent offer|refuse|leave] [--expect <state>] [--accept] [--build]
+        [--test <binary>]… [--skip-census] [-j <n>] [--slip <path>]
 ```
 
 runs `slip rename` over the corpus's database (§8) with a store under the
 corpus's build directory, `--allow-unparsed`, `--allow-residue`, and
 `--candidate-patch` (`spec/edits.md` §8.6: the patch whatever the state,
 its first line saying whether the result is accepted; never `--write`:
-the corpus's source tree is shared and stays as fetched). `--owned` defaults to the corpus's source directory. It then
+the corpus's source tree is shared and stays as fetched). Ownership resolution is shared with `corpus migrate` (§6.6):
+relative `--owned`, `--readonly` and `--rebuilt` paths resolve against the
+corpus directory, `--owned` defaults to the corpus's source directory `src/`,
+and `--rebuilt` defaults to the corpus's build tree `build/` when that
+directory exists (so generated files in the build tree are marked rebuilt).
+`--dependent` forwards to `slip rename` (whose default is `offer`). It then
 checks, in order:
 
 1. **coverage**: every database entry excluded by the plan matches the
