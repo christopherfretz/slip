@@ -1980,3 +1980,129 @@ fn rule_u_a_position_twice() {
     let post = common::with_named(&run.verified(0x11));
     r.add_unchanged_with_job_at(0, &d(0x11), b"/m/b.cc", Some(&post), common::MAP_OK, &pre);
 }
+
+// §5.5 Rule U, round 1 of review: an observer Rule U makes `unchanged`
+// keeps that state under `--strict-names`: its job's `names_changed` note
+// is folded for information (the run's notes count it) and is no finding.
+#[test]
+fn rule_u_strict_names_note_is_information_only() {
+    use slip_model::names::{NameNote, NamesEntry};
+    let run = rule_u_run();
+    let mut post = run.verified(0x10);
+    let names = post.names.as_mut().unwrap();
+    names.units = vec![NamesEntry { key: key(1), names: d(0x33) }];
+    names.notes = vec![NameNote { key: key(1), file: b"/s/x.cpp".to_vec(), name: "n1".to_owned() }];
+    for strict in [false, true] {
+        let mut r = report_with(&run, Some(ids(&[])));
+        if strict {
+            r.strict_names();
+        }
+        let post = common::with_named(&post);
+        let pre = pre_shard(0x10, &[]);
+        r.add_unchanged_with_job_at(
+            0,
+            &post.observer,
+            b"/m/a.cc",
+            Some(&post),
+            common::MAP_OK,
+            &pre,
+        );
+        assert_eq!(count(&r, State::Unchanged), 1, "strict {strict}");
+        assert_eq!(count(&r, State::Mismatch), 0, "strict {strict}");
+        assert_eq!(r.verdict(), RunVerdict::Verified, "strict {strict}");
+        assert_eq!(findings_total(&r), r#""findings":{"total":0"#, "strict {strict}");
+        assert_eq!(r.names_changed(), 1, "strict {strict}");
+    }
+}
+
+// The same under `--strict-strings`: a run with a namespace rule over an
+// overlay with spans, the job's accepted pair with `strings` 1.
+#[test]
+fn rule_u_strict_strings_note_is_information_only() {
+    use slip_model::digests::GroupClass;
+    use slip_model::overlay::OverlaySpan;
+    use slip_model::relaxed::{Accepted, frame_digest, pattern_digest, relaxed_digest};
+    let mut o = Overlay { spellings: Vec::new(), ..overlay() };
+    o.files[0].spans = vec![OverlaySpan { pre_lo: 2, pre_hi: 4, post_lo: 2, post_hi: 6 }];
+    let run = Run::new(vec![rule(KeyKind::Namespace, "renamed", "f")], Some(o));
+    let mut post = run.verified(0x10);
+    let frame = frame_digest(b"sp", b"");
+    post.relaxed = Some(vec![Accepted {
+        class: GroupClass::Declared,
+        key: d(0x90),
+        relaxed: relaxed_digest(b"sp", b"", b"sel"),
+        pattern: pattern_digest(GroupClass::Declared, &d(0x90), &frame, &[]),
+        changed: vec![],
+        strings: 1,
+        file: b"/s/x.cpp".to_vec(),
+        name: "n::g()".to_owned(),
+    }]);
+    for strict in [false, true] {
+        let mut r = report_with(&run, Some(ids(&[])));
+        if strict {
+            r.strict_strings();
+        }
+        let post = common::with_named(&post);
+        let pre = pre_shard(0x10, &[]);
+        r.add_unchanged_with_job_at(
+            0,
+            &post.observer,
+            b"/m/a.cc",
+            Some(&post),
+            common::MAP_OK,
+            &pre,
+        );
+        assert_eq!(r.error_lines(), "", "strict {strict}");
+        assert_eq!(count(&r, State::Unchanged), 1, "strict {strict}");
+        assert_eq!(r.verdict(), RunVerdict::Verified, "strict {strict}");
+        assert_eq!(findings_total(&r), r#""findings":{"total":0"#, "strict {strict}");
+        assert_eq!(r.strings_changed(), 1, "strict {strict}");
+    }
+}
+
+// §5.5 Rule U: an observer it makes `unchanged` had a job that compared,
+// and counts as compared for the closed-world check: a run of two plan
+// observers, the other `verified`, with the closed world requested, is
+// complete.
+#[test]
+fn rule_u_counts_as_compared_for_the_closed_world() {
+    let mut run = rule_u_run();
+    run.plan_observers = 2;
+    let mut r = report_with(&run, Some(ids(&[])));
+    r.set_pattern_premise(true, true, false);
+    let post = common::with_named(&run.verified(0x10));
+    let pre = pre_shard(0x10, &[]);
+    r.add_unchanged_with_job_at(0, &post.observer, b"/m/a.cc", Some(&post), common::MAP_OK, &pre);
+    let other = common::with_named(&run.ok(0x11, run.verdict(VerdictKind::Verified), &[0], &[]));
+    r.add_at(1, &other.observer, b"/m/b.cc", Some(&other), common::MAP_OK);
+    assert_eq!(count(&r, State::Unchanged), 1);
+    assert_eq!(count(&r, State::Verified), 1);
+    let json = json::write_compact(&r.to_json()).unwrap();
+    assert!(json.contains(r#""closed_world_effective":true"#), "{json}");
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+}
+
+// §5.5 Rule U, §7.1 exemptions: only the comparison's verdict is replaced,
+// and an `unchanged` observer's verdict uses no exemption: one its job's
+// verdict names is listed with observers 0.
+#[test]
+fn rule_u_adds_no_used_exemption() {
+    let mut run = rule_u_run();
+    run.declared = slip_model::declared::Declared::new(
+        run.declared.rules().rules().to_vec(),
+        vec![key(1)],
+        vec![],
+        vec![],
+    )
+    .unwrap();
+    let mut v = run.verdict(VerdictKind::Verified);
+    v.used = vec![key(1)];
+    let post = run.ok(0x10, v, &[], &[]);
+    let r = rule_u_report(&run, Some(ids(&[])), &post, &pre_shard(0x10, &[]));
+    assert_eq!(count(&r, State::Unchanged), 1);
+    let j = r.to_json();
+    let ex = j.get("exemptions").unwrap().as_array().unwrap();
+    assert_eq!(ex.len(), 1);
+    assert_eq!(ex[0].get("list").unwrap().as_str(), Some("changed"));
+    assert_eq!(ex[0].get("observers").unwrap().as_u64(), Some(0));
+}

@@ -253,6 +253,32 @@ fn rule_u_wrong_twin_an_identical_image_that_keeps_the_old_name_is_stale() {
     assert!(out.has_line("identical: unchanged 3, rule matched 0, walks differ 0"), "{out:?}");
 }
 
+// M-U4 end to end (round 1 of review): `c.cpp` reads no overlay file, so
+// its image is identical by identity, but it changed on disk after the map
+// phase (no edit touches it). Its job does not compare (`unverifiable`), so
+// Rule U does not apply: it keeps that state, its walks are not compared,
+// and the run is incomplete, not verified.
+#[test]
+fn rule_u_an_identical_observer_whose_job_did_not_compare_keeps_its_state() {
+    let t = five("drift", HEADER, UNRELATED_C, UNRELATED_D, UNRELATED_E);
+    let plan = t.plan();
+    let out = t.rename(&plan);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let set = t.edit_set(&out.id("edits"));
+    t.write("src/c.cpp", "int c() { return 7; }\n");
+    let out = t.check(&plan, &set, "same.edts");
+    assert!(out.has_line("state incomplete"), "{out:?}");
+    assert_eq!(
+        out.line("verify: "),
+        Some(
+            "verify: verified 2, unchanged 2, mismatch 0, not_parsed 0, unverifiable 1, \
+             never_parsed 0, failed 0"
+        ),
+        "{out:?}"
+    );
+    assert!(out.has_line("identical: unchanged 2, rule matched 0, walks differ 0"), "{out:?}");
+}
+
 /// The third twin's tree: `f` is inline in the header, and `c.cpp`, which
 /// does not include it, defines an owned inline `renamed` of its own.
 fn third_twin(name: &str) -> Tree {
