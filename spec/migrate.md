@@ -762,7 +762,11 @@ keyless name. `09` §7:
   supplies no opening witness and fails closed. WP-255: before refusing,
   U1 reads Kiln's witnesses of the directive (kind 21 `witnesses`, Kiln
   `spec/ast.md` §18.16.7). When the movers' view precedes the directive
-  and, in every observer, Kiln's list is exact and every declaration it
+  (a moving direct member of the nominee is declared before it, or, WP-266,
+  a moving member below the nominee is, with no stayer below it in the
+  nested sample and that sample whole or no stayer declared below the
+  nominee corpus-wide: the mover's opening of the nominee precedes the
+  directive) and, in every observer, Kiln's list is exact and every declaration it
   found through the directive is on the movers' side under the converged
   stay set (a key that moves; a namespace with a mover and no stayer in
   it or below it), the directive is retargeted: every lookup through it
@@ -779,7 +783,18 @@ keyless name. `09` §7:
   A retargeted directive whose translation unit also declares a stayers'
   part of the nominee names only the movers' part: verify reports it
   (`(the part the rule moves)`), and the publication gate reads its
-  post-image witnesses as below.
+  post-image witnesses as below. WP-266: a stayers' part declared after
+  the directive is read from kind 21's later members (`after_sample`,
+  `has_more_after`, `after_unkeyed`: the members in or below the nominee
+  that Kiln declares after the directive in translation-unit order). When
+  some observer's later member stays or has no key, or its sample is
+  truncated and a stayer is declared in or below the nominee
+  corpus-wide, a directive that reaches a mover is not retargeted, by
+  either rule above: the decision is `refuse_visibility`, with the same
+  subjects. A directive that reaches nothing is still retargeted, and the
+  gate reads it. An empty opening of the old root before the directive
+  (a Kiln-certified stub, requested from Kiln) would let such a directive
+  keep the old nomination as a pair.
 
 The U1 basis decision marks a pair shared when more than one survey
 reading contributes at the directive's physical offset. Identical fact
@@ -1386,7 +1401,8 @@ Owned `using namespace` directives nominating a namespace under `from` (`09`
 transparently through `LinkageSpec` and `Export` declarations; WA2).
 `before_sample` and `before_unkeyed` scan direct members declared before
 the directive. WP-320 separately samples earlier members strictly below
-the nominated namespace. Each sample contains the first eight distinct
+the nominated namespace. WP-266 samples the members in or below it
+declared after the directive (`after_sample`). Each sample contains the first eight distinct
 keys in Kiln's translation-unit order, encoded in ascending key order.
 The separate samples preserve the existing direct mover evidence. The
 unkeyed flags cover earlier declarations outside the bounded key samples
@@ -1396,6 +1412,7 @@ as specified in §2.2.
 DirectivesFact := entries: list<DirectiveEntry>,  non-empty; strictly ascending by (file_offset, unit_pos)
                   before_nested: DirectiveBeforeNested[entries.len()]  one per entry in order
                   witnesses: DirectiveWitnessRecord[entries.len()]  one per entry in order
+                  after: DirectiveAfterMembers[entries.len()]  one per entry in order
 DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   nominated: list<bytes>, reached: list<digest>,
                   reached_unkeyed: bool,
@@ -1403,6 +1420,8 @@ DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   before_unkeyed: bool
 DirectiveBeforeNested := before_nested_sample: list<digest> (<= 8),
                          has_more_before_nested: bool, before_nested_unkeyed: bool
+DirectiveAfterMembers := after_sample: list<digest> (<= 8),
+                         has_more_after: bool, after_unkeyed: bool
 DirectiveScope := namespace(list<bytes>) = 1 | block(end_unit_pos: uv >= unit_pos) = 2
 DirectiveWitnessRecord := exact(keys: list<digest> strictly ascending,
                                 namespaces: list<list<bytes>> strictly ascending, each non-empty,
@@ -1426,9 +1445,9 @@ lookup through the directive found a declaration under `--from`.
 reason's own declaration is not kept). A reason code outside the list
 fails to decode.
 
-*Version rule (WP-192 fix round 1, WP-320, WP-255).* This unreleased fact uses
+*Version rule (WP-192 fix round 1, WP-320, WP-255, WP-266).* This unreleased fact uses
 `FACT_BLOB_FORMAT` 1. The earlier unkeyed flags, the nested-member
-trailer and the witness trailer are required. A blob without any of them
+trailer, the witness trailer and the later-member trailer are required. A blob without any of them
 fails to decode.
 
 #### Kind 22 — `directive_table` (`FACT_KIND_DIRECTIVE_TABLE`)
@@ -2879,11 +2898,16 @@ reaching a moved declaration, and one Kiln cannot answer exactly
 
 1. The edits whose applied spans hold one of its primary error points name the
    subjects to pin, except those already pinned or staying.
-2. With no such subject, the reader is frozen with cause `verify_rejected`:
+2. With no such subject, a reader whose listed direct findings name a unit
+   holding a name P0 kept past a bringer (§11.3, WP-264), not yet a bringer
+   holder, makes that unit one. The next round walks its names as WP-398
+   did: the name is spelled first, and only a refused spelling pins the
+   bringer, through its refusal.
+3. With no subject left, the reader is frozen with cause `verify_rejected`:
    its shards are read as unparsed, so its own unvouched files keep their text.
-3. A reader that is frozen and still rejected was broken through a file it
+4. A reader that is frozen and still rejected was broken through a file it
    shares: the subjects of every edit in the files it read are pinned.
-4. In the last round, a reader not yet frozen is frozen instead of pinned.
+5. In the last round, a reader not yet frozen is frozen instead of pinned.
 
 Verify reads a reader against its unruled pre-image map. A reader with no
 usable pre-image (its pre-image map job published no shard, as on a failure,
@@ -2901,12 +2925,12 @@ again after it. Every other reader is checked as above. A reader that cannot be
 frozen (no main file) leaves no repair. The gate never publishes a reader it
 did not check, and one such reader does not withhold the rest.
 
-Each such round extends the round bound by one. Pins and freezes only grow, so
-the loop ends. When no repair is left, the run stops `verify_rejected` and
-withholds the whole edit set; this is the last resort. The round's
+Each such round extends the round bound by one. Pins, freezes and bringer
+holders only grow, so the loop ends. When no repair is left, the run stops
+`verify_rejected` and withholds the whole edit set; this is the last resort. The round's
 `publication` object reports `checked`, `verify_round`, `rejected` and
-`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added` and
-`frozen_added`. The judge's accepted image (WP-438) is read the same way
+`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
+`frozen_added` and `holders_added` (WP-264). The judge's accepted image (WP-438) is read the same way
 before it is published. One with a rejected reader is repaired by the same
 steps, and its judged sites are deferred, not pinned, so the next judge pass
 offers them again over the repaired basis; when no repair is left, the
@@ -3293,7 +3317,10 @@ then each command's instances in them, streamed one command at a time. The
 summary's `assumptions.a8` gives the closed and refused cuts with reasons,
 the closed and refused groups, the number of records and their bytes, and
 at most 64 records (those read by the most commands), with the number left
-out.
+out. Beside it, the refusal-chain census (`requal-chains.N`,
+`spec/harness.md` §6.6) records, per refused site, what each later
+requalification step answers as if the earlier refusal had admitted, and
+changes no decision.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
@@ -3846,9 +3873,12 @@ for each component c, leader through anchor:
         the route is argument-dependent (Kiln `AdlNamespace { ns }`) and Kiln records bringers of ns (WP-398):
             for each bringer b of ns, c(b) its namespace-scope carrier:
                                               cur := θ(c(b));  need(θ(f))               (no θ(c(b)) → Unseen (placement))
+            a need that fails there, on a selected route, is Dead at a bringer (WP-264)
     the component, by the first rule that matches (RQ-26):
         some route is Unseen                                   → Unseen (the first such route's cause, in Kiln's route order)
         c is a step and two alive routes left different views  → Unseen (step_disagree)
+        c is the anchor, some route is Alive and every Dead
+          route is Dead at a bringer                           → cur unchanged (WP-264)
         some route is Dead                                     → Dead
         c is a step                                            → cur := the alive routes' one view
 need(p):  alive iff p == Out or p == cur;  else Dead
@@ -3869,17 +3899,57 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   nested class's outermost class; a local class's or a lambda's closure type's
   enclosing function or class; an instantiation's template, W4), since a
   class's associated namespace is the innermost namespace enclosing it.
-  Every bringer must hold (a conjunction, stricter than the lookup hold's
-  `adl_ns`, §4). A refusal of the name pins the carriers' units: on the routes
+  A route holds when every bringer does (a conjunction, stricter than the
+  lookup hold's `adl_ns`, §4).
+- **A route dead at a bringer does not kill an anchor another route holds**
+  (WP-264). On the anchor's selected routes, a `need` that fails after a
+  bringer's view is a death at a bringer; when every dead route of the
+  anchor died so and some route is alive, the anchor holds (RQ-26's table
+  above). It is sound because the routes read are the selected declaration's
+  (Kiln §5 K-a): (1) the alive route proves the selected declaration is
+  still found in the image, through the same declarations Kiln recorded
+  (T1, design note 253r2 §2.1); (2) the dead route only takes candidates
+  away: overload resolution's best viable function is better than every
+  other viable candidate ([over.match.best]), so removing candidates other
+  than it cannot change it, and the selected one is not removed, by (1);
+  (3) a candidate the image adds (the moved bringer's namespace in `--to`,
+  a resident or an arrival) is not P0's: it is the judge's, as for every
+  kept name, and `slip verify` compares the callee of every call, so a
+  kept call that selects another function is rejected, never accepted
+  (`wp398_kept_adl_call_resolving_elsewhere_is_seen`). A `--to` resident the
+  moved bringer brings in is that case, so the rule is optimistic and
+  verify settles it. Such a keep is recorded with the unit that holds it.
+  When verify rejects the observer with a finding on that unit, the
+  publication gate makes the unit a **bringer holder** (basis root
+  extension 34) instead of freezing the observer. In a bringer holder the
+  next round walks every name as WP-398 did: a route dead at a bringer
+  kills the anchor. So, in order: (a) the call is spelled as before WP-264
+  and the bringer moves (`wp264_resident_candidate_spelled_after_verify`);
+  (b) only if that spelling is refused (a pasted call, `crossing`) does
+  the refusal pin the bringer (WP-398's pin), and the bringer stays
+  (`wp264_resident_pasted_call_pins_its_bringer`). The set only grows, and
+  the input is verify's finding plus Kiln's recorded routes: Slip decides
+  no lookup.
+  A mover the bringer's new namespace holds was a candidate before too, and
+  lost. A route that died
+  otherwise (a `need` from the holder, a directive, a `Shift`) still kills
+  the anchor, as does a dead route at a step, and so does a dead
+  argument-dependent route of a row that selected nothing (a dependent
+  row): its routes are every candidate's, and (1) does not hold for the
+  one instantiation selects. A call whose selected declaration only the dead
+  route reaches is spelled (`rq_walk_adl_route_from_bringer`; through the pipeline S4 keeps that bringer, `wp264_better_candidate_only_through_bringer_keeps_bringer`).
+  LLVM's `INITIALIZE_PASS_DEPENDENCY(DominatorTreeWrapperPass)` in
+  `SafepointIRVerifier.cpp` is the shape: the pasted call is found through
+  `using namespace llvm;` and through `PassRegistry`; before, `PassRegistry`
+  moving killed the anchor, the pasted name refused `crossing`, and its pin
+  kept `PassRegistry` and every pass initializer with it
+  (`wp264_pass_dependency_kept_while_registry_moves`).
+- A refusal of the name pins the carriers' units: on the routes
   read (§11.9 (1), `shadow_dead`, `step_disagree`, `inline_view`), and with
   the holder and found units for a name that cannot be edited where it is
   written (`crossing`, `pasted`), since staying a moving bringer keeps its
   route. With no bringer recorded the route is read as before: the
-  found declaration alone, from `cur`. The route's other effects on the image
-  (a candidate a moved namespace adds or loses) are not P0's: `slip verify`
-  compares the callee of every call, so a kept call that selects another
-  function is rejected, never accepted
-  (`wp398_kept_adl_call_resolving_elsewhere_is_seen`).
+  found declaration alone, from `cur`.
 - **Placement and view agree.** A found declaration whose θ (§11.2) is `Out`
   while the namespace holding it is under the root, or `S`/`M` while it is
   not, and an alias, directive or shadow whose π parts from its holding

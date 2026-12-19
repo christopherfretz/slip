@@ -65,6 +65,9 @@ fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, Strin
     let mut cmd = proc::program(slip_bin());
     cmd.args(args);
     cmd.env_remove("SLIP_HARNESS");
+    // The refusal-chain census is off unless a test turns it on
+    // (`migrate_run/requal_chains.rs`).
+    cmd.env_remove("SLIP_REQUAL_CENSUS");
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
     }
@@ -2151,22 +2154,40 @@ fn migrate_run_writes_stay_explanation() {
         .collect();
     assert!(entries.windows(2).all(|w| sort_key(&w[0]) < sort_key(&w[1])), "{text}");
     // The round's pins by refusal class sit next to it, well formed and as deterministic.
-    let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
-    // Class lines, then site lines (WP-295, conv-plan-2 §2), then pin lines; the class
-    // and pin lines sorted.
+    assert_pins_explain_well_formed(&root.join("store").join("pins-explain.1"));
+}
+
+/// The lines of a `pins-explain.<round>` (`spec/harness.md` §6.6): class lines, then
+/// site lines (WP-295, conv-plan-2 §2), then pin lines, then adopted lines; all but
+/// the site lines sorted. Each pin line's key has an adopted line.
+fn assert_pins_explain_well_formed(path: &Path) {
+    let pins = fs::read_to_string(path).unwrap();
     let kind = |l: &str| {
         let cols: Vec<&str> = l.split('\t').collect();
         match cols[0] {
             "class" => assert!(cols.len() == 6 && cols[2].starts_with("sites="), "{l}"),
             "site" => assert!(cols.len() == 12 && cols[7].starts_with("pins="), "{l}"),
             "pin" => assert!(cols.len() == 4 && cols[3].starts_with("classes="), "{l}"),
+            "adopted" => assert!(cols.len() == 8 && cols[3].starts_with("source="), "{l}"),
             _ => panic!("{l}"),
         }
-        ["class", "site", "pin"].iter().position(|k| *k == cols[0]).unwrap()
+        ["class", "site", "pin", "adopted"].iter().position(|k| *k == cols[0]).unwrap()
     };
     let lines: Vec<(usize, &str)> = pins.lines().map(|l| (kind(l), l)).collect();
     assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
     assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
+    let pinned: Vec<&str> = pins
+        .lines()
+        .filter(|l| l.starts_with("pin\t"))
+        .map(|l| l.split('\t').nth(1).unwrap())
+        .collect();
+    let mut adopted: Vec<&str> = pins
+        .lines()
+        .filter(|l| l.starts_with("adopted\t"))
+        .map(|l| l.split('\t').nth(1).unwrap())
+        .collect();
+    adopted.dedup();
+    assert_eq!(adopted, pinned, "{pins}");
 }
 
 /// WP-407: a defined free function held by policy (`stay legacy::dead(legacy::P)`)
@@ -2987,6 +3008,9 @@ mod pair_presence;
 #[path = "migrate_run/s2_linkage_identity.rs"]
 mod s2_linkage_identity;
 
+#[path = "migrate_run/wp264_adl_bringer.rs"]
+mod wp264_adl_bringer;
+
 /// M-4 writes one keyed body edit. Overlay verification must observe the
 /// operator at both expansions of that edit.
 #[test]
@@ -3096,3 +3120,9 @@ int use() { return marker() + keep(); }
     assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
     wp343_verified(tag, &report, &patch);
 }
+
+#[path = "migrate_run/pin_adoption.rs"]
+mod pin_adoption;
+
+#[path = "migrate_run/requal_chains.rs"]
+mod requal_chains;
