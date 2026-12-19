@@ -27,6 +27,8 @@ mod visit_built_root;
 mod wp268_attributes;
 #[path = "verify/wp268_neighbours.rs"]
 mod wp268_neighbours;
+#[path = "verify/wp280_closure_swap.rs"]
+mod wp280_closure_swap;
 #[path = "verify/wp291_member_pointer.rs"]
 mod wp291_member_pointer;
 
