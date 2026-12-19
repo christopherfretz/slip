@@ -129,7 +129,7 @@ pub fn map(
 }
 
 /// §3: the request of a rename from `--from`, `--to`, `--kind` and
-/// `--dependent` (not given: the request's default, `leave`), with the
+/// `--dependent` (not given: the request's default, `offer`), with the
 /// ownership of `--owned` and `--readonly` made real paths. `--from` is
 /// split at `::`, a leading `::` ignored (§10.1). A name §3 refuses is a
 /// usage error naming the option, decided before any path is resolved.

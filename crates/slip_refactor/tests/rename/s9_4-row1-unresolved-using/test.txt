@@ -1,0 +1,4 @@
+spec: edits.md §9.4 row 1 (the block-scope dependent using-declarator T::f hides n::f: Kiln's definition-time set is that declarator alone, FOUND_UNRESOLVED_USING without FOUND_DEPENDENT_BASE, so f(x) stays unresolved, not keep); review round 2 F5
+from: n::f
+to: g
+kind: function

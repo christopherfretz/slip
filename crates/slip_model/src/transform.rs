@@ -141,23 +141,18 @@ pub enum TargetKind {
     Variable = 2,
 }
 
-/// What a rename does with a dependent name that an instantiation the
-/// observer made binds to a subject (`spec/edits.md` §3, §9.4; added by
-/// `docs/wp/WP-139.md`, item 4; `leave` and the default by its second
-/// review).
+/// What a rename does with dependent names (`spec/edits.md` §3, §9.4).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Dependent {
-    /// The name is edited when every instantiation of the observer binds
-    /// it to a subject (§9.4 row 2). The run cannot verify such an edit
-    /// until dependent names are compared mapped (its holder differs).
-    Offer = 0,
-    /// The name is refused (`refuse(instantiated)`), for a run whose
-    /// observers are known not to be the program (a library's own tests).
-    Refuse = 1,
-    /// Row 2 is not read: every dependent name is `unresolved` (residue
-    /// `dependent`, §8.4), as before WP-139. The default until dependent
-    /// names are compared mapped.
+    /// Propose dependent sites where the planner has evidence (§9.4 rows 1 and
+    /// 2). The default: the re-parsed post-image decides.
     #[default]
+    Offer = 0,
+    /// Refuse dependent names bound to subjects in instantiations
+    /// (`refuse(instantiated)`), for a run whose observers are known not to be
+    /// the whole program (a library's own tests).
+    Refuse = 1,
+    /// Leave dependent names `unresolved` (residue `dependent`, §8.4).
     Leave = 2,
 }
 
