@@ -1777,8 +1777,7 @@ impl Rename<'_> {
         let c = Check { name: "build", outcome: b.outcome.clone(), wall_ns: ns(t) };
         say(out, &c.line());
         checks.push(c);
-        let judged = (accepted(state), b.build, b.tests);
-        say(out, &candidate::line(judged.0, state.name(), judged.1, judged.2));
+        say(out, &candidate::line(accepted(state), state.name(), b.build, b.tests));
         gate(&mut checks, out, "back", &mut |out| {
             if let Some(why) = &no_image {
                 Outcome::Skipped(why.clone())
