@@ -234,6 +234,46 @@ pub fn gets_job(ok: bool, has_rules: bool, read_overlay: bool) -> bool {
     ok && (has_rules || read_overlay)
 }
 
+/// Plan observer `i`, which had a verify job, into the report: its shard of
+/// this run, and its map shard as the store has it now, read again after
+/// the phase. A verdict is believed only against the one whose content id
+/// it names as its `pre` (verify.md §9.3, WP-114); the shard of that one
+/// read goes with it, and the report decides Rule U from it (verify.md
+/// §5.5, edits.md §8.2).
+fn add_jobbed(
+    input: &CheckInput<'_>,
+    report: &mut Report,
+    ownership_fold: &mut OwnershipFolder<'_>,
+    i: usize,
+    last: &HashMap<Digest, Option<Digest>>,
+) -> Result<(), CommandError> {
+    let store = input.store;
+    let (o, position) = (&input.plan.observers[i], i as u64);
+    let shard = verify_cmd::this_runs_shard(store, &input.plan_id, input.round, o, last)
+        .map_err(command_error)?;
+    let (map, pre) = verify_cmd::map_status_and_shard(
+        store,
+        &input.plan_id,
+        input.round,
+        &o.id,
+        Some(&mut *report),
+    )
+    .map_err(command_error)?;
+    ownership_fold
+        .add_observer_with_pre(
+            report,
+            position,
+            &o.id,
+            &o.main.path,
+            shard.as_ref(),
+            map,
+            pre.as_deref(),
+        )
+        .map_err(|e| CommandError::Input(format!("check: {e}")))?;
+    report.directory_at(position, &o.command.directory);
+    Ok(())
+}
+
 /// The verify phase over the overlay and its report (§8.2, §8.3); `None`
 /// when it was interrupted.
 fn verify(
@@ -310,33 +350,7 @@ fn verify(
         }
         let (o, position) = (&input.plan.observers[i], i as u64);
         if jobbed[k] {
-            let shard = verify_cmd::this_runs_shard(store, &input.plan_id, input.round, o, &last)
-                .map_err(command_error)?;
-            // The map shard as the store has it now, read again after the
-            // phase: a verdict is believed only against the one whose
-            // content id it names as its `pre` (verify.md §9.3, WP-114).
-            // The shard of that one read goes with it: the report decides
-            // Rule U from it (verify.md §5.5, edits.md §8.2).
-            let (map, pre) = verify_cmd::map_status_and_shard(
-                store,
-                &input.plan_id,
-                input.round,
-                &o.id,
-                Some(&mut report),
-            )
-            .map_err(command_error)?;
-            ownership_fold
-                .add_observer_with_pre(
-                    &mut report,
-                    position,
-                    &o.id,
-                    &o.main.path,
-                    shard.as_ref(),
-                    map,
-                    pre.as_deref(),
-                )
-                .map_err(|e| CommandError::Input(format!("check: {e}")))?;
-            report.directory_at(position, &o.command.directory);
+            add_jobbed(input, &mut report, &mut ownership_fold, i, &last)?;
         } else {
             match map_shard(store, &input.plan_id, input.round, &o.id)? {
                 Some(map) => report.add_unchanged_at(position, &o.id, &o.main.path, &map),
