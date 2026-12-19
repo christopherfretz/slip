@@ -374,7 +374,104 @@ gate breaks the invariant on a fixture).
 Behaviour change to note: a site blamed by several readers in one gate now
 steps once (one rung), not once per reader.
 
-## STATUS (next head)
+## STATUS (head after b073d1d95: obligation feedback, keyless using anchor)
+
+PAUSED (coordinator reordered work) at the "WIP WP-277 (paused)" commit.
+Code for all five items is written and builds (`slip` binary only); NO
+tests written yet, NO mutants, fmt only (no lint, clippy or suites).
+Order of the brief: (1c), (1b), (4), (2), (3).
+
+### Done (code)
+
+- **(1c) obligation feedback.** slip_verify
+  `Report::migration_spelling_failures` (run/migration.rs): by reader, the
+  obligations its accepted `spellings` section failed, each at its place
+  (a spelling's `lo`, a head member's carrier end - 1) with its key; every
+  failure the fold counts, candidate slot or not (the final verify's
+  `run_wide_failure` counts them all). publication.rs `verdict_of`: those
+  readers join `rejected` (out of `nomination_only`); `Rejection::spellings`
+  holds the places; message `spelling <key> denotes_other` when verify gave
+  none. `Rejection::by_spelling` (no error 0, a failed obligation);
+  `gate_points` adds the places (forcing: only when no error 0).
+  blame.rs: `first_places` returns the obligation places for such a reader;
+  new `Blame::Spelling` (summary `blamed_by.by = spelling_obligation`);
+  `ReaderRepair::blamed_from = "spelling"` (`publication::SPELLING`);
+  new count `readers_blamed_from_spelling` (round file, summary rounds,
+  summary total). The judge's accepted image goes through the same
+  `verdict_of`, so the unforced path pins too.
+- **(1b) keyless anchor.** spell.rs `anchor_piece` + `names_overload_set`:
+  a `UsingDecl` row whose enclosing `Using` names more than one target
+  (Kiln `Ast::using_named`) or a function / function template target gets
+  `Piece::Identifier { key: None }`. The function clause is needed: in the
+  Hashing.h shape the reader that does not include the APInt header sees
+  ONE target (the template), so a "more than one target" test alone leaves
+  that reader keyed and the site still divergent.
+- **(4)** `forced_json` (round file): `refusals_by_rung`,
+  `frozen_with_forced_left` (also `no_verdict_reasons`,
+  `readers_blamed_from_spelling`).
+- **(2)** `Verdict::reasons` (unverified, not rejected readers' reason
+  names, forcing only); `publication::forced_unverified_reasons` and
+  `forced_reading` (verdicts + reasons, type `ForcedReading`); per site
+  `unverified_reasons` ({reason: readers, readers: n}, null unless no
+  verdict); per round `no_verdict_reasons` (reason -> sites).
+- **(3)** `RoundSummary::unforced_error`: round file `unforced_fold_error`
+  (present only on error), summary rounds `unforced_fold_error` (null).
+
+### Fixture results so far (local scratch fixtures, not in the repo)
+
+- inv1 with (1c) only (1b disabled by a temporary switch, since removed):
+  forced: r1 site `divergent` refuted, `blamed_from: spelling` (b.cpp),
+  step 1; r2 both readers parse-fail at the kept `::legacy::hash_value`,
+  step 2; r3 judge path, its image rejects both readers by spelling, 3 pins;
+  r4 accepted. Final harness verify: verified 2, run_wide_failure false.
+  Unforced: r1 judge image rejected by spelling, 3 pins; r2 accepted, final
+  verify verified. => (1c) closes the loop on both paths (site pinned).
+- inv1 with (1b): forced, 1 round, accepted, `using ::acme::hash_value;`
+  written (site moved), final verify verified, no failed obligation.
+- NOT yet run: inv1 unforced with (1b); inv2 on/off with (1b) (expect the
+  set still refuted by a `changed` finding); inv3.
+- inv3 (new, for a permanent (1c) test that (1b) does not dissolve): the
+  same divergence with no using-declaration: `extra.h` declares
+  `legacy::pick(int)`; `pick.h` declares `pick(long)` and a template whose
+  body calls `legacy::pick(1)`; a.cpp includes extra.h then pick.h, b.cpp
+  only pick.h (each reader's anchor key differs). clang accepts both. Not
+  yet run through slip.
+
+### Next concrete steps
+
+1. Rebuild `slip` (`cargo build -p slip_cli --bin slip`), run inv1 unforced,
+   inv2 forced/unforced, inv3 forced/unforced (fixture run script: migrate
+   run, then parse into a clean store + overlay + `slip verify` rounds 1, 2
+   with `--harness-selection`).
+2. Permanent tests in `crates/slip_cli/tests/migrate_run/wp277_forced.rs`
+   (need a migrate run with `--declared` plus a final verify helper, cf.
+   `s2_linkage_identity.rs` `run_verify_report`): inv3 forced+unforced
+   (1c: site refuted/pinned, `blamed_from: spelling`, final verify
+   run_wide_failure false); inv1 forced (1b: one round, site moved, no
+   failed obligation); inv2 forced (set still refuted by `changed`). Unit
+   tests: verify accessor (slip_verify), `verdict_of`/`repairs` with a
+   spelling rejection (publication.rs), blame by spelling (blame.rs),
+   anchor keyless (slip_refactor, if a unit harness exists), round-file
+   fields (4)(2)(3).
+3. Mutants (hand, apply/run/revert): accessor returns empty; `verdict_of`
+   ignores spellings; `first_places` ignores spellings; `names_overload_set`
+   false; function clause dropped (inv1 should fail); round-file fields
+   dropped.
+4. (1b) handback: what still catches a changed set (inv2: the `changed`
+   finding, which unit key) and Kiln's record of a using-declaration's
+   targets (`Ast::using_shadows` / `using_named`, the `Using` as the row's
+   `enclosing`; slip already reads it in `survey_owned_refs.rs`
+   `record_using`; check spec/migrate.md kind 29 `owned_refs`).
+5. fmt, xtask lint, clippy -D warnings, suites (slip_cli all, slip_verify,
+   slip_kiln, slip_model, slip_reduce, slip_refactor, slip_digest), push,
+   freeze, report.
+
+Open question for the coordinator: (1c) rejects on candidate-only slot
+failures too (the final verify fails the run on them); before, D-1 left
+those to its site answers. On inv1 unforced this turns the judge's
+confirmed join into 3 pins. Expect unforced-path numbers to move on the hub.
+
+## STATUS (previous head, b073d1d95)
 
 FROZEN at the commit that adds this line (the branch head; it changes
 nothing but this section). Code head 7f5e1d867d (the round-1 freeze fix).

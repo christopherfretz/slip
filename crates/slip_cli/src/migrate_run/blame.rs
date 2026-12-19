@@ -31,6 +31,10 @@ pub(super) enum Blame {
     /// An error point of `observer`'s post-image parse: the overlay file's
     /// path and the post-image byte offset.
     Error { observer: Digest, path: Vec<u8>, offset: u64 },
+    /// WP-277 (1c): a spelling obligation `observer` failed (its post-image
+    /// parsed): the overlay file's path and the obligation's post-image
+    /// place.
+    Spelling { observer: Digest, path: Vec<u8>, offset: u64 },
     /// A finding of `observer` on the unit `key`, of `kind`.
     Finding { observer: Digest, kind: &'static str, key: Digest },
     /// No point or finding named a site: every forced site of the files
@@ -120,7 +124,13 @@ pub(super) fn meets((a_lo, a_hi): (u64, u64), (b_lo, b_hi): (u64, u64)) -> bool 
 /// expansion sites it came through (innermost first), then its caret; none
 /// when error 0 has no place in the image (a caret dropped, outside the
 /// parse's inputs, or an index not known). Later errors never count.
+/// WP-277 (1c): a reader whose post-image parsed and failed a spelling
+/// obligation ([`Rejection::by_spelling`]) is placed at the obligations it
+/// failed, in their order.
 pub(super) fn first_places(rejection: &Rejection) -> Vec<&CaretPlace> {
+    if rejection.by_spelling() {
+        return rejection.spellings.iter().collect();
+    }
     let Some(first) = rejection.first_error() else { return Vec::new() };
     let mut out: Vec<&CaretPlace> = Vec::new();
     let places = first.spelling.iter().chain(&first.expansions).chain(&first.caret);
@@ -248,10 +258,16 @@ pub(super) fn reader(
             })
     };
     let point = points.iter().find(|p| holds(p)).or(points.last());
+    let by_spelling = rejection.by_spelling();
     let at_point = |path: &[u8], range: (u64, u64)| {
-        point
-            .filter(|(p, r, _)| p.as_slice() == path && meets(range, *r))
-            .map(|(p, _, offset)| Blame::Error { observer, path: p.clone(), offset: *offset })
+        point.filter(|(p, r, _)| p.as_slice() == path && meets(range, *r)).map(|(p, _, offset)| {
+            let (path, offset) = (p.clone(), *offset);
+            if by_spelling {
+                Blame::Spelling { observer, path, offset }
+            } else {
+                Blame::Error { observer, path, offset }
+            }
+        })
     };
     let named = |keys: &mut dyn Iterator<Item = &Digest>| {
         for key in keys {

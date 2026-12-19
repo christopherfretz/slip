@@ -557,6 +557,35 @@ impl Report {
             .collect()
     }
 
+    /// WP-277 (1c): by reader, the spelling obligations its accepted
+    /// `spellings` section failed (§10.4: the name at the obligation answers
+    /// another entity in that reader), in the obligations' order, each with
+    /// its place in the image and its key. The place is the obligation's
+    /// start (a spelling) or the last byte of its anchor's carrier (a head
+    /// obligation's member). Every failure the run's fold counts, candidate
+    /// slot or not: the final verify fails the run on any of them
+    /// ([`Report::run_wide_failure`]). Readers with no failure are absent.
+    pub fn migration_spelling_failures(&self) -> BTreeMap<Digest, Vec<(CaretPlace, Digest)>> {
+        let Some(overlay) = self.overlay.as_deref() else { return BTreeMap::new() };
+        let mut out: BTreeMap<Digest, Vec<(CaretPlace, Digest)>> = BTreeMap::new();
+        for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
+            let Some(section) = &row.spellings else { continue };
+            for failed in &section.failed {
+                let Ok(index) = usize::try_from(failed.index) else { continue };
+                let Some(at) = overlay.overlay.obligation(index) else { continue };
+                let (file, offset) = match at {
+                    slip_model::overlay::ObligationAt::Spelled(s) => (s.file, s.lo),
+                    slip_model::overlay::ObligationAt::Head(h, _) => {
+                        (h.file, h.hi.saturating_sub(1))
+                    }
+                };
+                let Ok(file) = usize::try_from(file) else { continue };
+                out.entry(row.id).or_default().push((CaretPlace::Image(file, offset), at.key()));
+            }
+        }
+        out
+    }
+
     /// The overlay files each reader read with its bound post-image content.
     pub fn migration_post_files(&self) -> BTreeMap<Digest, BTreeSet<usize>> {
         self.migration_observers

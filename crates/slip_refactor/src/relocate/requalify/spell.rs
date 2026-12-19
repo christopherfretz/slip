@@ -1297,6 +1297,12 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
         r.entity.and_then(|e| keys.key_id(slip_kiln::written::origin(ask.unit, e)).ok())
     };
     if let Some(sym) = name.as_ident() {
+        // WP-277 (1b): the declarator of a using-declaration that names an
+        // overload set has no one entity to key: its row's entity is the
+        // first target this reader saw, and the set (Kiln's shadows of the
+        // using-declaration) can differ by reader. Its anchor is written
+        // unkeyed; the digest comparison carries what the set denotes.
+        let key = key.filter(|_| !names_overload_set(ast, r));
         let text = ast.symbols().as_str(sym).as_bytes().to_vec();
         let (file, lo, hi) = ask.site;
         let (f, l, h) = if ask.tier == Tier::MacroBody {
@@ -1338,6 +1344,25 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     let lo = operator_anchor(ask, r, text.as_bytes())?;
     let piece = Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() };
     Ok(AnchorPiece { piece, lo })
+}
+
+/// WP-277 (1b): whether `row` is the declarator of a using-declaration
+/// (Kiln makes the `Using` its enclosing declaration) that names an
+/// overload set: more than one target among its shadows, or a function or
+/// function template (whose set another reader may see with more members).
+fn names_overload_set(ast: &Ast, row: &WrittenRef) -> bool {
+    let Some(using) = row.enclosing.filter(|_| row.role == RefRole::UsingDecl) else {
+        return false;
+    };
+    if ast.decls.get(using).kind() != DeclKind::Using {
+        return false;
+    }
+    let targets = ast.using_named(using);
+    targets.len() > 1
+        || ast.using_named(using).any(|named| {
+            let kind = ast.decls.get(named.target).kind();
+            kind.is_function() || kind == DeclKind::FunctionTemplate
+        })
 }
 
 /// Copy the compiler's terminal span verbatim. Spelling and placement are

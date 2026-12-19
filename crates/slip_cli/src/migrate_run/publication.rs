@@ -114,6 +114,11 @@ pub(super) struct Verdict {
     /// proposals are on.
     pub reads: BTreeMap<Digest, BTreeSet<usize>>,
     pub verified: BTreeSet<Digest>,
+    /// WP-277 (2): the reasons verify gave each checked reader it left
+    /// unverified and the gate did not reject (`MigrationVerdict::reasons`,
+    /// by name), for the forced sites with no verdict
+    /// ([`forced_unverified_reasons`]). Empty unless forced proposals are on.
+    pub reasons: BTreeMap<Digest, BTreeSet<&'static str>>,
     /// WP-277: verify's post-image parses (one per reader read) and their
     /// second parses (`verify.reparsed`).
     pub parses: (u64, u64),
@@ -143,6 +148,10 @@ pub(super) struct Rejection {
     /// physical place and spelling as fields), placed in the image or not;
     /// `None` when not known. Kept under forced proposals only.
     pub first_record: Option<slip_model::FirstErrorRecord>,
+    /// WP-277 (1c): the places of the spelling obligations it failed, in the
+    /// obligations' order ([`Report::migration_spelling_failures`]): each a
+    /// refutation of the edit there, as an error point is.
+    pub spellings: Vec<CaretPlace>,
 }
 
 impl Rejection {
@@ -152,21 +161,35 @@ impl Rejection {
         self.points.iter().find(|caret| caret.index == Some(0))
     }
 
+    /// WP-277 (1c): whether its refutation is placed by the spelling
+    /// obligations it failed: it has no error 0 (its post-image parsed) and
+    /// failed one.
+    pub fn by_spelling(&self) -> bool {
+        self.first_error().is_none() && !self.spellings.is_empty()
+    }
+
     /// The points the gate reads, as `(overlay file index, post offset)`:
     /// under forced proposals error 0's caret in an overlay file only (a
-    /// later error is most often its consequence), else every written caret.
+    /// later error is most often its consequence), else every written caret;
+    /// and the places of the spelling obligations it failed (under forced
+    /// proposals only when it has no error 0).
     pub fn gate_points(&self, forcing: bool) -> Vec<(usize, u64)> {
         let image = |place: &Option<CaretPlace>| match place {
             Some(CaretPlace::Image(file, offset)) => Some((*file, *offset)),
             _ => None,
         };
+        let spellings = self.spellings.iter().filter_map(|place| image(&Some(place.clone())));
         if forcing {
+            if self.by_spelling() {
+                return spellings.collect();
+            }
             return self.first_error().and_then(|first| image(&first.caret)).into_iter().collect();
         }
         self.points
             .iter()
             .filter(|caret| caret.spelling == caret.caret)
             .filter_map(|caret| image(&caret.caret))
+            .chain(spellings)
             .collect()
     }
 }
@@ -266,6 +289,12 @@ pub(super) fn verdict_of(
     no_pre_image: BTreeSet<Digest>,
 ) -> Verdict {
     let mut definite = report.migration_definite_rejections();
+    // WP-277 (1c): a failed spelling obligation rejects the readers that
+    // failed it, at the obligation's place: the final verify fails the run
+    // on it, so the gate takes it back as a refutation of the edit there.
+    let mut spellings = report.migration_spelling_failures();
+    definite.rejected.extend(spellings.keys().copied());
+    definite.nomination_only.retain(|observer| !spellings.contains_key(observer));
     definite.rejected.retain(|observer| !no_pre_image.contains(observer));
     definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
     let mut points = report.migration_error_points();
@@ -286,13 +315,21 @@ pub(super) fn verdict_of(
         .rejected
         .iter()
         .map(|&observer| {
+            let failed = spellings.remove(&observer).unwrap_or_default();
+            let mut message = messages.remove(&observer).unwrap_or_default();
+            if forcing && message.is_empty() {
+                if let Some((_, key)) = failed.first() {
+                    message = format!("spelling {key} denotes_other");
+                }
+            }
             let rejection = Rejection {
                 points: points.remove(&observer).unwrap_or_default(),
                 files: files.remove(&observer).unwrap_or_default(),
                 units: units.remove(&observer).unwrap_or_default(),
                 findings: findings.remove(&observer).unwrap_or_default(),
-                message: messages.remove(&observer).unwrap_or_default(),
+                message,
                 first_record: records.remove(&observer),
+                spellings: failed.into_iter().map(|(place, _)| place).collect(),
             };
             (observer, rejection)
         })
@@ -313,6 +350,15 @@ pub(super) fn verdict_of(
         .filter(|row| !no_pre_image.contains(&row.observer))
         .map(|row| row.observer)
         .collect();
+    let reasons = checked
+        .observers
+        .iter()
+        .filter(|_| forcing)
+        .filter(|row| row.tier == MigrationTier::Unverified)
+        .filter(|row| !rejected.contains_key(&row.observer))
+        .filter(|row| !no_pre_image.contains(&row.observer))
+        .map(|row| (row.observer, row.reasons.iter().map(|r| r.name()).collect()))
+        .collect();
     Verdict {
         checked: true,
         verify_round: round,
@@ -323,6 +369,7 @@ pub(super) fn verdict_of(
         unverified,
         reads,
         verified,
+        reasons,
         parses: report.parses(),
         completeness: report.migration_parse_completeness(),
         cut_inputs: report.migration_cut_inputs(),
@@ -370,6 +417,52 @@ pub(super) fn forced_verdicts(
     out
 }
 
+/// WP-277 (2): for each forced site with no verdict in `verdicts`
+/// ([`forced_verdicts`] slot 2), the readers of its file in `verdict`
+/// (checked, not rejected, not verified) by the reasons verify left them
+/// unverified: each reason with the number of those readers that have it,
+/// and `readers` the number of them. A site whose file no checked reader
+/// read has `readers` 0 and no reason.
+pub(super) fn forced_unverified_reasons(
+    overlay: &Overlay,
+    verdict: &Verdict,
+    verdicts: &BTreeMap<super::ForcedKey, usize>,
+) -> BTreeMap<super::ForcedKey, BTreeMap<&'static str, u64>> {
+    let index: BTreeMap<&[u8], usize> =
+        overlay.files.iter().enumerate().map(|(i, f)| (f.path.as_slice(), i)).collect();
+    let mut out = BTreeMap::new();
+    for (site, _) in verdicts.iter().filter(|(_, slot)| **slot == 2) {
+        let mut counts: BTreeMap<&'static str, u64> = BTreeMap::from([("readers", 0)]);
+        if let Some(file) = index.get(site.0.as_slice()) {
+            for (observer, read) in &verdict.reads {
+                let Some(reasons) = verdict.reasons.get(observer) else { continue };
+                if !read.contains(file) {
+                    continue;
+                }
+                *counts.entry("readers").or_default() += 1;
+                for reason in reasons {
+                    *counts.entry(reason).or_default() += 1;
+                }
+            }
+        }
+        out.insert(site.clone(), counts);
+    }
+    out
+}
+
+/// WP-277: the forced sites' verdicts ([`forced_verdicts`]) with the
+/// unverified reasons of the readers of those with none
+/// ([`forced_unverified_reasons`]).
+pub(super) fn forced_reading(
+    set: &EditSet,
+    overlay: &Overlay,
+    verdict: &Verdict,
+) -> super::ForcedReading {
+    let verdicts = forced_verdicts(set, overlay, verdict);
+    let reasons = forced_unverified_reasons(overlay, verdict, &verdicts);
+    (verdicts, reasons)
+}
+
 /// What one gate does about its rejected readers.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Repairs {
@@ -415,6 +508,10 @@ pub(super) struct Repairs {
 /// parse and its error 0 has no place in the image.
 pub(super) const UNPLACED: &str = "first_error_unplaced";
 
+/// WP-277 (1c): a rejected reader's `blamed_from` when a spelling
+/// obligation it failed placed its refutation.
+pub(super) const SPELLING: &str = "spelling";
+
 /// A forced site: its file's path and its pre-image range.
 pub(super) type SiteKey = (Vec<u8>, u64, u64);
 
@@ -425,9 +522,11 @@ pub(super) type SiteLadder = BTreeMap<SiteKey, Rung>;
 /// frozen if it was.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ReaderRepair {
-    /// `first_error` (a forced site holds error 0), `finding` (a finding
-    /// names a forced site's subject), `file` (error 0 is placed, no forced
-    /// site holds it: the forced sites of its files step down), or `none`.
+    /// `first_error` (a forced site holds error 0), `spelling` (a forced
+    /// site or an edit holds a spelling obligation it failed), `finding` (a
+    /// finding names a forced site's subject), `file` (error 0 is placed, no
+    /// forced site holds it: the forced sites of its files step down), or
+    /// `none`.
     pub blamed_from: &'static str,
     /// `first_error_unplaced` when the reader's post-image did not parse and
     /// its error 0 has no place in the image.
@@ -570,11 +669,16 @@ pub(super) fn repairs(
             // the edits there pin their subjects (the gate's ordinary repair).
             let blamed = blame.blamed();
             if blamed {
+                let point = |b: &Blame| matches!(b, Blame::Error { .. } | Blame::Spelling { .. });
                 let mut by = blame.places.values().filter_map(|p| p.by.as_ref());
-                let by_point = by.any(|b| matches!(b, Blame::Error { .. }))
-                    || blame.checks.values().flatten().any(|b| matches!(b, Blame::Error { .. }))
-                    || blame.ordinary.iter().any(|(_, b)| matches!(b, Blame::Error { .. }));
-                record.blamed_from = if by_point { "first_error" } else { "finding" };
+                let by_point = by.any(point)
+                    || blame.checks.values().flatten().any(point)
+                    || blame.ordinary.iter().any(|(_, b)| point(b));
+                record.blamed_from = match (by_point, rejection.by_spelling()) {
+                    (true, true) => SPELLING,
+                    (true, false) => "first_error",
+                    (false, _) => "finding",
+                };
                 let (under, taken) = blamed_pins(set, &blame, given, settled, &mut out);
                 if taken || !under.is_empty() {
                     out.pins.extend(under);
@@ -651,7 +755,7 @@ pub(super) fn repairs(
             }
         } else if !under.is_empty() {
             if forcing {
-                record.blamed_from = "first_error";
+                record.blamed_from = if rejection.by_spelling() { SPELLING } else { "first_error" };
                 for &key in &under {
                     out.causes.entry(key).or_insert_with(|| "verify_point".to_owned());
                 }

@@ -122,6 +122,9 @@ struct RoundSummary {
     /// units at the same pins (the invariant's other side); `None` without
     /// the switch or when that fold failed.
     unforced: Option<PlanCounts>,
+    /// WP-277 (3): the unforced fold's error, when it failed (`unforced` is
+    /// then `None` and the invariant is not checked that round).
+    unforced_error: Option<String>,
     /// Owned units under `--from` the round's basis moves, resp. keeps
     /// (`m4.fold.movers`, `m4.fold.stayers`; WP-295, D-C).
     movers: u64,
@@ -183,6 +186,11 @@ struct RoundSummary {
 /// WP-277: a forced site, `(path, lo, hi, class)`, its pre-image range.
 type ForcedKey = (Vec<u8>, u64, u64, String);
 
+/// WP-277: verify's reading of a round's forced sites: each site's verdict
+/// slot (`publication::forced_verdicts`) and, for each site with no verdict,
+/// its readers' unverified reasons (`publication::forced_unverified_reasons`).
+type ForcedReading = (BTreeMap<ForcedKey, usize>, BTreeMap<ForcedKey, BTreeMap<&'static str, u64>>);
+
 /// WP-277: the sites an edit set holds by force, each with the class of the
 /// refusal it was forced past (a `forced <class>` report of the set). Its
 /// size is one entry per forced site (not per command); a round's site list
@@ -227,6 +235,13 @@ struct Forced {
     ladder: [u64; 3],
     /// The set's blocking refusals by `<rung>:<class>` ([`refusals_by_rung`]).
     refusals_by_rung: BTreeMap<String, u64>,
+    /// (2): by site with no verdict, its readers' unverified reasons (each
+    /// with the number of readers that have it, and `readers`).
+    unverified_reasons: BTreeMap<ForcedKey, BTreeMap<&'static str, u64>>,
+    /// (2): over the round's sites with no verdict, each reason with the
+    /// number of those sites one of whose readers has it (`readers`: the
+    /// sites with a checked reader at all).
+    no_verdict_reasons: BTreeMap<String, u64>,
 }
 
 /// WP-277 (d): `set`'s blocking refusals (not `no_edit`) by
@@ -276,6 +291,9 @@ struct ForcedRepairs {
     /// has no place (`first_error_unplaced`).
     readers_first_error: u64,
     readers_unplaced: u64,
+    /// (1c): the rejected readers blamed from a spelling obligation they
+    /// failed.
+    readers_spelling: u64,
     /// The outcome of each forced site of a rejected reader's files, by
     /// `(path, lo, hi)`, and of each fold check, by its index in the fold's
     /// list (`publication::Repairs::sites`, `fold_sites`).
@@ -306,12 +324,16 @@ struct ForcedSite {
 impl Forced {
     /// The round's record with verify's per-site `verdicts` and the gate's
     /// refuted `units`.
-    fn with(
-        mut self,
-        verdicts: Option<BTreeMap<ForcedKey, usize>>,
-        units: Vec<(Digest, Vec<u8>, u64)>,
-    ) -> Self {
-        if let Some(verdicts) = verdicts {
+    fn with(mut self, reading: Option<ForcedReading>, units: Vec<(Digest, Vec<u8>, u64)>) -> Self {
+        if let Some((verdicts, reasons)) = reading {
+            for counts in reasons.values() {
+                for (reason, n) in counts {
+                    if *n > 0 {
+                        *self.no_verdict_reasons.entry((*reason).to_owned()).or_insert(0) += 1;
+                    }
+                }
+            }
+            self.unverified_reasons = reasons;
             let mut by_class: BTreeMap<String, [u64; 3]> = BTreeMap::new();
             for (site, slot) in verdicts {
                 by_class.entry(site.3.clone()).or_default()[slot] += 1;
@@ -509,6 +531,20 @@ fn forced_json(forced: &Forced) -> Value {
                 ("written", Value::Bool(record.written)),
                 ("outcome", outcome),
                 ("blamed_by", blamed_by),
+                (
+                    "unverified_reasons",
+                    forced.unverified_reasons.get(&(path.clone(), *lo, *hi, class.clone())).map_or(
+                        Value::Null,
+                        |counts| {
+                            Value::Object(
+                                counts
+                                    .iter()
+                                    .map(|(reason, n)| ((*reason).to_owned(), json_u64(*n)))
+                                    .collect(),
+                            )
+                        },
+                    ),
+                ),
             ])
         })
         .collect();
@@ -549,7 +585,11 @@ fn forced_json(forced: &Forced) -> Value {
         ("ladder", ladder_json(forced.ladder)),
         ("frozen_readers", frozen_readers_json(&forced.repairs.frozen)),
         ("readers_blamed_from_first_error", json_u64(forced.repairs.readers_first_error)),
+        ("readers_blamed_from_spelling", json_u64(forced.repairs.readers_spelling)),
         ("readers_first_error_unplaced", json_u64(forced.repairs.readers_unplaced)),
+        ("frozen_with_forced_left", json_u64(forced.repairs.frozen_forced_left)),
+        ("refusals_by_rung", map_to_json(&forced.refusals_by_rung)),
+        ("no_verdict_reasons", map_to_json(&forced.no_verdict_reasons)),
         ("shadow_declined_names", json_u64(forced.shadow_declined_names)),
         ("shadow_declined_on_forced_using", json_u64(forced.shadow_on_forced_using)),
     ])
@@ -616,6 +656,12 @@ fn outcome_json(outcome: &blame::SiteOutcome) -> (Value, Value) {
             let fields = match by {
                 blame::Blame::Error { observer, path, offset } => vec![
                     ("by", text("error_position")),
+                    ("observer", Value::Str(observer.to_string())),
+                    ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
+                    ("offset", json_u64(*offset)),
+                ],
+                blame::Blame::Spelling { observer, path, offset } => vec![
+                    ("by", text("spelling_obligation")),
                     ("observer", Value::Str(observer.to_string())),
                     ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
                     ("offset", json_u64(*offset)),
@@ -1221,6 +1267,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     fallback_total: fallback.len() as u64,
                     s8_units: 0,
                     unforced: None,
+                    unforced_error: None,
                     movers: 0,
                     stayers: 0,
                     physical_friend_links: 0,
@@ -1276,6 +1323,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // less those the gate froze while a forced site of theirs was left
         // (not the unforced planner's own freeze). A round above it stops the
         // run, named, before it plans.
+        let mut unforced_error = None;
         let unforced = if slip_model::force::propose() {
             let own = frozen
                 .iter()
@@ -1288,6 +1336,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 Ok(out) => Some(PlanCounts::of(&out)),
                 Err(e) => {
                     let _ = writeln!(err, "slip: migrate run: round {round}: unforced fold: {e}");
+                    unforced_error = Some(e.to_string());
                     None
                 }
             }
@@ -1317,6 +1366,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     .map_or(0, |c| c.value),
                 stayers: plan_counts.stayers,
                 unforced,
+                unforced_error: unforced_error.clone(),
                 forced: Some(Forced::default()),
                 wall_ns: elapsed_ns(round_start),
                 ..RoundSummary::default()
@@ -1695,7 +1745,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 );
                 if slip_model::force::propose() {
                     forced_verdicts =
-                        Some(publication::forced_verdicts(&winner.set, &overlay, &verdict));
+                        Some(publication::forced_reading(&winner.set, &overlay, &verdict));
                     census_set = Some(winner.set.clone());
                 }
                 let record = gate_record(&verdict, &mut tracks, (&store, plan_id, &overlay));
@@ -1709,7 +1759,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         (&winner.verdict, &winner.final_image)
                 {
                     forced_verdicts =
-                        Some(publication::forced_verdicts(&winner.set, overlay, verdict));
+                        Some(publication::forced_reading(&winner.set, overlay, verdict));
                 }
                 edit_set_id = winner.set_id;
                 edit_set = winner.set;
@@ -1929,7 +1979,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             );
             if slip_model::force::propose() {
                 forced_verdicts =
-                    Some(publication::forced_verdicts(&edit_set, &checked.image.1, verdict));
+                    Some(publication::forced_reading(&edit_set, &checked.image.1, verdict));
             }
             if decision == publication::Decision::Publish {
                 gate = Some(gate_record(verdict, &mut tracks, (&store, plan_id, &checked.image.1)));
@@ -2001,6 +2051,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                     forced_repairs.readers_first_error +=
                         u64::from(reader.blamed_from == "first_error");
+                    forced_repairs.readers_spelling +=
+                        u64::from(reader.blamed_from == publication::SPELLING);
                     forced_repairs.readers_unplaced += u64::from(reader.unattributed.is_some());
                     if let Some(audit) = record.audits.get_mut(observer) {
                         audit.repair = Some(reader.clone());
@@ -2066,6 +2118,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fallback_total: (fallback.len() + judge_driver.pair_origins().count()) as u64,
             s8_units: fold_out.frozen_explain.s8_units,
             unforced,
+            unforced_error,
             movers: fold_count("m4.fold.movers"),
             stayers: fold_count("m4.fold.stayers"),
             physical_friend_links: fold_out.physical_friend_links,
@@ -3718,6 +3771,9 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     if let Some(unforced) = rs.unforced {
         fields.push(("unforced_plan", plan_counts_json(unforced)));
     }
+    if let Some(e) = &rs.unforced_error {
+        fields.push(("unforced_fold_error", Value::Str(e.clone())));
+    }
     json_obj(fields)
 }
 
@@ -4066,9 +4122,18 @@ fn forced_summary_json(
                     json_u64(rs.forced.as_ref().map_or(0, |f| f.repairs.readers_first_error)),
                 ),
                 (
+                    "readers_blamed_from_spelling",
+                    json_u64(rs.forced.as_ref().map_or(0, |f| f.repairs.readers_spelling)),
+                ),
+                (
                     "readers_first_error_unplaced",
                     json_u64(rs.forced.as_ref().map_or(0, |f| f.repairs.readers_unplaced)),
                 ),
+                (
+                    "no_verdict_reasons",
+                    rs.forced.as_ref().map_or(Value::Null, |f| map_to_json(&f.no_verdict_reasons)),
+                ),
+                ("unforced_fold_error", opt_str(rs.unforced_error.as_deref())),
                 (
                     "refuted_units",
                     json_u64(rs.forced.as_ref().map_or(0, |f| f.refuted_units.len() as u64)),
@@ -4111,7 +4176,7 @@ fn forced_summary_json(
     // step 3 in any round.
     let mut rungs: BTreeMap<&publication::SiteKey, slip_model::force::Rung> = BTreeMap::new();
     let mut step3: BTreeSet<&publication::SiteKey> = BTreeSet::new();
-    let (mut readers_first_error, mut readers_unplaced) = (0, 0);
+    let (mut readers_first_error, mut readers_unplaced, mut readers_spelling) = (0, 0, 0);
     for forced in rounds.iter().filter_map(|rs| rs.forced.as_ref()) {
         for (site, rung) in &forced.repairs.steps {
             let slot = rungs.entry(site).or_insert(*rung);
@@ -4121,6 +4186,7 @@ fn forced_summary_json(
         frozen_readers.extend(forced.repairs.frozen.iter().cloned());
         readers_first_error += forced.repairs.readers_first_error;
         readers_unplaced += forced.repairs.readers_unplaced;
+        readers_spelling += forced.repairs.readers_spelling;
         for (cause, n) in &forced.repairs.pins_by_cause {
             *pins_by_cause.entry(cause.clone()).or_insert(0) += n;
         }
@@ -4186,6 +4252,7 @@ fn forced_summary_json(
         ("ladder", ladder_json(ladder)),
         ("frozen_readers", frozen_readers_json(&frozen_readers)),
         ("readers_blamed_from_first_error", json_u64(readers_first_error)),
+        ("readers_blamed_from_spelling", json_u64(readers_spelling)),
         ("readers_first_error_unplaced", json_u64(readers_unplaced)),
         ("post_image_parses", completeness_json(total_completeness(rounds))),
         ("judge_blinded", json_u64(judge_blinded)),
