@@ -1033,8 +1033,7 @@ fn wp287_the_first_holder_that_is_not_the_same_names_the_reason() {
 fn wp285_string_and_attempt(post: Option<u8>, holder: u8, has_namespace_rule: bool) -> Comparison {
     const HOLDER: u8 = 0x20;
     let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5), unit(HOLDER, 9)]);
-    let post_d =
-        group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6), unit(HOLDER, holder)]);
+    let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6), unit(HOLDER, holder)]);
     let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
     let post_v = group(
         GroupClass::Derived,

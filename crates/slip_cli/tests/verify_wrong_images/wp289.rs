@@ -91,10 +91,8 @@ fn assert_discharged(r: &Renamed, strings: u64) {
 /// holder differs.
 fn assert_kept(r: &Renamed, out: &Out, holder: &str, field: &str, attempts: u64) {
     assert_refused(r, out, "changed", holder);
-    let want = [
-        (format!("changed {field}"), 1),
-        ("derived_changed holder/differs".to_owned(), attempts),
-    ];
+    let want =
+        [(format!("changed {field}"), 1), ("derived_changed holder/differs".to_owned(), attempts)];
     assert_eq!(classes(r), want, "{}", r.shown(out));
 }
 

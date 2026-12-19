@@ -57,8 +57,7 @@ use slip_model::{
 };
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
-    comparable, compare_groups_full, names_changed, unverifiable,
-    verdict, verified,
+    comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
 };
 use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
@@ -1217,13 +1216,21 @@ fn pre_image(
                             pre_alternates: pre_alts,
                             has_namespace_rule: has_ns_rule,
                             namespace_rule_used,
-                            closed_world: params.closed_world.then(|| params.declared.files()).flatten(),
+                            closed_world: params
+                                .closed_world
+                                .then(|| params.declared.files())
+                                .flatten(),
                             claim_holds: &claim_holds,
                             pre_attempts: &out.attempts,
                             post_attempts,
                         };
-                        let comparison =
-                            compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx));
+                        let comparison = compare_groups_full(
+                            &pre_g,
+                            &post_g,
+                            post_alts,
+                            &exemptions,
+                            Some(&rcx),
+                        );
                         let side = match &comparison {
                             Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
                                 let keys = locate::traced(&c.findings, limit, locate_n);

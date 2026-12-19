@@ -925,8 +925,8 @@ fn every_fixture_has_a_test() {
         }
     }
     found.sort();
-    let mut listed: Vec<String> =
-        ALL.iter()
+    let mut listed: Vec<String> = ALL
+        .iter()
         .chain(wp285::FIXTURES)
         .chain(wp289::FIXTURES)
         .chain(wp291::FIXTURES)
