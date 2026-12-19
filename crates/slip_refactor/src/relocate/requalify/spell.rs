@@ -322,6 +322,26 @@ pub(super) struct Ask<'a> {
     /// without the `::` before the anchor. The spelling is the rooted path
     /// of the view alone ([`head_pieces`]); the anchor is not written.
     pub(super) head: bool,
+    /// Set when a spelling is refused because the split session it needs was
+    /// refused (`retained` is `Some(Err)`, or the exact-site query waits on
+    /// refused openings): the refusal-chain census reads it as blocked by
+    /// that session (`spec/harness.md` §6.6). Read by nothing that decides.
+    pub(super) missing_session: std::cell::Cell<bool>,
+}
+
+impl<'a> Ask<'a> {
+    /// `retained` as a session, noting [`Ask::missing_session`] when it was
+    /// asked for and refused.
+    fn retained_session(&self) -> Option<&'a RequalSession<'a, 'static>> {
+        match self.retained {
+            Some(Ok(session)) => Some(session),
+            Some(Err(_)) => {
+                self.missing_session.set(true);
+                None
+            }
+            None => None,
+        }
+    }
 }
 
 /// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
@@ -601,7 +621,9 @@ fn macro_split_spelling(
     anchor: AnchorPiece,
     qualifiers: usize,
 ) -> Result<BuiltSpelling, Why> {
-    let Some(Ok(session)) = ask.retained else { return Err(R::MacroSplitNoSession.into()) };
+    let Some(session) = ask.retained_session() else {
+        return Err(R::MacroSplitNoSession.into());
+    };
     let replaced = u8::try_from(qualifiers).map_err(|_| R::MacroSplitTooDeep)?;
     let prefix = respell_admissible_projected(session, ask.anchor, replaced, true)
         .map_err(|_| R::MacroSplitKilnRefused)?;
@@ -744,10 +766,11 @@ fn new_root_spelling(
         );
     }
     if ask.refuse_wrapped_retained {
+        ask.missing_session.set(true);
         return Some(Err(Reason::DeclaratorPlacementUnknown.into()));
     }
-    if let Some(retained) = ask.retained {
-        let Ok(session) = retained else {
+    if ask.retained.is_some() {
+        let Some(session) = ask.retained_session() else {
             return Some(Err(Reason::DeclaratorPlacementUnknown.into()));
         };
         return Some(
@@ -801,8 +824,9 @@ fn exact_declarator_spelling(
     is_moving_declarator: bool,
     needs_declarator_proof: bool,
 ) -> Result<Spelled, Why> {
-    if is_moving_declarator && let Some(retained) = ask.retained {
-        let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
+    if is_moving_declarator && ask.retained.is_some() {
+        let session =
+            ask.retained_session().ok_or(Why::from(Reason::DeclaratorPlacementUnknown))?;
         return split_declarator(ask, session, Side::M, view, components.len() - 1, anchor)
             .map_err(Why::from);
     }
@@ -1195,7 +1219,7 @@ fn checked_using_spelling(
     };
     let ast = ask.unit.ast();
     let row = ast.written_refs.get(ask.anchor);
-    let session = ask.retained.and_then(Result::ok).ok_or(refuse)?;
+    let session = ask.retained_session().ok_or(refuse)?;
     let named = ast.strip_shadow(row.found.or(row.entity).ok_or(refuse)?);
     let target = session.projected_owner(named).map_err(|_| refuse)?;
     let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
@@ -1885,6 +1909,7 @@ mod judge_tests {
                     tier: Tier::File,
                     qualifiers,
                     head: false,
+                    missing_session: std::cell::Cell::new(false),
                 };
                 let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
                 let input = slip_digest::Input {
@@ -2329,6 +2354,7 @@ mod wp404_tests {
             tier: Tier::File,
             qualifiers: vec![vec![moving.decl]],
             head: false,
+            missing_session: std::cell::Cell::new(false),
         };
         let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
         let expected = if argument {
@@ -2408,7 +2434,9 @@ mod wp404_tests {
     /// classified here.
     #[test]
     fn wp259_admit_moved_verdicts() {
-        use slip_kiln::kiln::ast::ns_lookup::SplitDirectivePairConflict;
+        use slip_kiln::kiln::ast::ns_lookup::{
+            SplitDirectivePairConflict, SplitDirectiveRespellingConflict,
+        };
         use slip_kiln::kiln::source::Loc;
         let (want, other) = (NsRef::New(0), NsRef::New(1));
         let (child, elsewhere) = (DeclId::new(3), DeclId::new(4));
@@ -2439,6 +2467,7 @@ mod wp404_tests {
             | NsViewError::SplitRedeclaration(_)
             | NsViewError::InvalidAddedDirective(_)
             | NsViewError::InvalidDirectivePairs(_)
+            | NsViewError::InvalidDirectiveRespelling(_)
             | NsViewError::InvalidSynthetic(_)
             | NsViewError::Forwarder(_)
             | NsViewError::UsingNamesNothing(_) => structure,
@@ -2468,6 +2497,9 @@ mod wp404_tests {
             NsViewError::SplitRedeclaration(elsewhere),
             NsViewError::InvalidAddedDirective(Loc::INVALID),
             NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty),
+            NsViewError::InvalidDirectiveRespelling(
+                SplitDirectiveRespellingConflict::NotADirective(elsewhere),
+            ),
             NsViewError::InvalidSynthetic(1),
             NsViewError::Forwarder(1),
             NsViewError::UsingNamesNothing(elsewhere),
@@ -2768,6 +2800,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![vec![]; comps.len() - 1],
                         head: false,
+                        missing_session: std::cell::Cell::new(false),
                     };
                     let anchor_text =
                         sm.text(file).as_bytes()[anchor_lo as usize..hi as usize].to_vec();
@@ -2953,6 +2986,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![],
                         head: false,
+                        missing_session: std::cell::Cell::new(false),
                     };
                     let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
                     let piece = AnchorPiece { piece: Piece::Identifier { text, key: None }, lo };

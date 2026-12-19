@@ -85,6 +85,10 @@ pub const BASIS_EXT_DESTINATION: u64 = 32;
 /// Root-level basis extension row kind 33 (WP-361): the plan's directive fallback
 /// set, a [`DirectiveFallback`]. Absent while the set is empty.
 pub const BASIS_EXT_DIRECTIVE_FALLBACK: u64 = 33;
+/// Root-level basis extension row kind 34 (WP-264): the units whose names P0
+/// walks without dismissing an argument-dependent route dead at a bringer, a
+/// [`BringerHolders`]. Absent while the set is empty.
+pub const BASIS_EXT_BRINGER_HOLDERS: u64 = 34;
 /// Per-file basis extension row kind 41 (design 194r §2.3, §2.6; WP-300, carried
 /// from WP-194 fix round 6): for each root opening of the file that the fold leaves
 /// to the map's wraps (`Mixed`, not refused, every stayer of its subtree covered by
@@ -3294,6 +3298,55 @@ impl DirectiveFallback {
     }
 }
 
+/// Root-level basis extension row kind 34 ([`BASIS_EXT_BRINGER_HOLDERS`],
+/// WP-264): the units for which verify rejected an image that kept a name
+/// past a bringer, by unit key. In their text P0 reads every bringer as
+/// before WP-264: a route dead at a bringer kills the anchor. The run only
+/// ever adds to it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct BringerHolders {
+    /// Strictly ascending; not empty when encoded.
+    pub units: Vec<Digest>,
+}
+
+impl BringerHolders {
+    /// Whether `unit` is in the set.
+    pub fn contains(&self, unit: &Digest) -> bool {
+        self.units.binary_search(unit).is_ok()
+    }
+
+    /// Encodes to canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(!self.units.is_empty() && self.units.windows(2).all(|w| w[0] < w[1]));
+        let mut e = Encoder::new();
+        e.count(self.units.len());
+        for unit in &self.units {
+            e.digest(unit);
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<BringerHolders, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        let mut units: Vec<Digest> = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            let at = d.offset();
+            let unit = d.digest()?;
+            if units.last().is_some_and(|last| *last >= unit) {
+                return Err(malformed(at, "BringerHolders units are not strictly ascending"));
+            }
+            units.push(unit);
+        }
+        d.finish()?;
+        if units.is_empty() {
+            return Err(malformed(0, "BringerHolders is empty"));
+        }
+        Ok(BringerHolders { units })
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Fact kind 33: ReadingFact (WP-193 K2, the reading guard of WA-K1; role rows
 // from WP-193 K3, the design revisit of 2026-12-01 §3.1)
@@ -4954,6 +5007,16 @@ impl<'a, L: BasisPartLoader> BasisLookup<'a, L> {
     pub fn root_extension(&mut self, kind: u64) -> Option<&'a [u8]> {
         self.consulted.insert(consult_root_ext_key(kind));
         self.root.extension(kind)
+    }
+
+    /// Runs `f` with the lookups it makes left out of the consulted set: for an
+    /// observer that reads the basis beside the plan (the refusal-chain census,
+    /// `spec/harness.md` §6.6) and must not change what the plan consulted.
+    pub fn unrecorded<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let consulted = self.consulted.clone();
+        let out = f(self);
+        self.consulted = consulted;
+        out
     }
 
     /// Returns the paths of files whose `FileBasisPart` was actually loaded.

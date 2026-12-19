@@ -69,6 +69,52 @@ const MAX_CHAIN: usize = 256;
 /// Pairs bind after the original directive's semicolon at rank 2.
 pub(super) const PAIR_ORDER: (InsertSide, u32) = (InsertSide::After, 2);
 
+/// The prefix of the note a `directive_visibility_unknown` refusal carries at its
+/// site, followed by its [`VisibilityArm::name`] (diagnostic only: the run's pin
+/// explanation reads it, `spec/harness.md` §6.6).
+pub const VISIBILITY_NOTE: &str = "directive_visibility_unknown: ";
+
+/// Which rule refused a directive `directive_visibility_unknown` (the note's code).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VisibilityArm {
+    /// The fold's U1 decision `refuse_visibility` (`spec/migrate.md` §2.2 U1).
+    U1Basis,
+    /// A pair whose old leg Kiln's projected lookup does not answer.
+    OldLegUnproved,
+    /// A pair whose old leg the projection shows absent at the directive, with no
+    /// whole rename of its nominee that Kiln certifies (an opening of it stays, or
+    /// the projection cannot read the dangling directive).
+    OldLegUnrenamed,
+    /// A pair whose old leg the projection shows absent under a whole rename, with
+    /// no certified new-only nomination.
+    OldLegAbsent,
+    /// A pair withheld for the fallback set whose nominee has no stayers' opening
+    /// in the unit's image (WP-361).
+    FallbackUnseen,
+    /// A directive carried into the new root whose written target the plan neither
+    /// writes nor Kiln proves still binds.
+    MovedTarget,
+}
+
+impl VisibilityArm {
+    /// The arm's name in the note.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::U1Basis => "u1_basis",
+            Self::OldLegUnproved => "old_leg_unproved",
+            Self::OldLegUnrenamed => "old_leg_unrenamed",
+            Self::OldLegAbsent => "old_leg_absent",
+            Self::FallbackUnseen => "fallback_unseen",
+            Self::MovedTarget => "moved_target",
+        }
+    }
+
+    /// The note `directive_visibility_unknown: <name>`.
+    pub fn note(self) -> Vec<u8> {
+        format!("{VISIBILITY_NOTE}{}", self.name()).into_bytes()
+    }
+}
+
 /// The edit that writes one directive's decision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum UdirEdit {
@@ -82,7 +128,14 @@ pub(super) enum UdirEdit {
         pair: Option<PairRetarget>,
     },
     /// Refuse on the recorded directive token and pin its reached movers.
-    RefuseVisibility { file: FileId, lo: u64, hi: u64, subjects: Vec<(Digest, String)> },
+    RefuseVisibility {
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        subjects: Vec<(Digest, String)>,
+        /// Which rule refused it (diagnostic only).
+        arm: VisibilityArm,
+    },
     /// Insert after the directive's `;` (`[semi_lo, at)`); apply writes it as its own line.
     Pair {
         file: FileId,
@@ -153,6 +206,7 @@ fn visibility_refusal(
         lo: u64::from(range.lo),
         hi: u64::from(range.hi),
         subjects: subjects.to_vec(),
+        arm: VisibilityArm::U1Basis,
     })
 }
 
@@ -252,6 +306,7 @@ pub(super) fn refuse_unwritten_moved_targets(
             None,
             files,
         )?;
+        builder.push_note(file, u64::from(lo), u64::from(hi), VisibilityArm::MovedTarget.note());
         builder.add_counter("m4.rq.refused.directive_visibility_unknown", 1);
     }
     Ok(())
@@ -796,7 +851,25 @@ fn has_follower(
 /// What the exact opening projection proves about the old nomination.
 enum OldLeg {
     Visible,
-    Absent { range: FileRange, renamed: NsRef },
+    Absent {
+        range: FileRange,
+        renamed: NsRef,
+    },
+    /// Absent at the directive, with no whole rename Kiln certifies
+    /// (diagnostic: refused as if unproved).
+    Unrenamed,
+}
+
+impl OldLeg {
+    /// The rule that refuses a pair with no certified retarget, by what the
+    /// projection proves about its old leg (`None`: nothing).
+    const fn arm(known: Option<&Self>) -> VisibilityArm {
+        match known {
+            Some(Self::Unrenamed) => VisibilityArm::OldLegUnrenamed,
+            Some(Self::Absent { .. }) => VisibilityArm::OldLegAbsent,
+            Some(Self::Visible) | None => VisibilityArm::OldLegUnproved,
+        }
+    }
 }
 
 /// Check both paths because the written path can lose an import or alias
@@ -839,8 +912,10 @@ fn prove_old_leg(
     }
     // Kiln certifies a whole rename only when every opening and segment
     // moves, including openings after the directive's lookup point.
-    let renamed = view.split_directive_renamed(directive).ok()??;
-    Some(OldLeg::Absent { range, renamed })
+    Some(match view.split_directive_renamed(directive) {
+        Ok(Some(renamed)) => OldLeg::Absent { range, renamed },
+        Ok(None) | Err(_) => OldLeg::Unrenamed,
+    })
 }
 
 /// Rechecks the active pairs and the possible fallback refusals against the
@@ -929,6 +1004,7 @@ fn projected_pairs(
                 }),
             })
         };
+        let arm = OldLeg::arm(known.as_ref());
         *applied = if let Some(OldLeg::Absent { range, renamed }) = known
             && let Some(edit) = retarget(range, renamed)
         {
@@ -939,6 +1015,7 @@ fn projected_pairs(
                 lo: *semi_lo,
                 hi: *at,
                 subjects: subjects.clone(),
+                arm,
             };
             Applied { after: DirectiveAfter::RefuseVisibility, edit }
         };
@@ -971,6 +1048,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     world: &mut World<'_>,
     caches: (&mut FileCache<'_>, &mut NsCache<'_>),
     unpaired: &HashSet<DeclId>,
+    bringer_holders: &HashSet<DeclId>,
 ) -> Result<(Classifier<'u, 'c>, RowsOut, Image, UdirCounters), String> {
     let (file_cache, ns_cache) = caches;
     let (mut set, read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
@@ -1018,8 +1096,15 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 _ => None,
             })
             .collect();
-        let classifier =
-            Classifier::with_after_image(unit, rule, decisions, rooted, pair_paths, fallen.clone());
+        let classifier = Classifier::with_after_image(
+            unit,
+            rule,
+            decisions,
+            rooted,
+            pair_paths,
+            fallen.clone(),
+            bringer_holders.clone(),
+        );
         let mut out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();
         for d in &out.demote {
@@ -1120,6 +1205,35 @@ mod tests {
                 }
                 checks.sort_unstable();
                 assert_eq!(checks, [(1, false), (2, true)]);
+            })
+            .unwrap();
+        result.unwrap();
+    }
+
+    /// WP-266 review (F4): a refused pair's rule names what the projection proved
+    /// about its old leg. `old_leg_absent` has no end-to-end fixture: it needs the
+    /// whole rename Kiln reads the directive by and the rooted lookup of the pair's
+    /// new path at the directive to disagree, and no fixture we tried does that.
+    #[test]
+    fn a_refused_pair_names_its_old_leg_rule() {
+        let source = b"namespace legacy { int moves(); }\nusing namespace legacy;\n";
+        let scratch = Scratch::in_test_root_or_temp("wp266-old-leg-arm").unwrap();
+        let tree = Tree::new(&scratch, "projection", &[("main.cpp", source)]).unwrap();
+        let observer = tree.observer("main.cpp", "c++20", &["-fclang-compat=19"]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let (_, result) = tree
+            .parse(&observer, &opts, |unit| {
+                let &terminal = directive_targets(unit).values().next().unwrap();
+                let range = written_nomination(unit, terminal).unwrap().whole;
+                let absent = OldLeg::Absent { range, renamed: NsRef::New(0) };
+                let arms = [Some(&absent), Some(&OldLeg::Unrenamed), Some(&OldLeg::Visible), None]
+                    .map(|known| OldLeg::arm(known).name());
+                assert_eq!(
+                    arms,
+                    ["old_leg_absent", "old_leg_unrenamed", "old_leg_unproved", "old_leg_unproved"]
+                );
             })
             .unwrap();
         result.unwrap();

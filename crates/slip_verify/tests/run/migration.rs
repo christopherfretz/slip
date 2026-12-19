@@ -16,7 +16,7 @@ use slip_verify::run::migration::{
 
 use super::{
     Declared, Digest, FindingKind, MAP_OK, Report, RunVerdict, Shard, Status, d, existing_declared,
-    existing_report, existing_shard, finding, header, mismatch, tier_shard, unparsed_shard,
+    existing_report, existing_shard, finding, header, key, mismatch, tier_shard, unparsed_shard,
     verified,
 };
 
@@ -205,6 +205,46 @@ fn unattributed_rejections_are_counted_per_reader() {
     add_parse(&mut two_mismatches, 1, tier_shard(2, 1, false));
     let judged = two_mismatches.migration_verdicts(input(&sites)).unwrap();
     assert_eq!(judged.unattributed, [d(1)].into());
+}
+
+/// WP-264 (spec/migrate.md §8 step 2): the gate reverts the unit that holds
+/// a key only for a `mismatch` reader's listed direct finding (`changed`,
+/// `removed`, `added`). A reader whose only finding on the brought unit is
+/// indeterminate or derived names no key there, so the gate freezes it and
+/// does not revert the unit. This test goes through `Report::add_at`, where the
+/// report builds the gate's keys.
+#[test]
+fn wp264_report_names_a_brought_unit_only_by_a_direct_finding() {
+    let keys_of = |findings: Vec<_>| {
+        let mut report = report(false, false);
+        add_parse(&mut report, 0, mismatch(1, findings));
+        add_bound(&mut report, 1, verified(2));
+        report.migration_finding_keys().remove(&d(1)).unwrap_or_default()
+    };
+    for kind in [
+        FindingKind::Indeterminate,
+        FindingKind::DerivedChanged,
+        FindingKind::DerivedIndeterminate,
+        FindingKind::DerivedOnlyPre,
+        FindingKind::DerivedOnlyPost,
+    ] {
+        let mut only = finding(kind, 3, "/s/shared.h", "brought");
+        match kind {
+            FindingKind::DerivedOnlyPre => only.post = None,
+            FindingKind::DerivedOnlyPost => only.pre = None,
+            _ => {}
+        }
+        let keys = keys_of(vec![only]);
+        assert!(keys.is_empty(), "{kind:?} names no unit for the revert: {keys:?}");
+    }
+    for kind in [FindingKind::Changed, FindingKind::Removed, FindingKind::Added] {
+        let keys = keys_of(vec![
+            finding(kind, 3, "/s/shared.h", "brought"),
+            finding(FindingKind::DerivedChanged, 5, "/s/shared.h", "S<int>"),
+            finding(FindingKind::Indeterminate, 4, "/s/shared.h", "unknown"),
+        ]);
+        assert_eq!(keys, [key(3)].into(), "{kind:?} names its unit, nothing else does");
+    }
 }
 
 #[test]

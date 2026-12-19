@@ -45,6 +45,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
+use super::chains::{self, Chain, Link, Outcome, Step};
 use super::requalify::{JudgeSite, Side as WorldSide};
 use super::wrap::{OpeningsAt, WrapPlan, WrapRoot, WrapRun, plan_root_wraps};
 use super::{
@@ -192,6 +193,9 @@ pub struct MigrateClaimBuilder {
     /// WP-248 census only: `Some(n)` when basis refusals this package does not plan
     /// leave their block unclaimed instead of failing the run (n of them so far).
     unplanned_waived: Option<u64>,
+    /// The refusal-chain census (`spec/harness.md` §6.6, [`super::chains`]):
+    /// `Some` only in census mode. Read by nothing that decides a claim.
+    pub(super) chains: Option<Vec<Chain>>,
 }
 
 impl MigrateClaimBuilder {
@@ -210,7 +214,38 @@ impl MigrateClaimBuilder {
             segments: BTreeMap::new(),
             reports: Vec::new(),
             unplanned_waived: None,
+            chains: None,
         }
+    }
+
+    /// Records the refusal-chain census alongside the claims ([`super::chains`]).
+    pub fn enable_chains(&mut self) {
+        self.chains.get_or_insert_with(Vec::new);
+    }
+
+    /// Whether the census is on.
+    pub(super) fn census(&self) -> bool {
+        self.chains.is_some()
+    }
+
+    /// Takes the census's chains (empty when it is off).
+    pub fn take_chains(&mut self) -> Vec<Chain> {
+        self.chains.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    /// Records one refused site's chain in census mode; nothing otherwise. The
+    /// file is named through `files` and is not registered: the census adds
+    /// nothing to the plan.
+    pub(super) fn record_chain(
+        &mut self,
+        (file, lo, hi): (FileId, u64, u64),
+        name: String,
+        links: Vec<Link>,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) {
+        let Some(chains) = self.chains.as_mut() else { return };
+        let Some(file) = files(file) else { return };
+        chains.push(Chain { path: file.path, lo, hi, name, links });
     }
 
     /// Collect D-1 spelling candidates alongside ordinary claims.
@@ -802,6 +837,16 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     anc_macro,
                     files,
                 )?;
+                // No decision: every later step reads the block's decision.
+                builder.record_chain(
+                    (anc_file, anc_lo, anc_hi),
+                    String::from_utf8_lossy(old_ident).into_owned(),
+                    vec![
+                        Link::refused(Step::Block, Reason::IncludeSplit.name()),
+                        Link::new(Step::Wrap, Outcome::BlockedBy(Step::Block)),
+                    ],
+                    files,
+                );
                 refused += 1;
             }
             continue;
@@ -921,6 +966,32 @@ pub fn plan_blocks<L: BasisPartLoader>(
             let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                 opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
             if !anchor_refusals.is_empty() {
+                if builder.census() {
+                    // The census (`spec/harness.md` §6.6): every block reason, then
+                    // the later steps as if they had admitted.
+                    let mut links: Vec<Link> = anchor_refusals
+                        .iter()
+                        .map(|(reason, _)| Link::refused(Step::Block, reason.name()))
+                        .collect();
+                    let located = sites.name_token(ext.name, old_ident);
+                    let census_root =
+                        WrapRoot { decl: d, file: open_file, path: &file_path, open_offset };
+                    let at = openings_at.get_or_insert_with(|| OpeningsAt::new(unit));
+                    links.extend(census_after_block(
+                        unit,
+                        at,
+                        &census_root,
+                        (old_ident, &new_tail[0]),
+                        (&located, &decision, member_refusal.is_some(), mover_keys.is_empty()),
+                        basis,
+                    ));
+                    builder.record_chain(
+                        (anc_file, anc_lo, anc_hi),
+                        String::from_utf8_lossy(old_ident).into_owned(),
+                        links,
+                        files,
+                    );
+                }
                 for (reason, pins) in anchor_refusals {
                     builder.push_refuse(
                         anc_file,
@@ -981,30 +1052,21 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 let name = tag.to_ascii_lowercase().replace(['/', '-'], "_").replace('\'', "");
                 builder.add_counter(&format!("m4.w1.placement_assumption.{name}"), 1);
             }
+            // The census: which of the wrap's two steps refused.
+            let mut cut_refused = false;
             let (note, pins) = match planned {
                 WrapPlan::Refuse { note, pins } => (note, pins),
                 WrapPlan::Wrap { halves, runs, pins, first_cut } => {
-                    let cut_offset = first_mover.unwrap_or(decision.body_lo);
-                    let mut segs =
-                        build_root_segments(open_file, cut_offset, decision.body_hi, runs)?;
-                    let proof = if let Some(first) = first_cut {
-                        if decision.body_lo < cut_offset {
-                            segs.segments.insert(
-                                0,
-                                RootSegment {
-                                    lo: decision.body_lo,
-                                    hi: cut_offset,
-                                    side: WorldSide::S,
-                                },
-                            );
-                        }
-                        segs.body_lo = decision.body_lo;
-                        segs.first_cut = Some(first);
-                        super::requalify::retained::check_root_cut(unit, d, &segs, &new_tail[0])
-                    } else {
-                        Ok(())
-                    };
+                    let (segs, proof) = cut_segments(
+                        unit,
+                        (d, open_file),
+                        &decision,
+                        first_mover,
+                        (runs, first_cut),
+                        &new_tail[0],
+                    )?;
                     if let Err(note) = proof {
+                        cut_refused = true;
                         (note, pins)
                     } else {
                         for key in pins {
@@ -1035,6 +1097,26 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
                 let reason =
                     if first_mover.is_some() { Reason::MacroBody } else { Reason::StayNotHonoured };
+                if builder.census() {
+                    let cause = format!("{}:{}", reason.name(), note_reason(&note));
+                    let links = if cut_refused {
+                        vec![
+                            Link::new(Step::Wrap, Outcome::Admitted),
+                            Link::refused(Step::RootCut, cause),
+                        ]
+                    } else {
+                        vec![
+                            Link::refused(Step::Wrap, cause),
+                            Link::new(Step::RootCut, Outcome::BlockedBy(Step::Wrap)),
+                        ]
+                    };
+                    builder.record_chain(
+                        (file, lo, hi),
+                        String::from_utf8_lossy(old_ident).into_owned(),
+                        links,
+                        files,
+                    );
+                }
                 builder.push_refuse(
                     file,
                     lo,
@@ -1108,6 +1190,12 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             ref_macro,
                             files,
                         )?;
+                        builder.record_chain(
+                            (ref_file, ref_lo, ref_hi),
+                            String::from_utf8_lossy(old_ident).into_owned(),
+                            vec![Link::refused(Step::Located, Reason::Crossing.name())],
+                            files,
+                        );
                         refused += 1;
                     }
                 }
@@ -1158,6 +1246,15 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             None => "no_owned_body_token",
                         };
                         builder.note_last_claim(cause.as_bytes().to_vec());
+                        builder.record_chain(
+                            (ref_file, ref_lo, ref_hi),
+                            String::from_utf8_lossy(old_ident).into_owned(),
+                            vec![Link::refused(
+                                Step::Located,
+                                format!("{}:{cause}", Reason::MacroBody.name()),
+                            )],
+                            files,
+                        );
                         refused += 1;
                     }
                 }
@@ -1186,6 +1283,12 @@ pub fn plan_blocks<L: BasisPartLoader>(
                             ref_macro,
                             files,
                         )?;
+                        builder.record_chain(
+                            (ref_file, ref_lo, ref_hi),
+                            String::from_utf8_lossy(old_ident).into_owned(),
+                            vec![Link::refused(Step::Located, wire_reason.name())],
+                            files,
+                        );
                         refused += 1;
                     }
                 }
@@ -1368,6 +1471,144 @@ pub(super) fn write_requalify_claims<L: BasisPartLoader>(
         builder,
         super::requalify::Judge::Deferred,
     )
+}
+
+/// The segments of a wrapped root and the retained proof of its first cut (WP-300,
+/// WP-329): the root-cut step after the wrap plan certified `runs`.
+///
+/// # Errors
+///
+/// Runs that do not tile the root's body ([`build_root_segments`]).
+fn cut_segments(
+    unit: &Unit<'_>,
+    (root, open_file): (DeclId, FileId),
+    decision: &BlockDecision,
+    first_mover: Option<u64>,
+    (runs, first_cut): (Vec<WrapRun>, Option<MacroRootCut>),
+    new_root: &[u8],
+) -> Result<(RootSegments, Result<(), String>), String> {
+    let cut_offset = first_mover.unwrap_or(decision.body_lo);
+    let mut segs = build_root_segments(open_file, cut_offset, decision.body_hi, runs)?;
+    let proof = if let Some(first) = first_cut {
+        if decision.body_lo < cut_offset {
+            segs.segments.insert(
+                0,
+                RootSegment { lo: decision.body_lo, hi: cut_offset, side: WorldSide::S },
+            );
+        }
+        segs.body_lo = decision.body_lo;
+        segs.first_cut = Some(first);
+        super::requalify::retained::check_root_cut(unit, root, &segs, new_root)
+    } else {
+        Ok(())
+    };
+    Ok((segs, proof))
+}
+
+/// A wrap or root-cut note as a chain reason: its class, with a Kiln reason's
+/// unit ids left out ([`chains::kiln_reason`]).
+fn note_reason(note: &str) -> String {
+    match note.split_once(':') {
+        Some((head, rest)) if rest.contains('(') => format!("{head}:{}", chains::kiln_reason(rest)),
+        _ => note.to_owned(),
+    }
+}
+
+/// The census's later steps of a root opening refused at its block (W1): where
+/// its name is, then the wrap and its first cut, as the loop would take them had
+/// the block admitted (`spec/harness.md` §6.6). Basis reads are not recorded
+/// ([`BasisLookup::unrecorded`]) and nothing is written to the plan. A wrap that
+/// needs what the block refusal stands in for (a member's refusal, a decision or
+/// run the basis lacks for a refused root) is blocked by the block.
+fn census_after_block<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    at: &OpeningsAt,
+    root: &WrapRoot<'_>,
+    names: (&[u8], &[u8]),
+    (located, decision, member_refused, no_movers): (&Located, &BlockDecision, bool, bool),
+    basis: &mut BasisLookup<'_, L>,
+) -> Vec<Link> {
+    let mut links = Vec::new();
+    let macro_name = root_name_is_macro(unit, root.decl);
+    let macro_cut = if macro_name {
+        basis.unrecorded(|basis| {
+            basis
+                .file_extension(root.path, BASIS_FILE_EXT_MACRO_ROOT_CUTS)
+                .ok()
+                .flatten()
+                .and_then(|bytes| MacroRootCuts::from_bytes(&bytes).ok())
+                .and_then(|cuts| cuts.into_cut(root.open_offset))
+        })
+    } else {
+        None
+    };
+    let first_mover = macro_cut.as_ref().map(|cut| cut.first_mover);
+    let file_wraps = decision.disposition == BlockDisposition::Mixed
+        && matches!(located, Located::At { tier: tiers::T0, macro_site: None, .. });
+    if first_mover.is_none() {
+        links.push(census_located(located, no_movers));
+    }
+    if first_mover.is_none() && !file_wraps {
+        return links;
+    }
+    if member_refused {
+        links.push(Link::new(Step::Wrap, Outcome::BlockedBy(Step::Block)));
+        return links;
+    }
+    let mut assumptions = openings::PlacementAssumptions::default();
+    let planned = basis.unrecorded(|basis| {
+        plan_root_wraps(unit, at, root, names, macro_cut.as_ref(), basis, &mut assumptions)
+    });
+    match planned {
+        Err(_) => links.push(Link::new(Step::Wrap, Outcome::BlockedBy(Step::Block))),
+        Ok(WrapPlan::Refuse { note, .. }) => {
+            let reason =
+                if first_mover.is_some() { Reason::MacroBody } else { Reason::StayNotHonoured };
+            links.push(Link::refused(
+                Step::Wrap,
+                format!("{}:{}", reason.name(), note_reason(&note)),
+            ));
+            links.push(Link::new(Step::RootCut, Outcome::BlockedBy(Step::Wrap)));
+        }
+        Ok(WrapPlan::Wrap { runs, first_cut, .. }) => {
+            links.push(Link::new(Step::Wrap, Outcome::Admitted));
+            let cut = cut_segments(
+                unit,
+                (root.decl, root.file),
+                decision,
+                first_mover,
+                (runs, first_cut),
+                names.1,
+            );
+            links.push(match cut {
+                Ok((_, Ok(()))) => Link::new(Step::RootCut, Outcome::Admitted),
+                Ok((_, Err(note))) => Link::refused(Step::RootCut, note_reason(&note)),
+                Err(_) => Link::new(Step::RootCut, Outcome::BlockedBy(Step::Block)),
+            });
+        }
+    }
+    links
+}
+
+/// Whether root opening `d`'s name token is written by a macro.
+fn root_name_is_macro(unit: &Unit<'_>, d: DeclId) -> bool {
+    unit.ast().decl_extents.get(d).is_some_and(|ext| ext.name.lo.is_macro())
+}
+
+/// The census's reading of a root opening's name token, as the opening loop
+/// reads it for an opening that needs rename (`spec/harness.md` §6.6).
+fn census_located(located: &Located, no_movers: bool) -> Link {
+    match located {
+        Located::At { tier: tiers::T0, macro_site: None, .. } => {
+            Link::new(Step::Located, Outcome::Admitted)
+        }
+        _ if no_movers => Link::new(Step::Located, Outcome::Admitted),
+        Located::At { .. } => Link::refused(Step::Located, Reason::Crossing.name()),
+        Located::Refused { reason: SiteReason::NotAFile, .. } => {
+            Link::refused(Step::Located, Reason::Crossing.name())
+        }
+        Located::Refused { reason, .. } => Link::refused(Step::Located, reason.wire().name()),
+    }
 }
 
 pub(super) fn finish_unit_plan<L: BasisPartLoader>(

@@ -31,7 +31,9 @@ use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole};
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
-use slip_model::migrate::{BasisLookup, BasisPartLoader, BasisRoot, MigrateRule};
+use slip_model::migrate::{
+    BASIS_EXT_BRINGER_HOLDERS, BasisLookup, BasisPartLoader, BasisRoot, BringerHolders, MigrateRule,
+};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Counter, Digest, FileRef};
 
@@ -43,6 +45,7 @@ pub use judge::{
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};
+pub use udir::{VISIBILITY_NOTE, VisibilityArm};
 pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
@@ -76,6 +79,15 @@ pub struct Survey {
     pub unplanned_waived: u64,
     /// `m4.rq.*`, sorted by name.
     pub counters: Vec<Counter>,
+    /// WP-264: the keys of the units holding a name P0 kept only because its
+    /// dead routes died at a bringer, sorted, each once. When verify rejects
+    /// the image with a finding on one of them, the run makes it a bringer
+    /// holder for the next round rather than freezing the observer
+    /// (`spec/migrate.md` §11.3).
+    pub brought: Vec<Digest>,
+    /// The refusal-chain census of the unit's plan (`spec/harness.md` §6.6,
+    /// [`crate::relocate::chains`]): empty unless census mode is on.
+    pub chains: Vec<crate::relocate::chains::Chain>,
 }
 
 /// P0's proposal at one claim site, as one observer sees it.
@@ -167,6 +179,7 @@ pub fn survey<L: BasisPartLoader>(
     let mut file_cache = FileCache::new(ownership, subject_path);
     let h_violations = world.h_violations(unit, keys, basis, &mut file_cache)?;
     let mut ns_cache = NsCache::new(rule);
+    let holders = bringer_holders(unit, keys, basis, &mut file_cache)?;
     let (classifier, RowsOut { rows, names, hold_gap_udir, .. }, _, udir_counters) =
         udir::classify(
             unit,
@@ -175,12 +188,26 @@ pub fn survey<L: BasisPartLoader>(
             &mut world,
             (&mut file_cache, &mut ns_cache),
             &builder.unpaired,
+            &holders,
         )?;
     let token_less = unit.ast().written_refs.token_less_selections().count() as u64;
 
     let ast = unit.ast();
     let sites =
         claim_sites(unit, &rows, &classifier, &mut world, keys, &h_violations, &mut file_cache)?;
+    // WP-264: the units holding a keep past a bringer.
+    let holders: Vec<DeclId> = rows
+        .iter()
+        .filter(|row| row.past_bringer)
+        .filter_map(|row| ast.written_refs.get(row.id).enclosing)
+        .map(|d| namespace_scope_unit(ast, keys, d))
+        .collect();
+    let mut brought: Vec<Digest> = holders
+        .into_iter()
+        .filter_map(|u| unit_key(ast, unit.sm(), keys, &mut file_cache, u))
+        .collect();
+    brought.sort_unstable();
+    brought.dedup();
     let refused = builder.refuse_sites().next().is_some();
     let (refused_roots, refused_nested) = world.refused_openings(unit, &mut file_cache);
     let body_sites = body_sites(
@@ -255,6 +282,8 @@ pub fn survey<L: BasisPartLoader>(
         refused_nested,
         unplanned_waived: 0,
         counters,
+        brought,
+        chains: Vec::new(),
     })
 }
 
@@ -405,6 +434,42 @@ pub(super) fn movers<L: BasisPartLoader>(
         out.insert(k, slip_digest::display_name(ast, e));
     }
     Ok(Movers { keys: out.into_iter().collect(), set_aside, stayed })
+}
+
+/// The plan's bringer holders (WP-264, basis root extension 34) seen from
+/// `unit`: the holders (`enclosing`) of its written names whose namespace-scope
+/// unit's key is in the set. Empty when the basis has none.
+///
+/// # Errors
+///
+/// An extension row that does not decode.
+pub(super) fn bringer_holders<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    file_cache: &mut FileCache<'_>,
+) -> Result<HashSet<DeclId>, String> {
+    let set = basis
+        .root_extension(BASIS_EXT_BRINGER_HOLDERS)
+        .map(BringerHolders::from_bytes)
+        .transpose()
+        .map_err(|e| format!("basis extension 34: {e}"))?
+        .unwrap_or_default();
+    if set.units.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ast = unit.ast();
+    let mut seen: HashMap<DeclId, bool> = HashMap::new();
+    for (_, r) in ast.written_refs.iter() {
+        let Some(d) = r.enclosing else { continue };
+        if seen.contains_key(&d) {
+            continue;
+        }
+        let u = namespace_scope_unit(ast, keys, d);
+        let held = unit_key(ast, unit.sm(), keys, file_cache, u).is_some_and(|k| set.contains(&k));
+        seen.insert(d, held);
+    }
+    Ok(seen.into_iter().filter_map(|(d, held)| held.then_some(d)).collect())
 }
 
 /// A declaration the members fact keys no unit for, whatever `unit_key` gives it

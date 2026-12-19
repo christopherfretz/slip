@@ -27,13 +27,13 @@ use slip_kiln::tree::Tree;
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
     AdlUseHow, AdlUsesFact, AliasesFact, DestClosureEdge, DestDeclKind, DirectiveScope,
-    DirectiveTableFact, DirectiveTokenClass, DirectivesFact, FACT_KIND_ADL_USES, FACT_KIND_ALIASES,
-    FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES,
-    FACT_KIND_NAMES, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS,
-    FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, GeneratedFact,
-    MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact, RootEntitiesFact,
-    ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StayReason, StringsRttiFact,
-    StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    DirectiveTableFact, DirectiveTokenClass, DirectiveWitnessRecord, DirectivesFact,
+    FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
+    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
+    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
+    FACT_KIND_UNCOVERED, GeneratedFact, MacroNamesFact, MigrateRule, NamesFact, Policy,
+    ReadOnlyRefsFact, RootEntitiesFact, ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact,
+    StayReason, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
@@ -3155,6 +3155,127 @@ template<class C> void visit(const C &range) { for (const auto &x : range) (void
     );
     assert!(fx.extracted[0].paired_routes > 0);
     assert!(directive.reached.contains(&comparison), "{directive:#?}");
+}
+
+/// WP-266 (Kiln witness gap, `UnresolvedName`): the shared directive witness fixture.
+/// `fn.h` copies an object of a class template specialization instantiated from a
+/// partial specialization into a lambda capture. Kiln records that copy as a
+/// token-less `lambda-capture` anchor row (Kiln `spec/ast.md` §18.15.2: `entity` and
+/// `how` both `None`, no looked-up names, no written entry). The row runs no name
+/// lookup, sits in a header before the directive, and is in no namespace the
+/// directive reaches.
+const WP266_FN_H: &str = "#pragma once
+template <class F> struct fn;
+template <class R> struct fn<R()> { int v = 0; };
+inline int capture(fn<int()> f) { return [f] { return f.v; }(); }
+";
+
+/// WP-266: the directive's one record (kind 21 `witnesses`) of `use.cpp`.
+fn wp266_witnesses(name: &str, files: &[(&str, &str)]) -> (SurveyFixture, DirectiveWitnessRecord) {
+    let fx = SurveyFixture::build(name, files, &[("use.cpp", &[])], false);
+    let dirs = fx.directives(0, "use.cpp");
+    let [d] = dirs.entries.as_slice() else { panic!("one directive: {dirs:#?}") };
+    let w = d.witnesses.clone();
+    (fx, w)
+}
+
+/// Kiln -1918 (WP-5436) closed the WP-266 F2 `UnresolvedName` gap: a token-less
+/// anchor row (here a `lambda-capture` of a partial specialization's instance in
+/// `fn.h`, before the directive) runs no name lookup, so Kiln no longer reads it as
+/// an unresolved name the directive may serve. With `fn.h` included the directive's
+/// witnesses are now Kiln's exact answer, the same one witness as without it: the
+/// call `k()` found through the directive, keyed by `legacy::sub::k()`. (This shape
+/// pinned the gap as `Unknown([UnresolvedName])` before the pin move.)
+#[test]
+fn wp273_kiln_closed_gap_lambda_capture_anchor_row_is_not_a_witness() {
+    let legacy = "#pragma once
+namespace legacy { namespace sub { constexpr int k() { return 7; } } }
+";
+    let body = "using namespace legacy::sub;\nstatic_assert(k() == 7);\n";
+    let with_row = format!("#include \"fn.h\"\n#include \"legacy.h\"\n{body}");
+    let (fx, got) = wp266_witnesses(
+        "wp273-closed-unresolved",
+        &[("fn.h", WP266_FN_H), ("legacy.h", legacy), ("use.cpp", &with_row)],
+    );
+    let k = key_of_entity(&fx, 0, "legacy.h", "legacy::sub::k()");
+    assert_eq!(
+        got,
+        DirectiveWitnessRecord::Exact { keys: vec![k], namespaces: vec![], unkeyed: false }
+    );
+    let control = format!("#include \"legacy.h\"\n{body}");
+    let (fx, got) = wp266_witnesses(
+        "wp273-closed-unresolved-control",
+        &[("legacy.h", legacy), ("use.cpp", &control)],
+    );
+    let k = key_of_entity(&fx, 0, "legacy.h", "legacy::sub::k()");
+    assert_eq!(
+        got,
+        DirectiveWitnessRecord::Exact { keys: vec![k], namespaces: vec![], unkeyed: false }
+    );
+}
+
+/// Kiln -1918 (WP-5436) closed the WP-266 F2 `NoRouteEvidence` gap: a name after the
+/// declarator-id of a member defined outside its class at file scope (`P::print`) is
+/// looked up in `P`, then in `legacy` ([basic.lookup.unqual], [class.mfct]), and
+/// Kiln's scope test now includes the class and namespaces the qualified
+/// declarator-id names, so the `Out` row is clear. The witnesses are Kiln's exact
+/// answer, the same as the `int` control: one witness, the qualifier `P` of
+/// `P::print` found through the directive, keyed by `legacy::P`. (This shape pinned
+/// the gap as `Unknown([NoRouteEvidence])` before the pin move.)
+#[test]
+fn wp273_kiln_closed_gap_out_of_line_member_parameter_has_route_evidence() {
+    let legacy = |param: &str| {
+        format!(
+            "#pragma once
+namespace legacy {{
+struct Out {{ int n; }};
+struct P {{ int print({param} o) const; }};
+}}
+"
+        )
+    };
+    for (tag, param, src) in [
+        ("wp273-closed-noroute", "Out &", "int P::print(Out &o) const { return o.n; }\n"),
+        ("wp273-closed-noroute-control", "int", "int P::print(int o) const { return o; }\n"),
+    ] {
+        let use_cpp = format!("#include \"legacy.h\"\nusing namespace legacy;\n{src}");
+        let (fx, got) =
+            wp266_witnesses(tag, &[("legacy.h", &legacy(param)), ("use.cpp", &use_cpp)]);
+        let p = key_of_entity(&fx, 0, "legacy.h", "legacy::P");
+        assert_eq!(
+            got,
+            DirectiveWitnessRecord::Exact { keys: vec![p], namespaces: vec![], unkeyed: false },
+            "{tag}"
+        );
+    }
+}
+
+/// Kiln -1918 closed both WP-266 F2 gaps together: the shape of most lib/Support
+/// units (`BranchProbability.cpp`: `StringRef.h` included, then
+/// `raw_ostream &BranchProbability::print(raw_ostream &OS) const`), which gave both
+/// reasons before the pin move, is now Kiln's exact answer, keyed by `legacy::P`.
+#[test]
+fn wp273_kiln_closed_gap_both_shapes_are_exact() {
+    let legacy = "#pragma once
+namespace legacy {
+struct Out { int n; };
+struct P { int print(Out &o) const; };
+}
+";
+    let src = "#include \"fn.h\"
+#include \"legacy.h\"
+using namespace legacy;
+int P::print(Out &o) const { return o.n; }
+";
+    let (fx, got) = wp266_witnesses(
+        "wp273-closed-both",
+        &[("fn.h", WP266_FN_H), ("legacy.h", legacy), ("use.cpp", src)],
+    );
+    let p = key_of_entity(&fx, 0, "legacy.h", "legacy::P");
+    assert_eq!(
+        got,
+        DirectiveWitnessRecord::Exact { keys: vec![p], namespaces: vec![], unkeyed: false }
+    );
 }
 
 use common::case_scratch;
