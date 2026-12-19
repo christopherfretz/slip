@@ -24,7 +24,7 @@ use slip_exec::store::{Access, Object, Store};
 use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
-use slip_model::result::{SCHEME, State, TransformResult};
+use slip_model::result::{Category, SCHEME, State, TransformResult};
 use slip_model::transform::{Transform, TransformKind};
 use slip_model::transform_run::StepName;
 use slip_model::{Digest, Overlay, Phase, Plan, Shard, Status};
@@ -503,6 +503,7 @@ pub fn check(
         exempt: declared.as_ref().map(|d| d.1.changed().to_vec()).unwrap_or_default(),
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: c.unwitnessed_patterns,
+        run_reasons: c.run_reasons,
     };
     let result_id = store
         .publish_object(Object::Result, &result.to_bytes())
@@ -521,16 +522,28 @@ pub fn check(
     })
 }
 
-/// The exit status of `rename` and `check` (§10.5) for a result's state:
-/// `wrote` says whether what `--write` or `--patch` asked was done (`true`
-/// when nothing was asked).
-pub fn status_of(state: State, wrote: bool) -> u8 {
-    match state {
+/// The exit status of `rename` and `check` (§10.5) for a result of
+/// `set`: `wrote` says whether what `--write` or `--patch` asked was done
+/// (`true` when nothing was asked). A `verified_by_outcome` result is 0
+/// as a `verified` one is, unless it has a reason a
+/// `verified_with_residue` has (WP-284).
+pub fn status_of(result: &TransformResult, set: &EditSet, wrote: bool) -> u8 {
+    let reason = || {
+        result.residue.iter().any(|r| r.category != Category::Mention)
+            || !result.unwitnessed_patterns.is_empty()
+            || set.has_refusals()
+            || result.tally.failed_runs != 0
+            || result.tally.error_reports != 0
+    };
+    match result.state {
         State::Incomplete => status::INCOMPLETE,
         State::Verified if wrote => status::OK,
-        State::Verified | State::VerifiedWithResidue | State::NotVerified | State::Refused => {
-            status::FINDINGS
-        }
+        State::VerifiedByOutcome if wrote && !reason() => status::OK,
+        State::Verified
+        | State::VerifiedWithResidue
+        | State::VerifiedByOutcome
+        | State::NotVerified
+        | State::Refused => status::FINDINGS,
     }
 }
 
@@ -817,5 +830,5 @@ pub(crate) fn main(
         },
         out,
     );
-    Ok(status_of(checked.result.state, true))
+    Ok(status_of(&checked.result, &set, true))
 }

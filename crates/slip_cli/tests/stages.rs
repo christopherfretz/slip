@@ -617,7 +617,7 @@ impl Fx {
         let refused = state == State::Refused;
         let verdict = match state {
             State::Verified | State::VerifiedWithResidue => Some(RunVerdict::Verified),
-            State::NotVerified => Some(RunVerdict::NotVerified),
+            State::NotVerified | State::VerifiedByOutcome => Some(RunVerdict::NotVerified),
             State::Incomplete | State::Refused => None,
         };
         let parsed = 2 - unparsed;
@@ -636,6 +636,7 @@ impl Fx {
                 None => 0,
             },
             mismatch: u64::from(verdict == Some(RunVerdict::NotVerified)),
+            by_outcome: u64::from(state == State::VerifiedByOutcome),
             ..Tally::default()
         };
         TransformResult {
@@ -658,6 +659,7 @@ impl Fx {
             exempt: vec![],
             tokens: slip_model::result::Tokens::default(),
             unwitnessed_patterns: vec![],
+            run_reasons: Vec::new(),
         }
     }
 
@@ -1139,6 +1141,46 @@ fn s8_5_apply_permits_table() {
             short: &["--allow-residue", "--allow-errors"],
             enough: Some(&["--allow-partial"]),
         },
+        // WP-284 (C2): a result accepted by outcome is held to every
+        // reason of a `verified_with_residue`: residue needs
+        // `--allow-residue`, a failed run `--allow-errors`, a partial
+        // selection `--allow-partial`.
+        Case {
+            what: "by outcome, residue",
+            request: Fx::rename,
+            shards: agreeing,
+            state: State::VerifiedByOutcome,
+            shape: residue,
+            short: &["--allow-errors", "--allow-partial"],
+            enough: Some(&["--allow-residue"]),
+        },
+        Case {
+            what: "by outcome, rejected group",
+            request: Fx::script,
+            shards: rejected_group,
+            state: State::VerifiedByOutcome,
+            shape: none,
+            short: &["--allow-errors"],
+            enough: Some(&["--allow-residue"]),
+        },
+        Case {
+            what: "by outcome, failed run",
+            request: Fx::script,
+            shards: failed_run,
+            state: State::VerifiedByOutcome,
+            shape: none,
+            short: &["--allow-residue", "--allow-partial"],
+            enough: Some(&["--allow-errors"]),
+        },
+        Case {
+            what: "by outcome, partial",
+            request: Fx::rename,
+            shards: agreeing,
+            state: State::VerifiedByOutcome,
+            shape: partial,
+            short: &["--allow-residue", "--allow-errors"],
+            enough: Some(&["--allow-partial"]),
+        },
         Case {
             what: "not verified",
             request: Fx::rename,
@@ -1196,6 +1238,73 @@ fn s8_5_apply_permits_table() {
             assert!(!fx.tree_is_pre(), "{}", case.what);
         }
     }
+}
+
+/// §10.5 (WP-284, round 1): the exit status of `rename` and `check` for a
+/// `verified_by_outcome` result is 0 only when what was asked was done and
+/// the result has no reason a `verified_with_residue` has. Each reason
+/// alone gives 1, also when the option that permits it let the tree be
+/// written: residue, an unwitnessed pattern, a refusal in the set, a
+/// failed run, an `error` report.
+#[test]
+fn s10_5_wp284_by_outcome_status_reads_every_reason() {
+    use slip_cli::status;
+    use slip_cli::transform::check::status_of;
+    type Reason = fn(&mut TransformResult);
+    let fx = Fx::new("by-outcome-status");
+    let (_, plain, out) = fx.reduced(&Fx::script(&fx), &agreeing());
+    out.expect(0);
+    let (overlay, _) = fx.overlay(plain);
+    let result = fx.result(plain, Some(overlay), State::VerifiedByOutcome);
+    let set = fx.edit_set(plain);
+    assert!(!set.has_refusals());
+    assert_eq!((result.tally.selected, result.tally.verified, result.tally.mismatch), (2, 1, 1));
+    assert_eq!(result.tally.by_outcome, 1);
+    assert_eq!(status_of(&result, &set, true), status::OK);
+    assert_eq!(status_of(&result, &set, false), status::FINDINGS, "the write was refused");
+
+    let reasons: [(&str, Reason); 4] = [
+        ("residue", |r| {
+            r.residue.push(Residue {
+                category: Category::Dependent,
+                file: b"/a.cc".to_vec(),
+                lo: 0,
+                hi: 1,
+                line: 1,
+                column: 1,
+                reasons: 0,
+            });
+        }),
+        ("unwitnessed pattern", |r| {
+            r.unwitnessed_patterns.push(slip_model::relaxed::UnwitnessedPattern {
+                key: K,
+                file: b"/a.cc".to_vec(),
+                name: "f".to_owned(),
+                index: 0,
+            });
+        }),
+        ("failed run", |r| r.tally.failed_runs = 1),
+        ("error report", |r| r.tally.error_reports = 1),
+    ];
+    for (what, reason) in reasons {
+        let mut r = result.clone();
+        reason(&mut r);
+        assert_eq!(status_of(&r, &set, true), status::FINDINGS, "{what}");
+    }
+
+    // A refusal in the set: the contested edit of a divisible request is a
+    // rejected group.
+    let fx = Fx::new("by-outcome-status-refusal");
+    let mut shards = agreeing();
+    shards[0].1.claims.push(keep("b.cc", F_B[1]));
+    let (_, refused, out) = fx.reduced(&Fx::script(&fx), &shards);
+    out.expect(0);
+    let (overlay, _) = fx.overlay(refused);
+    let result = fx.result(refused, Some(overlay), State::VerifiedByOutcome);
+    let set = fx.edit_set(refused);
+    assert!(set.has_refusals());
+    assert_eq!((result.tally.failed_runs, result.tally.error_reports), (0, 0));
+    assert_eq!(status_of(&result, &set, true), status::FINDINGS, "a refusal");
 }
 
 /// §7.3 step 1, §7.2, §10.5: a file changed since the result: the write

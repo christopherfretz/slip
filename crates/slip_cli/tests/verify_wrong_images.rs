@@ -95,6 +95,8 @@ mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
 
+#[path = "verify_wrong_images/wp284.rs"]
+mod wp284;
 #[path = "verify_wrong_images/wp291.rs"]
 mod wp291;
 
@@ -299,12 +301,11 @@ fn run(rel: &str, work: &Path) -> Run {
     run_with_post(rel, work, &fixtures().join(rel).join("post"))
 }
 
-/// [`run`] with `post` as the post-image.
-#[allow(clippy::too_many_lines, reason = "the commands of one fixture, in order")]
-fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
+/// The compilation database of the fixture `rel` over its `pre/` and
+/// `slip parse` of it in `work`: the canonical `pre/` and the plan.
+fn parse_fixture(rel: &str, work: &Path) -> (PathBuf, String) {
     let dir = fixtures().join(rel);
     let pre = std::fs::canonicalize(dir.join("pre")).expect("pre/");
-    let post = std::fs::canonicalize(post).expect("post/");
     let std_ = std::fs::read_to_string(dir.join("std"))
         .map_or("c++20".to_owned(), |s| s.trim().to_owned());
     let cxx = std::fs::read_to_string(dir.join("compiler"))
@@ -331,6 +332,15 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
     let out = slip(work, &["parse", "--db", "cdb.json", "--store", "store", "-j", "1"]);
     assert_eq!(out.code(), Some(0), "{rel}: slip parse: {}", out.stderr);
     let plan = out.value("plan").expect("slip parse prints the plan").to_owned();
+    (pre, plan)
+}
+
+/// [`run`] with `post` as the post-image.
+#[allow(clippy::too_many_lines, reason = "the commands of one fixture, in order")]
+fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
+    let dir = fixtures().join(rel);
+    let post = std::fs::canonicalize(post).expect("post/");
+    let (pre, plan) = parse_fixture(rel, work);
     let image = ["--root", path_str(&pre), "--post", path_str(&post)];
 
     let text = std::fs::read_to_string(dir.join("rule")).expect("rule");

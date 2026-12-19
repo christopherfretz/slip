@@ -22,12 +22,13 @@
 use slip_model::edits::Severity;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::result::{
-    Category, FailedSpelling, Residue, RunVerdict, Spellings, Stale, State, Tally, TransformResult,
-    UnwitnessedPattern, Why,
+    Category, FailedSpelling, Residue, RunReason, RunVerdict, Spellings, Stale, State, Tally,
+    TransformResult, UnwitnessedPattern, Why,
 };
 use slip_model::{Overlay, formats};
 
 use crate::run::Report;
+use crate::run::acceptance::{Acceptance, Tier};
 use crate::spelling::Outcome;
 
 /// What conclude knows of a run (`spec/edits.md` §8.5).
@@ -126,6 +127,12 @@ fn usable<'a>(facts: &Facts<'a>, overlay: Option<&Overlay>) -> Option<&'a Report
 
 fn tally_with(facts: &Facts<'_>, report: Option<&Report>) -> Tally {
     let s = report.map_or([0; 7], Report::states);
+    let by_outcome = match report {
+        Some(r) if state_with(facts, Some(r)) == State::VerifiedByOutcome => {
+            r.acceptance().mismatch_by_outcome()
+        }
+        _ => 0,
+    };
     Tally {
         selected: facts.selected,
         unparsed: unparsed(facts.set),
@@ -138,14 +145,17 @@ fn tally_with(facts: &Facts<'_>, report: Option<&Report>) -> Tally {
         unverifiable: s[4],
         never_parsed: s[5],
         failed: s[6],
+        by_outcome,
     }
 }
 
 /// §8.5's tally: the seven states from the report (`Report::states`),
 /// `unparsed` as §8.2 counts it, `failed_runs` and `error_reports` from
-/// the edit set. For a refused set, and for a run without a report that
-/// describes it ([`state`]), 0 in every field but `selected`, `unparsed`,
-/// `failed_runs` and `error_reports`.
+/// the edit set; `by_outcome`, the `mismatch` observers accepted by
+/// outcome, for a `VerifiedByOutcome` state only (WP-284). For a refused
+/// set, and for a run without a report that describes it ([`state`]), 0
+/// in every field but `selected`, `unparsed`, `failed_runs` and
+/// `error_reports`.
 pub fn tally(facts: &Facts<'_>) -> Tally {
     tally_with(facts, report_of(facts))
 }
@@ -156,23 +166,32 @@ fn state_with(facts: &Facts<'_>, report: Option<&Report>) -> State {
     if set.state == SetState::Refused {
         return State::Refused;
     }
-    // Rows 2 and 3: the report's verdict, or none.
+    // Rows 2 and 3: the report's verdict, or none. A `not_verified` run
+    // accepted by outcome (`spec/verify.md` §7.4, WP-284) goes on to the
+    // rows below, as a `verified` one does.
     let Some(report) = report else { return State::Incomplete };
-    match report.verdict() {
+    let by_outcome = match report.verdict() {
+        RunVerdict::NotVerified if report.acceptance().run == Tier::ByOutcome => true,
         RunVerdict::NotVerified => return State::NotVerified,
         RunVerdict::Incomplete => return State::Incomplete,
-        RunVerdict::Verified => {}
-    }
+        RunVerdict::Verified => false,
+    };
+    // An unparsed observer without `--allow-unparsed` bars a run accepted
+    // by outcome too: it stays the verdict's `NotVerified`.
     if unparsed(set) != 0 && !facts.allow_unparsed {
-        return State::Incomplete;
+        return if by_outcome { State::NotVerified } else { State::Incomplete };
     }
-    // Row 4.
+    // Rows 4 and 5. A run accepted by outcome is `VerifiedByOutcome`
+    // whatever residue it has: `permits` reads the residue from the result
+    // and the set, as for `VerifiedWithResidue`.
+    if by_outcome {
+        return State::VerifiedByOutcome;
+    }
     let residue = facts.scan.residue().iter().any(|r| r.category != Category::Mention)
         || report.has_unwitnessed_patterns();
     if residue || set.has_refusals() || failed_runs(set) != 0 || error_reports(set) != 0 {
         return State::VerifiedWithResidue;
     }
-    // Row 5.
     State::Verified
 }
 
@@ -180,16 +199,20 @@ fn state_with(facts: &Facts<'_>, report: Option<&Report>) -> State {
 ///
 /// 1. `Refused`: the edit set is refused.
 /// 2. `NotVerified`: the report's verdict (`Report::verdict`) is
-///    `NotVerified`.
+///    `NotVerified`, and the run is not accepted by outcome
+///    (`Report::acceptance`, `spec/verify.md` §7.4).
 /// 3. `Incomplete`: it is `Incomplete`; or there is no report, or none
 ///    that describes this run (another plan or round, not over an overlay
 ///    of this set, or states that do not add up to `selected −
 ///    unparsed`), or the scan did not run ([`Scan::NotRun`]); or
-///    `unparsed` is not 0 and the run was not given `--allow-unparsed`.
-/// 4. `VerifiedWithResidue`: the residue has an entry that is not a
+///    `unparsed` is not 0 and the run was not given `--allow-unparsed`
+///    (`NotVerified` for a run accepted by outcome: its verdict).
+/// 4. `VerifiedByOutcome`: the verdict is `NotVerified` and the run is
+///    accepted by outcome (WP-284), with or without residue.
+/// 5. `VerifiedWithResidue`: the residue has an entry that is not a
 ///    mention; or the set has a refusal; or `failed_runs` or
 ///    `error_reports` is not 0.
-/// 5. `Verified`.
+/// 6. `Verified`.
 pub fn state(facts: &Facts<'_>) -> State {
     state_with(facts, report_of(facts))
 }
@@ -210,6 +233,9 @@ pub struct Concluded {
     /// Unwitnessed G-pat changed set sites (`pattern_unwitnessed` residue,
     /// `spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
     pub unwitnessed_patterns: Vec<UnwitnessedPattern>,
+    /// The run-wide reasons of the report's acceptance (§7.4, WP-284) for
+    /// a `VerifiedByOutcome` state (version 5 stores them), else empty.
+    pub run_reasons: Vec<RunReason>,
 }
 
 /// The report's stale pairs in the result's order, `(rule, observer)`.
@@ -275,6 +301,12 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
     let state = state_with(facts, report);
     let tally = tally_with(facts, report);
     if let Some(r) = report {
+        let run_reasons = if state == State::VerifiedByOutcome {
+            let Acceptance { reasons, .. } = r.acceptance();
+            reasons
+        } else {
+            Vec::new()
+        };
         return Concluded {
             state,
             verdict: Some(r.verdict()),
@@ -283,6 +315,7 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
             unused: r.unused(),
             spellings: spellings(r),
             unwitnessed_patterns: r.unwitnessed_patterns(),
+            run_reasons,
         };
     }
     let refused = facts.set.state == SetState::Refused;
@@ -301,6 +334,7 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
         unused: Vec::new(),
         spellings,
         unwitnessed_patterns: Vec::new(),
+        run_reasons: Vec::new(),
     }
 }
 
@@ -321,20 +355,29 @@ pub struct Allow {
 /// - `Verified`: yes. `VerifiedWithResidue`: when every reason present is
 ///   allowed: a residue entry that is not a mention, or a refusal in the
 ///   set, needs `allow.residue`; `failed_runs` or `error_reports` not 0
-///   needs `allow.errors`. Every other state: no. A `partial` result: only
-///   with `allow.partial`.
+///   needs `allow.errors`. `VerifiedByOutcome` (WP-284): as
+///   `VerifiedWithResidue`, with or without a reason. Every other state:
+///   no. A `partial` result: only with `allow.partial`.
 ///
 /// And no, whatever the state, unless the result is consistent with it:
 /// the result and the set validate; the set is accepted and is the
 /// result's (`result.edits` is its content id, and the result's plan,
-/// round and transform are the set's); the verdict is `verified`, with no
-/// stale pair and no failed obligation; no observer is in a state
-/// other than `verified` or `unchanged`, and one is; `unparsed` is 0
-/// unless the run was given `--allow-unparsed`; the tally's `unparsed`,
-/// `failed_runs` and `error_reports` are the set's; and a `Verified`
-/// result has no reason, a `VerifiedWithResidue` at least one.
+/// round and transform are the set's); there is no stale pair and no
+/// failed obligation; `unparsed` is 0 unless the run was given
+/// `--allow-unparsed`; the tally's `unparsed`, `failed_runs` and
+/// `error_reports` are the set's; and a `Verified` result has no reason,
+/// a `VerifiedWithResidue` at least one. A `Verified` or
+/// `VerifiedWithResidue` result's verdict is `verified`, no observer is
+/// in a state other than `verified` or `unchanged`, and one is. A
+/// `VerifiedByOutcome` result's verdict is `not_verified`, it has no run
+/// reason, every `mismatch` observer is accepted by outcome
+/// (`mismatch == by_outcome`), no other observer is in a state other
+/// than `verified` or `unchanged`, and one observer is accepted.
 pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
-    if !matches!(result.state, State::Verified | State::VerifiedWithResidue) {
+    if !matches!(
+        result.state,
+        State::Verified | State::VerifiedWithResidue | State::VerifiedByOutcome
+    ) {
         return false;
     }
     if result.partial && !allow.partial {
@@ -351,15 +394,22 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
         return false;
     }
     let t = &result.tally;
-    let verified = result.verdict == Some(RunVerdict::Verified)
+    let by_outcome = result.state == State::VerifiedByOutcome;
+    let tier = if by_outcome {
+        result.verdict == Some(RunVerdict::NotVerified)
+            && result.run_reasons.is_empty()
+            && t.mismatch == t.by_outcome
+    } else {
+        result.verdict == Some(RunVerdict::Verified) && t.mismatch == 0 && t.by_outcome == 0
+    };
+    let verified = tier
         && result.agreement.is_empty()
         && result.spellings.failed.is_empty()
-        && t.mismatch == 0
         && t.not_parsed == 0
         && t.unverifiable == 0
         && t.never_parsed == 0
         && t.failed == 0
-        && (t.verified != 0 || t.unchanged != 0)
+        && (t.verified != 0 || t.unchanged != 0 || t.by_outcome != 0)
         && (t.unparsed == 0 || result.allow_unparsed)
         && t.unparsed == unparsed(set)
         && t.failed_runs == failed_runs(set)
@@ -376,6 +426,7 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
         State::VerifiedWithResidue => {
             (residue || errors) && (!residue || allow.residue) && (!errors || allow.errors)
         }
+        State::VerifiedByOutcome => (!residue || allow.residue) && (!errors || allow.errors),
         State::NotVerified | State::Incomplete | State::Refused => false,
     }
 }

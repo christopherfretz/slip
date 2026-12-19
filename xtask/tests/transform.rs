@@ -298,6 +298,10 @@ fn result_of(
         State::NotVerified => {
             (Some(RunVerdict::NotVerified), Tally { selected: 1, mismatch: 1, ..Tally::default() })
         }
+        State::VerifiedByOutcome => (
+            Some(RunVerdict::NotVerified),
+            Tally { selected: 1, mismatch: 1, by_outcome: 1, ..Tally::default() },
+        ),
         State::Incomplete => {
             (Some(RunVerdict::Incomplete), Tally { selected: 1, failed: 1, ..Tally::default() })
         }
@@ -324,6 +328,7 @@ fn result_of(
         exempt: Vec::new(),
         tokens: result::Tokens::default(),
         unwitnessed_patterns: Vec::new(),
+        run_reasons: Vec::new(),
     }
 }
 

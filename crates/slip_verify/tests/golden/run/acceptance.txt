@@ -1,0 +1,364 @@
+## strict
+tier strict: strict 2, by_outcome 0, not_accepted 0
+{
+  "run": "strict",
+  "counts": {
+    "strict": 2,
+    "by_outcome": 0,
+    "not_accepted": 0
+  },
+  "reasons": [],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": []
+    }
+  ]
+}
+
+## strict_and_by_outcome
+tier by_outcome: strict 1, by_outcome 1, not_accepted 0
+{
+  "run": "by_outcome",
+  "counts": {
+    "strict": 1,
+    "by_outcome": 1,
+    "not_accepted": 0
+  },
+  "reasons": [],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    }
+  ]
+}
+
+## all_by_outcome
+tier by_outcome: strict 0, by_outcome 2, not_accepted 0
+{
+  "run": "by_outcome",
+  "counts": {
+    "strict": 0,
+    "by_outcome": 2,
+    "not_accepted": 0
+  },
+  "reasons": [],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    }
+  ]
+}
+
+## mismatch_outside_the_tier
+tier not_accepted: strict 1, by_outcome 0, not_accepted 1
+{
+  "run": "not_accepted",
+  "counts": {
+    "strict": 1,
+    "by_outcome": 0,
+    "not_accepted": 1
+  },
+  "reasons": [],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "not_accepted",
+      "reasons": [
+        {
+          "reason": "finding",
+          "kind": "changed",
+          "n": 1
+        }
+      ]
+    }
+  ]
+}
+
+## refused_by_the_tier
+tier not_accepted: strict 0, by_outcome 1, not_accepted 1
+{
+  "run": "not_accepted",
+  "counts": {
+    "strict": 0,
+    "by_outcome": 1,
+    "not_accepted": 1
+  },
+  "reasons": [],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "not_accepted",
+      "reasons": [
+        {
+          "reason": "finding",
+          "kind": "derived_indeterminate",
+          "n": 2
+        },
+        {
+          "reason": "tier_rule",
+          "rule": "r4"
+        }
+      ]
+    }
+  ]
+}
+
+## partial
+tier not_accepted: strict 1, by_outcome 1, not_accepted 0; run reasons partial
+{
+  "run": "not_accepted",
+  "counts": {
+    "strict": 1,
+    "by_outcome": 1,
+    "not_accepted": 0
+  },
+  "reasons": [
+    "partial"
+  ],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    }
+  ]
+}
+
+## not_parsed
+tier not_accepted: strict 0, by_outcome 1, not_accepted 1
+{
+  "run": "not_accepted",
+  "counts": {
+    "strict": 0,
+    "by_outcome": 1,
+    "not_accepted": 1
+  },
+  "reasons": [],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "not_parsed",
+      "tier": "not_accepted",
+      "reasons": [
+        {
+          "reason": "coverage",
+          "state": "not_parsed"
+        }
+      ]
+    }
+  ]
+}
+
+## pattern_waived
+tier by_outcome: strict 0, by_outcome 2, not_accepted 0
+{
+  "run": "by_outcome",
+  "counts": {
+    "strict": 0,
+    "by_outcome": 2,
+    "not_accepted": 0
+  },
+  "reasons": [],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "verified",
+      "tier": "by_outcome",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    }
+  ]
+}
+
+## pattern_unwaived
+tier not_accepted: strict 0, by_outcome 1, not_accepted 1; run reasons pattern_residue
+{
+  "run": "not_accepted",
+  "counts": {
+    "strict": 0,
+    "by_outcome": 1,
+    "not_accepted": 1
+  },
+  "reasons": [
+    "pattern_residue"
+  ],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "verified",
+      "tier": "not_accepted",
+      "reasons": [
+        {
+          "reason": "pattern_residue",
+          "sites": 1
+        }
+      ]
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    }
+  ]
+}
+
+## pattern_owned_without_closed_world
+tier not_accepted: strict 1, by_outcome 1, not_accepted 0; run reasons pattern_premise_incomplete
+{
+  "run": "not_accepted",
+  "counts": {
+    "strict": 1,
+    "by_outcome": 1,
+    "not_accepted": 0
+  },
+  "reasons": [
+    "pattern_premise_incomplete"
+  ],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    }
+  ]
+}
+
+## pattern_unwitnessed_without_closed_world
+tier not_accepted: strict 1, by_outcome 1, not_accepted 0; run reasons pattern_residue
+{
+  "run": "not_accepted",
+  "counts": {
+    "strict": 1,
+    "by_outcome": 1,
+    "not_accepted": 0
+  },
+  "reasons": [
+    "pattern_residue"
+  ],
+  "observers": [
+    {
+      "position": 0,
+      "observer": "0101010101010101010101010101010101010101010101010101010101010101",
+      "main": "/s/main.cpp",
+      "state": "verified",
+      "tier": "strict",
+      "reasons": []
+    },
+    {
+      "position": 1,
+      "observer": "0202020202020202020202020202020202020202020202020202020202020202",
+      "main": "/s/main.cpp",
+      "state": "mismatch",
+      "tier": "by_outcome",
+      "reasons": []
+    }
+  ]
+}
+

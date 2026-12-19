@@ -250,6 +250,7 @@ fn summary(written: &str) -> Vec<String> {
         "overlay <id>: files 3, spellings 1",
         "verify: verified 2, unchanged 0, mismatch 0, not_parsed 0, unverifiable 0, \
          never_parsed 0, failed 0",
+        "tier strict: strict 2, by_outcome 0, not_accepted 0",
         "agreement: stale 0, unused rules 0",
         "spellings: passed 1, failed 0",
         "residue: dependent 0, not_compiled 0, not_planned 0; mentions 0",
@@ -2720,3 +2721,106 @@ fn wp180_ne2_refusal_names_cause_across_paths() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// WP-284: a tree whose rename of `make` leaves `a.cpp` by outcome
+/// (`spec/verify.md` §7.4): `make` is a template argument of a type whose
+/// base's default argument calls a constexpr function template, and the
+/// substitution of that default leaves Kiln's account open
+/// (`derived_indeterminate`, waived). With `windows`, `b.cpp` declares
+/// `make` and calls it only under `#ifdef _WIN32`: residue `not_compiled`.
+fn by_outcome_tree(name: &str, windows: bool) -> Tree {
+    let t = Tree::new(name);
+    t.write(
+        "src/a.cpp",
+        "namespace kit {\n\
+         template <class T> constexpr bool empty_v() { return __is_empty(T); }\n\
+         template <class T> struct is_empty { static constexpr bool value = empty_v<T>(); };\n\
+         template <unsigned I, class H, bool = is_empty<H>::value> struct Head_base { H head; \
+         };\n\
+         template <class A, class B> struct tuple : Head_base<0, A>, Head_base<1, B> {\n\
+         \x20 tuple(A a, B b) : Head_base<0, A>{a}, Head_base<1, B>{b} {}\n\
+         \x20 A &first() { return static_cast<Head_base<0, A> &>(*this).head; }\n\
+         \x20 B &second() { return static_cast<Head_base<1, B> &>(*this).head; }\n\
+         };\n\
+         }\n\
+         int make() { return 3; }\n\
+         template <int (*F)()> struct W { int v; };\n\
+         int g() { kit::tuple<W<&make>, long> t{W<&make>{make()}, 4}; return t.second() - 2 + \
+         t.first().v; }\n\
+         int main() { return g(); }\n",
+    );
+    let mut units = vec!["src/a.cpp"];
+    if windows {
+        t.write(
+            "src/b.cpp",
+            "int make();\n#ifdef _WIN32\nint windows_only() { return make(); }\n#endif\nint \
+             other() { return 1; }\n",
+        );
+        units.push("src/b.cpp");
+    }
+    t.db(&units);
+    t
+}
+
+fn rename_make(t: &Tree, plan: &str, extra: &[&str]) -> Out {
+    let mut args = vec![
+        "rename", "--plan", plan, "--from", "make", "--to", "made", "--owned", "src", "--store",
+        "store", "-j", "2",
+    ];
+    args.extend_from_slice(extra);
+    t.slip(&args)
+}
+
+// WP-284 (`spec/verify.md` §7.4, `spec/edits.md` §8.5): `slip rename`
+// reads the one acceptance. A rename whose only observer is by outcome is
+// `verified_by_outcome`, prints the tier line, and is written.
+#[test]
+fn wp284_a_rename_accepted_by_outcome_is_written() {
+    let t = by_outcome_tree("wp284-by-outcome", false);
+    let plan = t.plan("store");
+    let out = rename_make(&t, &plan, &["--write"]);
+    assert!(out.stdout.lines().any(|l| l == "state verified_by_outcome"), "{out:?}");
+    assert!(
+        out.stdout.lines().any(|l| l == "tier by_outcome: strict 0, by_outcome 1, not_accepted 0"),
+        "{out:?}"
+    );
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert!(out.has_line("written 1 file(s)"), "{out:?}");
+    assert!(t.read("src/a.cpp").contains("int made() { return 3; }"));
+}
+
+// WP-284 C2: by outcome is no way around residue. The old name under
+// `#ifdef _WIN32` (`not_compiled`) beside an observer by outcome: the
+// result is `verified_by_outcome`, and nothing is written without
+// `--allow-residue`; with it the set is written, status 1 as for
+// `verified_with_residue`.
+#[test]
+fn wp284_by_outcome_with_not_compiled_residue_needs_allow_residue() {
+    let t = by_outcome_tree("wp284-by-outcome-residue", true);
+    let plan = t.plan("store");
+    let before = t.snapshot();
+    let out = rename_make(&t, &plan, &["--write"]);
+    assert!(out.stdout.lines().any(|l| l == "state verified_by_outcome"), "{out:?}");
+    assert!(
+        out.stdout.lines().any(|l| l == "tier by_outcome: strict 1, by_outcome 1, not_accepted 0"),
+        "{out:?}"
+    );
+    assert_eq!(
+        out.value("residue:"),
+        Some("dependent 0, not_compiled 1, not_planned 0; mentions 0"),
+        "{out:?}"
+    );
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(!out.has_line("written "), "{out:?}");
+    assert_eq!(t.snapshot(), before, "nothing is written without --allow-residue");
+    let out = rename_make(&t, &plan, &["--write", "--allow-errors", "--allow-partial"]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(t.snapshot(), before, "nor with the other allowances");
+    let out = rename_make(&t, &plan, &["--write", "--allow-residue"]);
+    assert!(out.has_line("written 2 file(s)"), "{out:?}");
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(t.read("src/b.cpp").starts_with("int made();\n"));
+}
+
+#[path = "rename/wp284_wrong_images.rs"]
+mod wp284_wrong_images;
