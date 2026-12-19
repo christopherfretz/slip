@@ -509,6 +509,7 @@ pub struct MigrateRunArgs {
 
 /// `slip __worker` (§8.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct WorkerArgs {
     pub closed_world: bool,
     pub worker_jobs: u64,
@@ -530,6 +531,9 @@ pub struct WorkerArgs {
     /// proposals aggregated by `ContestTally` (`docs/wp/WP-272.md`).
     pub migrate_sites_dir: Option<PathBuf>,
     pub migrate_judge_sites: bool,
+    /// `--migrate-census`: the worker also writes its refusal chains
+    /// (`<observer>.chains` in the sites directory; `spec/harness.md` §6.6).
+    pub migrate_census: bool,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
 }
@@ -1645,10 +1649,11 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-transform",
             "--migrate-sites-dir",
             "--migrate-judge-sites",
+            "--migrate-census",
             "--verify-diagnostics-dir",
             "--closed-world",
         ],
-        &["--survey-cover-records", "--closed-world", "--migrate-judge-sites"],
+        &["--survey-cover-records", "--closed-world", "--migrate-judge-sites", "--migrate-census"],
         &[],
     )?;
     let survey_from = match values.one("--survey-from") {
@@ -1685,6 +1690,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
     if migrate_judge_sites && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
         return usage("`--migrate-judge-sites` requires the migration plan and sites directory");
     }
+    let migrate_census = values.flag("--migrate-census");
+    if migrate_census && (migrate_basis.is_none() || migrate_sites_dir.is_none()) {
+        return usage("`--migrate-census` requires the migration plan and sites directory");
+    }
     let survey_cover_records = values.flag("--survey-cover-records");
     if survey_cover_records && (survey_from.is_none() || migrate_basis.is_some()) {
         return usage("`--survey-cover-records` requires a round-0 survey");
@@ -1702,6 +1711,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_transform,
         migrate_sites_dir,
         migrate_judge_sites,
+        migrate_census,
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }

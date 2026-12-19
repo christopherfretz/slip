@@ -762,7 +762,11 @@ keyless name. `09` §7:
   supplies no opening witness and fails closed. WP-255: before refusing,
   U1 reads Kiln's witnesses of the directive (kind 21 `witnesses`, Kiln
   `spec/ast.md` §18.16.7). When the movers' view precedes the directive
-  and, in every observer, Kiln's list is exact and every declaration it
+  (a moving direct member of the nominee is declared before it, or, WP-266,
+  a moving member below the nominee is, with no stayer below it in the
+  nested sample and that sample whole or no stayer declared below the
+  nominee corpus-wide: the mover's opening of the nominee precedes the
+  directive) and, in every observer, Kiln's list is exact and every declaration it
   found through the directive is on the movers' side under the converged
   stay set (a key that moves; a namespace with a mover and no stayer in
   it or below it), the directive is retargeted: every lookup through it
@@ -779,7 +783,18 @@ keyless name. `09` §7:
   A retargeted directive whose translation unit also declares a stayers'
   part of the nominee names only the movers' part: verify reports it
   (`(the part the rule moves)`), and the publication gate reads its
-  post-image witnesses as below.
+  post-image witnesses as below. WP-266: a stayers' part declared after
+  the directive is read from kind 21's later members (`after_sample`,
+  `has_more_after`, `after_unkeyed`: the members in or below the nominee
+  that Kiln declares after the directive in translation-unit order). When
+  some observer's later member stays or has no key, or its sample is
+  truncated and a stayer is declared in or below the nominee
+  corpus-wide, a directive that reaches a mover is not retargeted, by
+  either rule above: the decision is `refuse_visibility`, with the same
+  subjects. A directive that reaches nothing is still retargeted, and the
+  gate reads it. An empty opening of the old root before the directive
+  (a Kiln-certified stub, requested from Kiln) would let such a directive
+  keep the old nomination as a pair.
 
 The U1 basis decision marks a pair shared when more than one survey
 reading contributes at the directive's physical offset. Identical fact
@@ -1386,7 +1401,8 @@ Owned `using namespace` directives nominating a namespace under `from` (`09`
 transparently through `LinkageSpec` and `Export` declarations; WA2).
 `before_sample` and `before_unkeyed` scan direct members declared before
 the directive. WP-320 separately samples earlier members strictly below
-the nominated namespace. Each sample contains the first eight distinct
+the nominated namespace. WP-266 samples the members in or below it
+declared after the directive (`after_sample`). Each sample contains the first eight distinct
 keys in Kiln's translation-unit order, encoded in ascending key order.
 The separate samples preserve the existing direct mover evidence. The
 unkeyed flags cover earlier declarations outside the bounded key samples
@@ -1396,6 +1412,7 @@ as specified in §2.2.
 DirectivesFact := entries: list<DirectiveEntry>,  non-empty; strictly ascending by (file_offset, unit_pos)
                   before_nested: DirectiveBeforeNested[entries.len()]  one per entry in order
                   witnesses: DirectiveWitnessRecord[entries.len()]  one per entry in order
+                  after: DirectiveAfterMembers[entries.len()]  one per entry in order
 DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   nominated: list<bytes>, reached: list<digest>,
                   reached_unkeyed: bool,
@@ -1403,6 +1420,8 @@ DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   before_unkeyed: bool
 DirectiveBeforeNested := before_nested_sample: list<digest> (<= 8),
                          has_more_before_nested: bool, before_nested_unkeyed: bool
+DirectiveAfterMembers := after_sample: list<digest> (<= 8),
+                         has_more_after: bool, after_unkeyed: bool
 DirectiveScope := namespace(list<bytes>) = 1 | block(end_unit_pos: uv >= unit_pos) = 2
 DirectiveWitnessRecord := exact(keys: list<digest> strictly ascending,
                                 namespaces: list<list<bytes>> strictly ascending, each non-empty,
@@ -1426,9 +1445,9 @@ lookup through the directive found a declaration under `--from`.
 reason's own declaration is not kept). A reason code outside the list
 fails to decode.
 
-*Version rule (WP-192 fix round 1, WP-320, WP-255).* This unreleased fact uses
+*Version rule (WP-192 fix round 1, WP-320, WP-255, WP-266).* This unreleased fact uses
 `FACT_BLOB_FORMAT` 1. The earlier unkeyed flags, the nested-member
-trailer and the witness trailer are required. A blob without any of them
+trailer, the witness trailer and the later-member trailer are required. A blob without any of them
 fails to decode.
 
 #### Kind 22 — `directive_table` (`FACT_KIND_DIRECTIVE_TABLE`)
@@ -3293,7 +3312,10 @@ then each command's instances in them, streamed one command at a time. The
 summary's `assumptions.a8` gives the closed and refused cuts with reasons,
 the closed and refused groups, the number of records and their bytes, and
 at most 64 records (those read by the most commands), with the number left
-out.
+out. Beside it, the refusal-chain census (`requal-chains.N`,
+`spec/harness.md` §6.6) records, per refused site, what each later
+requalification step answers as if the earlier refusal had admitted, and
+changes no decision.
 
 The closed-world corpus profile also opts into A7 (`A7-paste-products`)
 with `--placement-paste-products`, which implies `--placement-assumptions`;
