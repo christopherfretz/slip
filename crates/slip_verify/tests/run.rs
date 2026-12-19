@@ -476,6 +476,28 @@ fn s7_a_verdict_under_other_rules_is_failed() {
     assert_eq!(j.get("findings").unwrap().get("total").unwrap().as_u64(), Some(0));
 }
 
+// WP-277 (d): a `mismatch` reader's `not_verified` message names its first
+// finding (kind and key), not an empty string; a key-less (indeterminate)
+// finding gives `-`.
+#[test]
+fn wp277_a_mismatch_message_names_its_first_finding() {
+    let mut r = Report::new(header(vec![], 2), &Declared::none());
+    let findings = vec![
+        finding(FindingKind::Changed, 2, "/a.h", "g"),
+        finding(FindingKind::Removed, 1, "/a.h", "f"),
+    ];
+    r.add(&d(1), b"/a.cpp", Some(&mismatch(1, findings)), MAP_OK);
+    let mut keyless = finding(FindingKind::Indeterminate, 3, "/b.h", "h");
+    keyless.key = None;
+    r.add(&d(2), b"/b.cpp", Some(&mismatch(2, vec![keyless])), MAP_OK);
+    let j = r.to_json();
+    let nv = j.get("not_verified").unwrap().as_array().unwrap();
+    let messages: Vec<&str> =
+        nv.iter().map(|e| e.get("message").unwrap().as_str().unwrap()).collect();
+    let first = format!("changed {}", key(2));
+    assert_eq!(messages, [first.as_str(), "indeterminate -"]);
+}
+
 // §7.1 `not_verified` (WP-121 item 4): a shard that is not this
 // observer's, round's or rules' result gives the reason the report decides
 // as its message, never the foreign shard's own; one per cause.
@@ -990,8 +1012,8 @@ fn s7_1_groups_across_observers_and_their_order() {
 
 // §7.1 `not_verified`: every observer that is neither verified nor
 // unchanged, in plan order, with its state and message: the reason of an
-// unverifiable verdict, the shard's message, or empty for a mismatch or
-// a missing shard.
+// unverifiable verdict, the shard's message, a mismatch's first finding
+// (WP-277), or empty for a missing shard.
 #[test]
 fn s7_1_not_verified() {
     let mut r = Report::new(header(vec![], 7), &Declared::none());
@@ -1028,6 +1050,7 @@ fn s7_1_not_verified() {
         })
         .collect();
     let t = |a: &str, b: &str, c: &str| (a.to_owned(), b.to_owned(), c.to_owned());
+    let added = format!("added {}", key(1));
     assert_eq!(
         nv,
         vec![
@@ -1036,7 +1059,7 @@ fn s7_1_not_verified() {
             t("/4.cpp", "never_parsed", "bad flag"),
             t("/5.cpp", "failed", "killed"),
             t("/6.cpp", "failed", ""),
-            t("/7.cpp", "mismatch", ""),
+            t("/7.cpp", "mismatch", &added),
         ]
     );
     assert_eq!(r.states(), [1, 0, 1, 1, 1, 1, 2]);

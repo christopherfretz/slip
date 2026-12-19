@@ -551,7 +551,7 @@ fn ambiguity_notes_require_an_unchanged_primary_and_competing_declaration() {
             0,
             &failed,
             Some(&pre),
-            &[MigrationDiagnostic { primary, candidates }],
+            &[MigrationDiagnostic::written_at(primary, candidates)],
         );
         report.migration_verdicts(input(&[])).unwrap().ambiguity_candidates
     };

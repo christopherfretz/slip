@@ -37,6 +37,24 @@ fn wp277_switch_off_reports_nothing_forced() {
     assert_eq!(pinned(&summary, wp259::CLASS), Some(1), "{summary:?}");
 }
 
+/// WP-277: every forced site of every round kept has an outcome: the census
+/// reads the set whose image the round's verdicts and repairs read.
+fn assert_every_site_has_an_outcome(summary: &Value) {
+    let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
+    for round in rounds {
+        let Some(sites) = get_field(round, "forced")
+            .and_then(|f| get_field(f, "sites"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for site in sites {
+            let outcome = get_field(site, "outcome");
+            assert!(outcome.is_some_and(|o| o.as_str().is_some()), "{site:?} in {round:?}");
+        }
+    }
+}
+
 /// The forced sites of class `class` in any round, `(path, lo, hi)`.
 fn forced_sites_of(summary: &Value, class: &str) -> Vec<(String, u64, u64)> {
     let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
@@ -69,6 +87,7 @@ fn wp277_forces_a_refused_admission_until_refuted() {
     let summary = run_with_env(&root, "0", wp259::SOURCE, wp259::POLICY, &additional, &[], STEP2);
     let sites = forced_sites_of(&summary, wp259::CLASS);
     assert_eq!(sites.len(), 1, "{:?}", forced(&summary));
+    assert_every_site_has_an_outcome(&summary);
     assert_eq!(pinned(&summary, wp259::CLASS), None, "{summary:?}");
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("::acme::Base b;"), "{patch}");
@@ -141,8 +160,9 @@ fn wp277_cut_in_a_closing_group_stays_refused() {
 /// publishes the forced image unverified (`forced_unverified`), each site
 /// reported with its class, its two subjects and verify's verdict `refuted`
 /// (t.h's old leg names a namespace the image no longer has there); step 2
-/// refutes `a.cpp`'s reader as a unit, pins both subjects and ends as main
-/// does, with both units staying.
+/// refutes `a.cpp`'s reader as a unit, the pairs go to their own refusal
+/// (step 2 of the undo ladder) and it ends as main does, with both units
+/// staying.
 #[test]
 fn wp277_forces_a_dvu_pair_until_verify_refutes_it() {
     let files = [
@@ -238,10 +258,10 @@ fn wp277_forces_a_dvu_pair_until_verify_refutes_it() {
         .map_or(0, <[Value]>::len);
     assert_eq!(units, 1, "{:?}", forced(&step2));
     assert_eq!(get_str(&step2, "stop_reason"), Some("refusal_free"), "{step2:?}");
-    // The two units the pairs name are pinned by the refuted site's cause (the
-    // first site in the set's order), not as `verify_rejected`.
-    let cause = "forced:directive_visibility_unknown:old_leg_unproved";
-    assert_eq!(pinned(&step2, cause), Some(2), "{step2:?}");
+    // The undo ladder: a pair goes to step 2, its own refusal with its own
+    // pins, so the two units are pinned as main pins them, not as
+    // `verify_rejected`.
+    assert_eq!(pinned(&step2, "directive_visibility_unknown"), Some(2), "{step2:?}");
     assert_eq!(pinned(&step2, "verify_rejected"), None, "{step2:?}");
 }
 
@@ -394,6 +414,7 @@ fn wp277_blames_the_site_under_the_error_and_clears_the_other() {
     let root = test_root("wp277-blame-two-holds");
     let (step2, _) = run_tu_in(&root, &files, policy, STEP2);
     assert_eq!(get_str(&step2, "stop_reason"), Some("refusal_free"), "{step2:?}");
+    assert_every_site_has_an_outcome(&step2);
     let rounds = rounds_of(&step2);
     let round = get_field(&rounds[0], "forced").unwrap();
     let begin = header.find("adl_begin(*").unwrap() as u64;
@@ -465,6 +486,7 @@ fn wp277_counts_shadow_declined_names_on_a_forced_using() {
     assert!(get_field(&off, "forced").is_none(), "{off:?}");
 
     let (on, _) = run_tu("wp277-shadow-on", &files, policy, STEP2);
+    assert_every_site_has_an_outcome(&on);
     let round = get_field(&rounds_of(&on)[0], "forced").unwrap();
     let using = source.find("a::f;").unwrap() as u64;
     let sites = forced_sites_of(&on, "macro_body");
@@ -473,4 +495,65 @@ fn wp277_counts_shadow_declined_names_on_a_forced_using() {
         assert_eq!(get_u64(counts, "shadow_declined_names"), Some(1), "{counts:?}");
         assert_eq!(get_u64(counts, "shadow_declined_on_forced_using"), Some(1), "{counts:?}");
     }
+}
+
+/// The forced sites of every class in any round, `(path, lo, hi)`.
+fn all_forced_sites(summary: &Value) -> Vec<(String, u64, u64)> {
+    let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
+    let mut out: Vec<(String, u64, u64)> = rounds
+        .iter()
+        .filter_map(|round| get_field(get_field(round, "forced")?, "sites")?.as_array())
+        .flatten()
+        .map(|site| {
+            let path = get_str(site, "path").unwrap().to_owned();
+            (path, get_u64(site, "lo").unwrap(), get_u64(site, "hi").unwrap())
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// WP-277, the undo ladder's invariant: a forced run in which every forced
+/// site is at step 2 (its own refusal, with its own pins) plans as the run
+/// without forcing. Every site of a forced run listed as refuted, the final
+/// patch and the stayers pinned by class are those of the unforced run.
+#[test]
+fn wp277_every_site_at_step_2_plans_as_unforced() {
+    let additional = [("memory.h", wp259::MIXED)];
+    let run = |name: &str, env: &[(&str, &str)]| {
+        let root = test_root(name);
+        let summary = run_with_env(&root, "0", wp259::SOURCE, wp259::POLICY, &additional, &[], env);
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        let patch = patch.replace(root.to_string_lossy().as_ref(), "<root>");
+        (root, summary, patch)
+    };
+    let (_, off, off_patch) = run("wp277-step2-off", &[]);
+    let (root, on, _) = run("wp277-step2-forced", STEP2);
+    let sites = all_forced_sites(&on);
+    assert!(!sites.is_empty(), "{:?}", forced(&on));
+
+    let again = test_root("wp277-step2-all");
+    let (from, to) = (root.to_string_lossy(), again.to_string_lossy());
+    let mut rows = String::new();
+    for (path, lo, hi) in &sites {
+        rows.push_str(&path.replacen(from.as_ref(), &to, 1));
+        for field in [lo.to_string(), hi.to_string()] {
+            rows.push('\t');
+            rows.push_str(&field);
+        }
+        rows.push('\n');
+    }
+    let refuted = root.join("refuted.tsv");
+    fs::write(&refuted, rows).unwrap();
+    let tsv = refuted.to_string_lossy().into_owned();
+    let env = [STEP2[0], ("SLIP_FORCE_REFUTED", tsv.as_str())];
+    let summary = run_with_env(&again, "0", wp259::SOURCE, wp259::POLICY, &additional, &[], &env);
+    let patch = fs::read_to_string(again.join("final.patch")).unwrap();
+    assert_eq!(patch.replace(to.as_ref(), "<root>"), off_patch);
+    assert!(all_forced_sites(&summary).is_empty(), "{:?}", forced(&summary));
+    let census = |s: &Value| {
+        get_field(s, "stayer_census").and_then(|c| get_field(c, "pinned_by_class")).cloned()
+    };
+    assert_eq!(census(&summary), census(&off), "{summary:?}");
 }

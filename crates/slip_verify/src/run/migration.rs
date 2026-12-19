@@ -307,8 +307,38 @@ fn ambiguity_candidate(
 #[derive(Clone, Debug)]
 struct PhysicalErrors {
     total: u64,
+    /// The written carets (`MigrationDiagnostic::written`) bound to the
+    /// image, for D-1.
     points: Vec<(usize, u64)>,
     ambiguity_candidates: BTreeSet<(usize, u64)>,
+    /// WP-277: every error with a caret or a spelling bound to the image, in
+    /// emission order, for the publication gate's blame.
+    carets: Vec<ErrorCaret>,
+}
+
+/// WP-277: one error of a reader's parse, with its places in the image.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ErrorCaret {
+    /// The error's position among the parse's errors, counted before any
+    /// caret is dropped (`MigrationDiagnostic::index`); `None`: not known.
+    pub index: Option<u32>,
+    /// Where the caret's token is spelled: the `#define`'s bytes for a
+    /// macro-body token, else the caret.
+    pub spelling: Option<CaretPlace>,
+    /// The caret (for a macro token, its outermost expansion).
+    pub caret: Option<CaretPlace>,
+}
+
+/// WP-277: where an error's caret or spelling lies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaretPlace {
+    /// In an overlay file the reader read with the image's content (edited
+    /// or kept bytes): the file's index and the post-image offset.
+    Image(usize, u64),
+    /// In a parse input the image does not change: its path and offset
+    /// (the pre-image's). For attribution only: not checked against the
+    /// pre-image's shard.
+    Unchanged(Vec<u8>, u64),
 }
 
 #[derive(Default)]
@@ -428,14 +458,14 @@ impl Report {
         })
     }
 
-    /// The primary error points, as `(overlay file index, post offset)`, of
+    /// The errors bound to the image ([`ErrorCaret`]), in emission order, of
     /// each reader whose post-image did not parse, from its bound parse.
-    pub fn migration_error_points(&self) -> BTreeMap<Digest, Vec<(usize, u64)>> {
+    pub fn migration_error_points(&self) -> BTreeMap<Digest, Vec<ErrorCaret>> {
         self.migration_observers
             .iter()
             .flat_map(BTreeMap::values)
             .filter(|row| row.state == State::NotParsed)
-            .filter_map(|row| Some((row.id, row.diagnostics.as_ref()?.points.clone())))
+            .filter_map(|row| Some((row.id, row.diagnostics.as_ref()?.carets.clone())))
             .collect()
     }
 
@@ -490,7 +520,7 @@ impl Report {
     ) {
         let diagnostics: Vec<_> = points
             .iter()
-            .map(|&primary| MigrationDiagnostic { primary, candidates: Vec::new() })
+            .map(|&primary| MigrationDiagnostic::written_at(primary, Vec::new()))
             .collect();
         self.migration_diagnostics(position, shard, None, &diagnostics);
     }
@@ -543,7 +573,34 @@ impl Report {
         };
         let mut points = Vec::new();
         let mut ambiguity_candidates = BTreeSet::new();
+        let mut carets = Vec::new();
+        let placed = |point: Option<DiagnosticPoint>| {
+            let point = point?;
+            let input = inputs.get(point.input)?;
+            if files.binary_search_by(|f| f.path.cmp(&input.path)).is_err() {
+                let offset = u64::from(point.offset);
+                return (offset < input.size)
+                    .then(|| CaretPlace::Unchanged(input.path.clone(), offset));
+            }
+            match bound(point)? {
+                DiagnosticImagePoint::Edited(file, offset)
+                | DiagnosticImagePoint::Kept(file, offset) => Some(CaretPlace::Image(file, offset)),
+                DiagnosticImagePoint::Unchanged => None,
+            }
+        };
         for diagnostic in diagnostics {
+            let caret = ErrorCaret {
+                index: diagnostic.index,
+                spelling: placed(diagnostic.spelling),
+                caret: placed(Some(diagnostic.primary)),
+            };
+            if caret.spelling.is_some() || caret.caret.is_some() {
+                carets.push(caret);
+            }
+            // D-1 reads the written carets only.
+            if !diagnostic.written() {
+                continue;
+            }
             let primary = bound(diagnostic.primary);
             match primary {
                 Some(
@@ -563,8 +620,12 @@ impl Report {
         if let Some(row) =
             self.migration_observers.as_mut().and_then(|rows| rows.get_mut(&position))
         {
-            row.diagnostics =
-                Some(PhysicalErrors { total: shard.outcome.errors, points, ambiguity_candidates });
+            row.diagnostics = Some(PhysicalErrors {
+                total: shard.outcome.errors,
+                points,
+                ambiguity_candidates,
+                carets,
+            });
         }
     }
 

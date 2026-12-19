@@ -1986,6 +1986,8 @@ impl Report {
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
+        // WP-277: a `mismatch` reader's message names its first finding.
+        let mut first_finding = String::new();
         if let Some((verdict, counts)) = judged.verdict {
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {
@@ -1995,6 +1997,10 @@ impl Report {
                 }
             }
             if state == State::Mismatch {
+                if let Some(f) = verdict.findings.first() {
+                    let key = f.key.map_or_else(|| "-".to_owned(), |key| key.to_string());
+                    first_finding = format!("{} {key}", kind_name(f.kind));
+                }
                 findings = verdict.total.saturating_add(strict);
                 indeterminate = counts[kind_index(FindingKind::Indeterminate)]
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
@@ -2042,7 +2048,8 @@ impl Report {
             State::NotParsed | State::NeverParsed | State::Failed => {
                 refused.or_else(|| ours.map(|s| s.outcome.message.clone())).unwrap_or_default()
             }
-            State::Mismatch | State::Verified | State::Unchanged => String::new(),
+            State::Mismatch => first_finding,
+            State::Verified | State::Unchanged => String::new(),
         };
         self.record_state(
             index,

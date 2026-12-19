@@ -1,14 +1,18 @@
 //! WP-277: which forced site a rejected reader's verify output blames.
 //!
 //! Under forced proposals a rejected reader's refutation is attributed
-//! first by what verify says: a forced edit or pair is blamed when one of the
-//! reader's error points falls in its span, or when one of its subjects is a
-//! unit the reader's findings name (a changed, removed or added unit, or a
-//! derived difference on it). A fold check let through
-//! (`FoldOutput::forced`) is blamed the same way, at its reference and by its
-//! key and repair. A forced site of the reader's files that nothing blames is
-//! cleared as collateral. Only a reader none of its sites is blamed for falls
-//! back to the files it read (the gate's J2 and fold-check steps).
+//! first by what verify says: a forced site is blamed when its reader's
+//! FIRST error (its error 0, Kiln's first in emission order) falls in its
+//! range, or when one of its subjects is a unit the reader's findings name
+//! (a changed, removed or added unit, or a derived difference on it). A
+//! later error is most often a consequence of the first, and blames
+//! nothing. Error 0 is placed where its token is spelled (a macro body's
+//! `#define`) when a forced site holds that, else at its caret. A fold check
+//! let through (`FoldOutput::forced`) is blamed the same way, at its
+//! reference and by its key and repair. A forced site of the reader's files
+//! that nothing blames is cleared as collateral. A reader none of its sites
+//! is blamed for falls back to the files it read (the gate's revert of their
+//! forced sites, then its ordinary repair).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +20,8 @@ use slip_model::Digest;
 use slip_model::editset::EditSet;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::ForcedFold;
+
+use slip_verify::run::migration::CaretPlace;
 
 use super::publication::Rejection;
 
@@ -38,10 +44,16 @@ pub(super) enum SiteOutcome {
     Refuted(Blame),
     /// In a rejected reader's files, and blamed by no reader.
     Collateral,
+    /// `collateral_reverted`: read by `observer`, whose error 0 has no place
+    /// (its first error is unattributed) and blames no site by a finding:
+    /// the forced sites it reads step down to their own refusal together.
+    Reverted {
+        observer: Digest,
+    },
 }
 
-/// Records `outcome` for `site`: a refutation stands over a collateral
-/// clearing, and the first refutation stands.
+/// Records `outcome` for `site`: a refutation or a revert stands over a
+/// collateral clearing, and the first of them stands.
 pub(super) fn note<K: Ord>(outcomes: &mut BTreeMap<K, SiteOutcome>, site: K, outcome: SiteOutcome) {
     let slot = outcomes.entry(site).or_insert(SiteOutcome::Collateral);
     if *slot == SiteOutcome::Collateral {
@@ -52,20 +64,31 @@ pub(super) fn note<K: Ord>(outcomes: &mut BTreeMap<K, SiteOutcome>, site: K, out
 /// A forced place of the set: `(file, lo, hi)` in the set's coordinates.
 pub(super) type Place = (u64, u64, u64);
 
-/// A forced place's pre-image ranges (an edit's, or a pair's token and
-/// insertion point) and the subjects of its edits.
-type SiteRanges = (Vec<(u64, u64)>, BTreeSet<Digest>);
+/// A forced place of a reader's files: whether it holds a candidate (an
+/// edit written by force, not a pair or a site kept as written), and what
+/// blamed it, if anything did.
+#[derive(Debug, Default)]
+pub(super) struct PlaceBlame {
+    pub candidate: bool,
+    pub by: Option<Blame>,
+}
 
 /// One reader's forced sites: those of the files it read, each with what
 /// blamed it, if anything did.
 #[derive(Debug, Default)]
 pub(super) struct ReaderBlame {
-    /// By place, the forced edits and pairs of the reader's files, with the
-    /// union of their subjects.
-    pub places: BTreeMap<Place, (BTreeSet<Digest>, Option<Blame>)>,
+    /// By place, the forced sites of the reader's files.
+    pub places: BTreeMap<Place, PlaceBlame>,
     /// By index in the fold's list, the checks let through in a file the
     /// reader read or naming a unit its findings name.
     pub checks: BTreeMap<usize, Option<Blame>>,
+}
+
+impl ReaderBlame {
+    /// Whether a site or a check took the refutation.
+    pub fn blamed(&self) -> bool {
+        self.places.values().any(|p| p.by.is_some()) || self.checks.values().any(Option::is_some)
+    }
 }
 
 /// The finding kinds that say a unit differs: not the indeterminate ones.
@@ -75,7 +98,7 @@ fn differs(kind: &str) -> bool {
 
 /// Whether two pre-image ranges meet. An empty range (an insertion, or a
 /// fold check's reference) meets a range that holds it.
-fn meets((a_lo, a_hi): (u64, u64), (b_lo, b_hi): (u64, u64)) -> bool {
+pub(super) fn meets((a_lo, a_hi): (u64, u64), (b_lo, b_hi): (u64, u64)) -> bool {
     match (a_lo == a_hi, b_lo == b_hi) {
         (false, false) => a_lo < b_hi && b_lo < a_hi,
         (true, false) => b_lo <= a_lo && a_lo < b_hi,
@@ -84,73 +107,118 @@ fn meets((a_lo, a_hi): (u64, u64), (b_lo, b_hi): (u64, u64)) -> bool {
     }
 }
 
-/// Each error point's file path and the pre-image range it falls in: the
-/// applied span holding it, or the one byte it is when no span holds it.
-fn point_ranges<'a>(
-    overlay: &'a Overlay,
-    points: &[(usize, u64)],
-) -> Vec<(&'a [u8], (u64, u64), u64)> {
-    let mut out = Vec::new();
-    for &(file, offset) in points {
-        let Some(file) = overlay.files.get(file) else { continue };
-        let range = if let Some(span) =
-            file.spans.iter().find(|s| s.post_lo <= offset && offset < s.post_hi)
-        {
-            (span.pre_lo, span.pre_hi)
-        } else {
-            let prior = file.spans.iter().rev().find(|s| s.post_hi <= offset);
-            let pre = prior.map_or(offset, |s| offset - s.post_hi + s.pre_hi);
-            (pre, pre + 1)
-        };
-        out.push((file.path.as_slice(), range, offset));
+/// The places of `rejection`'s error 0, the spelling first: none when error
+/// 0 has no place in the image (a caret dropped, outside the parse's inputs,
+/// or an index not known). Later errors never count.
+pub(super) fn first_places(rejection: &Rejection) -> Vec<&CaretPlace> {
+    let Some(first) = rejection.first_error() else { return Vec::new() };
+    let mut out: Vec<&CaretPlace> = Vec::new();
+    for place in [&first.spelling, &first.caret].into_iter().flatten() {
+        if !out.contains(&place) {
+            out.push(place);
+        }
     }
     out
 }
 
-/// What blames the forced sites of `observer`'s files (`rejection`): the
-/// set's forced places (`classes`) and the fold's checks let through.
+/// A caret place's file path, the pre-image range it falls in (the applied
+/// span holding it, or the one byte it is when no span holds it), and its
+/// offset.
+pub(super) fn place_range(
+    overlay: &Overlay,
+    place: &CaretPlace,
+) -> Option<(Vec<u8>, (u64, u64), u64)> {
+    match place {
+        CaretPlace::Unchanged(path, offset) => Some((path.clone(), (*offset, offset + 1), *offset)),
+        &CaretPlace::Image(file, offset) => {
+            let file = overlay.files.get(file)?;
+            let range = if let Some(span) =
+                file.spans.iter().find(|s| s.post_lo <= offset && offset < s.post_hi)
+            {
+                (span.pre_lo, span.pre_hi)
+            } else {
+                let prior = file.spans.iter().rev().find(|s| s.post_hi <= offset);
+                let pre = prior.map_or(offset, |s| offset - s.post_hi + s.pre_hi);
+                (pre, pre + 1)
+            };
+            Some((file.path.clone(), range, offset))
+        }
+    }
+}
+
+/// A forced site's ranges (its edits', its pairs' token and `;`, or its own
+/// when it is kept as written), its subjects, and whether an edit holds a
+/// candidate there.
+type SiteRanges = (Vec<(u64, u64)>, BTreeSet<Digest>, bool);
+
+/// What blames the forced sites of `observer`'s files (`rejection`; also
+/// the files `inputs` names, the ones it read that the image left alone):
+/// the set's forced places (`classes`) and the fold's checks let through.
+/// Only error 0 blames by its place: at its spelling when a forced site or
+/// check holds that, else at its caret.
 pub(super) fn reader(
     set: &EditSet,
     overlay: &Overlay,
-    observer: Digest,
+    (observer, inputs): (Digest, &BTreeSet<Vec<u8>>),
     rejection: &Rejection,
     classes: &BTreeMap<Place, String>,
     fold: &[ForcedFold],
 ) -> ReaderBlame {
-    let read: BTreeSet<&[u8]> = rejection
+    let points: Vec<_> =
+        first_places(rejection).into_iter().filter_map(|p| place_range(overlay, p)).collect();
+    let mut read: BTreeSet<&[u8]> = rejection
         .files
         .iter()
         .filter_map(|&i| overlay.files.get(i))
         .map(|f| f.path.as_slice())
         .collect();
+    read.extend(inputs.iter().map(Vec::as_slice));
+    read.extend(points.iter().map(|(path, _, _)| path.as_slice()));
     let path_of = |file: u64| {
         usize::try_from(file).ok().and_then(|i| set.files.get(i)).map(|f| f.path.as_slice())
     };
-    // By place: the ranges that stand for it, and its subjects.
+    // By place: the ranges that stand for it, its subjects, and whether an
+    // edit holds a candidate there.
     let mut sites: BTreeMap<Place, SiteRanges> = BTreeMap::new();
+    for place in classes.keys() {
+        if path_of(place.0).is_some_and(|p| read.contains(p)) {
+            sites.insert(*place, (Vec::new(), BTreeSet::new(), false));
+        }
+    }
     for e in &set.edits {
-        let place = (e.file, e.lo, e.hi);
-        if classes.contains_key(&place) && path_of(e.file).is_some_and(|p| read.contains(p)) {
-            let site = sites.entry(place).or_default();
+        if let Some(site) = sites.get_mut(&(e.file, e.lo, e.hi)) {
             site.0.push((e.lo, e.hi));
             site.1.extend(e.subjects.iter().copied());
+            site.2 = true;
         }
     }
     for e in &set.insertions.edits {
         // A forced pair: its note is at its directive's `;`.
-        let place = (e.file, e.token.lo, e.token.hi);
-        if classes.contains_key(&place) && path_of(e.file).is_some_and(|p| read.contains(p)) {
-            let site = sites.entry(place).or_default();
+        if let Some(site) = sites.get_mut(&(e.file, e.token.lo, e.token.hi)) {
             site.0.extend([(e.token.lo, e.token.hi), (e.at, e.at)]);
             site.1.extend(e.subjects.iter().copied());
         }
     }
-    let points = point_ranges(overlay, &rejection.points);
+    for (place, site) in &mut sites {
+        // A site kept as written: its own range.
+        if site.0.is_empty() {
+            site.0.push((place.1, place.2));
+        }
+    }
+    // The one point of error 0 that blames: its spelling when a site or a
+    // check holds it, else its caret.
+    let holds = |(path, range, _): &(Vec<u8>, (u64, u64), u64)| {
+        sites.iter().any(|(place, (ranges, _, _))| {
+            path_of(place.0) == Some(path.as_slice()) && ranges.iter().any(|r| meets(*r, *range))
+        }) || fold.iter().any(|check| {
+            check.at.as_ref().is_some_and(|(p, at)| p == path && meets((*at, *at), *range))
+        })
+    };
+    let point = points.iter().find(|p| holds(p)).or(points.last());
     let at_point = |path: &[u8], range: (u64, u64)| {
-        points
-            .iter()
-            .find(|(p, r, _)| *p == path && meets(range, *r))
-            .map(|(p, _, offset)| Blame::Error { observer, path: p.to_vec(), offset: *offset })
+        point
+            .filter(|(p, r, _)| p.as_slice() == path && meets(range, *r))
+            .map(|(p, _, offset)| Blame::Error { observer, path: p.clone(), offset: *offset })
     };
     let named = |keys: &mut dyn Iterator<Item = &Digest>| {
         for key in keys {
@@ -161,13 +229,13 @@ pub(super) fn reader(
         None
     };
     let mut out = ReaderBlame::default();
-    for (place, (ranges, subjects)) in sites {
+    for (place, (ranges, subjects, candidate)) in sites {
         let path = path_of(place.0).unwrap_or_default();
-        let blame = ranges
+        let by = ranges
             .iter()
             .find_map(|range| at_point(path, *range))
             .or_else(|| named(&mut subjects.iter()));
-        out.places.insert(place, (subjects, blame));
+        out.places.insert(place, PlaceBlame { candidate, by });
     }
     for (i, check) in fold.iter().enumerate() {
         let in_read = check.at.as_ref().filter(|(path, _)| read.contains(path.as_slice()));
@@ -184,6 +252,7 @@ pub(super) fn reader(
 #[cfg(test)]
 mod tests {
     use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+    use slip_verify::run::migration::ErrorCaret;
 
     use super::*;
 
@@ -222,9 +291,20 @@ mod tests {
         (set, overlay, classes)
     }
 
+    static NONE: BTreeSet<Vec<u8>> = BTreeSet::new();
+
+    /// Written carets at `points`, error `i` at the `i`th.
+    fn carets(points: Vec<(usize, u64)>) -> Vec<ErrorCaret> {
+        let place = |(file, offset)| Some(CaretPlace::Image(file, offset));
+        (0u32..)
+            .zip(points)
+            .map(|(i, at)| ErrorCaret { index: Some(i), spelling: place(at), caret: place(at) })
+            .collect()
+    }
+
     fn rejection(points: Vec<(usize, u64)>, findings: &[(Digest, &'static str)]) -> Rejection {
         Rejection {
-            points,
+            points: carets(points),
             files: BTreeSet::from([0]),
             findings: findings.iter().copied().collect(),
             ..Rejection::default()
@@ -239,21 +319,22 @@ mod tests {
     fn a_point_or_a_finding_blames_its_own_site_only() {
         let (set, overlay, classes) = shape();
         let blamed = |r: &ReaderBlame| -> Vec<(u64, Option<Blame>)> {
-            r.places.iter().map(|(place, (_, by))| (place.1, by.clone())).collect()
+            r.places.iter().map(|(place, p)| (place.1, p.by.clone())).collect()
         };
         let path = set.files[0].path.clone();
         let error = |offset| Some(Blame::Error { observer: READER, path: path.clone(), offset });
 
-        let at = reader(&set, &overlay, READER, &rejection(vec![(0, 11)], &[]), &classes, &[]);
+        let at =
+            reader(&set, &overlay, (READER, &NONE), &rejection(vec![(0, 11)], &[]), &classes, &[]);
         assert_eq!(blamed(&at), [(10, error(11)), (40, None)]);
 
         let named = rejection(vec![], &[(OTHER, "changed")]);
-        let at = reader(&set, &overlay, READER, &named, &classes, &[]);
+        let at = reader(&set, &overlay, (READER, &NONE), &named, &classes, &[]);
         let finding = Blame::Finding { observer: READER, kind: "changed", key: OTHER };
         assert_eq!(blamed(&at), [(10, None), (40, Some(finding))]);
 
         let unsure = rejection(vec![(0, 30)], &[(OTHER, "derived_indeterminate")]);
-        let at = reader(&set, &overlay, READER, &unsure, &classes, &[]);
+        let at = reader(&set, &overlay, (READER, &NONE), &unsure, &classes, &[]);
         assert_eq!(blamed(&at), [(10, None), (40, None)]);
 
         let check = |offset| ForcedFold {
@@ -263,9 +344,73 @@ mod tests {
             repair: vec![Digest([5; 32])],
         };
         let fold = [check(45), check(60)];
-        let at = reader(&set, &overlay, READER, &rejection(vec![(0, 36)], &[]), &classes, &fold);
+        let at = reader(
+            &set,
+            &overlay,
+            (READER, &NONE),
+            &rejection(vec![(0, 36)], &[]),
+            &classes,
+            &fold,
+        );
         assert_eq!(at.checks, BTreeMap::from([(0, error(36)), (1, None)]));
         assert_eq!(blamed(&at), [(10, None), (40, error(36))]);
+    }
+
+    /// WP-277 (a): only error 0 blames by its place. Error 0 at forced site
+    /// A and error 1 at site B blame A only, B is cleared; error 0 outside
+    /// every site blames nothing, whatever error 1 holds; an error 0 with no
+    /// place (a dropped caret) blames nothing by points either.
+    #[test]
+    fn wp277_only_error_0_blames_by_its_place() {
+        let (set, overlay, classes) = shape();
+        let blamed = |r: &ReaderBlame| -> Vec<(u64, Option<Blame>)> {
+            r.places.iter().map(|(place, p)| (place.1, p.by.clone())).collect()
+        };
+        let path = set.files[0].path.clone();
+        let error = |offset| Some(Blame::Error { observer: READER, path: path.clone(), offset });
+        let blame = |r: &Rejection| reader(&set, &overlay, (READER, &NONE), r, &classes, &[]);
+
+        let at = blame(&rejection(vec![(0, 11), (0, 36)], &[]));
+        assert_eq!(blamed(&at), [(10, error(11)), (40, None)]);
+        let at = blame(&rejection(vec![(0, 36), (0, 11)], &[]));
+        assert_eq!(blamed(&at), [(10, None), (40, error(36))]);
+
+        let at = blame(&rejection(vec![(0, 30), (0, 11)], &[]));
+        assert_eq!(blamed(&at), [(10, None), (40, None)]);
+        assert!(!at.blamed());
+
+        // Error 0 dropped: only error 1 carries a place.
+        let mut dropped = rejection(vec![(0, 30), (0, 11)], &[]);
+        dropped.points.remove(0);
+        assert!(first_places(&dropped).is_empty());
+        let at = blame(&dropped);
+        assert_eq!(blamed(&at), [(10, None), (40, None)]);
+        // An old sidecar's carets have no index: none is error 0.
+        let mut old = rejection(vec![(0, 11)], &[]);
+        old.points[0].index = None;
+        assert!(!blame(&old).blamed());
+    }
+
+    /// WP-277 (b): error 0's spelling blames the forced site that holds it
+    /// before its caret (a macro's expansion is the caret, the `#define`
+    /// body the spelling); a spelling no site holds leaves the caret.
+    #[test]
+    fn wp277_error_0_blames_at_its_spelling_first() {
+        let (set, overlay, classes) = shape();
+        let path = set.files[0].path.clone();
+        let error = |offset| Some(Blame::Error { observer: READER, path: path.clone(), offset });
+        let blame = |spelling, caret| {
+            let first = ErrorCaret {
+                index: Some(0),
+                spelling: Some(CaretPlace::Image(0, spelling)),
+                caret: Some(CaretPlace::Image(0, caret)),
+            };
+            let r = Rejection { points: vec![first], ..rejection(vec![], &[]) };
+            let at = reader(&set, &overlay, (READER, &NONE), &r, &classes, &[]);
+            at.places.iter().map(|(place, p)| (place.1, p.by.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(blame(36, 11), [(10, None), (40, error(36))]);
+        assert_eq!(blame(60, 11), [(10, error(11)), (40, None)]);
     }
 
     #[test]

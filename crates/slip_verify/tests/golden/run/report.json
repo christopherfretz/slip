@@ -120,7 +120,7 @@
       "observer": "0101010101010101010101010101010101010101010101010101010101010101",
       "main": "/src/app/main.cpp",
       "state": "mismatch",
-      "message": "",
+      "message": "changed 1001000000000000000000000000000000000000000000000000000000000000",
       "findings": 4,
       "indeterminate": 1,
       "listed": 3
@@ -129,7 +129,7 @@
       "observer": "0202020202020202020202020202020202020202020202020202020202020202",
       "main": "/src/app/other.cpp",
       "state": "mismatch",
-      "message": "",
+      "message": "changed 1001000000000000000000000000000000000000000000000000000000000000",
       "findings": 2,
       "indeterminate": 1,
       "listed": 2

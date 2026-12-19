@@ -526,6 +526,9 @@ pub struct WorkerArgs {
     /// `--migrate-census`: the worker also writes its refusal chains
     /// (`<observer>.chains` in the sites directory; `spec/harness.md` §6.6).
     pub migrate_census: bool,
+    /// `--migrate-force-ladder`: WP-277, the file of the run's undo ladder
+    /// under forced proposals (`slip_model::force::ladder_text`).
+    pub migrate_force_ladder: Option<PathBuf>,
     /// Scratch directory for D-1 post-parse physical diagnostic points.
     pub verify_diagnostics_dir: Option<PathBuf>,
 }
@@ -1634,6 +1637,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-sites-dir",
             "--migrate-judge-sites",
             "--migrate-census",
+            "--migrate-force-ladder",
             "--verify-diagnostics-dir",
             "--closed-world",
         ],
@@ -1696,6 +1700,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_sites_dir,
         migrate_judge_sites,
         migrate_census,
+        migrate_force_ladder: values.one("--migrate-force-ladder").map(PathBuf::from),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))
 }

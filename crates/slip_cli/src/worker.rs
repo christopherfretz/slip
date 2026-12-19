@@ -1249,6 +1249,19 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // WP-277: the run's undo ladder, for the forced sites this map plans.
+    if let Some(path) = &args.migrate_force_ladder {
+        let ladder = std::fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| slip_model::force::parse_ladder(&text));
+        match ladder {
+            Ok(ladder) => slip_model::force::set_ladder(ladder),
+            Err(e) => {
+                let _ = writeln!(std::io::stderr(), "slip __worker: {}: {e}", path.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let placement = |dir| match args.migrate_sites_dir.as_deref() {
         Some(sites) => placement::Pass::read(&sites.join(dir)),
         None => Ok(None),

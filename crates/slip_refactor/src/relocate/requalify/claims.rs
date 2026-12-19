@@ -80,6 +80,7 @@ use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
     InsertClaim, InsertStance, MacroSite, Piece, Reason, Stance as EditStance, TokenRange, tiers,
 };
+use slip_model::force::Rung;
 use slip_model::migrate::{BasisLookup, BasisPartLoader, DirectiveAfter, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, FileRef};
@@ -1031,12 +1032,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             // WP-277: a refused name whose spelling the planner
                             // computed is written with it and pins nothing. A
                             // staying declarator whose placement is unproved is
-                            // kept as written.
+                            // kept as written. On the undo ladder's first step
+                            // the name is kept as written, pinning nothing.
                             let mut forced = None;
+                            let step = files(file).map_or(Rung::Refuse, |f| {
+                                slip_model::force::rung(&f.path, u64::from(lo), u64::from(hi))
+                            });
                             if let Err(why) = &planned
-                                && files(file).is_some_and(|f| {
-                                    slip_model::force::forces(&f.path, u64::from(lo), u64::from(hi))
-                                })
+                                && step != Rung::Refuse
                             {
                                 let why = *why;
                                 let class = why_text(why);
@@ -1047,8 +1050,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 } else if let Some(r) =
                                     spell::forced_spelling(&ask, keys, rung, view_side, view)
                                 {
-                                    forced = Some((class, false));
-                                    planned = Ok(spell::Spelled::Replace(r));
+                                    if step == Rung::Keep {
+                                        forced = Some((class, true));
+                                    } else {
+                                        forced = Some((class, false));
+                                        planned = Ok(spell::Spelled::Replace(r));
+                                    }
                                 }
                             }
                             if let Some((class, _)) = &forced {

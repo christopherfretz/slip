@@ -59,7 +59,32 @@ pub struct DiagnosticPoint {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MigrationDiagnostic {
     pub primary: DiagnosticPoint,
+    /// WP-277: where the caret's token is spelled, when that is an input of
+    /// the parse (Kiln's `TokenSite::spelling`): the caret itself for a token
+    /// written in a file or a macro argument, the `#define`'s bytes for a
+    /// macro-body token. `None`: spelled elsewhere (`##`, `#`, a built-in) or
+    /// not known.
+    pub spelling: Option<DiagnosticPoint>,
+    /// WP-277: the error's position among the parse's errors (its error and
+    /// fatal diagnostics, in Kiln's emission order), counted before any
+    /// caret is dropped. `None`: not known (a sidecar written before the
+    /// index was carried).
+    pub index: Option<u32>,
     pub candidates: Vec<DiagnosticPoint>,
+}
+
+impl MigrationDiagnostic {
+    /// A caret with no spelling or index recorded, as read before WP-277: a
+    /// written caret (only those were kept).
+    pub fn written_at(primary: DiagnosticPoint, candidates: Vec<DiagnosticPoint>) -> Self {
+        MigrationDiagnostic { primary, spelling: Some(primary), index: None, candidates }
+    }
+
+    /// Whether the caret is where its token is written: a token of a file or
+    /// a macro argument, not a macro-body or a pasted token.
+    pub fn written(&self) -> bool {
+        self.spelling == Some(self.primary)
+    }
 }
 
 /// A deterministic quantity, named `word.word` in lower-case ASCII.

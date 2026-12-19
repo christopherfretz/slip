@@ -3923,8 +3923,9 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   shard's own message: `spec/landed/verify/WP-121.md` §4; for a shard the
   state table refuses, §7, the reason it refuses it, such as an `ok` shard
   without a verdict, counters that disagree with the verdict, a verdict
-  against another map shard: `spec/landed/verify/WP-114.md` §5) or the
-  empty string (`mismatch`);
+  against another map shard: `spec/landed/verify/WP-114.md` §5) or, for
+  a `mismatch`, its first finding's kind and key (`<kind> <key>`, the key
+  `-` for a finding without one);
   and for a `mismatch` the verdict's `total`, how many of them are
   `indeterminate` or `derived_indeterminate` (from the counters of §7.2)
   and how many the verdict lists; three zeros otherwise; and, only when

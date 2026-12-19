@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use slip_model::Digest;
 use slip_model::edits::{InsertStance, MacroSite, Reason, Stance, TokenRange};
 use slip_model::editset::Cause;
+use slip_model::force::Rung;
 
 use crate::records::{
     ClaimVal, ISite, KPiece, PinVal, Sample, Site, insert_variant, least_macro, union, variant,
@@ -162,7 +163,9 @@ pub(crate) fn site(
     let least_subject = subjects.first().copied();
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
-    let forcing = at.lo < at.hi && slip_model::force::forces(&at.path, at.lo, at.hi);
+    let step =
+        if at.lo < at.hi { slip_model::force::rung(&at.path, at.lo, at.hi) } else { Rung::Refuse };
+    let forcing = step != Rung::Refuse;
     let mut outcome = if !mixed.is_empty() {
         let mut m = None;
         for v in &mixed {
@@ -218,7 +221,8 @@ pub(crate) fn site(
 
     // WP-277: a refused or divergent site with a candidate writes it (the
     // first by claim order); one with none keeps its bytes when its refusal
-    // is of a class forcing keeps. Neither pins.
+    // is of a class forcing keeps. Neither pins. On the undo ladder's first
+    // step ([`Rung::Keep`]) the site keeps its bytes, pinning nothing.
     let mut forced = None;
     if forcing && let Outcome::Rejected { cause, reason, .. } = &outcome {
         let (cause, reason) = (*cause, *reason);
@@ -230,7 +234,9 @@ pub(crate) fn site(
             _ => None,
         };
         if let Some(class) = class {
-            outcome = if let Some((pieces, val)) = replaces.first().cloned() {
+            outcome = if let Some((pieces, val)) =
+                replaces.first().cloned().filter(|_| step == Rung::Forced)
+            {
                 edits.retain(|(p, _)| *p == pieces);
                 Outcome::Live { pieces, val }
             } else {
@@ -354,7 +360,8 @@ pub(crate) fn insert_site(
     let least_subject = subjects.first().copied();
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
-    let forcing = slip_model::force::forces(&at.path, at.at, at.at);
+    let step = slip_model::force::rung(&at.path, at.at, at.at);
+    let forcing = step != Rung::Refuse;
     let mut outcome = if !mixed.is_empty() {
         let mut m = None;
         for v in &mixed {
@@ -420,7 +427,9 @@ pub(crate) fn insert_site(
             _ => None,
         };
         if let Some(class) = class {
-            outcome = if let Some((token, pieces, val)) = inserts.first().cloned() {
+            outcome = if let Some((token, pieces, val)) =
+                inserts.first().cloned().filter(|_| step == Rung::Forced)
+            {
                 edits.retain(|(t, p, _)| (*t, p) == (token, &pieces));
                 InsertOutcome::Live { token, pieces, val }
             } else {

@@ -1396,34 +1396,50 @@ impl DiagnosticInputs {
         // engine's counts. The finished unit's stable count binds the
         // primary errors only when it accounts for the entire total.
         if self.errors == total {
-            out.extend(diagnostics.iter().filter_map(|d| {
-                use kiln_diag::{DiagId, Level};
-                if !matches!(d.level, Level::Error | Level::Fatal) {
-                    return None;
-                }
-                let primary = self.point(d, inputs)?;
+            // WP-277: each error's index is its position among the errors in
+            // emission order, counted before a caret is dropped, so error 0
+            // is the parse's first error whether or not it has a caret.
+            let errors = diagnostics
+                .iter()
+                .filter(|d| matches!(d.level, kiln_diag::Level::Error | kiln_diag::Level::Fatal));
+            out.extend(errors.zip(0u32..).filter_map(|(d, index)| {
+                use kiln_diag::DiagId;
+                let primary = self.point(d.physical.loc()?, inputs)?;
+                let spelling = d.caret.spelled_at().and_then(|at| self.point(at, inputs));
                 let candidates = if d.id == Some(DiagId::sema_ambiguous_reference) {
                     d.notes
                         .iter()
                         .filter(|note| note.id == Some(DiagId::note_ambiguous_candidate))
-                        .map(|note| self.point(note, inputs))
+                        .map(|note| self.written_point(note, inputs))
                         .collect::<Option<Vec<_>>>()
                         .unwrap_or_default()
                 } else {
                     Vec::new()
                 };
-                Some(MigrationDiagnostic { primary, candidates })
+                Some(MigrationDiagnostic { primary, spelling, index: Some(index), candidates })
             }));
         }
     }
 
-    fn point(&self, d: &kiln_diag::DiagRecord, inputs: &[FileRef]) -> Option<DiagnosticPoint> {
+    /// The caret of `d` when it is where its token is written (a macro
+    /// caret only when Kiln also reports it as the exact written spelling).
+    fn written_point(
+        &self,
+        d: &kiln_diag::DiagRecord,
+        inputs: &[FileRef],
+    ) -> Option<DiagnosticPoint> {
         let loc = d.physical.loc()?;
-        // Attribute a macro caret only when Kiln also reports it as the
-        // exact written spelling.
         if d.physical.macro_chain().is_some_and(|chain| chain.spelling.as_ref() != Some(loc)) {
             return None;
         }
+        self.point(loc, inputs)
+    }
+
+    /// The point of the physical location `loc` in the parse's `inputs`. A
+    /// macro caret is kept with its spelling ([`MigrationDiagnostic::spelling`]):
+    /// a consumer that needs the written token checks
+    /// [`MigrationDiagnostic::written`].
+    fn point(&self, loc: &kiln_diag::PhysicalLoc, inputs: &[FileRef]) -> Option<DiagnosticPoint> {
         let (input, loaded_path) = self.by_buffer.get(&loc.file)?;
         (loc.path == *loaded_path && u64::from(loc.offset) < inputs[*input].size)
             .then_some(DiagnosticPoint { input: *input, offset: loc.offset })
@@ -1832,6 +1848,88 @@ mod tests {
         assert_eq!(out[0].candidates, [DiagnosticPoint { input: 0, offset: 2 }]);
     }
 
+    /// WP-277: an error's index is its position among the parse's errors
+    /// counted before any caret is dropped: a locationless error 0 leaves
+    /// the next error at index 1, not 0.
+    #[test]
+    fn wp277_the_index_counts_errors_before_any_caret_is_dropped() {
+        use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, MemorySink, diag_records};
+        use kiln_source::{SourceManager, Span};
+
+        let dir = test_dir("wp277-index");
+        let path = dir.join("index.cpp");
+        let source = "a b c";
+        std::fs::write(&path, source).unwrap();
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).unwrap();
+        let sink = MemorySink::new();
+        let options = DiagOptions::default();
+        let engine = DiagEngine::new(&sm, &options, sink.clone());
+        engine.emit(Diag::new(DiagId::sema_ambiguous_reference, Span::INVALID).arg("a"));
+        engine.emit(
+            Diag::new(DiagId::sema_ambiguous_reference, Span::empty(sm.loc(file, 2))).arg("b"),
+        );
+        let diagnostics = diag_records(&sm, &options, &sink.take());
+        let name = path.to_str().unwrap().to_owned();
+        let capture = super::DiagnosticInputs { errors: 2, by_buffer: [(file, (0, name))].into() };
+        let input = FileRef {
+            path: path_bytes(&path),
+            size: source.len() as u64,
+            content: content_digest(source.as_bytes()),
+        };
+        let mut out = Vec::new();
+        capture.append_diagnostics(2, &diagnostics, &[input], &mut out);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].index, Some(1));
+        assert_eq!(out[0].primary.offset, 2);
+        assert!(out[0].written());
+    }
+
+    /// WP-277: the shape of `YAMLTraits.h`. A macro whose body opens `namespace
+    /// llvm { namespace yaml {` specializes a template the migration moved
+    /// out of that namespace; the error's caret is the expansion, and its
+    /// spelling is the `#define`'s bytes. Each error carries its index among
+    /// the parse's errors, and only a written caret is `written()` (what D-1
+    /// reads, as before the spelling was carried).
+    #[test]
+    fn wp277_a_macro_body_error_carries_its_spelling_and_index() {
+        let dir = test_dir("wp277-macro-body");
+        let source = "namespace moved { template <class T> struct MappingTraits; }\n\
+                      #define DECLARE(Type) namespace llvm { namespace yaml { \\\n\
+                      template <> struct MappingTraits<Type> {}; } }\n\
+                      struct S {};\n\
+                      DECLARE(S)\n\
+                      int x = not_declared;\n";
+        std::fs::write(dir.join("main.cpp"), source).unwrap();
+        let obs = test_observer(&dir, &["c++", "-std=c++17", "main.cpp"]);
+        let mut out = Vec::new();
+        let (shard, _) = super::parse_with_migration_diagnostics(
+            &obs,
+            Phase::Verify,
+            0,
+            ParseOptions::default(),
+            |_| (),
+            Some(&mut out),
+        )
+        .unwrap();
+        assert_eq!(shard.outcome.status, Status::Diagnosed, "{}", shard.outcome.message);
+        assert_eq!(out.len(), shard.outcome.errors as usize, "{out:?}");
+        let at = |needle: &str| u32::try_from(source.find(needle).unwrap()).unwrap();
+        // Error 0: the caret is the expansion, the spelling the `#define`.
+        assert_eq!(out[0].index, Some(0));
+        assert_eq!(out[0].primary.offset, at("DECLARE(S)"));
+        let spelling = out[0].spelling.expect("a macro-body token is spelled in the file");
+        assert!(spelling.offset >= at("#define") && spelling.offset < at("struct S"));
+        assert_eq!(spelling.offset, at("MappingTraits<Type>"));
+        assert!(!out[0].written());
+        // The last error: written where it is.
+        let last = out.last().unwrap();
+        assert_eq!(last.index, Some(u32::try_from(out.len() - 1).unwrap()));
+        assert_eq!(last.primary.offset, at("not_declared"));
+        assert!(last.written());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // spec/model.md §8.4 "Inputs" (WP-066): two buffers of one real path
     // that differ are `Err`; the same bytes twice are one entry. A file
     // cannot be made to change between two reads of one parse from
@@ -1907,11 +2005,13 @@ mod tests {
     // WP-5271 (334, skipped includes and guard re-entry evidence), WP-5165
     // (335, selection coverage), WP-5232 (336, deduction input provenance),
     // WP-5094/WP-5084/WP-5301/WP-5380 (337..345, satisfaction/constexpr
-    // evidence and transitive skipped-include closure), and WP-5417 (346,
-    // recorded using-directive call and operator candidates).
+    // evidence and transitive skipped-include closure), WP-5417 (346,
+    // recorded using-directive call and operator candidates), WP-5437
+    // (347..349, skipped scratch fields), and WP-5447 (350, skipped
+    // diagnostic attribution fields).
     #[test]
     fn wp291_pch_snapshot_header() {
-        let base = test_dir("pch-346");
+        let base = test_dir("pch-350");
         let input = base.join("p.hpp");
         let output = base.join("p.pch");
         std::fs::write(&input, "struct P { int member; };\n").unwrap();
@@ -1930,8 +2030,8 @@ mod tests {
         let offset =
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
-        assert_eq!(&header[..4], &346u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0x0f4c_f8b4_514a_3f2bu64.to_le_bytes());
+        assert_eq!(&header[..4], &350u32.to_le_bytes());
+        assert_eq!(&header[4..12], &0x7a43_b40a_ef6f_f4f3u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
     }
