@@ -50,6 +50,8 @@ mod attempts;
 mod recheck_cases;
 #[path = "subst_partial_match/review_cases.rs"]
 mod review_cases;
+#[path = "subst_partial_match/zz_review298.rs"]
+mod zz_review298;
 #[path = "subst_partial_match/subst_keyed.rs"]
 mod subst_keyed;
 
