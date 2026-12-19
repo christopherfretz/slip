@@ -1,0 +1,7 @@
+WRONG IMAGE (WP-298, function to built-in operator): the mirror of w1. `~A` in
+`outer::legacy::f` tries the failing template `outer::operator~` and selects
+`outer::operator~(legacy::F)`. After the move neither is found from `acme::f`, and the built-in
+operator is selected. clang++-19: both compile; exit code 7 before, 254 after. The attempt is on
+the pre-image's side only; its holder `f` differs, so it stays a finding (`holder/differs`).
+Observed at `-fclang-compat=19`: at 22 the non-template's perfect match is picked before the
+template is deduced, and there is no attempt.

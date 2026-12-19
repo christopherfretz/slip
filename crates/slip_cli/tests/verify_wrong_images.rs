@@ -1277,6 +1277,13 @@ wrong_images! {
     // through the outer key Kiln links it to (`subst:<outer key>`).
     wp391_nested_attempts_left => "wp391/a1-nested-attempts-left";
     wp391_nested_outer_callee_changed => "wp391/w1-nested-outer-callee-changed";
+    // WP-298: a place whose operator selected a built-in operator proves
+    // through its holder, as a function's does.
+    wp298_builtin_candidate_left => "wp298/a1-builtin-candidate-left";
+    wp298_builtin_to_function => "wp298/w1-builtin-to-function";
+    wp298_function_to_builtin => "wp298/w2-function-to-builtin";
+    wp298_spec_builtin_candidate_gained => "wp298/a2-spec-builtin-candidate-gained";
+    wp298_spec_builtin_to_function => "wp298/w3-spec-builtin-to-function";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):
