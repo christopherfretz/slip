@@ -124,6 +124,7 @@ fn ok_shard(job: &Job) -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

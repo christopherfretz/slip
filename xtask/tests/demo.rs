@@ -851,6 +851,7 @@ fn shard(observer: Digest, phase: Phase, round: u64, c: Vec<Counter>) -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

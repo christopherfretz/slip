@@ -57,7 +57,8 @@
             "node": "ImplicitCastExpr",
             "what": ""
           }
-        }
+        },
+        "field": "ImplicitCastExpr"
       }
     ]
   },
@@ -77,6 +78,12 @@
           "kind": "changed",
           "keys": 1
         }
+      ],
+      "classes": [
+        {
+          "class": "changed ImplicitCastExpr",
+          "keys": 1
+        }
       ]
     }
   ],
@@ -86,6 +93,13 @@
       "rule": "r1",
       "cause": "changed",
       "kind": "changed",
+      "observers": 1,
+      "keys": 1
+    }
+  ],
+  "classes": [
+    {
+      "class": "changed ImplicitCastExpr",
       "observers": 1,
       "keys": 1
     }

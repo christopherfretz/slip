@@ -38,7 +38,7 @@ use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
 use slip_model::verdict::{
-    ByOutcome, Finding, FindingKind, NotWaived, Site, Verdict, VerdictKind, Where,
+    BlameClass, ByOutcome, Finding, FindingKind, NotWaived, Site, Verdict, VerdictKind, Where,
 };
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -213,6 +213,52 @@ fn finding_causes<'a>(shard: Option<&'a Shard>, verdict: &Verdict) -> Vec<Option
             let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
             if let (Some(name), Some(slot)) = (name, slot) {
                 *slot = Some(name.as_str());
+            }
+        }
+    }
+    out
+}
+
+/// A group's `cause` (WP-279), `field` and `reason` (WP-287) lines of
+/// §7.1's text, each only when the group has it.
+fn group_detail_text(g: &FindingGroup, out: &mut String) {
+    for (word, v) in [("cause", &g.cause), ("field", &g.field), ("reason", &g.reason)] {
+        if let Some(v) = v {
+            let _ = writeln!(out, "  {word} {v}");
+        }
+    }
+}
+
+/// What a listed finding's shard says of it: its cause (section 66,
+/// WP-279), its field and reason (section 67, WP-287).
+#[derive(Clone, Copy, Debug, Default)]
+struct About<'a> {
+    cause: Option<&'a str>,
+    field: Option<&'a str>,
+    reason: Option<&'a str>,
+}
+
+/// The field and reason of each listed finding of `verdict`, from
+/// `shard`'s `blame` section (§4 step 5 "Blame", WP-287), in the
+/// verdict's order; `None` for a finding the section does not list, or
+/// without the section.
+fn finding_blame<'a>(
+    shard: Option<&'a Shard>,
+    verdict: &Verdict,
+) -> Vec<(Option<&'a str>, Option<&'a str>)> {
+    let mut out = vec![(None, None); verdict.findings.len()];
+    if let Some(b) = shard.and_then(|s| s.blame.as_ref()) {
+        for (list, reason) in [(&b.fields, false), (&b.reasons, true)] {
+            for f in list {
+                let name = usize::try_from(f.name).ok().and_then(|at| b.names.get(at));
+                let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
+                if let (Some(name), Some(slot)) = (name, slot) {
+                    if reason {
+                        slot.1 = Some(name.as_str());
+                    } else {
+                        slot.0 = Some(name.as_str());
+                    }
+                }
             }
         }
     }
@@ -561,6 +607,20 @@ struct FindingGroup {
     /// (§4 step 5 "Causes", WP-279); `None` for a finding that is not
     /// indeterminate or that the section does not list.
     cause: Option<String>,
+    /// The field and the reason of the shown finding, from its shard's
+    /// `blame` section (§4 step 5 "Blame", WP-287); `None` when the
+    /// section does not list it.
+    field: Option<String>,
+    reason: Option<String>,
+}
+
+/// The run's determinate findings of one class (§7.1 `classes`, WP-287).
+#[derive(Clone, Copy, Debug, Default)]
+struct ClassRow {
+    /// Observers whose `blame` section has the class.
+    observers: u64,
+    /// Their findings of the class, listed or not.
+    keys: u64,
 }
 
 /// The run's indeterminate finding groups of one cause (§7.1 `causes`,
@@ -656,6 +716,12 @@ struct NotVerified {
     /// When the tier refused the observer: what each rule did not waive,
     /// its shard's `causes` section's `not_waived` (WP-279).
     not_waived: Vec<NotWaived>,
+    /// The classes of its determinate findings, its shard's `blame`
+    /// section's `classes` (WP-287).
+    classes: Vec<BlameClass>,
+    /// Whether the image it was graded on read a file of the overlay
+    /// ([`Report::overlay_read`], WP-287); `None` when that is not known.
+    overlay_read: Option<bool>,
     /// The underlying verifier result when residue supplies the observer's grade.
     independent: Option<(State, String)>,
 }
@@ -1084,6 +1150,13 @@ pub struct Report {
     /// Per cause of a listed indeterminate finding (WP-279), its
     /// observers; `None` for a finding no `causes` section lists.
     cause_rows: BTreeMap<Option<String>, CauseRow>,
+    /// Per class of a determinate finding (WP-287), its observers and
+    /// findings, from the `blame` sections.
+    class_rows: BTreeMap<String, ClassRow>,
+    /// Per state (by [`State::index`]), the observers whose graded image
+    /// read a file of the overlay and those whose did not (WP-287); in a
+    /// run with an overlay only.
+    overlay_read: [(u64, u64); 7],
     /// The `not_waived` of every refused observer's `causes` section,
     /// by `(rule, cause, kind)` (WP-279).
     not_waived: BTreeMap<(String, String, String), NotWaivedRow>,
@@ -1237,6 +1310,8 @@ impl Report {
             groups: BTreeMap::new(),
             not_verified: BTreeMap::new(),
             cause_rows: BTreeMap::new(),
+            class_rows: BTreeMap::new(),
+            overlay_read: [(0, 0); 7],
             not_waived: BTreeMap::new(),
             used,
             any_bad: false,
@@ -1563,6 +1638,8 @@ impl Report {
                 nominations: 0,
                 nominations_clear: 0,
                 not_waived: Vec::new(),
+                classes: Vec::new(),
+                overlay_read: None,
                 independent: None,
             },
             None,
@@ -2182,6 +2259,7 @@ impl Report {
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
         let mut not_waived = Vec::new();
+        let mut classes = Vec::new();
         if let Some((verdict, counts)) = judged.verdict {
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {
@@ -2208,8 +2286,19 @@ impl Report {
                 self.total = self.total.saturating_add(findings);
                 self.listed = self.listed.saturating_add(listed);
                 let causes = finding_causes(ours, verdict);
-                for (f, cause) in verdict.findings.iter().zip(&causes) {
-                    self.group(index, main, f, *cause);
+                let blame = finding_blame(ours, verdict);
+                for ((f, cause), (field, reason)) in verdict.findings.iter().zip(&causes).zip(blame)
+                {
+                    self.group(index, main, f, About { cause: *cause, field, reason });
+                }
+                classes = ours
+                    .and_then(|s| s.blame.as_ref())
+                    .map(|b| b.classes.clone())
+                    .unwrap_or_default();
+                for c in &classes {
+                    let row = self.class_rows.entry(c.class.clone()).or_default();
+                    row.observers += 1;
+                    row.keys = row.keys.saturating_add(c.keys);
                 }
                 for (f, cause) in verdict.findings.iter().zip(causes) {
                     if is_indeterminate(f.kind) {
@@ -2264,6 +2353,8 @@ impl Report {
                 nominations,
                 nominations_clear,
                 not_waived,
+                classes,
+                overlay_read: None,
                 independent: None,
             },
             ours,
@@ -2310,6 +2401,7 @@ impl Report {
         self.invalidate_aggregate_caches();
         let why = self.not_unchanged(observer, map);
         let state = if why.is_none() { State::Unchanged } else { State::Failed };
+        let overlay_read = (map.observer == *observer).then(|| self.overlay_read(map)).flatten();
         if state == State::Unchanged {
             self.record_unmarked_invalid(counter(map, "digest.invalid.unmarked").unwrap_or(0));
         }
@@ -2327,6 +2419,8 @@ impl Report {
                 nominations: 0,
                 nominations_clear: 0,
                 not_waived: Vec::new(),
+                classes: Vec::new(),
+                overlay_read,
                 independent: None,
             },
             None,
@@ -2334,6 +2428,9 @@ impl Report {
     }
 
     fn record_state(&mut self, position: u64, mut entry: NotVerified, post: Option<&Shard>) {
+        if entry.overlay_read.is_none() {
+            entry.overlay_read = post.and_then(|s| self.overlay_read(s));
+        }
         if let Some(observers) = &mut self.migration_observers {
             let row = migration::ObserverRow::new(
                 entry.observer,
@@ -2351,11 +2448,32 @@ impl Report {
             entry.state = State::Unverifiable;
         }
         self.states[entry.state.index()] += 1;
+        match entry.overlay_read {
+            Some(true) => self.overlay_read[entry.state.index()].0 += 1,
+            Some(false) => self.overlay_read[entry.state.index()].1 += 1,
+            None => {}
+        }
         let accepted = matches!(entry.state, State::Verified | State::Unchanged);
         self.all_good &= accepted;
         if !accepted {
             self.not_verified.insert(position, entry);
         }
+    }
+
+    /// Whether the image `s` (a verify shard of this run, or the map shard
+    /// of an unchanged candidate) read a file of the overlay (§7.1
+    /// `overlay_read`, WP-287): one of its `inputs` is a file of the
+    /// overlay by path, or has the identity of one when identities were
+    /// given ([`Report::identities`]). `None` in a run without an overlay
+    /// or for a shard without `inputs`. Report only: no state reads it.
+    fn overlay_read(&self, s: &Shard) -> Option<bool> {
+        let o = self.overlay.as_ref()?;
+        let inputs = s.inputs.as_ref()?;
+        let by_path = inputs.iter().any(|i| o.overlay.find(&i.path).is_some());
+        let by_identity = self.identities.as_ref().is_some_and(|ids| {
+            inputs.iter().any(|i| ids.ids.get(&i.path).is_some_and(|id| ids.overlaid.contains(id)))
+        });
+        Some(by_path || by_identity)
     }
 
     /// Why an observer given to [`Report::add_unchanged_at`] is not
@@ -2840,7 +2958,7 @@ impl Report {
 
     /// Folds one listed finding of the observer at plan position `index`
     /// into its group.
-    fn group(&mut self, index: u64, main: &[u8], f: &Finding, cause: Option<&str>) {
+    fn group(&mut self, index: u64, main: &[u8], f: &Finding, about: About<'_>) {
         let id = (kind_index(f.kind) as u8, f.key);
         match self.groups.get_mut(&id) {
             None => {
@@ -2851,7 +2969,9 @@ impl Report {
                     first_at: index,
                     shown: f.clone(),
                     shown_at: index,
-                    cause: cause.map(str::to_owned),
+                    cause: about.cause.map(str::to_owned),
+                    field: about.field.map(str::to_owned),
+                    reason: about.reason.map(str::to_owned),
                 };
                 self.groups.insert(id, g);
             }
@@ -2870,7 +2990,9 @@ impl Report {
                 if (named && !shown_named) || (named == shown_named && index < g.shown_at) {
                     g.shown = f.clone();
                     g.shown_at = index;
-                    g.cause = cause.map(str::to_owned);
+                    g.cause = about.cause.map(str::to_owned);
+                    g.field = about.field.map(str::to_owned);
+                    g.reason = about.reason.map(str::to_owned);
                 }
             }
         }
@@ -3158,6 +3280,12 @@ impl Report {
                 if is_indeterminate(f.kind) {
                     members.push(("cause", g.cause.clone().map_or(Value::Null, Value::Str)));
                 }
+                if let Some(field) = &g.field {
+                    members.push(("field", Value::Str(field.clone())));
+                }
+                if let Some(reason) = &g.reason {
+                    members.push(("reason", Value::Str(reason.clone())));
+                }
                 obj(members)
             })
             .collect();
@@ -3220,6 +3348,12 @@ impl Report {
         }
         if !self.not_waived.is_empty() {
             members.push(("not_waived", self.not_waived_json()));
+        }
+        if !self.class_rows.is_empty() {
+            members.push(("classes", self.classes_json()));
+        }
+        if self.overlay.is_some() {
+            members.push(("overlay_read", self.overlay_read_json()));
         }
         if self.pattern_premise.declared {
             members
@@ -3425,6 +3559,59 @@ impl Report {
         )
     }
 
+    /// §7.1 `classes` (WP-287): per class of the determinate findings of
+    /// the `blame` sections, its observers and findings, by class.
+    fn classes_json(&self) -> Value {
+        Value::Array(
+            self.class_rows
+                .iter()
+                .map(|(class, row)| {
+                    obj(vec![
+                        ("class", Value::Str(class.clone())),
+                        ("observers", uv(row.observers)),
+                        ("keys", uv(row.keys)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// §7.1 `overlay_read` (WP-287): per state of §7, in its order, the
+    /// observers whose graded image read a file of the overlay and those
+    /// whose did not; a state with neither is left out.
+    fn overlay_read_json(&self) -> Value {
+        Value::Array(
+            State::ALL
+                .iter()
+                .filter_map(|s| {
+                    let (read, not_read) = self.overlay_read[s.index()];
+                    (read + not_read > 0).then(|| {
+                        obj(vec![
+                            ("state", Value::Str(s.name().to_owned())),
+                            ("read", uv(read)),
+                            ("not_read", uv(not_read)),
+                        ])
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    fn blame_text(&self, out: &mut String) {
+        for (class, row) in &self.class_rows {
+            let _ = writeln!(out, "class {class} observers {} keys {}", row.observers, row.keys);
+        }
+        if self.overlay.is_some() {
+            for s in State::ALL {
+                let (read, not_read) = self.overlay_read[s.index()];
+                if read + not_read > 0 {
+                    let _ =
+                        writeln!(out, "overlay_read {} read {read} not_read {not_read}", s.name());
+                }
+            }
+        }
+    }
+
     fn causes_text(&self, out: &mut String) {
         for c in self.cause_table() {
             let _ = writeln!(
@@ -3566,6 +3753,15 @@ impl Report {
                         "not_waived",
                         Value::Array(n.not_waived.iter().map(not_waived_json).collect()),
                     ));
+                }
+                if !n.classes.is_empty() {
+                    let classes = n.classes.iter().map(|c| {
+                        obj(vec![("class", Value::Str(c.class.clone())), ("keys", uv(c.keys))])
+                    });
+                    fields.push(("classes", Value::Array(classes.collect())));
+                }
+                if let Some(read) = n.overlay_read {
+                    fields.push(("overlay_read", Value::Bool(read)));
                 }
                 if let Some((state, message)) = &n.independent {
                     fields.push((
@@ -4062,9 +4258,7 @@ impl Report {
                 &[&text(&f.name)],
             );
             let _ = writeln!(out, "  first {}", path(&g.first));
-            if let Some(cause) = &g.cause {
-                let _ = writeln!(out, "  cause {cause}");
-            }
+            group_detail_text(g, &mut out);
             if let Some(sentence) = says(f) {
                 let _ = writeln!(out, "  says {}", text(&sentence));
             }
@@ -4099,6 +4293,7 @@ impl Report {
             groups.len() + strict_names.len() + strict_strings.len()
         );
         self.causes_text(&mut out);
+        self.blame_text(&mut out);
         self.exemptions_text(&mut out);
         self.by_outcome_text(&mut out, &outcome);
         self.names_text(&mut out);

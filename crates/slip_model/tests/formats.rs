@@ -158,6 +158,7 @@ fn sample_shard() -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 
@@ -200,6 +201,7 @@ fn failed_shard() -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 
@@ -524,6 +526,7 @@ fn small_shard() -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 
@@ -858,9 +861,9 @@ fn json_scalar_forms() {
 fn unknown_ignorable_section() {
     for (kind, mut sections, plain, unknown_id) in [
         (*b"PLAN", raw_plan_sections(&sample_plan()), sample_plan().to_bytes(), 64u64),
-        // Sections 64 (`read_only_cuts`), 65 (`made_by`) and 66 (`causes`) are known on
-        // `SHRD`; 67 is the first unknown ignorable id.
-        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes(), 67u64),
+        // Sections 64 (`read_only_cuts`), 65 (`made_by`), 66 (`causes`) and 67
+        // (`blame`) are known on `SHRD`; 68 is the first unknown ignorable id.
+        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes(), 68u64),
     ] {
         sections.push((unknown_id, b"\x00\xffhello".to_vec()));
         sections.push((1000, Vec::new()));

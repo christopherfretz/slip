@@ -88,6 +88,7 @@ fn map_shard(owned_lists: Option<OwnedLists>) -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

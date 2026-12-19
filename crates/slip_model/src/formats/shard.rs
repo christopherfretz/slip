@@ -14,7 +14,7 @@ use super::common::{
     read_list, read_record, read_str, read_uv,
 };
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, by_outcome, causes,
+    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
     cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
     names, negatives, open, owned_lists, ownership, ownership_pending, pins, read_container,
     read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings, token_use, verdict,
@@ -51,6 +51,7 @@ const CMDLINE_SKIPPED: u64 = cmdline_skipped::ID;
 const READ_ONLY_CUTS: u64 = read_only_cuts::ID;
 const MADE_BY: u64 = made_by::ID;
 const CAUSES: u64 = causes::ID;
+const BLAME: u64 = blame::ID;
 const BY_OUTCOME: u64 = by_outcome::ID;
 const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 
@@ -96,6 +97,7 @@ enum Loc {
     MadeBy(made_by::Loc),
     ByOutcome(by_outcome::Loc),
     Causes(causes::Loc),
+    Blame(blame::Loc),
 }
 
 impl Loc {
@@ -133,6 +135,7 @@ impl Loc {
             Loc::MadeBy(l) => l.path(),
             Loc::ByOutcome(l) => l.path(),
             Loc::Causes(l) => l.path(),
+            Loc::Blame(l) => l.path(),
         }
     }
 }
@@ -358,6 +361,10 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     if let Some((l, what)) = causes::violation(s) {
         return Some((Loc::Causes(l), what));
     }
+    // `blame`, id 67 (ignorable; WP-287): last.
+    if let Some((l, what)) = blame::violation(s) {
+        return Some((Loc::Blame(l), what));
+    }
     None
 }
 
@@ -450,6 +457,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
+        (BLAME, section(s.blame.as_ref(), blame::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -508,6 +516,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
+            BLAME,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -547,6 +556,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         read_only_cuts,
         made_by,
         causes_sec,
+        blame_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -823,6 +833,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (blame, blame_at) = match blame_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = blame::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -857,6 +875,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         made_by,
         by_outcome,
         causes,
+        blame,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -968,6 +987,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             Loc::Causes(l) => causes_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a causes violation without causes"), |o| o.of(l)),
+            Loc::Blame(l) => blame_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a blame violation without blame"), |o| o.of(l)),
         };
         return Err(malformed(at, what));
     }
@@ -977,7 +999,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 32] = [
+const SECTION_NAMES: [SectionName; 33] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1010,6 +1032,7 @@ const SECTION_NAMES: [SectionName; 32] = [
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
+    SectionName { id: BLAME, name: "blame", required: false },
 ];
 
 #[allow(
@@ -1131,6 +1154,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.causes {
         sections.push(("causes", causes::render(x)));
     }
+    if let Some(x) = &s.blame {
+        sections.push(("blame", blame::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
 
@@ -1174,6 +1200,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         read_only_cuts,
         made_by,
         causes_sec,
+        blame_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1276,6 +1303,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let by_outcome =
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
     let causes = causes_sec.map(|v| causes::read(v, &sections.key("causes"))).transpose()?;
+    let blame = blame_sec.map(|v| blame::read(v, &sections.key("blame"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -1310,6 +1338,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         made_by,
         by_outcome,
         causes,
+        blame,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
