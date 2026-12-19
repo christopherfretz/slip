@@ -446,6 +446,21 @@ impl Report {
         self.migration_findings.clone()
     }
 
+    /// Every keyed finding of each `mismatch` reader, by key, with its kind
+    /// (direct and derived; WP-277), by its name (`spec/verify.md` §6).
+    pub fn migration_finding_kinds(&self) -> BTreeMap<Digest, BTreeMap<Digest, &'static str>> {
+        let named = |kinds: &BTreeMap<Digest, _>| {
+            kinds.iter().map(|(key, kind)| (*key, super::kind_name(*kind))).collect()
+        };
+        self.migration_finding_kinds.iter().map(|(o, kinds)| (*o, named(kinds))).collect()
+    }
+
+    /// The message of each reader verify did not accept: for one whose
+    /// post-image did not parse, its parse's first error (WP-277).
+    pub fn migration_messages(&self) -> BTreeMap<Digest, String> {
+        self.not_verified.values().map(|row| (row.observer, row.message.clone())).collect()
+    }
+
     /// The overlay files each reader read with its bound post-image content.
     pub fn migration_post_files(&self) -> BTreeMap<Digest, BTreeSet<usize>> {
         self.migration_observers

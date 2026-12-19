@@ -253,13 +253,23 @@ fn run_tu(
     policy: &str,
     env: &[(&str, &str)],
 ) -> (Value, String) {
-    let root = test_root(tag);
+    run_tu_in(&test_root(tag), files, policy, env)
+}
+
+/// [`run_tu`] in `root`, which the caller keeps (its store with it).
+fn run_tu_in(
+    root: &Path,
+    files: &[(&str, &str)],
+    policy: &str,
+    env: &[(&str, &str)],
+) -> (Value, String) {
+    let tag = root.to_string_lossy();
     for (name, text) in files {
         fs::write(root.join(name), text).unwrap();
     }
     let policy_path = root.join("policy");
     fs::write(&policy_path, policy).unwrap();
-    let cdb = write_cdb(&root, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let cdb = write_cdb(root, oracle::oracle().as_command_word(), &["a.cpp"]);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     args.extend(os(&["--closed-world", "--placement-assumptions"]));
     for (flag, path) in [
@@ -351,6 +361,89 @@ fn wp277_forces_an_ordinary_lookup_hold_split_by_a_stayer() {
     assert!(rules(&step2).iter().all(|rule| !rule.starts_with("S8")), "{step2:?}");
     assert_eq!(get_u64(&census(&step2), "movers"), Some(1), "{step2:?}");
     assert!(patch.contains("acme::other()") && !patch.contains("acme::adl_begin"), "{patch}");
+}
+
+/// Defect 2 (a): the ADL shape with a second split hold in the same header,
+/// `EndOf`'s `adl_end(...)`, which the moved `Tag` keeps reachable by ADL so
+/// the post-image parses. Step 2's first gate rejects `a.cpp`'s reader with
+/// one error, at `adl_begin(*`: that position blames the first fold check
+/// alone. The second check is in a file the reader read but nothing blames
+/// it: it is cleared as collateral and that gate does not pin its repair
+/// (the file fallback would pin both). The next gate reads `EndOf` as
+/// changed (ordinary lookup became ADL): that finding blames the second
+/// check, by kind and key. The gate records its overlay and the reader's
+/// error position, message and findings; the shard path it names dumps.
+#[test]
+fn wp277_blames_the_site_under_the_error_and_clears_the_other() {
+    let header = "#pragma once\nnamespace legacy {\n\
+                  template <class T> T *adl_begin(T &t) { return &t; }\n\
+                  inline int other() { return 3; }\n\
+                  struct Tag { int v = 4; };\n\
+                  inline Tag *adl_end(Tag &t) { return &t; }\n\
+                  namespace detail {\n\
+                  template <class R> using IterOfRange = \
+                  decltype(adl_begin(*static_cast<R *>(nullptr)));\n\
+                  template <class R> using EndOf = \
+                  decltype(adl_end(*static_cast<R *>(nullptr)));\n}\n}\n";
+    let source = "#include \"h.h\"\nint use() { int x = 1; \
+                  legacy::detail::IterOfRange<int> p = legacy::adl_begin(x); legacy::Tag t; \
+                  legacy::detail::EndOf<legacy::Tag> q = &t; \
+                  return *p + legacy::other() + q->v; }\n";
+    let files = [("h.h", header), ("a.cpp", source)];
+    let policy = "stay legacy::detail::IterOfRange\nstay legacy::detail::EndOf\n";
+    let root = test_root("wp277-blame-two-holds");
+    let (step2, _) = run_tu_in(&root, &files, policy, STEP2);
+    assert_eq!(get_str(&step2, "stop_reason"), Some("refusal_free"), "{step2:?}");
+    let rounds = rounds_of(&step2);
+    let round = get_field(&rounds[0], "forced").unwrap();
+    let begin = header.find("adl_begin(*").unwrap() as u64;
+    let end = header.find("adl_end(*").unwrap() as u64;
+    let checks: Vec<(u64, String, Option<String>)> = get_field(round, "fold_sites")
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .map(|c| {
+            let by = get_field(c, "blamed_by").and_then(|b| get_str(b, "by")).map(str::to_owned);
+            (get_u64(c, "offset").unwrap(), get_str(c, "outcome").unwrap().to_owned(), by)
+        })
+        .collect();
+    let expected = vec![
+        (begin, "refuted".to_owned(), Some("error_position".to_owned())),
+        (end, "collateral_cleared".to_owned(), None),
+    ];
+    assert_eq!(checks, expected, "{round:?}");
+    let pins = get_field(round, "refutation_pins").unwrap();
+    assert_eq!(get_u64(pins, "forced:adl_hold:ordinary_lookup"), Some(1), "{round:?}");
+    let outcomes = get_field(round, "site_outcomes").unwrap();
+    assert_eq!(get_u64(outcomes, "fold_refuted"), Some(1), "{outcomes:?}");
+    assert_eq!(get_u64(outcomes, "fold_collateral_cleared"), Some(1), "{outcomes:?}");
+
+    // The first gate's audit record: its overlay, and the reader's error at
+    // `adl_begin(*` in the post-image (line 8 of the rewritten header).
+    let gate = get_field(&rounds[0], "publication").unwrap();
+    assert_eq!(get_str(gate, "overlay").map(str::len), Some(64), "{gate:?}");
+    let reader = &get_field(gate, "rejected").and_then(Value::as_array).unwrap()[0];
+    assert!(get_str(reader, "message").unwrap().contains("adl_begin"), "{reader:?}");
+    let points = get_field(reader, "error_points").and_then(Value::as_array).unwrap();
+    assert_eq!(points.len(), 1, "{reader:?}");
+    assert!(get_str(&points[0], "path").unwrap().ends_with("h.h"), "{reader:?}");
+    assert_eq!(get_u64(&points[0], "line"), Some(8), "{reader:?}");
+
+    // The next gate: `EndOf` changed, which blames the second check by its
+    // finding; the shard the record names holds that finding.
+    let gate = get_field(&rounds[1], "publication").unwrap();
+    let reader = &get_field(gate, "rejected").and_then(Value::as_array).unwrap()[0];
+    let shard = root.join("store").join(get_str(reader, "shard").unwrap());
+    let shard = slip_model::Shard::from_bytes(&fs::read(&shard).unwrap()).unwrap();
+    let dump = shard.audit_json();
+    let findings = get_field(&dump, "findings").and_then(Value::as_array).unwrap();
+    let alias = findings.iter().find(|f| get_str(f, "name") == Some("legacy::detail::EndOf"));
+    let key = alias.and_then(|f| get_str(f, "key")).unwrap_or_else(|| panic!("{dump:?}"));
+    let recorded = get_field(reader, "findings").and_then(Value::as_array).unwrap();
+    assert!(recorded.iter().any(|f| get_str(f, "key") == Some(key)), "{reader:?}");
+    let pins = get_field(get_field(&rounds[1], "forced").unwrap(), "refutation_pins").unwrap();
+    assert_eq!(get_u64(pins, "forced:adl_hold:ordinary_lookup"), Some(1), "{pins:?}");
+    assert_eq!(pinned(&step2, "forced:adl_hold:ordinary_lookup"), Some(2), "{step2:?}");
 }
 
 /// RQ-24 under forcing: the staying `g` calls `f` through `using a::f;`, which

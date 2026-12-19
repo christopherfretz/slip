@@ -42,7 +42,10 @@ commands:
                                                Demo 1 (§10)
   fscheck <dir> [--rounds <n>] [--row <name>]…  the hard-link and inode probe of a file system (§11)
   api-table [§N[.M]]…                          the rules-to-directories table of the
-                                               script tests (docs/wp/WP-091.md)";
+                                               script tests (docs/wp/WP-091.md)
+  shard-dump <shard> | --store <dir> --plan <id> --observer <id> [--round <n>]
+                                               a verify shard's outcome, findings and failed
+                                               spellings, as JSON (read-only; WP-277)";
 
 fn main() -> ExitCode {
     // The entry probe's target runner (`spec/harness.md` §2, WP-256 N-a) and
@@ -76,6 +79,7 @@ fn main() -> ExitCode {
         // The other process of `fscheck`'s row `create-new-xproc`.
         Some("fscheck-reader") => xtask::fscheck::reader_main(rest),
         Some("api-table") => xtask::api_table::main(&root, rest),
+        Some("shard-dump") => xtask::shard_dump::main(rest),
         Some("help" | "--help" | "-h") => {
             println!("{USAGE}");
             ExitCode::SUCCESS

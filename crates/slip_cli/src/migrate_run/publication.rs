@@ -23,6 +23,7 @@ use slip_reduce::fold::{ForcedFold, FrozenMapFailure};
 use slip_verify::run::Report;
 use slip_verify::run::migration::{JudgeInput, MigrationReport, MigrationTier};
 
+use super::blame::{self, Blame, SiteOutcome};
 use super::judge::{Basis, Driver, FIRST_JUDGE_ROUND};
 use super::{commands, head_obligations, kept_spellings};
 use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, VerifyArgs};
@@ -90,6 +91,9 @@ pub(super) struct Verdict {
     /// usable pre-image is still to be frozen.
     pub checked: bool,
     pub verify_round: u64,
+    /// The overlay verify read (WP-277: the publication record names it, so
+    /// `slip verify --overlay` can regenerate a reader's diagnostics).
+    pub overlay: Option<Digest>,
     /// Readers with no usable pre-image. Not checked: frozen, never
     /// published, and left out of every other field.
     pub no_pre_image: BTreeSet<Digest>,
@@ -120,6 +124,11 @@ pub(super) struct Rejection {
     pub files: BTreeSet<usize>,
     /// The units its listed direct findings name (changed, removed, added).
     pub units: BTreeSet<Digest>,
+    /// WP-277: every unit its findings name, with the finding's kind, and
+    /// verify's message for it (its parse's first error when its post-image
+    /// did not parse): what blames a forced site, and its audit record.
+    pub findings: BTreeMap<Digest, &'static str>,
+    pub message: String,
 }
 
 /// By reader: the units holding a name P0 kept this round only because its
@@ -158,7 +167,7 @@ impl Basis<'_> {
         if decide(&no_pre_image, self.withheld, None) == Decision::FreezeFirst {
             return Ok(Publication {
                 image,
-                verdict: Verdict { no_pre_image, ..Verdict::default() },
+                verdict: Verdict { no_pre_image, overlay: Some(overlay_id), ..Verdict::default() },
             });
         }
         let declared = make_declared()?;
@@ -200,7 +209,9 @@ impl Basis<'_> {
                 sites: &[],
             })
             .ok_or_else(|| Failure::Input("publication gate is missing its image report".into()))?;
-        Ok(Publication { image, verdict: verdict_of(&report, &checked, round, no_pre_image) })
+        let mut verdict = verdict_of(&report, &checked, round, no_pre_image);
+        verdict.overlay = Some(overlay_id);
+        Ok(Publication { image, verdict })
     }
 }
 
@@ -228,14 +239,20 @@ pub(super) fn verdict_of(
         .map(|(observer, read)| (*observer, read.clone()))
         .collect();
     let mut units = report.migration_finding_keys();
+    let mut findings = if forcing { report.migration_finding_kinds() } else { BTreeMap::new() };
+    let mut messages = if forcing { report.migration_messages() } else { BTreeMap::new() };
     let rejected: BTreeMap<_, _> = definite
         .rejected
         .iter()
         .map(|&observer| {
-            let points = points.remove(&observer).unwrap_or_default();
-            let files = files.remove(&observer).unwrap_or_default();
-            let units = units.remove(&observer).unwrap_or_default();
-            (observer, Rejection { points, files, units })
+            let rejection = Rejection {
+                points: points.remove(&observer).unwrap_or_default(),
+                files: files.remove(&observer).unwrap_or_default(),
+                units: units.remove(&observer).unwrap_or_default(),
+                findings: findings.remove(&observer).unwrap_or_default(),
+                message: messages.remove(&observer).unwrap_or_default(),
+            };
+            (observer, rejection)
         })
         .collect();
     let unverified = checked
@@ -257,6 +274,7 @@ pub(super) fn verdict_of(
     Verdict {
         checked: true,
         verify_round: round,
+        overlay: None,
         no_pre_image,
         rejected,
         nomination_only: definite.nomination_only,
@@ -328,6 +346,11 @@ pub(super) struct Repairs {
     /// WP-277: under forced proposals, the readers frozen whole because no
     /// site took their refutation (the only freeze a refutation makes there).
     pub unattributed: BTreeSet<Digest>,
+    /// WP-277: under forced proposals, the outcome of each forced site of a
+    /// rejected reader's files, by `(path, lo, hi)`, and of each fold check
+    /// let through in one, by its index in the fold's list.
+    pub sites: BTreeMap<(Vec<u8>, u64, u64), SiteOutcome>,
+    pub fold_sites: BTreeMap<usize, SiteOutcome>,
 }
 
 impl Repairs {
@@ -351,12 +374,18 @@ impl Repairs {
 /// Empty when no repair is left: the caller withholds.
 ///
 /// WP-277: under forced proposals a refutation a site takes never freezes the
-/// reader. After the forced edits of its files (J2), a fold check let through
-/// (`fold`, `FoldOutput::forced`) in a file it read, or naming a unit its
-/// findings name, pins that check's repair (`ForcedFold::repair`: the end of a
-/// split hold its stayer left behind). Then the edits under its error points
-/// are pinned, also in the last round. Only a reader none of these take is
-/// frozen, and listed in `Repairs::unattributed`.
+/// reader. First (a) the forced sites and the fold checks let through (`fold`,
+/// `FoldOutput::forced`) that verify's output blames ([`blame::reader`]: an
+/// error point in the site's span or at the check's reference, a finding on a
+/// subject or on the check's units) pin their subjects or the check's repair
+/// (`ForcedFold::repair`: the end of a split hold its stayer left behind); the
+/// reader's other forced sites are cleared as collateral and pin nothing.
+/// Only for a reader (a) blames no site, (c) the file fallback: the forced
+/// edits of its files (J2), then the fold checks in a file it read. Then the
+/// edits under its error points are pinned, also in the last round. Only a
+/// reader none of these take is frozen, and listed in `Repairs::unattributed`.
+/// Every forced site of a rejected reader's files gets its outcome in
+/// `Repairs::sites` (`fold_sites` for the checks).
 #[allow(clippy::too_many_arguments, reason = "the gate's inputs, one per source")]
 pub(super) fn repairs(
     set: &EditSet,
@@ -389,23 +418,47 @@ pub(super) fn repairs(
         }
     }
     for (observer, rejection) in &verdict.rejected {
-        // WP-277 (J2): a reader with a new post-image error refutes, as a
-        // unit, every forced edit of the files it read: Kiln's carets
-        // under-report (a macro body's error is at its invocation, an
-        // overload's at its callee), so they do not name the forced site.
-        if !classes.is_empty() && !rejection.points.is_empty() {
-            let (under, edits) =
+        // WP-277 (a): a forced site verify's output blames (an error point in
+        // its span, a finding on one of its subjects) takes the refutation;
+        // the reader's other forced sites are cleared as collateral.
+        let mut blamed = false;
+        if forcing {
+            let blame = blame::reader(set, overlay, *observer, rejection, &classes, fold);
+            blamed = blame.places.values().any(|(_, by)| by.is_some())
+                || blame.checks.values().any(Option::is_some);
+            let under = blamed_pins(set, &blame, fold, &classes, settled, &mut out);
+            if !under.is_empty() {
+                out.pins.extend(under);
+                continue;
+            }
+        }
+        // WP-277 (J2, the file fallback, only for a reader (a) left): a reader
+        // with a new post-image error no site's span holds refutes, as a unit,
+        // every forced edit of the files it read: Kiln's carets under-report
+        // (a macro body's error is at its invocation, an overload's at its
+        // callee).
+        if !blamed && !classes.is_empty() && !rejection.points.is_empty() {
+            let (under, edits, places) =
                 j2_pins(set, overlay, rejection, &classes, settled, &mut out.causes);
             if !under.is_empty() {
+                for (file, lo, hi) in places {
+                    let path = set.files[usize::try_from(file).unwrap_or(0)].path.clone();
+                    let refuted = SiteOutcome::Refuted(Blame::File { observer: *observer });
+                    blame::note(&mut out.sites, (path, lo, hi), refuted);
+                }
                 out.forced_units.insert(*observer, edits);
                 out.pins.extend(under);
                 continue;
             }
         }
-        // WP-277: a fold check let through in a file the reader read, or naming
-        // a unit its findings name, takes the refutation: its repair is pinned.
-        if forcing {
-            let under = fold_pins(fold, overlay, rejection, settled, &mut out.causes);
+        // WP-277 (the file fallback): a fold check let through in a file the
+        // reader read takes the refutation: its repair is pinned.
+        if forcing && !blamed {
+            let (under, used) = fold_pins(fold, overlay, rejection, settled, &mut out.causes);
+            for i in used {
+                let refuted = SiteOutcome::Refuted(Blame::File { observer: *observer });
+                blame::note(&mut out.fold_sites, i, refuted);
+            }
             if !under.is_empty() {
                 out.pins.extend(under);
                 continue;
@@ -463,10 +516,12 @@ fn j2_pins(
     classes: &BTreeMap<(u64, u64, u64), String>,
     (adopted, stay_set): (&BTreeSet<Digest>, &StaySetPart),
     causes: &mut BTreeMap<Digest, String>,
-) -> (BTreeSet<Digest>, u64) {
+) -> (BTreeSet<Digest>, u64, BTreeSet<(u64, u64, u64)>) {
     let open = |key: &Digest| !adopted.contains(key) && stay_set.get(key).is_none();
     let mut under = BTreeSet::new();
+    let mut places = BTreeSet::new();
     let mut add = |subjects: &[Digest], place: (u64, u64, u64)| {
+        places.insert(place);
         for key in subjects.iter().filter(|k| open(k)) {
             under.insert(*key);
             causes.entry(*key).or_insert_with(|| format!("forced:{}", classes[&place]));
@@ -487,21 +542,22 @@ fn j2_pins(
             count += 1;
         }
     }
-    (under, count)
+    (under, count, places)
 }
 
 /// WP-277: the open repairs (`ForcedFold::repair`) of the fold checks let
 /// through in a file `rejection` read or naming a unit it names, each with
-/// its check's cause.
+/// its check's cause, and the checks' indices.
 fn fold_pins(
     fold: &[ForcedFold],
     overlay: &Overlay,
     rejection: &Rejection,
     (adopted, stay_set): (&BTreeSet<Digest>, &StaySetPart),
     causes: &mut BTreeMap<Digest, String>,
-) -> BTreeSet<Digest> {
+) -> (BTreeSet<Digest>, Vec<usize>) {
     let mut under = BTreeSet::new();
-    for check in fold {
+    let mut used = Vec::new();
+    for (i, check) in fold.iter().enumerate() {
         let read = check.at.as_ref().is_some_and(|(path, _)| {
             let index = overlay.files.iter().position(|f| f.path == *path);
             index.is_some_and(|i| rejection.files.contains(&i))
@@ -510,10 +566,49 @@ fn fold_pins(
         if !read && !named {
             continue;
         }
+        used.push(i);
         for &key in &check.repair {
             if !adopted.contains(&key) && stay_set.get(&key).is_none() {
                 under.insert(key);
                 causes.entry(key).or_insert_with(|| format!("forced:{}", check.class));
+            }
+        }
+    }
+    (under, used)
+}
+
+/// WP-277 (a): the open subjects of the forced sites and the open repairs of
+/// the fold checks `blame` blames, each with its site's cause. Every site and
+/// check of `blame` gets its outcome in `out`: refuted when blamed, else
+/// collateral.
+fn blamed_pins(
+    set: &EditSet,
+    blame: &blame::ReaderBlame,
+    fold: &[ForcedFold],
+    classes: &BTreeMap<(u64, u64, u64), String>,
+    (adopted, stay_set): (&BTreeSet<Digest>, &StaySetPart),
+    out: &mut Repairs,
+) -> BTreeSet<Digest> {
+    let open = |key: &&Digest| !adopted.contains(*key) && stay_set.get(key).is_none();
+    let mut under = BTreeSet::new();
+    let outcome =
+        |b: &Option<Blame>| b.clone().map_or(SiteOutcome::Collateral, SiteOutcome::Refuted);
+    for (place, (subjects, by)) in &blame.places {
+        let path = set.files[usize::try_from(place.0).unwrap_or(0)].path.clone();
+        blame::note(&mut out.sites, (path, place.1, place.2), outcome(by));
+        if by.is_some() {
+            for key in subjects.iter().filter(open) {
+                under.insert(*key);
+                out.causes.entry(*key).or_insert_with(|| format!("forced:{}", classes[place]));
+            }
+        }
+    }
+    for (&i, by) in &blame.checks {
+        blame::note(&mut out.fold_sites, i, outcome(by));
+        if by.is_some() {
+            for key in fold[i].repair.iter().filter(open) {
+                under.insert(*key);
+                out.causes.entry(*key).or_insert_with(|| format!("forced:{}", fold[i].class));
             }
         }
     }
@@ -623,7 +718,7 @@ mod tests {
     const READER: Digest = Digest([7; 32]);
 
     fn rejected(points: Vec<(usize, u64)>) -> Verdict {
-        let rejection = Rejection { points, files: BTreeSet::from([0]), units: BTreeSet::new() };
+        let rejection = Rejection { points, files: BTreeSet::from([0]), ..Rejection::default() };
         Verdict { rejected: BTreeMap::from([(READER, rejection)]), ..Verdict::default() }
     }
 

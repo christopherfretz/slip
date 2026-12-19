@@ -960,6 +960,10 @@ pub struct Report {
     /// With D-1 verdicts: the keys of each `mismatch` observer's listed
     /// direct findings (`changed`, `removed`, `added`), by observer (WP-264).
     migration_findings: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// With D-1 verdicts: every keyed finding of each `mismatch` observer,
+    /// by key, with its kind (the first in §6's order when a key has
+    /// several), direct and derived (WP-277: the gate's audit record).
+    migration_finding_kinds: BTreeMap<Digest, BTreeMap<Digest, FindingKind>>,
     /// The verify shards of the run and the sum of their `verify.reparsed`
     /// (the pre-image parse and the second parse of the post-image).
     parses: (u64, u64),
@@ -1113,6 +1117,7 @@ impl Report {
             observers: BTreeSet::new(),
             migration_observers: None,
             migration_findings: BTreeMap::new(),
+            migration_finding_kinds: BTreeMap::new(),
             parses: (0, 0),
             states: [0; 7],
             compared: 0,
@@ -2014,6 +2019,19 @@ impl Report {
                         .entry(*observer)
                         .or_default()
                         .extend(migration_finding_keys(&verdict.findings));
+                    let kinds = self.migration_finding_kinds.entry(*observer).or_default();
+                    for f in &verdict.findings {
+                        if let Some(key) = f.key {
+                            kinds
+                                .entry(key)
+                                .and_modify(|k| {
+                                    if f.kind.rank() < k.rank() {
+                                        *k = f.kind;
+                                    }
+                                })
+                                .or_insert(f.kind);
+                        }
+                    }
                 }
             }
         }

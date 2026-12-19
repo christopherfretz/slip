@@ -225,3 +225,32 @@ pub struct FoundPlace {
     /// The input the file found there is, an index into `inputs`.
     pub input: u64,
 }
+
+impl Shard {
+    /// WP-277: the fields of the shard's JSON rendering a gate's audit reads
+    /// (`cargo xtask shard-dump`): `header`, `outcome`, its verdict's
+    /// findings (kind, key, name; `null` with no verdict) and its spellings'
+    /// `failed` (`null` with no spellings).
+    pub fn audit_json(&self) -> crate::json::Value {
+        use crate::json::Value;
+        let json = self.to_json();
+        let full = json.get("sections").unwrap_or(&json);
+        let field = |v: &Value, name: &str| v.get(name).cloned().unwrap_or(Value::Null);
+        let finding = |f: &Value| {
+            let fields = ["kind", "key", "name"].map(|n| (n.to_owned(), field(f, n)));
+            Value::Object(fields.into())
+        };
+        let findings =
+            full.get("verdict").and_then(|v| v.get("findings")).and_then(Value::as_array);
+        let failed = full.get("spellings").map_or(Value::Null, |s| field(s, "failed"));
+        Value::Object(vec![
+            ("header".to_owned(), field(full, "header")),
+            ("outcome".to_owned(), field(full, "outcome")),
+            (
+                "findings".to_owned(),
+                findings.map_or(Value::Null, |all| Value::Array(all.iter().map(finding).collect())),
+            ),
+            ("spellings_failed".to_owned(), failed),
+        ])
+    }
+}

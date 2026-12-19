@@ -20,7 +20,9 @@
 //! - [`fscheck`]: `cargo xtask fscheck <dir>` (§11), the probe of a file
 //!   system that confuses the names of a hard-linked file,
 //! - [`api_table`]: `cargo xtask api-table [§N[.M]…]`, the table of rules
-//!   to script test directories (`docs/wp/WP-091.md`).
+//!   to script test directories (`docs/wp/WP-091.md`),
+//! - [`shard_dump`]: `cargo xtask shard-dump`, a read-only JSON look at
+//!   verify's shards (WP-277).
 //!
 //! Every command takes the repository root as a parameter so the tests can
 //! point it at fixture trees; [`repo_root`] is the root of the checkout this
@@ -43,6 +45,7 @@ pub mod jobserver;
 pub mod lint;
 pub mod perf;
 pub mod repo;
+pub mod shard_dump;
 pub mod slip_run;
 pub mod test_runner;
 pub mod transform;

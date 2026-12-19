@@ -38,7 +38,7 @@ use slip_model::keys::RuleTable;
 use slip_model::migrate::{
     BasisPartLoader, BringerHolders, DirectiveFallback, MigrateRule, Policy, local_unit_key,
 };
-use slip_model::overlay::{HeadMember, ResidueSite};
+use slip_model::overlay::{HeadMember, Overlay, ResidueSite};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, Observer, Phase, Shard, Status};
 use slip_reduce::fold::{
@@ -65,6 +65,7 @@ use crate::transform::apply::write_patch;
 use crate::transform::reduce::reduce_round_with_residue;
 use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 
+mod blame;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
@@ -210,6 +211,12 @@ struct Forced {
     /// set holds by force, and all the names it reports declined.
     shadow_on_forced_using: u64,
     shadow_declined_names: u64,
+    /// The sites by outcome, `[confirmed, refuted, collateral_cleared]`: the
+    /// gate's outcome where it rejected a reader of the site's file, else
+    /// verify's confirmation; and the fold checks by the gate's outcome,
+    /// `[refuted, collateral_cleared]`.
+    site_outcomes: [u64; 3],
+    fold_outcomes: [u64; 2],
 }
 
 /// WP-277: what the round's publication gate did with refutations: its pins
@@ -219,6 +226,17 @@ struct Forced {
 struct ForcedRepairs {
     pins_by_cause: BTreeMap<String, u64>,
     unattributed: Vec<(Digest, Vec<u8>)>,
+    /// The outcome of each forced site of a rejected reader's files, by
+    /// `(path, lo, hi)`, and of each fold check, by its index in the fold's
+    /// list (`publication::Repairs::sites`, `fold_sites`).
+    sites: BTreeMap<(Vec<u8>, u64, u64), blame::SiteOutcome>,
+    fold_sites: BTreeMap<usize, blame::SiteOutcome>,
+}
+
+/// A forced site's outcome for the summary.
+enum SiteStatus<'a> {
+    Confirmed,
+    Gate(&'a blame::SiteOutcome),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -266,7 +284,33 @@ impl Forced {
     /// The round's record with its gate's repairs.
     fn with_repairs(mut self, repairs: ForcedRepairs) -> Self {
         self.repairs = repairs;
+        let mut sites = [0; 3];
+        for ((path, lo, hi, _), record) in &self.sites {
+            match self.site_outcome(path, *lo, *hi, record) {
+                Some(SiteStatus::Confirmed) => sites[0] += 1,
+                Some(SiteStatus::Gate(blame::SiteOutcome::Refuted(_))) => sites[1] += 1,
+                Some(SiteStatus::Gate(blame::SiteOutcome::Collateral)) => sites[2] += 1,
+                None => {}
+            }
+        }
+        self.site_outcomes = sites;
+        for outcome in self.repairs.fold_sites.values() {
+            let slot = usize::from(*outcome == blame::SiteOutcome::Collateral);
+            self.fold_outcomes[slot] += 1;
+        }
         self
+    }
+
+    /// A site's outcome: the gate's, else verify's confirmation.
+    fn site_outcome<'a>(
+        &'a self,
+        path: &[u8],
+        lo: u64,
+        hi: u64,
+        record: &ForcedSite,
+    ) -> Option<SiteStatus<'a>> {
+        let gate = self.repairs.sites.get(&(path.to_vec(), lo, hi));
+        gate.map(SiteStatus::Gate).or((record.verdict == Some(0)).then_some(SiteStatus::Confirmed))
     }
 
     /// Drops the per-site list of a round neither first nor last, keeping its
@@ -384,6 +428,11 @@ fn forced_json(forced: &Forced) -> Value {
         .map(|((path, lo, hi, class), record)| {
             let verdict =
                 record.verdict.map_or(Value::Null, |slot| Value::Str(VERDICTS[slot].into()));
+            let (outcome, blamed_by) = match forced.site_outcome(path, *lo, *hi, record) {
+                Some(SiteStatus::Confirmed) => (Value::Str("confirmed".into()), Value::Null),
+                Some(SiteStatus::Gate(gate)) => outcome_json(gate),
+                None => (Value::Null, Value::Null),
+            };
             json_obj(vec![
                 ("class", Value::Str(class.clone())),
                 ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
@@ -392,6 +441,8 @@ fn forced_json(forced: &Forced) -> Value {
                 ("verdict", verdict),
                 ("subjects", json_u64(record.subjects)),
                 ("written", Value::Bool(record.written)),
+                ("outcome", outcome),
+                ("blamed_by", blamed_by),
             ])
         })
         .collect();
@@ -415,7 +466,18 @@ fn forced_json(forced: &Forced) -> Value {
         ("sites_listed", Value::Bool(forced.sites.len() as u64 == forced.total)),
         ("sites", Value::Array(sites)),
         ("fold", map_to_json(&forced.fold)),
-        ("fold_sites", Value::Array(forced.fold_sites.iter().map(forced_fold_json).collect())),
+        (
+            "fold_sites",
+            Value::Array(
+                forced
+                    .fold_sites
+                    .iter()
+                    .enumerate()
+                    .map(|(i, entry)| forced_fold_json(entry, forced.repairs.fold_sites.get(&i)))
+                    .collect(),
+            ),
+        ),
+        ("site_outcomes", site_outcomes_json(forced)),
         ("refutation_pins", map_to_json(&forced.repairs.pins_by_cause)),
         ("unattributed", unattributed_json(&forced.repairs.unattributed)),
         ("shadow_declined_names", json_u64(forced.shadow_declined_names)),
@@ -434,8 +496,53 @@ fn unattributed_json(readers: &[(Digest, Vec<u8>)]) -> Value {
     Value::Array(rows.collect())
 }
 
-/// One fold check let through by forced proposals (`FoldOutput::forced`).
-fn forced_fold_json(entry: &slip_reduce::fold::ForcedFold) -> Value {
+/// A gate's outcome for a site, and what blamed it when it was refuted.
+fn outcome_json(outcome: &blame::SiteOutcome) -> (Value, Value) {
+    let text = |s: &str| Value::Str(s.to_owned());
+    match outcome {
+        blame::SiteOutcome::Collateral => (text("collateral_cleared"), Value::Null),
+        blame::SiteOutcome::Refuted(by) => {
+            let fields = match by {
+                blame::Blame::Error { observer, path, offset } => vec![
+                    ("by", text("error_position")),
+                    ("observer", Value::Str(observer.to_string())),
+                    ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
+                    ("offset", json_u64(*offset)),
+                ],
+                blame::Blame::Finding { observer, kind, key } => vec![
+                    ("by", text("finding")),
+                    ("observer", Value::Str(observer.to_string())),
+                    ("kind", text(kind)),
+                    ("key", Value::Str(key.to_string())),
+                ],
+                blame::Blame::File { observer } => {
+                    vec![("by", text("file")), ("observer", Value::Str(observer.to_string()))]
+                }
+            };
+            (text("refuted"), json_obj(fields))
+        }
+    }
+}
+
+/// The round's sites and fold checks by outcome.
+fn site_outcomes_json(forced: &Forced) -> Value {
+    let [confirmed, refuted, collateral] = forced.site_outcomes;
+    let [fold_refuted, fold_collateral] = forced.fold_outcomes;
+    json_obj(vec![
+        ("confirmed", json_u64(confirmed)),
+        ("refuted", json_u64(refuted)),
+        ("collateral_cleared", json_u64(collateral)),
+        ("fold_refuted", json_u64(fold_refuted)),
+        ("fold_collateral_cleared", json_u64(fold_collateral)),
+    ])
+}
+
+/// One fold check let through by forced proposals (`FoldOutput::forced`),
+/// with the gate's outcome for it.
+fn forced_fold_json(
+    entry: &slip_reduce::fold::ForcedFold,
+    outcome: Option<&blame::SiteOutcome>,
+) -> Value {
     let (path, offset) = entry.at.as_ref().map_or((Value::Null, Value::Null), |(file, at)| {
         (Value::Str(String::from_utf8_lossy(file).into_owned()), json_u64(*at))
     });
@@ -447,6 +554,8 @@ fn forced_fold_json(entry: &slip_reduce::fold::ForcedFold) -> Value {
         ("offset", offset),
         ("key", key),
         ("repair", Value::Array(repair)),
+        ("outcome", outcome.map_or(Value::Null, |o| outcome_json(o).0)),
+        ("blamed_by", outcome.map_or(Value::Null, |o| outcome_json(o).1)),
     ])
 }
 
@@ -471,6 +580,69 @@ struct GateRecord {
     holders_added: u64,
     /// WP-277: verify's judging parses and their second parses.
     parses: (u64, u64),
+    /// WP-277: under forced proposals, the overlay verify read (`slip verify
+    /// --overlay` regenerates a reader's diagnostics from it), and each
+    /// rejected reader's audit record.
+    overlay: Option<Digest>,
+    audits: BTreeMap<Digest, ReaderAudit>,
+}
+
+/// WP-277: what verify said of a rejected reader, kept in the summary (its
+/// diagnostics' sidecar is a temporary file): its shard's path in the store,
+/// its message, its error points and its findings' units.
+#[derive(Clone, Debug, Default)]
+struct ReaderAudit {
+    shard: String,
+    message: String,
+    points: Vec<ErrorPoint>,
+    findings: Vec<(&'static str, Digest)>,
+}
+
+/// An error point of a reader's parse: the overlay file's path, the
+/// post-image offset, and its 1-based line and column (bytes) when the
+/// post-image blob could be read.
+#[derive(Clone, Debug)]
+struct ErrorPoint {
+    path: Vec<u8>,
+    offset: u64,
+    place: Option<(u64, u64)>,
+}
+
+/// WP-277: the audit records of `verdict`'s rejected readers, read from the
+/// image `overlay` whose post-images are blobs of `store`.
+fn reader_audits(
+    verdict: &publication::Verdict,
+    store: &Store,
+    plan: Digest,
+    overlay: &Overlay,
+) -> BTreeMap<Digest, ReaderAudit> {
+    let mut blobs: BTreeMap<usize, Option<Vec<u8>>> = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for (observer, rejection) in &verdict.rejected {
+        let mut points = Vec::new();
+        for &(file, offset) in &rejection.points {
+            let Some(f) = overlay.files.get(file) else { continue };
+            let text = blobs
+                .entry(file)
+                .or_insert_with(|| store.read_blob(&f.post.content).ok().flatten());
+            let place = text.as_deref().and_then(|bytes| {
+                let before = bytes.get(..usize::try_from(offset).ok()?)?;
+                let line = before.split(|b| *b == b'\n').count() as u64;
+                let start = before.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+                Some((line, (before.len() - start) as u64 + 1))
+            });
+            points.push(ErrorPoint { path: f.path.clone(), offset, place });
+        }
+        let shard = format!("shards/{plan}/verify.{}/{observer}.shard", verdict.verify_round);
+        let audit = ReaderAudit {
+            shard,
+            message: rejection.message.clone(),
+            points,
+            findings: rejection.findings.iter().map(|(key, kind)| (*kind, *key)).collect(),
+        };
+        out.insert(*observer, audit);
+    }
+    out
 }
 
 /// Per-observer tracking across rounds for `--summary`.
@@ -1265,7 +1437,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     forced_verdicts =
                         Some(publication::forced_verdicts(&winner.set, &overlay, &verdict));
                 }
-                let record = gate_record(&verdict, &mut tracks);
+                let record = gate_record(&verdict, &mut tracks, (&store, plan_id, &overlay));
                 if !repairs.is_empty() {
                     judge_counts.deferred.extend(winner.sites.iter().cloned());
                 }
@@ -1499,7 +1671,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     Some(publication::forced_verdicts(&edit_set, &checked.image.1, verdict));
             }
             if decision == publication::Decision::Publish {
-                gate = Some(gate_record(verdict, &mut tracks));
+                gate = Some(gate_record(verdict, &mut tracks, (&store, plan_id, &checked.image.1)));
                 final_judged = Some(checked.image);
             } else {
                 // A rejected reader, or one with no pre-image to read it by:
@@ -1515,7 +1687,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     (round, last_round),
                     &fold_out.forced,
                 );
-                pending = Some((gate_record(verdict, &mut tracks), repairs, true));
+                let record = gate_record(verdict, &mut tracks, (&store, plan_id, &checked.image.1));
+                pending = Some((record, repairs, true));
             }
         }
         // WP-277: under forced proposals the gate's repairs are bounded
@@ -1539,6 +1712,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         (*observer, mains.get(observer).cloned().unwrap_or_default())
                     }),
                 );
+                for (site, outcome) in &repairs.sites {
+                    blame::note(&mut forced_repairs.sites, site.clone(), outcome.clone());
+                }
+                for (i, outcome) in &repairs.fold_sites {
+                    blame::note(&mut forced_repairs.fold_sites, *i, outcome.clone());
+                }
                 for key in &repairs.pins {
                     let cause = repairs.causes.get(key).map_or(publication::FROZEN_CAUSE, |c| c);
                     *forced_repairs.pins_by_cause.entry(cause.to_owned()).or_insert(0) += 1;
@@ -1957,13 +2136,26 @@ fn mains_of(tracks: &[UnitTrack]) -> BTreeMap<Digest, Vec<u8>> {
 
 /// The round's gate record of `verdict` (WP-250). Its rejected readers are
 /// refused under [`publication::FROZEN_CAUSE`].
-fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> GateRecord {
+/// The gate's record of `verdict`; under forced proposals with its readers'
+/// audit records, read from `image` (the store, the plan and the overlay).
+fn gate_record(
+    verdict: &publication::Verdict,
+    tracks: &mut [UnitTrack],
+    image: (&Store, Digest, &Overlay),
+) -> GateRecord {
+    let forcing = slip_model::force::propose();
     let mut record = GateRecord {
         checked: verdict.checked,
         verify_round: verdict.verify_round,
         unverified: verdict.unverified,
         nomination_only: verdict.nomination_only.len() as u64,
         parses: verdict.parses,
+        overlay: verdict.overlay.filter(|_| forcing),
+        audits: if forcing {
+            reader_audits(verdict, image.0, image.1, image.2)
+        } else {
+            BTreeMap::new()
+        },
         ..GateRecord::default()
     };
     for observer in verdict.rejected.keys() {
@@ -3146,10 +3338,14 @@ fn round_to_json(rs: &RoundSummary) -> Value {
 fn publication_json(gate: &GateRecord) -> Value {
     let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
         let rows = rows.iter().map(|(observer, main)| {
-            json_obj(vec![
+            let mut fields = vec![
                 ("observer", Value::Str(observer.to_string())),
                 ("main", Value::Str(String::from_utf8_lossy(main).into_owned())),
-            ])
+            ];
+            if let Some(audit) = gate.audits.get(observer) {
+                fields.extend(audit_fields(audit));
+            }
+            json_obj(fields)
         });
         Value::Array(rows.collect())
     };
@@ -3167,8 +3363,37 @@ fn publication_json(gate: &GateRecord) -> Value {
     if slip_model::force::propose() {
         fields.push(("verify_parses", json_u64(gate.parses.0)));
         fields.push(("verify_reparsed", json_u64(gate.parses.1)));
+        let overlay = gate.overlay.map_or(Value::Null, |id| Value::Str(id.to_string()));
+        fields.push(("overlay", overlay));
     }
     json_obj(fields)
+}
+
+/// WP-277: a rejected reader's audit record (`ReaderAudit`) as fields of its
+/// publication row.
+fn audit_fields(audit: &ReaderAudit) -> [(&'static str, Value); 4] {
+    let points = audit.points.iter().map(|point| {
+        let (line, column) =
+            point.place.map_or((Value::Null, Value::Null), |(l, c)| (json_u64(l), json_u64(c)));
+        json_obj(vec![
+            ("path", Value::Str(String::from_utf8_lossy(&point.path).into_owned())),
+            ("offset", json_u64(point.offset)),
+            ("line", line),
+            ("column", column),
+        ])
+    });
+    let findings = audit.findings.iter().map(|(kind, key)| {
+        json_obj(vec![
+            ("kind", Value::Str((*kind).to_owned())),
+            ("key", Value::Str(key.to_string())),
+        ])
+    });
+    [
+        ("shard", Value::Str(audit.shard.clone())),
+        ("message", Value::Str(audit.message.clone())),
+        ("error_points", Value::Array(points.collect())),
+        ("findings", Value::Array(findings.collect())),
+    ]
 }
 
 fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
@@ -3382,6 +3607,7 @@ fn forced_summary_json(
                     json_u64(rs.forced.as_ref().map_or(0, |f| f.shadow_on_forced_using)),
                 ),
                 ("verdicts", rs.forced.as_ref().map_or(Value::Null, forced_verdicts_json)),
+                ("site_outcomes", rs.forced.as_ref().map_or(Value::Null, site_outcomes_json)),
                 (
                     "refuted_units",
                     json_u64(rs.forced.as_ref().map_or(0, |f| f.refuted_units.len() as u64)),
@@ -3402,9 +3628,17 @@ fn forced_summary_json(
     // site took, over every round.
     let mut pins_by_cause: BTreeMap<String, u64> = BTreeMap::new();
     let mut unattributed: Vec<(Digest, Vec<u8>)> = Vec::new();
+    // The sites and fold checks by outcome, over every round.
+    let mut outcomes = Forced::default();
     for forced in rounds.iter().filter_map(|rs| rs.forced.as_ref()) {
         for (cause, n) in &forced.repairs.pins_by_cause {
             *pins_by_cause.entry(cause.clone()).or_insert(0) += n;
+        }
+        for (sum, n) in outcomes.site_outcomes.iter_mut().zip(forced.site_outcomes) {
+            *sum += n;
+        }
+        for (sum, n) in outcomes.fold_outcomes.iter_mut().zip(forced.fold_outcomes) {
+            *sum += n;
         }
         unattributed.extend(forced.repairs.unattributed.iter().cloned());
     }
@@ -3443,6 +3677,7 @@ fn forced_summary_json(
         ("no_candidate", Value::Object(floor)),
         ("refutation_pins", map_to_json(&pins_by_cause)),
         ("unattributed", unattributed_json(&unattributed)),
+        ("site_outcomes", site_outcomes_json(&outcomes)),
         ("shadow_declined_names", json_u64(first_forced.map_or(0, |f| f.shadow_declined_names))),
         (
             "shadow_declined_on_forced_using",

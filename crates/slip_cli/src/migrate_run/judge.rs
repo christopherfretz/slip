@@ -436,7 +436,9 @@ impl Basis<'_> {
             if accepted && !preview {
                 // WP-250: a reader rejected outright is never published. The
                 // caller repairs it as the gate would, and judges again.
-                let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
+                let mut verdict =
+                    publication::verdict_of(&report, &checked, round, BTreeSet::new());
+                verdict.overlay = Some(overlay_id);
                 let published = verdict.rejected.is_empty().then(|| verdict.clone());
                 let rejected = (!verdict.rejected.is_empty()).then(|| (overlay.clone(), verdict));
                 let final_image = rejected.is_none().then_some((overlay_id, overlay, line_counts));
