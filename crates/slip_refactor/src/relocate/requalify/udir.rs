@@ -661,16 +661,19 @@ fn pair_edit(
     })
 }
 
-struct WrittenNomination {
-    names: Vec<Symbol>,
-    rooted: bool,
-    whole: FileRange,
+pub(super) struct WrittenNomination {
+    pub(super) names: Vec<Symbol>,
+    pub(super) rooted: bool,
+    pub(super) whole: FileRange,
     leader: FileRange,
 }
 
 /// The written path and its common tier-0 edit range. Contiguous names can
 /// be replaced without removing text such as comments between components.
-fn written_nomination(unit: &Unit<'_>, terminal: WrittenRefId) -> Option<WrittenNomination> {
+pub(super) fn written_nomination(
+    unit: &Unit<'_>,
+    terminal: WrittenRefId,
+) -> Option<WrittenNomination> {
     let ast = unit.ast();
     let refs = &ast.written_refs;
     let mut current = terminal;
@@ -1045,6 +1048,7 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
     world: &mut World<'_>,
     caches: (&mut FileCache<'_>, &mut NsCache<'_>),
     unpaired: &HashSet<DeclId>,
+    bringer_holders: &HashSet<DeclId>,
 ) -> Result<(Classifier<'u, 'c>, RowsOut, Image, UdirCounters), String> {
     let (file_cache, ns_cache) = caches;
     let (mut set, read, sites) = after_image(unit, rule, basis, file_cache, ns_cache)?;
@@ -1092,8 +1096,15 @@ pub(super) fn classify<'u, 'c, L: BasisPartLoader>(
                 _ => None,
             })
             .collect();
-        let classifier =
-            Classifier::with_after_image(unit, rule, decisions, rooted, pair_paths, fallen.clone());
+        let classifier = Classifier::with_after_image(
+            unit,
+            rule,
+            decisions,
+            rooted,
+            pair_paths,
+            fallen.clone(),
+            bringer_holders.clone(),
+        );
         let mut out = classifier.rows(world, file_cache, ns_cache).map_err(rows_error)?;
         let before = set.len();
         for d in &out.demote {

@@ -2898,11 +2898,16 @@ reaching a moved declaration, and one Kiln cannot answer exactly
 
 1. The edits whose applied spans hold one of its primary error points name the
    subjects to pin, except those already pinned or staying.
-2. With no such subject, the reader is frozen with cause `verify_rejected`:
+2. With no such subject, a reader whose listed direct findings name a unit
+   holding a name P0 kept past a bringer (§11.3, WP-264), not yet a bringer
+   holder, makes that unit one. The next round walks its names as WP-398
+   did: the name is spelled first, and only a refused spelling pins the
+   bringer, through its refusal.
+3. With no subject left, the reader is frozen with cause `verify_rejected`:
    its shards are read as unparsed, so its own unvouched files keep their text.
-3. A reader that is frozen and still rejected was broken through a file it
+4. A reader that is frozen and still rejected was broken through a file it
    shares: the subjects of every edit in the files it read are pinned.
-4. In the last round, a reader not yet frozen is frozen instead of pinned.
+5. In the last round, a reader not yet frozen is frozen instead of pinned.
 
 Verify reads a reader against its unruled pre-image map. A reader with no
 usable pre-image (its pre-image map job published no shard, as on a failure,
@@ -2920,12 +2925,12 @@ again after it. Every other reader is checked as above. A reader that cannot be
 frozen (no main file) leaves no repair. The gate never publishes a reader it
 did not check, and one such reader does not withhold the rest.
 
-Each such round extends the round bound by one. Pins and freezes only grow, so
-the loop ends. When no repair is left, the run stops `verify_rejected` and
-withholds the whole edit set; this is the last resort. The round's
+Each such round extends the round bound by one. Pins, freezes and bringer
+holders only grow, so the loop ends. When no repair is left, the run stops
+`verify_rejected` and withholds the whole edit set; this is the last resort. The round's
 `publication` object reports `checked`, `verify_round`, `rejected` and
-`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added` and
-`frozen_added`. The judge's accepted image (WP-438) is read the same way
+`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
+`frozen_added` and `holders_added` (WP-264). The judge's accepted image (WP-438) is read the same way
 before it is published. One with a rejected reader is repaired by the same
 steps, and its judged sites are deferred, not pinned, so the next judge pass
 offers them again over the repaired basis; when no repair is left, the
@@ -3868,9 +3873,12 @@ for each component c, leader through anchor:
         the route is argument-dependent (Kiln `AdlNamespace { ns }`) and Kiln records bringers of ns (WP-398):
             for each bringer b of ns, c(b) its namespace-scope carrier:
                                               cur := θ(c(b));  need(θ(f))               (no θ(c(b)) → Unseen (placement))
+            a need that fails there, on a selected route, is Dead at a bringer (WP-264)
     the component, by the first rule that matches (RQ-26):
         some route is Unseen                                   → Unseen (the first such route's cause, in Kiln's route order)
         c is a step and two alive routes left different views  → Unseen (step_disagree)
+        c is the anchor, some route is Alive and every Dead
+          route is Dead at a bringer                           → cur unchanged (WP-264)
         some route is Dead                                     → Dead
         c is a step                                            → cur := the alive routes' one view
 need(p):  alive iff p == Out or p == cur;  else Dead
@@ -3891,17 +3899,57 @@ need(p):  alive iff p == Out or p == cur;  else Dead
   nested class's outermost class; a local class's or a lambda's closure type's
   enclosing function or class; an instantiation's template, W4), since a
   class's associated namespace is the innermost namespace enclosing it.
-  Every bringer must hold (a conjunction, stricter than the lookup hold's
-  `adl_ns`, §4). A refusal of the name pins the carriers' units: on the routes
+  A route holds when every bringer does (a conjunction, stricter than the
+  lookup hold's `adl_ns`, §4).
+- **A route dead at a bringer does not kill an anchor another route holds**
+  (WP-264). On the anchor's selected routes, a `need` that fails after a
+  bringer's view is a death at a bringer; when every dead route of the
+  anchor died so and some route is alive, the anchor holds (RQ-26's table
+  above). It is sound because the routes read are the selected declaration's
+  (Kiln §5 K-a): (1) the alive route proves the selected declaration is
+  still found in the image, through the same declarations Kiln recorded
+  (T1, design note 253r2 §2.1); (2) the dead route only takes candidates
+  away: overload resolution's best viable function is better than every
+  other viable candidate ([over.match.best]), so removing candidates other
+  than it cannot change it, and the selected one is not removed, by (1);
+  (3) a candidate the image adds (the moved bringer's namespace in `--to`,
+  a resident or an arrival) is not P0's: it is the judge's, as for every
+  kept name, and `slip verify` compares the callee of every call, so a
+  kept call that selects another function is rejected, never accepted
+  (`wp398_kept_adl_call_resolving_elsewhere_is_seen`). A `--to` resident the
+  moved bringer brings in is that case, so the rule is optimistic and
+  verify settles it. Such a keep is recorded with the unit that holds it.
+  When verify rejects the observer with a finding on that unit, the
+  publication gate makes the unit a **bringer holder** (basis root
+  extension 34) instead of freezing the observer. In a bringer holder the
+  next round walks every name as WP-398 did: a route dead at a bringer
+  kills the anchor. So, in order: (a) the call is spelled as before WP-264
+  and the bringer moves (`wp264_resident_candidate_spelled_after_verify`);
+  (b) only if that spelling is refused (a pasted call, `crossing`) does
+  the refusal pin the bringer (WP-398's pin), and the bringer stays
+  (`wp264_resident_pasted_call_pins_its_bringer`). The set only grows, and
+  the input is verify's finding plus Kiln's recorded routes: Slip decides
+  no lookup.
+  A mover the bringer's new namespace holds was a candidate before too, and
+  lost. A route that died
+  otherwise (a `need` from the holder, a directive, a `Shift`) still kills
+  the anchor, as does a dead route at a step, and so does a dead
+  argument-dependent route of a row that selected nothing (a dependent
+  row): its routes are every candidate's, and (1) does not hold for the
+  one instantiation selects. A call whose selected declaration only the dead
+  route reaches is spelled (`rq_walk_adl_route_from_bringer`; through the pipeline S4 keeps that bringer, `wp264_better_candidate_only_through_bringer_keeps_bringer`).
+  LLVM's `INITIALIZE_PASS_DEPENDENCY(DominatorTreeWrapperPass)` in
+  `SafepointIRVerifier.cpp` is the shape: the pasted call is found through
+  `using namespace llvm;` and through `PassRegistry`; before, `PassRegistry`
+  moving killed the anchor, the pasted name refused `crossing`, and its pin
+  kept `PassRegistry` and every pass initializer with it
+  (`wp264_pass_dependency_kept_while_registry_moves`).
+- A refusal of the name pins the carriers' units: on the routes
   read (§11.9 (1), `shadow_dead`, `step_disagree`, `inline_view`), and with
   the holder and found units for a name that cannot be edited where it is
   written (`crossing`, `pasted`), since staying a moving bringer keeps its
   route. With no bringer recorded the route is read as before: the
-  found declaration alone, from `cur`. The route's other effects on the image
-  (a candidate a moved namespace adds or loses) are not P0's: `slip verify`
-  compares the callee of every call, so a kept call that selects another
-  function is rejected, never accepted
-  (`wp398_kept_adl_call_resolving_elsewhere_is_seen`).
+  found declaration alone, from `cur`.
 - **Placement and view agree.** A found declaration whose θ (§11.2) is `Out`
   while the namespace holding it is under the root, or `S`/`M` while it is
   not, and an alias, directive or shadow whose π parts from its holding
@@ -4579,6 +4627,52 @@ entire nominee moves. Kiln certifies the complete post-image nomination
 in the same session as any added directives. Slip requires the certificate
 to match the written range, root qualification and components of the planned
 edit. An uncertified retarget prevents this projection.
+
+The projection can read an existing written using-directive by a
+respelling (Kiln's `respelled_directives`). Each such directive needs an
+exact tier-0 edit in the plan: a rooted pair, a rooted follower whose
+nominee's moved counterpart is empty (`split_nominee_emptiness` is
+`Empty`), or, when the plan writes no edit for the directive, a whole
+respelling to the moved namespace (WP-263; `using namespace sys::fs;` to
+`using namespace ::acme::sys::fs;`). That last case is admitted only when
+Kiln's `split_retained_emptiness` of the nominee is `Ok(Empty)`. The other
+answers (`Declaration`, `AddedDirective`, `Forwarder`) or a refusal leave the
+directive without a required edit, and the projection refuses with
+`DirectiveNomination`.
+
+`Ok(Empty)` means that, across the observing unit, nothing of the nominee
+stays in its retained part. That rules out a declaration of any kind, a
+nested namespace opening, an alias, a directive, a forwarder, and a retained
+opening, segment or reopening of the nominee itself, so the edited unit has
+no retained namespace that a lookup could find. Kiln reads a directive as
+nominating the moved namespace by this same proof. Slip makes no emptiness
+or visibility decision of its own.
+
+The edit replaces the whole written nomination, from its leading `::` or
+first component to its last, with Kiln's certified spelling for the whole
+nomination (`respell_admissible_projected` over all written components),
+rooted. A nomination that is not contiguous tier-0 file text has no such
+edit. A directive written by a macro, whole or in part, never reaches this
+point: the directive classification refuses it first (`macro_body`, or
+`crossing` for a macro argument), before any projected session forms. That
+refusal currently pins nothing, so the run stops `pin_none` rather than
+ending as an ordinary refusal. This is a known defect that predates WP-263
+and is tracked as a follow-up; it is not the intended outcome.
+
+The plan must deliver the edit as this directive's own claim. The claim
+writes the same certified path over the same range and keeps the written
+terminal. In a function body the nominal image lookup refuses the
+nomination, and the claim writer asks the session in its place. At file or
+namespace scope the ordinary claim keeps the directive, because its
+written path still names the nominee in the whole-namespace view. When the
+session requires the respelling, the claim writer replaces that keep with
+it. A directive in a read-only file can need the edit, for example when the
+file finds nothing through it and its nominee still moves whole. No claim
+can write it there, so the session refuses and the site pins.
+
+A directive the plan pairs, such as one at namespace scope whose nominee
+keeps a member or is split, has an edit of its own. The pair keeps the
+retained nominee visible, so the moved-nominee respelling does not apply.
 
 Kiln WP-4731 can certify that an unqualified function or variable
 redeclaration with C language linkage denotes the same entity in the

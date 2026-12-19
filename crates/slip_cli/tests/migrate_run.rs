@@ -2469,6 +2469,8 @@ mod wp438_diagnostics;
 
 #[path = "migrate_run/wp259_image_lookup.rs"]
 mod wp259_image_lookup;
+#[path = "migrate_run/wp263_unpaired_directive.rs"]
+mod wp263_unpaired_directive;
 
 /// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
 /// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each
@@ -3008,6 +3010,9 @@ mod pair_presence;
 #[path = "migrate_run/s2_linkage_identity.rs"]
 mod s2_linkage_identity;
 
+#[path = "migrate_run/wp264_adl_bringer.rs"]
+mod wp264_adl_bringer;
+
 /// M-4 writes one keyed body edit. Overlay verification must observe the
 /// operator at both expansions of that edit.
 #[test]
@@ -3123,3 +3128,6 @@ mod pin_adoption;
 
 #[path = "migrate_run/requal_chains.rs"]
 mod requal_chains;
+
+#[path = "migrate_run/wp276_reader_veto.rs"]
+mod wp276_reader_veto;

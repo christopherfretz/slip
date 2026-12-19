@@ -2791,3 +2791,20 @@ fn policy_only_parse_validate_and_canonical_order() {
     without.policy.entries.retain(|e| e.kind != PolicyKind::Only);
     assert_ne!(without.root_digest(), root.root_digest());
 }
+
+/// WP-264: basis root extension 34 round-trips, and rejects an empty or
+/// unordered set.
+#[test]
+fn wp264_bringer_holders_round_trip() {
+    use slip_model::migrate::BringerHolders;
+    let set = BringerHolders { units: vec![Digest([1; 32]), Digest([2; 32])] };
+    let bytes = set.to_bytes();
+    assert_eq!(BringerHolders::from_bytes(&bytes).unwrap(), set);
+    assert!(set.contains(&Digest([2; 32])) && !set.contains(&Digest([3; 32])));
+    let mut e = Encoder::new();
+    e.count(2).digest(&Digest([2; 32])).digest(&Digest([1; 32]));
+    assert!(BringerHolders::from_bytes(&e.into_bytes()).is_err());
+    let mut e = Encoder::new();
+    e.count(0);
+    assert!(BringerHolders::from_bytes(&e.into_bytes()).is_err());
+}
