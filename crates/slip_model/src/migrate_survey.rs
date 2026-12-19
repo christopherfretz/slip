@@ -1013,6 +1013,13 @@ pub struct DirectiveEntry {
     /// Kiln's witnesses of the directive in this TU (WP-255): the lookups that
     /// found a declaration under `--from` through it, or why that list is not exact.
     pub witnesses: DirectiveWitnessRecord,
+    /// WP-266: up to 8 keys of members of `nominated` or strictly below it declared
+    /// after this directive in this TU (strictly ascending).
+    pub after_sample: Vec<Digest>,
+    /// More than 8 distinct later keys in or below `nominated`.
+    pub has_more_after: bool,
+    /// A later keyless member in or below `nominated`.
+    pub after_unkeyed: bool,
 }
 
 /// Why Kiln's witness list of a using-directive cannot be exact (WP-255): Kiln's
@@ -1220,6 +1227,7 @@ impl DirectivesFact {
             }
             validate_nested_directive_sample(&e.before_nested_sample, e.has_more_before_nested)?;
             e.witnesses.validate()?;
+            validate_after_directive_sample(&e.after_sample, e.has_more_after)?;
             if i > 0
                 && (self.entries[i - 1].file_offset, self.entries[i - 1].unit_pos)
                     >= (e.file_offset, e.unit_pos)
@@ -1261,6 +1269,11 @@ impl DirectivesFact {
         }
         for e in &self.entries {
             e.witnesses.encode(&mut enc);
+        }
+        for e in &self.entries {
+            encode_digests(&mut enc, &e.after_sample);
+            encode_bool(&mut enc, e.has_more_after);
+            encode_bool(&mut enc, e.after_unkeyed);
         }
         enc.into_bytes()
     }
@@ -1338,28 +1351,12 @@ impl DirectivesFact {
                 has_more_before_nested: false,
                 before_nested_unkeyed: false,
                 witnesses: DirectiveWitnessRecord::none(),
+                after_sample: Vec::new(),
+                has_more_after: false,
+                after_unkeyed: false,
             });
         }
-        for entry in &mut entries {
-            let nested_at = d.offset();
-            let before_nested_sample = decode_strict_digests(
-                &mut d,
-                "DirectiveEntry before_nested_sample keys are not strictly ascending",
-            )?;
-            let has_more_before_nested = decode_bool(&mut d)?;
-            validate_nested_directive_sample(&before_nested_sample, has_more_before_nested)
-                .map_err(|message| malformed(nested_at, message))?;
-            let before_nested_unkeyed = decode_bool(&mut d)?;
-            entry.before_nested_sample = before_nested_sample;
-            entry.has_more_before_nested = has_more_before_nested;
-            entry.before_nested_unkeyed = before_nested_unkeyed;
-        }
-        for entry in &mut entries {
-            let at = d.offset();
-            let witnesses = DirectiveWitnessRecord::decode(&mut d)?;
-            witnesses.validate().map_err(|message| malformed(at, message))?;
-            entry.witnesses = witnesses;
-        }
+        decode_directive_trailers(&mut d, &mut entries)?;
         d.finish()?;
         Ok(DirectivesFact { entries })
     }
@@ -1378,6 +1375,62 @@ fn validate_nested_directive_sample(sample: &[Digest], has_more: bool) -> Result
     }
     if !is_strictly_ascending(sample) {
         return Err("DirectiveEntry before_nested_sample keys are not strictly ascending");
+    }
+    Ok(())
+}
+
+/// The kind 21 trailers after the entries, each one per entry in order: the
+/// nested-member sample (WP-320), the witnesses (WP-255) and the later members
+/// (WP-266).
+fn decode_directive_trailers(
+    d: &mut Decoder<'_>,
+    entries: &mut [DirectiveEntry],
+) -> Result<(), Error> {
+    for entry in entries.iter_mut() {
+        let nested_at = d.offset();
+        let before_nested_sample = decode_strict_digests(
+            d,
+            "DirectiveEntry before_nested_sample keys are not strictly ascending",
+        )?;
+        let has_more_before_nested = decode_bool(d)?;
+        validate_nested_directive_sample(&before_nested_sample, has_more_before_nested)
+            .map_err(|message| malformed(nested_at, message))?;
+        let before_nested_unkeyed = decode_bool(d)?;
+        entry.before_nested_sample = before_nested_sample;
+        entry.has_more_before_nested = has_more_before_nested;
+        entry.before_nested_unkeyed = before_nested_unkeyed;
+    }
+    for entry in entries.iter_mut() {
+        let at = d.offset();
+        let witnesses = DirectiveWitnessRecord::decode(d)?;
+        witnesses.validate().map_err(|message| malformed(at, message))?;
+        entry.witnesses = witnesses;
+    }
+    for entry in entries.iter_mut() {
+        let after_at = d.offset();
+        let after_sample = decode_strict_digests(
+            d,
+            "DirectiveEntry after_sample keys are not strictly ascending",
+        )?;
+        let has_more_after = decode_bool(d)?;
+        validate_after_directive_sample(&after_sample, has_more_after)
+            .map_err(|message| malformed(after_at, message))?;
+        entry.after_sample = after_sample;
+        entry.has_more_after = has_more_after;
+        entry.after_unkeyed = decode_bool(d)?;
+    }
+    Ok(())
+}
+
+fn validate_after_directive_sample(sample: &[Digest], has_more: bool) -> Result<(), &'static str> {
+    if sample.len() > DIRECTIVE_BEFORE_SAMPLE_MAX {
+        return Err("DirectiveEntry after_sample exceeds 8 keys");
+    }
+    if has_more && sample.len() < DIRECTIVE_BEFORE_SAMPLE_MAX {
+        return Err("DirectiveEntry has_more_after set with fewer than 8 sample keys");
+    }
+    if !is_strictly_ascending(sample) {
+        return Err("DirectiveEntry after_sample keys are not strictly ascending");
     }
     Ok(())
 }
