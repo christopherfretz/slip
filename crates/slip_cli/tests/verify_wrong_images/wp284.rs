@@ -1,14 +1,15 @@
 //! WP-284: one acceptance for every consumer (`spec/verify.md` §7.4). Every
-//! image of units `wp342` and `wp345` also goes through the script form
-//! (`slip map --transform`, `slip reduce`, `slip check --edits --declared`):
-//! an edit set that turns `pre/` into `post/`, checked under the fixture's
-//! rule. Each wrong image is refused there too, each right twin accepted:
-//! by outcome where `slip verify` puts its observer in the tier, strictly
-//! where it verifies.
+//! image of units `wp342` and `wp345` also goes through the check form
+//! (`slip map`, `slip reduce`, `slip check --edits --declared`): an edit
+//! set that turns `pre/` into `post/`, checked under the fixture's rule.
+//! Each wrong image is refused there too, each right twin accepted: by
+//! outcome where `slip verify` puts its observer in the tier, strictly
+//! where it verifies. The round `check` is given is mapped natively; one
+//! test shows a round mapped by a script concludes alike.
 //!
-//! `slip rename` renames a function or a variable; every image here
-//! relocates a namespace (a `relocate` rule), which the rename form cannot
-//! express.
+//! Every image here relocates a namespace (a `relocate` rule), which
+//! `slip rename` cannot express; the rename form of the `wp342` wrong
+//! images is in `tests/rename/wp284_wrong_images.rs`.
 
 use std::path::{Path, PathBuf};
 
