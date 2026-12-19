@@ -45,6 +45,7 @@ fn verify_shard(ownership_pending: Option<Pending>) -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

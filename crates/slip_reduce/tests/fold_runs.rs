@@ -82,6 +82,7 @@ fn make_shard(observer: Digest, mut blobs: Vec<Digest>) -> Vec<u8> {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
     .to_bytes()
 }

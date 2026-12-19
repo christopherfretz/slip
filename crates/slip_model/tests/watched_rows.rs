@@ -63,6 +63,7 @@ fn shard_with(phase: Phase, status: Status, watched_rows: Option<WatchedRows>) -
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

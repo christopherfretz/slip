@@ -123,6 +123,7 @@ fn shard_with(edits: Edits) -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

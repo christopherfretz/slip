@@ -1127,6 +1127,7 @@ fn new_shard(
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

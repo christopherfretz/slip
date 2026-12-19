@@ -1547,6 +1547,7 @@ fn verify_shard_with_relaxed(
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     };
     shard.validate().expect("valid shard");
     (header, shard, pre_id)

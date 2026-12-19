@@ -111,6 +111,7 @@ fn verify_shard(verdict: Option<Verdict>, relaxed: Option<Vec<Accepted>>) -> Sha
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

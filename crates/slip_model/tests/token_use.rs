@@ -64,6 +64,7 @@ fn shard_with(phase: Phase, status: Status, token_use: Option<TokenUse>) -> Shar
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 

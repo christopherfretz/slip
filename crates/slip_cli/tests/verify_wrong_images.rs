@@ -67,6 +67,12 @@
 //! - `not_waived <rule> <kind> <keys> <cause>` (WP-279): the report's
 //!   `not_waived` has that rule, kind and cause, holding back `keys` keys
 //!   (§4 step 5 "What was not waived"); `not_waived none`: it has none.
+//! - `group_field <name> => <field>` and `group_reason <name> => <reason>`
+//!   (WP-287): the finding group named `<name>` has that `field` (the first
+//!   field where its two units differ) or `reason` (why an attempt was not
+//!   proven), `-` for none (§4 step 5 "Blame", §7.1);
+//! - `class <observers> <keys> <class>` (WP-287): the report's `classes`
+//!   table has that class, of `keys` findings over `observers` observers.
 //!
 //! A wrong image whose rule asks for a namespace no pre-image has (a
 //! `created` line), or whose only finding is a namespace's, has a control
@@ -231,6 +237,10 @@ struct Run {
     not_waived: Vec<(String, String, u64, String)>,
     /// Each finding group's `(name, cause)`, `-` for none (WP-279).
     group_causes: Vec<(String, String)>,
+    /// Each finding group's `(name, field, reason)`, `-` for none (WP-287).
+    group_blame: Vec<(String, String, String)>,
+    /// The report's `classes` table, `(class, observers, keys)` (WP-287).
+    classes: Vec<(String, u64, u64)>,
 }
 
 impl Run {
@@ -390,6 +400,8 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
                         causes: Vec::new(),
                         not_waived: Vec::new(),
                         group_causes: Vec::new(),
+                        group_blame: Vec::new(),
+                        classes: Vec::new(),
                     };
                 }
                 _ => panic!("{rel}: slip declare refuses the rule: {}", out.stderr),
@@ -435,6 +447,22 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         groups.iter().map(|g| (group_str(g, "kind", ""), group_str(g, "name", ""))).collect();
     let group_causes =
         groups.iter().map(|g| (group_str(g, "name", ""), group_str(g, "cause", "-"))).collect();
+    let group_blame = groups
+        .iter()
+        .map(|g| {
+            (group_str(g, "name", ""), group_str(g, "field", "-"), group_str(g, "reason", "-"))
+        })
+        .collect();
+    let classes = report
+        .get("classes")
+        .and_then(Value::as_array)
+        .map_or(&[][..], |v| v)
+        .iter()
+        .map(|c| {
+            let n = |k: &str| c.get(k).and_then(Value::as_u64).expect("a count");
+            (group_str(c, "class", ""), n("observers"), n("keys"))
+        })
+        .collect();
     let stale = report
         .get("agreement")
         .and_then(|a| a.get("stale"))
@@ -492,6 +520,8 @@ fn run_with_post(rel: &str, work: &Path, post: &Path) -> Run {
         causes,
         not_waived,
         group_causes,
+        group_blame,
+        classes,
     }
 }
 
@@ -680,7 +710,9 @@ fn check(rel: &str) {
 /// cause lines (WP-279): `cause <groups> <cause>`, `causes <n>`,
 /// `not_waived <rule> <kind> <keys> <cause>` and `group_cause <name> =>
 /// <cause>` (the cause of the finding group named `<name>`, `-` for none);
-/// false for another line.
+/// the blame lines (WP-287): `group_field <name> => <field>`,
+/// `group_reason <name> => <reason>` and `class <observers> <keys>
+/// <class>`; false for another line.
 fn check_tier(rel: &str, r: &Run, l: &str, work: &Path) -> bool {
     if let Some(n) = l.strip_prefix("tier ") {
         let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
@@ -712,6 +744,24 @@ fn check_tier(rel: &str, r: &Run, l: &str, work: &Path) -> bool {
             r.group_causes.iter().filter(|(n, _)| n == name).collect();
         assert_eq!(named.len(), 1, "{rel}: not one finding group named `{name}`: {r:?}");
         assert_eq!(named[0].1, cause, "{rel}: the cause of `{name}`: {r:?}");
+    } else if let Some(g) = l.strip_prefix("group_field ") {
+        let (name, field) = g.split_once(" => ").unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+        let named: Vec<_> = r.group_blame.iter().filter(|(n, _, _)| n == name).collect();
+        assert_eq!(named.len(), 1, "{rel}: not one finding group named `{name}`: {r:?}");
+        assert_eq!(named[0].1, field, "{rel}: the field of `{name}`: {r:?}");
+    } else if let Some(g) = l.strip_prefix("group_reason ") {
+        let (name, reason) = g.split_once(" => ").unwrap_or_else(|| panic!("{rel}: expect: {l}"));
+        let named: Vec<_> = r.group_blame.iter().filter(|(n, _, _)| n == name).collect();
+        assert_eq!(named.len(), 1, "{rel}: not one finding group named `{name}`: {r:?}");
+        assert_eq!(named[0].2, reason, "{rel}: the reason of `{name}`: {r:?}");
+    } else if let Some(c) = l.strip_prefix("class ") {
+        let c: Vec<&str> = c.splitn(3, ' ').collect();
+        let [observers, keys, class] = c[..] else { panic!("{rel}: expect: {l}") };
+        let n = |v: &str| -> u64 { v.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}")) };
+        assert!(
+            r.classes.iter().any(|(c, o, k)| c == class && *o == n(observers) && *k == n(keys)),
+            "{rel}: no class `{observers} {keys} {class}`: {r:?}"
+        );
     } else if let Some(n) = l.strip_prefix("causes ") {
         let n: usize = n.parse().unwrap_or_else(|_| panic!("{rel}: expect: {l}"));
         assert_eq!(r.causes.len(), n, "{rel}: the causes table: {r:?}");

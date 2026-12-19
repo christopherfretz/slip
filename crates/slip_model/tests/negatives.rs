@@ -47,6 +47,7 @@ fn map_shard(negatives: Option<Vec<Vec<u8>>>) -> Shard {
         made_by: None,
         by_outcome: None,
         causes: None,
+        blame: None,
     }
 }
 
