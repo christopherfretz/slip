@@ -240,3 +240,86 @@ fn wp277_forces_a_dvu_pair_until_verify_refutes_it() {
     assert_eq!(get_str(&step2, "stop_reason"), Some("refusal_free"), "{step2:?}");
     assert_eq!(pinned(&step2, "verify_rejected"), Some(2), "{step2:?}");
 }
+
+/// The reduced shape of `llvm/ADT/ADL.h`'s `detail::IterOfRange` (and
+/// `ValueOfRange`): a dependent call in an alias template whose definition
+/// finds `adl_begin` by ordinary lookup (fact kind 35, the call's candidate
+/// set). Without the switch the row ties the alias and `adl_begin` to one
+/// side, so a stayer at one end keeps the other. Forced proposals turn that
+/// tie off; a stayer at the alias (here a policy `stay`, on the corpus a pin
+/// of an earlier round) then left the row with no live route after the stay
+/// fixed point, and the fold failed the whole plan (`fold_error`, `adl_hold`,
+/// every command refused). Expected: with the switch the row is one proposal
+/// (`forced.fold`, class `adl_hold:ordinary_lookup`, at the call): the image
+/// is written with the split and the judges decide (step 2: verify rejects
+/// the reader, the gate freezes it, nothing moves); without it nothing moves
+/// and nothing is forced, as on main.
+const ADL_HOLD: &str = "#pragma once\nnamespace legacy {\n\
+                        template <class T> T *adl_begin(T &t) { return &t; }\n\
+                        namespace detail {\ntemplate <class R> using IterOfRange = \
+                        decltype(adl_begin(*static_cast<R *>(nullptr)));\n}\n}\n";
+
+#[test]
+fn wp277_forces_an_ordinary_lookup_hold_split_by_a_stayer() {
+    let source = "#include \"h.h\"\nint use() { int x = 1; \
+                  legacy::detail::IterOfRange<int> p = legacy::adl_begin(x); return *p; }\n";
+    let run = |tag: &str, env: &[(&str, &str)]| -> (Value, String) {
+        let root = test_root(&format!("wp277-adl-hold-{tag}"));
+        fs::write(root.join("h.h"), ADL_HOLD).unwrap();
+        fs::write(root.join("a.cpp"), source).unwrap();
+        let policy = root.join("policy");
+        fs::write(&policy, "stay legacy::detail::IterOfRange\n").unwrap();
+        let cdb = write_cdb(&root, oracle::oracle().as_command_word(), &["a.cpp"]);
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        args.extend(os(&["--closed-world", "--placement-assumptions"]));
+        for (flag, path) in [
+            ("--db", cdb),
+            ("--owned", root.to_path_buf()),
+            ("--policy", policy),
+            ("--store", root.join("store")),
+            ("--summary", root.join("summary.json")),
+            ("--patch", root.join("final.patch")),
+            ("--vfs", root.join("vfs.json")),
+        ] {
+            args.extend([OsString::from(flag), path.into()]);
+        }
+        let (code, out, err) = run_slip_envs(&args, Some("1"), env);
+        assert_eq!(code, 0, "{tag}: {out}\n{err}");
+        let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+        (summary, fs::read_to_string(root.join("final.patch")).unwrap_or_default())
+    };
+    let fold = |summary: &Value, round: usize| -> Vec<(String, String, u64)> {
+        let round = get_field(&rounds_of(summary)[round], "forced").unwrap();
+        let sites = get_field(round, "fold_sites").and_then(Value::as_array).unwrap();
+        sites
+            .iter()
+            .map(|s| {
+                let path = get_str(s, "path").unwrap();
+                let file = path.rsplit('/').next().unwrap().to_owned();
+                (get_str(s, "class").unwrap().to_owned(), file, get_u64(s, "offset").unwrap())
+            })
+            .collect()
+    };
+    let call = ADL_HOLD.find("adl_begin(*").unwrap() as u64;
+    let expected = vec![("adl_hold:ordinary_lookup".to_owned(), "h.h".to_owned(), call)];
+    let census = |summary: &Value| get_field(summary, "stayer_census").cloned().unwrap();
+
+    let (off, patch) = run("off", &[]);
+    assert!(get_field(&off, "forced").is_none(), "{off:?}");
+    assert_eq!(get_str(&off, "stop_reason"), Some("refusal_free"), "{off:?}");
+    assert!(patch.is_empty(), "{patch}");
+    assert_eq!(get_u64(&census(&off), "movers"), Some(0), "{off:?}");
+
+    let (step1, patch) = run("step1", STEP1);
+    assert_eq!(get_str(&step1, "stop_reason"), Some("forced_unverified"), "{step1:?}");
+    assert_eq!(fold(&step1, 0), expected, "{:?}", forced(&step1));
+    let total = get_field(forced(&step1), "fold").unwrap();
+    assert_eq!(get_u64(total, "adl_hold:ordinary_lookup"), Some(1), "{total:?}");
+    assert!(patch.contains("acme::adl_begin(x)"), "{patch}");
+    assert!(patch.contains("namespace legacy { namespace detail { template"), "{patch}");
+
+    let (step2, _) = run("step2", STEP2);
+    assert_eq!(fold(&step2, 0), expected, "{:?}", forced(&step2));
+    assert_ne!(get_str(&step2, "stop_reason"), Some("fold_error"), "{step2:?}");
+    assert_eq!(get_u64(&census(&step2), "movers"), Some(0), "{step2:?}");
+}

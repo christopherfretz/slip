@@ -351,6 +351,11 @@ pub struct PolicyBinding {
 }
 
 /// Errors returned by [`fold`].
+///
+/// WP-277: under forced proposals (`slip_model::force`) the post-fixpoint checks
+/// (`adl_hold`, `friend_first_declaration`, the WA3 `unit_unknown`, `mover_unknown`,
+/// `content_key_split`) fail no fold: each violation is one [`ForcedFold`] of
+/// `FoldOutput::forced`. The others are input or setup errors no stay set decides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FoldError {
     /// Invalid migration rule or policy in `FoldOptions`.
@@ -799,6 +804,39 @@ pub struct FoldOutput {
     pub t2_entities: Vec<T2Entity>,
     /// Design 11 §1.7: frozen observers and their direct S8 evidence.
     pub frozen_explain: FrozenExplain,
+    /// WP-277 (`slip_model::force`): the post-fixpoint checks forced proposals let
+    /// through, sorted. Empty with the switch off, where each fails the fold.
+    pub forced: Vec<ForcedFold>,
+}
+
+/// WP-277 (`slip_model::force`): one site or unit a post-fixpoint check would fail
+/// the whole fold for, let through under forced proposals as a proposal of its own:
+/// the image is written with the split the stay set holds and the judges (verify,
+/// Clang, the corpus judges) decide; nothing is pinned for it. One entry per row,
+/// link or unit, so a round's count is the number of sites the judges must decide.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ForcedFold {
+    /// The check: `adl_hold:ordinary_lookup` (a dependent call's definition-time
+    /// candidate, fact kind 35, whose same-side tie forcing turns off),
+    /// `adl_hold:<hold class>` (a kind 7 row with no live route and no repair),
+    /// `friend_first_declaration` (a tie link or an SF-I2 unit split across the
+    /// sides), `unit_unknown` (WA3), `mover_unknown` (MF-F1) or `content_key_split`
+    /// (Pass 5b).
+    pub class: String,
+    /// The site the check names, `(file, offset)`.
+    pub at: Option<(Vec<u8>, u64)>,
+    /// The unit the check names.
+    pub key: Option<Digest>,
+}
+
+impl ForcedFold {
+    fn site(class: impl Into<String>, file: &[u8], offset: u64) -> Self {
+        ForcedFold { class: class.into(), at: Some((file.to_vec(), offset)), key: None }
+    }
+
+    fn unit(class: &str, key: Digest) -> Self {
+        ForcedFold { class: class.to_owned(), at: None, key: Some(key) }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1255,6 +1293,11 @@ fn fold_from_summary(
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
+    // WP-277: under forced proposals, the kind 35 rows (their tie is off) and what the
+    // post-fixpoint checks let through.
+    let forcing = slip_model::force::propose();
+    let mut untied_holds: HashSet<(Vec<u8>, HoldRow)> = HashSet::new();
+    let mut forced: Vec<ForcedFold> = Vec::new();
     let mut ordinary_edges = BTreeMap::<Digest, BTreeSet<Digest>>::new();
     let mut ordinary_seeds = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -1787,8 +1830,11 @@ fn fold_from_summary(
                     // WP-277: under forced proposals the same-side tie of a
                     // dependent call's candidate set is off: the judges refute
                     // the moves that break it.
-                    let tie = !slip_model::force::propose();
+                    let tie = !forcing;
                     for hold in fact.rows {
+                        if !tie {
+                            untied_holds.insert((blob.file.clone(), hold.clone()));
+                        }
                         let holder = hold.holder.expect("ordinary route has a holder");
                         let found = hold.routes[0].found;
                         match (holder, found) {
@@ -2297,7 +2343,15 @@ fn fold_from_summary(
 
     // SF-E3 (`09` §7 U4 `friend_first_declaration`): every tie link has both ends on one
     // side after the fixed point; fail closed otherwise.
-    check_ties(&primary_to_dependents, &|k: &Digest| stay_set.contains_key(k))?;
+    // WP-277: under forced proposals each split link is a proposal of its own.
+    if forcing {
+        let stays = |k: &Digest| stay_set.contains_key(k);
+        for (dependent, _) in split_ties(&primary_to_dependents, &stays) {
+            forced.push(ForcedFold::unit("friend_first_declaration", dependent));
+        }
+    } else {
+        check_ties(&primary_to_dependents, &|k: &Digest| stay_set.contains_key(k))?;
+    }
 
     // SF-I2 (WP-175 FR9): an entity no observer saw as its own unit (an anonymous union's
     // member, a member specialisation) is written by its unit's text, so it stays exactly
@@ -2313,7 +2367,11 @@ fn fold_from_summary(
         if staying == 0 {
             continue;
         }
-        if staying < info.units.len() {
+        if staying < info.units.len() && forcing {
+            // WP-277: the entity stays with its staying units' text; the split is the
+            // judges' to decide.
+            forced.push(ForcedFold::unit("friend_first_declaration", key));
+        } else if staying < info.units.len() {
             let moving = info.units.iter().find(|u| !stay_set.contains_key(*u)).copied();
             return Err(FoldError::FriendFirstDeclaration {
                 dependent: key,
@@ -2344,7 +2402,20 @@ fn fold_from_summary(
     let mut reach_lost: Vec<(Vec<u8>, u64, UnitRef, Digest)> = Vec::new();
     if !all_lookup_holds.is_empty() {
         let stays = |k: &Digest| stay_set.contains_key(k);
-        check_holds(&all_lookup_holds, &stays)?;
+        if forcing {
+            // WP-277: a row with no live route is a proposal of its own: the image keeps
+            // the split and the judges decide.
+            for (file, row) in dead_holds(&all_lookup_holds, &stays) {
+                let class = if untied_holds.contains(&(file.clone(), row.clone())) {
+                    "adl_hold:ordinary_lookup".to_owned()
+                } else {
+                    format!("adl_hold:{}", row.class.name())
+                };
+                forced.push(ForcedFold::site(class, file, row.site));
+            }
+        } else {
+            check_holds(&all_lookup_holds, &stays)?;
+        }
         for (file, row) in &all_lookup_holds {
             if !reach_is_lost(row, &stays) {
                 continue;
@@ -2406,7 +2477,12 @@ fn fold_from_summary(
             // (rebuilt files are not in `MembersFact`), and MUST still be exported into
             // `kept` / `local_kept` so `slip verify` treats them as kept stayers and
             // guard RB stays quiet.
-            if !all_member_units.contains(key) && !units_known(key) && !held_in_rebuilt_opening {
+            let unknown =
+                !all_member_units.contains(key) && !units_known(key) && !held_in_rebuilt_opening;
+            if unknown && forcing {
+                // WP-277: exported as a stayer; the judges decide.
+                forced.push(ForcedFold::unit("unit_unknown", *key));
+            } else if unknown {
                 return Err(FoldError::UnitUnknown {
                     key: *key,
                     name: entity_info.map(|info| info.name.clone()),
@@ -2443,6 +2519,10 @@ fn fold_from_summary(
             stayer_units.insert(*key);
         } else if all_member_units.contains(key) {
             mover_units.insert(*key);
+        } else if forcing {
+            // WP-277: a mover with no unit text; its uses are written and judged.
+            forced.push(ForcedFold::unit("mover_unknown", *key));
+            mover_units.insert(*key);
         } else {
             return Err(FoldError::MoverUnknown { key: *key, name: Some(info.name.clone()) });
         }
@@ -2455,6 +2535,9 @@ fn fold_from_summary(
         if stay_set.contains_key(&scoped) {
             stayer_units.insert(scoped);
         } else if all_member_units.contains(&scoped) {
+            mover_units.insert(scoped);
+        } else if forcing {
+            forced.push(ForcedFold::unit("mover_unknown", scoped));
             mover_units.insert(scoped);
         } else {
             return Err(FoldError::MoverUnknown { key: scoped, name: Some(info.name.clone()) });
@@ -3315,6 +3398,17 @@ fn fold_from_summary(
     let collisions = unnamed_collisions(&pending_files);
     let provisional_collisions = if round_refuses(&pending_files) {
         collisions
+    } else if forcing {
+        // WP-277: each collision is a proposal of its own, recorded as a refused
+        // round's are.
+        for c in &collisions {
+            forced.push(ForcedFold {
+                class: "content_key_split".to_owned(),
+                at: Some(c.staying.clone()),
+                key: Some(c.id),
+            });
+        }
+        collisions
     } else {
         if let Some(c) = collisions.into_iter().next() {
             return Err(c.into_error());
@@ -3561,6 +3655,11 @@ fn fold_from_summary(
         incomplete_use_files: incomplete_use_files.into_iter().collect(),
         t2_entities,
         frozen_explain: FrozenExplain { observers: frozen_observers, movers, stayers, s8_units },
+        forced: {
+            forced.sort();
+            forced.dedup();
+            forced
+        },
         counters: [
             Counter { name: "m4.fold.unaccounted".to_owned(), value: unaccounted_blocks },
             Counter { name: "m4.fold.opaque_reading".to_owned(), value: opaque_blocks },
@@ -4090,18 +4189,21 @@ pub fn check_ties(
     primary_to_dependents: &BTreeMap<Digest, BTreeSet<Digest>>,
     stays: &dyn Fn(&Digest) -> bool,
 ) -> Result<(), FoldError> {
-    for (primary, dependents) in primary_to_dependents {
-        let p = stays(primary);
-        for dependent in dependents {
-            if stays(dependent) != p {
-                return Err(FoldError::FriendFirstDeclaration {
-                    dependent: *dependent,
-                    primary: *primary,
-                });
-            }
-        }
+    match split_ties(primary_to_dependents, stays).next() {
+        Some((dependent, primary)) => Err(FoldError::FriendFirstDeclaration { dependent, primary }),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// The links [`check_ties`] fails on, `(dependent, primary)`, in order.
+fn split_ties<'a>(
+    primary_to_dependents: &'a BTreeMap<Digest, BTreeSet<Digest>>,
+    stays: &'a dyn Fn(&Digest) -> bool,
+) -> impl Iterator<Item = (Digest, Digest)> + 'a {
+    primary_to_dependents.iter().flat_map(move |(primary, dependents)| {
+        let p = stays(primary);
+        dependents.iter().filter(move |d| stays(d) != p).map(move |d| (*d, *primary))
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -4483,16 +4585,20 @@ pub fn check_holds(
     rows: &[(Vec<u8>, HoldRow)],
     stays: &dyn Fn(&Digest) -> bool,
 ) -> Result<(), FoldError> {
-    for (file, row) in rows {
-        if !row_is_alive(row, stays) && !reach_is_lost(row, stays) {
-            return Err(FoldError::AdlHold {
-                file: file.clone(),
-                site: row.site,
-                class: row.class,
-            });
+    match dead_holds(rows, stays).next() {
+        Some((file, row)) => {
+            Err(FoldError::AdlHold { file: file.clone(), site: row.site, class: row.class })
         }
+        None => Ok(()),
     }
-    Ok(())
+}
+
+/// The rows [`check_holds`] fails on, in order.
+fn dead_holds<'a>(
+    rows: &'a [(Vec<u8>, HoldRow)],
+    stays: &'a dyn Fn(&Digest) -> bool,
+) -> impl Iterator<Item = &'a (Vec<u8>, HoldRow)> + 'a {
+    rows.iter().filter(|(_, row)| !row_is_alive(row, stays) && !reach_is_lost(row, stays))
 }
 
 // ---------------------------------------------------------------------------

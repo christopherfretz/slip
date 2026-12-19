@@ -200,6 +200,10 @@ struct Forced {
     /// J2: the readers the round's gate refuted as a unit, with their main
     /// file and the forced edits they took down.
     refuted_units: Vec<(Digest, Vec<u8>, u64)>,
+    /// The fold's checks let through (`FoldOutput::forced`), by class, and the
+    /// entries themselves (kept as `sites` is).
+    fold: BTreeMap<String, u64>,
+    fold_sites: Vec<slip_reduce::fold::ForcedFold>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -235,11 +239,21 @@ impl Forced {
         self
     }
 
+    /// The round's record with the fold's checks let through.
+    fn with_fold(mut self, fold: &[slip_reduce::fold::ForcedFold]) -> Self {
+        for entry in fold {
+            *self.fold.entry(entry.class.clone()).or_insert(0) += 1;
+        }
+        self.fold_sites = fold.to_vec();
+        self
+    }
+
     /// Drops the per-site list of a round neither first nor last, keeping its
     /// counts: the coordinator holds no site list per round.
     fn forget_sites(&mut self) {
         self.sites = BTreeMap::new();
         self.places = BTreeSet::new();
+        self.fold_sites = Vec::new();
     }
 }
 
@@ -362,6 +376,22 @@ fn forced_json(forced: &Forced) -> Value {
         ("refuted_units", Value::Array(refuted_units)),
         ("sites_listed", Value::Bool(forced.sites.len() as u64 == forced.total)),
         ("sites", Value::Array(sites)),
+        ("fold", map_to_json(&forced.fold)),
+        ("fold_sites", Value::Array(forced.fold_sites.iter().map(forced_fold_json).collect())),
+    ])
+}
+
+/// One fold check let through by forced proposals (`FoldOutput::forced`).
+fn forced_fold_json(entry: &slip_reduce::fold::ForcedFold) -> Value {
+    let (path, offset) = entry.at.as_ref().map_or((Value::Null, Value::Null), |(file, at)| {
+        (Value::Str(String::from_utf8_lossy(file).into_owned()), json_u64(*at))
+    });
+    let key = entry.key.map_or(Value::Null, |k| Value::Str(k.to_string()));
+    json_obj(vec![
+        ("class", Value::Str(entry.class.clone())),
+        ("path", path),
+        ("offset", offset),
+        ("key", key),
     ])
 }
 
@@ -1541,8 +1571,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fold_error: None,
             fold_error_detail: None,
             blocked_by_fold: 0,
-            forced: slip_model::force::propose()
-                .then(|| forced_census(&edit_set).with(forced_verdicts, forced_units)),
+            forced: slip_model::force::propose().then(|| {
+                forced_census(&edit_set)
+                    .with(forced_verdicts, forced_units)
+                    .with_fold(&fold_out.forced)
+            }),
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
         };
@@ -3259,6 +3292,7 @@ fn forced_summary_json(
                 ("stop_reason", Value::Str(rs.stop_reason.clone())),
                 ("forced", rs.forced.as_ref().map_or(Value::Null, |f| map_to_json(&f.by_class))),
                 ("forced_total", json_u64(rs.forced.as_ref().map_or(0, |f| f.total))),
+                ("fold", rs.forced.as_ref().map_or(Value::Null, |f| map_to_json(&f.fold))),
                 ("verdicts", rs.forced.as_ref().map_or(Value::Null, forced_verdicts_json)),
                 (
                     "refuted_units",
@@ -3297,6 +3331,10 @@ fn forced_summary_json(
             "final",
             last.and_then(|rs| rs.forced.as_ref())
                 .map_or(Value::Null, |f| map_to_json(&f.by_class)),
+        ),
+        (
+            "fold",
+            last.and_then(|rs| rs.forced.as_ref()).map_or(Value::Null, |f| map_to_json(&f.fold)),
         ),
         ("placement_refused", map_to_json(&placement.forced_classes())),
         ("no_candidate", Value::Object(floor)),
