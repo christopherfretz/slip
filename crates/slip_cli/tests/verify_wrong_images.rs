@@ -99,6 +99,8 @@ mod proc;
 mod wp284;
 #[path = "verify_wrong_images/wp285.rs"]
 mod wp285;
+#[path = "verify_wrong_images/wp289.rs"]
+mod wp289;
 #[path = "verify_wrong_images/wp291.rs"]
 mod wp291;
 
@@ -924,7 +926,12 @@ fn every_fixture_has_a_test() {
     }
     found.sort();
     let mut listed: Vec<String> =
-        ALL.iter().chain(wp285::FIXTURES).chain(wp291::FIXTURES).map(|s| (*s).to_owned()).collect();
+        ALL.iter()
+        .chain(wp285::FIXTURES)
+        .chain(wp289::FIXTURES)
+        .chain(wp291::FIXTURES)
+        .map(|s| (*s).to_owned())
+        .collect();
     listed.sort();
     assert_eq!(found, listed);
 }

@@ -7,12 +7,14 @@
 
 use slip_model::Digest;
 use slip_model::digests::{Group, GroupClass, Unit, group_digest};
-use slip_model::relaxed::{AttemptFeed, RelaxedSite, RelaxedUnit, SiteKind};
+use slip_model::relaxed::{
+    AttemptFeed, RelaxedSite, RelaxedUnit, SCOPED_EXISTING, SetElem, SiteKind, set_payload_digest,
+};
 use slip_model::verdict::FindingKind;
 use slip_verify::compare::{
     ATTEMPT_NO_CONTEXT, ATTEMPT_NO_FEED, ATTEMPT_NO_HOLDER, ATTEMPT_NOT_ATTEMPT, Comparison,
-    Exemptions, HOLDER_DIFFERS, HOLDER_INDETERMINATE, HOLDER_STRING, OUTER_UNPROVEN,
-    RelaxedContext, UNPROVEN_REASONS, compare_groups_relaxed,
+    Exemptions, HOLDER_DIFFERS, HOLDER_INDETERMINATE, OUTER_UNPROVEN, RelaxedContext,
+    UNPROVEN_REASONS, compare_groups_relaxed,
 };
 
 fn d(b: u8) -> Digest {
@@ -98,55 +100,182 @@ fn one_sided_attempt_with_its_holders_equal_is_accepted() {
     assert_eq!(c.relaxed_stats.attempts_unproven, 0);
 }
 
-#[test]
-fn a_stringized_holder_does_not_discharge_an_unattributed_attempt() {
-    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
-    let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6)]);
-    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
-    let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
-    let caller = |strict, payload| RelaxedUnit {
+/// A string site of the holder `CALLER`: payload `payload`, claim 0.
+fn string_site(payload: u8) -> RelaxedSite {
+    RelaxedSite {
+        kind: SiteKind::String,
+        payload: d(payload),
+        keep: false,
+        rows: 0,
+        hider: false,
+        clear: false,
+        hider_refs: vec![],
+        elems: vec![],
+        main: true,
+        marks: vec![0],
+    }
+}
+
+/// The caller's relaxed unit: strict digest `strict`, relaxed digest
+/// `relaxed` (what the unit writes outside its sites), and `sites`.
+fn caller_relaxed(strict: u8, relaxed: u8, sites: Vec<RelaxedSite>) -> RelaxedUnit {
+    RelaxedUnit {
         class: GroupClass::Declared,
         key: d(CALLER),
         digest: d(strict),
-        relaxed: d(7),
+        relaxed: d(relaxed),
         frame: d(8),
-        sites: vec![RelaxedSite {
-            kind: SiteKind::String,
-            payload: d(payload),
-            keep: false,
-            rows: 0,
-            hider: false,
-            clear: false,
-            hider_refs: vec![],
-            elems: vec![],
-            main: true,
-            marks: vec![0],
-        }],
+        sites,
         name: "caller()".into(),
-    };
-    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    }
+}
+
+/// WP-289: the caller's declared unit differs (5 to 6) only in a string
+/// site (payload 3 to 4, claim 0 holds); the failed attempt is on the
+/// pre-image only (digest 2) or on both sides (`post` digest), its unit
+/// `post_unit` on the post-image when given, its feeds naming the caller.
+/// `pre_relaxed` and `post_relaxed` are the caller's relaxed digests.
+fn wp289_string_holder(
+    (pre_relaxed, post_relaxed): (u8, u8),
+    post_unit: Option<Unit>,
+    has_namespace_rule: bool,
+) -> Comparison {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", post_unit.into_iter().collect());
+    let pre = [caller_relaxed(5, pre_relaxed, vec![string_site(3)])];
+    let post = [caller_relaxed(6, post_relaxed, vec![string_site(4)])];
+    let pre_feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    let post_feeds: Vec<AttemptFeed> =
+        post_unit.map(|u| feed(ATTEMPT, u.digest.0[0], Ok(vec![CALLER]))).into_iter().collect();
     let cx = RelaxedContext {
-        pre: &[caller(5, 3)],
-        post: &[caller(6, 4)],
+        pre: &pre,
+        post: &post,
         pre_alternates: &[],
-        has_namespace_rule: true,
-        namespace_rule_used: true,
+        has_namespace_rule,
+        namespace_rule_used: has_namespace_rule,
         closed_world: None,
         claim_holds: &|claim| claim == 0,
-        pre_attempts: &feeds,
-        post_attempts: &[],
+        pre_attempts: &pre_feeds,
+        post_attempts: &post_feeds,
     };
-    let c = compare_groups_relaxed(
-        &[&pre_d, &pre_v],
-        &[&post_d, &post_v],
-        &Exemptions::none(),
-        Some(&cx),
-    )
-    .expect("comparison");
-    assert_eq!(c.accepted.len(), 1);
-    assert_eq!(c.accepted[0].strings, 1);
-    assert_eq!(c.findings.len(), 1);
-    assert!(attempt_finding(&c), "{:?}", c.findings);
+    compare_groups_relaxed(&[&pre_d, &pre_v], &[&post_d, &post_v], &Exemptions::none(), Some(&cx))
+        .expect("comparison")
+}
+
+/// WP-289 (`spec/verify.md` §4 step 3): a holder that step 2r accepted
+/// through a changed string site is settled like any accepted pair, so the
+/// failed attempt it holds is discharged. The site passes only as the
+/// operand of an array-to-pointer decay in a frame otherwise equal: what
+/// reads the bound leaves no string site.
+#[test]
+fn wp289_a_string_accepted_holder_discharges_the_attempt() {
+    for has_namespace_rule in [true, false] {
+        let c = wp289_string_holder((7, 7), None, has_namespace_rule);
+        assert_eq!(c.accepted.len(), 1, "{has_namespace_rule}");
+        assert_eq!(c.accepted[0].strings, 1);
+        assert!(c.findings.is_empty(), "{has_namespace_rule}: {:?}", c.findings);
+        assert!(c.unproven.is_empty(), "{:?}", c.unproven);
+        assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+        assert_eq!(c.relaxed_stats.attempts_unproven, 0);
+        // Two-sided: the attempt in both images with another digest (the
+        // bound is in its key or bindings), the same holder.
+        let c = wp289_string_holder((7, 7), Some(attempt(ATTEMPT, 3)), has_namespace_rule);
+        assert!(c.findings.is_empty(), "{has_namespace_rule}: {:?}", c.findings);
+        assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+    }
+}
+
+/// WP-289: the holder's string site changed, and the holder differs
+/// outside it too (its relaxed digest, what it writes outside its sites:
+/// a callee, a conversion, a type or a value). Step 2r refuses the pair,
+/// the holder is not the same, and the attempt stays a finding.
+#[test]
+fn wp289_a_holder_changed_outside_its_string_site_does_not_discharge() {
+    for has_namespace_rule in [true, false] {
+        let c = wp289_string_holder((7, 9), None, has_namespace_rule);
+        assert!(c.accepted.is_empty(), "{:?}", c.accepted);
+        assert!(attempt_finding(&c), "{has_namespace_rule}: {:?}", c.findings);
+        assert_eq!(why(&c, ATTEMPT), Some(HOLDER_DIFFERS), "{:?}", c.unproven);
+        assert_eq!(c.relaxed_stats.attempts_accepted, 0);
+        reasons_well_formed(&c);
+    }
+}
+
+/// WP-289: a deduction that fails in one image and succeeds in the other
+/// (one key, an attempt unit on one side and a unit that is no attempt on
+/// the other) is not a failed-attempt unit on both sides, and a holder
+/// accepted through a string site does not discharge it.
+#[test]
+fn wp289_a_unit_that_is_not_an_attempt_is_not_discharged() {
+    for has_namespace_rule in [true, false] {
+        let c = wp289_string_holder((7, 7), Some(unit(ATTEMPT, 3)), has_namespace_rule);
+        assert_eq!(c.accepted.len(), 1);
+        assert!(attempt_finding(&c), "{has_namespace_rule}: {:?}", c.findings);
+        assert_eq!(why(&c, ATTEMPT), Some(ATTEMPT_NOT_ATTEMPT), "{:?}", c.unproven);
+        reasons_well_formed(&c);
+    }
+}
+
+/// WP-289 review attack 3: without a namespace rule the set-site arm of
+/// step 2r stays closed (`spec/verify.md` §4 step 2r). The holder differs
+/// only in a set site that gained a mover, which a used namespace rule
+/// accepts and so discharges the attempt; without a rule, or with one not
+/// used, the pair is refused and the attempt stays a finding.
+#[test]
+fn wp289_without_a_used_namespace_rule_a_set_site_holder_does_not_discharge() {
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    let set = |elems: Vec<SetElem>| RelaxedSite {
+        kind: SiteKind::Set,
+        payload: set_payload_digest(&elems),
+        keep: false,
+        rows: 1,
+        hider: false,
+        clear: true,
+        hider_refs: vec![],
+        elems,
+        main: false,
+        marks: vec![],
+    };
+    let pre = [caller_relaxed(5, 7, vec![set(vec![e_pre.clone()])])];
+    let post = [caller_relaxed(6, 7, vec![set(vec![e_pre, e_post])])];
+    let compare = |has_namespace_rule: bool, namespace_rule_used: bool| {
+        let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+        let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6)]);
+        let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+        let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
+        let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+        let cx = RelaxedContext {
+            pre: &pre,
+            post: &post,
+            pre_alternates: &[],
+            has_namespace_rule,
+            namespace_rule_used,
+            closed_world: None,
+            claim_holds: &|_| true,
+            pre_attempts: &feeds,
+            post_attempts: &[],
+        };
+        compare_groups_relaxed(
+            &[&pre_d, &pre_v],
+            &[&post_d, &post_v],
+            &Exemptions::none(),
+            Some(&cx),
+        )
+        .expect("comparison")
+    };
+    let used = compare(true, true);
+    assert_eq!(used.accepted.len(), 1, "control: {:?}", used.findings);
+    assert!(used.findings.is_empty(), "control: {:?}", used.findings);
+    for (has, used) in [(false, false), (false, true), (true, false)] {
+        let c = compare(has, used);
+        assert!(c.accepted.is_empty(), "{has} {used}: {:?}", c.accepted);
+        assert!(attempt_finding(&c), "{has} {used}: {:?}", c.findings);
+        assert_eq!(why(&c, ATTEMPT), Some(HOLDER_DIFFERS), "{:?}", c.unproven);
+    }
 }
 
 /// A holder whose group no image's comparison is given (§4.1) is the
@@ -744,38 +873,22 @@ fn run_holder(
 }
 
 /// §4 step 3: a holder is not the same because it is indeterminate, or
-/// because step 2r accepted its pair with a changed string site, or
-/// because it differs: three reasons, in that order.
+/// because it differs: two reasons, in that order. A holder step 2r
+/// accepted with a changed string site is the same (WP-289): no reason.
 #[test]
 fn wp287_a_holder_names_why_it_is_not_the_same() {
     let indeterminate = Unit { key: d(CALLER), digest: d(5), flags: Unit::INDETERMINATE };
     let c = run_holder(indeterminate, indeterminate, &[], &[]);
     assert_eq!(why(&c, ATTEMPT), Some(HOLDER_INDETERMINATE), "{:?}", c.findings);
     reasons_well_formed(&c);
-    let caller = |strict, payload| RelaxedUnit {
-        class: GroupClass::Declared,
-        key: d(CALLER),
-        digest: d(strict),
-        relaxed: d(7),
-        frame: d(8),
-        sites: vec![RelaxedSite {
-            kind: SiteKind::String,
-            payload: d(payload),
-            keep: false,
-            rows: 0,
-            hider: false,
-            clear: false,
-            hider_refs: vec![],
-            elems: vec![],
-            main: true,
-            marks: vec![0],
-        }],
-        name: "caller()".into(),
-    };
-    let c = run_holder(unit(CALLER, 5), unit(CALLER, 6), &[caller(5, 3)], &[caller(6, 4)]);
+    let c = run_holder(
+        unit(CALLER, 5),
+        unit(CALLER, 6),
+        &[caller_relaxed(5, 7, vec![string_site(3)])],
+        &[caller_relaxed(6, 7, vec![string_site(4)])],
+    );
     assert_eq!(c.accepted.len(), 1);
-    assert_eq!(why(&c, ATTEMPT), Some(HOLDER_STRING), "{:?}", c.findings);
-    reasons_well_formed(&c);
+    assert!(c.findings.is_empty() && c.unproven.is_empty(), "{:?}", c.unproven);
     let c = run_holder(unit(CALLER, 5), unit(CALLER, 6), &[], &[]);
     assert_eq!(why(&c, ATTEMPT), Some(HOLDER_DIFFERS), "{:?}", c.findings);
 }
@@ -913,45 +1026,26 @@ fn wp287_the_first_holder_that_is_not_the_same_names_the_reason() {
 }
 
 /// WP-285 C1's tree: a caller whose string literal changed (accepted by
-/// G-str: claim 0 holds), a holder unit equal in both images, and a failed
-/// attempt `ATTEMPT` held by it: in the pre-image with digest 2, and in the
-/// post-image with digest `post` if any. Compared with or without a
-/// namespace rule.
-fn wp285_string_and_attempt(post: Option<u8>, has_namespace_rule: bool) -> Comparison {
+/// G-str: claim 0 holds), a holder unit (9 in the pre-image, `holder` in
+/// the post-image), and a failed attempt `ATTEMPT` held by it: in the
+/// pre-image with digest 2, and in the post-image with digest `post` if
+/// any. Compared with or without a namespace rule.
+fn wp285_string_and_attempt(post: Option<u8>, holder: u8, has_namespace_rule: bool) -> Comparison {
     const HOLDER: u8 = 0x20;
     let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5), unit(HOLDER, 9)]);
-    let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6), unit(HOLDER, 9)]);
+    let post_d =
+        group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6), unit(HOLDER, holder)]);
     let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
     let post_v = group(
         GroupClass::Derived,
         b"a.cpp",
         post.map(|g| attempt(ATTEMPT, g)).into_iter().collect(),
     );
-    let caller = |strict, payload| RelaxedUnit {
-        class: GroupClass::Declared,
-        key: d(CALLER),
-        digest: d(strict),
-        relaxed: d(7),
-        frame: d(8),
-        sites: vec![RelaxedSite {
-            kind: SiteKind::String,
-            payload: d(payload),
-            keep: false,
-            rows: 0,
-            hider: false,
-            clear: false,
-            hider_refs: vec![],
-            elems: vec![],
-            main: true,
-            marks: vec![0],
-        }],
-        name: "caller()".into(),
-    };
     let pre_feeds = [feed(ATTEMPT, 2, Ok(vec![HOLDER]))];
     let post_feeds: Vec<AttemptFeed> =
         post.map(|g| feed(ATTEMPT, g, Ok(vec![HOLDER]))).into_iter().collect();
-    let pre = [caller(5, 3)];
-    let post = [caller(6, 4)];
+    let pre = [caller_relaxed(5, 7, vec![string_site(3)])];
+    let post = [caller_relaxed(6, 7, vec![string_site(4)])];
     let cx = RelaxedContext {
         pre: &pre,
         post: &post,
@@ -967,40 +1061,43 @@ fn wp285_string_and_attempt(post: Option<u8>, has_namespace_rule: bool) -> Compa
         .expect("comparison")
 }
 
-/// Without a namespace rule: the string site is still accepted (G-str
-/// holds without a rule), but the attempt is not discharged; WP-287's
-/// blame names why (no attempt is decided without a rule).
-fn assert_wp285_attempt_kept(without: &Comparison) {
-    assert_eq!(without.accepted.len(), 1, "{:?}", without.findings);
-    assert_eq!(without.accepted[0].strings, 1);
-    assert_eq!(without.findings.len(), 1, "{:?}", without.findings);
-    assert!(attempt_finding(without), "{:?}", without.findings);
-    assert_eq!(without.relaxed_stats.attempts_accepted, 0);
-    assert_eq!(why(without, ATTEMPT), Some(ATTEMPT_NO_CONTEXT), "{:?}", without.unproven);
+/// The string site is accepted by G-str (with or without a rule), and the
+/// attempt is kept: its holder differs (WP-287's blame says so).
+fn assert_attempt_kept(c: &Comparison) {
+    assert_eq!(c.accepted.len(), 1, "{:?}", c.findings);
+    assert_eq!(c.accepted[0].strings, 1);
+    assert!(attempt_finding(c), "{:?}", c.findings);
+    assert_eq!(c.relaxed_stats.attempts_accepted, 0);
+    assert_eq!(why(c, ATTEMPT), Some(HOLDER_DIFFERS), "{:?}", c.unproven);
 }
 
-/// WP-285 C1: without a namespace rule step 2r compares string sites
-/// alone. A rename whose observer has a changed string literal (accepted
-/// by G-str) and a one-sided failed attempt whose holder is the same in
-/// both images: with a namespace rule the attempt is discharged through
-/// the holder; without one it stays a `derived_changed` finding, as with
-/// no context (`spec/verify.md` §4 step 2r, step 3).
+/// WP-289 (was WP-285 C1, which kept every attempt without a namespace
+/// rule): the attempt rule runs with or without one. A rename whose
+/// observer has a changed string literal (accepted by G-str) and a
+/// one-sided failed attempt whose holder is the same in both images: the
+/// attempt is discharged through the holder whatever the rules. Its
+/// refused twin: the holder differs (9 to 10), and the attempt stays a
+/// `derived_changed` finding whatever the rules (`spec/verify.md` §4 step 3).
 #[test]
-fn wp285_without_a_namespace_rule_no_attempt_is_discharged() {
-    let with = wp285_string_and_attempt(None, true);
-    assert!(with.findings.is_empty(), "{:?}", with.findings);
-    assert_eq!(with.relaxed_stats.attempts_accepted, 1);
-    assert_wp285_attempt_kept(&wp285_string_and_attempt(None, false));
+fn wp289_without_a_namespace_rule_an_attempt_is_decided_by_its_holder() {
+    for has_namespace_rule in [true, false] {
+        let c = wp285_string_and_attempt(None, 9, has_namespace_rule);
+        assert!(c.findings.is_empty(), "{has_namespace_rule}: {:?}", c.findings);
+        assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+        assert_attempt_kept(&wp285_string_and_attempt(None, 10, has_namespace_rule));
+    }
 }
 
-/// WP-285 C1, the two-sided arm: the failed attempt is in both images with
-/// differing digests (both units differ, the `(false, false)` arm of the
-/// derived comparison), its holder the same. With a namespace rule it is
-/// discharged; without one it stays a `derived_changed` finding.
+/// WP-289 (was WP-285 C1), the two-sided arm: the failed attempt is in
+/// both images with differing digests (both units differ, the `(false,
+/// false)` arm of the derived comparison). Its holder the same: discharged
+/// with or without a namespace rule; its holder changed: a finding.
 #[test]
-fn wp285_without_a_namespace_rule_a_two_sided_attempt_is_not_discharged() {
-    let with = wp285_string_and_attempt(Some(3), true);
-    assert!(with.findings.is_empty(), "{:?}", with.findings);
-    assert_eq!(with.relaxed_stats.attempts_accepted, 1);
-    assert_wp285_attempt_kept(&wp285_string_and_attempt(Some(3), false));
+fn wp289_without_a_namespace_rule_a_two_sided_attempt_is_decided_by_its_holder() {
+    for has_namespace_rule in [true, false] {
+        let c = wp285_string_and_attempt(Some(3), 9, has_namespace_rule);
+        assert!(c.findings.is_empty(), "{has_namespace_rule}: {:?}", c.findings);
+        assert_eq!(c.relaxed_stats.attempts_accepted, 1);
+        assert_attempt_kept(&wp285_string_and_attempt(Some(3), 10, has_namespace_rule));
+    }
 }

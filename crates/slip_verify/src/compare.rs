@@ -322,8 +322,9 @@ pub struct RelaxedContext<'a> {
     /// alternate for k" holds even if a pre-image carries alternates).
     pub pre_alternates: &'a [Alternate],
     /// Whether `Declared.rules` contains at least one namespace rule (§5.1).
-    /// Without one, no set site passes and no failed attempt is discharged
-    /// (§4 step 3): string sites alone are compared relaxed (WP-285).
+    /// Without one, no set site passes: string sites alone are compared
+    /// relaxed (WP-285). Step 3 decides a failed attempt with or without
+    /// one (WP-289).
     pub has_namespace_rule: bool,
     /// Whether a namespace rule was used in this observer (`rule_use` count > 0; §3.3).
     pub namespace_rule_used: bool,
@@ -383,8 +384,8 @@ pub struct Comparison {
 }
 
 /// Why a differing failed attempt is kept as a finding: the comparison has
-/// no step 2r context, or one without a namespace rule (WP-285), so no
-/// attempt is decided (`spec/verify.md` §4 step 3, WP-345).
+/// no step 2r context, so no attempt is decided (`spec/verify.md` §4 step
+/// 3, WP-345). The verify job always gives one (WP-289).
 pub const ATTEMPT_NO_CONTEXT: &str = "attempt/no-context";
 /// Why: a unit of the key that one image has and the other has not is not
 /// a failed attempt (a successful match against a failed one).
@@ -395,9 +396,6 @@ pub const ATTEMPT_NO_FEED: &str = "attempt/no-feed";
 pub const ATTEMPT_NO_HOLDER: &str = "attempt/no-holder";
 /// Why: a holder key has an indeterminate unit in an image.
 pub const HOLDER_INDETERMINATE: &str = "holder/indeterminate";
-/// Why: a holder key's pair was accepted by step 2r with a changed string
-/// site, which discharges no attempt (§4 step 3).
-pub const HOLDER_STRING: &str = "holder/string";
 /// Why: a holder key's units differ and step 2r did not accept them.
 pub const HOLDER_DIFFERS: &str = "holder/differs";
 /// Why: the key's own places prove, and a substitution it was made in is
@@ -409,7 +407,7 @@ pub const OUTER_UNPROVEN: &str = "outer/unproven";
 /// step 3 "Why an attempt is unproven", WP-287): the walk's own words for
 /// places that prove nothing (`slip_digest`'s `AttemptFeed::holders`,
 /// WP-345 and WP-391), then the comparison's.
-pub const UNPROVEN_REASONS: [&str; 16] = [
+pub const UNPROVEN_REASONS: [&str; 15] = [
     "place/incomplete",
     "place/unswept",
     "place/none",
@@ -423,7 +421,6 @@ pub const UNPROVEN_REASONS: [&str; 16] = [
     ATTEMPT_NO_FEED,
     ATTEMPT_NO_HOLDER,
     HOLDER_INDETERMINATE,
-    HOLDER_STRING,
     HOLDER_DIFFERS,
     OUTER_UNPROVEN,
 ];
@@ -1364,11 +1361,12 @@ pub fn compare_groups_full(
                 declared.push((key, pk, qk));
             },
         );
-        // A selection place identifies its holder. A holder with a changed
-        // string needs additional evidence tying the attempted deduction to
-        // that literal operand before it can discharge the attempt.
-        let mut settled: Vec<Digest> =
-            accepted.iter().filter(|a| a.strings == 0).map(|a| a.key).collect();
+        // A selection place identifies its holder, and a pair step 2r
+        // accepted is settled whatever its sites were (WP-289): a string
+        // site passes only as the operand of an array-to-pointer decay in
+        // a frame that is otherwise equal, so what reads the bound leaves
+        // no string site and the pair is not accepted.
+        let mut settled: Vec<Digest> = accepted.iter().map(|a| a.key).collect();
         settled.sort_unstable();
         let equal = |key: Digest| -> bool {
             if settled.binary_search(&key).is_ok() {
@@ -1415,13 +1413,7 @@ pub fn compare_groups_full(
                 set.binary_search_by_key(&h, |&(k, _, _)| k)
                     .is_ok_and(|i| set[i].1.iter().chain(set[i].2).any(|o| o.indeterminate))
             });
-            if any_indeterminate {
-                HOLDER_INDETERMINATE
-            } else if accepted.iter().any(|a| a.key == h && a.strings > 0) {
-                HOLDER_STRING
-            } else {
-                HOLDER_DIFFERS
-            }
+            if any_indeterminate { HOLDER_INDETERMINATE } else { HOLDER_DIFFERS }
         };
         for key in attempts {
             if proven.contains(&key) {
@@ -1524,10 +1516,9 @@ fn compare_derived(
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
     // WP-345's discharge of a failed attempt through the selection it fed
-    // is decided only under a namespace rule (WP-285): without one, a
-    // relaxed context compares string sites alone, and every unmatched
-    // attempt stays a finding, as with no context.
-    let discharge = relaxed.is_some_and(|cx| cx.has_namespace_rule);
+    // is decided whenever there is a context, with or without a namespace
+    // rule (WP-289): the rule supplies no step of its argument.
+    let discharge = relaxed.is_some();
     for &(key, pk, qk) in derived {
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
