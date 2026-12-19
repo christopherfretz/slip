@@ -1156,7 +1156,11 @@ stops at a substituted parameter, at a typedef or alias's underlying
 type and at a deduced type), so the written arguments of an alias
 specialisation in a slot (`void_t<typename T::X>`) are read: the
 binding of `T::X` is in the unit even though the slot's canonical type
-is `void`. A Type or Expr slot holds one root. An alias has one Type
+is `void`. The left-out facts of a root of one `Type` slot are read
+from the root as the key's run built it, where Kiln keeps it and its
+record is not order-dependent (Kiln §18.14.13, `KeySpelling::root`):
+the slot's digest stays canonical (`digest-kinds.md` §4.4 "Spellings",
+rule 3 (d)). A Type or Expr slot holds one root. An alias has one Type
 slot. A non-type parameter type has one Type slot, the substituted and
 checked type (Kiln §18.14.10). A default has one Args slot with its
 converted argument. A failed alias, default or non-type parameter type
