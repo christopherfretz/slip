@@ -1936,7 +1936,7 @@ mod tests {
     // (335, selection coverage), WP-5232 (336, deduction input provenance),
     // WP-5094/WP-5084/WP-5301/WP-5380 (337..345, satisfaction/constexpr
     // evidence and transitive skipped-include closure), WP-5417 (346,
-    // WP-5417 (346, recorded using-directive call and operator candidates),
+    // recorded using-directive call and operator candidates),
     // WP-5437 (347..349, compiler-run operator lookup rows and named gaps),
     // WP-5447 (350, written-site diagnostics), and WP-5450 (351, formed type
     // of class/alias template-id rows).

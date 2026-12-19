@@ -1489,7 +1489,8 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         dump_odr_uses,
         odr_uses_off,
         // Kiln WP-5447 / WP-5457: tooling flags for diagnostic instantiation chains
-        // and declined namespace-layout recording (`-fkiln-no-ns-layout`).
+        // (`drain_inst_chains`) and declined namespace-layout recording
+        // (`no_ns_layout`, documented in Kiln as not a command-line option).
         drain_inst_chains,
         no_ns_layout,
     );

@@ -207,7 +207,9 @@ fn embed_and_has_embed() {
 }
 
 // `-include`: a `"..."` lookup from the predefines buffer, whose
-// includer's directory is `.`.
+// includer's directory is `.`. When `pre.h` is missing, the fatal error cuts
+// the unit short and Kiln WP-5444 withholds the lookup log (`None`); when found
+// in `-I`, the complete unit records `.` and `-I` in search order.
 #[test]
 fn dash_include() {
     let d = Dir::new("dash-include");
@@ -216,10 +218,17 @@ fn dash_include() {
     std::fs::create_dir_all(&inc).unwrap();
     let flag = format!("-I{inc}");
     // Missing `-include` is a fatal error; under Kiln WP-5444 the unit is
-    // withheld (`None`). (`missed_dash_include` covers search order when found.)
+    // withheld (`None`). The not-found search-order assertion can only return
+    // with `call_on_cut_short` (a later package).
     let (status, l) = d.parse("build", &[&flag, "-include", "pre.h"]);
     assert_eq!(status, Status::Diagnosed, "pre.h is missing");
     assert_eq!(l, None, "WP-5444 withholds cut-short unit");
+
+    // Complete unit when `pre.h` is found in `-I`: both `.` and `-I` are tried.
+    d.write("inc/pre.h", "\n");
+    let (status, l) = d.lookups("build", &[&flag, "-include", "pre.h"]);
+    assert_eq!(status, Status::Ok, "{l:?}");
+    assert!(tried(&l, ".", "pre.h") && tried(&l, &inc, "pre.h"), "{l:?}");
 }
 
 // `-imacros`, `-iprefix`, `-iwithprefix`: Kiln's driver accepts them since
@@ -274,9 +283,10 @@ fn absolute_name_recorded() {
     assert!(l.tried.iter().any(|(at, n)| at == "/" && *n == gone), "{l:?}");
 }
 
-// A module probe of `import` (Kiln WP-3276, `LookupForm::Module`, in the
-// pin since WP-163) is recorded as an absolute name: tried where it is,
-// missed when absent, never placed in a directory of the search list.
+// A missing module interface for `import` is a fatal error; under Kiln WP-5444
+// the cut-short unit is withheld (`Diagnosed`, `None`). See
+// `module_probe_is_absolute_on_a_complete_unit` below for the complete-unit
+// lookup log check.
 #[test]
 fn module_probe_is_absolute() {
     let d = Dir::new("module-probe");
@@ -284,11 +294,37 @@ fn module_probe_is_absolute() {
     let pre = d.at("pre");
     std::fs::create_dir_all(&pre).unwrap();
     let flag = format!("-fprebuilt-module-path={pre}");
-    // Missing module interface is a fatal error; under Kiln WP-5444 the unit
-    // is withheld (`None`).
     let (status, l) = d.parse("", &["-std=c++20", &flag]);
     assert_eq!(status, Status::Diagnosed, "m.pcm is missing");
     assert_eq!(l, None, "WP-5444 withholds cut-short unit");
+}
+
+// A module probe of `import` (Kiln WP-3276, `LookupForm::Module`, in the
+// pin since WP-163) is recorded as an absolute name on a complete unit:
+// tried at `"/"`, never placed in a directory of the search list.
+#[test]
+fn module_probe_is_absolute_on_a_complete_unit() {
+    let d = Dir::new("module-probe-complete");
+    let pre = d.at("pre");
+    std::fs::create_dir_all(&pre).unwrap();
+    d.write("m.cppm", "export module m;\nexport int v = 42;\n");
+    let iface = d.at("m.cppm");
+    let pcm = format!("{pre}/m.pcm");
+    let args: Vec<String> =
+        ["-std=c++20", "--precompile", &iface, "-o", &pcm].into_iter().map(str::to_owned).collect();
+    let io = kiln_driver::Io {
+        stdout: Box::new(std::io::sink()),
+        stderr: kiln_driver::SharedWriter::new(std::io::sink()),
+        stdin: Box::new(std::io::empty()),
+    };
+    assert_eq!(kiln_driver::run_as("kiln++", &args, io), 0, "precompile m.cppm");
+    d.write("a.cpp", "import m;\nint w = v;\n");
+    let flag = format!("-fprebuilt-module-path={pre}");
+    let (status, l) = d.lookups("", &["-std=c++20", &flag]);
+    assert_eq!(status, Status::Ok, "{l:?}");
+    assert!(tried(&l, "/", &pcm), "{l:?}");
+    assert!(l.tried.iter().all(|(at, n)| !n.ends_with("m.pcm") || at == "/"), "{l:?}");
+    assert!(!l.missed.iter().any(|(_, n)| n.ends_with("m.pcm")), "{l:?}");
 }
 
 // A lookup after the first few thousand is recorded (the log is not cut).
