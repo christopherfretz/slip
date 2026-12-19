@@ -2227,7 +2227,8 @@ impl Report {
         // §7.4 `string_qualified_name` (WP-285): the refusal of a qualified
         // name in a stringized argument, counted apart.
         if !self.relaxed_fold.has_namespace_rule
-            && let Some(n) = ours.and_then(|s| counter(s, STRING_QUALIFIED_COUNTER)).filter(|&n| n > 0)
+            && let Some(n) =
+                ours.and_then(|s| counter(s, STRING_QUALIFIED_COUNTER)).filter(|&n| n > 0)
         {
             self.string_qualified.insert(index, n);
         }

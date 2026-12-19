@@ -119,14 +119,14 @@ impl Reason {
                 m.push(("kind", Value::Str(kind_name(*kind).to_owned())));
                 m.push(("n", uv(*n)));
             }
-            Reason::Notes { n } => m.push(("n", uv(*n))),
+            Reason::Notes { n } | Reason::StringsChanged { n } => m.push(("n", uv(*n))),
             Reason::TierRule { rule } => m.push(("rule", Value::Str(rule.clone()))),
             Reason::Coverage { state } => m.push(("state", Value::Str(state.name().to_owned()))),
             Reason::Stale { rule } => m.push(("rule", uv(*rule))),
             Reason::Spelling { obligation } => m.push(("obligation", uv(*obligation))),
-            Reason::PatternResidue { sites } => m.push(("sites", uv(*sites))),
-            Reason::StringsChanged { n } => m.push(("n", uv(*n))),
-            Reason::StringQualifiedName { sites } => m.push(("sites", uv(*sites))),
+            Reason::PatternResidue { sites } | Reason::StringQualifiedName { sites } => {
+                m.push(("sites", uv(*sites)));
+            }
             Reason::Residue | Reason::OwnershipPending => {}
         }
         obj(m)

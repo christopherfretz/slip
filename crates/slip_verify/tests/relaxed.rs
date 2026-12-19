@@ -2295,7 +2295,10 @@ fn wp285_fold_strings_without_a_namespace_rule_are_by_outcome() {
         assert!(a.reasons.is_empty(), "{:?}", a.reasons);
         assert_eq!(a.mismatch_by_outcome(), 0);
         let text = rep.strings_lines();
-        assert!(text.contains("note: stringised argument changed /src/a.h check() (2)\n"), "{text}");
+        assert!(
+            text.contains("note: stringised argument changed /src/a.h check() (2)\n"),
+            "{text}"
+        );
         let json = slip_model::json::write_pretty(&a.to_json()).expect("json");
         assert!(json.contains("\"strings_changed\""), "{json}");
     }
@@ -2353,20 +2356,21 @@ fn wp285_a_qualified_name_in_a_string_has_its_own_reason() {
         );
         rep
     };
-    let rep = fold(&make_declared(vec![class_rule()]), vec![Use {
-        rule: 0,
-        via: 1,
-        direct: 0,
-        kept_via: 0,
-    }]);
+    let rep = fold(
+        &make_declared(vec![class_rule()]),
+        vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
+    );
     assert_eq!(state_count(&rep, State::Mismatch), 1);
     let a = rep.acceptance();
     assert_eq!(a.run, Tier::NotAccepted, "{}", a.tier_line());
     assert_eq!(a.observers[0].tier, Tier::NotAccepted);
-    assert_eq!(a.observers[0].reasons, vec![
-        Reason::Finding { kind: FindingKind::Changed, n: 1 },
-        Reason::StringQualifiedName { sites: 1 },
-    ]);
+    assert_eq!(
+        a.observers[0].reasons,
+        vec![
+            Reason::Finding { kind: FindingKind::Changed, n: 1 },
+            Reason::StringQualifiedName { sites: 1 },
+        ]
+    );
     assert_eq!(a.observers[0].reasons[1].name(), "string_qualified_name");
     let text = rep.strings_lines();
     assert_eq!(text, "note: stringised qualified name refused: sites 1, observers 1\n");
@@ -2376,12 +2380,10 @@ fn wp285_a_qualified_name_in_a_string_has_its_own_reason() {
     assert!(json.contains("\"string_qualified_name\""), "{json}");
 
     // Under a namespace rule: the finding alone.
-    let rep = fold(&make_declared(vec![ns_rule()]), vec![Use {
-        rule: 0,
-        via: 1,
-        direct: 0,
-        kept_via: 0,
-    }]);
+    let rep = fold(
+        &make_declared(vec![ns_rule()]),
+        vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }],
+    );
     let a = rep.acceptance();
     assert_eq!(a.observers[0].reasons, vec![Reason::Finding { kind: FindingKind::Changed, n: 1 }]);
     assert!(rep.strings_lines().is_empty());

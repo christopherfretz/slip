@@ -632,10 +632,8 @@ fn wp391_an_outer_attempt_on_both_sides_is_decided_as_an_attempt() {
 #[test]
 fn wp285_without_a_namespace_rule_no_attempt_is_discharged() {
     const HOLDER: u8 = 0x20;
-    let pre_d =
-        group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5), unit(HOLDER, 9)]);
-    let post_d =
-        group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6), unit(HOLDER, 9)]);
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5), unit(HOLDER, 9)]);
+    let post_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6), unit(HOLDER, 9)]);
     let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
     let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
     let caller = |strict, payload| RelaxedUnit {

@@ -60,17 +60,26 @@ struct Renamed {
 /// `slip rename --from f --to renamed` over the fixture `rel`, owning
 /// its `pre/`, without writing.
 fn rename(rel: &'static str, tag: &str) -> Renamed {
-    let work = Scratch::from_root(
-        common::work_root,
-        &format!("wp285-{}-{tag}", rel.replace('/', "__")),
-    )
-    .unwrap();
+    let work =
+        Scratch::from_root(common::work_root, &format!("wp285-{}-{tag}", rel.replace('/', "__")))
+            .unwrap();
     let (pre, plan) = parse_fixture(rel, &work);
     let out = slip(
         &work,
         &[
-            "rename", "--plan", &plan, "--from", "f", "--to", "renamed", "--owned",
-            path_str(&pre), "--store", "store", "-j", "1",
+            "rename",
+            "--plan",
+            &plan,
+            "--from",
+            "f",
+            "--to",
+            "renamed",
+            "--owned",
+            path_str(&pre),
+            "--store",
+            "store",
+            "-j",
+            "1",
         ],
     );
     Renamed { rel, work, pre, plan, out }
@@ -104,8 +113,17 @@ impl Renamed {
         slip(
             &self.work,
             &[
-                "check", "--plan", &self.plan, "--round", "1", "--edits", "image.edts",
-                "--store", "store", "-j", "1",
+                "check",
+                "--plan",
+                &self.plan,
+                "--round",
+                "1",
+                "--edits",
+                "image.edts",
+                "--store",
+                "store",
+                "-j",
+                "1",
             ],
         )
     }
@@ -232,7 +250,6 @@ fn wp285_qualified_rename_fails_closed_with_its_own_reason() {
     let note = "note: stringised qualified name refused: sites 1, observers 1";
     assert!(r.out.stdout.lines().any(|l| l == note), "{shown}");
 }
-
 
 /// A literal made by concatenating a written literal and `#e`.
 #[test]

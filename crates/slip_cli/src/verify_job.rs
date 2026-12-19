@@ -24,8 +24,8 @@ use std::path::{Path, PathBuf};
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
-    Requirement, Spelling, WalkInputs, check_pre_string_claims, exact_name_claims, qualified_name_claims,
-    check_spellings_and_heads_with_requirements,
+    Requirement, Spelling, WalkInputs, check_pre_string_claims,
+    check_spellings_and_heads_with_requirements, exact_name_claims, qualified_name_claims,
 };
 use slip_digest::{
     Detail, MarkableEdit, NamesUnit, NominationWitnesses, Options, Output, ReadOnly, ReadOnlyFiles,
@@ -742,8 +742,7 @@ struct Through<'o> {
 
 /// The walk's result in the loading loop's last parse: the walk's output
 /// and, with obligations, the checks of §10.2 with each obligation's index.
-type Checked =
-    (Output, Option<Result<(Vec<Spelling>, Vec<u64>), String>>, Option<HashSet<u64>>);
+type Checked = (Output, Option<Result<(Vec<Spelling>, Vec<u64>), String>>, Option<HashSet<u64>>);
 
 /// What the closure of one parse of the loading loop gives back: how each
 /// input was read, the overlay files to give next, and (in the last parse,
@@ -1177,8 +1176,7 @@ fn pre_image(
                             // Without a namespace rule, the pre range too
                             // is exactly the name (WP-285).
                             if !has_ns_rule {
-                                let exact =
-                                    exact_name_claims(unit, input, edits, RelaxSide::Pre);
+                                let exact = exact_name_claims(unit, input, edits, RelaxSide::Pre);
                                 pre_held.retain(|idx| exact.contains(idx));
                             }
                             // A qualified reference's name in a stringized

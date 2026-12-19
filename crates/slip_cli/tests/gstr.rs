@@ -4174,10 +4174,16 @@ fn wp285_c2_a_qualifier_in_the_post_mark_is_changed() {
     fx.map_and_publish(&o);
     let key = fx.pre_key(&o, "zz()");
     let decl = || wp285_rename_declared(&o, "zz()", "yy");
-    let right = wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
+    let right =
+        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
     assert_verified_with_strings("post-qualifier right", &right);
-    let wrong =
-        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "::yy"))], decl());
+    let wrong = wp285_verify(
+        &fx,
+        &o,
+        key,
+        vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "::yy"))],
+        decl(),
+    );
     assert_mismatch_changed("post-qualifier wrong", &wrong);
 }
 
@@ -4203,8 +4209,13 @@ fn wp285_c2_a_qualifier_in_the_pre_mark_is_changed() {
         wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
     assert_mismatch_changed("pre-qualifier name only", &name_only);
     assert_eq!(qualified(&name_only), Some(1), "{:?}", name_only.counters);
-    let wrong =
-        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("::zz", 0, spelled(0, "yy"))], decl());
+    let wrong = wp285_verify(
+        &fx,
+        &o,
+        key,
+        vec![("zz", 0, lit("yy")), ("::zz", 0, spelled(0, "yy"))],
+        decl(),
+    );
     assert_mismatch_changed("pre-qualifier wrong", &wrong);
     assert_eq!(qualified(&wrong), None, "{:?}", wrong.counters);
 }
@@ -4219,7 +4230,8 @@ fn wp285_c2_an_elaborated_keyword_in_the_post_mark_is_changed() {
     fx.map_and_publish(&o);
     let key = fx.pre_key(&o, "zz");
     let decl = || wp285_rename_declared(&o, "zz", "yy");
-    let right = wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
+    let right =
+        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
     assert_verified_with_strings("post-struct right", &right);
     let wrong = wp285_verify(
         &fx,
