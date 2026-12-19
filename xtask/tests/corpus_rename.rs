@@ -249,6 +249,13 @@ printf 'gen: CMakeFiles/gen.dir/rule\n' > "$B/CMakeFiles/Makefile2"
 printf 'gen: CMakeFiles/gen\n' > "$B/CMakeFiles/gen.dir/build.make"
 printf 'extra.h: gen\n' >> "$B/CMakeFiles/gen.dir/build.make"
 if [ -e "$D/back.bad_db" ]; then cp "$D/back.bad_db" "$B/compile_commands.json"; else echo "[]" > "$B/compile_commands.json"; fi
+R="$B/.cmake/api/v1/reply"
+if [ -e "$B/.cmake/api/v1/query/codemodel-v2" ]; then
+  mkdir -p "$R"
+  printf '{"reply":{"codemodel-v2":{"jsonFile":"codemodel.json"}}}' > "$R/index-1.json"
+  printf '{"configurations":[{"targets":[{"id":"t1","jsonFile":"t1.json"}]}]}' > "$R/codemodel.json"
+  printf '{"name":"FakeTests","type":"EXECUTABLE","artifacts":[{"path":"unittests/FakeTests"}]}' > "$R/t1.json"
+fi
 "#;
 
 const MAKE: &str = r#"#!/bin/sh
@@ -259,6 +266,17 @@ case "$1" in -f) step=file;; *) step=$1;; esac
 cat /proc/$$/environ > "$D/make-$step.env"
 if [ "$step" = file ]; then touch "$3"; fi
 [ -e "$D/make.fail" ] && { echo "a.cpp:2:5: error: failing"; exit 2; }
+if [ "$step" = FakeTests ]; then
+  mkdir -p unittests
+  {
+    echo '#!/bin/sh'
+    echo 'f=[]; s=0'
+    echo "[ -e $D/tests.fail ] && { f='[{\"failure\":\"x\"}]'; s=1; }"
+    echo 'printf "{\"testsuites\":[{\"name\":\"S\",\"testsuite\":[{\"name\":\"t\",\"status\":\"RUN\",\"result\":\"COMPLETED\",\"failures\":%s}]}]}" "$f" > "${1#--gtest_output=json:}"'
+    echo 'exit $s'
+  } > unittests/FakeTests
+  chmod +x unittests/FakeTests
+fi
 exit 0
 "#;
 
@@ -1052,19 +1070,86 @@ fn wp288_a_candidate_not_accepted_is_built_and_counted() {
     assert_eq!(c[2], "check determinism: not run (an earlier check failed)");
     assert!(c[4].starts_with("check build: ok"), "{out}");
     assert_eq!(c[5], "check back: not run (an earlier check failed)");
+    assert!(c[4].ends_with("; no `--test`: tests not_run)"), "{out}");
     assert!(
         out.contains(
-            "candidate: NOT accepted (state not_verified); build pass: wrong 0, false refusals 1"
+            "candidate: NOT accepted (state not_verified); build passed, tests not_run: wrong 0, \
+             false refusals 0, accepted builds untested 0, refused builds untested 1"
         ),
         "{out}"
     );
+    let candidate = new_candidate(&w);
+    assert_eq!(candidate.get("accepted"), Some(&Value::Bool(false)));
+    assert_eq!(candidate.get("build").and_then(Value::as_str), Some("passed"));
+    assert_eq!(candidate.get("tests").and_then(Value::as_str), Some("not_run"));
+    assert_eq!(candidate.get("judged").and_then(Value::as_str), Some("refused_builds_untested"));
+    assert_eq!(candidate.get("false_refusals"), Some(&Value::Int(0)));
+    assert_eq!(candidate.get("refused_builds_untested"), Some(&Value::Int(1)));
+}
+
+/// The `candidate` member of the result file written beside the one there.
+fn new_candidate(w: &World) -> Value {
     let doc =
         json::parse(&std::fs::read(rename::new_path(&w.f.path(RESULT_FILE))).unwrap()).unwrap();
-    let candidate = doc.get("candidate").unwrap();
-    assert_eq!(candidate.get("accepted"), Some(&Value::Bool(false)));
+    doc.get("candidate").unwrap().clone()
+}
+
+// §6.5 check 5 (WP-288): `--test` builds the test binary in the copy and
+// runs it. A candidate not accepted whose tests ran and passed is a false
+// refusal: only there.
+#[test]
+fn wp288_a_candidate_not_accepted_whose_tests_pass_is_a_false_refusal() {
+    if !tools_present() {
+        return;
+    }
+    let w = World::new("rename-candidate-tested");
+    w.records(&Run1::of(State::NotVerified));
+    let (r, out) = w.run(&["--build", "--test", "FakeTests", "-j", "2"]);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
+    let c = checks(&out);
+    assert!(c[4].starts_with("check build: ok"), "{out}");
+    assert!(c[4].contains("tests FakeTests passed: exit 0, 1 tests, 0 failed"), "{out}");
+    assert!(w.log().contains("make FakeTests"), "{}", w.log());
+    assert!(
+        out.contains(
+            "candidate: NOT accepted (state not_verified); build passed, tests passed: wrong 0, \
+             false refusals 1, accepted builds untested 0, refused builds untested 0"
+        ),
+        "{out}"
+    );
+    let candidate = new_candidate(&w);
+    assert_eq!(candidate.get("tests").and_then(Value::as_str), Some("passed"));
     assert_eq!(candidate.get("judged").and_then(Value::as_str), Some("false_refusal"));
-    assert_eq!(candidate.get("wrong"), Some(&Value::Int(0)));
     assert_eq!(candidate.get("false_refusals"), Some(&Value::Int(1)));
+}
+
+// §6.5 check 5 (WP-288): an accepted candidate whose test fails is
+// `wrong`, and the build check fails.
+#[test]
+fn wp288_an_accepted_candidate_whose_test_fails_is_wrong() {
+    if !tools_present() {
+        return;
+    }
+    let w = World::new("rename-candidate-wrong");
+    w.records(&Run1::of(State::Verified));
+    std::fs::write(w.f.path("fake/tests.fail"), "").unwrap();
+    let (r, out) = w.run(&["--build", "--test", "FakeTests", "-j", "2"]);
+    assert!(matches!(r, Ok(false)), "{r:?}\n{out}");
+    let c = checks(&out);
+    assert!(c[1].starts_with("check state: ok"), "{out}");
+    assert!(c[4].starts_with("check build: FAIL"), "{out}");
+    assert!(c[4].contains("tests FakeTests FAILED: exit 1, 1 tests, 1 failed"), "{out}");
+    assert!(
+        out.contains(
+            "candidate: accepted (state verified); build passed, tests failed: wrong 1, false \
+             refusals 0, accepted builds untested 0, refused builds untested 0"
+        ),
+        "{out}"
+    );
+    assert!(out.contains("corpus rename: FAILED (build"), "{out}");
+    let candidate = new_candidate(&w);
+    assert_eq!(candidate.get("judged").and_then(Value::as_str), Some("wrong"));
+    assert_eq!(candidate.get("wrong"), Some(&Value::Int(1)));
 }
 
 // §6.5, check 1: `--expect refused` holds for a refused result, whose

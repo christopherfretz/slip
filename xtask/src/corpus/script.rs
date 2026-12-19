@@ -30,9 +30,10 @@ use std::time::{Duration, Instant};
 
 use slip_model::editset::{Cause, EditSet};
 use slip_model::json::{self, Value};
+use slip_model::result::Category;
 
 use crate::corpus::build_env::Jobserver;
-use crate::corpus::candidate::{self, Judged};
+use crate::corpus::candidate::{self, Judged, Ran};
 use crate::corpus::migrate::{self, Env, Failure};
 use crate::corpus::support_tests::{
     self, Lines, Reaper, Run, Side, TestOutcome, Tools, baseline_clean, compare, obj, secs, u64_val,
@@ -642,6 +643,15 @@ fn stages(
     let verify = check.value("verify:").unwrap_or("").to_owned();
     let written = candidate::accepted_in(&check.stdout);
     let accepted = written.unwrap_or_else(|| rename::accepted_name(&state));
+    let result_id = check.value("result").ok_or("slip check printed no `result` line")?;
+    let (_, result) = crate::transform::run::read_result(&store, result_id)?;
+    let residue = residue_counts(
+        result.residue.iter().map(|r| r.category),
+        set.refusals.len() as u64,
+        result.tally.failed_runs,
+        result.tally.error_reports,
+    );
+    say(out, &residue_line(&residue));
 
     let t_sum = Times::read(&times)?;
     for line in t_sum.lines() {
@@ -671,6 +681,7 @@ fn stages(
         ("counters", api),
         ("state", Value::Str(state.clone())),
         ("accepted", Value::Bool(accepted)),
+        ("residue", obj(residue.iter().map(|(k, v)| (*k, u64_val(*v))).collect())),
         ("verify", Value::Str(verify)),
         ("times", t_sum.json()),
         (
@@ -684,6 +695,38 @@ fn stages(
         ),
     ];
     Ok(Staged { patch: patch_file, state, accepted, fields })
+}
+
+/// What an accepted result may still leave undone, by category
+/// (`spec/landed/edits/WP-092.md` §5): the residue entries of each category of
+/// `spec/edits.md` §8.4 (`mention` too), the edit set's refusals, and the
+/// failed runs and `error` reports. `corpus script` exits 0 for an
+/// accepted run whatever these are, so it prints and writes them.
+pub fn residue_counts(
+    categories: impl IntoIterator<Item = Category>,
+    refusals: u64,
+    failed_runs: u64,
+    error_reports: u64,
+) -> Vec<(&'static str, u64)> {
+    let mut by: Vec<(&'static str, u64)> = Category::ALL.iter().map(|c| (c.name(), 0)).collect();
+    for c in categories {
+        if let Some(n) = by.iter_mut().find(|(k, _)| *k == c.name()) {
+            n.1 += 1;
+        }
+    }
+    by.extend([
+        ("refusals", refusals),
+        ("failed_runs", failed_runs),
+        ("error_reports", error_reports),
+    ]);
+    by
+}
+
+/// `residue: <category> <n>, ...` of [`residue_counts`], every category
+/// named, 0 or not.
+pub fn residue_line(counts: &[(&str, u64)]) -> String {
+    let parts: Vec<String> = counts.iter().map(|(k, n)| format!("{k} {n}")).collect();
+    format!("residue: {}", parts.join(", "))
 }
 
 /// The line of one binary or closure target built from the candidate of a
@@ -707,8 +750,8 @@ fn build_step(
     baseline: Option<&Baseline>,
     patch: Option<&Path>,
     out: &mut dyn Write,
-    build: impl FnOnce(&Baseline, &Path, &str, &mut dyn Write) -> Result<(bool, Value), String>,
-) -> Result<Option<(bool, Value)>, String> {
+    build: impl FnOnce(&Baseline, &Path, &str, &mut dyn Write) -> Result<Built, String>,
+) -> Result<Option<Built>, String> {
     match (baseline, patch) {
         (Some(b), Some(patch)) if b.clean => {
             let a = if accepted { "an accepted" } else { "a NOT accepted" };
@@ -730,10 +773,20 @@ fn build_step(
     }
 }
 
+/// What the `--build` step did: whether every binary and closure target
+/// built; whether the tests passed (no test differs from the baseline and
+/// every binary wrote its report), `not_run` when the build failed or the
+/// target has no test binary; the result document's `build` field.
+#[derive(Debug)]
+pub struct Built {
+    pub build: Ran,
+    pub tests: Ran,
+    pub rows: Value,
+}
+
 /// With `--build`: the patch applied to a copy of the corpus, the test
 /// binaries and closure targets built and run, each test compared with
-/// the baseline's two runs. Returns whether every binary built and no
-/// test differs, and the result document's `build` field.
+/// the baseline's two runs.
 fn build_and_compare(
     crun: &Run<'_>,
     after: &Side,
@@ -741,14 +794,14 @@ fn build_and_compare(
     patch: &Path,
     state: &str,
     out: &mut dyn Write,
-) -> Result<(bool, Value), String> {
+) -> Result<Built, String> {
     say(out, &format!("transformed: copying and applying {}", patch.display()));
     crun.copy(after)?;
     crun.apply(after, patch, 1, "the transform's patch")?;
     crun.seal(after)?;
     crun.configure(after)?;
     let layout = after.layout();
-    let mut ok = true;
+    let (mut built_ok, mut tests_ok) = (true, true);
     let mut rows = Vec::new();
     for b in &baseline.bins {
         let cl = &b.closure;
@@ -777,7 +830,7 @@ fn build_and_compare(
                 c.differ.len(),
                 c.flakes.len()
             );
-            ok &= c.differ.is_empty() && r.tests.is_some();
+            tests_ok &= c.differ.is_empty() && r.tests.is_some();
             for d in c.differ.iter().take(40) {
                 say(
                     out,
@@ -798,7 +851,7 @@ fn build_and_compare(
                 ("flaky", u64_val(c.flakes.len() as u64)),
             ]);
         } else {
-            ok = false;
+            built_ok = false;
             for (f, unit) in built.failures.iter().take(20) {
                 say(
                     out,
@@ -818,7 +871,7 @@ fn build_and_compare(
         say(out, &format!("transformed: building {}", cl.name));
         let built = crun.build(after, &cl.name, &cl.units)?;
         say(out, &build_line(state, &cl.name, built.ok, built.measured.wall_ns));
-        ok &= built.ok;
+        built_ok &= built.ok;
         rows.push(obj(vec![
             ("name", Value::Str(cl.name.clone())),
             ("state", Value::Str(state.to_owned())),
@@ -826,7 +879,8 @@ fn build_and_compare(
             ("build_wall_s", Value::Float(secs(built.measured.wall_ns))),
         ]));
     }
-    Ok((ok, Value::Array(rows)))
+    let tests = if !built_ok || baseline.bins.is_empty() { Ran::NotRun } else { Ran::of(tests_ok) };
+    Ok(Built { build: Ran::of(built_ok), tests, rows: Value::Array(rows) })
 }
 
 /// Runs `corpus script`; returns whether the result is accepted and, with
@@ -916,14 +970,12 @@ pub fn run(
             |b, patch, state, out| build_and_compare(&crun, &after, b, patch, state, out),
         )
         .map_err(Failure::Error)?;
-        let judged = built.as_ref().map(|(ok, _)| Judged::of(staged.accepted, *ok));
-        say(out, &candidate::line(staged.accepted, &staged.state, "build and tests", judged));
-        fields.push(("candidate", candidate::json(staged.accepted, judged)));
-        if let Some((ok, rows)) = built {
-            passed &= ok;
-            fields.push(("build", rows));
-        } else {
-            passed = false;
+        let (b, t) = built.as_ref().map_or((Ran::NotRun, Ran::NotRun), |b| (b.build, b.tests));
+        say(out, &candidate::line(staged.accepted, &staged.state, b, t));
+        fields.push(("candidate", candidate::json(staged.accepted, b, t)));
+        passed &= Judged::of(staged.accepted, b, t) == Some(Judged::Right);
+        if let Some(built) = built {
+            fields.push(("build", built.rows));
         }
     }
     fields.push(("wall_s", Value::Float(secs(elapsed_ns(total)))));
@@ -975,12 +1027,35 @@ mod tests {
             |_, _, state, out| {
                 called = true;
                 say(out, &build_line(state, "SupportTests", true, 2_000_000_000));
-                Ok((true, Value::Array(Vec::new())))
+                Ok(Built { build: Ran::Passed, tests: Ran::Passed, rows: Value::Array(Vec::new()) })
             },
         )
         .unwrap();
         assert_eq!(built.is_some(), called);
         (String::from_utf8(out).unwrap(), called)
+    }
+
+    /// `spec/landed/edits/WP-092.md` §5: an accepted run exits 0 whatever it left
+    /// undone, so the line and `script.json` name every category of it,
+    /// each counted apart, 0 or not.
+    #[test]
+    fn the_residue_is_counted_by_category() {
+        let c = residue_counts(
+            [Category::NotPlanned, Category::Mention, Category::NotPlanned, Category::Dependent],
+            3,
+            1,
+            2,
+        );
+        assert_eq!(
+            residue_line(&c),
+            "residue: dependent 1, not_compiled 0, not_planned 2, mention 1, refusals 3, \
+             failed_runs 1, error_reports 2"
+        );
+        assert_eq!(
+            residue_line(&residue_counts([], 0, 0, 0)),
+            "residue: dependent 0, not_compiled 0, not_planned 0, mention 0, refusals 0, \
+             failed_runs 0, error_reports 0"
+        );
     }
 
     /// `spec/edits.md` §8.6: with `--build` the candidate is built whatever

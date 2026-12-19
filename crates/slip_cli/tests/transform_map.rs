@@ -1199,3 +1199,69 @@ fn wp288_a_consequence_through_a_lambda_in_a_template() {
     assert!(s.check.stdout.contains(CONSEQUENCE_LINES), "{}", s.check.stdout);
     assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
 }
+
+/// WP-288 (design `verify-general-acceptance` §5.1 `bad-6`, §5.3, §5.4):
+/// the class template `box` is declared changed (an edit in its base
+/// clause), and an undeclared edit renames `tag(Mine)`, so
+/// `box<Mine>::found` resolves to the template `tag<T>` and its type is
+/// `long` where it was `int`: `bad-6`'s difference. `box<Mine>` is
+/// instantiated from `box`, so every derived finding of it, `found`'s
+/// included, is labelled `consequence`. The label decides nothing: the
+/// undeclared edit stays its own findings, the observer is not accepted,
+/// the result is `not_verified` with status 1, and `apply --patch`
+/// refuses it.
+#[test]
+fn wp288_a_bad_6_shape_is_labelled_and_still_refused() {
+    let t = Tree::new("consequence-bad-6");
+    t.write(
+        "src/lib.h",
+        "#pragma once\nnamespace lib {\nint foo(int a, int b);\nint bar(int a, int b);\n\
+         struct Mine {};\ntemplate <class T> long tag(T) { return 1; }\n\
+         inline int tag(Mine) { return 2; }\ntemplate <class U> struct holder {};\n\
+         template <class T> struct box : holder<decltype(foo(1, 2))> {\n  \
+         decltype(tag(T())) found;\n};\n}\n",
+    );
+    t.write(
+        "src/a.cpp",
+        "#include \"lib.h\"\nint ua() { lib::box<lib::Mine> b; return int(sizeof(b.found)); }\n",
+    );
+    t.db(&[("src/a.cpp", "")]);
+    t.write(
+        "bad6.cpp",
+        "#include <slip/meta.h>\n#define transform swap_inner\n\
+         #include <../examples/swap_arguments.cpp>\n#undef transform\n\
+         consteval void transform() {\n  swap_inner();\n  \
+         for (slip::info e : slip::lookup(\"lib::tag\"))\n    \
+         if (slip::is_function(e))\n      \
+         for (slip::info d : slip::declarations_of(e))\n        \
+         slip::replace(slip::name_range_of(d), slip::text(\"gat\"));\n}\n",
+    );
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&t.path("bad6.cpp"), &[], "16", &dir);
+    assert_eq!(s.set.state, SetState::Accepted, "{s:?}");
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    assert_eq!(s.check.code(), Some(1), "{s:?}");
+    assert!(s.check.has_line("finding derived_changed lib::box<lib::Mine>::found:"), "{s:?}");
+    assert!(s.check.has_line("finding changed lib::box::found:"), "{s:?}");
+    assert!(s.check.has_line("finding removed lib::tag(lib::Mine):"), "{s:?}");
+    assert!(
+        s.check.stdout.contains(
+            "not accepted: 1 observer(s)\n  0 with expected consequences of declared changes \
+             only (build and tests judge)\n  1 with other differences\n"
+        ),
+        "{}",
+        s.check.stdout
+    );
+    // Every derived finding, `box<Mine>::found` among them, is labelled.
+    assert_eq!(verify_counters(&t, "verify.findings.derived_changed"), [4]);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [4]);
+    assert_eq!(verify_counters(&t, "verify.outcome.consequence_only"), [0]);
+    assert_eq!(verify_counters(&t, "verify.outcome.waived"), [0], "never in the tier");
+    let out = t.slip(
+        &["apply", "--result", &s.check.id("result"), "--patch", "x.patch", "--store", "store"],
+        &[],
+    );
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(!t.path("x.patch").exists());
+}

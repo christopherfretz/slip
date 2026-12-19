@@ -2851,11 +2851,16 @@ same way, with its reason. `--relative-to` of `check` is taken with
 `--candidate-patch` only; `rename` takes `--patch` and
 `--candidate-patch` together when they name different files.
 
-A consumer that builds and tests a candidate counts each run as one of
-four outcomes: accepted, and the build or the tests fail (`wrong`);
-not accepted, and they pass (a false refusal); and the two right ones
-(`cargo xtask corpus script --build`, `corpus rename --build`,
-`harness.md`). The count judges acceptance; it never changes it.
+A consumer that builds and tests a candidate records the build and the
+tests each as `passed`, `failed` or `not_run` (never left out) and
+counts each run: accepted, and the build or the tests fail (`wrong`);
+not accepted, and the tests ran and pass (a false refusal, counted only
+there); a candidate that builds and ran no test, counted apart
+(`accepted builds untested`, `refused builds untested`), neither right
+nor a false refusal; and the two right ones (`cargo xtask corpus script
+--build`, `corpus rename --build`, `harness.md` §6.5). A build alone
+judges only a failure. The count judges acceptance; it never changes
+it.
 
 ## 9. Native rename
 
