@@ -45,6 +45,7 @@ use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
+pub mod acceptance;
 pub mod migration;
 
 /// The report's format name (§7.1).
@@ -312,6 +313,15 @@ fn counts_by_kind(shard: &Shard, verdict: &Verdict) -> Result<[u64; 8], String> 
         ));
     }
     Ok(counts)
+}
+
+/// The rule of the tier that refused a `mismatch` shard (§7.2, WP-342):
+/// `r1` to `r5` or `inputs`, from its counter
+/// `verify.outcome.refused.<rule>`, if it has one.
+fn tier_refusal(shard: &Shard) -> Option<String> {
+    shard.counters.iter().find_map(|c| {
+        c.name.strip_prefix("verify.outcome.refused.").filter(|_| c.value > 0).map(str::to_owned)
+    })
 }
 
 /// The `changed`, `removed` and `added` findings of a verdict: units of
@@ -724,6 +734,15 @@ struct NotVerified {
     overlay_read: Option<bool>,
     /// The underlying verifier result when residue supplies the observer's grade.
     independent: Option<(State, String)>,
+    /// A `mismatch`'s findings by kind, in the order of [`BY_KIND`]
+    /// (`spec/verify.md` §7.4, WP-284).
+    kinds: [u64; 8],
+    /// A `mismatch`'s strict findings from notes (`--strict-names`,
+    /// `--strict-strings`).
+    notes: u64,
+    /// The rule of the tier that refused the observer: the `<rule>` of its
+    /// counter `verify.outcome.refused.<rule>` (§7.2), if it has one.
+    tier_refused: Option<String>,
 }
 
 /// §9.3 (WP-220 fix round 2): the entities `rule_use.named` lists agree
@@ -1017,6 +1036,9 @@ struct PatternsFold {
     /// is per changed site and over the run (`m4-trusted-base-gaps.md` §3.3).
     by_site: BTreeMap<(Digest, u64), PatternSite>,
     participants: BTreeMap<u64, (Digest, Vec<u8>)>,
+    /// Some folded changed set site has `CHANGED_OWNED`: the closed world
+    /// backs it (`spec/verify.md` §1.1, §7.4; WP-284).
+    any_owned: bool,
 }
 
 /// Summary of accepted G-pat pattern differences over a verify run
@@ -1147,6 +1169,9 @@ pub struct Report {
     groups: BTreeMap<(u8, Option<Digest>), FindingGroup>,
     /// By plan position.
     not_verified: BTreeMap<u64, NotVerified>,
+    /// The observers `verified` or `unchanged`, by plan position: the
+    /// observer, its main file and its state (`spec/verify.md` §7.4).
+    accepted: BTreeMap<u64, (Digest, Vec<u8>, State)>,
     /// Per cause of a listed indeterminate finding (WP-279), its
     /// observers; `None` for a finding no `causes` section lists.
     cause_rows: BTreeMap<Option<String>, CauseRow>,
@@ -1312,6 +1337,7 @@ impl Report {
             listed: 0,
             groups: BTreeMap::new(),
             not_verified: BTreeMap::new(),
+            accepted: BTreeMap::new(),
             cause_rows: BTreeMap::new(),
             class_rows: BTreeMap::new(),
             overlay_read: [(0, 0); 7],
@@ -1683,6 +1709,9 @@ impl Report {
                 classes: Vec::new(),
                 overlay_read: None,
                 independent: None,
+                kinds: [0; 8],
+                notes: 0,
+                tier_refused: None,
             },
             None,
         );
@@ -2300,6 +2329,7 @@ impl Report {
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
+        let (mut kinds, mut tier_refused) = ([0; 8], None);
         let mut not_waived = Vec::new();
         let mut classes = Vec::new();
         if let Some((verdict, counts)) = judged.verdict {
@@ -2316,6 +2346,8 @@ impl Report {
                     + counts[kind_index(FindingKind::DerivedIndeterminate)];
                 listed = verdict.findings.len() as u64 + strict;
                 direct = direct_findings(&counts);
+                kinds = counts;
+                tier_refused = ours.and_then(tier_refusal);
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
                 nominations_clear =
                     ours.and_then(|s| counter(s, NOMINATIONS_CLEAR_COUNTER)).unwrap_or(0);
@@ -2398,6 +2430,9 @@ impl Report {
                 classes,
                 overlay_read: None,
                 independent: None,
+                kinds,
+                notes: strict,
+                tier_refused,
             },
             ours,
         );
@@ -2464,6 +2499,9 @@ impl Report {
                 classes: Vec::new(),
                 overlay_read,
                 independent: None,
+                kinds: [0; 8],
+                notes: 0,
+                tier_refused: None,
             },
             None,
         );
@@ -2497,7 +2535,9 @@ impl Report {
         }
         let accepted = matches!(entry.state, State::Verified | State::Unchanged);
         self.all_good &= accepted;
-        if !accepted {
+        if accepted {
+            self.accepted.insert(position, (entry.observer, entry.main, entry.state));
+        } else {
             self.not_verified.insert(position, entry);
         }
     }
@@ -2845,6 +2885,7 @@ impl Report {
             for cs in &a.changed {
                 let witnessed = cs.rows > 0;
                 let owned = cs.flags & CHANGED_OWNED != 0;
+                self.patterns.any_owned |= owned;
                 let track = self.pattern_premise.requested;
                 match self.patterns.by_site.get_mut(&(a.pattern, cs.index)) {
                     Some(entry) => {
@@ -3173,20 +3214,14 @@ impl Report {
         rows
     }
 
-    fn outcome_verdict(&self, outcome: &OutcomeObservers<'_>) -> &'static str {
-        if self.verdict() == RunVerdict::Verified {
-            return "verified";
+    /// §9.3 `outcome_verdict`: the run's tier of [`Report::acceptance`]
+    /// (§7.4, WP-284), by its name in the report.
+    fn outcome_verdict(&self) -> &'static str {
+        match self.acceptance().run {
+            acceptance::Tier::Strict => "verified",
+            acceptance::Tier::ByOutcome => "verified_by_outcome",
+            acceptance::Tier::NotAccepted => "not_verified",
         }
-        if self.closed_world_complete()
-            && !self.run_wide_failure()
-            && self.stale_count == 0
-            && self.ownership_pending.is_empty()
-            && self.not_verified.keys().all(|pos| outcome.contains_key(pos))
-            && self.pattern_residue().keys().all(|pos| outcome.contains_key(pos))
-        {
-            return "verified_by_outcome";
-        }
-        "not_verified"
     }
 
     /// The groups in report order: by `(rank, name, key)` (§7.1).
@@ -3398,8 +3433,7 @@ impl Report {
             members.push(("overlay_read", self.overlay_read_json()));
         }
         if self.pattern_premise.declared {
-            members
-                .push(("outcome_verdict", Value::Str(self.outcome_verdict(&outcome).to_owned())));
+            members.push(("outcome_verdict", Value::Str(self.outcome_verdict().to_owned())));
         }
         if !outcome.is_empty() {
             members.push(self.by_outcome_json(&outcome));
@@ -4286,7 +4320,7 @@ impl Report {
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
         if self.pattern_premise.declared {
-            let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict(&outcome));
+            let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
         }
         let groups = self.sorted_groups();
         let strict_names = if self.strict.names { self.sorted_names() } else { Vec::new() };

@@ -29,9 +29,11 @@ pub const FINDING_GROUPS_MAX: usize = 64;
 /// `agreement:` and `spellings:` lines are those of a verify phase that
 /// finished (a verdict).
 ///
-/// `report`, the verify phase's, gives the `rebuilt`, `unused rebuilt`,
-/// `rebuilt file` and `hint:` lines after the `agreement:` line (WP-118,
-/// `spec/verify.md` §9.4): the result does not record them (limit L9).
+/// `report`, the verify phase's, gives the `tier` line after the
+/// `verify:` line (`spec/verify.md` §7.4, WP-284), and the `rebuilt`,
+/// `unused rebuilt`, `rebuilt file` and `hint:` lines after the
+/// `agreement:` line (WP-118, `spec/verify.md` §9.4): the result does not
+/// record them (limit L9).
 pub fn result_summary(
     result_id: Digest,
     result: &TransformResult,
@@ -53,6 +55,9 @@ pub fn result_summary(
             t.never_parsed,
             t.failed
         );
+        if let Some(r) = report {
+            let _ = writeln!(out, "{}", r.acceptance().tier_line());
+        }
         let _ = writeln!(
             out,
             "agreement: stale {}, unused rules {}",
@@ -168,7 +173,7 @@ pub fn not_permitted_causes(
                 causes.push("verify incomplete".to_owned());
             }
         }
-        State::VerifiedWithResidue => {
+        State::VerifiedWithResidue | State::VerifiedByOutcome => {
             let residue = result.residue.iter().filter(|r| r.category != Category::Mention).count();
             if residue > 0 && !allow.residue {
                 causes.push(format!("residue {residue}"));

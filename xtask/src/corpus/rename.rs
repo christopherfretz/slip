@@ -618,14 +618,20 @@ pub fn check_coverage(
     format_coverage_failure(&issues, expected_unparsed.len(), expected_excluded.len())
 }
 
-/// Check 2 (`state`): the state is `expect`, or `verified` or
-/// `verified_with_residue` without one.
+/// A state that permits a patch: verified, with residue, or by outcome.
+fn accepted(state: State) -> bool {
+    matches!(state, State::Verified | State::VerifiedWithResidue | State::VerifiedByOutcome)
+}
+
+/// Check 2 (`state`): the state is `expect`, or `verified`,
+/// `verified_with_residue` or `verified_by_outcome` without one.
 pub fn check_state(state: State, expect: Option<State>) -> Outcome {
     let ok = match expect {
         Some(e) => state == e,
-        None => matches!(state, State::Verified | State::VerifiedWithResidue),
+        None => accepted(state),
     };
-    let wanted = expect.map_or("verified or verified_with_residue", State::name);
+    let wanted =
+        expect.map_or("verified, verified_with_residue or verified_by_outcome", State::name);
     if ok {
         Outcome::Ok(state.name().to_owned())
     } else {
@@ -1702,14 +1708,10 @@ impl Rename<'_> {
         gate(&mut checks, out, "state", &mut |_| match check_state(state, self.opts.expect) {
             // `--patch` refused at apply (`not_owned`, `not_canonical`,
             // `stale_file`): the state permits a patch and none was written.
-            Outcome::Ok(_)
-                if matches!(state, State::Verified | State::VerifiedWithResidue) && !patched =>
-            {
-                Outcome::Fail(format!(
-                    "state {}, but slip wrote no patch: its lines say why",
-                    state.name()
-                ))
-            }
+            Outcome::Ok(_) if accepted(state) && !patched => Outcome::Fail(format!(
+                "state {}, but slip wrote no patch: its lines say why",
+                state.name()
+            )),
             other => other,
         });
         gate(&mut checks, out, "determinism", &mut |out| self.determinism(&records, out));

@@ -216,5 +216,5 @@ pub(crate) fn main(
         out,
     );
     // The plan's exclusions are its lines' (`plan`), not the result's.
-    Ok(status_of(checked.result.state, wrote))
+    Ok(status_of(&checked.result, &set, wrote))
 }

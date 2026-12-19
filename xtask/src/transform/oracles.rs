@@ -66,8 +66,12 @@ pub fn run_all(
         }
     }
     ctx.restore_tree().map_err(Outcome::Error)?;
-    let verified =
-        record.filter(|r| matches!(r.result.state, State::Verified | State::VerifiedWithResidue));
+    let verified = record.filter(|r| {
+        matches!(
+            r.result.state,
+            State::Verified | State::VerifiedWithResidue | State::VerifiedByOutcome
+        )
+    });
     let why = record.map_or("the run has no result".to_owned(), |r| {
         format!("the result is {}", r.result.state.name())
     });
@@ -520,7 +524,10 @@ pub fn judge_mutation(m: &Mutation, check: &Ran, store: &Path) -> Result<(), Str
             }
             true
         }
-        (Kind::Dropped { file, lo, hi, .. }, State::VerifiedWithResidue) => {
+        (
+            Kind::Dropped { file, lo, hi, .. },
+            State::VerifiedWithResidue | State::VerifiedByOutcome,
+        ) => {
             let found = result.residue.iter().any(|r| {
                 r.category != Category::Mention
                     && r.file == *file
@@ -528,11 +535,17 @@ pub fn judge_mutation(m: &Mutation, check: &Ran, store: &Path) -> Result<(), Str
             });
             if !found {
                 return Err(format!(
-                    "verified_with_residue without the dropped range {}:{lo}..{hi} in the residue",
+                    "{} without the dropped range {}:{lo}..{hi} in the residue",
+                    result.state.name(),
                     String::from_utf8_lossy(file)
                 ));
             }
             true
+        }
+        (_, State::VerifiedByOutcome) => {
+            return Err(
+                "verified_by_outcome: an edit was lost or invented and nothing noticed".into()
+            );
         }
         _ => false,
     };

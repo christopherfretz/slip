@@ -1,0 +1,355 @@
+//! §7.4 (WP-284): one acceptance result for every consumer. Per observer a
+//! tier (`strict`, `by_outcome`, `not_accepted`) with its reasons from the
+//! closed list, and one run tier with the run-wide reasons. Golden reports
+//! for each shape, and the rules each named test holds against a mutant.
+
+use slip_model::Counter;
+use slip_model::agreement::{How, Named, RuleUse, Use};
+use slip_model::digests::GroupClass;
+use slip_model::relaxed::{Accepted, CHANGED_OWNED, ChangedSite};
+use slip_model::result::RunReason;
+use slip_verify::ownership::OwnershipFoldResult;
+use slip_verify::run::acceptance::{Acceptance, Reason, Tier};
+use slip_verify::run::migration::MigrationTier;
+
+use super::migration::{add_parse, input, overlay_only, rule_shard, with_overlay};
+use super::{
+    Declared, FindingKind, MAP_OK, Report, Shard, State, Status, d, existing_declared,
+    existing_report, finding, golden, header, mismatch, tier_shard, unparsed_shard, verified,
+};
+
+/// A report without rules over `plan` observers with `shards` added in
+/// order: the form `rename` and `check` give (no closed world).
+fn plain(plan: u64, shards: &[Shard]) -> Report {
+    let mut r = Report::new(header(vec![], plan), &Declared::none());
+    for s in shards {
+        r.add(&s.observer, b"/s/main.cpp", Some(s), MAP_OK);
+    }
+    r
+}
+
+fn tiers(a: &Acceptance) -> Vec<Tier> {
+    a.observers.iter().map(|o| o.tier).collect()
+}
+
+/// A `mismatch` the tier refused by `rule` (counter
+/// `verify.outcome.refused.<rule>`, §7.2).
+fn refused(obs: u8, rule: &str) -> Shard {
+    let mut s = tier_shard(obs, 2, false);
+    s.counters.push(Counter { name: format!("verify.outcome.refused.{rule}"), value: 1 });
+    s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    s
+}
+
+/// A shard of a run under `declared`'s rules in the tier of §4 step 5.
+fn rule_tier_shard(obs: u8, declared: &Declared) -> Shard {
+    let mut s = tier_shard(obs, 1, true);
+    s.verdict.as_mut().unwrap().rules = declared.rules_id();
+    s.rule_use = Some(RuleUse {
+        rules: declared.rules_id(),
+        uses: vec![],
+        kept: vec![],
+        named: Vec::new(),
+        named_more: [0; 3],
+    });
+    s.ownership = Some(Vec::new());
+    s.validate().expect("valid shard");
+    s
+}
+
+/// `s` with one accepted pattern difference: a changed set site with
+/// `rows` witnesses and `flags`.
+fn with_pattern(mut s: Shard, rows: u64, flags: u64) -> Shard {
+    s.rule_use.as_mut().unwrap().uses = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    s.relaxed = Some(vec![Accepted {
+        class: GroupClass::Declared,
+        key: d(6),
+        relaxed: d(7),
+        pattern: d(8),
+        changed: vec![ChangedSite { index: 0, rows, flags }],
+        strings: 0,
+        file: b"/s/shared.h".to_vec(),
+        name: "pattern".into(),
+    }]);
+    s
+}
+
+/// A run under one namespace rule over two observers: the first with
+/// `first`'s pattern site, the second in the tier of §4 step 5. The
+/// closed world is requested (the migration's form) when `closed_world`,
+/// with the migration's verdicts when `migration`.
+fn pattern_run(closed_world: bool, migration: bool, rows: u64, flags: u64) -> Report {
+    let declared = existing_declared(&[], &[]);
+    let report = existing_report(&declared, 2);
+    let mut report = if migration {
+        with_overlay(report, closed_world, false, vec![])
+    } else {
+        overlay_only(report, closed_world, false, vec![])
+    };
+    add_parse(&mut report, 0, with_pattern(rule_shard(1, &declared), rows, flags));
+    add_parse(&mut report, 1, rule_tier_shard(2, &declared));
+    report.set_ownership(OwnershipFoldResult { folded_observers: 2, ..Default::default() });
+    report
+}
+
+fn render(name: &str, a: &Acceptance) -> String {
+    format!(
+        "## {name}\n{}\n{}\n",
+        a.tier_line(),
+        slip_model::json::write_pretty(&a.to_json()).unwrap()
+    )
+}
+
+/// §7.4: the golden reports of `acceptance()`, one per shape: all strict;
+/// strict beside by outcome; every observer by outcome (C4); a `mismatch`
+/// outside the tier; one the tier refused; a partial run; an observer not
+/// parsed; a waived and an unwaived pattern site of a closed-world run
+/// (C1); an owned site without the closed world (C3).
+#[test]
+fn s7_4_acceptance_golden() {
+    let mut out = String::new();
+    let shapes: [(&str, Report); 7] = [
+        ("strict", plain(2, &[verified(1), verified(2)])),
+        ("strict_and_by_outcome", plain(2, &[verified(1), tier_shard(2, 3, true)])),
+        ("all_by_outcome", plain(2, &[tier_shard(1, 1, true), tier_shard(2, 2, true)])),
+        (
+            "mismatch_outside_the_tier",
+            plain(
+                2,
+                &[verified(1), mismatch(2, vec![finding(FindingKind::Changed, 3, "/a.h", "f")])],
+            ),
+        ),
+        ("refused_by_the_tier", plain(2, &[tier_shard(1, 1, true), refused(2, "r4")])),
+        ("partial", plain(3, &[verified(1), tier_shard(2, 1, true)])),
+        (
+            "not_parsed",
+            plain(2, &[tier_shard(1, 1, true), unparsed_shard(2, Status::Diagnosed, "e")]),
+        ),
+    ];
+    for (name, r) in &shapes {
+        out.push_str(&render(name, &r.acceptance()));
+    }
+    for (name, rows, flags, closed_world) in [
+        ("pattern_waived", 0, CHANGED_OWNED, true),
+        ("pattern_unwaived", 0, 0, true),
+        ("pattern_owned_without_closed_world", 1, CHANGED_OWNED, false),
+        ("pattern_unwitnessed_without_closed_world", 0, 0, false),
+    ] {
+        out.push_str(&render(name, &pattern_run(closed_world, false, rows, flags).acceptance()));
+    }
+    golden("acceptance.txt", &out);
+}
+
+/// §7.4 C4: a run whose every observer is by outcome (none strict, none
+/// unchanged) is accepted by outcome; the run is strict only when the
+/// strict verdict is `verified`.
+#[test]
+fn s7_4_every_observer_by_outcome_is_accepted() {
+    let a = plain(2, &[tier_shard(1, 1, true), tier_shard(2, 2, true)]).acceptance();
+    assert_eq!(tiers(&a), [Tier::ByOutcome; 2]);
+    assert_eq!((a.run, a.reasons.as_slice()), (Tier::ByOutcome, &[][..]));
+    assert_eq!(a.mismatch_by_outcome(), 2);
+    let a = plain(2, &[verified(1), verified(2)]).acceptance();
+    assert_eq!((a.run, a.counts()), (Tier::Strict, [2, 0, 0]));
+    let a = plain(2, &[verified(1), tier_shard(2, 1, true)]).acceptance();
+    assert_eq!((a.run, a.counts()), (Tier::ByOutcome, [1, 1, 0]));
+}
+
+/// §7.4: a `mismatch` outside the tier is not accepted, with its findings
+/// by kind, and so is one the tier refused, with the rule; either bars the
+/// run.
+#[test]
+fn s7_4_a_mismatch_outside_the_tier_is_not_accepted() {
+    let outside = mismatch(2, vec![finding(FindingKind::Changed, 3, "/a.h", "f")]);
+    let a = plain(2, &[verified(1), outside]).acceptance();
+    assert_eq!(tiers(&a), [Tier::Strict, Tier::NotAccepted]);
+    assert_eq!(a.observers[1].reasons, [Reason::Finding { kind: FindingKind::Changed, n: 1 }]);
+    assert_eq!(a.run, Tier::NotAccepted);
+    // Every finding derived_indeterminate, no section 49: still outside.
+    let a = plain(2, &[verified(1), tier_shard(2, 2, false)]).acceptance();
+    assert_eq!(a.run, Tier::NotAccepted);
+    assert_eq!(
+        a.observers[1].reasons,
+        [Reason::Finding { kind: FindingKind::DerivedIndeterminate, n: 2 }]
+    );
+    let a = plain(2, &[verified(1), refused(2, "r3")]).acceptance();
+    assert_eq!(a.run, Tier::NotAccepted);
+    assert!(a.observers[1].reasons.contains(&Reason::TierRule { rule: "r3".into() }));
+}
+
+/// §7.4: a shard whose section 49 waives a `derived_changed` finding is
+/// not believed (§7.2: every waived finding is `derived_indeterminate`):
+/// `failed`, not by outcome.
+#[test]
+fn s7_4_a_derived_changed_finding_is_never_by_outcome() {
+    let mut s = tier_shard(2, 2, true);
+    let v = s.verdict.as_mut().unwrap();
+    v.findings[0].kind = FindingKind::DerivedChanged;
+    s.counters = super::counters_all([0, 0, 0, 0, 1, 1, 0, 0])
+        .into_iter()
+        .chain([Counter { name: "verify.outcome.waived".into(), value: 2 }])
+        .collect();
+    s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    let a = plain(2, &[verified(1), s]).acceptance();
+    assert_eq!(a.observers[1].state, State::Failed);
+    assert_eq!(a.observers[1].tier, Tier::NotAccepted);
+    assert_eq!(a.run, Tier::NotAccepted);
+}
+
+/// §7.4: a partial run is never by outcome (`partial`), whatever its
+/// observers.
+#[test]
+fn s7_4_a_partial_run_is_not_by_outcome() {
+    let a = plain(3, &[verified(1), tier_shard(2, 1, true)]).acceptance();
+    assert_eq!(tiers(&a), [Tier::Strict, Tier::ByOutcome]);
+    assert_eq!((a.run, a.reasons.as_slice()), (Tier::NotAccepted, &[RunReason::Partial][..]));
+}
+
+/// §7.4 C1: strict is not "verified or unchanged". A verified observer
+/// with an unwitnessed pattern site is by outcome when the closed world
+/// waives it, else not accepted (`pattern_residue`), as the migration's
+/// verdicts say; a run that does not attribute its sites is barred by any.
+#[test]
+fn s7_4_c1_an_unwitnessed_pattern_site_is_never_strict() {
+    let waived = pattern_run(true, false, 0, CHANGED_OWNED).acceptance();
+    assert_eq!(tiers(&waived), [Tier::ByOutcome, Tier::ByOutcome]);
+    assert_eq!(waived.observers[0].state, State::Verified);
+    assert_eq!(waived.run, Tier::ByOutcome);
+    let unwaived = pattern_run(true, false, 0, 0).acceptance();
+    assert_eq!(tiers(&unwaived), [Tier::NotAccepted, Tier::ByOutcome]);
+    assert_eq!(unwaived.observers[0].reasons, [Reason::PatternResidue { sites: 1 }]);
+    assert_eq!(unwaived.reasons, [RunReason::PatternResidue]);
+    assert_eq!(unwaived.run, Tier::NotAccepted);
+    // Without the closed world the comparison does not attribute the site.
+    let open = pattern_run(false, false, 0, 0).acceptance();
+    assert_eq!(open.reasons, [RunReason::PatternResidue]);
+    assert_eq!(open.run, Tier::NotAccepted);
+}
+
+/// §7.4 C3: the closed world is needed only beside a changed set site with
+/// `CHANGED_OWNED` (or when requested); a run that did not request it and
+/// has one is not by outcome. A witnessed site without the bit needs none.
+#[test]
+fn s7_4_c3_an_owned_set_site_needs_the_closed_world() {
+    let owned = pattern_run(false, false, 1, CHANGED_OWNED).acceptance();
+    assert_eq!(tiers(&owned), [Tier::Strict, Tier::ByOutcome]);
+    assert_eq!(owned.reasons, [RunReason::PatternPremiseIncomplete]);
+    assert_eq!(owned.run, Tier::NotAccepted);
+    let plain_site = pattern_run(false, false, 1, 0).acceptance();
+    assert_eq!((plain_site.run, plain_site.reasons.as_slice()), (Tier::ByOutcome, &[][..]));
+}
+
+/// §7.4: a run that requested the closed world and did not complete it (an
+/// observer not selected) accepts nothing by outcome, as §9.3 says.
+#[test]
+fn s7_4_a_requested_incomplete_premise_accepts_nothing_by_outcome() {
+    let declared = existing_declared(&[], &[]);
+    let mut r = overlay_only(existing_report(&declared, 3), true, false, vec![]);
+    add_parse(&mut r, 0, rule_shard(1, &declared));
+    add_parse(&mut r, 1, rule_tier_shard(2, &declared));
+    r.set_ownership(OwnershipFoldResult { folded_observers: 2, ..Default::default() });
+    let a = r.acceptance();
+    assert_eq!(tiers(&a), [Tier::Strict, Tier::NotAccepted]);
+    assert_eq!(a.reasons, [RunReason::Partial, RunReason::PatternPremiseIncomplete]);
+    assert_eq!(a.run, Tier::NotAccepted);
+}
+
+/// §7.4: the tier is the comparison's, never the consumer's. The same run
+/// with and without the migration's verdicts has one acceptance, and the
+/// migration's by-outcome rows are its by-outcome observers.
+#[test]
+fn s7_4_the_tier_does_not_depend_on_the_consumer() {
+    for (closed_world, rows, flags) in
+        [(true, 0, CHANGED_OWNED), (true, 0, 0), (true, 1, 0), (false, 1, CHANGED_OWNED)]
+    {
+        let migration = pattern_run(closed_world, true, rows, flags);
+        let other = pattern_run(closed_world, false, rows, flags);
+        let a = migration.acceptance();
+        assert_eq!(a, other.acceptance(), "{closed_world} {rows} {flags}");
+        let judged = migration.migration_verdicts(input(&[])).unwrap();
+        for (row, o) in judged.observers.iter().zip(&a.observers) {
+            assert_eq!(row.observer, o.observer);
+            assert_eq!(
+                row.tier == MigrationTier::VerifiedByOutcome,
+                o.tier == Tier::ByOutcome,
+                "{closed_world} {rows} {flags}"
+            );
+        }
+    }
+    // A requested premise left incomplete: the same without the migration.
+    let declared = existing_declared(&[], &[]);
+    let mut r = overlay_only(existing_report(&declared, 3), true, false, vec![]);
+    add_parse(&mut r, 0, rule_shard(1, &declared));
+    assert!(r.acceptance().reasons.contains(&RunReason::PatternPremiseIncomplete));
+}
+
+/// §7.4 C2: the run-wide blockers. Each bars the run, beside an observer
+/// by outcome and one strict: a stale observer, pending ownership, an
+/// ownership conflict, a kept key no observer held.
+#[test]
+fn s7_4_c2_run_wide_blockers() {
+    let declared = existing_declared(&[], &[]);
+    let base = |declared: &Declared, first: Shard, conflicts: u64| {
+        let mut r = with_overlay(existing_report(declared, 2), false, false, vec![]);
+        add_parse(&mut r, 0, first);
+        add_parse(&mut r, 1, rule_tier_shard(2, declared));
+        r.set_ownership(OwnershipFoldResult {
+            folded_observers: 2,
+            total_conflicts: conflicts,
+            ..Default::default()
+        });
+        r.acceptance()
+    };
+    let clean = base(&declared, rule_shard(1, &declared), 0);
+    assert_eq!((clean.run, clean.reasons.as_slice()), (Tier::ByOutcome, &[][..]));
+
+    let mut stale = rule_shard(1, &declared);
+    let uses = stale.rule_use.as_mut().unwrap();
+    uses.uses = vec![Use { rule: 0, via: 0, direct: 1, kept_via: 0 }];
+    uses.named = vec![Named {
+        how: How::Direct,
+        rule: 0,
+        key: d(5),
+        keyed: true,
+        name: "legacy::stale".into(),
+    }];
+    let a = base(&declared, stale, 0);
+    assert_eq!((a.run, a.reasons.as_slice()), (Tier::NotAccepted, &[RunReason::Stale][..]));
+    assert_eq!(a.observers[0].reasons, [Reason::Stale { rule: 0 }]);
+
+    let mut pending = rule_shard(1, &declared);
+    pending.ownership_pending = Some(slip_model::ownership::Pending {
+        causes: vec!["unsupported ownership/skipped-group-reads-owned-macro".into()],
+        file: b"/s/shared.h".to_vec(),
+        line: 1,
+        column: 1,
+    });
+    let a = base(&declared, pending, 0);
+    assert_eq!(
+        (a.run, a.reasons.as_slice()),
+        (Tier::NotAccepted, &[RunReason::OwnershipPending][..])
+    );
+    assert_eq!(a.observers[0].reasons, [Reason::OwnershipPending]);
+
+    let a = base(&declared, rule_shard(1, &declared), 1);
+    assert_eq!(
+        (a.run, a.reasons.as_slice()),
+        (Tier::NotAccepted, &[RunReason::OwnershipConflict][..])
+    );
+
+    let kept = existing_declared(&[], &[]).with_kept(vec![d(9)]).unwrap();
+    let a = base(&kept, rule_shard(1, &kept), 0);
+    assert_eq!(a.run, Tier::NotAccepted);
+    assert!(a.reasons.contains(&RunReason::KeptRejected), "{:?}", a.reasons);
+}
+
+/// §7.4: no observer accepted is `no_observer`, and the run is not
+/// accepted.
+#[test]
+fn s7_4_no_accepted_observer() {
+    let a =
+        plain(1, &[mismatch(1, vec![finding(FindingKind::Changed, 3, "/a.h", "f")])]).acceptance();
+    assert_eq!((a.run, a.reasons.as_slice()), (Tier::NotAccepted, &[RunReason::NoObserver][..]));
+    let a = plain(0, &[]).acceptance();
+    assert_eq!((a.run, a.reasons.as_slice()), (Tier::NotAccepted, &[RunReason::NoObserver][..]));
+}

@@ -34,13 +34,24 @@ fn report_with_spellings(closed_world: bool, residue: bool, spellings: Vec<Oblig
     with_overlay(report, closed_world, residue, spellings)
 }
 
-fn with_overlay(
+pub(super) fn with_overlay(
     mut report: Report,
     closed_world: bool,
     residue: bool,
     spellings: Vec<Obligation>,
 ) -> Report {
     report.enable_migration_verdicts();
+    overlay_only(report, closed_world, residue, spellings)
+}
+
+/// [`with_overlay`] without the migration's verdicts: what a consumer
+/// other than the migration builds (WP-284).
+pub(super) fn overlay_only(
+    mut report: Report,
+    closed_world: bool,
+    residue: bool,
+    spellings: Vec<Obligation>,
+) -> Report {
     report.set_pattern_premise(closed_world, closed_world, false);
     report.overlay(
         IMAGE,
@@ -72,7 +83,7 @@ fn with_overlay(
     report
 }
 
-fn add_parse(report: &mut Report, position: u64, mut shard: Shard) {
+pub(super) fn add_parse(report: &mut Report, position: u64, mut shard: Shard) {
     shard.inputs = Some(vec![FileRef { path: FILE.to_vec(), size: 11, content: d(0xcd) }]);
     add_bound(report, position, shard);
 }
@@ -82,7 +93,7 @@ fn add_bound(report: &mut Report, position: u64, mut shard: Shard) {
     report.add_at(position, &shard.observer, MAIN, Some(&shard), MAP_OK);
 }
 
-fn input(sites: &[CandidateSite]) -> JudgeInput<'_> {
+pub(super) fn input(sites: &[CandidateSite]) -> JudgeInput<'_> {
     let header = header(vec![], 2);
     JudgeInput {
         plan: header.plan,
@@ -730,7 +741,7 @@ fn a_partial_selection_vetoes_every_observer() {
     }));
 }
 
-fn rule_shard(id: u8, declared: &Declared) -> Shard {
+pub(super) fn rule_shard(id: u8, declared: &Declared) -> Shard {
     existing_shard(id, declared, VerdictKind::Verified, vec![], vec![])
 }
 

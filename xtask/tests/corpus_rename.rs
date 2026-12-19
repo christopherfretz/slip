@@ -569,6 +569,7 @@ impl World {
             exempt: Vec::new(),
             tokens: result::Tokens::default(),
             unwitnessed_patterns: Vec::new(),
+            run_reasons: Vec::new(),
         };
         let res_id = st.publish_object(Object::Result, &res.to_bytes()).unwrap();
         let phase = |phase: Phase, started: u64, rss: u64| {
@@ -1062,7 +1063,7 @@ fn s6_5_expect_refused() {
     assert_eq!(c[0], "check coverage: ok (3 of 3 observers ok)");
     assert_eq!(
         c[1],
-        "check state: FAIL (state refused, expected verified or verified_with_residue)"
+        "check state: FAIL (state refused, expected verified, verified_with_residue or verified_by_outcome)"
     );
     for (line, name) in c[2..].iter().zip(["determinism", "accept", "build", "back"]) {
         assert_eq!(*line, format!("check {name}: not run (an earlier check failed)"));
