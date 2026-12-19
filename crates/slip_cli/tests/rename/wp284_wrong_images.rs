@@ -130,3 +130,21 @@ fn wp284_rename_control_is_accepted_by_outcome() {
     assert_eq!(out.code(), Some(0), "{out:?}");
     assert!(after.contains("void helper2(U)"), "{after}");
 }
+
+/// `status_of` (`spec/edits.md` §7.4 row 5): residue that is only a
+/// `mention` is not a reason a `verified_with_residue` result has, so a
+/// rename accepted by outcome whose only residue is a mention (a comment
+/// naming the old name) still exits 0 and is written (WP-284 review).
+#[test]
+fn wp284_rename_by_outcome_with_mention_residue_exits_0() {
+    let body = format!("{CALLEE_FLIP}// legacy::helper is kept for old callers\n");
+    let (out, _, after) = rename_helper("mention", &body, "helper2");
+    let lines: Vec<&str> = out.stdout.lines().collect();
+    assert!(lines.contains(&"state verified_by_outcome"), "{out:?}");
+    assert!(lines.iter().any(|l| l.starts_with("tier by_outcome: ")), "{out:?}");
+    let residue = lines.iter().find(|l| l.starts_with("residue: ")).expect("a residue line");
+    assert!(residue.ends_with("mentions 1"), "{out:?}");
+    assert!(residue.starts_with("residue: dependent 0, not_compiled 0, not_planned 0;"), "{out:?}");
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert!(after.contains("void helper2(U)"), "{after}");
+}
