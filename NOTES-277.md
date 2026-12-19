@@ -377,10 +377,12 @@ steps once (one rung), not once per reader.
 ## STATUS (next head)
 
 FROZEN at the commit that adds this line (the branch head; it changes
-nothing but this section). Code head 0de65e8e18. Checked on it: fmt, lint,
-clippy `-D warnings`, and the slice suite (slip_cli all binaries,
-slip_verify, slip_kiln, slip_model, slip_reduce, slip_refactor): 136 test
-binaries, 5895 passed, 0 failed, 50 ignored.
+nothing but this section). Code head 7f5e1d867d (the round-1 freeze fix).
+Checked on it: fmt, lint, clippy `-D warnings`, and the slice suite
+(slip_cli all binaries, slip_verify, slip_kiln, slip_model, slip_reduce,
+slip_refactor): 136 test binaries, 5906 passed, 0 failed, 50 ignored. Not
+run on the hub. For the error-limit-0 arm of 314d2e4e6 set
+`SLIP_FORCE_ERROR_LIMIT=0`; unset is the default limit.
 
 ## Where the counts are (summary JSON, forced runs only)
 
