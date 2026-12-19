@@ -377,9 +377,9 @@ steps once (one rung), not once per reader.
 ## STATUS (head after b073d1d95: obligation feedback, keyless using anchor)
 
 RESUMED (permanent stream). Code for all five items, unit tests and
-integration tests are committed and pass; hand mutants are RUNNING (table
-below, filled as they finish). Left: finish the mutants, then fmt, xtask
-lint, clippy -D warnings, the full suites, push, freeze, report.
+integration tests are committed and pass; mutants done (below). Running:
+fmt --check, xtask lint, clippy -D warnings, the full suites. Left: fix
+what they find, push, freeze, report.
 Order of the brief: (1c), (1b), (4), (2), (3).
 
 ### Done (code)
@@ -456,29 +456,64 @@ Order of the brief: (1c), (1b), (4), (2), (3).
   `wp277_a_using_declaration_whose_set_changed_is_still_refuted` (inv2).
 - The whole `wp277_` integration group (15 tests) passes.
 
-### Mutants so far (each at its call site; the test that fails)
+### Mutants (hand, one at a time, each at its call site; the test that fails)
 
-KILLED: accessor empty (slip_verify accessor test + both inv4 tests);
-`verdict_of` ignores the accessor (both inv4 tests); failing readers not
-rejected (both inv4 tests); no places on the rejection (both inv4 tests);
-no `spelling ... denotes_other` message (inv4 forced); `gate_points`
-unforced drops the places (publication unit test + inv4 unforced);
-`first_places` ignores spellings (blame + publication unit tests, inv4
-forced); `at_point` never `Blame::Spelling` (same); repairs (a)
-`blamed_from` not spelling (publication unit test, inv4 forced);
-`by_spelling` ignores error 0 (blame unit test); `readers_spelling` not
-counted (inv4 forced); outcome `spelling_obligation` renamed (inv4 forced);
-`anchor_piece` call site keeps the key (inv1 test).
-SURVIVED: `nomination_only` not cleared (a count only; no fixture with a
-nomination reader that also fails an obligation); `gate_points` forcing
-branch and the step-3 `blamed_from` (equivalent under the current flow:
-under forcing every place in an edit is taken by (a) first, and what (a)
-finds no open subject for, `gate_points` cannot pin either).
-Still running: (1b) helper clauses, (2)(3)(4) fields and the unforced
-fold error's call site. No fixture yields a forced site with no verdict
-after (1c), so the three `forced_reading` call sites have no end-to-end
-test (the helper is unit-tested); likewise no fixture fails only the
-unforced fold, so the `unforced_error` call site is untested end to end.
+(1c), KILLED:
+- accessor returns nothing (`migration_spelling_failures`):
+  slip_verify `wp277_each_reader_lists_the_obligations_it_failed`, and both
+  inv4 integration tests;
+- call site in `verdict_of` ignores the accessor: both inv4 tests;
+- failing readers not added to `rejected`: both inv4 tests;
+- `Rejection::spellings` left empty: both inv4 tests;
+- no `spelling <key> denotes_other` message: inv4 forced;
+- `gate_points` (unforced) drops the places:
+  `wp277_a_failed_spelling_obligation_steps_its_site_or_pins_its_edit`,
+  inv4 unforced;
+- `first_places` ignores spellings, and `at_point` never builds
+  `Blame::Spelling`: the blame and publication unit tests, inv4 forced;
+- repairs (a) `blamed_from` not `spelling`: publication unit test, inv4
+  forced;
+- `by_spelling` ignores error 0: blame unit test;
+- `readers_spelling` not counted: inv4 forced;
+- outcome `spelling_obligation` renamed: inv4 forced.
+
+(1c), SURVIVED:
+- `nomination_only` not cleared of spelling readers. It only feeds a
+  count, and no fixture has a nomination reader that also fails an
+  obligation.
+- `gate_points` forcing branch and the step-3 `blamed_from`. These are
+  equivalent mutants under the current flow: under forcing, (a) takes
+  every place an edit holds first, and what (a) finds no open subject for,
+  `gate_points` cannot pin either.
+
+(1b), KILLED:
+- `anchor_piece` call site keeps the key: inv1 test;
+- function clause dropped: inv1 test (b.cpp keyed by the template).
+
+(1b), SURVIVED:
+- "more than one target" dropped. Several targets imply a function in
+  every fixture (only functions overload); the clause covers a class
+  hidden by a same-named variable or enumerator, and no fixture has one.
+- role check dropped, and `Using` kind check dropped. Each is redundant
+  given the other in the fixtures: only a using-declarator row has a
+  `Using` as `enclosing`, and `using_named` is empty for other
+  declarations. The kind check keeps `using enum` keyed (its targets are
+  enumerators); no test reads obligation keys.
+
+(2)(3)(4), KILLED (`wp277_the_round_file_carries_the_forced_reading`):
+- `Forced::with` drops the reasons or the per-round counts;
+- `forced_json` drops `refusals_by_rung`, `frozen_with_forced_left`,
+  `no_verdict_reasons` or `readers_blamed_from_spelling` (the last also
+  fails inv4 forced and inv2);
+- the round file drops `unforced_fold_error`.
+
+(2)(3), SURVIVED or not run, with no end-to-end fixture:
+- `unforced_error` not set at its call site (the unforced fold's `Err`
+  arm). No fixture fails only the unforced fold.
+- the three `forced_reading` call sites and `verdict_of`'s `reasons`. After
+  (1c), no fixture leaves a forced site with no verdict (the hub run does).
+  These were not run as mutants because no test reaches them; the helpers
+  are unit-tested.
 
 ### Open point: (1c) also rejects on candidate-only slots
 
