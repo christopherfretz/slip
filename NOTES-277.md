@@ -376,10 +376,10 @@ steps once (one rung), not once per reader.
 
 ## STATUS (head after b073d1d95: obligation feedback, keyless using anchor)
 
-PAUSED (second pause: the package is parked, last in the order) at the
-latest "WIP WP-277 (paused)" commit. Code for all five items is written and
-the `slip` binary builds; four unit tests written but not yet compiled;
-no integration tests, no mutants; fmt only (no lint, clippy or suites).
+RESUMED (permanent stream). Code for all five items, unit tests and
+integration tests are committed and pass; hand mutants are RUNNING (table
+below, filled as they finish). Left: finish the mutants, then fmt, xtask
+lint, clippy -D warnings, the full suites, push, freeze, report.
 Order of the brief: (1c), (1b), (4), (2), (3).
 
 ### Done (code)
@@ -418,79 +418,84 @@ Order of the brief: (1c), (1b), (4), (2), (3).
 - **(3)** `RoundSummary::unforced_error`: round file `unforced_fold_error`
   (present only on error), summary rounds `unforced_fold_error` (null).
 
-### Fixture results so far (local scratch fixtures, not in the repo)
+### Fixtures (local scratch, not in the repo) and what they showed
 
-- inv1 with (1c) only (1b disabled by a temporary switch, since removed):
-  forced: r1 site `divergent` refuted, `blamed_from: spelling` (b.cpp),
-  step 1; r2 both readers parse-fail at the kept `::legacy::hash_value`,
-  step 2; r3 judge path, its image rejects both readers by spelling, 3 pins;
-  r4 accepted. Final harness verify: verified 2, run_wide_failure false.
-  Unforced: r1 judge image rejected by spelling, 3 pins; r2 accepted, final
-  verify verified. => (1c) closes the loop on both paths (site pinned).
-- inv1 with (1b): forced AND unforced, 1 round, accepted,
-  `using ::acme::hash_value;` written (site moved), final verify verified
-  (3 obligations, none failed).
-- inv2 with (1b): forced: r1 the `found_split` site refuted by finding
-  `changed 7e8436af..` on a.cpp = unit `legacy::detail::get_hashable_data`
-  (the template holding the using-declaration and the call; its digest
-  differs because the call `hash_value(value)` no longer finds the APInt
-  overload that stayed in `legacy`); step 1, r2 step 2, r3 refused
-  (`at_step_2:found_split`, 2 pins), r4 accepted, verified. Unforced:
-  refuses `found_split`, pins 2, accepted, verified. Same as before (1b).
-  => what still catches a changed using-declaration set is verify's digest
-  comparison of the unit that uses the set (`changed` finding), not the
-  spelling obligation.
-- inv3 (for a permanent (1c) test that (1b) does not dissolve): the same
-  divergence with no using-declaration: `extra.h` declares
-  `legacy::pick(int)`; `pick.h` declares `pick(long)` and a template whose
-  body calls `legacy::pick(1)`; a.cpp includes extra.h then pick.h, b.cpp
-  only pick.h (each reader's anchor key differs). clang accepts both. Its
-  run was stopped by the pause: NOT yet seen through slip.
+- inv1 (using-declaration of an overload set, every overload moves) with
+  (1c) only (1b disabled by a temporary switch, since removed): forced, the
+  site is refuted `blamed_from: spelling`, steps down and is pinned, the
+  final round is accepted and the final verify verifies; unforced, the
+  judge's image is rejected by spelling, pinned, then accepted. With (1b):
+  one round, `using ::acme::hash_value;` written, final verify verifies.
+- inv2 (the twin: the `APInt` overload read-only, so the set splits): with
+  (1b) the `found_split` site is still refuted by finding `changed` on the
+  unit `legacy::detail::get_hashable_data` (the template holding the
+  using-declaration); stepped, refused, pinned, final verify verifies.
+- inv3 (no definitions): the overloads stay (`declared_only`), no
+  divergence; useless. inv4 = inv3 with the definitions in a.cpp: the
+  qualified call `legacy::pick(1)` resolves to `pick(int)` in a.cpp and
+  `pick(long)` in b.cpp, both move: (1c) refutes the forced site
+  (`spelling_obligation`), steps, refuses, pins, final verify verifies;
+  unforced: round 1 rejects both readers and pins, round 2 accepted.
 
-### Tests written (not yet compiled or run)
+### Tests (all pass)
 
 - slip_verify tests/run/migration.rs
   `wp277_each_reader_lists_the_obligations_it_failed` (accessor).
-- blame.rs `wp277_a_failed_spelling_obligation_blames_the_site_it_falls_in`.
-- publication.rs
+- slip_cli lib: blame.rs
+  `wp277_a_failed_spelling_obligation_blames_the_site_it_falls_in`;
+  publication.rs
   `wp277_a_failed_spelling_obligation_steps_its_site_or_pins_its_edit`,
-  `wp277_a_no_verdict_site_lists_its_readers_reasons`.
+  `wp277_a_no_verdict_site_lists_its_readers_reasons`; migrate_run.rs
+  `wp277_the_round_file_carries_the_forced_reading` ((2)(3)(4) fields).
+- slip_cli migrate_run (wp277_forced.rs, helper `harness_run`: migrate run
+  with `--declared`, then the final verify as the harness runs it):
+  `wp277_a_failed_spelling_obligation_refutes_its_forced_site` (inv4
+  forced), `wp277_a_failed_spelling_obligation_pins_an_unforced_edit` (inv4
+  unforced), `wp277_a_using_declaration_of_an_overload_set_is_spelled_without_a_key`
+  (inv1, forced and unforced),
+  `wp277_a_using_declaration_whose_set_changed_is_still_refuted` (inv2).
+- The whole `wp277_` integration group (15 tests) passes.
 
-### Next concrete steps
+### Mutants so far (each at its call site; the test that fails)
 
-1. Run inv3 forced/unforced (fixture script: migrate run with `--declared`,
-   then parse into a clean store + overlay + `slip verify` rounds 1, 2 with
-   `--harness-selection`). If inv3 does not diverge, find another
-   no-using shape whose readers key the anchor differently.
-2. Integration tests in `crates/slip_cli/tests/migrate_run/wp277_forced.rs`:
-   a helper = `run_units_in` + `--declared` + an optional `--readonly`
-   dir, then the final verify (cf. `s2_linkage_identity.rs`
-   `run_verify_report`, `wp343_publish_overlay`). Tests: inv3 forced and
-   unforced ((1c): `blamed_from: spelling` / pins, final verify
-   run_wide_failure false); inv1 forced ((1b): 1 round, site moved, no
-   failed obligation); inv2 forced (refuted by `changed`, final verified);
-   round-file fields (4)(2)(3) asserted on a round-N.json (`--rounds-dir`).
-3. Compile and run the unit tests above.
-4. Mutants (hand, apply/run/revert): accessor returns empty; `verdict_of`
-   ignores spellings; `first_places` ignores spellings; `gate_points`
-   drops spellings (unforced); `names_overload_set` false; function clause
-   dropped (inv1 forced should then fail: b.cpp keyed); round-file fields
-   dropped.
-5. (1b) handback: Kiln records a using-declaration's targets as its
-   shadows: `Ast::using_shadows(u)` / `Ast::using_named(u)` (target,
-   shadow, hider) at the Kiln pin (kiln_ast ast.rs), the `Using` being the
-   using-declarator row's `enclosing` (slip reads it in
-   `survey_owned_refs.rs` `record_using`; spec/migrate.md kind 29
-   `owned_refs`). The written-ref row itself (`WrittenRef`) carries one
-   `entity` (the first target this reader saw), no target list.
-6. fmt, xtask lint, clippy -D warnings, suites (slip_cli all, slip_verify,
-   slip_kiln, slip_model, slip_reduce, slip_refactor, slip_digest), push,
-   freeze, report.
+KILLED: accessor empty (slip_verify accessor test + both inv4 tests);
+`verdict_of` ignores the accessor (both inv4 tests); failing readers not
+rejected (both inv4 tests); no places on the rejection (both inv4 tests);
+no `spelling ... denotes_other` message (inv4 forced); `gate_points`
+unforced drops the places (publication unit test + inv4 unforced);
+`first_places` ignores spellings (blame + publication unit tests, inv4
+forced); `at_point` never `Blame::Spelling` (same); repairs (a)
+`blamed_from` not spelling (publication unit test, inv4 forced);
+`by_spelling` ignores error 0 (blame unit test); `readers_spelling` not
+counted (inv4 forced); outcome `spelling_obligation` renamed (inv4 forced);
+`anchor_piece` call site keeps the key (inv1 test).
+SURVIVED: `nomination_only` not cleared (a count only; no fixture with a
+nomination reader that also fails an obligation); `gate_points` forcing
+branch and the step-3 `blamed_from` (equivalent under the current flow:
+under forcing every place in an edit is taken by (a) first, and what (a)
+finds no open subject for, `gate_points` cannot pin either).
+Still running: (1b) helper clauses, (2)(3)(4) fields and the unforced
+fold error's call site. No fixture yields a forced site with no verdict
+after (1c), so the three `forced_reading` call sites have no end-to-end
+test (the helper is unit-tested); likewise no fixture fails only the
+unforced fold, so the `unforced_error` call site is untested end to end.
 
-Open question for the coordinator: (1c) rejects on candidate-only slot
-failures too (the final verify fails the run on them); before, D-1 left
-those to its site answers. On inv1 unforced this turns the judge's
-confirmed join into 3 pins. Expect unforced-path numbers to move on the hub.
+### Open point: (1c) also rejects on candidate-only slots
+
+`verdict_of` rejects every reader whose section failed any obligation, as
+the final verify's `run_wide_failure` counts them all. Unforced numbers
+move in two cases: (i) a failed obligation in an ordinary slot (before:
+the reader was unverified with reason `spelling`, no repair; now rejected
+and pinned); (ii) a divergent site where readers bind the written name to
+different declarations: each reader's obligation is keyed by what it saw,
+so each fails the other reader's candidate-only slot even when D-1
+confirms the site (before: accepted in the loop, then failed by the final
+verify; now rejected and pinned until the name stays). Case (ii) pins
+correct edits (inv4: both overloads move and `acme::pick(1)` resolves per
+reader as before). Consistent with the acceptance as it stands; the
+better fix is in what the obligation keys (an overload-set name keyless,
+as (1b) does for using-declarations) or in the final verify reading D-1's
+answer for candidate-only slots: a coordinator decision.
 
 ## STATUS (previous head, b073d1d95)
 
