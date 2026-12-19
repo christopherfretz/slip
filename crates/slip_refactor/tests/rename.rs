@@ -3839,8 +3839,8 @@ fn wp294_new_name_beside_the_token_differs() {
 /// A row of the token's entry binds an entity no rule renames (`V::k`,
 /// which was always named `k`): the name is written as spelled and the
 /// pattern differs, beside the specialisations that differ. Mutant "no
-/// row check" (or "a row passes when its entity is named `now`"): the
-/// pattern compares equal.
+/// row check": the pattern compares equal. (A wrong post-image here moves
+/// no byte before a token, so the tokens stay where they are.)
 #[test]
 fn wp294_a_row_binding_another_entity_leaves_the_pattern_changed() {
     let text = format!(
@@ -3868,27 +3868,21 @@ fn wp294_a_row_binding_another_entity_leaves_the_pattern_changed() {
 #[test]
 fn wp294_two_tokens_one_wrong_differs() {
     let text = format!(
-        "{WP294_CLASSES}struct W : S {{}};\ntemplate <class T, class U> int call(T, U) {{ return T::f(1) + U::f(2); }}\n}}\nint w() {{ return n::call(n::S(), n::W()); }}\n"
+        "{WP294_CLASSES}struct W : S {{ static int z(int) {{ return 4; }} }};\ntemplate <class T, class U> int call(T, U) {{ return T::f(1) + U::f(2); }}\n}}\nint w() {{ return n::call(n::S(), n::W()); }}\n"
     );
     let files: [(&str, &[u8]); 1] = [("main.cpp", text.as_bytes())];
     let target = ["n", "S", "f"];
     let r = end_to_end("wp294-two", &files, &["main.cpp"], &target, "k", &right);
     assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
     assert_eq!(r.edits.len(), 3, "{r:?}");
-    // `W` gets a `k` of its own: `U::k` binds it, `T::k` still binds `S::k`.
-    let wrong = |post: &mut Image| {
-        edit_back(
-            post,
-            "main.cpp",
-            "struct W : S {};",
-            "struct W : S { static int k(int) { return 4; } };",
-        );
-    };
+    // `W`'s `z` becomes a `k` of its own, and no byte moves, so the tokens
+    // stay where they are: `U::k` binds `W::k`, `T::k` still binds `S::k`.
+    let wrong = |post: &mut Image| edit_back(post, "main.cpp", "int z(int)", "int k(int)");
     let r = end_to_end("wp294-two-wrong", &files, &["main.cpp"], &target, "k", &wrong);
     assert!(
-        r.differences
-            .iter()
-            .any(|d| d.starts_with("main.cpp: changed template <class, class> int n::call(")),
+        r.differences.iter().any(|d| {
+            d == "main.cpp: changed template <class, class> int n::call(type-parameter-0-0, type-parameter-0-1)"
+        }),
         "{r:?}"
     );
 }
