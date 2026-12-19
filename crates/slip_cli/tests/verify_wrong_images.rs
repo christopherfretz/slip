@@ -99,6 +99,8 @@ mod proc;
 mod wp284;
 #[path = "verify_wrong_images/wp285.rs"]
 mod wp285;
+#[path = "verify_wrong_images/zz_wp285_probes.rs"]
+mod zz_wp285_probes;
 #[path = "verify_wrong_images/wp291.rs"]
 mod wp291;
 
