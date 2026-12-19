@@ -4112,3 +4112,133 @@ mod proc;
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+// ===========================================================================
+// WP-285 C2: without a namespace rule each mark is exactly the name, on both
+// sides. A hand-built edit set whose spelled piece (post) or edited range
+// (pre) also holds a qualifier or an elaborated-type keyword keeps the claim
+// from holding: the holder is `changed`. Each wrong image has its right twin.
+// ===========================================================================
+
+/// The rename of the entity `display` of observer `o` to `to`, as the
+/// declaration states it (post name to pre name, the key's own parent and
+/// discriminator), and no namespace rule.
+fn wp285_rename_declared(o: &Observer, display: &str, to: &str) -> Declared {
+    let k = Fx::parse_pre(o, |unit, subject| {
+        with_input(unit, subject, |input| {
+            let mut keys = Keys::new(input);
+            input
+                .ast
+                .decls
+                .ids()
+                .find(|&d| slip_digest::display_name(input.ast, d) == display)
+                .and_then(|d| keys.key(keys.entity(d)).ok())
+                .unwrap_or_else(|| panic!("wp285_rename_declared: no key of `{display}`"))
+        })
+        .unwrap()
+    });
+    let rule = Rule {
+        parent: k.parent,
+        kind: k.kind,
+        name: Name::Identifier(to.as_bytes().to_vec()),
+        disc: k.disc,
+        to_parent: k.parent,
+        to_name: k.name,
+    };
+    Declared::new(vec![rule], vec![], vec![], vec![]).unwrap()
+}
+
+/// Verifies the overlay of `edits` on `a.cpp` of `fx` under `declared`.
+fn wp285_verify(
+    fx: &Fx,
+    o: &Observer,
+    key: Digest,
+    edits: Vec<(&str, usize, Vec<TestPiece>)>,
+    declared: Declared,
+) -> Shard {
+    let (ov, ov_id) = fx.build_overlay(&[("a.cpp", edits)], vec![key]);
+    assert!(!markable_edits_from_overlay(&ov).is_empty(), "the overlay has a markable span");
+    fx.verify_overlay(o, ov_id, &ov, declared).0
+}
+
+const WP285_ASSERT: &str = "\
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+";
+
+#[test]
+fn wp285_c2_a_qualifier_in_the_post_mark_is_changed() {
+    let src = format!("{WP285_ASSERT}int zz();\nvoid check() {{ ASSERT(zz() == 0); }}\n");
+    let fx = Fx::new("wp285-c2-post-qualifier", &[("a.cpp", &src)]);
+    let o = fx.observer("a.cpp", &[], 0);
+    fx.map_and_publish(&o);
+    let key = fx.pre_key(&o, "zz()");
+    let decl = || wp285_rename_declared(&o, "zz()", "yy");
+    let right =
+        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
+    assert_verified_with_strings("post-qualifier right", &right);
+    let wrong = wp285_verify(
+        &fx,
+        &o,
+        key,
+        vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "::yy"))],
+        decl(),
+    );
+    assert_mismatch_changed("post-qualifier wrong", &wrong);
+}
+
+/// C2 (pre side) and the coordinator's decision on qualified names. The
+/// rename's own edit of `::zz` edits the name alone: the pre claim needs
+/// the whole written range, so it fails closed, counted apart
+/// (`verify.strings.qualified_name`). An edit that takes the qualifier
+/// with the name (`::zz` to `yy`) has the whole range, but its pre mark is
+/// not exactly the name: the literal loses `::`, and the holder is
+/// `changed` (no qualified-name count: the claim's range is not a name).
+#[test]
+fn wp285_c2_a_qualifier_in_the_pre_mark_is_changed() {
+    let src = format!("{WP285_ASSERT}int zz();\nvoid check() {{ ASSERT(::zz() == 0); }}\n");
+    let fx = Fx::new("wp285-c2-pre-qualifier", &[("a.cpp", &src)]);
+    let o = fx.observer("a.cpp", &[], 0);
+    fx.map_and_publish(&o);
+    let key = fx.pre_key(&o, "zz()");
+    let decl = || wp285_rename_declared(&o, "zz()", "yy");
+    let qualified = |s: &Shard| {
+        s.counters.iter().find(|c| c.name == "verify.strings.qualified_name").map(|c| c.value)
+    };
+    let name_only =
+        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
+    assert_mismatch_changed("pre-qualifier name only", &name_only);
+    assert_eq!(qualified(&name_only), Some(1), "{:?}", name_only.counters);
+    let wrong = wp285_verify(
+        &fx,
+        &o,
+        key,
+        vec![("zz", 0, lit("yy")), ("::zz", 0, spelled(0, "yy"))],
+        decl(),
+    );
+    assert_mismatch_changed("pre-qualifier wrong", &wrong);
+    assert_eq!(qualified(&wrong), None, "{:?}", wrong.counters);
+}
+
+#[test]
+fn wp285_c2_an_elaborated_keyword_in_the_post_mark_is_changed() {
+    let src = format!(
+        "{WP285_ASSERT}struct zz {{ int a; }};\nvoid check() {{ ASSERT(sizeof(zz) == 4); }}\n"
+    );
+    let fx = Fx::new("wp285-c2-post-struct", &[("a.cpp", &src)]);
+    let o = fx.observer("a.cpp", &[], 0);
+    fx.map_and_publish(&o);
+    let key = fx.pre_key(&o, "zz");
+    let decl = || wp285_rename_declared(&o, "zz", "yy");
+    let right =
+        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
+    assert_verified_with_strings("post-struct right", &right);
+    let wrong = wp285_verify(
+        &fx,
+        &o,
+        key,
+        vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "struct yy"))],
+        decl(),
+    );
+    assert_mismatch_changed("post-struct wrong", &wrong);
+}

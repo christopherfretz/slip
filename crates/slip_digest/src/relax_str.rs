@@ -54,8 +54,8 @@ pub enum RelaxSide {
 /// One markable edit for G-str (`m4-trusted-base-gaps.md` §4.2; WP-188: claim
 /// kind 1 — spelled obligations only).
 ///
-/// Derived from an `OVLY` v2 [`Overlay`] when the declaration has a namespace
-/// rule: a span with a non-empty pre range (`pre_lo < pre_hi`) whose post range
+/// Derived from an `OVLY` v2 [`Overlay`], with or without a namespace rule
+/// (WP-285): a span with a non-empty pre range (`pre_lo < pre_hi`) whose post range
 /// `[post_lo, post_hi)` is **exact**ly the range of one spelled obligation
 /// `(file, lo, hi, key)`, and no second obligation at that range.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,8 +96,10 @@ impl MarkableEdit {
 /// only, WP-188).
 ///
 /// Returns an empty list for a version 1 overlay (`!overlay.has_spans()`).
-/// Callers must pass an empty list whenever the declaration has no namespace
-/// rule (`m4-trusted-base-gaps.md` §4.2, §5.1).
+/// The caller contract (`m4-trusted-base-gaps.md` §4.2, §5.1; WP-285): the
+/// list is the same whatever the rules. Without a namespace rule the caller
+/// also requires each claim's range to be exactly one name on both sides
+/// (`spelling::exact_name_claims`) and discharges no failed attempt.
 pub fn markable_edits_from_overlay(overlay: &Overlay) -> Vec<MarkableEdit> {
     if !overlay.has_spans() {
         return Vec::new();
