@@ -7,9 +7,11 @@
 //! `slip map --transform` runs the transform once per observer, `slip
 //! reduce` joins the claims, `slip check` applies them to the overlay and
 //! verifies, and `slip apply --patch` writes the patch. With `--build` the
-//! patch is applied to a copy of the corpus, the target's test binaries and
-//! closure targets are built with clang and run, and each test is compared
-//! with the baseline of `corpus target run` (its cache, or built here).
+//! patch of a set the check verified is applied to a copy of the corpus,
+//! the target's test binaries and closure targets are built with clang and
+//! run, and each test is compared with the baseline of `corpus target run`
+//! (its cache, or built here). A set in any other state is built only with
+//! `--build-unverified`, and every build line names the check's state.
 //!
 //! The transform's times are not counters (`docs/wp/WP-093.md` rule 2): the
 //! workers write them, one line per job, under `SLIP_TRANSFORM_TIMES`, and
@@ -41,7 +43,7 @@ use crate::slip_run;
 
 pub const USAGE: &str = "\
 usage: cargo xtask corpus script <target> --transform <file.cpp> [--transform-arg <option>]...
-               [--build] [--keep] [-j <n>] [--worker-jobs <n>] [--slip <path>]
+               [--build [--build-unverified]] [--keep] [-j <n>] [--worker-jobs <n>] [--slip <path>]
                [--test-timeout <seconds>] [--fresh-baseline] [--work <dir>]";
 
 /// The environment variable the workers write their times under
@@ -60,6 +62,9 @@ pub struct Options {
     pub transform: PathBuf,
     pub transform_args: Vec<String>,
     pub build: bool,
+    /// `--build-unverified`: with `--build`, build a patch whose set the
+    /// check did not verify too.
+    pub build_unverified: bool,
     pub keep: bool,
     pub jobs: Option<usize>,
     pub worker_jobs: Option<usize>,
@@ -88,6 +93,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--transform" if transform.is_none() => transform = Some(PathBuf::from(value()?)),
             "--transform-arg" => o.transform_args.push(value()?),
             "--build" if !o.build => o.build = true,
+            "--build-unverified" if !o.build_unverified => o.build_unverified = true,
             "--keep" if !o.keep => o.keep = true,
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "-j" if o.jobs.is_none() => o.jobs = Some(size(arg, &value()?)?),
@@ -99,8 +105,10 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--test-timeout" if o.test_timeout.is_none() => {
                 o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
-            "--transform" | "--build" | "--keep" | "--fresh-baseline" | "-j" | "--worker-jobs"
-            | "--slip" | "--work" | "--test-timeout" => return Err(format!("{arg} given twice")),
+            "--transform" | "--build" | "--build-unverified" | "--keep" | "--fresh-baseline"
+            | "-j" | "--worker-jobs" | "--slip" | "--work" | "--test-timeout" => {
+                return Err(format!("{arg} given twice"));
+            }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
             a if o.target.is_empty() => a.clone_into(&mut o.target),
             a => return Err(format!("unexpected argument `{a}`")),
@@ -108,6 +116,9 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     }
     if o.target.is_empty() {
         return Err("missing target".to_owned());
+    }
+    if o.build_unverified && !o.build {
+        return Err("--build-unverified needs --build".to_owned());
     }
     o.transform = transform.ok_or("`--transform <file.cpp>` is required")?;
     Ok(o)
@@ -509,6 +520,8 @@ fn select(
 /// result document's fields.
 struct Staged {
     patch: Option<PathBuf>,
+    /// The `state` line of `check`.
+    state: String,
     verified: bool,
     fields: Vec<(&'static str, Value)>,
 }
@@ -695,7 +708,60 @@ fn stages(
             ]),
         ),
     ];
-    Ok(Staged { patch: patch_file, verified: state == "verified", fields })
+    Ok(Staged { patch: patch_file, verified: state == "verified", state, fields })
+}
+
+/// The line of one binary or closure target built from a patch of a set
+/// in the check's `state`.
+pub fn build_line(state: &str, name: &str, ok: bool, wall_ns: u64) -> String {
+    format!(
+        "transformed ({state} patch): {name} build {} in {:.0}s",
+        if ok { "ok" } else { "FAILED" },
+        secs(wall_ns)
+    )
+}
+
+/// The `--build` step: `build` (the patch applied, built, run and
+/// compared) is called only when there is a clean baseline and a patch,
+/// and the check's `state` is `verified` or `--build-unverified` was
+/// given; else a line says why nothing was built. `None` when nothing was
+/// built.
+fn build_step(
+    o: &Options,
+    state: &str,
+    baseline: Option<&Baseline>,
+    patch: Option<&Path>,
+    out: &mut dyn Write,
+    build: impl FnOnce(&Baseline, &Path, &str, &mut dyn Write) -> Result<(bool, Value), String>,
+) -> Result<Option<(bool, Value)>, String> {
+    match (baseline, patch) {
+        (Some(_), Some(_)) if state != "verified" && !o.build_unverified => {
+            say(
+                out,
+                &format!(
+                    "build: the check's state is {state}, not verified: not built \
+                     (--build-unverified builds it)"
+                ),
+            );
+            Ok(None)
+        }
+        (Some(b), Some(patch)) if b.clean => {
+            say(out, &format!("build of a {state} patch"));
+            build(b, patch, state, out).map(Some)
+        }
+        (Some(b), Some(_)) => {
+            say(out, &format!("build: the baseline ({}) is not clean: not compared", b.source));
+            Ok(None)
+        }
+        (Some(_), None) => {
+            say(out, "build: no patch: nothing to build");
+            Ok(None)
+        }
+        (None, _) => {
+            say(out, "build: the target has no tests: nothing to build");
+            Ok(None)
+        }
+    }
 }
 
 /// With `--build`: the patch applied to a copy of the corpus, the test
@@ -707,6 +773,7 @@ fn build_and_compare(
     after: &Side,
     baseline: &Baseline,
     patch: &Path,
+    state: &str,
     out: &mut dyn Write,
 ) -> Result<(bool, Value), String> {
     say(out, &format!("transformed: copying and applying {}", patch.display()));
@@ -723,16 +790,12 @@ fn build_and_compare(
         let built = crun.build(after, &cl.name, &cl.units)?;
         let mut row = vec![
             ("name", Value::Str(cl.name.clone())),
+            ("state", Value::Str(state.to_owned())),
             ("built", Value::Bool(built.ok)),
             ("build_wall_s", Value::Float(secs(built.measured.wall_ns))),
             ("failed_recipes", u64_val(built.failures.len() as u64)),
         ];
-        let mut line = format!(
-            "transformed: {} build {} in {:.0}s",
-            cl.name,
-            if built.ok { "ok" } else { "FAILED" },
-            secs(built.measured.wall_ns)
-        );
+        let mut line = build_line(state, &cl.name, built.ok, built.measured.wall_ns);
         if built.ok {
             let r = crun.run_tests(after, &cl.name, &layout.build.join(&cl.binary), 1)?;
             let tests = r.tests.clone().unwrap_or_default();
@@ -788,18 +851,11 @@ fn build_and_compare(
         let cl = &x.closure;
         say(out, &format!("transformed: building {}", cl.name));
         let built = crun.build(after, &cl.name, &cl.units)?;
-        say(
-            out,
-            &format!(
-                "transformed: {} build {} in {:.0}s",
-                cl.name,
-                if built.ok { "ok" } else { "FAILED" },
-                secs(built.measured.wall_ns)
-            ),
-        );
+        say(out, &build_line(state, &cl.name, built.ok, built.measured.wall_ns));
         ok &= built.ok;
         rows.push(obj(vec![
             ("name", Value::Str(cl.name.clone())),
+            ("state", Value::Str(state.to_owned())),
             ("built", Value::Bool(built.ok)),
             ("build_wall_s", Value::Float(secs(built.measured.wall_ns))),
         ]));
@@ -884,23 +940,15 @@ pub fn run(
     fields.extend(staged.fields.iter().cloned());
     let mut passed = staged.verified;
     if o.build {
-        let built = match (&sel.baseline, &staged.patch) {
-            (Some(b), Some(patch)) if b.clean => {
-                Some(build_and_compare(&crun, &after, b, patch, out).map_err(Failure::Error)?)
-            }
-            (Some(b), Some(_)) => {
-                say(out, &format!("build: the baseline ({}) is not clean: not compared", b.source));
-                None
-            }
-            (Some(_), None) => {
-                say(out, "build: no patch: nothing to build");
-                None
-            }
-            (None, _) => {
-                say(out, "build: the target has no tests: nothing to build");
-                None
-            }
-        };
+        let built = build_step(
+            o,
+            &staged.state,
+            sel.baseline.as_ref(),
+            staged.patch.as_deref(),
+            out,
+            |b, patch, state, out| build_and_compare(&crun, &after, b, patch, state, out),
+        )
+        .map_err(Failure::Error)?;
         if let Some((ok, rows)) = built {
             passed &= ok;
             fields.push(("build", rows));
@@ -937,6 +985,66 @@ mod tests {
         assert!(a(&["--transform", "t.cpp"]).unwrap_err().contains("missing target"));
         assert!(a(&["s", "--transform", "a", "--transform", "b"]).unwrap_err().contains("twice"));
         assert!(a(&["s", "--transform", "a", "-j", "0"]).unwrap_err().contains("positive"));
+        let o = a(&["s", "--transform", "a", "--build", "--build-unverified"]).unwrap();
+        assert!(o.build && o.build_unverified);
+        assert!(!a(&["s", "--transform", "a", "--build"]).unwrap().build_unverified);
+        let e = a(&["s", "--transform", "a", "--build-unverified"]).unwrap_err();
+        assert!(e.contains("needs --build"), "{e}");
+    }
+
+    /// `--build` with the check's `state`, a clean baseline and a patch:
+    /// the lines printed and whether the build ran.
+    fn build_with(state: &str, build_unverified: bool) -> (String, bool) {
+        let o = Options { build: true, build_unverified, ..Options::default() };
+        let baseline =
+            Baseline { bins: Vec::new(), extras: Vec::new(), clean: true, source: "cached" };
+        let mut out = Vec::new();
+        let mut called = false;
+        let built = build_step(
+            &o,
+            state,
+            Some(&baseline),
+            Some(Path::new("transform.patch")),
+            &mut out,
+            |_, _, state, out| {
+                called = true;
+                say(out, &build_line(state, "SupportTests", true, 2_000_000_000));
+                Ok((true, Value::Array(Vec::new())))
+            },
+        )
+        .unwrap();
+        assert_eq!(built.is_some(), called);
+        (String::from_utf8(out).unwrap(), called)
+    }
+
+    /// A transform that fails in one observer while another claims edits
+    /// gives a set the check reports `verified_with_residue` (`slip_cli`'s
+    /// `transform_map.rs`, `wp092_a_failed_run_beside_edits_is_residue`),
+    /// and `apply --patch` with this command's `--allow-*` flags writes its
+    /// patch. `--build` does not build it, and says why; with
+    /// `--build-unverified` it does, and every build line names the state.
+    #[test]
+    fn only_a_verified_set_is_built_unless_asked() {
+        let (lines, called) = build_with("verified_with_residue", false);
+        assert!(!called, "{lines}");
+        assert!(!lines.contains("build ok"), "{lines}");
+        assert_eq!(
+            lines,
+            "build: the check's state is verified_with_residue, not verified: not built \
+             (--build-unverified builds it)\n"
+        );
+        let (lines, called) = build_with("verified_with_residue", true);
+        assert!(called, "{lines}");
+        assert_eq!(
+            lines,
+            "build of a verified_with_residue patch\ntransformed (verified_with_residue patch): \
+             SupportTests build ok in 2s\n"
+        );
+        let (lines, called) = build_with("verified", false);
+        assert!(called, "{lines}");
+        assert!(lines.contains("transformed (verified patch): SupportTests build ok"), "{lines}");
+        let (lines, called) = build_with("not_verified", false);
+        assert!(!called && lines.contains("state is not_verified"), "{lines}");
     }
 
     #[test]
