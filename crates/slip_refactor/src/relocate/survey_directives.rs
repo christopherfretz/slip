@@ -226,17 +226,29 @@ impl ReachAcc {
 struct PriorMembers {
     keyed: Vec<(Loc, Digest)>,
     earliest_unkeyed: Option<Loc>,
+    /// WP-266: the last keyless member, for [`NamespacePriorMembers::after`].
+    latest_unkeyed: Option<Loc>,
 }
 
 impl PriorMembers {
     fn record(&mut self, sm: &SourceManager, loc: Loc, key: Option<Digest>) {
         if let Some(key) = key {
             self.keyed.push((loc, key));
-        } else if loc.is_valid()
-            && self.earliest_unkeyed.is_none_or(|first| unit_order(sm, loc, first).is_lt())
-        {
-            self.earliest_unkeyed = Some(loc);
+        } else if loc.is_valid() {
+            if self.earliest_unkeyed.is_none_or(|first| unit_order(sm, loc, first).is_lt()) {
+                self.earliest_unkeyed = Some(loc);
+            }
+            if self.latest_unkeyed.is_none_or(|last| unit_order(sm, last, loc).is_lt()) {
+                self.latest_unkeyed = Some(loc);
+            }
         }
+    }
+
+    /// The keyed members declared after `loc`, and whether a keyless one is.
+    fn after<'a>(&'a self, sm: &SourceManager, loc: Loc) -> (&'a [(Loc, Digest)], bool) {
+        let cut = self.keyed.partition_point(|(mloc, _)| unit_order(sm, *mloc, loc).is_le());
+        let unkeyed = self.latest_unkeyed.is_some_and(|last| unit_order(sm, loc, last).is_lt());
+        (&self.keyed[cut..], unkeyed)
     }
 
     fn sort(&mut self, sm: &SourceManager) {
@@ -263,6 +275,28 @@ impl PriorMembers {
 struct NamespacePriorMembers {
     direct: PriorMembers,
     nested: PriorMembers,
+}
+
+impl NamespacePriorMembers {
+    /// WP-266: the first eight distinct keys, in translation-unit order, of the
+    /// members in or below the namespace declared after `loc` (ascending), whether
+    /// there are more, and whether a keyless one is declared after it.
+    fn after(&self, sm: &SourceManager, loc: Loc) -> (Vec<Digest>, bool, bool) {
+        let (direct, direct_unkeyed) = self.direct.after(sm, loc);
+        let (nested, nested_unkeyed) = self.nested.after(sm, loc);
+        let mut later: Vec<(Loc, Digest)> = direct.iter().chain(nested).copied().collect();
+        later.sort_by(|(a, ka), (b, kb)| unit_order(sm, *a, *b).then_with(|| ka.cmp(kb)));
+        let mut keys = BTreeSet::new();
+        let mut has_more = false;
+        for (_, key) in later {
+            if keys.len() == DIRECTIVE_BEFORE_SAMPLE_MAX && !keys.contains(&key) {
+                has_more = true;
+                break;
+            }
+            keys.insert(key);
+        }
+        (keys.into_iter().collect(), has_more, direct_unkeyed || nested_unkeyed)
+    }
 }
 
 /// # Errors
@@ -684,6 +718,7 @@ pub(super) fn collect(
         let (before_sample, has_more_before, before_unkeyed) = prior.direct.before(sm, loc);
         let (before_nested_sample, has_more_before_nested, before_nested_unkeyed) =
             prior.nested.before(sm, loc);
+        let (after_sample, has_more_after, after_unkeyed) = prior.after(sm, loc);
 
         dirs_by_file.entry(file).or_default().entry((file_offset, unit_pos)).or_insert(
             DirectiveEntry {
@@ -700,6 +735,9 @@ pub(super) fn collect(
                 has_more_before_nested,
                 before_nested_unkeyed,
                 witnesses,
+                after_sample,
+                has_more_after,
+                after_unkeyed,
             },
         );
     }

@@ -1992,7 +1992,63 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   sites=… TAB classes=<a>,<b>` per pinned key, by key (WP-295), then a line
   `macro TAB <name> TAB sites=<n> TAB pin_none=<n> TAB reasons=<a>,<b>` per
   macro whose name a refused site's `macro` carries, by name: one line for a
-  macro's many sites (WP-373).
+  macro's many sites (WP-373). Last, a line `adopted TAB <key> TAB <class> TAB
+  source=<source> TAB subject=<key> TAB name=<name> TAB at=<file>@<lo>-<hi>
+  TAB sites=<n>` per pin the round adopts, by key, so every pin in force
+  names where it came from by key, not by display name. A pin of refused
+  sites (`source=site`) has a line per class of those sites (a
+  `spell_rejected` site's class naming its codes, `spell_rejected:<codes>`,
+  and a `directive_visibility_unknown` site's the rules that refused it, from
+  the note it carries, `directive_visibility_unknown:<arms>`: `u1_basis` the
+  fold's U1 `refuse_visibility`, `old_leg_unproved` a pair whose old leg
+  Kiln's projected lookup does not answer, `old_leg_unrenamed` one whose old
+  leg is absent at the directive with no whole rename of its nominee that
+  Kiln certifies, `old_leg_absent` one whose old leg is absent under a whole rename
+  with no certified new-only nomination, `fallback_unseen` a
+  pair withheld for the fallback set whose nominee has no stayers' opening in
+  the unit's image, `moved_target` a directive carried into the new root
+  whose target neither the plan writes nor Kiln proves; `unnoted` without a
+  note),
+  naming the first such site in the edit set's order (its subject's key and
+  display name, which need not be the pinned key: a site pins the units the
+  refusal needs held) and counting the class's sites that pin the key. A pin
+  of any other source is its own subject, with `name`, `at` empty and
+  `sites=0`: `source=stringized` (class `stringized_argument_mismatch`, the
+  judge's stringized split), `source=judge_pair` (class
+  `directive_visibility_unknown`, a judge directive pair) and
+  `source=verify_gate` (class `verify_rejected`, an edit under a reader the
+  publication gate rejected). A pin none of these names is `unattributed`
+  with `source=none`. The lines are diagnostic and change no decision.
+  With `SLIP_REQUAL_CENSUS=1` (set by `cargo xtask corpus migrate` unless the
+  caller set it) each round also writes the refusal-chain census
+  `requal-chains.<round>`: the requalification steps stop at a site's first
+  refusal, and in the census a refused site keeps evaluating each later step
+  as if the earlier refusal had admitted. Each step answers from Kiln's records
+  (or the basis's) only, and a step that needs the output of an earlier step
+  that refused records `blocked_by:<step>` instead of an answer. A line `chain
+  TAB <file> TAB <lo> TAB <hi> TAB <name> TAB obs=<n> TAB pins=<keys> TAB
+  blocking=true|false TAB signature=<signature>` per distinct chain, by site
+  then links, then a column `step=<step>;outcome=<outcome>;record=<record>;
+  subject=<name>` per link in the order the planner takes the steps. `obs`
+  counts the observers that recorded the chain; `pins` are the keys the round's
+  edit set pins at the site, comma-separated (the keys of `adopted` and
+  `stay-explain.<round>`'s S6 `pin` entries); `blocking` says whether the edit
+  set holds a blocking refusal there. A step is one of `block` (the basis's
+  block-level refusal of a root opening), `wrap` (its wrap plan), `root_cut`
+  (the retained proof of a wrapped root's first cut), `located` (where the
+  name's bytes are), `landing` (a written name's tier-1 or tier-2 landing),
+  `p0` (P0's proposal), `split_session` (the split session a spelling asks
+  for), `spell` (the spelling ladder), `declarator` and `certificate` (a
+  declarator's placement proof, a using-declarator's or macro-split
+  reference's certificate), `linkage` (the S2 linkage-identity guard) and
+  `dvu` (a using-directive's U1 rules); `record` names what the step read.
+  An outcome is `admitted`, `refused:<reason>` (the claim reason's name, with
+  the cause or Kiln's refusal after `:`, unit ids left out) or
+  `blocked_by:<step>`; the signature is the links that did not admit, `
+  > `-joined. The census only observes: the round's claims, pins, notes,
+  counters and consulted basis reads are the same with it on or off.
+  `scripts/requal_chains.py` summarizes a store's chains by signature,
+  weighted by the stayers each pin roots (`scripts/pin_attribution.py`).
 - **Defaults and read-only corpus trees.** Relative paths given to `--owned`,
   `--readonly`, `--rebuilt`, and `--unobserved` resolve under `<corpus>`
   (`$SLIP_CORPUS_DIR` or `.corpus/<corpus>/`). For `llvm`, defaults match

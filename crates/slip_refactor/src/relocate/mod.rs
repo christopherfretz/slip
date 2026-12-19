@@ -6,6 +6,7 @@
 //! a basis, or another observer, and nothing here writes edit claims.
 
 pub mod blocks;
+pub mod chains;
 mod defined;
 mod destination;
 pub mod directives;
