@@ -16,17 +16,26 @@ mismatch indeterminate_only 0
 mismatch verified_by_outcome 0
 finding changed 1001000000000000 observers 2 app::run()
   first /src/app/main.cpp
+  field CallExpr
   pre  /src/app/main.cpp:12:5 CallExpr refers to lib::f(long)
   post /src/app/main.cpp:12:5 CallExpr refers to app::f(int)
 finding added 1002000000000000 observers 1 app::fresh
   first /src/app/main.cpp
+  field no_pair
   pre  -
   post /src/app/main.cpp:12:5 CallExpr
 finding derived_changed 1003000000000000 observers 1 app::S<int>
   first /src/app/main.cpp
+  field rows
+  reason place/unswept
 finding indeterminate 1004000000000000 observers 1 app::g()
   first /src/app/other.cpp
 findings 6 total, 5 listed, 4 group(s)
+cause - groups 1 observers 1 pre_equals_post 0
+class added no_pair observers 1 keys 1
+class changed CallExpr observers 1 keys 1
+class changed DeclRefExpr observers 1 keys 1
+class derived_changed place/unswept observers 1 keys 1
 exemption changed 1021000000000000 observers 2
 exemption created 1022000000000000 observers 1
 exemption removed 1021000000000000 observers 2

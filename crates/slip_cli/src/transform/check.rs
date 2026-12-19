@@ -4,7 +4,8 @@
 //!
 //! The verdict and the state are the trusted base's: the run report
 //! (`slip_verify::run::Report`) decides each observer's state, including
-//! `unchanged` (`Report::add_unchanged_at`), and conclude
+//! `unchanged` (`Report::add_unchanged_at` for an observer with no job,
+//! `Report::add_unchanged_with_job_at`, Rule U, for one with a job), and conclude
 //! (`slip_verify::conclude`) the result's. This module decides which
 //! observers get a verify job (§8.2) and gathers what they need.
 
@@ -233,6 +234,55 @@ pub fn gets_job(ok: bool, has_rules: bool, read_overlay: bool) -> bool {
     ok && (has_rules || read_overlay)
 }
 
+/// Plan observer `i`, which had a verify job, into the report: its shard of
+/// this run, and its map shard as the store has it now, read again after
+/// the phase. A verdict is believed only against the one whose content id
+/// it names as its `pre` (verify.md §9.3, WP-114); the shard of that one
+/// read goes with it, and the report decides Rule U from it (verify.md
+/// §5.5, edits.md §8.2). With the diagnostic `sidecar` directory of the
+/// run (given only for an observer with one completed job), a `not_parsed`
+/// observer's first error point is recorded for the `not_parsed at residue`
+/// line (edits.md §10.5).
+fn add_jobbed(
+    input: &CheckInput<'_>,
+    report: &mut Report,
+    ownership_fold: &mut OwnershipFolder<'_>,
+    i: usize,
+    last: &HashMap<Digest, Option<Digest>>,
+    sidecar: Option<&Path>,
+) -> Result<(), CommandError> {
+    let store = input.store;
+    let (o, position) = (&input.plan.observers[i], i as u64);
+    let shard = verify_cmd::this_runs_shard(store, &input.plan_id, input.round, o, last)
+        .map_err(command_error)?;
+    let (map, pre) = verify_cmd::map_status_and_shard(
+        store,
+        &input.plan_id,
+        input.round,
+        &o.id,
+        Some(&mut *report),
+    )
+    .map_err(command_error)?;
+    ownership_fold
+        .add_observer_with_pre(
+            report,
+            position,
+            &o.id,
+            &o.main.path,
+            shard.as_ref(),
+            map,
+            pre.as_deref(),
+        )
+        .map_err(|e| CommandError::Input(format!("check: {e}")))?;
+    if let (Some(dir), Some(shard), Some(Some(id))) = (sidecar, &shard, last.get(&o.id))
+        && let Some(diagnostics) = crate::verify_diagnostics::read(dir, input.plan_id, *id, shard)
+    {
+        report.record_first_error_point(position, shard, &diagnostics);
+    }
+    report.directory_at(position, &o.command.directory);
+    Ok(())
+}
+
 /// The verify phase over the overlay and its report (§8.2, §8.3); `None`
 /// when it was interrupted.
 fn verify(
@@ -333,24 +383,10 @@ fn fold_verify_observers(
         }
         let (o, position) = (&input.plan.observers[i], i as u64);
         if jobbed[k] {
-            let shard = verify_cmd::this_runs_shard(store, &input.plan_id, input.round, o, &last)
-                .map_err(command_error)?;
-            // The map shard as the store has it now, read again after the
-            // phase: a verdict is believed only against the one whose
-            // content id it names as its `pre` (verify.md §9.3, WP-114).
-            let map =
-                verify_cmd::map_status(store, &input.plan_id, input.round, &o.id, Some(report))
-                    .map_err(command_error)?;
-            ownership_fold
-                .add_observer(report, position, &o.id, &o.main.path, shard.as_ref(), map)
-                .map_err(|e| CommandError::Input(format!("check: {e}")))?;
-            if let (Some(dir), Some(shard), Some(Some(id))) = (diagnostics, &shard, last.get(&o.id))
-                && diagnostic_jobs.as_ref().and_then(|jobs| jobs.get(&o.id)) == Some(&true)
-                && let Some(diags) = crate::verify_diagnostics::read(dir, input.plan_id, *id, shard)
-            {
-                report.record_first_error_point(position, shard, &diags);
-            }
-            report.directory_at(position, &o.command.directory);
+            let sidecar = diagnostics.filter(|_| {
+                diagnostic_jobs.as_ref().and_then(|jobs| jobs.get(&o.id)) == Some(&true)
+            });
+            add_jobbed(input, report, &mut ownership_fold, i, &last, sidecar)?;
         } else {
             match map_shard(store, &input.plan_id, input.round, &o.id)? {
                 Some(map) => report.add_unchanged_at(position, &o.id, &o.main.path, &map),

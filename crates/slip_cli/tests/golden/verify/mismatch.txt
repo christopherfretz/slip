@@ -15,9 +15,12 @@ mismatch indeterminate_only 0
 mismatch verified_by_outcome 0
 finding changed <key> observers 1 f0(old::S *)
   first <root>/s/u0.cpp
+  field ImplicitCastExpr
   pre  <root>/s/u0.cpp:2:40 ImplicitCastExpr
   post <root>/s/u0.cpp:2:40 ImplicitCastExpr
 findings 1 total, 1 listed, 1 group(s)
+not_waived r1 changed changed observers 1 keys 1
+class changed ImplicitCastExpr observers 1 keys 1
 wall <s>
 peak_rss <n> <main>
 run <root>/store/runs/<id>/verify.0.<ns>.run

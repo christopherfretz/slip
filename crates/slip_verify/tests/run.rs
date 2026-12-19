@@ -17,7 +17,10 @@ use slip_model::json::{self, Value};
 use slip_model::keys::{KeyKind, Name, Parent, Rule};
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::transform::Ownership;
-use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
+use slip_model::verdict::{
+    Blame, BlameClass, Causes, Finding, FindingCause, FindingKind, FindingName, NotWaived, Site,
+    Verdict, VerdictKind, Where,
+};
 use slip_model::{Binding, Counter, Digest, ExistingUse, Outcome, Phase, RuleUse, Shard, Status};
 use slip_verify::run::{Header, MapShard, Report, RunVerdict, State, run_verdict, state};
 
@@ -132,6 +135,8 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -176,6 +181,8 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -1149,7 +1156,16 @@ fn sample() -> Report {
         vec![changed.clone(), added, finding(DerivedChanged, 3, "/src/app/s.h", "app::S<int>")],
         &[0x21],
     );
-    r.add(&d(1), b"/src/app/main.cpp", Some(&ok_shard(1, v, Some([1, 0, 1, 1, 1, 0]))), MAP_OK);
+    // WP-287: each listed determinate finding's field, the attempt's
+    // reason, and the classes.
+    let mut one = ok_shard(1, v, Some([1, 0, 1, 1, 1, 0]));
+    one.blame = Some(wp287_blame(
+        &["CallExpr", "no_pair", "rows"],
+        &[(0, 0), (1, 1), (2, 2)],
+        &[(2, "place/unswept")],
+        &[("added no_pair", 1), ("changed CallExpr", 1), ("derived_changed place/unswept", 1)],
+    ));
+    r.add(&d(1), b"/src/app/main.cpp", Some(&one), MAP_OK);
     let v = mismatch_verdict(
         2,
         vec![
@@ -1158,7 +1174,10 @@ fn sample() -> Report {
         ],
         &[],
     );
-    r.add(&d(2), b"/src/app/other.cpp", Some(&ok_shard(2, v, Some([1, 0, 0, 1, 0, 0]))), MAP_OK);
+    // The group of key 1 shows observer 1's (named) finding, and its field.
+    let mut two = ok_shard(2, v, Some([1, 0, 0, 1, 0, 0]));
+    two.blame = Some(wp287_blame(&["DeclRefExpr"], &[(0, 0)], &[], &[("changed DeclRefExpr", 1)]));
+    r.add(&d(2), b"/src/app/other.cpp", Some(&two), MAP_OK);
     r.add(
         &d(3),
         b"/src/app/ok.cpp",
@@ -2049,4 +2068,379 @@ fn s7_1_a_strict_note_keeps_a_tier_shard_out_of_the_tier() {
     let mut r = Report::new(header(vec![], 1), &Declared::none());
     r.add(&d(2), b"/b.cpp", Some(&noted), MAP_OK);
     assert_eq!(r.verified_by_outcome(), vec![d(2)]);
+}
+
+/// WP-279, §7.1 `cause`, `causes` and `not_waived`: an indeterminate
+/// group carries the cause its shown finding's shard names (`null` where
+/// no `causes` section lists it); the run's table counts the groups and
+/// observers of each cause; a refused observer's `not_waived` is listed
+/// with it and summed for the run. A finding of another kind has no
+/// `cause` member.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one report read in JSON and text")]
+fn wp279_groups_carry_their_cause_and_the_run_counts_them() {
+    use FindingKind::*;
+    let names = |l: &[&str]| l.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let nw = |rule: &str, cause: &str, kind: &str, keys| NotWaived {
+        rule: rule.to_owned(),
+        cause: cause.to_owned(),
+        kind: kind.to_owned(),
+        keys,
+    };
+    let fc = |finding, cause| FindingCause { finding, cause };
+    let mut r = Report::new(header(vec![], 2), &Declared::none());
+    // Observer 1: key 1 (pre equal to post) and key 2 under causes A and
+    // B, key 3 changed; refused under R3 by B.
+    let mut equal = finding(DerivedIndeterminate, 1, "/a.h", "one");
+    equal.post = equal.pre;
+    let mut one = mismatch(
+        1,
+        vec![
+            finding(Changed, 3, "/a.h", "c"),
+            finding(Indeterminate, 2, "/a.h", "two"),
+            equal.clone(),
+        ],
+    );
+    one.causes = Some(Causes {
+        names: names(&["A", "B"]),
+        findings: vec![fc(1, 1), fc(2, 0)],
+        not_waived: vec![nw("r3", "B", "alias", 1)],
+    });
+    one.validate().expect("a valid shard");
+    r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+    // Observer 2: key 1 under A again, key 4 that no section names.
+    let mut two = mismatch(2, vec![equal, finding(DerivedIndeterminate, 4, "/a.h", "four")]);
+    two.causes = Some(Causes {
+        names: names(&["A"]),
+        findings: vec![fc(0, 0)],
+        not_waived: vec![nw("r3", "B", "alias", 2), nw("r4", "A", "class", 1)],
+    });
+    two.validate().expect("a valid shard");
+    r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+    let j = r.to_json();
+    let groups = j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap();
+    let cause_of = |name: &str| {
+        let g = groups.iter().find(|g| g.get("name").unwrap().as_str() == Some(name)).unwrap();
+        g.get("cause").cloned()
+    };
+    assert_eq!(cause_of("one"), Some(Value::Str("A".into())));
+    assert_eq!(cause_of("two"), Some(Value::Str("B".into())));
+    assert_eq!(cause_of("four"), Some(Value::Null));
+    assert_eq!(cause_of("c"), None);
+    let row = |v: &Value| {
+        (
+            v.get("cause").unwrap().as_str().map(str::to_owned),
+            ["groups", "observers", "pre_equals_post"].map(|k| v.get(k).unwrap().as_u64().unwrap()),
+        )
+    };
+    let causes: Vec<_> = j.get("causes").unwrap().as_array().unwrap().iter().map(row).collect();
+    assert_eq!(
+        causes,
+        vec![
+            (None, [1, 1, 0]),
+            (Some("A".to_owned()), [1, 2, 1]),
+            (Some("B".to_owned()), [1, 1, 0]),
+        ]
+    );
+    let run_nw: Vec<_> = j
+        .get("not_waived")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| {
+            (
+                ["rule", "cause", "kind"].map(|k| v.get(k).unwrap().as_str().unwrap().to_owned()),
+                ["observers", "keys"].map(|k| v.get(k).unwrap().as_u64().unwrap()),
+            )
+        })
+        .collect();
+    let s3 = |a: &str, b: &str, c: &str| [a.to_owned(), b.to_owned(), c.to_owned()];
+    assert_eq!(run_nw, vec![(s3("r3", "B", "alias"), [2, 3]), (s3("r4", "A", "class"), [1, 1])]);
+    let nv = j.get("not_verified").unwrap().as_array().unwrap();
+    let first = nv[0].get("not_waived").unwrap().as_array().unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].get("keys").unwrap().as_u64(), Some(1));
+    assert_eq!(nv[1].get("not_waived").unwrap().as_array().unwrap().len(), 2);
+    let t = r.to_text();
+    assert!(t.contains("\n  cause A\n"), "{t}");
+    assert!(t.contains("cause - groups 1 observers 1 pre_equals_post 0\n"), "{t}");
+    assert!(t.contains("cause A groups 1 observers 2 pre_equals_post 1\n"), "{t}");
+    assert!(t.contains("not_waived r3 B alias observers 2 keys 3\n"), "{t}");
+    // Without any section, every indeterminate group's cause is null:
+    // the residual is named, never dropped.
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(
+        &d(1),
+        b"/1.cpp",
+        Some(&mismatch(1, vec![finding(Indeterminate, 2, "/a.h", "x")])),
+        MAP_OK,
+    );
+    let j = r.to_json();
+    let causes: Vec<_> = j.get("causes").unwrap().as_array().unwrap().iter().map(row).collect();
+    assert_eq!(causes, vec![(None, [1, 1, 0])]);
+    assert_eq!(j.get("not_waived"), None);
+}
+
+/// The `causes` section of a shard: cause `names`, and per finding
+/// `(finding, cause)` (WP-279).
+fn wp279_causes(names: &[&str], findings: &[(u64, u64)]) -> Causes {
+    Causes {
+        names: names.iter().map(|n| (*n).to_owned()).collect(),
+        findings: findings
+            .iter()
+            .map(|&(finding, cause)| FindingCause { finding, cause })
+            .collect(),
+        not_waived: vec![],
+    }
+}
+
+/// §7.1: a group's `cause` is the one the shard of its SHOWN finding names.
+/// Observer 1 lists key 1 with no name (cause A); observer 2 lists it with
+/// a name (cause B), so the group shows observer 2's finding: cause B.
+#[test]
+fn wp279_a_group_carries_the_cause_of_the_finding_it_shows() {
+    use FindingKind::*;
+    let mut r = Report::new(header(vec![], 2), &Declared::none());
+    let mut one = mismatch(1, vec![finding(DerivedIndeterminate, 1, "/a.h", "")]);
+    one.causes = Some(wp279_causes(&["A"], &[(0, 0)]));
+    one.validate().expect("a valid shard");
+    r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+    let mut two = mismatch(2, vec![finding(DerivedIndeterminate, 1, "/a.h", "named")]);
+    two.causes = Some(wp279_causes(&["B"], &[(0, 0)]));
+    two.validate().expect("a valid shard");
+    r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+    let j = r.to_json();
+    let groups = j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].get("name").unwrap().as_str(), Some("named"));
+    assert_eq!(groups[0].get("cause"), Some(&Value::Str("B".into())), "{groups:?}");
+}
+
+/// §7.1: `observers` counts observers, not findings: one observer listing
+/// two findings of cause A is one observer.
+#[test]
+fn wp279_the_causes_table_counts_observers_not_findings() {
+    use FindingKind::*;
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    let mut one = mismatch(
+        1,
+        vec![
+            finding(DerivedIndeterminate, 1, "/a.h", "one"),
+            finding(DerivedIndeterminate, 2, "/a.h", "two"),
+        ],
+    );
+    one.causes = Some(wp279_causes(&["A"], &[(0, 0), (1, 0)]));
+    one.validate().expect("a valid shard");
+    r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+    let j = r.to_json();
+    let rows = j.get("causes").unwrap().as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get("groups").unwrap().as_u64(), Some(2));
+    assert_eq!(rows[0].get("observers").unwrap().as_u64(), Some(1), "{rows:?}");
+}
+
+// ---------------------------------------------------------------------------
+// WP-287: blame detail (`spec/verify.md` §4 step 5 "Blame", §7.1)
+
+/// The `blame` section of a shard: `names`, `fields` as `(finding, name)`
+/// indices, `reasons` as `(finding, reason)` with the reason added to the
+/// names, and `classes`.
+fn wp287_blame(
+    names: &[&str],
+    fields: &[(u64, u64)],
+    reasons: &[(u64, &str)],
+    classes: &[(&str, u64)],
+) -> Blame {
+    let mut all: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();
+    all.extend(reasons.iter().map(|(_, r)| (*r).to_owned()));
+    all.sort();
+    all.dedup();
+    let at = |n: &str| all.iter().position(|m| m == n).unwrap() as u64;
+    Blame {
+        fields: fields
+            .iter()
+            .map(|&(finding, name)| FindingName { finding, name: at(names[name as usize]) })
+            .collect(),
+        reasons: reasons.iter().map(|&(finding, r)| FindingName { finding, name: at(r) }).collect(),
+        classes: classes
+            .iter()
+            .map(|&(class, keys)| BlameClass { class: class.to_owned(), keys })
+            .collect(),
+        names: all,
+    }
+}
+
+/// §7.1: a group's `field` and `reason` are those the shard of its SHOWN
+/// finding names. Observer 1 lists key 1 unnamed (field A, reason X);
+/// observer 2 lists it named (field B, no reason): the group shows
+/// observer 2's finding, field B and no reason.
+#[test]
+fn wp287_a_group_carries_the_field_and_reason_of_the_finding_it_shows() {
+    use FindingKind::*;
+    let mut r = Report::new(header(vec![], 2), &Declared::none());
+    let mut one = mismatch(1, vec![finding(DerivedChanged, 1, "/a.h", "")]);
+    one.blame = Some(wp287_blame(&["A"], &[(0, 0)], &[(0, "X")], &[("derived_changed X", 1)]));
+    one.validate().expect("a valid shard");
+    r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+    let mut two = mismatch(2, vec![finding(DerivedChanged, 1, "/a.h", "named")]);
+    two.blame = Some(wp287_blame(&["B"], &[(0, 0)], &[], &[("derived_changed B", 1)]));
+    two.validate().expect("a valid shard");
+    r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+    let j = r.to_json();
+    let groups = j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].get("field"), Some(&Value::Str("B".into())), "{groups:?}");
+    assert_eq!(groups[0].get("reason"), None, "{groups:?}");
+    let text = r.to_text();
+    assert!(text.contains("\n  field B\n"), "{text}");
+    assert!(!text.contains("  reason "), "{text}");
+    // The other way round: the reason goes with the finding shown.
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+    let j = r.to_json();
+    let groups = j.get("findings").unwrap().get("groups").unwrap().as_array().unwrap();
+    assert_eq!(groups[0].get("field"), Some(&Value::Str("A".into())));
+    assert_eq!(groups[0].get("reason"), Some(&Value::Str("X".into())));
+    assert!(r.to_text().contains("\n  field A\n  reason X\n"), "{}", r.to_text());
+}
+
+/// §7.1 `classes`: per class, the observers whose section has it and the
+/// sum of their findings of it (listed or not); each not-verified entry
+/// carries its own `classes`. A run without a `blame` section has no
+/// member and no line.
+#[test]
+fn wp287_the_classes_table_counts_observers_and_findings() {
+    use FindingKind::*;
+    let mut r = Report::new(header(vec![], 2), &Declared::none());
+    let mut one = mismatch(1, vec![finding(Changed, 1, "/a.h", "one")]);
+    one.blame = Some(wp287_blame(
+        &["CallExpr"],
+        &[(0, 0)],
+        &[],
+        &[("changed CallExpr", 5), ("removed no_pair", 2)],
+    ));
+    r.add(&d(1), b"/1.cpp", Some(&one), MAP_OK);
+    let mut two = mismatch(2, vec![finding(Changed, 2, "/a.h", "two")]);
+    two.blame = Some(wp287_blame(&["CallExpr"], &[(0, 0)], &[], &[("changed CallExpr", 1)]));
+    r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+    let j = r.to_json();
+    let rows: Vec<(String, u64, u64)> = j
+        .get("classes")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c.get("class").unwrap().as_str().unwrap().to_owned(),
+                c.get("observers").unwrap().as_u64().unwrap(),
+                c.get("keys").unwrap().as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(rows, [("changed CallExpr".to_owned(), 2, 6), ("removed no_pair".to_owned(), 1, 2)]);
+    let nv = j.get("not_verified").unwrap().as_array().unwrap();
+    let classes = nv[0].get("classes").unwrap().as_array().unwrap();
+    assert_eq!(classes.len(), 2);
+    assert_eq!(classes[0].get("keys").unwrap().as_u64(), Some(5));
+    let text = r.to_text();
+    assert!(text.contains("class changed CallExpr observers 2 keys 6\n"), "{text}");
+    assert!(text.contains("class removed no_pair observers 1 keys 2\n"), "{text}");
+    // No section: no member, no line.
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&d(1), b"/1.cpp", Some(&mismatch(1, vec![finding(Changed, 1, "/a.h", "")])), MAP_OK);
+    assert_eq!(r.to_json().get("classes"), None);
+    assert!(!r.to_text().contains("\nclass "), "{}", r.to_text());
+}
+
+/// §7.1 `overlay_read`: per state, the observers whose graded image read
+/// a file of the overlay, by path or by the identities given (a hard
+/// link), and those whose did not; an unchanged observer by its map
+/// shard. Each not-verified entry says so. A run without an overlay has
+/// no member and no line.
+#[test]
+fn wp287_overlay_read_by_path_and_identity_per_state() {
+    use FindingKind::*;
+    use slip_model::FileRef;
+    use slip_model::overlay::{Content, Overlay, OverlayFile};
+    use std::collections::BTreeMap;
+
+    let overlay = Overlay {
+        edits: d(0xaa),
+        files: vec![OverlayFile {
+            path: b"/s/edited.h".to_vec(),
+            pre: Content { size: 1, content: d(1) },
+            post: Content { size: 1, content: d(2) },
+            spans: Vec::new(),
+        }],
+        spellings: Vec::new(),
+        heads: Vec::new(),
+        spelling_roles: Vec::new(),
+        residue: Vec::new(),
+    };
+    let mut r = Report::new(header(vec![], 4), &Declared::none());
+    r.overlay(d(0xbb), &overlay);
+    r.identities(BTreeMap::from([
+        (b"/s/edited.h".to_vec(), (1, 1)),
+        (b"/s/link.h".to_vec(), (1, 1)),
+        (b"/s/other.cpp".to_vec(), (1, 2)),
+    ]));
+    let input = |p: &[u8]| FileRef { path: p.to_vec(), size: 1, content: d(3) };
+    let ours = |mut s: Shard, read: &[u8]| {
+        s.binding = Some(Binding { overlay: Some(d(0xbb)), ..BINDING });
+        s.inputs = Some(vec![input(read)]);
+        s.validate().expect("a valid shard");
+        s
+    };
+    r.add(&d(1), b"/1.cpp", Some(&ours(verified(1), b"/s/edited.h")), MAP_OK);
+    let two = ours(mismatch(2, vec![finding(Changed, 1, "/a.h", "")]), b"/s/link.h");
+    r.add(&d(2), b"/2.cpp", Some(&two), MAP_OK);
+    r.add(&d(3), b"/3.cpp", Some(&ours(verified(3), b"/s/other.cpp")), MAP_OK);
+    let mut map = verified(4);
+    map.phase = Phase::Map;
+    map.round = 0;
+    map.verdict = None;
+    map.binding = None;
+    map.inputs = Some(vec![input(b"/s/other.cpp")]);
+    map.counters = vec![];
+    r.add_unchanged_at(3, &d(4), b"/4.cpp", &map);
+    assert_eq!(r.states()[at(State::Verified)], 2, "{}", r.to_text());
+    assert_eq!(r.states()[at(State::Mismatch)], 1, "{}", r.to_text());
+    assert_eq!(r.states()[at(State::Unchanged)], 1, "{}", r.to_text());
+    let j = r.to_json();
+    let rows: Vec<(String, u64, u64)> = j
+        .get("overlay_read")
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c.get("state").unwrap().as_str().unwrap().to_owned(),
+                c.get("read").unwrap().as_u64().unwrap(),
+                c.get("not_read").unwrap().as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("verified".to_owned(), 1, 1),
+            ("unchanged".to_owned(), 0, 1),
+            ("mismatch".to_owned(), 1, 0),
+        ]
+    );
+    let nv = j.get("not_verified").unwrap().as_array().unwrap();
+    assert_eq!(nv.len(), 1);
+    assert_eq!(nv[0].get("overlay_read"), Some(&Value::Bool(true)), "by identity");
+    let text = r.to_text();
+    assert!(text.contains("overlay_read verified read 1 not_read 1\n"), "{text}");
+    assert!(text.contains("overlay_read unchanged read 0 not_read 1\n"), "{text}");
+    assert!(text.contains("overlay_read mismatch read 1 not_read 0\n"), "{text}");
+    // No overlay: no member, no line.
+    let mut r = Report::new(header(vec![], 1), &Declared::none());
+    r.add(&d(1), b"/1.cpp", Some(&verified(1)), MAP_OK);
+    assert_eq!(r.to_json().get("overlay_read"), None);
+    assert!(!r.to_text().contains("overlay_read"), "{}", r.to_text());
 }

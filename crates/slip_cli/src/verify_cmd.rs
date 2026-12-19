@@ -500,15 +500,29 @@ pub(crate) fn map_status(
     observer: &Digest,
     report: Option<&mut Report>,
 ) -> Result<Option<MapShard>> {
-    Ok(read_map_shard(store, plan, round, observer)?.map(|r| match r {
-        MapRead::Shard(s, id) => {
+    Ok(map_status_and_shard(store, plan, round, observer, report)?.0)
+}
+
+/// [`map_status`] and, when it is a valid map shard of the observer, the
+/// shard itself, from one read: the shard whose content id the status
+/// carries (Rule U, `spec/verify.md` §5.5).
+pub(crate) fn map_status_and_shard(
+    store: &Store,
+    plan: &Digest,
+    round: u64,
+    observer: &Digest,
+    report: Option<&mut Report>,
+) -> Result<(Option<MapShard>, Option<Box<Shard>>)> {
+    Ok(match read_map_shard(store, plan, round, observer)? {
+        Some(MapRead::Shard(s, id)) => {
             if let Some(report) = report {
                 report.record_residue_inputs(observer, &s);
             }
-            MapShard::Read { status: s.outcome.status, id }
+            (Some(MapShard::Read { status: s.outcome.status, id }), Some(s))
         }
-        MapRead::Unusable => MapShard::Unusable,
-    }))
+        Some(MapRead::Unusable) => (Some(MapShard::Unusable), None),
+        None => (None, None),
+    })
 }
 
 /// The JSON report, written to a file beside `path` and renamed over it
@@ -623,6 +637,8 @@ mod tests {
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            causes: None,
+            blame: None,
         }
         .to_bytes()
     }

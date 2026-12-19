@@ -2508,6 +2508,23 @@ and `wrong` are unchanged by it. Code: `xtask/src/corpus/asked.rs`.
   for a target without witnesses or a run without a fold), and `kept_held`, `kept_via` and `kept_held_0`
   when verify ran. `corpus migrate`'s result and line change only by these
   fields.
+- **Causes** (WP-279). From the same verify report (`spec/verify.md` §7.1,
+  `causes` and `not_waived`): the run prints, after the `unjudged` line,
+  `verify causes (groups/observers/pre_equals_post): <cause>=<g>/<o>/<s>; …`
+  in the report's order (`-` for the groups no shard names a cause for) and
+  `verify not_waived (observers/keys): <rule> <cause> <kind>=<o>/<k>; …`,
+  each only when not empty. The result and the history line gain
+  `verify_causes` (`{ causes, not_waived }`, the report's rows), `null` in
+  the result without a verify report. No verdict, status or count reads
+  them.
+- **Blame** (WP-287). From the same verify report (`spec/verify.md` §7.1,
+  `classes` and `overlay_read`): the run prints, after the causes lines,
+  `verify classes (observers/keys): <class>=<o>/<k>; …` in the report's
+  order and `verify overlay_read (read/not_read): <state>=<r>/<n>; …` in
+  the order of the states, each only when not empty. The result and the
+  history line gain `verify_blame` (`{ classes, overlay_read }`, the
+  report's rows), `null` in the result without a verify report. No
+  verdict, status or count reads them.
 
 ### 6.6.3 A target's tests before and after
 
@@ -3435,6 +3452,20 @@ is configured, and applying `--only`, `--limit` and `-j` follow §9.
   `cause_texts` (array of `{name, keys, observers}`).
 - **Exit status:** `0` clean, `1` not clean, `2` for any command or usage
   error.
+
+### 9.6 Invariant (c): Rule U's two walks agree
+
+An observer that Rule U makes `unchanged` (`spec/verify.md` §5.5) read
+no overlay file, and no rule matched a key of it: its job walks the same
+bytes with the same command under what is, for it, the empty table, as
+its map parse did. Its two walks therefore have equal group sums. The
+run report counts the observers for which they do not
+(`verify.unchanged.walks_differ`, in the report's `identical` member and
+the `identical:` line of `slip check` and `slip rename`, `spec/edits.md`
+§10.5), and names each. The count must be 0 on every run, corpus runs
+included; a count not 0 is a determinism defect of Kiln or of the walk,
+reported with the observers it names. It does not change the observer's
+state: Rule U's soundness rests on the identity check, not on the walks.
 
 ## 10. Demo 1
 

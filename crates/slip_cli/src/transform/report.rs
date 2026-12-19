@@ -60,6 +60,7 @@ pub fn result_summary(
             result.unused.len()
         );
         if let Some(r) = report {
+            let _ = out.write_all(r.identical_lines().as_bytes());
             if let Some(o) = r.ownership()
                 && (o.total_conflicts > 0 || o.total_unkeyable > 0)
             {
@@ -597,6 +598,8 @@ mod tests {
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            causes: None,
+            blame: None,
         }
     }
 

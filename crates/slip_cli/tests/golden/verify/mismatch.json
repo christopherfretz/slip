@@ -57,7 +57,8 @@
             "node": "ImplicitCastExpr",
             "what": ""
           }
-        }
+        },
+        "field": "ImplicitCastExpr"
       }
     ]
   },
@@ -69,9 +70,39 @@
       "message": "",
       "findings": 1,
       "indeterminate": 0,
-      "listed": 1
+      "listed": 1,
+      "not_waived": [
+        {
+          "rule": "r1",
+          "cause": "changed",
+          "kind": "changed",
+          "keys": 1
+        }
+      ],
+      "classes": [
+        {
+          "class": "changed ImplicitCastExpr",
+          "keys": 1
+        }
+      ]
     }
   ],
   "exemptions": [],
+  "not_waived": [
+    {
+      "rule": "r1",
+      "cause": "changed",
+      "kind": "changed",
+      "observers": 1,
+      "keys": 1
+    }
+  ],
+  "classes": [
+    {
+      "class": "changed ImplicitCastExpr",
+      "observers": 1,
+      "keys": 1
+    }
+  ],
   "run": "<root>/store/runs/<id>/verify.0.<ns>.run"
 }

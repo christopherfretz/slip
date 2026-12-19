@@ -273,3 +273,65 @@ int other() { return legacy::remarks::moved_remark(); }
     let repaired = get_u64(first, "pins_added").unwrap() + get_u64(first, "frozen_added").unwrap();
     assert!(repaired > 0, "{first:?}");
 }
+
+/// WP-292: a reader the gate froze is withheld from reduce, so the judge
+/// offers a site it shares without it. `pick.h`'s dependent call is the
+/// WP-438 judged offer, read by `m.cpp` and by `reader.cpp`. `reader.cpp`
+/// declares `namespace acme {}` itself, so the judged image changes its own
+/// `acme` (as in WP-276): the gate rejects it with no edit under an error
+/// point, freezes it, and defers the judged site. The next round judges the
+/// site again with `m.cpp` alone. Offered by the frozen reader too, the
+/// site's alternative named a shard reduce does not read, and the run
+/// stopped with exit 3: "a judge alternative has no checked map shard".
+/// Withheld, the frozen reader still vetoes: verify reads it, it saw the
+/// site's spelling with no reading of its own, so the site is unobserved and
+/// pinned, and nothing publishes.
+#[test]
+fn wp250_a_frozen_reader_is_withheld_from_a_shared_judged_site() {
+    let pick = "#pragma once
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+inline int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+";
+    let source = "#include \"pick.h\"\nint main() { return call(42) - 42; }\n";
+    let reader = "#include \"pick.h\"\nnamespace acme {}\nint reader() { return 0; }\n";
+    let root = test_root("wp250-frozen-shared");
+    let summary = wp438_judge::run_with_options(
+        &root,
+        "4",
+        source,
+        "",
+        &[("pick.h", pick), ("reader.cpp", reader)],
+        &[],
+    );
+    let Some(Value::Array(rounds)) = get_field(&summary, "rounds") else { panic!("{summary:?}") };
+    let count = |round: &Value, name: &str| get_u64(round, name).unwrap_or(0);
+    // Round 1 judges the shared site, and the gate freezes `reader.cpp`.
+    let first = &rounds[0];
+    assert!(count(first, "m4.rq.judge.passes") > 0, "{summary:?}");
+    let gate = get_field(first, "publication").unwrap_or_else(|| panic!("{summary:?}"));
+    assert_eq!(rejected_mains(gate).len(), 1, "{gate:?}");
+    assert!(rejected_mains(gate)[0].ends_with("reader.cpp"), "{gate:?}");
+    assert_eq!(get_u64(gate, "frozen_added"), Some(1), "{gate:?}");
+    assert_eq!(get_u64(gate, "pins_added"), Some(0), "{gate:?}");
+    // Round 2 judges it again with the frozen reader withheld: `m.cpp`
+    // alone joins it, and verify leaves it unobserved, so it is pinned.
+    let second = &rounds[1];
+    assert_eq!(count(second, "m4.rq.judge.offered_refusals"), 1, "{summary:?}");
+    assert_eq!(count(second, "m4.rq.judge.joined"), 1, "{summary:?}");
+    assert!(count(second, "m4.rq.judge.unobserved") > 0, "{summary:?}");
+    assert_eq!(count(second, "m4.rq.cert.post"), 0, "{summary:?}");
+    assert!(count(second, "pins_added") > 0, "{summary:?}");
+    let Some(Value::Array(frozen)) = get_field(&summary, "frozen_observers") else {
+        panic!("{summary:?}")
+    };
+    assert_eq!(frozen.len(), 1, "{summary:?}");
+    assert!(get_str(&frozen[0], "main_path").unwrap().ends_with("reader.cpp"), "{summary:?}");
+    assert_eq!(get_str(&frozen[0], "cause"), Some("verify_rejected"), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    // The move would change the frozen reader's own `acme`: nothing moves.
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.is_empty(), "{patch}");
+}

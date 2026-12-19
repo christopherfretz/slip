@@ -9,7 +9,11 @@ use slip_model::Digest;
 use slip_model::digests::{Group, GroupClass, Unit, group_digest};
 use slip_model::relaxed::{AttemptFeed, RelaxedSite, RelaxedUnit, SiteKind};
 use slip_model::verdict::FindingKind;
-use slip_verify::compare::{Comparison, Exemptions, RelaxedContext, compare_groups_relaxed};
+use slip_verify::compare::{
+    ATTEMPT_NO_CONTEXT, ATTEMPT_NO_FEED, ATTEMPT_NO_HOLDER, ATTEMPT_NOT_ATTEMPT, Comparison,
+    Exemptions, HOLDER_DIFFERS, HOLDER_INDETERMINATE, HOLDER_STRING, OUTER_UNPROVEN,
+    RelaxedContext, UNPROVEN_REASONS, compare_groups_relaxed,
+};
 
 fn d(b: u8) -> Digest {
     Digest([b; 32])
@@ -621,4 +625,289 @@ fn wp391_an_outer_attempt_on_both_sides_is_decided_as_an_attempt() {
     );
     assert!(c.findings.is_empty(), "{:?}", c.findings);
     assert_eq!(c.relaxed_stats.attempts_accepted, 2);
+}
+
+// WP-287: why each attempt the rule leaves is a finding
+// (`spec/verify.md` §4 step 3 "Why an attempt is unproven"). Report only:
+// `Comparison::unproven` names the first check of the rule that fails.
+
+/// The reason `c` gives the key `k`, if any.
+fn why(c: &Comparison, k: u8) -> Option<&'static str> {
+    c.unproven.iter().find(|&&(key, _)| key == d(k)).map(|&(_, r)| r)
+}
+
+/// Every key of `unproven` is a `derived_changed` finding, every reason is
+/// one of `UNPROVEN_REASONS`, and the keys are strictly ascending.
+fn reasons_well_formed(c: &Comparison) {
+    let keys: Vec<Digest> = c.unproven.iter().map(|&(k, _)| k).collect();
+    assert!(keys.windows(2).all(|w| w[0] < w[1]), "{:?}", c.unproven);
+    for &(k, r) in &c.unproven {
+        assert!(changed(c).contains(&k), "{r}: {:?}", c.findings);
+        assert!(UNPROVEN_REASONS.contains(&r), "{r}");
+    }
+}
+
+/// One case of [`wp287_each_unproven_attempt_names_why`]: its name, the
+/// pre- and post-image feeds, the holder byte, whether the comparison has
+/// a step 2r context, and the reason expected.
+type WhyCase = (&'static str, Vec<AttemptFeed>, Vec<AttemptFeed>, u8, bool, &'static str);
+
+/// §4 step 3: a place that proves nothing gives the walk's own word; no
+/// feed, no holder, no step 2r context and a holder that differs give the
+/// comparison's. One unproven attempt, one reason.
+#[test]
+fn wp287_each_unproven_attempt_names_why() {
+    let cases: [WhyCase; 9] = [
+        ("unswept", vec![feed(ATTEMPT, 2, Err("place/unswept"))], vec![], 5, true, "place/unswept"),
+        ("none", vec![feed(ATTEMPT, 2, Err("place/none"))], vec![], 5, true, "place/none"),
+        (
+            "incomplete",
+            vec![feed(ATTEMPT, 2, Err("place/incomplete"))],
+            vec![],
+            5,
+            true,
+            "place/incomplete",
+        ),
+        ("no holder", vec![feed(ATTEMPT, 2, Ok(vec![]))], vec![], 5, true, ATTEMPT_NO_HOLDER),
+        ("other image", vec![], vec![feed(ATTEMPT, 2, Ok(vec![CALLER]))], 5, true, ATTEMPT_NO_FEED),
+        (
+            "other digest",
+            vec![feed(ATTEMPT, 3, Ok(vec![CALLER]))],
+            vec![],
+            5,
+            true,
+            ATTEMPT_NO_FEED,
+        ),
+        (
+            "holder changed",
+            vec![feed(ATTEMPT, 2, Ok(vec![CALLER]))],
+            vec![],
+            6,
+            true,
+            HOLDER_DIFFERS,
+        ),
+        (
+            "second feed",
+            vec![feed(ATTEMPT, 2, Ok(vec![CALLER])), feed(ATTEMPT, 2, Err("place/unswept"))],
+            vec![],
+            5,
+            true,
+            "place/unswept",
+        ),
+        (
+            "no context",
+            vec![feed(ATTEMPT, 2, Ok(vec![CALLER]))],
+            vec![],
+            5,
+            false,
+            ATTEMPT_NO_CONTEXT,
+        ),
+    ];
+    for (label, pre, post, caller, relaxed, reason) in cases {
+        let c = run(5, caller, &pre, &post, relaxed);
+        assert!(attempt_finding(&c), "{label}: {:?}", c.findings);
+        assert_eq!(c.unproven, [(d(ATTEMPT), reason)], "{label}");
+        reasons_well_formed(&c);
+    }
+    // An accepted attempt has no reason.
+    let c = run(5, 5, &[feed(ATTEMPT, 2, Ok(vec![CALLER]))], &[], true);
+    assert!(c.findings.is_empty() && c.unproven.is_empty(), "{:?}", c.unproven);
+}
+
+/// The context of a holder test: the caller's declared unit `caller` on
+/// both sides, the attempt on the pre-image only, its feed naming the
+/// caller, and the relaxed units `pre`, `post`.
+fn run_holder(
+    pre_caller: Unit,
+    post_caller: Unit,
+    pre: &[RelaxedUnit],
+    post: &[RelaxedUnit],
+) -> Comparison {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![pre_caller]);
+    let post_d = group(GroupClass::Declared, b"a.cpp", vec![post_caller]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![CALLER]))];
+    let cx = RelaxedContext {
+        pre,
+        post,
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        closed_world: None,
+        claim_holds: &|claim| claim == 0,
+        pre_attempts: &feeds,
+        post_attempts: &[],
+    };
+    compare_groups_relaxed(&[&pre_d, &pre_v], &[&post_d, &post_v], &Exemptions::none(), Some(&cx))
+        .expect("comparison")
+}
+
+/// §4 step 3: a holder is not the same because it is indeterminate, or
+/// because step 2r accepted its pair with a changed string site, or
+/// because it differs: three reasons, in that order.
+#[test]
+fn wp287_a_holder_names_why_it_is_not_the_same() {
+    let indeterminate = Unit { key: d(CALLER), digest: d(5), flags: Unit::INDETERMINATE };
+    let c = run_holder(indeterminate, indeterminate, &[], &[]);
+    assert_eq!(why(&c, ATTEMPT), Some(HOLDER_INDETERMINATE), "{:?}", c.findings);
+    reasons_well_formed(&c);
+    let caller = |strict, payload| RelaxedUnit {
+        class: GroupClass::Declared,
+        key: d(CALLER),
+        digest: d(strict),
+        relaxed: d(7),
+        frame: d(8),
+        sites: vec![RelaxedSite {
+            kind: SiteKind::String,
+            payload: d(payload),
+            keep: false,
+            rows: 0,
+            hider: false,
+            clear: false,
+            hider_refs: vec![],
+            elems: vec![],
+            main: true,
+            marks: vec![0],
+        }],
+        name: "caller()".into(),
+    };
+    let c = run_holder(unit(CALLER, 5), unit(CALLER, 6), &[caller(5, 3)], &[caller(6, 4)]);
+    assert_eq!(c.accepted.len(), 1);
+    assert_eq!(why(&c, ATTEMPT), Some(HOLDER_STRING), "{:?}", c.findings);
+    reasons_well_formed(&c);
+    let c = run_holder(unit(CALLER, 5), unit(CALLER, 6), &[], &[]);
+    assert_eq!(why(&c, ATTEMPT), Some(HOLDER_DIFFERS), "{:?}", c.findings);
+}
+
+/// §4 step 3: an unmatched unit that is no attempt, on the side checked
+/// second, is named after the first side proves.
+#[test]
+fn wp287_an_unmatched_unit_that_is_not_an_attempt_is_named() {
+    let c = run_nested(
+        (5, 5),
+        vec![attempt(ATTEMPT, 2)],
+        vec![unit(ATTEMPT, 3)],
+        &[feed(ATTEMPT, 2, Ok(vec![CALLER]))],
+        &[],
+    );
+    assert_eq!(c.unproven, [(d(ATTEMPT), ATTEMPT_NOT_ATTEMPT)], "{:?}", c.findings);
+    reasons_well_formed(&c);
+}
+
+/// WP-391: the key whose own places fail names them; each key whose own
+/// evidence holds but whose chain does not prove is `outer/unproven`, a
+/// cycle too.
+#[test]
+fn wp287_an_attempt_below_an_unproven_outer_is_named() {
+    let mut feeds = vec![
+        feed(OUTER, 1, Err("place/unswept")),
+        nested(NESTED, 2, &[OUTER]),
+        nested(INNER, 3, &[NESTED]),
+    ];
+    feeds.sort_by_key(|f| (f.key, f.digest));
+    let c = run_nested((5, 5), lost_chain(), vec![], &feeds, &[]);
+    assert_eq!(
+        c.unproven,
+        [(d(OUTER), "place/unswept"), (d(NESTED), OUTER_UNPROVEN), (d(INNER), OUTER_UNPROVEN)],
+    );
+    assert_eq!(c.unproven.len() as u64, c.relaxed_stats.attempts_unproven);
+    reasons_well_formed(&c);
+    let cycle = [nested(NESTED, 2, &[INNER]), nested(INNER, 3, &[NESTED])];
+    let c = run_nested((5, 5), vec![attempt(NESTED, 2), attempt(INNER, 3)], vec![], &cycle, &[]);
+    assert_eq!(c.unproven, [(d(NESTED), OUTER_UNPROVEN), (d(INNER), OUTER_UNPROVEN)]);
+    // Without the context every attempt is named so, and none is counted.
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", lost_chain());
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
+    let c =
+        compare_groups_relaxed(&[&pre_d, &pre_v], &[&pre_d, &post_v], &Exemptions::none(), None)
+            .expect("comparison");
+    assert!(c.unproven.iter().all(|&(_, r)| r == ATTEMPT_NO_CONTEXT), "{:?}", c.unproven);
+    assert_eq!(c.unproven.len(), 3);
+    assert_eq!(c.relaxed_stats.attempts_unproven, 0);
+}
+
+/// The closed list has no duplicate, and holds every word the walk gives
+/// for places that prove nothing (WP-345, WP-391).
+#[test]
+fn wp287_the_reasons_are_a_closed_list() {
+    let mut all = UNPROVEN_REASONS.to_vec();
+    all.sort_unstable();
+    all.dedup();
+    assert_eq!(all.len(), UNPROVEN_REASONS.len());
+    for w in [
+        "place/incomplete",
+        "place/unswept",
+        "place/none",
+        "place/no-construct",
+        "place/no-selection",
+        "place/no-holder-unit",
+        "place/no-outer-unit",
+        "place/not-selection",
+    ] {
+        assert!(UNPROVEN_REASONS.contains(&w), "{w}");
+    }
+}
+
+/// A comparison of the declared and derived units of `declared` and
+/// `derived` (pre, post) under a step 2r context with these feeds.
+fn run_units(
+    declared: (Vec<Unit>, Vec<Unit>),
+    derived: (Vec<Unit>, Vec<Unit>),
+    pre_attempts: &[AttemptFeed],
+    post_attempts: &[AttemptFeed],
+) -> Comparison {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", declared.0);
+    let post_d = group(GroupClass::Declared, b"a.cpp", declared.1);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", derived.0);
+    let post_v = group(GroupClass::Derived, b"a.cpp", derived.1);
+    let cx = RelaxedContext {
+        pre: &[],
+        post: &[],
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        closed_world: None,
+        claim_holds: &|_| false,
+        pre_attempts,
+        post_attempts,
+    };
+    compare_groups_relaxed(&[&pre_d, &pre_v], &[&post_d, &post_v], &Exemptions::none(), Some(&cx))
+        .expect("comparison")
+}
+
+/// §4 step 3 "Why an attempt is unproven" (review round 1): both images
+/// have an unmatched attempt unit of the key, each with a place that
+/// proves nothing for another reason. The reason is the first that
+/// applies over the key's unmatched digests, pre-image first:
+/// `place/unswept`, not the post-image's `place/none`.
+#[test]
+fn wp287_the_pre_image_reason_comes_first() {
+    let c = run_units(
+        (vec![unit(CALLER, 5)], vec![unit(CALLER, 5)]),
+        (vec![attempt(ATTEMPT, 2)], vec![attempt(ATTEMPT, 3)]),
+        &[feed(ATTEMPT, 2, Err("place/unswept"))],
+        &[feed(ATTEMPT, 3, Err("place/none"))],
+    );
+    assert_eq!(c.unproven, [(d(ATTEMPT), "place/unswept")], "{:?}", c.findings);
+    reasons_well_formed(&c);
+}
+
+/// §4 step 3 "Why an attempt is unproven" (review round 1): the feed
+/// names two holders, the first differing (5 to 6), the second
+/// indeterminate on both sides. The reason is the first holder's in the
+/// feed's order, `holder/differs`, not `holder/indeterminate`.
+#[test]
+fn wp287_the_first_holder_that_is_not_the_same_names_the_reason() {
+    const OTHER: u8 = 0x12;
+    let ind = |k, g| Unit { key: d(k), digest: d(g), flags: Unit::INDETERMINATE };
+    let c = run_units(
+        (vec![unit(CALLER, 5), ind(OTHER, 7)], vec![unit(CALLER, 6), ind(OTHER, 7)]),
+        (vec![attempt(ATTEMPT, 2)], vec![]),
+        &[feed(ATTEMPT, 2, Ok(vec![CALLER, OTHER]))],
+        &[],
+    );
+    assert_eq!(c.unproven, [(d(ATTEMPT), HOLDER_DIFFERS)], "{:?}", c.findings);
+    reasons_well_formed(&c);
 }

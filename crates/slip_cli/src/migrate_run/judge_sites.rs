@@ -165,6 +165,22 @@ impl Offers {
         }
     }
 
+    /// Drops the readers the publication gate froze (`withheld`): reduce
+    /// reads their map shards as unparsed, so they claim nothing and have no
+    /// checked shard to take an alternative from. As in the ordinary set,
+    /// the other readers of a site decide it without them, and verify still
+    /// reads the frozen readers' images. A withheld reader's offer left a
+    /// site's alternative naming a shard reduce does not read, which it
+    /// refuses (WP-250, WP-292).
+    pub fn withhold(&mut self, withheld: &BTreeSet<Digest>) {
+        for readers in self.readers.values_mut() {
+            readers.retain(|reader| !withheld.contains(reader));
+        }
+        for offers in self.by_site.values_mut() {
+            offers.retain(|observer, _| !withheld.contains(observer));
+        }
+    }
+
     pub fn add(&mut self, shard: &Shard, id: Digest, raw: &[u8]) -> Result<(), String> {
         let (Some(inputs), Some(edits)) = (&shard.inputs, &shard.edits) else {
             return Err("judge offers have no map inputs or claims".into());
@@ -543,6 +559,76 @@ mod tests {
         assert!(choose(&BTreeSet::from([a, b, Digest([4; 32])]), &offers, None, &[]).is_none());
     }
 
+    /// A reader the publication gate froze is withheld from reduce, so it
+    /// is no reader of the judge's sites and has no alternative: the site
+    /// of a header it shares with a live reader is judged by that reader
+    /// alone, and a site only frozen readers read is not judged.
+    #[test]
+    fn a_withheld_reader_neither_reads_nor_offers() {
+        let (frozen, live) = (Digest([1; 32]), Digest([2; 32]));
+        let site = |path: &[u8]| Site {
+            file: FileRef { path: path.to_vec(), size: 8, content: Digest([3; 32]) },
+            lo: 1,
+            hi: 2,
+        };
+        let (shared, own) = (site(b"/src/header.h"), site(b"/src/frozen.cpp"));
+        let offer = |site: &Site, key| Offer {
+            site: site.clone(),
+            original: Stance::Refuse,
+            start: JudgeRung::Rooted,
+            candidates: vec![Candidate {
+                rung: JudgeRung::Rooted,
+                action: JudgeAction::Replace(b"::to::x".to_vec()),
+                expected: ExpectedBinding {
+                    key,
+                    requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+                },
+                certified: true,
+            }],
+        };
+        let mut offers = Offers::default();
+        let mut read = |site: &Site, observer: Digest| {
+            offers.readers.entry(site.file.path.clone()).or_default().insert(observer);
+            offers.shards.insert(observer, Digest([observer.0[0] + 10; 32]));
+            offers.by_site.entry(site.clone()).or_default().insert(observer, offer(site, observer));
+        };
+        read(&shared, frozen);
+        read(&shared, live);
+        read(&own, frozen);
+        let observed = BTreeSet::from([frozen, live]);
+        let ordinary = EditSet::from_json(
+            &slip_model::json::parse(include_bytes!(
+                "../../../slip_model/tests/golden/editset.json"
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        // Each observer named by an alternative, with the sites it names.
+        let named = |offers: &Offers| -> Vec<(Digest, Vec<Vec<u8>>)> {
+            let (choices, _) = offers.choices(&observed, &ordinary);
+            offers
+                .alternatives(&choices)
+                .into_iter()
+                .map(|(observer, alts)| (observer, alts.into_iter().map(|a| a.file.path).collect()))
+                .collect()
+        };
+        let paths = |sites: &[&Site]| sites.iter().map(|s| s.file.path.clone()).collect::<Vec<_>>();
+        assert_eq!(named(&offers), [(frozen, paths(&[&own, &shared])), (live, paths(&[&shared]))]);
+        let offered = |offers: &Offers| offers.choices(&observed, &ordinary).1;
+        assert_eq!(offered(&offers), 2);
+        offers.withhold(&BTreeSet::new());
+        assert_eq!(named(&offers).len(), 2);
+        offers.withhold(&BTreeSet::from([frozen]));
+        // The live reader still decides the shared site; the frozen reader's
+        // own site is no offered refusal.
+        assert_eq!(named(&offers), [(live, paths(&[&shared]))]);
+        assert_eq!(offered(&offers), 1);
+        // Every reader withheld: no site is left to judge.
+        offers.withhold(&BTreeSet::from([live]));
+        assert!(named(&offers).is_empty());
+        assert_eq!(offered(&offers), 0);
+    }
+
     fn verified_reader(
         observer: Digest,
         header: &slip_verify::run::Header,
@@ -625,6 +711,8 @@ mod tests {
             read_only_cuts: None,
             made_by: None,
             by_outcome: None,
+            causes: None,
+            blame: None,
         };
         shard.validate().unwrap();
         shard

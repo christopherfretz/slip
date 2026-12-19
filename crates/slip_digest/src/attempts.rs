@@ -78,6 +78,14 @@ pub(crate) const NO_OUTER: &str = "place/no-outer-unit";
 /// substitution.
 pub(crate) const NOT_SELECTION: &str = "place/not-selection";
 
+/// Every word above, in this order: the walk's reasons why a key's places
+/// prove nothing (`AttemptFeed::holders`'s `Err`). `slip_verify` names
+/// the same words first in its closed list of reasons
+/// (`compare::UNPROVEN_REASONS`, `spec/verify.md` §4 step 3 "Why an
+/// attempt is unproven"); a test here keeps the two equal.
+pub const PLACE_REASONS: [&str; 8] =
+    [INCOMPLETE, UNSWEPT, NO_PLACE, NO_CONSTRUCT, NO_SELECTION, NO_HOLDER, NO_OUTER, NOT_SELECTION];
+
 /// One place, as [`place`] reads it: the holder whose units write the
 /// construct, or why it proves nothing.
 type Place = Result<DeclId, &'static str>;
@@ -253,4 +261,18 @@ fn proof<'u>(
         }
     }
     Ok((holders, outers))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PLACE_REASONS;
+
+    /// `spec/verify.md` §4 step 3 "Why an attempt is unproven" (WP-287
+    /// review round 1): the walk's place words are the first eight of the
+    /// comparison's closed list, in the same order, so a word added here
+    /// fails until the list names it.
+    #[test]
+    fn wp287_the_place_words_open_the_closed_list_of_reasons() {
+        assert_eq!(slip_verify::compare::UNPROVEN_REASONS[..8], PLACE_REASONS);
+    }
 }

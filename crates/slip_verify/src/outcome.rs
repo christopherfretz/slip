@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::digests::{Group, Unit};
 use slip_model::keys::KeyKind;
-use slip_model::verdict::{ByOutcome, Finding, FindingKind, Waived, WaivedTemplate};
+use slip_model::verdict::{ByOutcome, Finding, FindingKind, NotWaived, Waived, WaivedTemplate};
 use slip_model::{Counter, Digest};
 
 /// The waivable causes W1 (§4 step 5 R3), as the walk prints them (the
@@ -320,31 +320,7 @@ pub fn by_outcome(
         if p.is_none() && q.is_none() {
             return Err(Refused::Inconsistent { key: *key });
         }
-        // R2: kind 34 alone, or (stage 2) an operand unit alone that owes
-        // a waivable spec-row miss, in each image that has the key
-        // indeterminate.
-        for k in p.iter().chain(q.iter()) {
-            match waivable_set(k) {
-                Some(_) if k.kinds == [KeyKind::Operands] && relaxed > 0 => {
-                    return Err(Refused::Relaxed { key: *key });
-                }
-                Some(_) => {}
-                None => return Err(Refused::Kind { key: *key }),
-            }
-        }
-        // R3: every cause waivable for its kind (W1 for a substitution),
-        // in each image.
-        for (k, is_post) in [(p, false), (q, true)] {
-            let Some(k) = k else { continue };
-            let set = waivable_set(k).unwrap_or_else(|| unreachable!("R2 held"));
-            if let Some(c) = k.causes.iter().find(|c| !set.contains(&c.as_str())) {
-                return Err(Refused::Cause { key: *key, post: is_post, cause: c.clone() });
-            }
-        }
-        // R4: the same units, digest and flags, in both images.
-        if !same_units(key, pre.groups, post.groups) {
-            return Err(Refused::Units { key: *key });
-        }
+        key_rules(key, p, q, pre, post, relaxed)?;
         let shown = q.or(p).unwrap_or_else(|| unreachable!("one of the two is present"));
         let mut causes: Vec<&str> = Vec::new();
         for k in p.iter().chain(q.iter()) {
@@ -372,6 +348,205 @@ pub fn by_outcome(
         templates: top,
         templates_more: more,
     })
+}
+
+/// R2, R3 and R4 on one key whose facts are `p` in the pre-image and `q`
+/// in the post-image (at least one present), in that order: the first
+/// that fails.
+fn key_rules(
+    key: &Digest,
+    p: Option<&KeyFacts>,
+    q: Option<&KeyFacts>,
+    pre: &Image<'_>,
+    post: &Image<'_>,
+    relaxed: usize,
+) -> Result<(), Refused> {
+    // R2: kind 34 alone, or (stage 2) an operand unit alone that owes
+    // a waivable spec-row miss, in each image that has the key
+    // indeterminate.
+    for k in p.iter().chain(q.iter()) {
+        match waivable_set(k) {
+            Some(_) if k.kinds == [KeyKind::Operands] && relaxed > 0 => {
+                return Err(Refused::Relaxed { key: *key });
+            }
+            Some(_) => {}
+            None => return Err(Refused::Kind { key: *key }),
+        }
+    }
+    // R3: every cause waivable for its kind (W1 for a substitution),
+    // in each image.
+    for (k, is_post) in [(p, false), (q, true)] {
+        let Some(k) = k else { continue };
+        let set = waivable_set(k).unwrap_or_else(|| unreachable!("R2 held"));
+        if let Some(c) = k.causes.iter().find(|c| !set.contains(&c.as_str())) {
+            return Err(Refused::Cause { key: *key, post: is_post, cause: c.clone() });
+        }
+    }
+    // R4: the same units, digest and flags, in both images.
+    if !same_units(key, pre.groups, post.groups) {
+        return Err(Refused::Units { key: *key });
+    }
+    Ok(())
+}
+
+/// The facts of `key` in `keys` (ascending by key), if the walk has it
+/// indeterminate.
+fn facts_of<'a>(keys: &'a [KeyFacts], key: &Digest) -> Option<&'a KeyFacts> {
+    keys.binary_search_by(|k| k.key.cmp(key)).ok().map(|i| &keys[i])
+}
+
+/// §4 step 5 "Causes" (WP-279): the cause of an indeterminate finding on
+/// `key`, given each image's [`KeyFacts`] (ascending by key): the first
+/// cause the post-image's walk records for the key when it has the key
+/// indeterminate, else the pre-image's; `None` when neither walk has it
+/// (inputs that disagree). The first cause is the one the walk met first
+/// (`digest.md` §10 "Every cause is kept").
+pub fn finding_cause<'a>(
+    key: &Digest,
+    pre: &'a [KeyFacts],
+    post: &'a [KeyFacts],
+) -> Option<&'a str> {
+    facts_of(post, key).or_else(|| facts_of(pre, key))?.causes.first().map(String::as_str)
+}
+
+/// The fixed words [`not_waived`] gives where no walk cause stands (§4
+/// step 5 "What was not waived"): a finding without a key (`r1`).
+pub const NO_KEY: &str = "no_key";
+/// A finding's key that another finding has (`inputs`).
+pub const DUPLICATE_KEY: &str = "duplicate_key";
+/// A `derived_indeterminate` finding's key neither walk has indeterminate
+/// (`inputs`).
+pub const NO_WALK: &str = "no_walk";
+/// A key a walk has indeterminate that no finding has (`inputs`).
+pub const NO_FINDING: &str = "no_finding";
+/// A key whose walk records no cause, or a cause or kind with no text:
+/// never in a consistent run (`digest.md` §10 gives every indeterminate
+/// unit a cause), and named so that it cannot hide.
+pub const NO_CAUSE: &str = "no_cause";
+/// A key with no unit kind (see [`NO_CAUSE`]).
+pub const NO_KIND: &str = "no_kind";
+/// R2's kind for an operand unit's miss beside a pair step 2r accepted.
+pub const BESIDE_RELAXED: &str = "operands_beside_relaxed";
+
+/// §4 step 5 "What was not waived" (WP-279): for an observer [`by_outcome`]
+/// refuses, what each rule did not waive, as `(rule, cause, kind)` with
+/// the number of findings (or keys) it holds back, strictly ascending.
+/// Every rule is read, not only the first that fails, so the census says
+/// what would still refuse once one rule is lifted:
+///
+/// - `r5`, once per failing precondition: `cause` the counter or the
+///   sentinel cause, `kind` the image (`pre`, `post`), `keys` every
+///   finding;
+/// - each finding then counts under the first of R1, the inputs
+///   check and R2 to R4 that it fails, in [`by_outcome`]'s order: `r1`
+///   for a finding of another kind (`cause` its key's walk cause, else
+///   the finding kind; `kind` the finding kind) or without a key
+///   ([`NO_KEY`]); `inputs` for a repeated key ([`DUPLICATE_KEY`]) or one
+///   neither walk has ([`NO_WALK`]); `r2` with the first cause of the
+///   image whose key kinds R2 refuses and those kinds joined by `+`, or
+///   [`BESIDE_RELAXED`]; `r3` once under each cause of the key, in
+///   either image, that R3 does not waive, with Kiln's key kind word (the
+///   only rule under which a finding can count more than once); `r4` with
+///   the key's first cause and Kiln's key kind word;
+/// - `inputs`, per image, the keys its walk has indeterminate that no
+///   finding has ([`NO_FINDING`], `kind` the image).
+///
+/// Empty exactly when [`by_outcome`] waives `findings` or there is none.
+/// Pure, like [`by_outcome`], and it changes no verdict.
+pub fn not_waived(
+    findings: &[Finding],
+    pre: &Image<'_>,
+    post: &Image<'_>,
+    relaxed: usize,
+) -> Vec<NotWaived> {
+    let mut out: BTreeMap<(&'static str, String, String), u64> = BTreeMap::new();
+    let mut add = |rule: &'static str, cause: &str, kind: &str, n: u64| {
+        let cause = if cause.is_empty() { NO_CAUSE } else { cause };
+        let kind = if kind.is_empty() { NO_KIND } else { kind };
+        *out.entry((rule, clip(cause), clip(kind))).or_insert(0) += n;
+    };
+    if findings.is_empty() {
+        return Vec::new();
+    }
+    let total = findings.len() as u64;
+    for (image, side) in [(pre, "pre"), (post, "post")] {
+        for name in PRECONDITIONS {
+            if image.counters.iter().find(|c| c.name == name).map(|c| c.value) != Some(0) {
+                add("r5", name, side, total);
+            }
+        }
+        let sentinels: BTreeSet<&str> = image
+            .keys
+            .iter()
+            .flat_map(|k| &k.causes)
+            .map(String::as_str)
+            .filter(|c| NOT_WHOLE.contains(c))
+            .collect();
+        for c in sentinels {
+            add("r5", c, side, total);
+        }
+    }
+    let mut keys: BTreeSet<Digest> = BTreeSet::new();
+    for f in findings {
+        let kind = crate::run::kind_name(f.kind);
+        let Some(key) = f.key else {
+            add("r1", NO_KEY, kind, 1);
+            continue;
+        };
+        let fresh = keys.insert(key);
+        let (p, q) = (facts_of(pre.keys, &key), facts_of(post.keys, &key));
+        if f.kind != FindingKind::DerivedIndeterminate {
+            add("r1", finding_cause(&key, pre.keys, post.keys).unwrap_or(kind), kind, 1);
+        } else if !fresh {
+            add("inputs", DUPLICATE_KEY, kind, 1);
+        } else if p.is_none() && q.is_none() {
+            add("inputs", NO_WALK, kind, 1);
+        } else if let Err(r) = key_rules(&key, p, q, pre, post, relaxed) {
+            let first = |k: &KeyFacts| k.causes.first().cloned().unwrap_or_default();
+            let shown = q.or(p).unwrap_or_else(|| unreachable!("one of the two is present"));
+            if let Refused::Cause { .. } = r {
+                // R3: every cause of the key R3 does not waive, in either
+                // image, the key once under each.
+                let mut causes: BTreeSet<(&str, &str)> = BTreeSet::new();
+                for k in p.into_iter().chain(q) {
+                    let set = waivable_set(k).unwrap_or_else(|| unreachable!("R2 held"));
+                    for c in k.causes.iter().filter(|c| !set.contains(&c.as_str())) {
+                        causes.insert((c, &k.subst_kind));
+                    }
+                }
+                for (cause, kind) in causes {
+                    add("r3", cause, kind, 1);
+                }
+                continue;
+            }
+            let (cause, kind) = match &r {
+                Refused::Kind { .. } => {
+                    let k = p
+                        .into_iter()
+                        .chain(q)
+                        .find(|k| waivable_set(k).is_none())
+                        .unwrap_or_else(|| unreachable!("R2 refused a side"));
+                    let kinds: Vec<&str> = k.kinds.iter().map(|k| k.name()).collect();
+                    (first(k), kinds.join("+"))
+                }
+                Refused::Relaxed { .. } => {
+                    let k = p.into_iter().chain(q).find(|k| k.kinds == [KeyKind::Operands]);
+                    (first(k.unwrap_or(shown)), BESIDE_RELAXED.to_owned())
+                }
+                _ => (first(shown), shown.subst_kind.clone()),
+            };
+            add(r.rule(), &cause, &kind, 1);
+        }
+    }
+    for (image, side) in [(pre, "pre"), (post, "post")] {
+        let unfound = image.keys.iter().filter(|k| !keys.contains(&k.key)).count() as u64;
+        if unfound > 0 {
+            add("inputs", NO_FINDING, side, unfound);
+        }
+    }
+    out.into_iter()
+        .map(|((rule, cause, kind), keys)| NotWaived { rule: rule.to_owned(), cause, kind, keys })
+        .collect()
 }
 
 /// R2: the causes R3 may waive on key `k`, by the kind of its units: W1

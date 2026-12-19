@@ -271,6 +271,7 @@ mod wp383_tests;
 #[cfg(test)]
 mod tests;
 
+pub use attempts::PLACE_REASONS;
 pub use gpat::RelaxScope;
 pub use kiln::ast::DeclId;
 pub use names::display_name;
