@@ -898,6 +898,12 @@ fn listed<'a>(v: &'a Value, at: &str) -> Result<&'a [Value], String> {
     Ok(l)
 }
 
+/// The members of a finding group the signature reads. `cause` (WP-279) is
+/// the first cause of the group's `where` sides' `what`, which the
+/// every-cause audit pins; it adds no line.
+const GROUP_MEMBERS: [&str; 10] =
+    ["kind", "key", "name", "observers", "first", "file", "pre", "post", "where", "cause"];
+
 /// The signature of a report that is not `verified` ([`Rejection`]); `Err`
 /// when a member is one the signature does not read or a list has a
 /// remainder (the outcome is then `Failed`, never matched).
@@ -948,18 +954,7 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
                     return Err("the report does not list every finding: not exact".to_owned());
                 }
                 for g in groups {
-                    let known = [
-                        "kind",
-                        "key",
-                        "name",
-                        "observers",
-                        "first",
-                        "file",
-                        "pre",
-                        "post",
-                        "where",
-                    ];
-                    members_known(g, "findings.groups[]", &known)?;
+                    members_known(g, "findings.groups[]", &GROUP_MEMBERS)?;
                     let (kind, name) = (str_of(g, "kind")?, str_of(g, "name")?);
                     out.push(format!("finding {kind} {} {name}", uv_of(g, "observers")?));
                 }
@@ -986,6 +981,7 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
                     ));
                 }
             }
+            "causes" | "not_waived" => cause_census(k, v)?,
             "ownership" => {
                 members_known(
                     v,
@@ -1008,6 +1004,23 @@ pub fn signature(report: &Value, root: &str) -> Result<Vec<String>, String> {
     }
     out.sort();
     Ok(out)
+}
+
+/// The `causes` and `not_waived` members (`spec/verify.md` §7.1, WP-279):
+/// the run's cause table and what the outcome tier did not waive. Both
+/// count the causes of the findings (pinned by the every-cause audit) for a
+/// verdict the signature already holds, so they add no line; each entry is
+/// read for its members.
+fn cause_census(k: &str, v: &Value) -> Result<(), String> {
+    let known: &[&str] = if k == "causes" {
+        &["cause", "groups", "observers", "pre_equals_post"]
+    } else {
+        &["rule", "cause", "kind", "observers", "keys"]
+    };
+    for e in v.as_array().ok_or_else(|| format!("the report: {k}"))? {
+        members_known(e, &format!("{k}[]"), known)?;
+    }
+    Ok(())
 }
 
 /// The `agreement` member's lines (`spec/verify.md` §9.4).

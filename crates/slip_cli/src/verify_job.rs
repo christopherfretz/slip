@@ -48,7 +48,9 @@ use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
 use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
-use slip_model::verdict::{ByOutcome, FindingKind, Verdict, VerdictKind};
+use slip_model::verdict::{
+    ByOutcome, Causes, FindingCause, FindingKind, NotWaived, Verdict, VerdictKind,
+};
 use slip_model::{
     Command, Counter, Digest, FileRef, MigrationDiagnostic, Observer, Phase, Shard, Status,
 };
@@ -337,6 +339,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
     // verdict keeps the first `limit`.
     post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
+    // WP-279: what the tier did not waive, and each indeterminate
+    // finding's cause; informational, read by no verdict.
+    if matches!(post.outcome, Some(Err(_))) {
+        post.not_waived =
+            not_waived(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
+    }
+    post.finding_causes = finding_causes(&comparison.findings, &pre_image.keys, &post.outcome_keys);
     // WP-250: differences on a nomination are counted, never waived.
     let nominated =
         outcome::nominations(&comparison.findings, &pre_image.nominations, &post.nominations);
@@ -380,6 +389,8 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
             _ => {
                 post.by_kind = [0; 8];
                 post.outcome = None;
+                post.not_waived.clear();
+                post.finding_causes.clear();
                 post.operands_one_sided = 0;
                 v = unverifiable("post-image: changed during the job", pre.id, rules_id);
             }
@@ -1284,6 +1295,11 @@ struct Post {
     /// The tier of §4 step 5 (WP-342): section 49 when the observer is
     /// in it, else the rule that kept it out.
     outcome: Option<Result<ByOutcome, outcome::Refused>>,
+    /// When the tier refused: what each rule did not waive (WP-279).
+    not_waived: Vec<NotWaived>,
+    /// The cause of each indeterminate finding's key (§4 step 5
+    /// "Causes", WP-279).
+    finding_causes: BTreeMap<Digest, String>,
 }
 
 /// The counters of WP-255 (`spec/verify.md` §7.2) for the `changed`
@@ -1429,6 +1445,8 @@ impl Post {
             nomination_witnesses,
             nominees,
             outcome: None,
+            not_waived: Vec::new(),
+            finding_causes: BTreeMap::new(),
         }
     }
 
@@ -1484,6 +1502,8 @@ impl Post {
             nomination_witnesses: _,
             nominees: _,
             outcome,
+            not_waived,
+            finding_causes,
         } = self;
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
         for (name, value) in [
@@ -1502,7 +1522,10 @@ impl Post {
                 counters.push(Counter { name: name.to_owned(), value });
             }
         }
+        let refused = matches!(outcome, Some(Err(_)));
         let by_outcome = tier_counters(outcome, &v, &mut counters);
+        let not_waived = if refused && by_outcome.is_none() { not_waived } else { Vec::new() };
+        let causes = causes_section(&v, &finding_causes, not_waived);
         counters.extend(
             KINDS
                 .iter()
@@ -1542,8 +1565,73 @@ impl Post {
         out.cmdline_skipped = cmdline_skipped;
         out.read_only_cuts = read_only_cuts;
         out.by_outcome = by_outcome;
+        out.causes = causes;
         out
     }
+}
+
+/// Section 66 (`causes`, WP-279; `spec/verify.md` §4 step 5 "Causes"):
+/// beside a `mismatch` verdict, the cause of each listed indeterminate
+/// finding whose key a walk has indeterminate, and `not_waived`; `None`
+/// when both would be empty.
+fn causes_section(
+    v: &Verdict,
+    causes: &BTreeMap<Digest, String>,
+    not_waived: Vec<NotWaived>,
+) -> Option<Causes> {
+    if v.kind != VerdictKind::Mismatch {
+        return None;
+    }
+    let listed: Vec<(u64, &str)> = v
+        .findings
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
+        })
+        .filter_map(|(i, f)| Some((i as u64, causes.get(&f.key?)?.as_str())))
+        .collect();
+    let names: Vec<String> = listed
+        .iter()
+        .map(|&(_, c)| c)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let findings: Vec<FindingCause> = listed
+        .iter()
+        .map(|&(finding, c)| {
+            let at = names.binary_search_by(|n| n.as_str().cmp(c));
+            let at = at.unwrap_or_else(|_| unreachable!("every cause is named"));
+            FindingCause { finding, cause: at as u64 }
+        })
+        .collect();
+    (!findings.is_empty() || !not_waived.is_empty()).then_some(Causes {
+        names,
+        findings,
+        not_waived,
+    })
+}
+
+/// The cause of the key of each indeterminate finding of `findings`
+/// ([`outcome::finding_cause`]), clipped to 4096 bytes, by key; a key
+/// neither walk has is left out.
+fn finding_causes(
+    findings: &[slip_model::verdict::Finding],
+    pre: &[outcome::KeyFacts],
+    post: &[outcome::KeyFacts],
+) -> BTreeMap<Digest, String> {
+    findings
+        .iter()
+        .filter(|f| {
+            matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
+        })
+        .filter_map(|f| {
+            let key = f.key?;
+            let cause = outcome::finding_cause(&key, pre, post)?;
+            Some((key, clip_message(cause).to_owned()))
+        })
+        .collect()
 }
 
 /// §7.2 (WP-342): the tier's counters, beside a `mismatch` verdict only;
@@ -1617,6 +1705,46 @@ fn tier(
     )
 }
 
+/// What the tier did not waive (WP-279, [`outcome::not_waived`]), over
+/// the same images as [`tier`].
+fn not_waived(
+    findings: &[slip_model::verdict::Finding],
+    g: &[(GroupClass, Vec<u8>)],
+    pre: &PreImage,
+    pre_counters: &[Counter],
+    post: &Post,
+) -> Vec<NotWaived> {
+    not_waived_of(
+        findings,
+        g,
+        TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
+        TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
+        post.relaxed.len(),
+    )
+}
+
+/// [`not_waived`] over each image's [`TierSide`], read as [`tier_of`] reads it.
+fn not_waived_of(
+    findings: &[slip_model::verdict::Finding],
+    g: &[(GroupClass, Vec<u8>)],
+    pre: TierSide<'_>,
+    post: TierSide<'_>,
+    relaxed: usize,
+) -> Vec<NotWaived> {
+    let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
+    let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
+    let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
+    outcome::not_waived(findings, &pre, &post, relaxed)
+}
+
+/// The groups of `digests` that are in `g` (ascending by class and file).
+fn groups_in<'a>(g: &[(GroupClass, Vec<u8>)], digests: &'a Digests) -> Vec<&'a Group> {
+    let in_g = |grp: &&Group| {
+        g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
+    };
+    digests.groups.iter().filter(in_g).collect()
+}
+
 /// One image as [`tier_of`] reads it: its digests (with the unit lists
 /// of the differing groups), its key facts and its counters.
 #[derive(Clone, Copy)]
@@ -1639,11 +1767,7 @@ fn tier_of(
     if findings.is_empty() {
         return None;
     }
-    let in_g = |grp: &&Group| {
-        g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
-    };
-    let pre_g: Vec<&Group> = pre.digests.groups.iter().filter(in_g).collect();
-    let post_g: Vec<&Group> = post.digests.groups.iter().filter(in_g).collect();
+    let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
     Some(outcome::by_outcome(findings, &pre, &post, relaxed))
@@ -2738,11 +2862,16 @@ mod tests {
         use slip_digest::{Cause, OutcomeKey};
         use slip_model::digests::{Group, GroupClass, SCHEME, Unit, tu_digest};
         use slip_model::keys::KeyKind;
-        use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
+        use slip_model::verdict::{
+            Finding, FindingCause, FindingKind, NotWaived, Verdict, VerdictKind,
+        };
         use slip_model::{Counter, Digest};
         use slip_verify::outcome::{self, Refused};
 
-        use super::super::{TierSide, key_facts_of, tier_counters, tier_of};
+        use super::super::{
+            TierSide, causes_section, finding_causes, key_facts_of, not_waived_of, tier_counters,
+            tier_of,
+        };
 
         const UNACC: Cause = Cause::Unaccounted("substitution/unaccounted");
         const DIVERGED: Cause = Cause::Unaccounted("substitution/diverged");
@@ -2936,6 +3065,75 @@ mod tests {
         /// Section 49 goes out only beside a mismatch of its keys: a
         /// section of other keys than the verdict's total, or beside
         /// another verdict, gives neither the section nor a counter.
+        /// WP-279: each listed indeterminate finding whose key a walk has
+        /// gets its key's cause (the post walk's first, else the pre
+        /// walk's), named once; a finding no walk has, or of another kind,
+        /// gets none; no section beside another verdict or when empty.
+        #[test]
+        fn wp279_the_causes_section_names_each_listed_findings_cause() {
+            let (pre_all, pre_keys) = walk(2, &[UNACC]);
+            let (post_all, post_keys) = walk(1, &[DIVERGED, UNACC]);
+            let pre = key_facts_of(&pre_all, &pre_keys);
+            let post = key_facts_of(&post_all, &post_keys);
+            let mut v = mismatch(4);
+            v.findings.push(finding(3));
+            v.findings.push(Finding { kind: FindingKind::DerivedChanged, ..finding(1) });
+            let causes = finding_causes(&v.findings, &pre, &post);
+            let diverged = "unaccounted substitution/diverged".to_owned();
+            let unacc = "unaccounted substitution/unaccounted".to_owned();
+            assert_eq!(
+                causes.iter().map(|(k, c)| (*k, c.clone())).collect::<Vec<_>>(),
+                vec![(d(1), diverged.clone()), (d(2), unacc.clone())]
+            );
+            let s = causes_section(&v, &causes, Vec::new()).unwrap();
+            assert_eq!(s.names, vec![diverged, unacc]);
+            assert_eq!(
+                s.findings,
+                vec![FindingCause { finding: 0, cause: 0 }, FindingCause { finding: 1, cause: 1 }]
+            );
+            assert!(s.not_waived.is_empty());
+            let mut verified = mismatch(0);
+            verified.kind = VerdictKind::Verified;
+            assert_eq!(causes_section(&verified, &causes, Vec::new()), None);
+            assert_eq!(causes_section(&v, &std::collections::BTreeMap::new(), Vec::new()), None);
+        }
+
+        /// WP-279: `not_waived` over the job's images is empty when the
+        /// tier waives, and names R3's cause when it refuses by it.
+        #[test]
+        fn wp279_not_waived_follows_the_tier() {
+            let census = |pre_causes: &[Cause], post_causes: &[Cause]| {
+                let (pre_all, pre_keys) = walk(2, pre_causes);
+                let (post_all, post_keys) = walk(2, post_causes);
+                let pre_facts = key_facts_of(&pre_all, &pre_keys);
+                let post_facts = key_facts_of(&post_all, &post_keys);
+                let (pre_d, post_d) = (digests(same()), digests(same()));
+                let c = preconditions();
+                not_waived_of(
+                    &[finding(1), finding(2)],
+                    &g(),
+                    TierSide { digests: &pre_d, keys: &pre_facts, counters: &c },
+                    TierSide { digests: &post_d, keys: &post_facts, counters: &c },
+                    0,
+                )
+            };
+            assert!(run(&[UNACC], &[UNACC], same(), same()).unwrap().is_ok());
+            assert_eq!(census(&[UNACC], &[UNACC]), Vec::new());
+            assert_eq!(
+                run(&[UNACC], &[UNACC, OUTCOME], same(), same()).unwrap().unwrap_err().rule(),
+                "r3"
+            );
+            assert_eq!(
+                census(&[UNACC], &[UNACC, OUTCOME]),
+                vec![NotWaived {
+                    rule: "r3".into(),
+                    cause: "unaccounted substitution/outcome".into(),
+                    kind: "default_arg".into(),
+                    keys: 2,
+                }]
+            );
+        }
+
         #[test]
         fn wp342_the_section_needs_a_mismatch_of_its_keys() {
             let b = run(&[UNACC], &[UNACC], same(), same()).unwrap().unwrap();

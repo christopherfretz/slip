@@ -37,7 +37,9 @@ use slip_model::names::NameNote;
 use slip_model::overlay::ObligationAt;
 use slip_model::relaxed::{CHANGED_EXPOSED, CHANGED_OWNED, UnwitnessedPattern};
 use slip_model::text_escape::escape;
-use slip_model::verdict::{ByOutcome, Finding, FindingKind, Site, Verdict, VerdictKind, Where};
+use slip_model::verdict::{
+    ByOutcome, Finding, FindingKind, NotWaived, Site, Verdict, VerdictKind, Where,
+};
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
 use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
@@ -181,7 +183,7 @@ fn kind_index(kind: FindingKind) -> usize {
 }
 
 /// The name of a finding kind (`spec/verify.md` §6).
-fn kind_name(kind: FindingKind) -> &'static str {
+pub(crate) fn kind_name(kind: FindingKind) -> &'static str {
     match kind {
         FindingKind::Changed => "changed",
         FindingKind::Removed => "removed",
@@ -192,6 +194,29 @@ fn kind_name(kind: FindingKind) -> &'static str {
         FindingKind::DerivedOnlyPre => "derived_only_pre",
         FindingKind::DerivedOnlyPost => "derived_only_post",
     }
+}
+
+/// An `indeterminate` or `derived_indeterminate` finding: one that has a
+/// cause (§4 step 5 "Causes", WP-279).
+fn is_indeterminate(kind: FindingKind) -> bool {
+    matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
+}
+
+/// The cause of each listed finding of `verdict`, from `shard`'s `causes`
+/// section (§4 step 5 "Causes", WP-279), in the verdict's order: `None`
+/// for a finding the section does not list, or without the section.
+fn finding_causes<'a>(shard: Option<&'a Shard>, verdict: &Verdict) -> Vec<Option<&'a str>> {
+    let mut out = vec![None; verdict.findings.len()];
+    if let Some(c) = shard.and_then(|s| s.causes.as_ref()) {
+        for f in &c.findings {
+            let name = usize::try_from(f.cause).ok().and_then(|at| c.names.get(at));
+            let slot = usize::try_from(f.finding).ok().and_then(|at| out.get_mut(at));
+            if let (Some(name), Some(slot)) = (name, slot) {
+                *slot = Some(name.as_str());
+            }
+        }
+    }
+    out
 }
 
 /// The value of the counter `name` of `shard`, if it has one. The counters
@@ -532,6 +557,46 @@ struct FindingGroup {
     /// whose finding has a name, else of the first; and its position.
     shown: Finding,
     shown_at: u64,
+    /// The cause of the shown finding, from its shard's `causes` section
+    /// (§4 step 5 "Causes", WP-279); `None` for a finding that is not
+    /// indeterminate or that the section does not list.
+    cause: Option<String>,
+}
+
+/// The run's indeterminate finding groups of one cause (§7.1 `causes`,
+/// WP-279).
+#[derive(Clone, Debug, Default)]
+struct CauseRow {
+    /// Observers that list a finding of the cause.
+    observers: u64,
+    /// The plan position of the last observer counted.
+    last: Option<u64>,
+}
+
+/// One line of §7.1 `causes` (WP-279).
+struct CauseLine<'a> {
+    cause: Option<&'a str>,
+    groups: u64,
+    observers: u64,
+    /// Of `groups`, those whose shown finding has `pre` equal to `post`.
+    same: u64,
+}
+
+/// One entry of a not-verified observer's `not_waived` (§7.1, WP-279).
+fn not_waived_json(n: &NotWaived) -> Value {
+    obj(vec![
+        ("rule", Value::Str(n.rule.clone())),
+        ("cause", Value::Str(n.cause.clone())),
+        ("kind", Value::Str(n.kind.clone())),
+        ("keys", uv(n.keys)),
+    ])
+}
+
+/// One `(rule, cause, kind)` of the run's `not_waived` (§7.1, WP-279).
+#[derive(Clone, Copy, Debug, Default)]
+struct NotWaivedRow {
+    observers: u64,
+    keys: u64,
 }
 
 /// A key noted `names_changed` by at least one observer (§7.1, WP-112).
@@ -588,6 +653,9 @@ struct NotVerified {
     /// `verify.findings.nominations_clear`, WP-255): a mismatch whose direct
     /// findings are all of them is not a definite rejection.
     nominations_clear: u64,
+    /// When the tier refused the observer: what each rule did not waive,
+    /// its shard's `causes` section's `not_waived` (WP-279).
+    not_waived: Vec<NotWaived>,
     /// The underlying verifier result when residue supplies the observer's grade.
     independent: Option<(State, String)>,
 }
@@ -1013,6 +1081,12 @@ pub struct Report {
     groups: BTreeMap<(u8, Option<Digest>), FindingGroup>,
     /// By plan position.
     not_verified: BTreeMap<u64, NotVerified>,
+    /// Per cause of a listed indeterminate finding (WP-279), its
+    /// observers; `None` for a finding no `causes` section lists.
+    cause_rows: BTreeMap<Option<String>, CauseRow>,
+    /// The `not_waived` of every refused observer's `causes` section,
+    /// by `(rule, cause, kind)` (WP-279).
+    not_waived: BTreeMap<(String, String, String), NotWaivedRow>,
     /// The observers whose verdict has the key in `used`, for every key of
     /// a list of `Declared`.
     used: BTreeMap<Digest, u64>,
@@ -1162,6 +1236,8 @@ impl Report {
             listed: 0,
             groups: BTreeMap::new(),
             not_verified: BTreeMap::new(),
+            cause_rows: BTreeMap::new(),
+            not_waived: BTreeMap::new(),
             used,
             any_bad: false,
             all_good: true,
@@ -1486,6 +1562,7 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                not_waived: Vec::new(),
                 independent: None,
             },
             None,
@@ -2104,6 +2181,7 @@ impl Report {
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
         let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
+        let mut not_waived = Vec::new();
         if let Some((verdict, counts)) = judged.verdict {
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {
@@ -2129,8 +2207,28 @@ impl Report {
                 }
                 self.total = self.total.saturating_add(findings);
                 self.listed = self.listed.saturating_add(listed);
-                for f in &verdict.findings {
-                    self.group(index, main, f);
+                let causes = finding_causes(ours, verdict);
+                for (f, cause) in verdict.findings.iter().zip(&causes) {
+                    self.group(index, main, f, *cause);
+                }
+                for (f, cause) in verdict.findings.iter().zip(causes) {
+                    if is_indeterminate(f.kind) {
+                        let row = self.cause_rows.entry(cause.map(str::to_owned)).or_default();
+                        if row.last != Some(index) {
+                            row.observers += 1;
+                            row.last = Some(index);
+                        }
+                    }
+                }
+                not_waived = ours
+                    .and_then(|s| s.causes.as_ref())
+                    .map(|c| c.not_waived.clone())
+                    .unwrap_or_default();
+                for n in &not_waived {
+                    let id = (n.rule.clone(), n.cause.clone(), n.kind.clone());
+                    let row = self.not_waived.entry(id).or_default();
+                    row.observers += 1;
+                    row.keys = row.keys.saturating_add(n.keys);
                 }
                 if self.migration_observers.is_some() {
                     self.migration_findings
@@ -2165,6 +2263,7 @@ impl Report {
                 direct,
                 nominations,
                 nominations_clear,
+                not_waived,
                 independent: None,
             },
             ours,
@@ -2227,6 +2326,7 @@ impl Report {
                 direct: 0,
                 nominations: 0,
                 nominations_clear: 0,
+                not_waived: Vec::new(),
                 independent: None,
             },
             None,
@@ -2740,7 +2840,7 @@ impl Report {
 
     /// Folds one listed finding of the observer at plan position `index`
     /// into its group.
-    fn group(&mut self, index: u64, main: &[u8], f: &Finding) {
+    fn group(&mut self, index: u64, main: &[u8], f: &Finding, cause: Option<&str>) {
         let id = (kind_index(f.kind) as u8, f.key);
         match self.groups.get_mut(&id) {
             None => {
@@ -2751,6 +2851,7 @@ impl Report {
                     first_at: index,
                     shown: f.clone(),
                     shown_at: index,
+                    cause: cause.map(str::to_owned),
                 };
                 self.groups.insert(id, g);
             }
@@ -2769,6 +2870,7 @@ impl Report {
                 if (named && !shown_named) || (named == shown_named && index < g.shown_at) {
                     g.shown = f.clone();
                     g.shown_at = index;
+                    g.cause = cause.map(str::to_owned);
                 }
             }
         }
@@ -3042,7 +3144,7 @@ impl Report {
             .into_iter()
             .map(|g| {
                 let f = &g.shown;
-                obj(vec![
+                let mut members = vec![
                     ("kind", Value::Str(kind_name(f.kind).to_owned())),
                     ("key", opt_digest(f.key.as_ref())),
                     ("name", Value::Str(f.name.clone())),
@@ -3052,7 +3154,11 @@ impl Report {
                     ("pre", opt_digest(f.pre.as_ref())),
                     ("post", opt_digest(f.post.as_ref())),
                     ("where", f.location.as_ref().map_or(Value::Null, where_json)),
-                ])
+                ];
+                if is_indeterminate(f.kind) {
+                    members.push(("cause", g.cause.clone().map_or(Value::Null, Value::Str)));
+                }
+                obj(members)
             })
             .collect();
         groups.extend(self.strict_names_groups());
@@ -3109,6 +3215,12 @@ impl Report {
             ("not_verified", Value::Array(not_verified)),
             ("exemptions", Value::Array(exemptions)),
         ]);
+        if !self.cause_rows.is_empty() {
+            members.push(("causes", self.causes_json()));
+        }
+        if !self.not_waived.is_empty() {
+            members.push(("not_waived", self.not_waived_json()));
+        }
         if self.pattern_premise.declared {
             members
                 .push(("outcome_verdict", Value::Str(self.outcome_verdict(&outcome).to_owned())));
@@ -3250,6 +3362,89 @@ impl Report {
         }
     }
 
+    /// §7.1 `causes` (WP-279): per cause of the listed indeterminate
+    /// finding groups (`null`: a group no `causes` section names), by
+    /// groups descending then cause.
+    fn cause_table(&self) -> Vec<CauseLine<'_>> {
+        let mut by: BTreeMap<Option<&str>, (u64, u64)> = BTreeMap::new();
+        for g in self.groups.values().filter(|g| is_indeterminate(g.shown.kind)) {
+            let row = by.entry(g.cause.as_deref()).or_default();
+            row.0 += 1;
+            if g.shown.pre.is_some() && g.shown.pre == g.shown.post {
+                row.1 += 1;
+            }
+        }
+        let mut out: Vec<CauseLine<'_>> = by
+            .into_iter()
+            .map(|(cause, (groups, same))| CauseLine {
+                cause,
+                groups,
+                observers: self
+                    .cause_rows
+                    .get(&cause.map(str::to_owned))
+                    .map_or(0, |r| r.observers),
+                same,
+            })
+            .collect();
+        out.sort_by(|a, b| b.groups.cmp(&a.groups).then_with(|| a.cause.cmp(&b.cause)));
+        out
+    }
+
+    fn causes_json(&self) -> Value {
+        Value::Array(
+            self.cause_table()
+                .into_iter()
+                .map(|c| {
+                    obj(vec![
+                        ("cause", c.cause.map_or(Value::Null, |c| Value::Str(c.to_owned()))),
+                        ("groups", uv(c.groups)),
+                        ("observers", uv(c.observers)),
+                        ("pre_equals_post", uv(c.same)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    /// §7.1 `not_waived` (WP-279): the refused observers' `not_waived`,
+    /// summed by `(rule, cause, kind)`, in that order.
+    fn not_waived_json(&self) -> Value {
+        Value::Array(
+            self.not_waived
+                .iter()
+                .map(|((rule, cause, kind), row)| {
+                    obj(vec![
+                        ("rule", Value::Str(rule.clone())),
+                        ("cause", Value::Str(cause.clone())),
+                        ("kind", Value::Str(kind.clone())),
+                        ("observers", uv(row.observers)),
+                        ("keys", uv(row.keys)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+
+    fn causes_text(&self, out: &mut String) {
+        for c in self.cause_table() {
+            let _ = writeln!(
+                out,
+                "cause {} groups {} observers {} pre_equals_post {}",
+                c.cause.unwrap_or("-"),
+                c.groups,
+                c.observers,
+                c.same
+            );
+        }
+        for ((rule, cause, kind), row) in &self.not_waived {
+            let _ = writeln!(
+                out,
+                "not_waived {rule} {cause} {kind} observers {} keys {}",
+                row.observers, row.keys
+            );
+        }
+    }
+
     /// §7.1 (WP-342): a `mismatch` observer is in the tier when its shard
     /// has a `by_outcome` section (which the state table checked); `shard`
     /// is `None` under a strict note, which makes another finding.
@@ -3365,6 +3560,12 @@ impl Report {
                 }
                 if n.nominations_clear > 0 {
                     fields.push(("nominations_clear", uv(n.nominations_clear)));
+                }
+                if !n.not_waived.is_empty() {
+                    fields.push((
+                        "not_waived",
+                        Value::Array(n.not_waived.iter().map(not_waived_json).collect()),
+                    ));
                 }
                 if let Some((state, message)) = &n.independent {
                     fields.push((
@@ -3861,6 +4062,9 @@ impl Report {
                 &[&text(&f.name)],
             );
             let _ = writeln!(out, "  first {}", path(&g.first));
+            if let Some(cause) = &g.cause {
+                let _ = writeln!(out, "  cause {cause}");
+            }
             if let Some(sentence) = says(f) {
                 let _ = writeln!(out, "  says {}", text(&sentence));
             }
@@ -3894,6 +4098,7 @@ impl Report {
             self.listed,
             groups.len() + strict_names.len() + strict_strings.len()
         );
+        self.causes_text(&mut out);
         self.exemptions_text(&mut out);
         self.by_outcome_text(&mut out, &outcome);
         self.names_text(&mut out);

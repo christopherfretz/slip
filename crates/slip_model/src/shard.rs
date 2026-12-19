@@ -189,6 +189,12 @@ pub struct Shard {
     /// `Verify`, status `Ok` and a `Mismatch` verdict whose `total` is its
     /// `keys`.
     pub by_outcome: Option<crate::verdict::ByOutcome>,
+    /// Section 66 (ignorable): the cause of each listed indeterminate
+    /// finding, and what the tier did not waive (`spec/verify.md` §4 step
+    /// 5 "Causes", §7.1); only for phase `Verify`, status `Ok` and a
+    /// `Mismatch` verdict, and not empty. Informational (does not affect
+    /// the verdict).
+    pub causes: Option<crate::verdict::Causes>,
 }
 
 /// Section 65 (`made_by`) of a map shard: the producer's half of the round-0 reuse key
