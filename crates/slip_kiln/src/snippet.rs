@@ -1323,6 +1323,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses,
         dump_odr_uses,
         odr_uses_off,
+        drain_inst_chains,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1486,6 +1487,9 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses,
         dump_odr_uses,
         odr_uses_off,
+        // Kiln WP-5447: the requesting chains of end-of-unit instantiations
+        // are tooling records, not a command-line option.
+        drain_inst_chains,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
