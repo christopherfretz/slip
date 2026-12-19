@@ -64,6 +64,8 @@ pub struct MigratePlanWorker {
     pub transform_id: Digest,
     pub sites_dir: Option<std::path::PathBuf>,
     pub judge_sites: bool,
+    /// The refusal-chain census (`spec/harness.md` §6.6).
+    pub census: bool,
     placement: Option<placement::Pass>,
     fact_placement: Option<placement::Pass>,
 }
@@ -551,14 +553,23 @@ impl BlobSink for StoreBlobSink<'_> {
     }
 }
 
-fn survey_counters(facts: &ObserverFacts) -> [Counter; 4] {
-    [
+fn survey_counters(facts: &ObserverFacts) -> Vec<Counter> {
+    let mut out: Vec<Counter> = [
         ("m4.s0.fact_bytes", facts.survey_fact_bytes),
         ("m4.s0.directive_table_passes", facts.directive_table_passes),
         ("m4.survey.owned_refs_bytes", facts.owned_refs_bytes),
         ("m4.survey.paired_routes", facts.paired_routes),
     ]
     .map(|(name, value)| Counter { name: name.to_owned(), value })
+    .into();
+    // WP-255: Kiln's directive witness answers, by gap reason.
+    out.extend(
+        facts
+            .directive_witnesses
+            .iter()
+            .map(|(name, &value)| Counter { name: name.clone(), value }),
+    );
+    out
 }
 
 /// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
@@ -929,7 +940,7 @@ fn map_shard_migrate_plan(
                         Ok::<_, String>((digest_out, obs_facts))
                     })
                     .transpose()?;
-                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_judge_sites(
+                let (plan, rq) = slip_refactor::relocate::harness::plan_unit_with_census(
                     unit,
                     rule,
                     ownership,
@@ -938,6 +949,7 @@ fn map_shard_migrate_plan(
                     &part_loader,
                     &classify_path,
                     mp.judge_sites,
+                    mp.census,
                 )?;
                 Ok::<_, String>(
                     facts.map(|(digest_out, obs_facts)| (digest_out, obs_facts, plan, rq)),
@@ -976,7 +988,9 @@ fn map_shard_migrate_plan(
         for c in rq.counters {
             by_name.insert(c.name, c.value);
         }
-        by_name.extend(survey_counters(&obs_facts).map(|Counter { name, value }| (name, value)));
+        by_name.extend(
+            survey_counters(&obs_facts).into_iter().map(|Counter { name, value }| (name, value)),
+        );
         if obs_facts.bqual_unattributed > 0 {
             by_name.insert("m4.own.bqual_unattributed".to_owned(), obs_facts.bqual_unattributed);
         }
@@ -1008,7 +1022,9 @@ fn map_shard_migrate_plan(
             let judge = mp
                 .judge_sites
                 .then(|| ("judge", crate::migrate_run::judge_sites::encode(&plan.judge_sites)));
-            for (kind, encoded) in std::iter::once(regular).chain(judge) {
+            let census =
+                mp.census.then(|| ("chains", slip_refactor::relocate::chains::encode(&rq.chains)));
+            for (kind, encoded) in std::iter::once(regular).chain(judge).chain(census) {
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));
                 let dst = dir.join(format!("{}.{kind}", observer.id));
                 std::fs::write(&tmp, &encoded)
@@ -1240,6 +1256,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
                 transform_id,
                 sites_dir: args.migrate_sites_dir.clone(),
                 judge_sites: args.migrate_judge_sites,
+                census: args.migrate_census,
                 placement,
                 fact_placement,
             }),

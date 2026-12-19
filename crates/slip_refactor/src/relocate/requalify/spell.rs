@@ -295,6 +295,11 @@ pub(super) struct Ask<'a> {
     pub(super) partial_move: Option<&'a DeclIdentityMove<'a>>,
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
+    /// The plan's projection with its certified directive retargets, which
+    /// certifies no spelling but a using-declarator's: a retained declarator
+    /// without `retained` takes from it Kiln's keep-as-written verdict alone
+    /// ([`projected_keep`], WP-252).
+    pub(super) keep_verdict: Option<&'a RequalSession<'a, 'static>>,
     pub(super) refuse_wrapped_retained: bool,
     /// A file-written reference across a macro-opened root's split.
     pub(super) split_reference: bool,
@@ -317,6 +322,26 @@ pub(super) struct Ask<'a> {
     /// without the `::` before the anchor. The spelling is the rooted path
     /// of the view alone ([`head_pieces`]); the anchor is not written.
     pub(super) head: bool,
+    /// Set when a spelling is refused because the split session it needs was
+    /// refused (`retained` is `Some(Err)`, or the exact-site query waits on
+    /// refused openings): the refusal-chain census reads it as blocked by
+    /// that session (`spec/harness.md` §6.6). Read by nothing that decides.
+    pub(super) missing_session: std::cell::Cell<bool>,
+}
+
+impl<'a> Ask<'a> {
+    /// `retained` as a session, noting [`Ask::missing_session`] when it was
+    /// asked for and refused.
+    fn retained_session(&self) -> Option<&'a RequalSession<'a, 'static>> {
+        match self.retained {
+            Some(Ok(session)) => Some(session),
+            Some(Err(_)) => {
+                self.missing_session.set(true);
+                None
+            }
+            None => None,
+        }
+    }
 }
 
 /// The pieces of a `Spell` toward `view` on `side` at `rung` (`Written` or
@@ -558,7 +583,9 @@ fn macro_split_spelling(
     anchor: AnchorPiece,
     qualifiers: usize,
 ) -> Result<BuiltSpelling, Why> {
-    let Some(Ok(session)) = ask.retained else { return Err(R::MacroSplitNoSession.into()) };
+    let Some(session) = ask.retained_session() else {
+        return Err(R::MacroSplitNoSession.into());
+    };
     let replaced = u8::try_from(qualifiers).map_err(|_| R::MacroSplitTooDeep)?;
     let prefix = respell_admissible_projected(session, ask.anchor, replaced, true)
         .map_err(|_| R::MacroSplitKilnRefused)?;
@@ -585,6 +612,11 @@ fn pieces_of(
         return Err(R::QualifierCountMismatch.into());
     }
     if ask.head {
+        // A head's replacement is always led by `::`, and Kiln has no
+        // exact-site declarator proof for a head site.
+        if !global && function_or_variable_declarator(ast, ask.terminal) {
+            return Err(Reason::DeclaratorPlacementUnknown.into());
+        }
         let rung = if form == Form::Reroot { JudgeRung::Reroot } else { JudgeRung::Rooted };
         return head_pieces(ask, &components[..components.len() - 1], global, form, side, view)
             .map(|spelling| BuiltSpelling::certified(spelling, rung));
@@ -603,8 +635,8 @@ fn pieces_of(
         return macro_split_spelling(ask, anchor, components.len() - 1);
     }
     let unqualified = components.len() == 1 && !global;
-    let is_moving_declarator =
-        side == Side::M && function_or_variable_declarator(ast, ask.terminal);
+    let is_declarator = function_or_variable_declarator(ast, ask.terminal);
+    let is_moving_declarator = side == Side::M && is_declarator;
     let needs_declarator_proof = is_moving_declarator && !global;
     let exact_spelling = |anchor: AnchorPiece| {
         exact_declarator_spelling(
@@ -656,16 +688,12 @@ fn pieces_of(
     if lead && needs_declarator_proof {
         return exact_spelling(anchor).map(BuiltSpelling::declarator);
     }
-    if lead && !global {
-        if ask.refuse_wrapped_retained {
-            return Err(Reason::DeclaratorPlacementUnknown.into());
-        }
-        if let Some(retained) = ask.retained {
-            let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
-            return split_declarator(ask, session, side, view, components.len() - 1, anchor)
-                .map(BuiltSpelling::declarator)
-                .map_err(Why::from);
-        }
+    if lead
+        && !global
+        && let Some(rooted) =
+            new_root_spelling(ask, side, view, &components, &anchor, is_declarator)
+    {
+        return rooted;
     }
     let rung_n = match (form, lead && !global) {
         (Form::Reroot, _) | (Form::Written, false) => 1,
@@ -679,6 +707,48 @@ fn pieces_of(
     };
     let spelling = Spelled::Replace(spelled(lead, path, anchor, rung_n));
     Ok(BuiltSpelling { rung, candidate: JudgeSpelling { spelling, check } })
+}
+
+/// A spelling that would add a leading `::` the site does not write: the
+/// retained side's proofs, or `None` when the row 111 spelling may add it
+/// (not a function or variable declarator, and no projection).
+fn new_root_spelling(
+    ask: &Ask<'_>,
+    side: Side,
+    view: DeclId,
+    components: &[WrittenRefId],
+    anchor: &AnchorPiece,
+    is_declarator: bool,
+) -> Option<Result<BuiltSpelling, Why>> {
+    if is_declarator && let Some(session) = ask.keep_verdict {
+        return Some(
+            projected_keep(ask, session, view, components.len() - 1, anchor)
+                .map(BuiltSpelling::declarator)
+                .map_err(Why::from),
+        );
+    }
+    if ask.refuse_wrapped_retained {
+        ask.missing_session.set(true);
+        return Some(Err(Reason::DeclaratorPlacementUnknown.into()));
+    }
+    if ask.retained.is_some() {
+        let Some(session) = ask.retained_session() else {
+            return Some(Err(Reason::DeclaratorPlacementUnknown.into()));
+        };
+        return Some(
+            split_declarator(ask, session, side, view, components.len() - 1, anchor.clone())
+                .map(BuiltSpelling::declarator)
+                .map_err(Why::from),
+        );
+    }
+    // A new leading `::` before a declarator-id can continue the type
+    // specifier's nested-name (`Expected<T> ::ns::f()`), on either side. Only
+    // Kiln's exact-site proof admits it, or Kiln's verdict keeps the
+    // declarator as written.
+    is_declarator.then(|| {
+        exact_declarator_spelling(ask, view, components, anchor.clone(), false, true)
+            .map(BuiltSpelling::declarator)
+    })
 }
 
 fn image_spelling(
@@ -716,8 +786,9 @@ fn exact_declarator_spelling(
     is_moving_declarator: bool,
     needs_declarator_proof: bool,
 ) -> Result<Spelled, Why> {
-    if is_moving_declarator && let Some(retained) = ask.retained {
-        let session = retained.map_err(|_| Why::from(Reason::DeclaratorPlacementUnknown))?;
+    if is_moving_declarator && ask.retained.is_some() {
+        let session =
+            ask.retained_session().ok_or(Why::from(Reason::DeclaratorPlacementUnknown))?;
         return split_declarator(ask, session, Side::M, view, components.len() - 1, anchor)
             .map_err(Why::from);
     }
@@ -728,7 +799,8 @@ fn exact_declarator_spelling(
             .map_err(Why::from);
     }
     match in_place_path(ask, view) {
-        Ok(path) => Ok(Spelled::Replace(spelled(true, path, anchor, 3))),
+        Ok(InPlace::Path(path)) => Ok(Spelled::Replace(spelled(true, path, anchor, 3))),
+        Ok(InPlace::Unchanged) => kept_as_written(ask, &anchor).map_err(Why::from),
         Err(why) => {
             if needs_declarator_proof {
                 Err(Reason::DeclaratorPlacementUnknown.into())
@@ -873,8 +945,14 @@ fn split_declarator(
             _ => Err(refuse),
         };
     }
-    if let Ok(prefix) = respell_admissible(session, ask.terminal, replaced, target, true) {
-        return Ok(Spelled::Replace(spelled(true, names(prefix), anchor, 3)));
+    match respell_admissible(session, ask.terminal, replaced, target, true) {
+        Ok(prefix) => return Ok(Spelled::Replace(spelled(true, names(prefix), anchor, 3))),
+        // Kiln WP-5408: a retained C-language-linkage definition has no rooted
+        // spelling; it is kept as written.
+        Err(RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage(_))) => {
+            return kept_as_written(ask, &anchor);
+        }
+        Err(_) => {}
     }
     if let Ok(edit) = unrooted
         && !edit.is_unchanged()
@@ -897,6 +975,39 @@ fn split_declarator(
     Err(refuse)
 }
 
+/// Kiln's keep-as-written verdict for a declarator
+/// (`RequalReason::Unchanged`, WP-5408): no edit. The name keeps its binding
+/// obligation at the exact site, so the site must be the keyed anchor alone;
+/// any other site refuses.
+fn kept_as_written(ask: &Ask<'_>, anchor: &AnchorPiece) -> Result<Spelled, Reason> {
+    match &anchor.piece {
+        Piece::Spelled { key, .. } if anchor.lo == ask.site.1 => Ok(Spelled::KeepCertified(*key)),
+        _ => Err(Reason::DeclaratorPlacementUnknown),
+    }
+}
+
+/// A retained declarator under the plan's projection with directive
+/// retargets ([`Ask::keep_verdict`]): Kiln's keep-as-written verdict for the
+/// rooted spelling (WP-5408) keeps it as written; anything else refuses, since
+/// that projection certifies no declarator spelling.
+fn projected_keep(
+    ask: &Ask<'_>,
+    session: &RequalSession<'_, '_>,
+    view: DeclId,
+    replaced: usize,
+    anchor: &AnchorPiece,
+) -> Result<Spelled, Reason> {
+    let refuse = Reason::DeclaratorPlacementUnknown;
+    let replaced = u8::try_from(replaced).map_err(|_| refuse)?;
+    let target = NsRef::Real(ask.unit.ast().primary_context(view));
+    match respell_admissible(session, ask.terminal, replaced, target, true) {
+        Err(RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage(_))) => {
+            kept_as_written(ask, anchor)
+        }
+        _ => Err(refuse),
+    }
+}
+
 fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Replacement {
     let mut pieces = Vec::with_capacity(path.len() * 2 + 2);
     if lead {
@@ -911,10 +1022,18 @@ fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Rep
     Replacement { pieces, rung, unkeyed }
 }
 
+/// Kiln's answer for a declarator at its written position.
+enum InPlace {
+    /// The certified path, written after a leading `::`.
+    Path(Vec<Vec<u8>>),
+    /// `RequalReason::Unchanged`: keep the declarator as written (WP-5408).
+    Unchanged,
+}
+
 /// The whole-namespace view may need to move an unrelated reopening.
 /// Kiln can instead check the declarator at its written position using
 /// exactly the lexical openings that the plan renames in place.
-fn in_place_path(ask: &Ask<'_>, view: DeclId) -> Result<Vec<Vec<u8>>, Why> {
+fn in_place_path(ask: &Ask<'_>, view: DeclId) -> Result<InPlace, Why> {
     let ast = ask.unit.ast();
     let refs = &ast.written_refs;
     let ([_], [new_root]) = (ask.rule.from.as_slice(), ask.rule.to.as_slice()) else {
@@ -925,25 +1044,41 @@ fn in_place_path(ask: &Ask<'_>, view: DeclId) -> Result<Vec<Vec<u8>>, Why> {
     }
     let definition = refs.declared(ask.anchor).ok_or(R::InPlaceNoDeclaration)?;
     let decl = ast.decls.get(definition);
-    if ast.decls.lexical_ctx(definition) != Some(ast.tu)
-        || decl.ctx().is_none_or(|owner| {
-            ast.decls.get(owner).kind() != DeclKind::Namespace
-                || ast.primary_context(owner) != ast.primary_context(view)
-        })
-    {
-        return Err(R::InPlaceNotNamespaceMember.into());
+    let member = ast.decls.lexical_ctx(definition) == Some(ast.tu)
+        && decl.ctx().is_some_and(|owner| {
+            ast.decls.get(owner).kind() == DeclKind::Namespace
+                && ast.primary_context(owner) == ast.primary_context(view)
+        });
+    let query = || -> Result<Result<Vec<Symbol>, RequalReason>, Why> {
+        let openings = ask.world.in_place_openings(view).ok_or(R::InPlaceOpeningsUnknown)?;
+        if openings.is_empty() {
+            return Err(R::InPlaceNoOpenings.into());
+        }
+        let session = ask.requal.ok_or(R::InPlaceNoSession)?;
+        let name = std::str::from_utf8(new_root).map_err(|_| R::InPlaceToNotUtf8)?;
+        Ok(respell_out_of_line_in_place(session, ask.anchor, &openings, ast.symbols().intern(name)))
+    };
+    // Not a refusal (Kiln WP-5408): an unqualified C-language-linkage
+    // definition outside the renamed openings names the same entity as written
+    // (`[dcl.link]/6-7`), and a rooted declarator-id would remove its own
+    // binding. Its name binds where it is written, so it is no member of the
+    // view's namespace; only Kiln's verdict keeps it.
+    let kept = |answer: &Result<Vec<Symbol>, RequalReason>| {
+        matches!(answer, Err(RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage(_))))
+    };
+    if !member {
+        return match query() {
+            Ok(answer) if kept(&answer) => Ok(InPlace::Unchanged),
+            _ => Err(R::InPlaceNotNamespaceMember.into()),
+        };
     }
-    let openings = ask.world.in_place_openings(view).ok_or(R::InPlaceOpeningsUnknown)?;
-    if openings.is_empty() {
-        return Err(R::InPlaceNoOpenings.into());
+    match query()? {
+        Ok(path) => Ok(InPlace::Path(
+            path.into_iter().map(|part| ast.symbols().as_str(part).as_bytes().to_vec()).collect(),
+        )),
+        answer if kept(&answer) => Ok(InPlace::Unchanged),
+        Err(_) => Err(R::InPlaceKilnRefused.into()),
     }
-    let session = ask.requal.ok_or(R::InPlaceNoSession)?;
-    let name = std::str::from_utf8(new_root).map_err(|_| R::InPlaceToNotUtf8)?;
-    respell_out_of_line_in_place(session, ask.anchor, &openings, ast.symbols().intern(name))
-        .map(|path| {
-            path.into_iter().map(|part| ast.symbols().as_str(part).as_bytes().to_vec()).collect()
-        })
-        .map_err(|_| R::InPlaceKilnRefused.into())
 }
 
 /// A class-name anchor can replace the certified namespace prefix while
@@ -1046,7 +1181,7 @@ fn checked_using_spelling(
     };
     let ast = ask.unit.ast();
     let row = ast.written_refs.get(ask.anchor);
-    let session = ask.retained.and_then(Result::ok).ok_or(refuse)?;
+    let session = ask.retained_session().ok_or(refuse)?;
     let named = ast.strip_shadow(row.found.or(row.entity).ok_or(refuse)?);
     let target = session.projected_owner(named).map_err(|_| refuse)?;
     let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
@@ -1056,6 +1191,8 @@ fn checked_using_spelling(
         }
         check_using_body(session, ask.anchor, replaced, target, ask.site)?;
     }
+    // Kiln's keep-as-written verdict (WP-5408) is for a C-language-linkage
+    // definition, never a using-declarator: every `Err` refuses.
     let prefix =
         respell_admissible(session, ask.anchor, replaced, target, true).map_err(|_| refuse)?;
     let path =
@@ -1470,17 +1607,43 @@ fn admit_moved(
     let expected = if path.len() == root_len { to_ref } else { target };
     let cf = NsCounterfactual { new_ns: &new_ns, rehome_ns: &rehome, ..NsCounterfactual::NONE };
     let result = resolve_ns_path(ast, &cf, tu, image);
-    // This lookup models a physical re-home of every opening of the child.
-    // An actual migration edits the individually planned openings in place.
-    // A refusal to cut a whole child opening supplies no lookup answer for
-    // that image. The reducer still requires all actual placement claims.
-    if let Err(NsViewError::NotPlainText(opening)) = result
-        && let [(child, _)] = rehome.as_slice()
-        && ast.primary_context(opening) == ast.primary_context(*child)
-    {
-        return Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
+    let child_opening = |opening: DeclId| match rehome.as_slice() {
+        [(child, _)] => ast.primary_context(opening) == ast.primary_context(*child),
+        _ => false,
+    };
+    admit_moved_verdict(result, expected, child_opening)
+}
+
+/// The verdict on [`admit_moved`]'s lookup. `child_opening` tells whether a
+/// declaration is an opening of the re-homed child (false when no child is
+/// re-homed).
+///
+/// The lookup models a physical re-home of every opening of the child and a
+/// paste of a new opening of `--to` at a place it does not give. An actual
+/// migration renames the individually planned openings in place, at their
+/// written tokens. Two refusals concern only that modelled text, so they
+/// supply no lookup answer for the image (`Lookup`):
+/// - a refusal to cut a whole opening of the child (`NotPlainText` of it);
+///   the reducer still requires all actual placement claims;
+/// - a position-dependent builtin that the paste or cut would shift
+///   (`PositionBuiltin`).
+///
+/// Every other result goes to [`admit_verdict`]. Any other refusal stays
+/// structural, except `Unanswerable`.
+fn admit_moved_verdict(
+    result: Result<Option<NsRef>, NsViewError>,
+    expected: NsRef,
+    child_opening: impl Fn(DeclId) -> bool,
+) -> Result<(), ImageLookupError> {
+    match result {
+        Err(NsViewError::NotPlainText(opening)) if child_opening(opening) => {
+            Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed))
+        }
+        Err(NsViewError::PositionBuiltin) => {
+            Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed))
+        }
+        result => admit_verdict(result, expected),
     }
-    admit_verdict(result, expected)
 }
 
 /// WP-404: the anchor's name token where the site's tier allows it: a tier-0
@@ -1699,6 +1862,7 @@ mod judge_tests {
                     partial_move: None,
                     requal: None,
                     retained: None,
+                    keep_verdict: None,
                     split_reference: false,
                     refuse_wrapped_retained: false,
                     anchor: terminal,
@@ -1707,6 +1871,7 @@ mod judge_tests {
                     tier: Tier::File,
                     qualifiers,
                     head: false,
+                    missing_session: std::cell::Cell::new(false),
                 };
                 let path = |f| unit.real_path(f).unwrap_or_default().to_vec();
                 let input = slip_digest::Input {
@@ -1976,6 +2141,76 @@ namespace use_site { ENABLE() }
             },
         );
     }
+
+    /// The declarator of the WP-252 cases: a return type that ends in a
+    /// template argument list, so a new leading `::` before the declarator-id
+    /// would continue its nested-name (`legacy::E<int> ::legacy::f()`).
+    const GLUED: &str = "namespace legacy { template <class T> struct E { T v; }; E<int> f(); }
+legacy::E<int> legacy::f() { return {1}; }
+";
+
+    /// WP-252 (`spec/migrate.md` §11.5): a retained (`Side::S`) declarator is
+    /// rooted only with Kiln's exact-site proof, as a moving one is. With no
+    /// projection and no in-place session there is none, so the full rung
+    /// refuses `declarator_placement_unknown`, never the row 111 spelling
+    /// `::legacy::f`.
+    #[test]
+    fn wp252_retained_rooted_declarator_needs_kiln_proof() {
+        with_name(GLUED, "legacy::f", "legacy", "acme", |ask, keys, view| {
+            assert!(ask.retained.is_none() && ask.requal.is_none());
+            let full = spell(ask, keys, Rung::Full, Side::S, view);
+            assert!(
+                matches!(full, Err(Why::Other(Reason::DeclaratorPlacementUnknown))),
+                "{:?}",
+                full.map(|s| replacement(&s).bytes())
+            );
+        });
+    }
+
+    /// WP-252: a multi-component reroot writes `--to` absolutely when the
+    /// leader's base is not under it (`legacy::f` inside `outer`, rule
+    /// `outer::legacy` -> `acme`: `::acme::f`). That new `::` before a
+    /// declarator-id needs Kiln's proof too; the in-place query takes a
+    /// single-component rule only, so the reroot refuses.
+    #[test]
+    fn wp252_multi_component_reroot_of_a_declarator_needs_kiln_proof() {
+        let source = "namespace outer { namespace legacy { template <class T> struct E { T v; }; E<int> f(); }
+legacy::E<int> legacy::f() { return {1}; } }
+";
+        with_name(source, "legacy::f", "outer::legacy", "acme", |ask, keys, _| {
+            let tu = ask.unit.ast().tu;
+            let reroot = spell(ask, keys, Rung::Reroot, Side::S, tu);
+            assert!(
+                matches!(reroot, Err(Why::Other(Reason::DeclaratorPlacementUnknown))),
+                "{:?}",
+                reroot.map(|s| replacement(&s).bytes())
+            );
+        });
+    }
+
+    /// WP-252: a head site's replacement is always led by `::` (H2) and Kiln
+    /// has no exact-site proof for a head, so the head of a function or
+    /// variable declarator refuses `declarator_placement_unknown`. (A head
+    /// site in a replacement list is also refused by the tier-2 declarative
+    /// guard before it is spelled; this is the spelling's own rule.)
+    #[test]
+    fn wp252_declarator_head_is_never_rooted() {
+        with_name(GLUED, "legacy::f", "legacy", "acme", |ask, keys, view| {
+            let (file, lo, _) = ask.site;
+            ask.site = (file, lo, lo + 6);
+            ask.head = true;
+            for side in [Side::M, Side::S] {
+                for rung in [Rung::Full, Rung::Written, Rung::Reroot] {
+                    let head = spell(ask, keys, rung, side, view);
+                    assert!(
+                        matches!(head, Err(Why::Other(Reason::DeclaratorPlacementUnknown))),
+                        "{side:?} {rung:?}: {:?}",
+                        head.map(|s| replacement(&s).bytes())
+                    );
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -2072,6 +2307,7 @@ mod wp404_tests {
             partial_move: None,
             requal: Some(&session),
             retained: None,
+            keep_verdict: None,
             refuse_wrapped_retained: false,
             split_reference: false,
             anchor: *class,
@@ -2080,6 +2316,7 @@ mod wp404_tests {
             tier: Tier::File,
             qualifiers: vec![vec![moving.decl]],
             head: false,
+            missing_session: std::cell::Cell::new(false),
         };
         let answer = in_place_member_path(&ask, moving.decl, &components[..2], class_lo);
         let expected = if argument {
@@ -2149,6 +2386,101 @@ mod wp404_tests {
         assert_eq!(
             admit_verdict(Err(NsViewError::ParentCycle(other)), want),
             Err(ImageLookupError::Structure(R::AdmitImageLookupFailed))
+        );
+    }
+
+    /// WP-259: only a cut of the child's opening and a position builtin are
+    /// lookup refusals of the moved admission; `Unanswerable` is one through
+    /// [`ImageLookupError::query`]. Every other Kiln error stays structural.
+    /// The match has no wildcard, so a new `NsViewError` variant must be
+    /// classified here.
+    #[test]
+    fn wp259_admit_moved_verdicts() {
+        use slip_kiln::kiln::ast::ns_lookup::SplitDirectivePairConflict;
+        use slip_kiln::kiln::source::Loc;
+        let (want, other) = (NsRef::New(0), NsRef::New(1));
+        let (child, elsewhere) = (DeclId::new(3), DeclId::new(4));
+        let child_opening = |d: DeclId| d == child;
+        let lookup = Err(ImageLookupError::Lookup(R::AdmitImageLookupFailed));
+        let structure = Err(ImageLookupError::Structure(R::AdmitImageLookupFailed));
+        let expected = |error: &NsViewError| match error {
+            NsViewError::PositionBuiltin | NsViewError::Unanswerable(_) => lookup,
+            NsViewError::NotPlainText(d) if *d == child => lookup,
+            NsViewError::NotPlainText(_)
+            | NsViewError::NoSuchDecl(_)
+            | NsViewError::NoSuchNewNs(_)
+            | NsViewError::NotANamespace(_)
+            | NsViewError::RehomeNotNamespace(_)
+            | NsViewError::InvalidRename(_)
+            | NsViewError::OverlappingRename(_)
+            | NsViewError::MacroNamespaceName { .. }
+            | NsViewError::SharedMacroToken { .. }
+            | NsViewError::MacroOperatorOrDirective(_)
+            | NsViewError::ImportedOrPchNamespace(_)
+            | NsViewError::RenameComposedWithEdit
+            | NsViewError::NamespaceInAddRemove(_)
+            | NsViewError::NotAMember { .. }
+            | NsViewError::ParentCycle(_)
+            | NsViewError::MacroStateDiffers(_)
+            | NsViewError::MacroStateUnknown
+            | NsViewError::InlineNamespaceCollision(_)
+            | NsViewError::SplitRedeclaration(_)
+            | NsViewError::InvalidAddedDirective(_)
+            | NsViewError::InvalidDirectivePairs(_)
+            | NsViewError::InvalidSynthetic(_)
+            | NsViewError::Forwarder(_)
+            | NsViewError::UsingNamesNothing(_) => structure,
+        };
+        let errors = [
+            NsViewError::PositionBuiltin,
+            NsViewError::Unanswerable(elsewhere),
+            NsViewError::NotPlainText(child),
+            NsViewError::NotPlainText(elsewhere),
+            NsViewError::NoSuchDecl(elsewhere),
+            NsViewError::NoSuchNewNs(7),
+            NsViewError::NotANamespace(elsewhere),
+            NsViewError::RehomeNotNamespace(elsewhere),
+            NsViewError::InvalidRename(elsewhere),
+            NsViewError::OverlappingRename(elsewhere),
+            NsViewError::MacroNamespaceName { decl: elsewhere, at: Loc::INVALID },
+            NsViewError::SharedMacroToken { at: Loc::INVALID, other: Loc::INVALID },
+            NsViewError::MacroOperatorOrDirective(Loc::INVALID),
+            NsViewError::ImportedOrPchNamespace(elsewhere),
+            NsViewError::RenameComposedWithEdit,
+            NsViewError::NamespaceInAddRemove(elsewhere),
+            NsViewError::NotAMember { ns: other, decl: elsewhere },
+            NsViewError::ParentCycle(other),
+            NsViewError::MacroStateDiffers(Symbol::from_index(1)),
+            NsViewError::MacroStateUnknown,
+            NsViewError::InlineNamespaceCollision(elsewhere),
+            NsViewError::SplitRedeclaration(elsewhere),
+            NsViewError::InvalidAddedDirective(Loc::INVALID),
+            NsViewError::InvalidDirectivePairs(SplitDirectivePairConflict::Empty),
+            NsViewError::InvalidSynthetic(1),
+            NsViewError::Forwarder(1),
+            NsViewError::UsingNamesNothing(elsewhere),
+        ];
+        for error in errors {
+            assert_eq!(
+                admit_moved_verdict(Err(error), want, child_opening),
+                expected(&error),
+                "{error:?}"
+            );
+        }
+        // The child's opening is a lookup refusal only when a child is re-homed.
+        assert_eq!(
+            admit_moved_verdict(Err(NsViewError::NotPlainText(child)), want, |_| false),
+            structure
+        );
+        // Answers go to `admit_verdict` unchanged.
+        assert_eq!(admit_moved_verdict(Ok(Some(want)), want, child_opening), Ok(()));
+        assert_eq!(
+            admit_moved_verdict(Ok(Some(other)), want, child_opening),
+            Err(ImageLookupError::Lookup(R::AdmitNamesOther))
+        );
+        assert_eq!(
+            admit_moved_verdict(Ok(None), want, child_opening),
+            Err(ImageLookupError::Lookup(R::AdmitNamesNothing))
         );
     }
 
@@ -2415,6 +2747,7 @@ int cl::flag = 1;
                         partial_move: None,
                         requal: None,
                         retained: Some(Ok(&session)),
+                        keep_verdict: None,
                         refuse_wrapped_retained: false,
                         split_reference: false,
                         anchor: anchor_id,
@@ -2423,6 +2756,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![vec![]; comps.len() - 1],
                         head: false,
+                        missing_session: std::cell::Cell::new(false),
                     };
                     let anchor_text =
                         sm.text(file).as_bytes()[anchor_lo as usize..hi as usize].to_vec();
@@ -2599,6 +2933,7 @@ int cl::flag = 1;
                         partial_move: None,
                         requal: None,
                         retained: Some(Ok(&session)),
+                        keep_verdict: None,
                         refuse_wrapped_retained: false,
                         split_reference: false,
                         anchor: id,
@@ -2607,6 +2942,7 @@ int cl::flag = 1;
                         tier: Tier::File,
                         qualifiers: vec![],
                         head: false,
+                        missing_session: std::cell::Cell::new(false),
                     };
                     let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
                     let piece = AnchorPiece { piece: Piece::Identifier { text, key: None }, lo };

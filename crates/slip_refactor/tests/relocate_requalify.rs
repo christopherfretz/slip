@@ -4273,23 +4273,27 @@ fn rq_walk_route_declaration_variants() {
 /// direct spelling `spell_m legacy::det` (FR1: `unseen`; the design's table
 /// writes `spell_out x`, the shape of `g3`), counted as a hold gap
 /// (`m4.rq.hold_gap_udir`). The same call inside a moving opening of `legacy`
-/// (holder `M`, the directive's side) is walked: `keep`.
+/// (holder `M`, the directive's side) is walked: `keep`. The resident
+/// `acme::zr` keeps U1 from retargeting `using namespace legacy;` (WP-266's
+/// nested movers' view would: everything moves, and
+/// `wp266_a_whole_move_nested_view_retargets_a_directive_with_a_nested_route` in
+/// `relocate_render` verifies that image), so the walk reads it as written.
 #[test]
 fn rq_unqualified_udir_hold_gap_counted() {
     let files = [(
         "a.cpp",
-        "namespace legacy { namespace det { inline int g() { return 1; } } using namespace det; }\nusing namespace legacy;\nint u() { return g(); }\nnamespace legacy { inline int k() { return g(); } }\n",
+        "namespace acme { inline int zr() { return 3; } }\nnamespace legacy { namespace det { inline int g() { return 1; } } using namespace det; }\nusing namespace legacy;\nint u() { return g(); }\nnamespace legacy { inline int k() { return g(); } }\n",
     )];
     let s = one("rq-hold-gap", &files, None, "");
     let d = dump(&s);
-    let out = s.row(3, "g");
+    let out = s.row(4, "g");
     assert!(out.facts.ends_with("udir=legacy::det"), "{d}");
     assert_eq!(
         (out.proposal_text.as_str(), out.class, out.unseen),
         ("spell_m legacy::det", RowClass::N, None),
         "{d}"
     );
-    let inside = s.row(4, "g");
+    let inside = s.row(5, "g");
     assert!(inside.facts.ends_with("udir=legacy::det"), "{d}");
     assert_eq!(inside.proposal_text, "keep", "{d}");
     assert_eq!(s.counters["m4.rq.hold_gap_udir"], 1, "{d}");
@@ -5103,16 +5107,19 @@ fn rq_denotes_unseen_target_passes_its_cause() {
 /// directive (exposure (b)), but read from `Out`, not from `h`'s `M`, so it is
 /// walked: the directive enters `legacy` as written (`S`) and the moving `gm`
 /// is spelled directly, `spell_m legacy::a` (`keep` would name `legacy::a`,
-/// which the move empties).
+/// which the move empties). The resident `acme::zr` keeps U1 from retargeting
+/// the directive (WP-266's nested movers' view would: everything moves, and
+/// `wp266_a_whole_move_nested_view_retargets_a_namespace_scope_directive` in
+/// `relocate_render` verifies that image), so the walk reads it as written.
 #[test]
 fn rq_step_after_namespace_outside_root_read_from_out() {
     let files = [(
         "a.cpp",
-        "namespace legacy { namespace a { inline int gm() { return 1; } } }\nnamespace x { using namespace ::legacy; }\nnamespace legacy { inline int h() { return x::a::gm(); } }\nint main() { return legacy::h(); }\n",
+        "namespace acme { inline int zr() { return 3; } }\nnamespace legacy { namespace a { inline int gm() { return 1; } } }\nnamespace x { using namespace ::legacy; }\nnamespace legacy { inline int h() { return x::a::gm(); } }\nint main() { return legacy::h(); }\n",
     )];
     let s = one("rq-out-step", &files, None, "");
     let d = dump(&s);
-    let r = s.row(3, "x::a::gm");
+    let r = s.row(4, "x::a::gm");
     assert_eq!((r.proposal_text.as_str(), r.unseen), ("spell_m legacy::a", None), "{d}");
 }
 
@@ -6823,15 +6830,21 @@ fn rq_t1_claim_raised_keep_va_opt() {
 }
 
 /// F1: a raised keep of class D (the argument is the declarator-id of a
-/// redeclaration, `int n();`) refuses `crossing`, cause `declarative`, until
-/// Kiln certifies placement inside an invocation (KM-3): the rooted text would
-/// declare `int ::legacy::dep_anchor();` inside `namespace legacy`.
+/// redeclaration, `int n();`) is never written rooted: the text would declare
+/// `int ::legacy::dep_anchor();` inside `namespace legacy`. WP-252: a rooted
+/// declarator needs Kiln's exact-site proof, and Kiln's in-place query gives
+/// none for a declarator in argument text that is no member written at file
+/// scope, so this landing has no rooted spelling. Rule 3 finds no text both
+/// landings take, and the site refuses `uses_disagree` (rule 4) before the
+/// `crossing` (cause `declarative`) guard of a written-through landing is
+/// reached; that guard's own cases are `rq-t1-declarative` above.
 #[test]
 fn rq_t1_claim_raised_keep_declarative() {
     let s = rq_t1_raised("rq-t1-raised-declarative", "", "int n();", "stay legacy::dep_anchor\n");
     let c = s.claim("names.def", "dep_anchor");
-    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::Crossing), "{c:?}\n{}", dump(&s));
-    assert_eq!(c.notes, ["cause declarative"], "{c:?}");
+    assert_eq!((c.stance, c.reason), (Stance::Refuse, Reason::UsesDisagree), "{c:?}\n{}", dump(&s));
+    assert_eq!(c.pins, ["legacy::local_mover()"], "{c:?}");
+    assert_eq!(c.votes, 2, "{c:?}");
 }
 
 /// F1, the variant that stays legal: a raised keep whose chain stringizes the

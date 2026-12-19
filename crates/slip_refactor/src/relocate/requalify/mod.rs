@@ -43,6 +43,7 @@ pub use judge::{
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};
 use rows::{Classifier, RowsError, RowsOut};
+pub use udir::{VISIBILITY_NOTE, VisibilityArm};
 pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
@@ -76,6 +77,9 @@ pub struct Survey {
     pub unplanned_waived: u64,
     /// `m4.rq.*`, sorted by name.
     pub counters: Vec<Counter>,
+    /// The refusal-chain census of the unit's plan (`spec/harness.md` §6.6,
+    /// [`crate::relocate::chains`]): empty unless census mode is on.
+    pub chains: Vec<crate::relocate::chains::Chain>,
 }
 
 /// P0's proposal at one claim site, as one observer sees it.
@@ -255,6 +259,7 @@ pub fn survey<L: BasisPartLoader>(
         refused_nested,
         unplanned_waived: 0,
         counters,
+        chains: Vec::new(),
     })
 }
 

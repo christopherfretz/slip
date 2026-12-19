@@ -759,10 +759,42 @@ keyless name. `09` §7:
   depend on the existence of a nested stayer, or a nested mover may be
   reached without any recorded prior direct member. The nested sample has
   its own eight-key cap. A truncated sample without a recorded stayer
-  supplies no opening witness and fails closed. The per-file decision is
-  `refuse_visibility` (code 3), with the reached moving units as subjects.
-  P0 records `directive_visibility_unknown` at the directive and pins
-  those units.
+  supplies no opening witness and fails closed. WP-255: before refusing,
+  U1 reads Kiln's witnesses of the directive (kind 21 `witnesses`, Kiln
+  `spec/ast.md` §18.16.7). When the movers' view precedes the directive
+  (a moving direct member of the nominee is declared before it, or, WP-266,
+  a moving member below the nominee is, with no stayer below it in the
+  nested sample and that sample whole or no stayer declared below the
+  nominee corpus-wide: the mover's opening of the nominee precedes the
+  directive) and, in every observer, Kiln's list is exact and every declaration it
+  found through the directive is on the movers' side under the converged
+  stay set (a key that moves; a namespace with a mover and no stayer in
+  it or below it), the directive is retargeted: every lookup through it
+  used the movers' part, and the image directive names that part. An
+  unkeyed witness is never shown to move. Otherwise the per-file decision
+  is `refuse_visibility` (code 3), with the reached moving units and the
+  moving keys of the exact witnesses as subjects: a list Kiln cannot give
+  exactly (`unknown`) refuses as before, and a stayer found through the
+  directive (an unselected candidate included) keeps it from naming the
+  movers' part alone. The witness list does not show which openings
+  precede the directive, so the nested sample still decides whether the
+  old directive can stay (`pair`, `pair_guarded`). P0 records
+  `directive_visibility_unknown` at the directive and pins those units.
+  A retargeted directive whose translation unit also declares a stayers'
+  part of the nominee names only the movers' part: verify reports it
+  (`(the part the rule moves)`), and the publication gate reads its
+  post-image witnesses as below. WP-266: a stayers' part declared after
+  the directive is read from kind 21's later members (`after_sample`,
+  `has_more_after`, `after_unkeyed`: the members in or below the nominee
+  that Kiln declares after the directive in translation-unit order). When
+  some observer's later member stays or has no key, or its sample is
+  truncated and a stayer is declared in or below the nominee
+  corpus-wide, a directive that reaches a mover is not retargeted, by
+  either rule above: the decision is `refuse_visibility`, with the same
+  subjects. A directive that reaches nothing is still retargeted, and the
+  gate reads it. An empty opening of the old root before the directive
+  (a Kiln-certified stub, requested from Kiln) would let such a directive
+  keep the old nomination as a pair.
 
 The U1 basis decision marks a pair shared when more than one survey
 reading contributes at the directive's physical offset. Identical fact
@@ -1369,7 +1401,8 @@ Owned `using namespace` directives nominating a namespace under `from` (`09`
 transparently through `LinkageSpec` and `Export` declarations; WA2).
 `before_sample` and `before_unkeyed` scan direct members declared before
 the directive. WP-320 separately samples earlier members strictly below
-the nominated namespace. Each sample contains the first eight distinct
+the nominated namespace. WP-266 samples the members in or below it
+declared after the directive (`after_sample`). Each sample contains the first eight distinct
 keys in Kiln's translation-unit order, encoded in ascending key order.
 The separate samples preserve the existing direct mover evidence. The
 unkeyed flags cover earlier declarations outside the bounded key samples
@@ -1378,6 +1411,8 @@ as specified in §2.2.
 ```
 DirectivesFact := entries: list<DirectiveEntry>,  non-empty; strictly ascending by (file_offset, unit_pos)
                   before_nested: DirectiveBeforeNested[entries.len()]  one per entry in order
+                  witnesses: DirectiveWitnessRecord[entries.len()]  one per entry in order
+                  after: DirectiveAfterMembers[entries.len()]  one per entry in order
 DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   nominated: list<bytes>, reached: list<digest>,
                   reached_unkeyed: bool,
@@ -1385,14 +1420,35 @@ DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   before_unkeyed: bool
 DirectiveBeforeNested := before_nested_sample: list<digest> (<= 8),
                          has_more_before_nested: bool, before_nested_unkeyed: bool
+DirectiveAfterMembers := after_sample: list<digest> (<= 8),
+                         has_more_after: bool, after_unkeyed: bool
 DirectiveScope := namespace(list<bytes>) = 1 | block(end_unit_pos: uv >= unit_pos) = 2
+DirectiveWitnessRecord := exact(keys: list<digest> strictly ascending,
+                                namespaces: list<list<bytes>> strictly ascending, each non-empty,
+                                unkeyed: bool) = 1
+                        | unknown(reasons: list<uv> non-empty, strictly ascending) = 2
+reason := not_using_directive = 1 | not_recorded = 2 | unrecorded_source = 3
+        | incomplete_routes = 4 | fail_closed_path = 5 | no_route_evidence = 6
+        | dependent_name = 7 | unresolved_name = 8 | unkeyable = 9
+        | implicit_lookup = 10 | unrecorded_candidates = 11
 ```
 
 Each `has_more` flag requires its sample to hold eight keys.
 
-*Version rule (WP-192 fix round 1, WP-320).* This unreleased fact uses
-`FACT_BLOB_FORMAT` 1. The earlier unkeyed flags and the nested-member
-trailer are required. A blob without either fails to decode.
+`witnesses` is Kiln's answer for the directive (Kiln `spec/ast.md`
+§18.16.7), with every declaration under `--from` as the moved set
+(namespaces included). `exact` lists what each witness found, by the
+moved declaration it denotes: its unit key, the canonical path of a
+namespace, or `unkeyed` for one with neither. An empty `exact` means no
+lookup through the directive found a declaration under `--from`.
+`unknown` carries the reasons of Kiln's gaps, by the codes above (the
+reason's own declaration is not kept). A reason code outside the list
+fails to decode.
+
+*Version rule (WP-192 fix round 1, WP-320, WP-255, WP-266).* This unreleased fact uses
+`FACT_BLOB_FORMAT` 1. The earlier unkeyed flags, the nested-member
+trailer, the witness trailer and the later-member trailer are required. A blob without any of them
+fails to decode.
 
 #### Kind 22 — `directive_table` (`FACT_KIND_DIRECTIVE_TABLE`)
 
@@ -2822,13 +2878,23 @@ indeterminate findings, ownership and residue are evidence: they are reported,
 not gated. A difference on a nomination (a using-directive or a namespace
 alias, by Kiln's key kind) is never waived by verify: what a nomination brings
 into lookup reaches readers the comparison does not see
-(`revisit7/s2-using-directive`). A reader whose only direct findings are
-nominations is not verified, but it is not rejected either: the gate cannot
-yet tell the planner's designed dropped nomination (WP-361's directive kept
-without its pair) from one that changes a lookup. It is published unverified,
-as before this gate, and counted as `nomination_only` (`verify.md` §7.1
-`nominations`), until Kiln's exact directive-witness query separates the two.
-For each rejected reader, in order:
+(`revisit7/s2-using-directive`). WP-255: Kiln's directive witnesses
+separate the planner's designed dropped nomination (WP-361's directive kept
+without its pair) from one that changes a lookup. A dropped nomination is
+one using-directive whose post-image reading names only a part of its
+namespace (`verify.md` §2.1): its removed pre-image key and added
+post-image key, paired by scope and nominee (`verify.md` §4 step 5 R1).
+Its findings are *cleared* when Kiln's answer for every post-image
+directive of the key is exact and has no witness reaching a moved
+declaration (an owned entity whose key a declared rule made): nothing in
+the reader looks a moved declaration up through it.
+A reader whose only direct findings are cleared nominations is not verified,
+but it is not rejected: it is published unverified, and counted as
+`nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
+nomination is rejected like any other finding: a directive whose nominee
+changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses
+reaching a moved declaration, and one Kiln cannot answer exactly
+(`revisit7/s2`..`s9`). For each rejected reader, in order:
 
 1. The edits whose applied spans hold one of its primary error points name the
    subjects to pin, except those already pinned or staying.
@@ -2865,9 +2931,11 @@ steps, and its judged sites are deferred, not pinned, so the next judge pass
 offers them again over the repaired basis; when no repair is left, the
 judged image is dropped and its sites are pinned as before. The gate's
 verify passes share the judge's internal round numbers but are not spent
-from `--judge-rounds`. A rooted (`::`-led) respelling of a retained declarator-id
-written without Kiln's exact-site proof can continue the nested-name of the
-type before it (`Expected<T> ::ns::f()`) and not parse: the gate contains it.
+from `--judge-rounds`. A rooted (`::`-led) respelling of a function or
+variable declarator-id is written only with Kiln's exact-site proof (§11.5,
+WP-252), since a new leading `::` can continue the nested-name of the type
+before it (`Expected<T> ::ns::f()`); the gate contains any other image that
+does not parse.
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
@@ -3244,7 +3312,10 @@ then each command's instances in them, streamed one command at a time. The
 summary's `assumptions.a8` gives the closed and refused cuts with reasons,
 the closed and refused groups, the number of records and their bytes, and
 at most 64 records (those read by the most commands), with the number left
-out.
+out. Beside it, the refusal-chain census (`requal-chains.N`,
+`spec/harness.md` §6.6) records, per refused site, what each later
+requalification step answers as if the earlier refusal had admitted, and
+changes no decision.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it
@@ -3362,9 +3433,14 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    - `m4.s0.directive_table_passes`: number of passes made to build the TU's
      directive table (always `1`),
    - `m4.survey.owned_refs_bytes`: total encoded payload bytes of kind `29`
-     emitted for the observer.
+     emitted for the observer,
+   - `m4.survey.udir_witness.exact` and `m4.survey.udir_witness.unknown`: the
+     directives kind 21 records by Kiln's witness answer, and
+     `m4.survey.udir_witness.gap.<reason>`: the unknown ones by each reason of
+     Kiln's gaps (WP-255; each only when not 0).
 4. Streams round-0 shards to write `<store>/census.json` (`format: "slip.census.v1"`,
-   matching WP-166), folds raw facts with `SurveyCollector` (passing
+   matching WP-166, plus `udir_witness`: the `m4.survey.udir_witness.*` counters
+   summed over observers, by the name after that prefix; WP-255), folds raw facts with `SurveyCollector` (passing
    `Derived::Unwired`) into `<store>/basis.0`
    (failing with status 3 on any unlisted declaring file under `--from` — a
    file in none of `--owned`, `--readonly`, or `--rebuilt` that declares an
@@ -3715,9 +3791,8 @@ round 4). Kiln WP-4215 records unqualified redeclarations as `redecl` rows
 (`void [f]() {}` after `void f();`). P0 reads such a row like any other
 (RQ-3). When its found declaration moves with it, P0 keeps it, and so the
 claim is `keep` (`rq_unqualified_redecl_with_its_declaration_kept`). A
-proposed spelling that adds leading `::` to a moving function or variable
-requires the exact-site certificate in §11.5. A retained declaration
-still uses the row 111 spelling. Clang 19 and verify reject the image of
+proposed spelling that adds leading `::` to a function or variable, moving
+or retained, requires the exact-site certificate in §11.5 (WP-252). Clang 19 and verify reject the image of
 a moved `inline int cf(int)` that redeclares a dependency's retained
 `extern "C"` `legacy::cf`. The image is `inline int ::legacy::cf(int)`
 inside `namespace acme` (`rq_c1b_clinkage_unqualified_redecl_rejected`).
@@ -4460,9 +4535,11 @@ The returned path admits only the written declarator-id at that site.
 Verification still compares the applied image's bindings, including calls
 through ADL and qualifications through the old path.
 
-Adding a leading `::` to a moving function or variable redeclaration or
-specialization target requires an exact-site placement certificate. A
-type specifier and the new qualifier can parse as one qualified name.
+Adding a leading `::` to a function or variable redeclaration or
+specialization target requires an exact-site placement certificate, on
+either side (WP-252). A type specifier and the new qualifier can parse as
+one qualified name (`Expected<T> ::ns::f()` continues the type's
+nested-name). The row 111 spelling never adds that `::` by itself.
 A moving namespace declarator uses the path that WP-4645 certifies for
 the selected openings at their written positions. Without an applicable
 certificate, the spelling refuses `declarator_placement_unknown`
@@ -4486,14 +4563,16 @@ form whose edit fits the recorded claim.
 
 When a wrapped plan cannot supply a projection, the renderer refuses and pins
 the movers of a paired directive on the declarator's recorded route when that
-pair can be removed by a stay. Without those pins it uses row 111 and leaves
-the image to verification. A refused opening defers the declarator's projection
-and its paired-mover pins until the opening's own refusal is cured. When
+pair can be removed by a stay. Without those pins it asks Kiln's in-place
+query as below, and refuses `declarator_placement_unknown` when that gives no
+certificate. A refused opening defers the declarator's projection, or that
+refusal, and its paired-mover pins until the opening's own refusal is cured. When
 another site in the observer can already cure the round, defer paired-mover
 pins and keep any independent pins at the declarator. A namespace-alias
 respelling still prevents the projection.
 
-A directive retarget prevents the projection for a retained declarator.
+A directive retarget prevents the projection for a retained declarator's
+spelling (it may still give Kiln's keep-as-written verdict, below).
 An operator using-declarator or a qualified identifier using-declarator in a
 replacement list can use Kiln WP-5136's projection of a directive whose
 entire nominee moves. Kiln certifies the complete post-image nomination
@@ -4508,6 +4587,37 @@ declarator-id exactly matches the claim and the identifier has an original
 binding key. `migrate run` counts it as `rq_retained` and carries that key
 as a spelling obligation at the identifier's post-image range. The keep
 emits no replacement.
+
+Without a projection (a multi-component rule, a directive retarget, a
+namespace-alias respelling, or a wrapped plan that cannot supply one), a
+retained function or variable declarator that would acquire a leading `::`
+asks Kiln's `respell_out_of_line_in_place` at its written position, with the
+planned whole renames of the moved root openings of its namespace, as a moving
+one does (WP-252). The returned path is written after `::`; any refusal,
+including a declaration that is no member of that namespace, refuses the
+rooted spelling `declarator_placement_unknown` (a spelling of another rung
+can still serve the site, as the written `remarks::make` of the WP-250
+reduction does). Kiln WP-5408's verdict
+`RequalReason::Unchanged(UnchangedDeclarator::CLanguageLinkage)`, from that
+query or from the projection's rooted `respell_admissible`, is not a
+refusal. When that refusal stands and the plan has directive retargets, the
+plan's projection with its certified retargets (the one a using-declarator
+uses above) is asked the rooted `respell_admissible` for this verdict alone:
+it certifies no declarator spelling, so any other answer keeps the refusal.
+The verdict says that an unqualified C-language-linkage definition outside
+the renamed openings names the same entity as written (`[dcl.link]/6-7`), and
+that a rooted declarator-id would remove its own binding.
+`extern "C" { int c_var = 1; }` at global scope, with `legacy::c_var` declared
+in the namespace, keeps its spelling: `int ::legacy::c_var = 1;` compiles but
+drops the global binding `::c_var`. The keep is written as for WP-4731's
+certificate when the claim site is exactly the identifier and the identifier
+has an original binding key; otherwise the site refuses
+`declarator_placement_unknown`. Slip reads no language linkage itself.
+
+A head site's replacement is always led by `::` (H2), and Kiln has no
+exact-site certificate for a head: the head of a function or variable
+declarator that is not written rooted refuses `declarator_placement_unknown`
+(WP-252).
 
 ### 11.8 Claims, votes and subjects
 

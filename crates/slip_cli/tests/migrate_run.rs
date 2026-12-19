@@ -65,6 +65,9 @@ fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, Strin
     let mut cmd = proc::program(slip_bin());
     cmd.args(args);
     cmd.env_remove("SLIP_HARNESS");
+    // The refusal-chain census is off unless a test turns it on
+    // (`migrate_run/requal_chains.rs`).
+    cmd.env_remove("SLIP_REQUAL_CENSUS");
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
     }
@@ -602,9 +605,10 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     // WP-249: the requalifier writes the reroot the survey proposes, so nothing is
     // unemitted and round 2 is refusal-free (it was `rq_unemitted` before it).
     // WP-250: its stop verifies the image first. The two units it breaks are
-    // rejected and frozen, and round 3 publishes the rest. `certified_tu.cpp`'s
-    // only direct finding is its namespace alias (`route`, kept on the split
-    // `legacy::vfs`): counted, not gated.
+    // rejected and frozen, and round 3 publishes the rest. WP-255:
+    // `certified_tu.cpp`'s only direct finding is its namespace alias (`route`,
+    // kept on the split `legacy::vfs`), which no witness clears: it is rejected
+    // and frozen too (`revisit7/s3`).
     assert_eq!(get_str(&r2, "stop_reason"), Some("continue"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
     let gate = get_field(&r2, "publication").expect("round 2's stop was gated");
@@ -614,9 +618,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         .map(|row| get_str(row, "main").unwrap().rsplit('/').next().unwrap())
         .collect();
     rejected.sort_unstable();
-    assert_eq!(rejected, ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"]);
-    assert_eq!(get_u64(gate, "frozen_added"), Some(2), "{gate:?}");
-    assert_eq!(get_u64(gate, "nomination_only"), Some(1), "{gate:?}");
+    assert_eq!(rejected, ["certified_tu.cpp", "clang_rejected_tu.cpp", "verify_rejected_tu.cpp"]);
+    assert_eq!(get_u64(gate, "frozen_added"), Some(3), "{gate:?}");
+    assert_eq!(get_u64(gate, "nomination_only"), Some(0), "{gate:?}");
     let r3 = json::parse(&fs::read(rounds_dir.join("round-3.json")).unwrap()).unwrap();
     assert_eq!(get_str(&r3, "stop_reason"), Some("refusal_free"));
     let gate = get_field(&r3, "publication").expect("round 3's stop was gated");
@@ -632,9 +636,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(patch_text.contains("acme"), "patch={patch_text}");
     assert!(!patch_text.contains("unchanged_tu.cpp"), "patch={patch_text}");
     assert!(!patch_text.contains("refused_tu.cpp"), "patch={patch_text}");
-    assert!(patch_text.contains("+Box<int> legacy::vfs::f()"), "patch={patch_text}");
     // The frozen units keep their text.
-    for frozen in ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
+    assert!(!patch_text.contains("+Box<int> legacy::vfs::f()"), "patch={patch_text}");
+    for frozen in ["certified_tu.cpp", "clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
         assert!(!patch_text.contains(frozen), "{frozen}: patch={patch_text}");
     }
 
@@ -646,7 +650,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     let Some(Value::Array(frozen)) = get_field(&summary, "frozen_observers") else {
         panic!("{summary:?}")
     };
-    assert_eq!(frozen.len(), 2, "{summary:?}");
+    assert_eq!(frozen.len(), 3, "{summary:?}");
     assert!(frozen.iter().all(|row| get_str(row, "cause") == Some("verify_rejected")));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert!(get_field(&summary, "ft1_unbound_pattern_fallback").is_none());
@@ -668,8 +672,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_field(find_unit("ok_tu.cpp"), "edited"), Some(&Value::Bool(true)));
     assert_eq!(get_field(find_unit("unchanged_tu.cpp"), "edited"), Some(&Value::Bool(false)));
     assert_eq!(get_field(find_unit("refused_tu.cpp"), "edited"), Some(&Value::Bool(false)));
-    assert_eq!(get_field(find_unit("certified_tu.cpp"), "edited"), Some(&Value::Bool(true)));
-    for frozen in ["clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
+    for frozen in ["certified_tu.cpp", "clang_rejected_tu.cpp", "verify_rejected_tu.cpp"] {
         let unit = find_unit(frozen);
         assert_eq!(get_field(unit, "edited"), Some(&Value::Bool(false)), "{unit:?}");
         assert_eq!(get_field(unit, "frozen"), Some(&Value::Bool(true)), "{unit:?}");
@@ -683,7 +686,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     else {
         panic!("missing requalification evidence");
     };
-    let last = rq_rounds.last().unwrap();
+    let last = &rq_rounds[1];
     assert_eq!(get_u64(get_field(last, "rq_emitted").unwrap(), "spell_s"), Some(2));
     assert_eq!(get_u64(get_field(last, "rq_dropped").unwrap(), "spell_s"), None);
     let Some(Value::Array(rq_rounds)) =
@@ -810,7 +813,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         ],
         Some("1"),
     );
-    assert_eq!(v_code, 1, "expected not_verified (exit 1): out={v_out} err={v_err}");
+    assert_eq!(v_code, 0, "expected verified (exit 0): out={v_out} err={v_err}");
 
     let rep = json::parse(&fs::read(&report_path).unwrap()).unwrap();
     assert_eq!(strs(&rep, "selected_observers"), ids);
@@ -818,25 +821,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         strs(&rep, "accepting_observers"),
         [get_str(find_unit("ok_tu.cpp"), "observer").unwrap()]
     );
-    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(2));
-    let Value::Array(not_ver) = get_field(&rep, "not_verified").unwrap() else {
-        panic!("missing not_verified in verify report");
-    };
-    let states: Vec<_> = not_ver
-        .iter()
-        .map(|e| (get_str(e, "main").unwrap().rsplit('/').next().unwrap(), get_str(e, "state")))
-        .collect();
-    assert_eq!(states, [("certified_tu.cpp", Some("mismatch"))]);
-    let Some(Value::Array(findings)) = get_field(get_field(&rep, "findings").unwrap(), "groups")
-    else {
-        panic!("missing verify findings");
-    };
-    assert!(findings.iter().any(|finding| {
-        get_str(finding, "kind") == Some("changed")
-            && get_str(finding, "name") == Some("legacy::route")
-            && get_u64(finding, "observers") == Some(1)
-            && get_str(finding, "first").is_some_and(|file| file.ends_with("/certified_tu.cpp"))
-    }));
+    // WP-255: the one edited observer verifies; the alias reader is frozen.
+    assert_eq!(get_u64(get_field(&rep, "observers").unwrap(), "selected"), Some(1));
+    assert_eq!(get_field(&rep, "not_verified"), Some(&Value::Array(vec![])), "{rep:?}");
 }
 
 #[test]
@@ -2167,22 +2154,40 @@ fn migrate_run_writes_stay_explanation() {
         .collect();
     assert!(entries.windows(2).all(|w| sort_key(&w[0]) < sort_key(&w[1])), "{text}");
     // The round's pins by refusal class sit next to it, well formed and as deterministic.
-    let pins = fs::read_to_string(root.join("store").join("pins-explain.1")).unwrap();
-    // Class lines, then site lines (WP-295, conv-plan-2 §2), then pin lines; the class
-    // and pin lines sorted.
+    assert_pins_explain_well_formed(&root.join("store").join("pins-explain.1"));
+}
+
+/// The lines of a `pins-explain.<round>` (`spec/harness.md` §6.6): class lines, then
+/// site lines (WP-295, conv-plan-2 §2), then pin lines, then adopted lines; all but
+/// the site lines sorted. Each pin line's key has an adopted line.
+fn assert_pins_explain_well_formed(path: &Path) {
+    let pins = fs::read_to_string(path).unwrap();
     let kind = |l: &str| {
         let cols: Vec<&str> = l.split('\t').collect();
         match cols[0] {
             "class" => assert!(cols.len() == 6 && cols[2].starts_with("sites="), "{l}"),
             "site" => assert!(cols.len() == 12 && cols[7].starts_with("pins="), "{l}"),
             "pin" => assert!(cols.len() == 4 && cols[3].starts_with("classes="), "{l}"),
+            "adopted" => assert!(cols.len() == 8 && cols[3].starts_with("source="), "{l}"),
             _ => panic!("{l}"),
         }
-        ["class", "site", "pin"].iter().position(|k| *k == cols[0]).unwrap()
+        ["class", "site", "pin", "adopted"].iter().position(|k| *k == cols[0]).unwrap()
     };
     let lines: Vec<(usize, &str)> = pins.lines().map(|l| (kind(l), l)).collect();
     assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0), "{pins}");
     assert!(lines.windows(2).all(|w| w[0].0 != w[1].0 || w[0].0 == 1 || w[0].1 < w[1].1), "{pins}");
+    let pinned: Vec<&str> = pins
+        .lines()
+        .filter(|l| l.starts_with("pin\t"))
+        .map(|l| l.split('\t').nth(1).unwrap())
+        .collect();
+    let mut adopted: Vec<&str> = pins
+        .lines()
+        .filter(|l| l.starts_with("adopted\t"))
+        .map(|l| l.split('\t').nth(1).unwrap())
+        .collect();
+    adopted.dedup();
+    assert_eq!(adopted, pinned, "{pins}");
 }
 
 /// WP-407: a defined free function held by policy (`stay legacy::dead(legacy::P)`)
@@ -2461,6 +2466,9 @@ mod wp438_judge;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
+
+#[path = "migrate_run/wp259_image_lookup.rs"]
+mod wp259_image_lookup;
 
 /// WP-343: one fixture of `spec/landed/migrate/WP-343.md` run end to end:
 /// `migrate run` (read-only `src/dep/`, the rest owned), the post-image of each
@@ -2976,6 +2984,9 @@ mod residue_budget;
 #[path = "migrate_run/wp406_paired_routes.rs"]
 mod wp406_paired_routes;
 
+#[path = "migrate_run/wp255_witness_census.rs"]
+mod wp255_witness_census;
+
 #[path = "migrate_run/wp190_old_directive.rs"]
 mod wp190_old_directive;
 
@@ -3106,3 +3117,9 @@ int use() { return marker() + keep(); }
     assert_eq!(get_u64(&summary, "macro_edited_t2"), Some(1));
     wp343_verified(tag, &report, &patch);
 }
+
+#[path = "migrate_run/pin_adoption.rs"]
+mod pin_adoption;
+
+#[path = "migrate_run/requal_chains.rs"]
+mod requal_chains;

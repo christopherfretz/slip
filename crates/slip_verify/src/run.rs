@@ -557,6 +557,10 @@ struct NotVerified {
     /// `verify.findings.nominations`). Counted, never waived; a mismatch
     /// with no other direct finding is not a definite rejection.
     nominations: u64,
+    /// Of `nominations`, the dropped nominations Kiln clears (counter
+    /// `verify.findings.nominations_clear`, WP-255): a mismatch whose direct
+    /// findings are all of them is not a definite rejection.
+    nominations_clear: u64,
     /// The underlying verifier result when residue supplies the observer's grade.
     independent: Option<(State, String)>,
 }
@@ -678,6 +682,23 @@ pub const CMDLINE_ONCE_GUARD_COUNTER: &str = "verify.ownership.cmdline_once_guar
 /// (a using-directive or namespace alias key); counted, never waived;
 /// written only when not 0.
 pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
+
+/// §7.2 (WP-255): of the nominations, the findings of dropped nominations
+/// (`outcome::dropped_directives`) whose post-image directives Kiln answers
+/// with no witness reaching a moved declaration (nothing looks a moved
+/// declaration up through them); written only when not 0.
+pub const NOMINATIONS_CLEAR_COUNTER: &str = "verify.findings.nominations_clear";
+
+/// §7.2 (WP-255): of the nominations, the findings of dropped nominations
+/// whose post-image directives have witnesses reaching a moved declaration;
+/// written only when not 0.
+pub const NOMINATIONS_WITNESSED_COUNTER: &str = "verify.findings.nominations_witnessed";
+
+/// §7.2 (WP-255): `verify.findings.nomination_gap.<reason>`, the findings
+/// of dropped nominations whose directives Kiln cannot answer exactly, by
+/// each reason of its gaps (Kiln `spec/ast.md` §18.16.7); written only when
+/// not 0.
+pub const NOMINATION_GAP_COUNTER_PREFIX: &str = "verify.findings.nomination_gap.";
 
 /// Per-cutter accumulator for section 64 (`read_only_cuts`) in [`Report`].
 #[derive(Clone, Debug, Default)]
@@ -1405,6 +1426,7 @@ impl Report {
                 listed: 0,
                 direct: 0,
                 nominations: 0,
+                nominations_clear: 0,
                 independent: None,
             },
             None,
@@ -1940,7 +1962,7 @@ impl Report {
             self.fold_read_only_cuts_affected(cuts);
         }
         let (mut findings, mut indeterminate, mut listed) = (0, 0, 0);
-        let (mut direct, mut nominations) = (0, 0);
+        let (mut direct, mut nominations, mut nominations_clear) = (0, 0, 0);
         if let Some((verdict, counts)) = judged.verdict {
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {
@@ -1956,6 +1978,8 @@ impl Report {
                 listed = verdict.findings.len() as u64 + strict;
                 direct = direct_findings(&counts);
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
+                nominations_clear =
+                    ours.and_then(|s| counter(s, NOMINATIONS_CLEAR_COUNTER)).unwrap_or(0);
                 if !self.has_residue(observer) {
                     if findings == indeterminate {
                         self.indeterminate_only += 1;
@@ -1990,6 +2014,7 @@ impl Report {
                 listed,
                 direct,
                 nominations,
+                nominations_clear,
                 independent: None,
             },
             ours,
@@ -2051,6 +2076,7 @@ impl Report {
                 listed: 0,
                 direct: 0,
                 nominations: 0,
+                nominations_clear: 0,
                 independent: None,
             },
             None,
@@ -3105,6 +3131,9 @@ impl Report {
                 ];
                 if n.nominations > 0 {
                     fields.push(("nominations", uv(n.nominations)));
+                }
+                if n.nominations_clear > 0 {
+                    fields.push(("nominations_clear", uv(n.nominations_clear)));
                 }
                 if let Some((state, message)) = &n.independent {
                     fields.push((

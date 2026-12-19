@@ -98,15 +98,16 @@ pub use crate::migrate_survey::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, BASIS_EXT_DIRECTIVES,
     DIRECTIVE_BEFORE_SAMPLE_MAX, DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind,
     DirectiveAfter, DirectiveDecision, DirectiveDecisions, DirectiveEntry, DirectiveScope,
-    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact,
-    FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
-    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_OWNED_REFS,
-    FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES,
-    FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, GeneratedFact, MacroBodyToken, MacroExpansionObs,
-    MacroNameEntry, MacroNamesFact, NamesFact, OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact,
-    RootEntitiesFact, RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry,
-    SignaturesFact, StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause,
-    UncoveredFact, UncoveredRange, WrittenIdent,
+    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectiveWitnessGap,
+    DirectiveWitnessRecord, DirectivesFact, FACT_KIND_ADL_USES, FACT_KIND_ALIASES,
+    FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES,
+    FACT_KIND_NAMES, FACT_KIND_OWNED_REFS, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES,
+    FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED,
+    GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry, MacroNamesFact, NamesFact,
+    OwnedRefsFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry,
+    ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact, StringsRttiEntry,
+    StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact, UncoveredRange,
+    WrittenIdent,
 };
 
 /// A fate of the definition's name token in one observer.
@@ -4953,6 +4954,16 @@ impl<'a, L: BasisPartLoader> BasisLookup<'a, L> {
     pub fn root_extension(&mut self, kind: u64) -> Option<&'a [u8]> {
         self.consulted.insert(consult_root_ext_key(kind));
         self.root.extension(kind)
+    }
+
+    /// Runs `f` with the lookups it makes left out of the consulted set: for an
+    /// observer that reads the basis beside the plan (the refusal-chain census,
+    /// `spec/harness.md` §6.6) and must not change what the plan consulted.
+    pub fn unrecorded<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let consulted = self.consulted.clone();
+        let out = f(self);
+        self.consulted = consulted;
+        out
     }
 
     /// Returns the paths of files whose `FileBasisPart` was actually loaded.
