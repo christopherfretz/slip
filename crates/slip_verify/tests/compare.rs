@@ -121,6 +121,7 @@ fn none() -> Comparison {
         notes: vec![],
         accepted: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
+        unproven: Vec::new(),
     }
 }
 
@@ -168,6 +169,8 @@ fn check_valid(v: &Verdict) {
         read_only_cuts: None,
         made_by: None,
         by_outcome: None,
+        causes: None,
+        blame: None,
     };
     if let Err(e) = shard.validate() {
         panic!("verdict rejected by slip_model: {e}\n{v:?}");
@@ -518,6 +521,7 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             notes: vec![],
             accepted: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
+            unproven: Vec::new(),
         }
     );
     // No exemption prevents it.
@@ -548,6 +552,7 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             notes: vec![],
             accepted: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
+            unproven: Vec::new(),
         }
     );
     // Once per key, whatever its multiplicity; `pre` absent with two.
@@ -713,6 +718,7 @@ fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) ->
         notes: vec![],
         accepted: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
+        unproven: Vec::new(),
     }
 }
 

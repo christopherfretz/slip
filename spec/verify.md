@@ -2222,6 +2222,78 @@ The observer is **verified** when there is no finding.
    exponential in the source. It is deterministic: it depends on the findings, the walks, the groups
    and the number of step 2r pairs only.
 
+   **Causes** (WP-279). Every `indeterminate` and `derived_indeterminate`
+   finding whose key a walk has indeterminate names its *cause*: the
+   first cause the post-image's walk records for the key (`digest.md`
+   §2.5, §10 "Every cause is kept": the one the walk met first) when that
+   walk has the key indeterminate, else the pre-image's. The causes form
+   one closed set, the walk's own: a cause is printed as its class, a
+   space and, for every class but `error`, `collision`,
+   `undeclared_local` and `visibility_by_use`, its word: `unsupported
+   <word>`, `unaccounted <word>` or `pending <area>`, each word one of
+   the static words of `slip_digest` (`Cause`, `cause_word`), which this
+   step neither adds to nor renames. A finding neither walk has (inputs
+   that disagree, R5's last item) has no cause, and the report counts it
+   under `null`, never in another cause's row. The cause is informational:
+   no rule, state or verdict reads it. It goes in the shard's `causes`
+   section (`model.md` §8, id 66) for the listed findings (the verdict's
+   first `limit`), beside a `mismatch` verdict only.
+
+   **What was not waived** (WP-279). For an observer the tier refuses,
+   the `causes` section also lists, per `(rule, cause, kind)`, how many
+   findings (keys) each rule did not waive. Every rule is read over all
+   the findings, not only the first that failed, so the census says what
+   would still refuse once one rule is lifted:
+   - `r5`, once per precondition that fails, on every finding: `cause`
+     the counter (`digest.instantiated.unheld`,
+     `digest.operands.names.unclaimed`) or the sentinel cause, `kind` the
+     image (`pre`, `post`);
+   - each finding, then, under the first of R1, the inputs check, R2, R3
+     and R4 that it fails, in that order: `r1` for a finding of another
+     kind (`cause` its key's cause as above, else its finding kind; `kind`
+     its finding kind) or without a key (`cause` `no_key`); `inputs` for a
+     key another finding has (`duplicate_key`) or that neither walk has
+     indeterminate (`no_walk`); `r2` with the first cause of the image
+     whose unit kinds R2 refuses and those kinds joined by `+`, or with
+     kind `operands_beside_relaxed`; `r3` once under **each** cause of the
+     key, in either image, that R3 does not waive, with Kiln's key kind
+     word (the only rule under which one finding counts more than once);
+     `r4` with the key's cause and Kiln's key kind word;
+   - `inputs` per image, the keys its walk has indeterminate that no
+     finding has (`cause` `no_finding`, `kind` the image).
+   A walk that records no cause, or a key with no unit kind, is named
+   `no_cause` or `no_kind` (never in a consistent run). The census is
+   empty exactly when the tier waives the findings; it is pure, and
+   changes no verdict.
+
+   **Blame** (WP-287). Every determinate finding (any kind but
+   `indeterminate` and `derived_indeterminate`) of a `mismatch` names a
+   *class*: its kind, a space and either the reason step 3 names for a
+   kept attempt ("Why an attempt is unproven") or its *field*, the
+   first place where its two units differ:
+   - `no_pair`: the finding is not a `changed` or `derived_changed` with
+     a unit on each side (one side only, a name, a removal);
+   - `untraced`: no trace of the key's unit on one side (§6.1, the
+     traced keys), or no mark at or before the first differing byte;
+   - `declared_and_derived`: the key has a declared and a derived unit
+     on one side, so its trace is ambiguous;
+   - else the name of the trace's last section that starts at or before
+     the first byte where the two streams differ (a substitution unit's
+     `head`, `slots`, `rows`, `edges` or `attempt`, `digest.md` §2.5),
+     and without one the node of the trace's last mark at or before that
+     byte (a Clang node class, or the key kind of the unit's first mark).
+     Only the pre-image's trace is read, and only these names are used.
+   The traces are those of §6.1, over the traced keys, which add to the
+   located keys the keys of up to the first 256 `changed` and
+   `derived_changed` findings with a unit on each side; tracing changes
+   no digest, so the extra keys change no comparison. The shard's
+   `blame` section (`model.md` §8, id 67) has the classes of every
+   determinate finding (how many findings of each), and, for the listed
+   findings (the verdict's first `limit`), the field of each determinate
+   finding with a key and the reason of each kept attempt (a
+   `derived_changed` finding).
+   It is informational: no rule, state or verdict reads it.
+
 **Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
 emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
 for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
@@ -2424,6 +2496,38 @@ outer key is the same in both images or is itself proven, up the chain
 Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
 step 2r's context (`RelaxedContext`): a comparison without it keeps every
 unmatched attempt a finding.
+
+**Why an attempt is unproven** (WP-287). Each attempt the rule keeps as
+a finding names one reason, from a closed list of sixteen
+(`slip_verify::compare::UNPROVEN_REASONS`). The comparison works it out
+after the decision, reading the same records in the same order as the
+rule, and no rule, state or verdict reads it. It goes to the report
+only (step 5, "Blame"). The reason is the first that applies, over
+the key's unmatched digests, pre-image first:
+- `attempt/no-context`: the comparison has no step 2r context, so no
+  attempt is decided (not counted in `verify.relaxed.attempts_unproven`);
+- `attempt/not-attempt`: an unmatched unit of the key is not a failed
+  attempt;
+- `attempt/no-feed`: the image's walk records no places for the
+  unmatched digest;
+- the walk's own word for why the places prove nothing
+  (`slip_digest`'s attempt reasons, which this step neither adds to nor
+  renames): `place/incomplete` (Kiln's `PLACE_INCOMPLETE`),
+  `place/unswept` (an `unswept:*` site), `place/none` (no place),
+  `place/no-construct` (a specialisation's own entry),
+  `place/no-selection` (a row that records no selected function),
+  `place/no-holder-unit` (a holder without a unit the walk wrote),
+  `place/no-outer-unit` (an outer substitution without a unit the walk
+  wrote), `place/not-selection` (neither a selection attempt nor a
+  substitution place);
+- `attempt/no-holder`: the places have no holder and no outer key;
+- for the first holder whose units are not all equal and determinate:
+  `holder/indeterminate` when a unit of it is indeterminate,
+  `holder/string` when step 2r accepts it with a changed string site,
+  else `holder/differs`;
+- `outer/unproven`: every holder is the same, so an outer key
+  (`subst:<outer key>`, WP-391) is neither the same in both images nor
+  itself proven.
 
 Why one side only with a parent on both sides is always a difference
 that matters, never a removal to excuse: every binding of a name in an
@@ -3772,7 +3876,8 @@ from the chain and not from `file`.
 
 **When they are made.** The pre-image's names, traces and causes are taken
 while the parse of step 4 is in memory, after the comparison (which needs
-no syntax tree) has said which keys are wanted. The post-image's need its
+no syntax tree) has said which keys are wanted (the traced keys, `traced`
+below, which add the keys step 5's blame reads, WP-287). The post-image's need its
 syntax tree again: step 6 parses the post-image a second time, digests it
 as step 1 did with detail `none`, checks guard G3 (§5.3), and takes its
 names, traces and causes. With `locate` 0 there is no second parse and no
@@ -3799,6 +3904,13 @@ impl Side { pub fn tu(&self) -> &Digest; pub fn unstable(&self) -> u64; pub fn p
 pub fn take(input: &Input<'_>, rules: &RuleTable, keys: &[Digest]) -> Side;
 /// The keys of the first `locate` findings, sorted, no duplicates.
 pub fn wanted(findings: &[Finding], locate: usize) -> Vec<Digest>;
+/// The keys both images trace (WP-287): `wanted` over the first `limit` of the
+/// comparison's findings and, when `locate` is not 0, the keys of the first
+/// `BLAME_KEYS` (256) `changed` and `derived_changed` findings with `pre` and `post`.
+pub fn traced(findings: &[Finding], limit: usize, locate: usize) -> Vec<Digest>;
+/// The field of a finding (§4 step 5 "Blame"): `no_pair`, `untraced`,
+/// `declared_and_derived`, a section name or a mark's node.
+pub fn field(f: &Finding, pre: Option<&Side>, post: Option<&Side>) -> &'static str;
 /// Fills `name` and `location` of the first `locate` findings; changes no other field.
 pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &Side);
 /// `verify.traces.unstable` and `verify.traces.panicked` (§7.2) of the two sides.
@@ -3881,14 +3993,25 @@ only when it applies.
   "findings": { "total": <n>, "listed": <n>, "groups": [ <FindingGroup>, … ] },
   "not_verified": [ { "observer": <id>, "main": <path>, "state": <state>, "message": <str>,
                       "findings": <n>, "indeterminate": <n>, "listed": <n>,
-                      "nominations": <n> /* only when not 0; WP-250 */ }, … ],
+                      "nominations": <n> /* only when not 0; WP-250 */,
+                      "not_waived": [ <NotWaived>, … ] /* only when not empty; WP-279 */,
+                      "classes": [ { "class": <str>, "keys": <n> }, … ] /* only when not empty; WP-287 */,
+                      "overlay_read": <bool> /* only when known; WP-287 */ }, … ],
   "exemptions": [ { "list": "changed" | "created" | "removed", "key": <id>, "observers": <n> }, … ],
   "names_changed": { "total": <n>, "listed": [ <NameNote>, … ] },     only with a note
   "strings": { "changed": <n>, "markers": <n>, "listed": [ <StringNote>, … ] },   only with a string note (WP-188)
   "unmarked_invalid": { "observers": <n>, "declarations": <n> },      only when > 0 (WP-136)
   "verified_by_outcome": [ <ByOutcome>, … ],                         only when not empty (WP-342)
+  "causes": [ { "cause": <str or null>, "groups": <n>, "observers": <n>,
+                "pre_equals_post": <n> }, … ],                        only with an indeterminate group (WP-279)
+  "not_waived": [ { "rule": <str>, "cause": <str>, "kind": <str>,
+                    "observers": <n>, "keys": <n> }, … ],              only when not empty (WP-279)
+  "classes": [ { "class": <str>, "observers": <n>, "keys": <n> }, … ],  only when not empty (WP-287)
+  "overlay_read": [ { "state": <state>, "read": <n>, "not_read": <n> }, … ],  only with an overlay (WP-287)
   "run": <path of the run record>
 }
+
+NotWaived    := { "rule": <str>, "cause": <str>, "kind": <str>, "keys": <n> }
 
 ByOutcome    := { "observer": <id>, "main": <path>, "keys": <n>,
                   "waived": [ { "cause": <str>, "kind": <str>, "keys": <n> }, … ],
@@ -3897,7 +4020,10 @@ ByOutcome    := { "observer": <id>, "main": <path>, "keys": <n>,
 FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
                   "observers": <n>, "first": <main file of the first of them in plan order>,
                   "file": <path>, "pre": <id or null>, "post": <id or null>,
-                  "where": <Where of spec/model.md §10, or null> }
+                  "where": <Where of spec/model.md §10, or null>,
+                  "cause": <str or null> /* indeterminate and derived_indeterminate only; WP-279 */,
+                  "field": <str> /* only when its shard names one; WP-287 */,
+                  "reason": <str> /* only when its shard names one; WP-287 */ }
 
 NameNote     := { "key": <id>, "name": <str>, "file": <path>, "observers": <n>,
                   "first": <main file of the first of them in plan order> }
@@ -3943,6 +4069,38 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `derived_indeterminate`, or whose `verify.outcome.waived` is not the
   section's `keys`, or that has the counter without the section, is not
   believed: the observer is `failed` (§7).
+- `cause`, `causes` and `not_waived` (WP-279, §4 step 5 "Causes" and
+  "What was not waived"): an `indeterminate` or `derived_indeterminate`
+  group has `cause`, the cause the shard of its shown finding (the one
+  whose `file` and `name` the group gives) names for it, `null` when the
+  shard's `causes` section does not name one. `causes` has one row per
+  cause of those groups, `null` included (the residue no walk names is
+  counted, never folded into another row): how many groups, how many
+  observers list a finding of the cause, and how many of the groups have
+  `pre` equal to `post`; sorted by `groups` descending, then by cause
+  (`null` first). A refused observer's `not_verified` entry has its
+  shard's `not_waived`, and the run's `not_waived` sums them by `(rule,
+  cause, kind)`, in that order: `observers` counts the observers, `keys`
+  adds their `keys`. None of them reaches a state, a count or the
+  verdict.
+- `field`, `reason`, `classes` and `overlay_read` (WP-287, §4 step 5
+  "Blame"): a group has `field` and `reason` when the `blame` section of
+  the shard of its shown finding names them for that finding (`reason`
+  for a kept attempt only). `classes` has one row per class of the
+  `blame` sections, by class: `observers` counts the observers whose
+  section has it, `keys` adds their findings of it (listed or not); a
+  `not_verified` entry has its own shard's classes. `overlay_read` says,
+  per state of §7 in the table's order (a state with no such observer
+  left out), how many observers' graded image read a file of the overlay
+  and how many did not: an image read one when one of its shard's
+  `inputs` is a file of the overlay by path, or, when the run was given
+  file identities (device and file number, as for `unchanged`), has the
+  identity of one. A verify shard is the graded image of
+  an observer with one; an `unchanged` observer's is its map shard. An
+  observer whose shard has no `inputs` is counted in neither. A
+  `not_verified` entry has the observer's own `overlay_read`. Present
+  only in a run with an overlay. None of them reaches a state, a count or
+  the verdict.
 - `exemptions` has one entry for every key of every list of `Declared`,
   in the order `changed`, `created`, `removed` and then by key, with the
   number of observers whose verdict has the key in `used`. A verdict's
@@ -3992,11 +4150,18 @@ finding <kind> <key, first 16 digits> observers <n> <name>          at most 100 
                                                  (under --strict-names, `finding names_changed …`
                                                  and its `first` line, after the other groups)
   first <main file>
+  cause <cause>                                  an indeterminate group with a cause (WP-279)
+  field <field>                                  a group with a field (WP-287)
+  reason <reason>                                a group with a reason (WP-287)
   says <sentence>                                for derived_only_pre and derived_only_post only
                                                  (WP-155; spec/landed/verify/WP-155.md §3)
   pre  <file>:<line>:<column> <node> <what>      the two `where` lines only if it has one;
   post <file>:<line>:<column> <node> <what>      a site with an empty file prints `-`
 findings <total> total, <listed> listed, <groups> group(s)
+cause <cause or -> groups <n> observers <n> pre_equals_post <n>    each row of `causes` (WP-279)
+not_waived <rule> <cause> <kind> observers <n> keys <n>             each entry of `not_waived` (WP-279)
+class <class> observers <n> keys <n>             each row of `classes` (WP-287)
+overlay_read <state> read <n> not_read <n>       each row of `overlay_read` (WP-287)
 exemption <list> <key, first 16 digits> observers <n>
 note: name-derived string changed: <name> @ <file>   per noted key, at most 100, in report order
 note: <n> more (see the report)                  when more than 100
@@ -4039,7 +4204,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |
 | `verify.reparsed` | parses after the first: 0, 1 (the pre-image) or 2 (and the post-image again) |
-| `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1); present only when not 0 |
+| `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1; the traced keys, which include the keys step 5's blame reads, WP-287); present only when not 0 |
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |

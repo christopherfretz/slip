@@ -6935,3 +6935,78 @@ fn target_run_with_static_closure_target_links_whole_archive_and_catches_undefin
     assert!(err3.contains("the baseline did not build and run cleanly"), "{err3}\n{t3}");
     assert!(!t3.contains("baseline: cached as"), "{t3}");
 }
+
+/// WP-279: the corpus line's per-cause totals come from the verify
+/// report's `causes` and `not_waived` (`spec/verify.md` §7.1), in the
+/// report's order, `-` for groups no shard names a cause for; a report
+/// without them prints nothing, and a malformed one is an error.
+#[test]
+fn wp279_verify_causes_lines_and_json() {
+    let report = json::parse(
+        br#"{"causes": [
+            {"cause": "unaccounted substitution/unaccounted", "groups": 284, "observers": 4, "pre_equals_post": 284},
+            {"cause": null, "groups": 2, "observers": 1, "pre_equals_post": 0}
+        ], "not_waived": [
+            {"rule": "r3", "cause": "unaccounted spelling/decltype", "kind": "alias", "observers": 4, "keys": 4}
+        ]}"#,
+    )
+    .unwrap();
+    let c = migrate::verify_causes(&report).unwrap();
+    assert_eq!(c.causes.len(), 2);
+    assert_eq!(c.causes[1].cause, None);
+    assert_eq!(
+        migrate::verify_causes_lines(&c),
+        [
+            "verify causes (groups/observers/pre_equals_post): \
+             unaccounted substitution/unaccounted=284/4/284; -=2/1/0",
+            "verify not_waived (observers/keys): r3 unaccounted spelling/decltype alias=4/4",
+        ]
+    );
+    let j = migrate::verify_causes_json(&c);
+    assert_eq!(migrate::verify_causes(&j).unwrap(), c);
+    let none = migrate::verify_causes(&json::parse(b"{}").unwrap()).unwrap();
+    assert!(migrate::verify_causes_lines(&none).is_empty());
+    for bad in [&br#"{"causes": 1}"#[..], br#"{"not_waived": [{"rule": "r3"}]}"#] {
+        assert!(migrate::verify_causes(&json::parse(bad).unwrap()).is_err());
+    }
+}
+
+/// `spec/harness.md` §6.6.2 "Blame" (WP-287): the verify report's
+/// `classes` and `overlay_read` tables become one line each, in the
+/// report's order, and the `verify_blame` field reads back; a report
+/// without them gives no line; a malformed member is an error.
+#[test]
+fn wp287_verify_blame_lines_and_json() {
+    let report = json::parse(
+        br#"{"classes": [
+            {"class": "changed CallExpr", "observers": 3, "keys": 7},
+            {"class": "derived_changed place/unswept", "observers": 1, "keys": 2}
+        ], "overlay_read": [
+            {"state": "verified", "read": 5, "not_read": 1},
+            {"state": "mismatch", "read": 2, "not_read": 0}
+        ]}"#,
+    )
+    .unwrap();
+    let b = migrate::verify_blame(&report).unwrap();
+    assert_eq!(b.classes.len(), 2);
+    assert_eq!(b.overlay_read[1].state, "mismatch");
+    assert_eq!(
+        migrate::verify_blame_lines(&b),
+        [
+            "verify classes (observers/keys): changed CallExpr=3/7; \
+             derived_changed place/unswept=1/2",
+            "verify overlay_read (read/not_read): verified=5/1; mismatch=2/0",
+        ]
+    );
+    let j = migrate::verify_blame_json(&b);
+    assert_eq!(migrate::verify_blame(&j).unwrap(), b);
+    let none = migrate::verify_blame(&json::parse(b"{}").unwrap()).unwrap();
+    assert!(migrate::verify_blame_lines(&none).is_empty());
+    for bad in [
+        &br#"{"classes": 1}"#[..],
+        br#"{"classes": [{"class": "changed x", "observers": 1}]}"#,
+        br#"{"overlay_read": [{"state": "verified", "read": 1}]}"#,
+    ] {
+        assert!(migrate::verify_blame(&json::parse(bad).unwrap()).is_err());
+    }
+}

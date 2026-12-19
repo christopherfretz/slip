@@ -5447,6 +5447,15 @@ fn wp279_indeterminate_order(out: &Out, report: &Value) {
     let g = groups(report);
     assert!(g.iter().any(|(k, n)| k == "indeterminate" && n == "<order>"), "{g:?} {out:?}");
     assert!(out.stdout.contains("dependent_libraries"), "{out:?}");
+    // WP-279 (the cause census): the declared indeterminate finding names
+    // the walk's cause.
+    let order = get(report, "findings.groups")
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| str_at(g, "kind") == "indeterminate" && str_at(g, "name") == "<order>")
+        .unwrap();
+    assert_eq!(str_at(order, "cause"), "unsupported Ast/dependent_libraries", "{out:?}");
 }
 
 /// WP-279 SF-1 control: no `#pragma comment(lib, ...)` in either tree verifies.

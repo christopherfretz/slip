@@ -3621,6 +3621,7 @@ rebuilt <path>: <n> name(s) the build would have to change; slip rename cannot m
 declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
+tier: strict <n>, by_outcome <n>, not_accepted <n>   with a verify report (WP-287): `strict` verified and unchanged observers, `by_outcome` the report's `verified_by_outcome` (spec/verify.md §4 step 5, §7.1), `not_accepted` every other selected observer; report only
 agreement: stale <n>, unused rules <n>
 ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when both are 0 (WP-150)
 ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2)
