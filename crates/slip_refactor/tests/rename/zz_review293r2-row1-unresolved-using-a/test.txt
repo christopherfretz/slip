@@ -1,0 +1,4 @@
+spec: edits.md §9.4 row 1 (definition-time set holds the member D::f and a dependent using-declarator T::f: FOUND_UNRESOLVED_USING, so f(x) stays unresolved); review probe: deleting found.unresolved_using() and found.is_empty() in claim_row1 leaves this unchanged
+from: n::D::f
+to: g
+kind: function

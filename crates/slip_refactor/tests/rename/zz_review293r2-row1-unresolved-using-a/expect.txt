@@ -1,0 +1,8 @@
+subjects:
+  62e8ad15 seed - rule=yes n::D::f(int)
+links:
+claims:
+  main.cpp:2:40+1 replace "g" t0 votes=1 none [62e8ad15]
+  main.cpp:2:57+1 unresolved t0 votes=1 none
+  main.cpp:2:74+1 unresolved t0 votes=1 none
+changed:

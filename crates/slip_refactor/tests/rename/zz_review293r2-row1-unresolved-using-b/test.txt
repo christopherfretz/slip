@@ -1,0 +1,4 @@
+spec: edits.md §9.4 row 1 (the only declaration found at the definition is the dependent using-declarator T::f: FOUND_UNRESOLVED_USING, so f(x) stays unresolved); review probe: deleting found.unresolved_using() and found.is_empty() in claim_row1 leaves this unchanged
+from: n::f
+to: g
+kind: function
