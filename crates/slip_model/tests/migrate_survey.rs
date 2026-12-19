@@ -184,6 +184,9 @@ fn sample_directives() -> DirectivesFact {
                     namespaces: vec![ns(&[b"legacy", b"sub"])],
                     unkeyed: true,
                 },
+                after_sample: vec![d(12)],
+                has_more_after: false,
+                after_unkeyed: true,
             },
             DirectiveEntry {
                 file_offset: 40,
@@ -204,6 +207,9 @@ fn sample_directives() -> DirectivesFact {
                         DirectiveWitnessGap::UnrecordedCandidates,
                     ],
                 },
+                after_sample: (13..=20u8).map(d).collect(),
+                has_more_after: true,
+                after_unkeyed: false,
             },
         ],
     }
@@ -1012,11 +1018,11 @@ fn wp255_directive_witness_trailer_is_required_and_canonical() {
         ErrorKind::Truncated,
     );
     let mut ok = entry();
-    ok.uv(1).count(0).count(0).u8(0);
+    ok.uv(1).count(0).count(0).u8(0).count(0).u8(0).u8(0);
     let fact = DirectivesFact::from_bytes(&ok.into_bytes()).unwrap();
     assert_eq!(fact.entries[0].witnesses, DirectiveWitnessRecord::none());
     let mut ok = entry();
-    ok.uv(2).count(1).uv(11);
+    ok.uv(2).count(1).uv(11).count(0).u8(0).u8(0);
     let fact = DirectivesFact::from_bytes(&ok.into_bytes()).unwrap();
     assert_eq!(
         fact.entries[0].witnesses,
@@ -1059,6 +1065,60 @@ fn wp255_directive_witness_trailer_is_required_and_canonical() {
         assert_eq!(DirectiveWitnessGap::from_code(code), Some(gap));
         assert_eq!(gap as u64, code);
     }
+}
+
+/// WP-266: every directive entry carries its later members in or below the
+/// nominee; an entry without them, an overfull or unsorted sample, and `has_more`
+/// with fewer than eight keys are rejected.
+#[test]
+fn wp266_directive_after_trailer_is_required_and_bounded() {
+    let entry = || {
+        let mut enc = Encoder::new();
+        enc.count(1)
+            .uv(10)
+            .uv(1)
+            .uv(1)
+            .count(0)
+            .count(1)
+            .bytes(b"legacy")
+            .count(0)
+            .count(0)
+            .u8(0)
+            .u8(0)
+            .u8(0)
+            .count(0)
+            .u8(0)
+            .u8(0)
+            .uv(1)
+            .count(0)
+            .count(0)
+            .u8(0);
+        enc
+    };
+    assert_eq!(
+        DirectivesFact::from_bytes(&entry().into_bytes()).unwrap_err().kind,
+        ErrorKind::Truncated,
+    );
+    let mut ok = entry();
+    ok.count(1).digest(&d(7)).u8(0).u8(1);
+    let fact = DirectivesFact::from_bytes(&ok.into_bytes()).unwrap();
+    assert_eq!(fact.entries[0].after_sample, [d(7)]);
+    assert!(!fact.entries[0].has_more_after && fact.entries[0].after_unkeyed);
+    for (keys, more) in [(vec![d(1)], 1), ((1..=9).map(d).collect(), 0), (vec![d(2), d(1)], 0)] {
+        let mut enc = entry();
+        enc.count(keys.len());
+        for key in keys {
+            enc.digest(&key);
+        }
+        enc.u8(more).u8(0);
+        assert_eq!(
+            DirectivesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
+            ErrorKind::Malformed,
+        );
+    }
+    let mut fact = sample_directives();
+    fact.entries[0].has_more_after = true;
+    assert!(fact.validate().is_err());
 }
 
 #[test]

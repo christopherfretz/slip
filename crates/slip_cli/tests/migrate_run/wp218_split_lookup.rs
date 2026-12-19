@@ -1,6 +1,7 @@
 //! Concrete split lookup and retry (`spec/landed/migrate/WP-450.md`).
 use super::wp438_judge::run_with_options;
 use super::*;
+use std::collections::BTreeSet;
 
 const LOOKUP: &str = "namespace legacy::detail { inline int fixed() { return 0; } }
 using namespace legacy;
@@ -328,4 +329,20 @@ fn wp218_spent_budget_pins_the_remaining_argument_on_the_next_fold() {
     assert!(patch.contains("+namespace acme { int unrelated()"), "{patch}");
     assert!(!patch.contains("acme::pick(t)"), "{patch}");
     assert!(!patch.contains("EXPECT(::acme::second::f"), "{patch}");
+    // WP-266 review (F3): the second round's pins are the stringized argument's
+    // subjects, each with an `adopted` line of that source (`spec/harness.md` §6.6).
+    let explain = fs::read_to_string(root.join("store/pins-explain.2")).unwrap();
+    let rows = pin_adoption::adopted(&[explain]);
+    let keys: BTreeSet<&str> = rows.iter().map(|r| r[1].as_str()).collect();
+    assert_eq!(keys.len(), 2, "{rows:?}");
+    for key in keys {
+        let mine: Vec<_> = rows.iter().filter(|r| r[1] == key).collect();
+        assert!(
+            mine.iter().any(|r| r[2] == "stringized_argument_mismatch"
+                && r[3] == "source=stringized"
+                && r[4] == format!("subject={key}")),
+            "{rows:?}"
+        );
+        assert!(!mine.iter().any(|r| r[3] == "source=none"), "{rows:?}");
+    }
 }
