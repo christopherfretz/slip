@@ -18,7 +18,9 @@
 //!    and ownership, through a rule that applies to it and that renames
 //!    `was` to `now` (its `name` is `now`, its `to_name` is `was`): each
 //!    instantiated use denotes a renamed subject. An entry with no row
-//!    passes (no instantiation of this observer depends on the name).
+//!    passes (no instantiation of this observer depends on the name); such
+//!    a node is counted (`digest.tokens.without_rows`), and the run's
+//!    report lists the observers that have one.
 //!
 //! and only where the name is written straight into a unit's own stream
 //! (not inside a key, a type or a profile, where one spelling stands for
@@ -54,6 +56,11 @@ pub(crate) struct Respell {
     /// Of those, the nodes not respelled because a row of the entry has no
     /// entity or binds something no rule renames from `was` to `now`.
     pub(crate) rows_failed: u64,
+    /// Of the nodes respelled, those whose entry has no row in this parse
+    /// (this observer instantiates nothing that depends on the name, so
+    /// the evidence is another observer's rows): counted so the report can
+    /// list the observers (`digest.tokens.without_rows`).
+    pub(crate) without_rows: u64,
     /// Whether the walk was given tokens (the counters are written then).
     pub(crate) declared: bool,
 }
@@ -113,11 +120,12 @@ impl Walk<'_> {
         // one order whatever order the table's map iterates in.
         candidates.sort_by_key(|&(e, entry, _)| (e, entry));
         // One answer per entry: several nodes can share one (Kiln §18.9.4).
-        let mut decided: HashMap<WrittenRefId, bool> = HashMap::new();
+        // (passes, has no row).
+        let mut decided: HashMap<WrittenRefId, (bool, bool)> = HashMap::new();
         let mut rows: Option<HashMap<WrittenRefId, Vec<Option<DeclId>>>> = None;
         for (e, entry, token) in candidates {
             self.respell.at_token += 1;
-            let passes = if let Some(&p) = decided.get(&entry) {
+            let (passes, rowless) = if let Some(&p) = decided.get(&entry) {
                 p
             } else {
                 let by_entry = rows.get_or_insert_with(|| {
@@ -131,11 +139,14 @@ impl Walk<'_> {
                 let p = entities
                     .iter()
                     .all(|d| d.is_some_and(|d| self.renamed_by_rule(d, &token.was, &token.now)));
-                decided.insert(entry, p);
-                p
+                decided.insert(entry, (p, entities.is_empty()));
+                (p, entities.is_empty())
             };
             if passes {
                 self.respell.respelled += 1;
+                if rowless {
+                    self.respell.without_rows += 1;
+                }
                 self.respell.nodes.insert(e, token.was.clone());
             } else {
                 self.respell.rows_failed += 1;

@@ -2803,8 +2803,9 @@ instantiated use denotes a renamed subject; a node that fails rule 2 is
 written as `now` and the holder is `changed`.
 
 The walk counts `digest.tokens.at_token` (pattern nodes at a token
-with its new name), `digest.tokens.respelled` and
-`digest.tokens.rows_failed`, only when given tokens.
+with its new name), `digest.tokens.respelled`,
+`digest.tokens.rows_failed` and `digest.tokens.without_rows` (the nodes
+respelled whose entry has no row), only when given tokens.
 
 **What it does not check.** It reads the post-image's rows only. What
 the name bound before is compared through the units that write it (each
@@ -2812,7 +2813,10 @@ specialisation); where none does and the outcome is equal, a different
 binding is not seen (`spec/landed/edits/WP-154.md` §6.2, "It is
 one-sided"). An observer that instantiates nothing at the token respells
 it vacuously: its holder is equal, and the evidence is another
-observer's.
+observer's. That is accepted as never-instantiated template code is, and
+it is counted and listed, never silent: the run's report names every
+observer whose `digest.tokens.without_rows` is not 0 (`spec/verify.md`
+§9.4, `note: token without rows`). It changes no state and no tier.
 
 ## 9. Values that come from names and positions
 

@@ -2342,6 +2342,7 @@ fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
             ("digest.tokens.at_token", w.respell.at_token),
             ("digest.tokens.respelled", w.respell.respelled),
             ("digest.tokens.rows_failed", w.respell.rows_failed),
+            ("digest.tokens.without_rows", w.respell.without_rows),
         ] {
             counters.push(slip_model::Counter { name: name.to_owned(), value });
         }

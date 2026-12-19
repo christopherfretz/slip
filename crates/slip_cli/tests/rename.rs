@@ -2793,6 +2793,8 @@ fn s9_4_class_template_ctor_unqualified_dependent_call() {
     );
     assert!(offered.has_line("state verified"), "{offered:?}");
     assert!(!offered.has_line("not_parsed at residue"), "{offered:?}");
+    // Both observers instantiate the constructor: no token without rows.
+    assert!(!offered.stdout.contains("token without rows"), "{offered:?}");
 
     let left = run(&["--dependent", "leave"]);
     assert_eq!(left.code(), Some(1), "{left:?}");
@@ -2855,10 +2857,142 @@ fn s9_4_row1_class_template_ctor_uninstantiated_dependent_call() {
         "{u_offered:?}"
     );
     assert!(!u_offered.has_line("instances:"), "{u_offered:?}");
+    // No observer instantiates the constructor: the one observer is
+    // counted and listed (WP-294), and the state is not moved by it.
+    assert!(
+        u_offered.has_line("note: digest.tokens.without_rows in 1 observer(s) ("),
+        "{u_offered:?}"
+    );
+    let listed: Vec<&str> = u_offered
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("note: token without rows in "))
+        .collect();
+    assert!(
+        listed.len() == 1 && listed[0].ends_with("src/direct.cpp (1 name(s))"),
+        "{u_offered:?}"
+    );
+    assert!(u_offered.has_line("state verified"), "{u_offered:?}");
 
     let u_left = run(&["--dependent", "leave"]);
     assert!(u_left.has_line("edit 2 in 2 file(s);"), "{u_left:?}");
     assert!(u_left.has_line("residue dependent: src/set.h:7:28"), "{u_left:?}");
+}
+
+// WP-294, limit (b): an observer that instantiates nothing at the edited
+// dependent name compares its holder mapped on another observer's rows.
+// Accepted (as never-instantiated template code is), and the report counts
+// and lists exactly those observers: here `direct.cpp`, not `a.cpp`, whose
+// constructor has its row. Mutants: the report's fold drops the counter
+// (no line), or the walk counts every respelled node (both listed).
+#[test]
+fn wp294_report_lists_observers_without_rows() {
+    let t = Tree::new("ctor-dep-mixed");
+    t.write("src/math.h", CTOR_DEP_MATH_H);
+    t.write("src/set.h", CTOR_DEP_SET_H);
+    t.write(
+        "src/a.cpp",
+        "#include \"set.h\"\nunsigned use_a() { ns::Holder<unsigned> h(4u); return h.get(); }\n",
+    );
+    t.write(
+        "src/direct.cpp",
+        "#include \"set.h\"\nunsigned use_direct() { return ns::compute_ceil(3u); }\n",
+    );
+    t.db(&["src/a.cpp", "src/direct.cpp"]);
+    let plan = t.plan("store");
+    let out = t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "ns::compute_ceil",
+        "--to",
+        "ceil_pow2",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--relative-to",
+        ".",
+    ]);
+    assert!(out.has_line("verify: verified 2, unchanged 0, mismatch 0, not_parsed 0,"), "{out:?}");
+    assert!(out.has_line("state verified"), "{out:?}");
+    assert!(out.has_line("note: digest.tokens.without_rows in 1 observer(s) ("), "{out:?}");
+    let listed: Vec<&str> =
+        out.stdout.lines().filter(|l| l.starts_with("note: token without rows in ")).collect();
+    assert!(listed.len() == 1 && listed[0].ends_with("src/direct.cpp (1 name(s))"), "{out:?}");
+}
+
+// WP-294: the image form reads the tokens too. The rename's declared
+// changes given to `slip verify` with the written tree as the post image
+// (the tree form's walk, not the overlay's): the constructor patterns are
+// compared with the name mapped, and the run verifies. Mutant "the tree
+// form's walk is given no token" (at its call site in the verify job):
+// both observers `mismatch`.
+#[test]
+fn wp294_tree_image_verify_reads_the_tokens() {
+    let t = Tree::new("ctor-dep-tree");
+    t.write("src/math.h", CTOR_DEP_MATH_H);
+    t.write("src/set.h", CTOR_DEP_SET_H);
+    t.write(
+        "src/a.cpp",
+        "#include \"set.h\"\nunsigned use_a() { ns::Holder<unsigned> h(4u); return h.get(); }\n",
+    );
+    t.write(
+        "src/b.cpp",
+        "#include \"set.h\"\nunsigned use_b() { ns::Holder<unsigned short> h(8); return h.get(); }\n",
+    );
+    t.db(&["src/a.cpp", "src/b.cpp"]);
+    // `parse` maps round 0, the pre image `slip verify` compares against.
+    let parsed = t.slip(&["parse", "--db", "cdb.json", "--store", "store"]);
+    assert_eq!(parsed.code(), Some(0), "{parsed:?}");
+    let plan = parsed.value("plan").unwrap().to_owned();
+    let out = t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "ns::compute_ceil",
+        "--to",
+        "ceil_pow2",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--relative-to",
+        ".",
+    ]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let declared = t.path(&format!("store/declared/{}.decl", out.id("declared")));
+    let declared = declared.to_str().unwrap().to_owned();
+    let before = t.snapshot();
+    let apply = t.slip(&["apply", "--result", &out.id("result"), "--write", "--store", "store"]);
+    assert_eq!(apply.code(), Some(0), "{apply:?}");
+    // The written tree becomes the post image; the root goes back.
+    for (rel, text) in t.snapshot() {
+        t.write(&format!("post/{}", rel.strip_prefix("src/").unwrap()), &text);
+    }
+    assert_ne!(t.read("post/set.h"), CTOR_DEP_SET_H);
+    for (rel, text) in &before {
+        t.write(rel, text);
+    }
+    let root = t.path("src").to_str().unwrap().to_owned();
+    let post = t.path("post").to_str().unwrap().to_owned();
+    let v = t.slip(&[
+        "verify",
+        "--plan",
+        &plan,
+        "--store",
+        "store",
+        "--declared",
+        &declared,
+        "--root",
+        &root,
+        "--post",
+        &post,
+    ]);
+    assert_eq!(v.code(), Some(0), "{v:?}");
+    assert!(v.has_line("observer verified 2"), "{v:?}");
 }
 
 // Row 1 in an observer that does not instantiate `t` (replace) and row 2 in

@@ -3832,6 +3832,37 @@ fn wp294_new_name_beside_the_token_differs() {
     );
 }
 
+/// Another name written at the token's place (`T::q` for `T::k`, one
+/// byte each, so the token stays where it is). `a.cpp` instantiates
+/// `call<S>`, so its row binds `S::q`, which no rule renames; `b.cpp`
+/// instantiates nothing, so its entry has no row and the row check passes
+/// vacuously there: only the spelling check (the node's name is not the
+/// token's `now`) leaves `b.cpp`'s pattern different. Mutant "a node at
+/// the token's place is respelled whatever its name" (the spelling check
+/// at its call site in `init_respell`): `b.cpp` compares equal.
+#[test]
+fn wp294_another_name_at_the_token_differs() {
+    let header = "namespace n {\nstruct S { static int f(int) { return 1; } static int q(int) { return 5; } };\ntemplate <class T> int call(T) { return T::f(1); }\n}\n";
+    let files: [(&str, &[u8]); 3] = [
+        ("t.h", header.as_bytes()),
+        ("a.cpp", b"#include \"t.h\"\nint a() { return n::call(n::S()); }\n".as_slice()),
+        ("b.cpp", b"#include \"t.h\"\nint b() { return 0; }\n".as_slice()),
+    ];
+    let target = ["n", "S", "f"];
+    let mains = ["a.cpp", "b.cpp"];
+    let r = end_to_end("wp294-spelling", &files, &mains, &target, "k", &right);
+    assert!(r.refusals.is_empty() && r.differences.is_empty(), "{r:?}");
+    let wrong = |post: &mut Image| edit_back(post, "t.h", "T::k(1)", "T::q(1)");
+    let r = end_to_end("wp294-spelling-wrong", &files, &mains, &target, "k", &wrong);
+    assert!(r.refusals.is_empty(), "{r:?}");
+    assert!(
+        r.differences
+            .iter()
+            .any(|d| d == "b.cpp: changed template <class> int n::call(type-parameter-0-0)"),
+        "{r:?}"
+    );
+}
+
 /// A row of the token's entry binds an entity no rule renames (`V::k`,
 /// which was always named `k`): the name is written as spelled and the
 /// pattern differs, beside the specialisations that differ. Mutant "no

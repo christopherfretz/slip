@@ -274,6 +274,11 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         let mut cuts = String::new();
         r.read_only_cuts_text(&mut cuts);
         let _ = out.write_all(cuts.as_bytes());
+        // WP-294: the observers that compared a dependent name mapped with
+        // no row of their own (informational).
+        let mut rowless = String::new();
+        r.tokens_without_rows_text(&mut rowless);
+        let _ = out.write_all(rowless.as_bytes());
     }
     let mains: HashMap<Digest, &[u8]> =
         d.plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();
