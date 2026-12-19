@@ -19,7 +19,7 @@ use slip_model::editset::EditSet;
 use slip_model::overlay::Overlay;
 use slip_model::result::{State, TransformResult};
 use slip_model::transform::{Ownership, Transform};
-use slip_verify::conclude::{Allow, permits};
+use slip_verify::conclude::{Allow, permits, permits_unverified_patch};
 
 use super::store::{DiskFiles, StoreBlobs, StoreJournal, lossy};
 use super::{CommandError, failure, read_checked};
@@ -111,7 +111,9 @@ fn ownership_of(store: &Store, id: Digest) -> Result<Ownership, CommandError> {
 }
 
 /// §7.2 or §7.3 for the published result `result_id`, once
-/// `slip_verify::conclude::permits` has said yes for `allow`. The
+/// `slip_verify::conclude::permits` has said yes for `allow` (or, with
+/// `unverified`, `permits_unverified_patch`: §8.5, `--allow-unverified`,
+/// which the command line gives with `--patch` only). The
 /// ownership both actions check is the request's (`result.transform`,
 /// which `permits` checked is the set's), and the overlay must be the
 /// result's and of its set. `--patch` refuses what `--write` refuses by
@@ -130,10 +132,12 @@ pub fn apply_result(
     action: &ApplyAction,
     relative_to: Option<&Path>,
     allow: Allow,
+    unverified: bool,
     out: &mut dyn Write,
 ) -> Result<Applied, CommandError> {
     let (result, set) = load_result(store, result_id)?;
-    if !permits(&result, &set, allow) {
+    let unverified_patch = unverified && permits_unverified_patch(&result, &set, allow);
+    if !permits(&result, &set, allow) && !unverified_patch {
         return Ok(Applied::NotPermitted(result.state));
     }
     let Some(overlay_id) = result.overlay else {
@@ -389,8 +393,16 @@ pub(crate) fn main(
     let _ = writeln!(out, "state {}", result.state.name());
     let allow =
         Allow { residue: a.allow_residue, errors: a.allow_errors, partial: a.allow_partial };
-    let applied = apply_result(&store, result_id, &a.action, a.relative_to.as_deref(), allow, out)
-        .map_err(failure)?;
+    let applied = apply_result(
+        &store,
+        result_id,
+        &a.action,
+        a.relative_to.as_deref(),
+        allow,
+        a.allow_unverified,
+        out,
+    )
+    .map_err(failure)?;
     let asked = if a.action == ApplyAction::Write { "--write" } else { "--patch" };
     // §10.5: the status says what apply did, not the result's verdict: 0
     // when what was asked was done (whatever state the options permitted),

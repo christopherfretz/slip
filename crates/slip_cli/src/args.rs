@@ -56,7 +56,8 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--findings <n>] [--locate <n>]
                   [the store, selection, memory, timeout and worker options of parse]
        slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
-                  [--allow-residue] [--allow-partial] [--allow-errors] [--store <dir>]
+                  [--allow-residue] [--allow-partial] [--allow-errors] [--allow-unverified]
+                  [--store <dir>]
        slip apply --recover [--store <dir>]
        slip migrate survey (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   --from <namespace> --to <namespace>
@@ -385,6 +386,7 @@ pub enum ApplyAction {
 
 /// `slip apply` (§8.14).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct ApplyArgs {
     /// `--result <id>`: 4 to 64 hexadecimal digits, lower-cased; `None`
     /// exactly for [`ApplyAction::Recover`].
@@ -394,6 +396,10 @@ pub struct ApplyArgs {
     pub allow_residue: bool,
     pub allow_partial: bool,
     pub allow_errors: bool,
+    /// `--allow-unverified` (with `--patch` only): the patch of a
+    /// `not_verified` or `incomplete` result too, to be built and tested
+    /// (`slip_verify::conclude::permits_unverified_patch`).
+    pub allow_unverified: bool,
     /// `--store`; `None`: [`DEFAULT_STORE`].
     pub store: Option<PathBuf>,
 }
@@ -638,6 +644,7 @@ const TRANSFORM_FLAGS: &[&str] = &[
     "--allow-unparsed",
     "--allow-partial",
     "--allow-errors",
+    "--allow-unverified",
     "--indivisible",
 ];
 
@@ -1389,6 +1396,7 @@ fn parse_apply(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--allow-residue",
             "--allow-partial",
             "--allow-errors",
+            "--allow-unverified",
             "--store",
         ],
         TRANSFORM_FLAGS,
@@ -1405,6 +1413,7 @@ fn parse_apply(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--allow-residue",
             "--allow-partial",
             "--allow-errors",
+            "--allow-unverified",
         ]
         .into_iter()
         .find(|o| values.one(o).is_some())
@@ -1418,6 +1427,7 @@ fn parse_apply(args: &[OsString]) -> Result<Invocation, UsageError> {
             allow_residue: false,
             allow_partial: false,
             allow_errors: false,
+            allow_unverified: false,
             store,
         }));
     }
@@ -1430,6 +1440,10 @@ fn parse_apply(args: &[OsString]) -> Result<Invocation, UsageError> {
         (false, Some(file)) => ApplyAction::Patch(PathBuf::from(file)),
         (false, None) => return usage("`apply --result` needs `--write` or `--patch`"),
     };
+    let allow_unverified = values.flag("--allow-unverified");
+    if allow_unverified && action == ApplyAction::Write {
+        return usage("`--allow-unverified` is given only with `--patch`");
+    }
     Ok(Invocation::Apply(ApplyArgs {
         result: Some(result),
         action,
@@ -1437,6 +1451,7 @@ fn parse_apply(args: &[OsString]) -> Result<Invocation, UsageError> {
         allow_residue: t.allow_residue,
         allow_partial: t.allow_partial,
         allow_errors: t.allow_errors,
+        allow_unverified,
         store,
     }))
 }

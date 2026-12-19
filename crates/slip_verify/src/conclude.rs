@@ -340,14 +340,7 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
     if result.partial && !allow.partial {
         return false;
     }
-    if result.validate().is_err() || set.validate().is_err() || set.state != SetState::Accepted {
-        return false;
-    }
-    if formats::content_id(&set.to_bytes()).ok() != Some(result.edits)
-        || result.plan != set.plan
-        || result.round != set.round
-        || result.transform != set.transform
-    {
+    if !of_its_set(result, set) {
         return false;
     }
     let t = &result.tally;
@@ -378,4 +371,32 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
         }
         State::NotVerified | State::Incomplete | State::Refused => false,
     }
+}
+
+/// Whether the result and its set validate, and the set is accepted and
+/// is the result's: `result.edits` is its content id, and the result's
+/// plan, round and transform are the set's.
+fn of_its_set(result: &TransformResult, set: &EditSet) -> bool {
+    result.validate().is_ok()
+        && set.validate().is_ok()
+        && set.state == SetState::Accepted
+        && formats::content_id(&set.to_bytes()).ok() == Some(result.edits)
+        && result.plan == set.plan
+        && result.round == set.round
+        && result.transform == set.transform
+}
+
+/// Whether `apply --patch --allow-unverified` may write the patch of a
+/// result that [`permits`] refuses because it is not verified (§8.5): a
+/// `not_verified` or `incomplete` result (each has its overlay) of its own
+/// accepted set, as [`permits`] reads that, and not `partial` unless
+/// `allow.partial`. Nothing of the verdict is read: the patch is written
+/// to be built and tested, never to stand for a verified edit. A
+/// `verified` or `verified_with_residue` result is [`permits`]'s alone,
+/// and a `refused` one has no overlay.
+pub fn permits_unverified_patch(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
+    matches!(result.state, State::NotVerified | State::Incomplete)
+        && result.overlay.is_some()
+        && (!result.partial || allow.partial)
+        && of_its_set(result, set)
 }

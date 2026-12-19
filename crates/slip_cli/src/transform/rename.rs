@@ -149,6 +149,7 @@ pub(crate) fn main(
                     action,
                     a.options.relative_to.as_deref(),
                     allow,
+                    false,
                     out,
                 )?;
                 record.steps.push(clock.end(None));

@@ -11,7 +11,9 @@
 //! the target's test binaries and closure targets are built with clang and
 //! run, and each test is compared with the baseline of `corpus target run`
 //! (its cache, or built here). A set in any other state is built only with
-//! `--build-unverified`, and every build line names the check's state.
+//! `--build-unverified`, which also asks `apply` for the patch of a set
+//! that is not verified (`--allow-unverified`), and every build line names
+//! the check's state.
 //!
 //! The transform's times are not counters (`docs/wp/WP-093.md` rule 2): the
 //! workers write them, one line per job, under `SLIP_TRANSFORM_TIMES`, and
@@ -651,30 +653,10 @@ fn stages(
     if set.has_edits() {
         let file = work.join("transform.patch");
         let _ = fs::remove_file(&file);
-        let apply = slip_stage(
-            &slip,
-            "apply",
-            &[
-                os("apply"),
-                os("--result"),
-                os(&check.id("result")?),
-                os("--patch"),
-                arg(&file),
-                os("--relative-to"),
-                arg(&shared.src),
-                os("--allow-residue"),
-                os("--allow-partial"),
-                os("--allow-errors"),
-                os("--store"),
-                arg(&store),
-            ],
-            &[],
-            work,
-            &[0, 1],
-            out,
-        )?;
+        let args = apply_args(o, &check.id("result")?, &file, &shared.src, &store);
+        let apply = slip_stage(&slip, "apply", &args, &[], work, &[0, 1], out)?;
         if apply.status == Some(0) && file.is_file() {
-            say(out, &format!("patch {}", file.display()));
+            say(out, &format!("patch {} ({state})", file.display()));
             patch_file = Some(file);
         }
     }
@@ -709,6 +691,23 @@ fn stages(
         ),
     ];
     Ok(Staged { patch: patch_file, verified: state == "verified", state, fields })
+}
+
+/// The arguments of `slip apply --patch` for the check's result: every
+/// `--allow-*` that a `verified_with_residue` set needs, and with
+/// `--build-unverified` `--allow-unverified` too (`spec/edits.md` §8.5),
+/// so that a `not_verified` or `incomplete` set has a patch to build.
+fn apply_args(o: &Options, result: &str, file: &Path, src: &Path, store: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> =
+        ["apply", "--result", result, "--patch"].map(OsString::from).into();
+    args.push(file.into());
+    args.extend([OsString::from("--relative-to"), src.into()]);
+    args.extend(["--allow-residue", "--allow-partial", "--allow-errors"].map(OsString::from));
+    if o.build_unverified {
+        args.push("--allow-unverified".into());
+    }
+    args.extend([OsString::from("--store"), store.into()]);
+    args
 }
 
 /// The line of one binary or closure target built from a patch of a set
@@ -1045,6 +1044,32 @@ mod tests {
         assert!(lines.contains("transformed (verified patch): SupportTests build ok"), "{lines}");
         let (lines, called) = build_with("not_verified", false);
         assert!(!called && lines.contains("state is not_verified"), "{lines}");
+    }
+
+    /// `--build-unverified` asks `apply` for the patch of a set the check did
+    /// not verify (`--allow-unverified`, `spec/edits.md` §8.5), so that
+    /// `build_step` has one to build; without it `apply` is asked exactly
+    /// as before, and a `not_verified` set has no patch.
+    #[test]
+    fn build_unverified_asks_apply_for_the_unverified_patch() {
+        let with = |build_unverified| {
+            let o = Options { build: true, build_unverified, ..Options::default() };
+            apply_args(&o, "abcd", Path::new("t.patch"), Path::new("src"), Path::new("store"))
+                .into_iter()
+                .map(|a| a.into_string().unwrap())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(
+            with(false),
+            "apply --result abcd --patch t.patch --relative-to src --allow-residue \
+             --allow-partial --allow-errors --store store"
+        );
+        assert_eq!(
+            with(true),
+            "apply --result abcd --patch t.patch --relative-to src --allow-residue \
+             --allow-partial --allow-errors --allow-unverified --store store"
+        );
     }
 
     #[test]

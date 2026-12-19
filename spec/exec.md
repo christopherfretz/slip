@@ -1195,7 +1195,8 @@ slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id 
            [--report <file>] [--allow-unparsed] [--residue-ext <list>] [--findings <n>] [--locate <n>]
            [the store, selection, memory, timeout and worker options of `parse`]
 slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
-           [--allow-residue] [--allow-partial] [--allow-errors] [--store <dir>]
+           [--allow-residue] [--allow-partial] [--allow-errors] [--allow-unverified]
+           [--store <dir>]
 slip apply --recover [--store <dir>]
 slip dump  <file>
 slip resource --write <dir>

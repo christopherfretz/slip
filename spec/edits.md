@@ -2758,6 +2758,18 @@ pair or failed spelling, and its counts the set's
 `--allow-unparsed` the main file of every unparsed observer is scanned as
 a file no observer read.
 
+`--allow-unverified`, which `apply` takes with `--patch` alone, also
+writes the patch of a `not_verified` or `incomplete` result, so that an
+experiment can build and test what the check did not verify (`cargo
+xtask corpus script --build --build-unverified`,
+`spec/landed/edits/WP-092.md` §5).
+It reads nothing of the verdict; the result must still be of its own
+accepted set as above, not `partial` unless
+`--allow-partial`, and the patch is refused as any other is (§7.2). It
+never writes the tree, never acts on a `refused` result (it has no
+overlay), and permits nothing of `verified_with_residue` that the other
+options do not (`slip_verify::conclude::permits_unverified_patch`).
+
 A state other than `verified` withdraws nothing from the store: the
 overlay and the shards stay, for the report and for diagnosis. **Repair**
 (changing the edit set in response to findings and verifying again) is

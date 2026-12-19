@@ -31,7 +31,9 @@ use slip_model::keys::KeyKind;
 use slip_model::result::{Category, Residue, RunVerdict, Stale, State, Tally};
 use slip_model::verdict::VerdictKind;
 use slip_model::{FileRef, Status};
-use slip_verify::conclude::{Allow, Concluded, Facts, Scan, conclude, permits, state, tally};
+use slip_verify::conclude::{
+    Allow, Concluded, Facts, Scan, conclude, permits, permits_unverified_patch, state, tally,
+};
 use slip_verify::guards::overlay_inputs;
 use slip_verify::run::Report;
 
@@ -1086,6 +1088,23 @@ fn s8_5_property_no_write_from_a_bad_run() {
         moved.tally.unchanged = moved.tally.verified;
         moved.tally.verified = 0;
         assert_eq!(permits(&moved, &b.set, ALL_ALLOWED), can, "round {round}: unchanged");
+        // `--allow-unverified` (§8.5): the patch of a `not_verified` or
+        // `incomplete` result of its own set, whatever it found, not
+        // `partial` unless allowed; of no other state, and of no result
+        // its set contradicts.
+        for allow in [Allow::default(), ALL_ALLOWED] {
+            let want = matches!(c.state, State::NotVerified | State::Incomplete)
+                && (!partial || allow.partial);
+            assert_eq!(
+                permits_unverified_patch(&result, &b.set, allow),
+                want,
+                "round {round}: {:?}",
+                c.state
+            );
+            let mut other = result.clone();
+            other.round += 1;
+            assert!(!permits_unverified_patch(&other, &b.set, allow), "round {round}");
+        }
         if bad.any() {
             bad_runs += 1;
             assert!(

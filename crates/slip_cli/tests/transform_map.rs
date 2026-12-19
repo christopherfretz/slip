@@ -956,3 +956,70 @@ fn wp092_a_failed_run_beside_edits_is_residue() {
     let text = std::fs::read_to_string(&patch).unwrap();
     assert!(text.contains("+int ua() { return lib::bar(2, 1); }"), "{text}");
 }
+
+/// `spec/edits.md` §8.5, `--allow-unverified`: a call (not dependent)
+/// swapped inside a function template that a unit instantiates. `expect_changed` declares
+/// the template's unit changed, and no exemption applies to a derived key
+/// (`spec/verify.md` §4 step 3), so the instantiation's change is a
+/// `derived_changed` finding and the check says `not_verified`. `apply
+/// --patch` with every other `--allow-*` writes nothing; with
+/// `--allow-unverified` (what `cargo xtask corpus script
+/// --build-unverified` adds) it writes the patch, and the tree is left as
+/// it was.
+#[test]
+fn wp092_an_unverified_set_has_its_patch_only_when_asked() {
+    let t = Tree::new("unverified-patch");
+    t.write(
+        "src/lib.h",
+        "#pragma once\nnamespace lib {\nint foo(int a, int b);\nint bar(int a, int b);\n\
+         template <class T> int each(T x) { return foo(1, 2) + int(x); }\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"lib.h\"\nint ua() { return lib::each(2); }\n");
+    t.db(&[("src/a.cpp", "")]);
+    let before = t.snapshot();
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(&example("swap_arguments.cpp"), &[], "16", &dir);
+    assert_eq!(s.set.edits.len(), 3, "{s:?}");
+    assert!(s.check.has_line("state not_verified"), "{s:?}");
+    // The call's unit and the keys derived from it (the instantiation's
+    // among them, `spec/api.md` §7.5 rule 1) are declared changed; the
+    // instantiation's change is a finding all the same.
+    assert_eq!(s.check.stdout.lines().filter(|l| l.starts_with("exempt ")).count(), 3, "{s:?}");
+    assert!(s.check.has_line("finding derived_changed lib::each<int>(int)::<definition>"), "{s:?}");
+    assert!(s.apply.is_none(), "{s:?}");
+    let patch = t.path("x.patch");
+    let root = t.path("src");
+    let result = s.check.id("result");
+    let apply = |extra: &[&str]| {
+        let mut args = vec![
+            "apply",
+            "--result",
+            &result,
+            "--patch",
+            patch.to_str().unwrap(),
+            "--relative-to",
+            root.to_str().unwrap(),
+            "--allow-residue",
+            "--allow-partial",
+            "--allow-errors",
+            "--store",
+            "store",
+        ];
+        args.extend_from_slice(extra);
+        t.slip(&args, &[])
+    };
+    let out = apply(&[]);
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(out.stderr.contains("state `not_verified`"), "{out:?}");
+    assert!(!patch.exists(), "{out:?}");
+    let out = apply(&["--allow-unverified"]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert!(out.has_line("state not_verified"), "{out:?}");
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(
+        text.contains("+template <class T> int each(T x) { return bar(2, 1) + int(x); }"),
+        "{text}"
+    );
+    assert_eq!(t.snapshot(), before, "nothing written to the tree");
+}

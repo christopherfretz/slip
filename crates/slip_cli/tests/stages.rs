@@ -1038,7 +1038,9 @@ fn s7_2_apply_verified_patch() {
 
 /// §8.5 through `apply`: each reason of a `verified_with_residue` needs
 /// its own option; a `partial` result needs `--allow-partial`; no option
-/// permits another state. Refused means status 1, nothing written, no
+/// permits another state to be written, and only `--allow-unverified`
+/// the patch of a `not_verified` or `incomplete` one (never of any other
+/// state the table refuses). Refused means status 1, nothing written, no
 /// patch file; permitted means written, status 0 whatever the state the
 /// options permitted (§10.5: the status says what apply did).
 #[test]
@@ -1183,6 +1185,17 @@ fn s8_5_apply_permits_table() {
             let out = apply_patch(&fx, &id, &patch, refused);
             out.expect(1);
             assert!(!patch.exists(), "{}", case.what);
+        }
+        let unverified = matches!(case.state, State::NotVerified | State::Incomplete);
+        let out = apply_patch(&fx, &id, &patch, &["--allow-unverified"]);
+        out.expect(i32::from(!unverified));
+        assert_eq!(patch.exists(), unverified, "{}: {out:#?}", case.what);
+        assert_eq!(out.value("state"), Some(case.state.name()), "{}", case.what);
+        assert!(fx.tree_is_pre(), "{}", case.what);
+        if unverified {
+            let text = fs::read_to_string(&patch).unwrap();
+            assert!(text.contains("+++ "), "{}: {text}", case.what);
+            fs::remove_file(&patch).unwrap();
         }
         if let Some(enough) = case.enough {
             let out = apply_patch(&fx, &id, &patch, enough);
@@ -1832,6 +1845,18 @@ fn s8_usage_errors() {
             &["apply", "--result", "abcd", "--write", "--allow-unparsed"],
             "unknown option `--allow-unparsed`",
         ),
+        (
+            &["apply", "--result", "abcd", "--write", "--allow-unverified"],
+            "`--allow-unverified` is given only with `--patch`",
+        ),
+        (
+            &["apply", "--recover", "--allow-unverified"],
+            "`--recover` cannot be given with `--allow-unverified`",
+        ),
+        (
+            &["check", "--plan", "abcd", "--round", "1", "--edits", "e", "--allow-unverified"],
+            "unknown option `--allow-unverified`",
+        ),
     ] {
         let out = slip(args);
         out.expect(2);
@@ -1849,7 +1874,7 @@ fn s8_help_lists_reduce_and_apply() {
     for line in [
         "slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]",
         "slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]",
-        "[--allow-residue] [--allow-partial] [--allow-errors] [--store <dir>]",
+        "[--allow-residue] [--allow-partial] [--allow-errors] [--allow-unverified]",
         "slip apply --recover [--store <dir>]",
     ] {
         assert!(out.stdout.contains(line), "{line}");
