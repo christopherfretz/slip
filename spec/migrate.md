@@ -3284,7 +3284,7 @@ records each A8 witness. It also records the cuts of each edit as a group: a
 wrap's leading cut and run cuts, and the observations of a requalification
 session (`RequalSession::observed_placements`). A cut is an A8 candidate
 when some command admitted it on A8 and either refused it on fleet scope or
-admitted it only on A5 or A6 assumptions; every cut of a group with a
+admitted it only on A5, A6 or A7 assumptions; every cut of a group with a
 candidate is one. The check pass asks Kiln's `position_liveness` for every
 candidate in every command, and the report closes a candidate when C1 the
 database is the configuration set (the closed-world opt-in, every command
@@ -3321,6 +3321,35 @@ out. Beside it, the refusal-chain census (`requal-chains.N`,
 `spec/harness.md` §6.6) records, per refused site, what each later
 requalification step answers as if the earlier refusal had admitted, and
 changes no decision.
+
+The closed-world corpus profile also opts into A7 (`A7-paste-products`)
+with `--placement-paste-products`, which implies `--placement-assumptions`;
+without it Kiln's A7 policy stays `Off` and the plan, patch and summary are
+those of A5, A6 and A8 alone. Discovery runs with
+`PlacementOptions::with_a7_discover_all` and collects each answer's
+`assumed_paste_products` receipt (Kiln's complete set of plain pasted
+names assumed absent) from direct placement and requalification. The
+check pass asks Kiln's `macro_name_status` for every discovered product
+in every compile command, including commands that never enter the cut's
+file. A product closes only when every command answers `Absent`; one
+command that defines, undefines or tests it, names it on its command
+line or platform, or gives no complete answer refuses it for the whole
+database. An absence proof that waives an inactive include under A6
+records that site, as a neutrality proof does. An A5 neutrality answer
+is read for products only when it is head-neutral; one that rests on a
+product outside the closed set refuses that name. A command whose
+receipts did not all close is rediscovered with both allowlists fixed,
+as for A5. An A6 cut closure and an A8 candidate treat a product
+receipt as an assumption like an A5 name: a reader's cut check closes
+only when its products are on the closed allowlist. The plan passes the
+closed set to Kiln as `A7PasteProductPolicy::Allowlist` (an empty set
+still admits Kiln's number and leaf products, which need no database
+check), and Slip refuses an answer whose receipt is not a subset of it.
+The publishing map rechecks each absence proof and its waived include
+sites. The summary's `assumptions.a7`, present only with the opt-in,
+records each discovered product with the commands that reported it, the
+allowed and refused products (the first refusing command and Kiln's
+reason), and the A6 sites waived by absence proofs.
 
 An observer that does not read the run's file writes nothing for it. An
 observer that reads the file but has no opening at the block (a group it

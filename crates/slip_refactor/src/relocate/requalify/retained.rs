@@ -751,6 +751,7 @@ fn certify_session(
         },
         session.split_cut_assumed_external_macros(),
         session.split_cut_assumed_observed_arms(),
+        session.split_cut_assumed_paste_products(),
     );
     let directives_closed = unit.certify_placement(
         || {
@@ -762,6 +763,7 @@ fn certify_session(
         },
         session.directive_assumed_external_macros(),
         session.directive_assumed_observed_arms(),
+        session.directive_assumed_paste_products(),
     );
     split_closed && directives_closed
 }

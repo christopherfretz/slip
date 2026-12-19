@@ -35,7 +35,9 @@ use crate::openings::{
     PlacementRefusal,
 };
 use kiln_driver::{
-    AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions, PlacementReason,
+    A7PasteProductPolicy, AssumedObservedArms, AssumedPasteProducts,
+    ExternalMacroNeutralityEvidence, MacroNameStatus, MacroNameStatusEvidence,
+    PlacementAssumptions, PlacementReason,
 };
 
 /// What the front end of [`parse_observer_with`] keeps beyond what the
@@ -98,12 +100,13 @@ pub struct PlacementPolicy<'a> {
     pub checks: Option<crate::placement_checks::Policy<'a>>,
 }
 
-/// Complete A5 sets observed during a provisional planning pass, the A8
-/// answers and multi-cut edits discovered with them, and the step-7 findings
-/// that admitted A8 answers of a checked plan carry as waived records.
+/// Complete A5 and A7 sets observed during a provisional planning pass, the
+/// A8 answers and multi-cut edits discovered with them, and the step-7
+/// findings that admitted A8 answers of a checked plan carry as waived records.
 #[derive(Debug, Default)]
 pub struct PlacementDiscovery {
     pub names: BTreeSet<String>,
+    pub paste_products: BTreeSet<String>,
     pub unknown: u64,
     pub checks: crate::placement_checks::Checks,
     pub groups: BTreeSet<crate::placement_checks::Group>,
@@ -112,6 +115,10 @@ pub struct PlacementDiscovery {
     pub hazards: crate::placement_checks::Hazards,
     /// Keys whose findings were collected.
     pub hazard_keys: BTreeSet<Digest>,
+    /// Every name of every A7 receipt (Kiln WP-5434) of an answer this unit
+    /// admitted, under any policy. Kiln does not match them against a move
+    /// plan; the caller must ([`Unit::paste_receipts`]).
+    pub receipts: BTreeSet<String>,
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -753,6 +760,7 @@ impl<'r> Unit<'r> {
                 key,
                 &answer.assumed_external_macros,
                 &answer.assumed_observed_arms,
+                &answer.assumed_paste_products,
             ) {
                 // Kiln admitted it: the refusal is Slip's arm policy.
                 return Err(PlacementRefusal::ArmsUnclosed);
@@ -772,9 +780,31 @@ impl<'r> Unit<'r> {
             return fleet;
         }
         match self.observed_at(pp, file, offset, options, checks) {
-            Some(answer) if fleet.is_err() => Ok(answer),
+            Some(answer) if fleet.is_err() => {
+                self.record_receipt(&answer.assumed_paste_products);
+                Ok(answer)
+            }
             _ => fleet,
         }
+    }
+
+    /// Records the names of an admitted answer's A7 receipt.
+    fn record_receipt(&self, products: &AssumedPasteProducts) {
+        if let Some(names) = products.known().filter(|names| !names.is_empty()) {
+            let mut evidence =
+                self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            evidence.receipts.extend(names.iter().cloned());
+        }
+    }
+
+    /// The names of every A7 receipt this unit admitted since the last
+    /// [`Self::take_placement_discovery`]. Kiln's receipt is a superset and
+    /// is not checked against a move plan (WP-5434): a caller that moves
+    /// entities keeps each one a receipt name names.
+    pub fn paste_receipts(&self) -> BTreeSet<String> {
+        let evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        evidence.receipts.clone()
     }
 
     /// The A8 answer at a direct cut (Kiln WP-5412), when the policy admits
@@ -944,38 +974,25 @@ impl<'r> Unit<'r> {
         self.placement.unwrap_or(&OFF)
     }
 
-    /// Records the dependency names relied on by one Kiln answer.
-    pub fn record_placement_macros(&self, macros: &AssumedExternalMacros) {
-        self.record_placement_macros_with(self.placement_options(), macros);
-    }
-
-    fn record_placement_macros_with(
-        &self,
-        options: &PlacementOptions,
-        macros: &AssumedExternalMacros,
-    ) {
-        if !matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll) {
-            return;
-        }
-        let mut evidence =
-            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match macros {
-            AssumedExternalMacros::None => {}
-            AssumedExternalMacros::Known(names) => evidence.names.extend(names.iter().cloned()),
-            AssumedExternalMacros::Unknown => evidence.unknown += 1,
-        }
-    }
-
-    /// Records the provisional certificate or checks its closed arm set.
+    /// Records a provisional certificate or checks it against the closed policy.
     pub fn certify_placement(
         &self,
         keys: impl FnOnce() -> Vec<Digest>,
         macros: &AssumedExternalMacros,
         arms: &AssumedObservedArms,
+        products: &AssumedPasteProducts,
     ) -> bool {
-        self.check_placement(self.placement_options(), self.placement_checks, keys, macros, arms)
+        self.check_placement(
+            self.placement_options(),
+            self.placement_checks,
+            keys,
+            macros,
+            arms,
+            products,
+        )
     }
 
+    /// [`Self::admit_placement`], recording the receipt of an admitted answer.
     fn check_placement(
         &self,
         options: &PlacementOptions,
@@ -983,27 +1000,69 @@ impl<'r> Unit<'r> {
         keys: impl FnOnce() -> Vec<Digest>,
         macros: &AssumedExternalMacros,
         arms: &AssumedObservedArms,
+        products: &AssumedPasteProducts,
     ) -> bool {
-        self.record_placement_macros_with(options, macros);
-        if policy.is_none() {
-            return arms.is_none();
+        let admitted = self.admit_placement(options, policy, keys, macros, arms, products);
+        if admitted {
+            self.record_receipt(products);
         }
-        let keys = keys();
-        let mut evidence =
-            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        crate::placement_checks::admit(self, policy, &mut evidence.checks, &keys, macros, arms)
+        admitted
     }
 
-    /// Returns the A5 dependencies gathered by the provisional map.
+    fn admit_placement(
+        &self,
+        options: &PlacementOptions,
+        policy: Option<&crate::placement_checks::Policy<'_>>,
+        keys: impl FnOnce() -> Vec<Digest>,
+        macros: &AssumedExternalMacros,
+        arms: &AssumedObservedArms,
+        products: &AssumedPasteProducts,
+    ) -> bool {
+        if !crate::placement_checks::paste_products_admitted(&options.a7, products) {
+            return false;
+        }
+        let discover_a5 = matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll);
+        let discover_a7 = matches!(options.a7, A7PasteProductPolicy::DiscoverAll);
+        if policy.is_none() && !discover_a5 && !discover_a7 {
+            return arms.is_none();
+        }
+        let mut evidence =
+            self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if discover_a5 {
+            match macros {
+                AssumedExternalMacros::None => {}
+                AssumedExternalMacros::Known(names) => evidence.names.extend(names.iter().cloned()),
+                AssumedExternalMacros::Unknown => evidence.unknown += 1,
+            }
+        }
+        if discover_a7 && let Some(names) = products.known() {
+            evidence.paste_products.extend(names.iter().cloned());
+        }
+        let Some(policy) = policy else { return arms.is_none() };
+        crate::placement_checks::admit(
+            self,
+            *policy,
+            &mut evidence.checks,
+            &keys(),
+            macros,
+            arms,
+            products,
+        )
+    }
+
+    /// Returns the dependencies gathered by the provisional map.
     pub fn take_placement_discovery(&self) -> PlacementDiscovery {
         let mut evidence =
             self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         std::mem::take(&mut *evidence)
     }
 
-    /// Checks one external macro in this command under the observed-configuration
-    /// assumption. The caller closes the evidence over the full database.
-    pub fn external_macro_neutrality_with_a6(&self, name: &str) -> ExternalMacroNeutralityEvidence {
+    /// The caller closes the returned macro and placement evidence over the database.
+    pub fn external_macro_neutrality(
+        &self,
+        name: &str,
+        options: &PlacementOptions,
+    ) -> ExternalMacroNeutralityEvidence {
         let Some(record) = self.pp_record else {
             return ExternalMacroNeutralityEvidence {
                 verdict: ExternalMacroNeutrality::Unknown(
@@ -1011,17 +1070,34 @@ impl<'r> Unit<'r> {
                 ),
                 assumptions: PlacementAssumptions::NONE,
                 assumed_observed_arms: AssumedObservedArms::None,
-                assumed_paste_products: kiln_driver::AssumedPasteProducts::None,
+                assumed_paste_products: AssumedPasteProducts::None,
                 unknown_provenance: vec![],
             };
         };
         kiln_driver::external_macro_neutrality_with_options(
-            self.ast,
-            self.sm,
-            record,
-            name,
-            &PlacementOptions::off().with_a6_observed_configurations(true),
+            self.ast, self.sm, record, name, options,
         )
+    }
+
+    /// Command-local absence proofs in the requested order.
+    pub fn macro_name_status(
+        &self,
+        names: &[&str],
+        options: &PlacementOptions,
+    ) -> Vec<MacroNameStatusEvidence> {
+        let Some(record) = self.pp_record else {
+            return vec![
+                MacroNameStatusEvidence {
+                    verdict: MacroNameStatus::Unknown(
+                        kiln_driver::UnknownNeutralityReason::IncompleteRecord
+                    ),
+                    assumptions: PlacementAssumptions::NONE,
+                    assumed_observed_arms: AssumedObservedArms::None,
+                };
+                names.len()
+            ];
+        };
+        kiln_driver::macro_name_status(self.ast, self.sm, record, names, options)
     }
 }
 

@@ -28,6 +28,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::openings::{self, WrittenInline};
 use slip_kiln::ranges;
@@ -1470,7 +1471,177 @@ pub(super) fn write_requalify_claims<L: BasisPartLoader>(
         subject_path,
         builder,
         super::requalify::Judge::Deferred,
-    )
+    )?;
+    // Every placement answer of this plan is in: the receipts are complete.
+    refuse_receipt_movers(unit, rule, ownership, keys, basis, files, subject_path, builder)
+}
+
+/// Kiln WP-5434: an admitted A7 answer's receipt names every name a paste can
+/// form at its cut, a superset Kiln does not match against a move plan; the
+/// client must (`kiln/spec/ast.md`, "Receipts and moved entities"). A mover a
+/// receipt name names (the unit of a namespace or class member of that name,
+/// or a unit under a namespace of that name) could be spelled by a paste that
+/// no edit rewrites, so it is kept: `refuse(pasted)` at its root's opening,
+/// pinning it. The names are Kiln's receipt and the moved set is the plan's
+/// (the movers of the owned root openings); no macro text is read here.
+#[allow(clippy::too_many_arguments, reason = "the claim writers' inputs, each its own")]
+fn refuse_receipt_movers<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    files: &dyn Fn(FileId) -> Option<FileRef>,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    builder: &mut MigrateClaimBuilder,
+) -> Result<(), String> {
+    let receipts = unit.paste_receipts();
+    if receipts.is_empty() {
+        return Ok(());
+    }
+    let ast = unit.ast();
+    let sm = unit.sm();
+    // A name no identifier of the unit spells names no declaration.
+    let named: HashSet<_> = receipts.iter().filter_map(|n| ast.symbols().get(n)).collect();
+    // A component of `--from` a receipt names: every mover is named.
+    let root_named =
+        rule.from.iter().any(|c| std::str::from_utf8(c).is_ok_and(|c| receipts.contains(c)));
+    if named.is_empty() && !root_named {
+        return Ok(());
+    }
+    let mut ns_cache = NsCache::new(rule);
+    let mut file_cache = FileCache::new(ownership, subject_path);
+    let (mut named_units, named_namespaces) =
+        receipt_named(unit, keys, &mut ns_cache, &mut file_cache, &named);
+    if named_units.is_empty() && named_namespaces.is_empty() && !root_named {
+        return Ok(());
+    }
+    let ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache)?;
+    for ns in named_namespaces {
+        let movers = collect_block_movers(
+            ast,
+            sm,
+            ns,
+            keys,
+            &mut file_cache,
+            &mut ns_cache,
+            rule,
+            &ties,
+            basis,
+        )?;
+        named_units.extend(movers.into_keys());
+    }
+    let mut bindings = super::ownership::Bindings::new(unit.pp_record());
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::Namespace
+            || is_synthetic_or_invalid(ast, d)
+            || !ns_cache.under_from(ast, d)
+            || ns_cache.path_with_anon(ast, d) != rule.from
+        {
+            continue;
+        }
+        let Some(ext) = ast.decl_extents.get(d) else { continue };
+        let Some((open_file, open_offset)) = opening_start(sm, ext.full) else { continue };
+        if !matches!(
+            bindings.opening_class(ast, sm, d, &mut ns_cache, &mut file_cache),
+            super::ownership::OpeningClass::Owned(_)
+        ) {
+            continue;
+        }
+        let movers = collect_block_movers(
+            ast,
+            sm,
+            d,
+            keys,
+            &mut file_cache,
+            &mut ns_cache,
+            rule,
+            &ties,
+            basis,
+        )?;
+        let pins: Vec<Digest> =
+            movers.keys().copied().filter(|k| root_named || named_units.contains(k)).collect();
+        if pins.is_empty() {
+            continue;
+        }
+        for k in &pins {
+            builder.ensure_subject(*k, movers[k].clone());
+        }
+        let close_offset = opening_file_span(sm, ext.full).map(|(_, _, hi)| hi);
+        let (file, lo, hi, anchor_tier, macro_site) =
+            opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
+        builder.push_refuse(
+            file,
+            lo,
+            hi,
+            Reason::Pasted,
+            pins.clone(),
+            pins,
+            anchor_tier,
+            macro_site,
+            files,
+        )?;
+    }
+    Ok(())
+}
+
+/// The units a receipt name in `named` names (as [`names_by_scope`] reads a
+/// declaration's name) and the namespaces under `--from` it names.
+fn receipt_named(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    named: &HashSet<Symbol>,
+) -> (BTreeSet<Digest>, Vec<DeclId>) {
+    let ast = unit.ast();
+    let mut units = BTreeSet::new();
+    let mut namespaces = Vec::new();
+    for d in ast.decls.ids() {
+        if is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        let node = ast.decls.get(d);
+        if !node.name().as_ident().is_some_and(|sym| named.contains(&sym)) {
+            continue;
+        }
+        if node.kind() == DeclKind::Namespace {
+            if ns_cache.under_from(ast, d) {
+                namespaces.push(d);
+            }
+            continue;
+        }
+        if !names_by_scope(ast, d) {
+            continue;
+        }
+        let unit_ent = namespace_scope_unit(ast, keys, d);
+        if let Some(k) = unit_key(ast, unit.sm(), keys, file_cache, unit_ent) {
+            units.insert(k);
+        }
+    }
+    (units, namespaces)
+}
+
+/// Whether `d`'s name is one a reference names it by from its namespace: it
+/// is declared in a namespace, or in a class (template) or enumeration that
+/// is, not as a function's parameter or local.
+fn names_by_scope(ast: &Ast, d: DeclId) -> bool {
+    let mut cur = d;
+    for _ in 0..256 {
+        let Some(parent) = ast.decls.get(cur).ctx() else { return false };
+        match ast.decls.get(parent).kind() {
+            DeclKind::Namespace | DeclKind::TranslationUnit => return true,
+            DeclKind::CXXRecord
+            | DeclKind::ClassTemplate
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::Enum
+            | DeclKind::LinkageSpec
+            | DeclKind::Export => cur = parent,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The segments of a wrapped root and the retained proof of its first cut (WP-300,

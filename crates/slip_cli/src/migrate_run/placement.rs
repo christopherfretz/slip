@@ -7,7 +7,9 @@ use std::path::Path;
 
 use slip_kiln::Unit;
 use slip_kiln::observed_arms::{self, Arm, ArmKind};
-use slip_kiln::openings::{ExternalMacroNeutrality, PlacementAssumptions, PlacementOptions};
+use slip_kiln::openings::{
+    ExternalMacroNeutrality, MacroNameStatus, PlacementAssumptions, PlacementOptions,
+};
 use slip_kiln::placement_checks::{
     Allowlist, Check, Checks, Closed, Cut, Group, Hazards, Liveness, Policy, Witness,
     WitnessOpening,
@@ -17,34 +19,80 @@ use slip_model::json::Value;
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Observer};
 
+use crate::args::MigratePlacement;
 use crate::commands::Failure;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Pass {
-    Discover,
-    Rediscover(BTreeSet<String>),
-    /// The A5 names, A6 arms and A8 cuts every command answers for.
-    Check(BTreeSet<String>, BTreeSet<Arm>, BTreeSet<Cut>),
-    Plan(BTreeSet<String>, Closed),
+    /// `a7`: also collect Kiln's A7 paste-product receipts.
+    Discover {
+        a7: bool,
+    },
+    Rediscover(Names),
+    /// The A5 names, A7 products, A6 arms and A8 cuts every command answers for.
+    Check(Names, BTreeSet<Arm>, BTreeSet<Cut>),
+    Plan(Names, Closed),
+}
+
+/// The A5 external-macro names and, when A7 is requested, the A7 paste
+/// products of a pass. `products: None` keeps Kiln's A7 policy off;
+/// `Some` (even empty) passes it as the allowlist.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Names {
+    external: BTreeSet<String>,
+    products: Option<BTreeSet<String>>,
+}
+
+impl Names {
+    fn options_with_products(&self, options: PlacementOptions) -> PlacementOptions {
+        match &self.products {
+            Some(names) => options.with_a7_allowlist(names.iter().cloned()),
+            None => options,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.external.is_empty() && self.products.is_none()
+    }
+
+    fn encode(&self, enc: &mut Encoder) {
+        encode_names(enc, &self.external);
+        enc.bool(self.products.is_some());
+        if let Some(products) = &self.products {
+            encode_names(enc, products);
+        }
+    }
+
+    fn decode(dec: &mut Decoder<'_>) -> Result<Self, String> {
+        let external = decode_names(dec)?;
+        let products = decode(dec.bool())?.then(|| decode_names(dec)).transpose()?;
+        Ok(Self { external, products })
+    }
 }
 
 impl Pass {
     pub(crate) fn options(&self) -> PlacementOptions {
         match self {
-            Self::Discover => {
-                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)
+            Self::Discover { a7 } => {
+                let options =
+                    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+                if *a7 { options.with_a7_discover_all() } else { options }
             }
-            Self::Rediscover(names) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
-                .with_a6_observed_configurations(true),
+            Self::Rediscover(names) => names.options_with_products(
+                PlacementOptions::with_a5_allowlist(names.external.iter().cloned())
+                    .with_a6_observed_configurations(true),
+            ),
             Self::Check(..) => PlacementOptions::off(),
-            Self::Plan(names, closed) => PlacementOptions::with_a5_allowlist(names.iter().cloned())
-                .with_a6_observed_configurations(!closed.arms.is_empty()),
+            Self::Plan(names, closed) => names.options_with_products(
+                PlacementOptions::with_a5_allowlist(names.external.iter().cloned())
+                    .with_a6_observed_configurations(!closed.arms.is_empty()),
+            ),
         }
     }
 
     pub(crate) fn policy(&self) -> Option<Policy<'_>> {
         match self {
-            Self::Discover | Self::Rediscover(_) => Some(Policy::Discover),
+            Self::Discover { .. } | Self::Rediscover(_) => Some(Policy::Discover),
             // A policy also turns on Kiln's observed-unit answers (A8) for
             // direct cuts. They stay out of `options`, which requalification
             // sessions receive too: a session must not certify on A8 before
@@ -55,22 +103,23 @@ impl Pass {
     }
 
     pub(crate) fn discovering(&self) -> bool {
-        matches!(self, Self::Discover | Self::Rediscover(_))
+        matches!(self, Self::Discover { .. } | Self::Rediscover(_))
     }
 
     fn write(&self, dir: &Path) -> Result<(), Failure> {
         let mut enc = Encoder::new();
         match self {
-            Self::Discover => {
+            Self::Discover { a7 } => {
                 enc.u8(0);
+                enc.bool(*a7);
             }
             Self::Rediscover(names) => {
                 enc.u8(3);
-                encode_names(&mut enc, names);
+                names.encode(&mut enc);
             }
             Self::Check(names, arms, cuts) => {
                 enc.u8(1);
-                encode_names(&mut enc, names);
+                names.encode(&mut enc);
                 encode_arms(&mut enc, arms);
                 enc.count(cuts.len());
                 for cut in cuts {
@@ -79,7 +128,7 @@ impl Pass {
             }
             Self::Plan(names, closed) => {
                 enc.u8(2);
-                encode_names(&mut enc, names);
+                names.encode(&mut enc);
                 enc.count(closed.arms.len());
                 for (key, arms) in &closed.arms {
                     enc.digest(key);
@@ -108,9 +157,9 @@ impl Pass {
         };
         let mut dec = Decoder::new(&bytes);
         let pass = match dec.u8().map_err(|err| err.to_string())? {
-            0 => Self::Discover,
+            0 => Self::Discover { a7: decode(dec.bool())? },
             1 => {
-                let names = decode_names(&mut dec)?;
+                let names = Names::decode(&mut dec)?;
                 let arms = decode_arms(&mut dec)?;
                 let mut cuts = BTreeSet::new();
                 for _ in 0..decode(dec.count())? {
@@ -121,7 +170,7 @@ impl Pass {
                 Self::Check(names, arms, cuts)
             }
             2 => {
-                let names = decode_names(&mut dec)?;
+                let names = Names::decode(&mut dec)?;
                 let mut closed = Closed::default();
                 for _ in 0..decode(dec.count())? {
                     let key = decode(dec.digest())?;
@@ -138,7 +187,7 @@ impl Pass {
                 closed.groups = decode_groups(&mut dec)?;
                 Self::Plan(names, closed)
             }
-            3 => Self::Rediscover(decode_names(&mut dec)?),
+            3 => Self::Rediscover(Names::decode(&mut dec)?),
             _ => return Err("invalid placement pass".to_owned()),
         };
         dec.finish().map_err(|err| err.to_string())?;
@@ -148,10 +197,11 @@ impl Pass {
     pub(crate) fn evidence(&self, unit: &Unit<'_>) -> Evidence {
         let input = input_digest(unit.inputs());
         match self {
-            Self::Discover | Self::Rediscover(_) => {
+            Self::Discover { .. } | Self::Rediscover(_) => {
                 let discovery = unit.take_placement_discovery();
                 Evidence {
                     names: discovery.names,
+                    products: discovery.paste_products,
                     unknown: discovery.unknown,
                     checks: discovery.checks,
                     groups: discovery.groups,
@@ -160,7 +210,12 @@ impl Pass {
                 }
             }
             Self::Check(names, _, _) | Self::Plan(names, _) => {
-                let mut evidence = Evidence { names: names.clone(), input, ..Evidence::default() };
+                let mut evidence = Evidence {
+                    names: names.external.clone(),
+                    products: names.products.clone().unwrap_or_default(),
+                    input,
+                    ..Evidence::default()
+                };
                 if let Self::Check(_, arms, cuts) = self {
                     evidence.inactive = observed_arms::inactive(unit, arms);
                     evidence.liveness = cuts
@@ -170,21 +225,29 @@ impl Pass {
                 } else {
                     evidence.hazards = unit.take_placement_discovery().hazards;
                 }
-                for name in names {
-                    let answer = unit.external_macro_neutrality_with_a6(name);
+                let a6 = PlacementOptions::off().with_a6_observed_configurations(true);
+                evidence.check_products(unit, &a6);
+                let options = names.options_with_products(a6);
+                for name in &names.external {
+                    let answer = unit.external_macro_neutrality(name, &options);
                     let refusal = match answer.verdict {
                         ExternalMacroNeutrality::HeadNeutral => {
-                            let uses_a6 = answer
-                                .assumptions
-                                .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
-                            match observed_arms::canonical(unit, &answer.assumed_observed_arms) {
-                                Some(arms) if arms.is_empty() && !uses_a6 => continue,
-                                Some(arms) if !arms.is_empty() && uses_a6 => {
-                                    evidence.macro_waivers.insert(name.clone(), arms);
-                                    continue;
+                            if record_waiver(
+                                &mut evidence.macro_waivers,
+                                name,
+                                observed_arms::canonical(unit, &answer.assumed_observed_arms),
+                                answer.assumptions,
+                            ) {
+                                // Read only on a head-neutral answer: the
+                                // products it rests on join the A7 closure.
+                                if let Some(products) = answer.assumed_paste_products.known() {
+                                    evidence
+                                        .neutrality_products
+                                        .insert(name.clone(), products.clone());
                                 }
-                                _ => "unknown: incomplete macro neutrality waiver".to_owned(),
+                                continue;
                             }
+                            "unknown: incomplete macro neutrality waiver".to_owned()
                         }
                         ExternalMacroNeutrality::Unknown(reason) => format!("unknown: {reason:?}"),
                         ExternalMacroNeutrality::NonNeutral(at) => {
@@ -197,6 +260,22 @@ impl Pass {
             }
         }
     }
+}
+
+/// Keeps a waiver whose arms agree with Kiln's A6 receipt bit: no arms and
+/// no A6, or arms under A6. Anything else is an incomplete waiver.
+fn record_waiver(
+    waivers: &mut BTreeMap<String, BTreeSet<Arm>>,
+    name: &str,
+    arms: Option<BTreeSet<Arm>>,
+    assumptions: PlacementAssumptions,
+) -> bool {
+    let uses_a6 = assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+    let Some(arms) = arms.filter(|arms| arms.is_empty() != uses_a6) else { return false };
+    if !arms.is_empty() {
+        waivers.insert(name.to_owned(), arms);
+    }
+    true
 }
 
 fn input_digest(inputs: &[FileRef]) -> [u8; 32] {
@@ -212,11 +291,19 @@ fn input_digest(inputs: &[FileRef]) -> [u8; 32] {
 #[derive(Debug, Default)]
 pub(crate) struct Evidence {
     names: BTreeSet<String>,
+    /// Discovery: Kiln's A7 receipts. Check and plan: the products asked.
+    products: BTreeSet<String>,
     unknown: u64,
     refused: BTreeMap<String, String>,
     checks: Checks,
     inactive: BTreeSet<Arm>,
     macro_waivers: BTreeMap<String, BTreeSet<Arm>>,
+    /// Products this command's `macro_name_status` did not prove absent.
+    product_refusals: BTreeMap<String, String>,
+    /// Products proved absent under A6, with the include sites waived.
+    product_waivers: BTreeMap<String, BTreeSet<Arm>>,
+    /// The A7 products each head-neutral A5 answer rests on.
+    neutrality_products: BTreeMap<String, BTreeSet<String>>,
     input: [u8; 32],
     /// Discovery: the multi-cut edits (rule C5).
     groups: BTreeSet<Group>,
@@ -230,26 +317,66 @@ pub(crate) struct Evidence {
 }
 
 impl Evidence {
+    /// Kiln's command-local absence proof for each requested product. A
+    /// product is closed only by `Absent` in every command
+    /// ([`Report::close_products`]).
+    fn check_products(&mut self, unit: &Unit<'_>, options: &PlacementOptions) {
+        if self.products.is_empty() {
+            return;
+        }
+        let names: Vec<_> = self.products.iter().map(String::as_str).collect();
+        let answers = unit.macro_name_status(&names, options);
+        if answers.len() != names.len() {
+            self.product_refusals.extend(
+                self.products
+                    .iter()
+                    .cloned()
+                    .map(|name| (name, "no complete command answer".into())),
+            );
+            return;
+        }
+        for (name, answer) in names.into_iter().zip(answers) {
+            let refusal = match answer.verdict {
+                MacroNameStatus::Absent => {
+                    if record_waiver(
+                        &mut self.product_waivers,
+                        name,
+                        observed_arms::canonical(unit, &answer.assumed_observed_arms),
+                        answer.assumptions,
+                    ) {
+                        continue;
+                    }
+                    "unknown: incomplete macro absence waiver".to_owned()
+                }
+                MacroNameStatus::Present(at) => {
+                    format!("present: {}:{}: {:?}", at.file, at.line, at.kind)
+                }
+                MacroNameStatus::Unknown(reason) => format!("unknown: {reason:?}"),
+            };
+            self.product_refusals.insert(name.to_owned(), refusal);
+        }
+    }
+
     pub(crate) fn publish(&self, dir: &Path, observer: &Digest) -> Result<(), String> {
         let mut enc = Encoder::new();
         encode_names(&mut enc, &self.names);
+        encode_names(&mut enc, &self.products);
         enc.uv(self.unknown);
-        enc.count(self.refused.len());
-        for (name, reason) in &self.refused {
-            enc.str(name);
+        let encode_reason = |enc: &mut Encoder, reason: &String| {
             enc.str(reason);
-        }
+        };
+        encode_named(&mut enc, &self.refused, encode_reason);
+        encode_named(&mut enc, &self.product_refusals, encode_reason);
         enc.digest(&Digest(self.input));
         encode_arms(&mut enc, &self.inactive);
-        enc.count(self.macro_waivers.len());
-        for (name, arms) in &self.macro_waivers {
-            enc.str(name);
-            encode_arms(&mut enc, arms);
-        }
+        encode_named(&mut enc, &self.macro_waivers, encode_arms);
+        encode_named(&mut enc, &self.product_waivers, encode_arms);
+        encode_named(&mut enc, &self.neutrality_products, encode_names);
         enc.count(self.checks.len());
         for (key, check) in &self.checks {
             enc.digest(key);
             encode_names(&mut enc, &check.names);
+            encode_names(&mut enc, &check.paste_products);
             encode_arms(&mut enc, &check.arms);
             enc.bool(check.incomplete);
             enc.bool(check.fleet);
@@ -298,35 +425,35 @@ impl Evidence {
         let decode = || -> Result<Self, String> {
             let mut dec = Decoder::new(&bytes);
             let names = decode_names(&mut dec)?;
+            let products = decode_names(&mut dec)?;
             let unknown = dec.uv().map_err(|err| err.to_string())?;
-            let mut refused = BTreeMap::new();
-            for _ in 0..dec.count().map_err(|err| err.to_string())? {
-                let name = dec.str().map_err(|err| err.to_string())?;
-                let reason = dec.str().map_err(|err| err.to_string())?;
-                if !names.contains(name)
-                    || refused.insert(name.to_owned(), reason.to_owned()).is_some()
-                {
-                    return Err("invalid refused placement name".to_owned());
-                }
-            }
+            let reason = |dec: &mut Decoder<'_>| decode(dec.str()).map(str::to_owned);
+            let refused = decode_named(&mut dec, &names, reason)?;
+            let product_refusals = decode_named(&mut dec, &products, reason)?;
             let input = decode(dec.digest())?.0;
             let inactive = decode_arms(&mut dec)?;
-            let mut macro_waivers = BTreeMap::new();
-            for _ in 0..decode(dec.count())? {
-                let name = decode(dec.str())?;
-                let arms = decode_arms(&mut dec)?;
-                if !names.contains(name)
-                    || refused.contains_key(name)
-                    || arms.is_empty()
-                    || macro_waivers.insert(name.to_owned(), arms).is_some()
-                {
-                    return Err("invalid macro neutrality waiver".to_owned());
-                }
+            let macro_waivers = decode_named(&mut dec, &names, decode_arms)?;
+            let product_waivers = decode_named(&mut dec, &products, decode_arms)?;
+            let neutrality_products = decode_named(&mut dec, &names, decode_names)?;
+            if macro_waivers
+                .iter()
+                .any(|(name, arms)| refused.contains_key(name) || arms.is_empty())
+                || product_waivers
+                    .iter()
+                    .any(|(name, arms)| product_refusals.contains_key(name) || arms.is_empty())
+                || neutrality_products.iter().any(|(name, required)| {
+                    refused.contains_key(name)
+                        || required.is_empty()
+                        || !required.is_subset(&products)
+                })
+            {
+                return Err("invalid placement proof".to_owned());
             }
             let mut checks = Checks::new();
             for _ in 0..decode(dec.count())? {
                 let key = decode(dec.digest())?;
                 let names = decode_names(&mut dec)?;
+                let paste_products = decode_names(&mut dec)?;
                 let arms = decode_arms(&mut dec)?;
                 let incomplete = decode(dec.bool())?;
                 let fleet = decode(dec.bool())?;
@@ -338,7 +465,8 @@ impl Evidence {
                 for _ in 0..decode(dec.count())? {
                     witnesses.insert(decode_witness(&mut dec)?);
                 }
-                let check = Check { names, arms, incomplete, fleet, cut, witnesses };
+                let check =
+                    Check { names, paste_products, arms, incomplete, fleet, cut, witnesses };
                 if checks.insert(key, check).is_some() {
                     return Err("duplicate placement observation".to_owned());
                 }
@@ -355,11 +483,15 @@ impl Evidence {
             decode(dec.finish())?;
             Ok(Self {
                 names,
+                products,
                 unknown,
                 refused,
                 checks,
                 inactive,
                 macro_waivers,
+                product_refusals,
+                product_waivers,
+                neutrality_products,
                 input,
                 groups,
                 liveness,
@@ -368,6 +500,34 @@ impl Evidence {
         };
         decode().map(Some).map_err(|err| Failure::Input(format!("{}: {err}", path.display())))
     }
+}
+
+fn encode_named<T>(
+    enc: &mut Encoder,
+    entries: &BTreeMap<String, T>,
+    encode_value: impl Fn(&mut Encoder, &T),
+) {
+    enc.count(entries.len());
+    for (name, value) in entries {
+        enc.str(name);
+        encode_value(enc, value);
+    }
+}
+
+/// Entries keyed by names of `names`, each at most once.
+fn decode_named<T>(
+    dec: &mut Decoder<'_>,
+    names: &BTreeSet<String>,
+    decode_value: impl Fn(&mut Decoder<'_>) -> Result<T, String>,
+) -> Result<BTreeMap<String, T>, String> {
+    let mut entries = BTreeMap::new();
+    for _ in 0..decode(dec.count())? {
+        let name = decode(dec.str())?.to_owned();
+        if !names.contains(&name) || entries.insert(name, decode_value(dec)?).is_some() {
+            return Err("invalid placement name evidence".to_owned());
+        }
+    }
+    Ok(entries)
 }
 
 fn encode_names(enc: &mut Encoder, names: &BTreeSet<String>) {
@@ -660,7 +820,7 @@ fn arm_json(arm: &Arm, observer: Option<Digest>) -> Value {
 
 /// The cuts the database closes under A8: every key some command admitted
 /// on an A8 answer and either could not admit on a fleet answer or admitted
-/// on one that rests on A5 or A6 assumptions; and every other cut of an edit
+/// on one that rests on A5, A6 or A7 assumptions; and every other cut of an edit
 /// (rule C5) that holds such a key. A cut every command admits on a fleet
 /// answer without assumptions needs no closure.
 fn observed_candidates(discovered: &BTreeMap<Digest, Evidence>) -> BTreeMap<Digest, Cut> {
@@ -671,7 +831,10 @@ fn observed_candidates(discovered: &BTreeMap<Digest, Evidence>) -> BTreeMap<Dige
             if let Some(cut) = &check.cut {
                 cuts.insert(*key, cut.clone());
             }
-            let assumed = check.incomplete || !check.arms.is_empty() || !check.names.is_empty();
+            let assumed = check.incomplete
+                || !check.arms.is_empty()
+                || !check.names.is_empty()
+                || !check.paste_products.is_empty();
             if !check.witnesses.is_empty() && (!check.fleet || assumed) {
                 needed.insert(*key);
             }
@@ -690,21 +853,23 @@ fn observed_candidates(discovered: &BTreeMap<Digest, Evidence>) -> BTreeMap<Dige
 
 #[derive(Default)]
 pub(super) struct Prepared {
-    names: BTreeSet<String>,
+    names: Names,
     macro_waivers: MacroWaivers,
+    product_waivers: MacroWaivers,
     closed: Closed,
     inputs: BTreeMap<Digest, [u8; 32]>,
 }
 
 type MacroWaivers = BTreeMap<String, BTreeSet<(Arm, Digest)>>;
 
-fn closed_macro_waivers(
+fn closed_waivers(
     checked: &BTreeMap<Digest, Evidence>,
     allowed_names: &BTreeSet<String>,
+    select: impl Fn(&Evidence) -> &BTreeMap<String, BTreeSet<Arm>>,
 ) -> MacroWaivers {
     let mut waivers = MacroWaivers::new();
     for (&observer, evidence) in checked {
-        for (name, arms) in &evidence.macro_waivers {
+        for (name, arms) in select(evidence) {
             if allowed_names.contains(name) {
                 waivers
                     .entry(name.clone())
@@ -739,6 +904,13 @@ impl Prepared {
 pub(super) struct Report {
     requested: bool,
     enabled: bool,
+    /// A7: requested with `--placement-paste-products`.
+    a7_requested: bool,
+    /// A7: Kiln's receipts, with the commands whose answers carried each.
+    discovered_products: BTreeMap<String, BTreeSet<Digest>>,
+    allowed_products: BTreeSet<String>,
+    refused_products: BTreeMap<String, (Digest, String)>,
+    product_waivers: MacroWaivers,
     allowed: BTreeSet<String>,
     refused: BTreeMap<String, (Digest, String)>,
     unknown_dependencies: u64,
@@ -762,8 +934,14 @@ pub(super) struct Report {
 }
 
 impl Report {
-    pub(super) fn new(requested: bool, complete_population: bool) -> Self {
-        Self { requested, enabled: requested && complete_population, ..Self::default() }
+    pub(super) fn new(mode: MigratePlacement, complete_population: bool) -> Self {
+        let requested = mode != MigratePlacement::Strict;
+        Self {
+            requested,
+            enabled: requested && complete_population,
+            a7_requested: mode == MigratePlacement::PasteProducts,
+            ..Self::default()
+        }
     }
 
     pub(super) fn enabled(&self) -> bool {
@@ -787,19 +965,10 @@ impl Report {
             )?;
         let discover = sites.join("placement-discover");
         let check = sites.join("placement-check");
-        create(&discover, &Pass::Discover)?;
+        create(&discover, &Pass::Discover { a7: self.a7_requested })?;
         run(probe_round, &discover, observers)?;
         let mut discovered = read_evidence(&discover, observers)?;
-        let mut names = BTreeSet::new();
-        let mut arms = BTreeSet::new();
-        for proof in discovered.values() {
-            names.extend(proof.names.iter().cloned());
-            self.unknown_dependencies += proof.unknown;
-            for decision in proof.checks.values() {
-                arms.extend(decision.arms.iter().cloned());
-                self.incomplete_cuts += u64::from(decision.incomplete);
-            }
-        }
+        let (names, arms) = self.requested(&discovered);
         let cuts = observed_candidates(&discovered);
         if names.is_empty()
             && arms.is_empty()
@@ -814,16 +983,28 @@ impl Report {
         let mut checked = read_evidence(&check, observers)?;
         checked
             .retain(|id, proof| discovered.get(id).is_some_and(|seen| proof.input == seen.input));
-        let names = self.close_names(&checked, observers, &names);
-        // DiscoverAll may have used Unknown A5 where the frozen allowlist
-        // makes Kiln choose an A6 alternative. Only revisit commands whose
-        // original name dependencies did not all close.
+        // A product closes only on an answer from every command.
+        let products = names.products.as_ref().and_then(|requested| {
+            let closed = self.close_products(&checked, observers, requested);
+            (checked.len() == observers.len()).then_some(closed)
+        });
+        let external = self.close_names(&checked, observers, &names.external, products.as_ref());
+        let names = Names { external, products };
+        // DiscoverAll may have used Unknown A5, or an A7 product that did
+        // not close, where the frozen allowlists make Kiln choose an A6
+        // alternative. Only revisit commands whose original name or product
+        // dependencies did not all close.
         let retry: Vec<_> = observers
             .iter()
             .filter(|ob| {
-                discovered
-                    .get(&ob.id)
-                    .is_some_and(|ev| ev.unknown != 0 || !ev.names.is_subset(&names))
+                discovered.get(&ob.id).is_some_and(|ev| {
+                    ev.unknown != 0
+                        || !ev.names.is_subset(&names.external)
+                        || !names
+                            .products
+                            .as_ref()
+                            .map_or(ev.products.is_empty(), |closed| ev.products.is_subset(closed))
+                })
             })
             .cloned()
             .collect();
@@ -848,7 +1029,7 @@ impl Report {
             cuts.values().filter(|cut| !cut_set.contains(*cut)).cloned().collect();
         if !extra.is_empty() || !extra_cuts.is_empty() {
             let dir = sites.join("placement-recheck");
-            create(&dir, &Pass::Check(BTreeSet::new(), extra, extra_cuts))?;
+            create(&dir, &Pass::Check(Names::default(), extra, extra_cuts))?;
             run(probe_round + 3, &dir, observers)?;
             for observer in observers {
                 let proof = matched_evidence(&dir, observer, &checked)?;
@@ -866,9 +1047,35 @@ impl Report {
             return Ok(Prepared::default());
         }
         Pass::Plan(names.clone(), closed.clone()).write(sites)?;
-        let macro_waivers = closed_macro_waivers(&checked, &names);
+        let macro_waivers = closed_waivers(&checked, &names.external, |ev| &ev.macro_waivers);
+        let product_waivers = names.products.as_ref().map_or_else(MacroWaivers::new, |names| {
+            closed_waivers(&checked, names, |ev| &ev.product_waivers)
+        });
         let inputs = checked.into_iter().map(|(id, proof)| (id, proof.input)).collect();
-        Ok(Prepared { names, macro_waivers, closed, inputs })
+        Ok(Prepared { names, macro_waivers, product_waivers, closed, inputs })
+    }
+
+    /// The A5 names, A7 products (when requested) and A6 arms the
+    /// discovering commands relied on, which every command then answers for.
+    fn requested(&mut self, discovered: &BTreeMap<Digest, Evidence>) -> (Names, BTreeSet<Arm>) {
+        let mut names =
+            Names { products: self.a7_requested.then(BTreeSet::new), ..Names::default() };
+        let mut arms = BTreeSet::new();
+        for (&observer, proof) in discovered {
+            names.external.extend(proof.names.iter().cloned());
+            if let Some(products) = &mut names.products {
+                for product in &proof.products {
+                    self.discovered_products.entry(product.clone()).or_default().insert(observer);
+                    products.insert(product.clone());
+                }
+            }
+            self.unknown_dependencies += proof.unknown;
+            for decision in proof.checks.values() {
+                arms.extend(decision.arms.iter().cloned());
+                self.incomplete_cuts += u64::from(decision.incomplete);
+            }
+        }
+        (names, arms)
     }
 
     pub(super) fn validate_plan(
@@ -878,7 +1085,7 @@ impl Report {
         prepared: &Prepared,
     ) -> Result<(), Failure> {
         self.plan_hazards.clear();
-        if prepared.names.is_empty() && prepared.closed.is_empty() {
+        if !prepared.uses_assumptions() {
             return Ok(());
         }
         let checked = read_evidence(sites, observers)?;
@@ -887,16 +1094,31 @@ impl Report {
                 .get(&observer.id)
                 .is_some_and(|proof| prepared.inputs.get(&observer.id) == Some(&proof.input))
         });
+        let names = &prepared.names;
+        let products_closed = names.products.as_ref().is_none_or(|products| {
+            self.close_products(&checked, observers, products) == *products
+                && closed_waivers(&checked, products, |ev| &ev.product_waivers)
+                    == prepared.product_waivers
+        });
         if !unchanged
-            || self.close_names(&checked, observers, &prepared.names) != prepared.names
-            || closed_macro_waivers(&checked, &prepared.names) != prepared.macro_waivers
+            || !products_closed
+            || self.close_names(&checked, observers, &names.external, names.products.as_ref())
+                != names.external
+            || closed_waivers(&checked, &names.external, |ev| &ev.macro_waivers)
+                != prepared.macro_waivers
         {
             return Err(Failure::Input(
                 "migrate run: placement evidence changed during planning; rerun on stable inputs"
                     .to_owned(),
             ));
         }
-        self.allowed.extend(prepared.names.iter().cloned());
+        self.allowed.extend(names.external.iter().cloned());
+        if let Some(products) = &names.products {
+            self.allowed_products.extend(products.iter().cloned());
+            for (name, arms) in &prepared.product_waivers {
+                self.product_waivers.entry(name.clone()).or_default().extend(arms.iter().cloned());
+            }
+        }
         for (name, arms) in &prepared.macro_waivers {
             self.macro_waivers.entry(name.clone()).or_default().extend(arms.iter().cloned());
         }
@@ -1087,7 +1309,7 @@ impl Report {
         discovered: &BTreeMap<Digest, Evidence>,
         checked: &BTreeMap<Digest, Evidence>,
         observers: &[Observer],
-        allowed_names: &BTreeSet<String>,
+        allowed: &Names,
     ) -> Allowlist {
         let mut groups = Allowlist::new();
         for proof in discovered.values() {
@@ -1108,7 +1330,11 @@ impl Report {
                                 |check| {
                                     check.fleet
                                         && !check.incomplete
-                                        && check.names.is_subset(allowed_names)
+                                        && check.names.is_subset(&allowed.external)
+                                        && (check.paste_products.is_empty()
+                                            || allowed.products.as_ref().is_some_and(|products| {
+                                                check.paste_products.is_subset(products)
+                                            }))
                                 },
                             )
                     })
@@ -1124,35 +1350,55 @@ impl Report {
         groups
     }
 
-    /// Every requested name needs evidence from each command, including unrelated TUs.
+    /// Every requested name needs evidence from each command, including
+    /// unrelated TUs. A head-neutral answer that rests on A7 products closes
+    /// only when they are all on the closed product allowlist.
     fn close_names(
         &mut self,
         checked: &BTreeMap<Digest, Evidence>,
         observers: &[Observer],
         names: &BTreeSet<String>,
+        products: Option<&BTreeSet<String>>,
     ) -> BTreeSet<String> {
-        let mut allowed = names.clone();
-        for observer in observers {
-            let evidence = checked.get(&observer.id).filter(|ev| ev.names == *names);
-            for name in names {
-                let refusal = match evidence {
-                    Some(ev) => ev.refused.get(name).map(String::as_str),
-                    None => Some("no complete observer answer"),
-                };
-                if let Some(reason) = refusal {
-                    allowed.remove(name);
-                    self.refused
-                        .entry(name.clone())
-                        .or_insert_with(|| (observer.id, reason.to_owned()));
-                }
-            }
-        }
-        allowed
+        close_checked_names(
+            observers,
+            names,
+            &mut self.refused,
+            |observer| checked.get(observer).filter(|ev| ev.names == *names),
+            |ev, name| {
+                ev.refused.get(name).map(String::as_str).or_else(|| {
+                    ev.neutrality_products.get(name).and_then(|required| {
+                        (!products.is_some_and(|allowed| required.is_subset(allowed)))
+                            .then_some("requires a paste product absent from the closed allowlist")
+                    })
+                })
+            },
+        )
+    }
+
+    /// A7 closure: a product is allowed only when Kiln's `macro_name_status`
+    /// answered `Absent` in every command, including commands that never
+    /// enter the cut's file. One command without that answer (a definition,
+    /// an undefinition, a test, a command-line or platform name, or no
+    /// complete answer) refuses it for the whole database.
+    fn close_products(
+        &mut self,
+        checked: &BTreeMap<Digest, Evidence>,
+        observers: &[Observer],
+        names: &BTreeSet<String>,
+    ) -> BTreeSet<String> {
+        close_checked_names(
+            observers,
+            names,
+            &mut self.refused_products,
+            |observer| checked.get(observer).filter(|ev| ev.products == *names),
+            |ev, name| ev.product_refusals.get(name).map(String::as_str),
+        )
     }
 
     pub(super) fn json(&self) -> Value {
         use super::{json_obj, json_u64};
-        json_obj(vec![
+        let mut fields = vec![
             (
                 "a5",
                 json_obj(vec![
@@ -1162,21 +1408,7 @@ impl Report {
                         "allowed",
                         Value::Array(self.allowed.iter().cloned().map(Value::Str).collect()),
                     ),
-                    (
-                        "refused",
-                        Value::Array(
-                            self.refused
-                                .iter()
-                                .map(|(name, (observer, reason))| {
-                                    json_obj(vec![
-                                        ("name", Value::Str(name.clone())),
-                                        ("observer", Value::Str(observer.to_string())),
-                                        ("reason", Value::Str(reason.clone())),
-                                    ])
-                                })
-                                .collect(),
-                        ),
-                    ),
+                    ("refused", refusals_json(&self.refused)),
                     ("unknown_dependencies", json_u64(self.unknown_dependencies)),
                 ]),
             ),
@@ -1185,27 +1417,7 @@ impl Report {
                 json_obj(vec![
                     ("requested", Value::Bool(self.requested)),
                     ("enabled", Value::Bool(self.enabled)),
-                    (
-                        "macro_neutrality",
-                        Value::Array(
-                            self.macro_waivers
-                                .iter()
-                                .map(|(name, arms)| {
-                                    json_obj(vec![
-                                        ("name", Value::Str(name.clone())),
-                                        (
-                                            "waived_sites",
-                                            Value::Array(
-                                                arms.iter()
-                                                    .map(|(arm, id)| arm_json(arm, Some(*id)))
-                                                    .collect(),
-                                            ),
-                                        ),
-                                    ])
-                                })
-                                .collect(),
-                        ),
-                    ),
+                    ("macro_neutrality", waivers_json(&self.macro_waivers)),
                     (
                         "closed",
                         Value::Array(
@@ -1235,6 +1447,49 @@ impl Report {
                 ]),
             ),
             ("a8", self.a8_json()),
+        ];
+        // Without A7 the summary keeps its earlier shape.
+        if self.a7_requested {
+            fields.push(("a7", self.a7_json()));
+        }
+        json_obj(fields)
+    }
+
+    /// The summary's `assumptions.a7`: Kiln's paste-product receipts and
+    /// their closure over the database.
+    fn a7_json(&self) -> Value {
+        use super::json_obj;
+        json_obj(vec![
+            ("requested", Value::Bool(self.a7_requested)),
+            ("enabled", Value::Bool(self.a7_requested && self.enabled)),
+            (
+                "discovered",
+                Value::Array(
+                    self.discovered_products
+                        .iter()
+                        .map(|(product, observers)| {
+                            json_obj(vec![
+                                ("name", Value::Str(product.clone())),
+                                (
+                                    "observers",
+                                    Value::Array(
+                                        observers
+                                            .iter()
+                                            .map(|id| Value::Str(id.to_string()))
+                                            .collect(),
+                                    ),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "allowed",
+                Value::Array(self.allowed_products.iter().cloned().map(Value::Str).collect()),
+            ),
+            ("refused", refusals_json(&self.refused_products)),
+            ("absence_waivers", waivers_json(&self.product_waivers)),
         ])
     }
 
@@ -1306,6 +1561,64 @@ impl Report {
             })
             .collect()
     }
+}
+
+fn close_checked_names<'a>(
+    observers: &[Observer],
+    names: &BTreeSet<String>,
+    refusals: &mut BTreeMap<String, (Digest, String)>,
+    evidence: impl Fn(&Digest) -> Option<&'a Evidence>,
+    refusal: impl Fn(&'a Evidence, &str) -> Option<&'a str>,
+) -> BTreeSet<String> {
+    let mut allowed = names.clone();
+    for observer in observers {
+        let proof = evidence(&observer.id);
+        for name in names {
+            let reason = match proof {
+                Some(ev) => refusal(ev, name),
+                None => Some("no complete observer answer"),
+            };
+            if let Some(reason) = reason {
+                allowed.remove(name);
+                refusals.entry(name.clone()).or_insert_with(|| (observer.id, reason.to_owned()));
+            }
+        }
+    }
+    allowed
+}
+
+fn refusals_json(refusals: &BTreeMap<String, (Digest, String)>) -> Value {
+    Value::Array(
+        refusals
+            .iter()
+            .map(|(name, (observer, reason))| {
+                super::json_obj(vec![
+                    ("name", Value::Str(name.clone())),
+                    ("observer", Value::Str(observer.to_string())),
+                    ("reason", Value::Str(reason.clone())),
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn waivers_json(waivers: &MacroWaivers) -> Value {
+    Value::Array(
+        waivers
+            .iter()
+            .map(|(name, arms)| {
+                super::json_obj(vec![
+                    ("name", Value::Str(name.clone())),
+                    (
+                        "waived_sites",
+                        Value::Array(
+                            arms.iter().map(|(arm, id)| arm_json(arm, Some(*id))).collect(),
+                        ),
+                    ),
+                ])
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]
@@ -1420,7 +1733,8 @@ mod tests {
         let observers = [ob1.clone(), ob2.clone()];
         let arm = dummy_arm();
         let cut = Digest([0x42; 32]);
-        let allowed_names = BTreeSet::from(["OK_NAME".to_owned()]);
+        let allowed_names =
+            Names { external: BTreeSet::from(["OK_NAME".to_owned()]), products: None };
 
         // Case 1: ob1 sees the arm inactive and requests it; ob2 reads the arm
         // (not in `inactive`) and certified the cut only under a refused name.
@@ -1453,7 +1767,7 @@ mod tests {
         checked.insert(ob1.id, chk1);
         checked.insert(ob2.id, Evidence::default());
 
-        let mut report = Report::new(true, true);
+        let mut report = Report::new(MigratePlacement::MacroAndArms, true);
         let closed = report.close_arms(&discovered, &checked, &observers, &allowed_names);
         assert!(closed.is_empty(), "refused A5 name on active reader must block arm: {closed:?}");
         assert_eq!(report.refused_arms.get(&arm), Some(&ob2.id));
@@ -1469,7 +1783,7 @@ mod tests {
                 ..Check::default()
             },
         );
-        let mut report2 = Report::new(true, true);
+        let mut report2 = Report::new(MigratePlacement::MacroAndArms, true);
         let closed2 = report2.close_arms(&discovered, &checked, &observers, &allowed_names);
         assert!(
             closed2.is_empty(),
@@ -1486,7 +1800,7 @@ mod tests {
                 ..Check::default()
             },
         );
-        let mut report3 = Report::new(true, true);
+        let mut report3 = Report::new(MigratePlacement::MacroAndArms, true);
         let closed3 = report3.close_arms(&discovered, &checked, &observers, &allowed_names);
         assert_eq!(closed3.get(&cut), Some(&BTreeSet::from([arm])));
     }
@@ -1505,8 +1819,8 @@ mod tests {
         checked.insert(ob1.id, Evidence { names: names.clone(), ..Evidence::default() });
         // ob2 intentionally omitted (missing Check shard).
 
-        let mut report = Report::new(true, true);
-        let allowed = report.close_names(&checked, &observers, &names);
+        let mut report = Report::new(MigratePlacement::MacroAndArms, true);
+        let allowed = report.close_names(&checked, &observers, &names, None);
         assert!(allowed.is_empty(), "missing Check shard must refuse name: {allowed:?}");
         assert_eq!(
             report.refused.get("UINT64_MAX"),
@@ -1515,13 +1829,174 @@ mod tests {
 
         // Also when ob2's shard exists but checked a different name set -> refused.
         checked.insert(ob2.id, Evidence::default());
-        let mut report2 = Report::new(true, true);
-        let allowed2 = report2.close_names(&checked, &observers, &names);
+        let mut report2 = Report::new(MigratePlacement::MacroAndArms, true);
+        let allowed2 = report2.close_names(&checked, &observers, &names, None);
         assert!(allowed2.is_empty(), "incomplete Check shard must refuse name: {allowed2:?}");
         assert_eq!(
             report2.refused.get("UINT64_MAX"),
             Some(&(ob2.id, "no complete observer answer".to_owned()))
         );
+    }
+
+    fn names(list: &[&str]) -> BTreeSet<String> {
+        list.iter().map(|&name| name.to_owned()).collect()
+    }
+
+    /// The check-pass evidence of a command that answered for `asked`, with
+    /// Kiln's non-`Absent` answers in `refused`.
+    fn product_answer(asked: &[&str], refused: &[(&str, &str)]) -> Evidence {
+        Evidence {
+            products: names(asked),
+            product_refusals: refused
+                .iter()
+                .map(|&(name, reason)| (name.to_owned(), reason.to_owned()))
+                .collect(),
+            ..Evidence::default()
+        }
+    }
+
+    /// WP-224 (a): an A7 product certifies only when every command of the
+    /// database answered `Absent` for it, commands that never read the cut
+    /// included. A command without an answer for the full product set (no
+    /// check shard, or one that answered for other products) refuses it.
+    #[test]
+    fn a7_product_certifies_only_when_absent_in_every_command() {
+        let observers: Vec<_> = (1..=3).map(dummy_observer).collect();
+        let asked = names(&["K_PASTED", "TEST_PASTED"]);
+        let mut checked: BTreeMap<_, _> = observers
+            .iter()
+            .map(|ob| (ob.id, product_answer(&["K_PASTED", "TEST_PASTED"], &[])))
+            .collect();
+        let mut report = Report::new(MigratePlacement::PasteProducts, true);
+        assert_eq!(report.close_products(&checked, &observers, &asked), asked);
+        assert!(report.refused_products.is_empty());
+
+        // The third command (one that never enters the cut's file) has no
+        // answer: nothing closes, and the refusal names it.
+        checked.remove(&observers[2].id);
+        let mut report = Report::new(MigratePlacement::PasteProducts, true);
+        assert!(report.close_products(&checked, &observers, &asked).is_empty());
+        assert_eq!(
+            report.refused_products.get("K_PASTED"),
+            Some(&(observers[2].id, "no complete observer answer".to_owned()))
+        );
+
+        // An answer for another product set is not an answer for this one.
+        checked.insert(observers[2].id, product_answer(&["K_PASTED"], &[]));
+        let mut report = Report::new(MigratePlacement::PasteProducts, true);
+        assert!(report.close_products(&checked, &observers, &asked).is_empty());
+        assert_eq!(report.refused_products.len(), 2);
+    }
+
+    /// WP-224 (b): one command whose `macro_name_status` is not `Absent`
+    /// (here a definition) vetoes the product for the whole database: it
+    /// leaves the allowlist, a reader's A6 cut check that rests on it does
+    /// not close, and an A5 neutrality proof that rests on it is refused.
+    /// The other product still closes.
+    #[test]
+    fn a7_one_defining_command_vetoes_the_product_database_wide() {
+        let observers: Vec<_> = (1..=3).map(dummy_observer).collect();
+        let asked = names(&["K_PASTED", "TEST_PASTED"]);
+        let defined = "present: /src/u2.cpp:4: Defined";
+        let checked: BTreeMap<_, _> = observers
+            .iter()
+            .map(|ob| {
+                let refused: &[(&str, &str)] =
+                    if ob.id == observers[1].id { &[("K_PASTED", defined)] } else { &[] };
+                (ob.id, product_answer(&["K_PASTED", "TEST_PASTED"], refused))
+            })
+            .collect();
+        let mut report = Report::new(MigratePlacement::PasteProducts, true);
+        let closed = report.close_products(&checked, &observers, &asked);
+        assert_eq!(closed, names(&["TEST_PASTED"]));
+        assert_eq!(
+            report.refused_products.get("K_PASTED"),
+            Some(&(observers[1].id, defined.to_owned()))
+        );
+
+        // A reader whose cut check rests on the vetoed product does not
+        // close the waived arm; one resting on the closed product does.
+        let allowed = Names { external: BTreeSet::new(), products: Some(closed.clone()) };
+        let arm = dummy_arm();
+        let key = Digest([0x42; 32]);
+        for (product, closes) in [("K_PASTED", false), ("TEST_PASTED", true)] {
+            let mut discovered = BTreeMap::new();
+            for ob in &observers {
+                let mut ev = Evidence::default();
+                ev.checks.insert(
+                    key,
+                    Check {
+                        paste_products: names(&[product]),
+                        arms: BTreeSet::from([arm.clone()]),
+                        fleet: true,
+                        ..Check::default()
+                    },
+                );
+                discovered.insert(ob.id, ev);
+            }
+            let arm_checked: BTreeMap<_, _> =
+                observers.iter().map(|ob| (ob.id, Evidence::default())).collect();
+            let mut report = Report::new(MigratePlacement::PasteProducts, true);
+            let cuts = report.close_arms(&discovered, &arm_checked, &observers, &allowed);
+            assert_eq!(cuts.contains_key(&key), closes, "{product}");
+        }
+
+        // A head-neutral A5 answer that rests on the vetoed product.
+        let external = names(&["EXPORT_MACRO"]);
+        let neutral: BTreeMap<_, _> = observers
+            .iter()
+            .map(|ob| {
+                let mut ev = Evidence { names: external.clone(), ..Evidence::default() };
+                ev.neutrality_products.insert("EXPORT_MACRO".to_owned(), names(&["K_PASTED"]));
+                (ob.id, ev)
+            })
+            .collect();
+        let mut report = Report::new(MigratePlacement::PasteProducts, true);
+        assert!(report.close_names(&neutral, &observers, &external, Some(&closed)).is_empty());
+        let mut report = Report::new(MigratePlacement::PasteProducts, true);
+        let all = names(&["K_PASTED", "TEST_PASTED"]);
+        assert_eq!(report.close_names(&neutral, &observers, &external, Some(&all)), external);
+    }
+
+    /// WP-224 (c): without `--placement-paste-products` every pass asks Kiln
+    /// with exactly the options it used before A7 (policy `Off`), the plan's
+    /// request carries no product allowlist, and the summary has no `a7`
+    /// section.
+    #[test]
+    fn a7_off_keeps_the_earlier_options_and_summary() {
+        let external = names(&["UINT64_MAX"]);
+        let off = Names { external: external.clone(), products: None };
+        let a5 = || PlacementOptions::with_a5_allowlist(external.iter().cloned());
+        assert_eq!(
+            Pass::Discover { a7: false }.options(),
+            PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)
+        );
+        assert_eq!(
+            Pass::Rediscover(off.clone()).options(),
+            a5().with_a6_observed_configurations(true)
+        );
+        assert_eq!(
+            Pass::Plan(off.clone(), Closed::default()).options(),
+            a5().with_a6_observed_configurations(false)
+        );
+        assert_eq!(
+            Pass::Check(off.clone(), BTreeSet::new(), BTreeSet::new()).options(),
+            PlacementOptions::off()
+        );
+        assert_ne!(Pass::Discover { a7: true }.options(), Pass::Discover { a7: false }.options());
+        assert_ne!(
+            Pass::Plan(Names { products: Some(BTreeSet::new()), ..off.clone() }, Closed::default())
+                .options(),
+            Pass::Plan(off, Closed::default()).options()
+        );
+
+        let keys = |mode| match Report::new(mode, true).json() {
+            Value::Object(fields) => fields.into_iter().map(|(key, _)| key).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(keys(MigratePlacement::Strict), ["a5", "a6", "a8"]);
+        assert_eq!(keys(MigratePlacement::MacroAndArms), ["a5", "a6", "a8"]);
+        assert_eq!(keys(MigratePlacement::PasteProducts), ["a5", "a6", "a8", "a7"]);
     }
 
     fn witness(names: &[&str]) -> Witness {
@@ -1581,7 +2056,7 @@ mod tests {
             }
         }
         let cuts = BTreeMap::from([(key, at)]);
-        let mut report = Report::new(true, true);
+        let mut report = Report::new(MigratePlacement::MacroAndArms, true);
         let closed = report.close_observed(&discovered, &checked, &observers, &cuts);
         (closed, report)
     }
@@ -1663,12 +2138,12 @@ mod tests {
             BTreeMap::from([(observers[0].id, one), (observers[1].id, two)])
         };
 
-        let mut report = Report::new(true, true);
+        let mut report = Report::new(MigratePlacement::MacroAndArms, true);
         let checked = checked_with([read(0), read(0)]);
         let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
         assert!(closed.contains(&group), "{:?}", report.groups_refused);
 
-        let mut report = Report::new(true, true);
+        let mut report = Report::new(MigratePlacement::MacroAndArms, true);
         let checked = checked_with([read(1), read(0)]);
         let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
         assert!(closed.is_empty());
@@ -1676,14 +2151,14 @@ mod tests {
 
         // The file is entered twice: each cut is live in one entry. A count
         // of live entries cannot tell this from a whole wrap live in both.
-        let mut report = Report::new(true, true);
+        let mut report = Report::new(MigratePlacement::MacroAndArms, true);
         let twice = |live: [bool; 2]| Liveness::Read { len: 100, hash: 7, live: live.to_vec() };
         let checked = checked_with([twice([true, false]), twice([false, true])]);
         let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &observed);
         assert!(closed.is_empty());
         assert_eq!(report.groups_refused.get(&group).map(String::as_str), Some("half_live"));
 
-        let mut report = Report::new(true, true);
+        let mut report = Report::new(MigratePlacement::MacroAndArms, true);
         let partial = BTreeMap::from([(lo.key(), witness(&["legacy"]))]);
         let checked = checked_with([read(1), read(1)]);
         let closed = report.close_groups(&discovered, &checked, &observers, &cuts, &partial);
