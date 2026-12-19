@@ -227,6 +227,10 @@ pub(super) struct ObserverRow {
     /// WP-277: how complete its post-image's parse was (`None`: no parse
     /// shard, or one refused or failed).
     completeness: Option<slip_model::Completeness>,
+    /// WP-277: for a post-image parse cut short (by a fatal error or by the
+    /// error limit), the paths of the files it read before the cut (its
+    /// shard's inputs); `None` for any other reader.
+    cut_inputs: Option<BTreeSet<Vec<u8>>>,
 }
 
 impl ObserverRow {
@@ -257,6 +261,13 @@ impl ObserverRow {
             None
         };
         let completeness = post.and_then(Shard::completeness);
+        let cut = matches!(
+            completeness,
+            Some(slip_model::Completeness::Fatal | slip_model::Completeness::ErrorLimit)
+        );
+        let cut_inputs = post
+            .filter(|_| cut)
+            .map(|shard| shard.inputs.iter().flatten().map(|file| file.path.clone()).collect());
         Self {
             id,
             state,
@@ -266,6 +277,7 @@ impl ObserverRow {
             diagnostics: None,
             first_error: None,
             completeness,
+            cut_inputs,
         }
     }
 
@@ -529,6 +541,17 @@ impl Report {
             out[completeness as usize] += 1;
         }
         out
+    }
+
+    /// WP-277: the readers whose post-image parse was cut short (by a fatal
+    /// error or by the error limit), each with the paths of the files it read
+    /// before the cut (its parse shard's inputs).
+    pub fn migration_cut_inputs(&self) -> BTreeMap<Digest, BTreeSet<Vec<u8>>> {
+        self.migration_observers
+            .iter()
+            .flat_map(BTreeMap::values)
+            .filter_map(|row| Some((row.id, row.cut_inputs.clone()?)))
+            .collect()
     }
 
     /// The overlay files each reader read with its bound post-image content.
@@ -1099,4 +1122,74 @@ fn provisional_tier(state: State, reasons: &mut BTreeSet<MigrationReason>) -> Mi
     };
     reasons.insert(reason);
     MigrationTier::Unverified
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_model::{Completeness, Counter, FileRef, Outcome, Phase};
+
+    use super::*;
+
+    fn verify_shard(status: Status, counters: Vec<Counter>, inputs: &[&[u8]]) -> Shard {
+        let file =
+            |path: &&[u8]| FileRef { path: path.to_vec(), size: 0, content: Digest([0; 32]) };
+        Shard {
+            observer: Digest([1; 32]),
+            phase: Phase::Verify,
+            round: 1,
+            outcome: Outcome { status, errors: 1, warnings: 0, message: String::new() },
+            inputs: Some(inputs.iter().map(file).collect()),
+            counters,
+            digests: None,
+            surplus: None,
+            verdict: None,
+            edits: None,
+            binding: None,
+            rule_use: None,
+            spellings: None,
+            names: None,
+            negatives: None,
+            found: None,
+            rebuilt_use: None,
+            existing_use: None,
+            ownership: None,
+            token_use: None,
+            watched_rows: None,
+            facts: None,
+            consulted: None,
+            relaxed: None,
+            owned_lists: None,
+            ownership_pending: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
+            by_outcome: None,
+        }
+    }
+
+    /// WP-277: a reader whose post-image parse was cut short (by a fatal
+    /// error or by the error limit) keeps the files that parse read; a
+    /// parse that ran to its end, with errors or not, keeps none.
+    #[test]
+    fn wp277_a_cut_reader_keeps_the_files_its_parse_read() {
+        let counter = |name: &str| vec![Counter { name: name.to_owned(), value: 1 }];
+        let read: [&[u8]; 2] = [b"/src/a.cpp", b"/src/early.h"];
+        let cases = [
+            (Status::Diagnosed, counter(slip_model::CUT_ERROR_LIMIT), Completeness::ErrorLimit),
+            (Status::Diagnosed, counter(slip_model::CUT_FATAL), Completeness::Fatal),
+            (Status::Diagnosed, Vec::new(), Completeness::WithErrors),
+            (Status::Ok, Vec::new(), Completeness::Clean),
+        ];
+        for (status, counters, expected) in cases {
+            let shard = verify_shard(status, counters, &read);
+            assert_eq!(shard.completeness(), Some(expected));
+            let row = ObserverRow::new(Digest([1; 32]), State::NotParsed, None, Some(&shard));
+            let cut = matches!(expected, Completeness::ErrorLimit | Completeness::Fatal);
+            let paths = read.iter().map(|p| p.to_vec()).collect::<BTreeSet<_>>();
+            assert_eq!(row.cut_inputs, cut.then_some(paths), "{expected:?}");
+        }
+        let row = ObserverRow::new(Digest([1; 32]), State::Unchanged, None, None);
+        assert_eq!(row.cut_inputs, None);
+    }
 }

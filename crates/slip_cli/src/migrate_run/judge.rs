@@ -27,7 +27,8 @@ use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
 use super::{
-    HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
+    CutCounts, HeadObligations, RetainedSpellings, UnitTrack, commands, cut_unread,
+    head_obligations, kept_spellings,
 };
 use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, MigrateRunArgs, VerifyArgs};
 use crate::commands::{Failure, Result};
@@ -135,6 +136,8 @@ pub(super) struct Counts {
     pub pair_pin_none: bool,
     pub stringized_pins: BTreeSet<Digest>,
     pub unattributed: BTreeSet<Digest>,
+    /// WP-277: the passes' sites blinded by a cut reader.
+    pub blinded_by_cut: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +157,8 @@ pub(super) struct Pass {
     pub parses: (u64, u64),
     /// WP-277: the pass's post-images by how complete their parse was.
     pub completeness: [u64; 4],
+    /// WP-277: what the pass's cut post-image parses hid.
+    pub cut: CutCounts,
 }
 
 impl Pass {
@@ -196,6 +201,14 @@ impl Pass {
     pub(super) fn accepted(&self, rechecked: bool) -> bool {
         !self.changed() && self.blinded == 0 && rechecked
     }
+}
+
+/// WP-277: whether the judge's answer `answer` for `site` is a blinding
+/// caused by a cut: the site is blinded and one of its readers' post-image
+/// parses was cut short (a key of `cut`, `Report::migration_cut_inputs`).
+fn blinded_by_cut<T>(answer: SiteAnswer, site: &CandidateSite, cut: &BTreeMap<Digest, T>) -> bool {
+    answer == SiteAnswer::Blinded
+        && site.readers.as_ref().is_some_and(|readers| readers.keys().any(|r| cut.contains_key(r)))
 }
 
 pub(super) struct Winner {
@@ -370,6 +383,7 @@ impl Basis<'_> {
                 .ok_or_else(|| {
                     Failure::Input("migration judge is missing its exact-image report".into())
                 })?;
+            let cut_inputs = report.migration_cut_inputs();
             let mut repairs = judge_pairs::repairs(&set, &overlay, &checked.ambiguity_candidates);
             let rechecked = driver.limit_pair_fallback(
                 &mut repairs,
@@ -393,6 +407,7 @@ impl Basis<'_> {
                 unattributed: checked.unattributed.clone(),
                 parses: report.parses(),
                 completeness: report.migration_parse_completeness(),
+                cut: cut_unread(self.tracks, &cut_inputs),
             };
             confirmed.clear();
             let mut results = sites.iter().zip(&checked.sites);
@@ -407,6 +422,7 @@ impl Basis<'_> {
                 if answer == SiteAnswer::Blinded {
                     blinded.insert(physical.clone());
                 }
+                pass.cut.blinded_by_cut += u64::from(blinded_by_cut(answer, site, &cut_inputs));
                 let has_candidate = choice.review(answer);
                 exhausted |= !has_candidate;
                 has_candidate
@@ -416,6 +432,7 @@ impl Basis<'_> {
             counts.refuted += pass.refuted;
             counts.unobserved += pass.unobserved;
             counts.blinded += pass.blinded;
+            counts.blinded_by_cut += pass.cut.blinded_by_cut;
             counts.unattributed.clone_from(&pass.unattributed);
             counts.passes.push(pass);
             if !repairs.fallback.is_empty() || !repairs.pins.is_empty() || repairs.pin_none {
@@ -879,6 +896,7 @@ mod tests {
             unattributed: BTreeSet::new(),
             parses: (0, 0),
             completeness: [0; 4],
+            cut: CutCounts::default(),
         };
         assert!(pass.accepted(driver.rechecked(&report, &tracks)));
 
@@ -1105,5 +1123,36 @@ mod tests {
         partial_report.parsed_readers = BTreeSet::from([r1]);
         assert!(!driver.rechecked(&partial_report, &tracks));
         assert!(driver.rechecked(&report_both, &tracks));
+    }
+
+    /// WP-277: a site counts as blinded by a cut only when the judge left it
+    /// blinded and one of its readers' post-image parses was cut short.
+    #[test]
+    fn wp277_a_site_is_blinded_by_a_cut_only_with_a_cut_reader() {
+        use slip_verify::run::migration::{CandidateReading, PhysicalSite};
+        let (cut_reader, other) = (Digest([1; 32]), Digest([2; 32]));
+        let site = |readers: &[Digest]| CandidateSite {
+            location: PhysicalSite {
+                path: b"/src/a.h".to_vec(),
+                lo: 0,
+                hi: 1,
+                pre_content: Digest([0; 32]),
+            },
+            ordinary: None,
+            readers: Some(
+                readers
+                    .iter()
+                    .map(|r| (*r, CandidateReading::Answer(SiteAnswer::Blinded)))
+                    .collect(),
+            ),
+        };
+        let cut = BTreeMap::from([(cut_reader, BTreeSet::<Vec<u8>>::new())]);
+        assert!(blinded_by_cut(SiteAnswer::Blinded, &site(&[other, cut_reader]), &cut));
+        assert!(!blinded_by_cut(SiteAnswer::Blinded, &site(&[other]), &cut));
+        for answer in [SiteAnswer::Refuted, SiteAnswer::Unobserved, SiteAnswer::Confirmed] {
+            assert!(!blinded_by_cut(answer, &site(&[cut_reader]), &cut), "{answer:?}");
+        }
+        let unknown = CandidateSite { readers: None, ..site(&[]) };
+        assert!(!blinded_by_cut(SiteAnswer::Blinded, &unknown, &cut));
     }
 }

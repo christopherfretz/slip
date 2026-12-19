@@ -565,3 +565,107 @@ fn wp277_every_site_at_step_2_plans_as_unforced() {
     };
     assert_eq!(census(&summary), census(&off), "{summary:?}");
 }
+
+/// One `migrate run` over `files` under `root/src` (`src/dep` read-only,
+/// `a.cpp` the one command; the patch relative to `src`), with `env`: its
+/// summary and patch.
+fn run_src(root: &Path, files: &[(String, String)], env: &[(&str, &str)]) -> (Value, String) {
+    let tag = root.to_string_lossy();
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    for (path, text) in files {
+        fs::write(src.join(path), text).unwrap();
+    }
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (flag, path) in [
+        ("--db", cdb),
+        ("--owned", src.clone()),
+        ("--readonly", dep),
+        ("--store", root.join("store")),
+        ("--summary", root.join("summary.json")),
+        ("--relative-to", src),
+        ("--patch", root.join("final.patch")),
+        ("--vfs", root.join("vfs.json")),
+    ] {
+        args.extend([OsString::from(flag), path.into()]);
+    }
+    let (code, out, err) = run_slip_envs(&args, Some("1"), env);
+    assert_eq!(code, 0, "{tag}: {out}\n{err}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    (summary, patch)
+}
+
+/// WP-277, the undo ladder's invariant past Kiln's error limit: the DVU pair
+/// shape (`wp277_forces_a_dvu_pair_until_verify_refutes_it`) with 24
+/// directive pairs in one header. Forced, every pair's old leg names a
+/// namespace the image no longer has there, so the unit's post-image parse
+/// has more errors than the default limit (19) and Kiln cuts it before
+/// `dep/late.h` (`cut_by_error_limit`, and the file counts as unread,
+/// `cut_unread_files`). Every forced site listed as refuted (step 2), the run
+/// plans as the unforced one: the same patch and the same stayers pinned by
+/// class. Directive pairs read the ladder's rung; fold checks do not, so none
+/// is forced here.
+#[test]
+fn wp277_every_site_at_step_2_plans_as_unforced_past_the_error_limit() {
+    use std::fmt::Write as _;
+    const PAIRS: usize = 24;
+    let mut header = "#pragma once\n#include \"h.h\"\n".to_owned();
+    for i in 0..PAIRS {
+        let _ = write!(
+            header,
+            "namespace n{i} {{\nusing namespace legacy;\n\
+             inline bool f(APInt a) {{ return 1ul == a; }}\n}}\n"
+        );
+    }
+    let files: Vec<(String, String)> = [
+        (
+            "h.h",
+            "#pragma once\nnamespace legacy { struct APInt { int v; };\n\
+             inline bool operator==(unsigned long, const APInt&) { return true; } }\n",
+        ),
+        ("t.h", header.as_str()),
+        ("dep/late.h", "#pragma once\nnamespace legacy { inline int stays() { return 2; } }\n"),
+        (
+            "a.cpp",
+            "#include \"t.h\"\n#include \"dep/late.h\"\nusing namespace legacy;\n\
+             int user() { return n0::f(APInt{1}) + stays(); }\n",
+        ),
+    ]
+    .iter()
+    .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
+    .collect();
+
+    let (off, off_patch) = run_src(&test_root("wp277-limit-off"), &files, &[]);
+    assert!(get_field(&off, "forced").is_none(), "{off:?}");
+
+    let root = test_root("wp277-limit-forced");
+    let (on, _) = run_src(&root, &files, STEP2);
+    let sites = all_forced_sites(&on);
+    assert!(sites.len() > 19, "{:?}", forced(&on));
+    let total = |name: &str| get_u64(forced(&on), name);
+    let parses = get_field(forced(&on), "post_image_parses").unwrap();
+    assert!(get_u64(parses, "cut_by_error_limit").unwrap() >= 1, "{:?}", forced(&on));
+    assert!(total("cut_unread_files").unwrap() >= 1, "{:?}", forced(&on));
+    assert!(total("cut_units_with_unread_files").unwrap() >= 1, "{:?}", forced(&on));
+
+    let again = test_root("wp277-limit-all");
+    let (from, to) = (root.to_string_lossy(), again.to_string_lossy());
+    let mut rows = String::new();
+    for (path, lo, hi) in &sites {
+        let _ = writeln!(rows, "{}\t{lo}\t{hi}", path.replacen(from.as_ref(), &to, 1));
+    }
+    let refuted = root.join("refuted.tsv");
+    fs::write(&refuted, rows).unwrap();
+    let tsv = refuted.to_string_lossy().into_owned();
+    let env = [STEP2[0], ("SLIP_FORCE_REFUTED", tsv.as_str())];
+    let (summary, patch) = run_src(&again, &files, &env);
+    assert_eq!(patch, off_patch);
+    assert!(all_forced_sites(&summary).is_empty(), "{:?}", forced(&summary));
+    let census = |s: &Value| {
+        get_field(s, "stayer_census").and_then(|c| get_field(c, "pinned_by_class")).cloned()
+    };
+    assert_eq!(census(&summary), census(&off), "{summary:?}");
+}

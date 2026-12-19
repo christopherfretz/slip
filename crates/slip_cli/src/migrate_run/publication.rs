@@ -120,6 +120,9 @@ pub(super) struct Verdict {
     /// WP-277: the post-images by how complete their parse was
     /// (`Report::migration_parse_completeness`).
     pub completeness: [u64; 4],
+    /// WP-277: the readers whose post-image parse was cut short, with the
+    /// files it read before the cut (`Report::migration_cut_inputs`).
+    pub cut_inputs: BTreeMap<Digest, BTreeSet<Vec<u8>>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -322,6 +325,7 @@ pub(super) fn verdict_of(
         verified,
         parses: report.parses(),
         completeness: report.migration_parse_completeness(),
+        cut_inputs: report.migration_cut_inputs(),
     }
 }
 

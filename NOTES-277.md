@@ -223,52 +223,62 @@ reverted.
 
 ## STATUS (next head)
 
-Work on top of 309071e820 for the next head. Nothing below is coded yet.
-Only this notes section and the debt entry above are committed.
+Coded on top of 309071e820 (not yet frozen): the counts (a)-(c), the per
+round judge counts, rounds to quiescence, and the invariant test past the
+error limit. Remaining: run the suites, fmt, lint, clippy; commit, push,
+freeze.
 
-- **Done:** the debt entry (item 3).
-- **(a) units cut by the error limit, per round:** already in the summary
-  at 309071e820, as the `forced.rounds[].post_image_parses.cut_by_error_limit`
-  and `cut_by_fatal` counts, plus the run total. Already present per round:
-  - `ladder`;
-  - `frozen_readers`;
-  - the gate's `unattributed`.
+## Where the counts are (summary JSON, forced runs only)
 
-  Still to add per round in `forced_summary_json` (migrate_run.rs):
-  - `judge_blinded`;
-  - `judge_unattributed` (from `rs.judge`);
-  - `rounds_to_quiescence` in the totals.
-- **(b) sites blinded because their unit was cut. Plan:**
-  - `slip_verify` run/migration.rs: add `cut_inputs` to `ObserverRow`,
-    filled in `ObserverRow::new` when its completeness is `Fatal` or
-    `ErrorLimit`, holding the paths of the post shard's inputs. Add
-    `Report::migration_cut_inputs()`; its keys are the cut readers.
-  - slip_cli judge.rs: add `Pass::blinded_by_cut`, counted in the
-    `choices.retain` loop when the answer is Blinded and any key of
-    `site.readers` is a cut reader. Put the count in a free function and
-    unit-test it there.
-  - Add `blinded_by_cut` to `Counts`.
-  - Summary: `m4.rq.judge.blinded_by_cut` per pass, and per round
-    `judge_blinded_by_cut` and `judge_blinded_other`.
-- **(c) files not read because of a cut. Plan:**
-  - For each cut reader, count the files in its pre-image inputs
-    (`UnitTrack::inputs`, from the map shards' inputs) that are missing from
-    its post shard's inputs (`migration_cut_inputs`).
-  - Report `cut_unread_files` and `cut_units_with_unread_files` per gate
-    (`gate_record` has the tracks) and per judge pass (`self.tracks`),
-    summed per round and over the run.
-  - Write a free function for the count and give it a unit test.
-- **The invariant test with >19 errors (item 2): not started.**
-  - The fixture must not rely on fold checks: they read only
-    `force::propose()`, not the rung, so `SLIP_FORCE_REFUTED` cannot turn
-    them off and the step-2 run would not plan as unforced.
-  - Candidate: the DVU-pair shape (`wp277_forces_a_dvu_pair_until_verify_refutes_it`)
-    with many directive pairs, or an unguarded header holding one forced
-    pair that is included more than 20 times. A unit cut there also stops
-    before `dep/late.h`, which would exercise (c) end to end.
-  - Assert `cut_by_error_limit >= 1` in the forced run.
-  - J1 mutant: probably does not fail it, because the all-refuted run's
-    image is the unforced, clean one. Say so if it is confirmed.
-- **Still to run before the freeze:** fmt, lint, clippy, and the full
-  slice suite (all slip_cli binaries, slip_verify, slip_kiln, slip_model,
-  slip_reduce, slip_refactor).
+Per round: `forced.rounds[]`. Over the run: the same names on `forced`.
+
+- **(a) Units cut, by cause:** `post_image_parses.cut_by_error_limit` and
+  `post_image_parses.cut_by_fatal` (with `complete_with_errors` and
+  `clean`). A round counts its judge passes' verify parses and its gate's.
+- **(b) Sites blinded because of a cut:** `judge_blinded_by_cut`, beside
+  `judge_blinded` (every blinded site) and `judge_blinded_other`
+  (`judge_blinded - judge_blinded_by_cut`). A site counts when the judge
+  answered `Blinded` and one of its readers' post-image parse was cut
+  (fatal or error limit). Counted per judge pass: a site blinded in two
+  passes counts twice, as `m4.rq.judge.blinded` does.
+- **(c) Files not read because of a cut:** `cut_unread_files` (for each cut
+  reader, the files its pre-image read, from its map shards' inputs, that
+  its cut post-image parse did not read) and `cut_units_with_unread_files`
+  (the cut readers with at least one). A round sums its judge passes and its
+  gate.
+- **Judge unattributed:** `judge_unattributed` (per round: the last pass's
+  unattributed readers; over the run: the sum of the rounds).
+- **Rounds to quiescence:** `forced.rounds_to_quiescence`: the round count
+  when the last round stopped with nothing left to re-plan (`refusal_free`,
+  `rq_unemitted`, `pin_none`, `stuck`, `residue`, `verify_rejected`); null
+  when a limit or a failure stopped it (`max_rounds`, `max_pins`,
+  `forced_cap`, `map_incomplete`, `fold_error`). A run capped by
+  `SLIP_FORCE_REPIN_ROUNDS` reports null.
+- Also per verify run: each `judge_passes[]` entry carries
+  `m4.rq.judge.blinded_by_cut`, `cut_unread_files` and
+  `cut_units_with_unread_files`; each round's `publication` carries
+  `cut_unread_files` and `cut_units_with_unread_files` (forced runs only).
+- **Source:** `slip_verify` `ObserverRow::cut_inputs` (the cut parse
+  shard's inputs) and `Report::migration_cut_inputs`; slip_cli
+  `cut_unread` and `judge::blinded_by_cut`. Kiln's facts only: the
+  completeness counters and the shard's inputs.
+
+### Tests
+
+- `wp277_a_cut_reader_keeps_the_files_its_parse_read` (slip_verify unit).
+- `wp277_a_site_is_blinded_by_a_cut_only_with_a_cut_reader` (slip_cli unit).
+- `wp277_counts_the_files_a_cut_parse_did_not_read` (slip_cli unit).
+- `wp277_rounds_to_quiescence_only_for_a_run_that_stopped_on_its_own`.
+- `wp277_every_site_at_step_2_plans_as_unforced_past_the_error_limit`: the
+  DVU pair shape with 24 directive pairs in one header (no fold check is
+  forced: fold checks read `force::propose()`, not the rung). Forced, the
+  unit's post-image is cut by the error limit before `dep/late.h`; every
+  forced site listed as refuted, the run plans as unforced. Seen in its
+  forced run: 24 `directive_visibility_unknown` sites forced, round 1's gate
+  parse `cut_by_error_limit` 1, `cut_unread_files` 1 (`dep/late.h`),
+  `rounds_to_quiescence` 3. It runs no judge pass, so `judge_blinded_by_cut`
+  is covered by the unit test only.
+- Mutant: `ObserverRow::cut_inputs` never set fails the test above
+  (`cut_unread_files`).
+- J1 mutant not run: the all-refuted run's image is the unforced, clean
+  one, so the limit cannot change it.

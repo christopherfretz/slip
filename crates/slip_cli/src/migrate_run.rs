@@ -649,6 +649,8 @@ struct GateRecord {
     parses: (u64, u64),
     /// WP-277: the post-images by how complete their parse was.
     completeness: [u64; 4],
+    /// WP-277: the files its cut post-image parses did not reach.
+    cut: CutCounts,
     /// WP-277: under forced proposals, the overlay verify read (`slip verify
     /// --overlay` regenerates a reader's diagnostics from it), and each
     /// rejected reader's audit record.
@@ -2299,6 +2301,42 @@ fn inputs_of(tracks: &[UnitTrack]) -> BTreeMap<Digest, &BTreeSet<Vec<u8>>> {
     tracks.iter().map(|t| (t.observer, &t.inputs)).collect()
 }
 
+/// WP-277: what the cut post-image parses of one verify run hid (a parse cut
+/// short by a fatal error or by the error limit, `slip_model::Completeness`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct CutCounts {
+    /// Judged sites left blinded with a reader whose parse was cut (always 0
+    /// for a publication gate, which judges no site).
+    blinded_by_cut: u64,
+    /// Files a cut reader's pre-image read (its map shards' inputs) that its
+    /// cut post-image parse did not read, over the cut readers.
+    unread_files: u64,
+    /// The cut readers with at least one such file.
+    units_with_unread_files: u64,
+}
+
+impl CutCounts {
+    fn add(&mut self, other: Self) {
+        self.blinded_by_cut += other.blinded_by_cut;
+        self.unread_files += other.unread_files;
+        self.units_with_unread_files += other.units_with_unread_files;
+    }
+}
+
+/// WP-277: for each cut reader of `cut` (its post-image parse's inputs, by
+/// reader), the files its pre-image read (`UnitTrack::inputs`) that the cut
+/// parse did not reach. A reader with no track counts nothing.
+fn cut_unread(tracks: &[UnitTrack], cut: &BTreeMap<Digest, BTreeSet<Vec<u8>>>) -> CutCounts {
+    let mut out = CutCounts::default();
+    for track in tracks {
+        let Some(read) = cut.get(&track.observer) else { continue };
+        let unread = track.inputs.difference(read).count() as u64;
+        out.unread_files += unread;
+        out.units_with_unread_files += u64::from(unread != 0);
+    }
+    out
+}
+
 /// WP-277: the run's undo ladder in `slip_model::force`'s form.
 fn force_ladder(ladder: &publication::SiteLadder) -> slip_model::force::Ladder {
     let mut out = slip_model::force::Ladder::new();
@@ -2329,6 +2367,7 @@ fn gate_record(
         nomination_only: verdict.nomination_only.len() as u64,
         parses: verdict.parses,
         completeness: verdict.completeness,
+        cut: cut_unread(tracks, &verdict.cut_inputs),
         overlay: verdict.overlay.filter(|_| forcing),
         audits: if forcing {
             reader_audits(verdict, image.0, image.1, image.2)
@@ -3548,6 +3587,7 @@ fn publication_json(gate: &GateRecord) -> Value {
         fields.push(("verify_parses", json_u64(gate.parses.0)));
         fields.push(("verify_reparsed", json_u64(gate.parses.1)));
         fields.push(("post_image_parses", completeness_json(gate.completeness)));
+        fields.extend(cut_unread_fields(gate.cut));
         let overlay = gate.overlay.map_or(Value::Null, |id| Value::Str(id.to_string()));
         fields.push(("overlay", overlay));
     }
@@ -3642,6 +3682,8 @@ fn judge_fields(judge: &judge::Counts) -> [(&'static str, Value); 14] {
             fields.push(("judge_parses", json_u64(pass.parses.0)));
             fields.push(("judge_reparsed", json_u64(pass.parses.1)));
             fields.push(("post_image_parses", completeness_json(pass.completeness)));
+            fields.push(("m4.rq.judge.blinded_by_cut", json_u64(pass.cut.blinded_by_cut)));
+            fields.extend(cut_unread_fields(pass.cut));
         }
         json_obj(fields)
     });
@@ -3858,6 +3900,20 @@ fn forced_summary_json(
                 ("movers", json_u64(rs.movers)),
                 ("publication_pins", json_u64(rs.publication.as_ref().map_or(0, |g| g.pins_added))),
                 ("post_image_parses", completeness_json(round_completeness(rs))),
+                ("judge_blinded", json_u64(rs.judge.as_ref().map_or(0, |j| j.blinded))),
+                ("judge_blinded_by_cut", json_u64(round_cut(rs).blinded_by_cut)),
+                (
+                    "judge_blinded_other",
+                    json_u64(
+                        rs.judge.as_ref().map_or(0, |j| j.blinded.saturating_sub(j.blinded_by_cut)),
+                    ),
+                ),
+                (
+                    "judge_unattributed",
+                    json_u64(rs.judge.as_ref().map_or(0, |j| j.unattributed.len() as u64)),
+                ),
+                ("cut_unread_files", json_u64(round_cut(rs).unread_files)),
+                ("cut_units_with_unread_files", json_u64(round_cut(rs).units_with_unread_files)),
             ])
         })
         .collect();
@@ -3899,6 +3955,17 @@ fn forced_summary_json(
     }
     unattributed.sort();
     unattributed.dedup();
+    // The judge's blinded and unattributed readers, and what cut parses hid,
+    // summed over the rounds.
+    let mut cut = CutCounts::default();
+    let (mut judge_blinded, mut judge_unattributed) = (0, 0);
+    for rs in rounds {
+        cut.add(round_cut(rs));
+        if let Some(judge) = &rs.judge {
+            judge_blinded += judge.blinded;
+            judge_unattributed += judge.unattributed.len() as u64;
+        }
+    }
     let mut ladder = [0, 0, step3.len() as u64];
     for rung in rungs.values() {
         ladder[usize::from(rung.step()) - 1] += 1;
@@ -3942,12 +4009,54 @@ fn forced_summary_json(
         ("readers_blamed_from_first_error", json_u64(readers_first_error)),
         ("readers_first_error_unplaced", json_u64(readers_unplaced)),
         ("post_image_parses", completeness_json(total_completeness(rounds))),
+        ("judge_blinded", json_u64(judge_blinded)),
+        ("judge_blinded_by_cut", json_u64(cut.blinded_by_cut)),
+        ("judge_blinded_other", json_u64(judge_blinded.saturating_sub(cut.blinded_by_cut))),
+        ("judge_unattributed", json_u64(judge_unattributed)),
+        ("cut_unread_files", json_u64(cut.unread_files)),
+        ("cut_units_with_unread_files", json_u64(cut.units_with_unread_files)),
+        ("rounds_to_quiescence", rounds_to_quiescence(rounds).map_or(Value::Null, json_u64)),
         ("shadow_declined_names", json_u64(first_forced.map_or(0, |f| f.shadow_declined_names))),
         (
             "shadow_declined_on_forced_using",
             json_u64(first_forced.map_or(0, |f| f.shadow_on_forced_using)),
         ),
     ])
+}
+
+/// WP-277: the round's [`CutCounts`]: its judge passes' and its publication
+/// gate's.
+fn round_cut(rs: &RoundSummary) -> CutCounts {
+    let mut out = CutCounts::default();
+    for pass in rs.judge.iter().flat_map(|j| &j.passes) {
+        out.add(pass.cut);
+    }
+    if let Some(gate) = &rs.publication {
+        out.add(gate.cut);
+    }
+    out
+}
+
+/// WP-277: a verify run's files not read because of a cut, as summary fields.
+fn cut_unread_fields(cut: CutCounts) -> [(&'static str, Value); 2] {
+    [
+        ("cut_unread_files", json_u64(cut.unread_files)),
+        ("cut_units_with_unread_files", json_u64(cut.units_with_unread_files)),
+    ]
+}
+
+/// WP-277: the rounds a run took to stop on its own: the round count when the
+/// last round stopped with nothing left to re-plan (`refusal_free`,
+/// `rq_unemitted`, `pin_none`, `stuck`, `residue`, `verify_rejected`);
+/// `None` when a limit or a failure stopped it (`max_rounds`, `max_pins`,
+/// `forced_cap`, `map_incomplete`, `fold_error`) or it ran no round.
+fn rounds_to_quiescence(rounds: &[RoundSummary]) -> Option<u64> {
+    let last = rounds.last()?;
+    matches!(
+        last.stop_reason.as_str(),
+        "refusal_free" | "rq_unemitted" | "pin_none" | "stuck" | "residue" | "verify_rejected"
+    )
+    .then_some(rounds.len() as u64)
 }
 
 /// WP-277: post-images by how complete their parse was, as Kiln reported it
@@ -4313,6 +4422,48 @@ mod tests {
 
     /// WP-266 review: each ordinary pin names every source that names it, in the
     /// order site, stringized split, judge pair; a pin none names is unattributed.
+    /// WP-277: a cut reader's unread files are the files its pre-image read
+    /// that its cut post-image parse did not; a reader not cut counts none.
+    #[test]
+    fn wp277_counts_the_files_a_cut_parse_did_not_read() {
+        let paths = |ps: &[&str]| ps.iter().map(|p| p.as_bytes().to_vec()).collect::<BTreeSet<_>>();
+        let mut cut_unit = track();
+        cut_unit.inputs = paths(&["a.cpp", "early.h", "late.h", "late2.h"]);
+        let mut whole = track();
+        whole.observer = content_digest(b"whole");
+        whole.inputs = paths(&["b.cpp", "early.h"]);
+        let mut read_all = track();
+        read_all.observer = content_digest(b"read_all");
+        read_all.inputs = paths(&["c.cpp"]);
+        let cut = BTreeMap::from([
+            (cut_unit.observer, paths(&["a.cpp", "early.h"])),
+            (read_all.observer, paths(&["c.cpp", "new.h"])),
+        ]);
+        let got = cut_unread(&[cut_unit, whole, read_all], &cut);
+        let want = CutCounts { blinded_by_cut: 0, unread_files: 2, units_with_unread_files: 1 };
+        assert_eq!(got, want);
+        assert_eq!(cut_unread(&[track()], &BTreeMap::new()), CutCounts::default());
+    }
+
+    /// WP-277: a run quiesces when its last round stopped with nothing left
+    /// to re-plan; a limit or a failure is no quiescence.
+    #[test]
+    fn wp277_rounds_to_quiescence_only_for_a_run_that_stopped_on_its_own() {
+        let run = |stops: &[&str]| {
+            let rounds = stops
+                .iter()
+                .map(|s| RoundSummary { stop_reason: (*s).to_owned(), ..RoundSummary::default() })
+                .collect::<Vec<_>>();
+            rounds_to_quiescence(&rounds)
+        };
+        assert_eq!(run(&["continue", "continue", "refusal_free"]), Some(3));
+        assert_eq!(run(&["pin_none"]), Some(1));
+        for stop in ["max_rounds", "forced_cap", "max_pins", "map_incomplete", "fold_error"] {
+            assert_eq!(run(&["continue", stop]), None, "{stop}");
+        }
+        assert_eq!(run(&[]), None);
+    }
+
     /// The judge-pair source has no end-to-end fixture today: the plan certifies
     /// guarded pairs, so no fixture's verify reports an ambiguity at one.
     #[test]
