@@ -221,10 +221,12 @@ reverted.
   kiln: stack exhausted during <phase>` line). The Kiln record that would
   replace it is the fatal's diagnostic id. Not fixed here.
 
-## STATUS (round-1 freeze fix, in progress)
+## STATUS (round-1 freeze fix)
 
 Base 68724192f9 (not run on the hub). Hub result at 314d2e4e6 (error limit 0):
 bar not met, round 1 froze three readers (`first_error_outside_forced_sites`).
+Fix done: code, tests and mutants below; the frozen head is in "STATUS (next
+head)".
 
 ### The read, checked against the code
 
@@ -259,7 +261,118 @@ the cause is different:
   test and the "nothing left" test read the ladder as it was before the gate.
 
 The ask stands as written (the behaviour it asks for is the fix); only the
-location differs.
+location differs. The miniature fixture (`SEQ_HEADER`, three readers)
+reproduced it on 68724192f9: round 1 refuted the kept `#define` site
+(blamed at its spelling), then took the second reader to step 3 and froze
+two readers with `first_error_outside_forced_sites`.
+
+### What changed
+
+- **(a) Blame reads every site the reader reads, by every place of error 0.**
+  Error 0's places are its spelling, then its macro expansion sites (Kiln's
+  `MacroChain::expansions`, innermost first, now carried end to end:
+  `MigrationDiagnostic::expansions`, the verify sidecar's third trailer,
+  `ErrorCaret::expansions`, an `expansion: true` point in the reader's
+  audit), then its caret. The first place a site holds blames it. Sites:
+  forced sites with an edit, forced sites kept as written (no candidate),
+  and now ordinary planned edits (`ReaderBlame::ordinary`; a hit pins the
+  edit's subjects, cause `verify_point`). The gate steps a blamed forced
+  site once per gate, from its rung BEFORE the gate (`publication::before`),
+  whichever readers blame it; a blamed site already at step 2 before the
+  gate is at step 3 and pins its edits' subjects.
+- **(b) No hit:** every forced site of the reader's files still above step 2
+  before the gate steps to 2 together (also when another reader of the same
+  gate stepped it first), with no freeze. A reader is frozen only with
+  nothing forced left in what it read: the unforced planner's own freeze.
+  A freeze while a forced site was left is counted in
+  `frozen_with_forced_left` (per round; should be 0).
+- **(c) Invariant, per round:** after the forced fold, the run folds again
+  with forcing off (`FoldOptions::forcing`, new; default the switch) at the
+  same pins, fallback set and holders, and the frozen readers less those
+  frozen with a forced site left. Printed per round as `unforced_plan
+  {stayers, s8_units}` (round record and `forced.rounds[]`, beside the
+  round's `stayers` and `s8_units`). When the forced plan's stayers or S8
+  units exceed it, the run stops before planning: stop reason
+  `forced_above_unforced`, a stderr line `round N: forced_above_unforced:
+  stayers A s8_units B (unforced C D)`, exit status FINDINGS,
+  `rounds_to_quiescence` null. Cost: one more fold per forced round.
+- **(d) field:** `forced.rounds[].refusals_by_rung`: the round's blocking
+  refusals (not `no_edit`) by `<rung>:<class>`, rung `at_step_2` (a site the
+  ladder holds at its own refusal: the unforced refusal), `at_step_1`,
+  `not_forced` (any other site: a class forcing never takes, or one it left
+  to the planner), `set_level` (a refusal of no site).
+- **Error-limit switch:** `SLIP_FORCE_ERROR_LIMIT=N` adds
+  `-ferror-limit=N` to every post-image parse of a forced run (`0`: no
+  limit, the 314d2e4e6 arm). Unset or empty: the command's own limit. No
+  effect without `SLIP_FORCE_PROPOSE`. A non-number panics (setup error).
+
+### (d) Why the set is REFUSED from round 2 on
+
+From code: the migration edit set is indivisible, so ANY blocking refusal
+refuses it, and a refused set takes refusal pins (`next_step`); the gate runs
+only on an accepted set at a stop. Round 1 was accepted with 0 refusals
+(every refusing site forced or kept). Between round 1 and round 2 the only
+inputs that changed were the ladder (1 site at step 2) and the 3 frozen
+readers: hub round 1 `pins_total`, `fallback_total` and the gate's
+`holders_added` were 0, `frozen_added` 3. So round 2's refusals are:
+
+- `macro_body` 1: the step-2 site's own refusal. That is the unforced
+  planner's behaviour at that site: the still-refusing floor (the class has
+  no candidate).
+- everything else (`shadow_declined` 45, `spell_rejected` 19, `found_split`
+  4, `stay_not_honoured` 2, `rq_unemitted` 128, `t2.declarative` 18,
+  `rq_contested` 1): artefacts of the freeze, by elimination. The 3 frozen
+  readers made their units S8 stayers (`s8_units` 120, stayers 487), and
+  requalification around those stayers refuses.
+
+The fixture shows the fixed shape: no freeze, and round 2 refused only by
+`at_step_2:macro_body` (asserted). On the hub, the next run decides it from
+`refusals_by_rung` (each class split `at_step_2:` / `not_forced:`), with
+`frozen_with_forced_left` 0 and `unforced_plan` per round; the per-round
+store files `pins-explain.<round>` and `stay-explain.<round>` name the sites
+and stayers.
+
+### Tests and mutants (this fix)
+
+New tests:
+
+- `publication::tests::wp277_readers_sharing_error_0_step_its_site_once_and_none_freezes`
+- `publication::tests::wp277_readers_with_no_hit_step_their_sites_together_without_a_freeze`
+- `publication::tests::wp277_error_0_in_an_ordinary_edit_pins_its_subjects`
+- `blame::tests::wp277_error_0_blames_at_an_expansion_site`
+- `blame::tests::wp277_error_0_in_an_ordinary_edit_blames_it`
+- `migrate_run::tests::wp277_a_forced_plan_above_the_unforced_plan_stops_the_run`
+- `verify_diagnostics::tests::wp277_the_sidecar_carries_the_expansions_and_reads_without_them`
+- slip_kiln `parse::tests::wp277_a_nested_macro_error_carries_its_expansion_sites`
+- slip_verify `run::migration::wp277_an_errors_expansion_sites_are_placed_with_it`
+- migrate_run `wp277_forced::wp277_readers_sharing_error_0_at_a_kept_macro_body_site_are_not_frozen`
+  (the round-1 fixture: no freeze in any round, the kept site refuted
+  once at step 2 and no step 3, all 3 readers `blamed_from: first_error`,
+  stayers and S8 units never above `unforced_plan`, round 2 refused only
+  `at_step_2:`)
+- migrate_run `wp277_forced::wp277_the_error_limit_switch_lifts_the_limit`
+  (`=0`: `cut_by_error_limit` 0 on the 24-pair fixture that the default
+  limit cuts; no effect without the switch)
+
+| Mutant | Test that fails |
+| --- | --- |
+| (a) `step` reads this gate's own steps first (the 314d2e4e6 gate) | `wp277_readers_sharing_error_0_step_its_site_once_and_none_freezes`, `wp277_readers_sharing_error_0_at_a_kept_macro_body_site_are_not_frozen` |
+| (a) ordinary edits not blamed | `wp277_error_0_in_an_ordinary_edit_blames_it`, `wp277_error_0_in_an_ordinary_edit_pins_its_subjects` |
+| (a) expansions left out of error 0's places | `wp277_error_0_blames_at_an_expansion_site` |
+| (a) Kiln's expansions not read | `wp277_a_nested_macro_error_carries_its_expansion_sites` |
+| (a) verify drops the expansions | `wp277_an_errors_expansion_sites_are_placed_with_it` |
+| (a) sidecar's third trailer not read | `wp277_the_sidecar_carries_the_expansions_and_reads_without_them`, `wp277_the_sidecar_carries_the_index_and_reads_old_sidecars` |
+| (b) revert counts only sites not yet stepped in this gate | `wp277_readers_with_no_hit_step_their_sites_together_without_a_freeze` |
+| (c) invariant never breaks | `wp277_a_forced_plan_above_the_unforced_plan_stops_the_run` |
+
+End to end, the old gate (both (a) and (b) mutants above) on the round-1
+fixture now stops in round 2: `round 2: forced_above_unforced: stayers 2
+s8_units 1 (unforced 0 0)`, one reader frozen. That is the (c) stop path
+in the run loop; it is shown by mutant, not by a permanent test (no correct
+gate breaks the invariant on a fixture).
+
+Behaviour change to note: a site blamed by several readers in one gate now
+steps once (one rung), not once per reader.
 
 ## STATUS (next head)
 
@@ -293,7 +406,7 @@ Per round: `forced.rounds[]`. Over the run: the same names on `forced`.
   when the last round stopped with nothing left to re-plan (`refusal_free`,
   `rq_unemitted`, `pin_none`, `stuck`, `residue`, `verify_rejected`); null
   when a limit or a failure stopped it (`max_rounds`, `max_pins`,
-  `forced_cap`, `map_incomplete`, `fold_error`). A run capped by
+  `forced_cap`, `map_incomplete`, `fold_error`, `forced_above_unforced`). A run capped by
   `SLIP_FORCE_REPIN_ROUNDS` reports null.
 - Also per verify run: each `judge_passes[]` entry carries
   `m4.rq.judge.blinded_by_cut`, `cut_unread_files` and

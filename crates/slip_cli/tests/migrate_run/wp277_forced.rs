@@ -721,6 +721,8 @@ fn seq_files() -> [(&'static str, &'static str); 4] {
 /// steps to its own refusal once: no reader is frozen in any round
 /// (`first_error_outside_forced_sites` was the round-1 freeze), and each
 /// round's plan keeps no more than the unforced plan at the same pins.
+/// Round 2's set is refused by the stepped site's own (unforced) refusal
+/// only (`refusals_by_rung`).
 #[test]
 fn wp277_readers_sharing_error_0_at_a_kept_macro_body_site_are_not_frozen() {
     let root = test_root("wp277-seq");
@@ -735,6 +737,14 @@ fn wp277_readers_sharing_error_0_at_a_kept_macro_body_site_are_not_frozen() {
     assert_eq!(get_u64(ladder, "step3"), Some(0), "{f:?}");
     let outcomes = get_field(first, "site_outcomes").unwrap();
     assert_eq!(get_u64(outcomes, "refuted"), Some(1), "{f:?}");
+    // (d): round 2's set is refused by the stepped site's own refusal only.
+    let Some(Value::Object(refusals)) =
+        rounds.get(1).and_then(|r| get_field(r, "refusals_by_rung"))
+    else {
+        panic!("{f:?}")
+    };
+    assert!(!refusals.is_empty(), "{f:?}");
+    assert!(refusals.iter().all(|(rung, _)| rung.starts_with("at_step_2:")), "{f:?}");
     for (i, round) in rounds.iter().enumerate() {
         let frozen = get_field(round, "frozen_readers").and_then(Value::as_array).unwrap();
         assert!(frozen.is_empty(), "round {}: {f:?}", i + 1);

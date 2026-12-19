@@ -567,6 +567,60 @@ fn ambiguity_notes_require_an_unchanged_primary_and_competing_declaration() {
     assert!(diagnose(edits(), legacy, vec![edited, outside]).is_empty());
 }
 
+/// WP-277 (a): an error's macro expansion sites reach the reader's error
+/// points, innermost first, each placed as its spelling and caret are: in
+/// the image (edited or kept) or unchanged; one with no place is dropped.
+#[test]
+fn wp277_an_errors_expansion_sites_are_placed_with_it() {
+    use slip_model::{DiagnosticPoint, MigrationDiagnostic};
+    use slip_verify::run::migration::CaretPlace;
+
+    let mut report = Report::new(header(vec![], 2), &Declared::none());
+    report.enable_migration_verdicts();
+    report.overlay(
+        IMAGE,
+        &Overlay {
+            edits: d(0xaa),
+            files: vec![OverlayFile {
+                path: FILE.to_vec(),
+                pre: Content { size: 10, content: CONTENT },
+                post: Content { size: 11, content: d(0xcd) },
+                spans: vec![OverlaySpan { pre_lo: 4, pre_hi: 5, post_lo: 4, post_hi: 6 }],
+            }],
+            spellings: vec![],
+            spelling_roles: vec![],
+            heads: vec![],
+            residue: vec![],
+        },
+    );
+    let mut failed = unparsed_shard(1, Status::Diagnosed, "macro body");
+    let external = FileRef { path: b"/s/dep.h".to_vec(), size: 10, content: d(22) };
+    let mut pre = failed.clone();
+    pre.inputs = Some(vec![external.clone()]);
+    failed.inputs =
+        Some(vec![external, FileRef { path: FILE.to_vec(), size: 11, content: d(0xcd) }]);
+    failed.binding.as_mut().unwrap().overlay = Some(IMAGE);
+    failed.outcome.errors = 1;
+    report.add_at(0, &failed.observer, MAIN, Some(&failed), MAP_OK);
+    add_parse(&mut report, 1, verified(2));
+    let point = |input, offset| DiagnosticPoint { input, offset };
+    let mut error = MigrationDiagnostic::written_at(point(1, 8), vec![]);
+    error.index = Some(0);
+    error.expansions = vec![point(1, 5), point(0, 3), point(7, 1), point(1, 8)];
+    report.migration_diagnostics(0, &failed, Some(&pre), &[error]);
+    let points = report.migration_error_points();
+    let carets = points.values().next().expect("the reader's error points");
+    assert_eq!(
+        carets[0].expansions,
+        [
+            CaretPlace::Image(0, 5),
+            CaretPlace::Unchanged(b"/s/dep.h".to_vec(), 3),
+            CaretPlace::Image(0, 8),
+        ]
+    );
+    assert_eq!(carets[0].caret, Some(CaretPlace::Image(0, 8)));
+}
+
 #[test]
 fn a_fresh_parse_is_required_for_every_reader_of_the_refolded_file() {
     let mut first = report(false, false);

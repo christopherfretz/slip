@@ -2084,6 +2084,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// WP-277 (a): an error spelled in a macro body reached through another
+    /// macro carries Kiln's expansion sites, innermost first: the inner
+    /// macro's use in the outer `#define`, then the outer use (the caret).
+    #[test]
+    fn wp277_a_nested_macro_error_carries_its_expansion_sites() {
+        let dir = test_dir("wp277-nested-macro");
+        let source = "namespace moved { template <class T> struct MappingTraits; }\n\
+                      #define INNER(Type) namespace llvm { namespace yaml { \\\n\
+                      template <> struct MappingTraits<Type> {}; } }\n\
+                      #define OUTER(Type) INNER(Type)\n\
+                      struct S {};\n\
+                      OUTER(S)\n";
+        std::fs::write(dir.join("main.cpp"), source).unwrap();
+        let obs = test_observer(&dir, &["c++", "-std=c++17", "main.cpp"]);
+        let mut all = MigrationDiagnostics::default();
+        let (shard, _) = super::parse_with_migration_diagnostics(
+            &obs,
+            Phase::Verify,
+            0,
+            ParseOptions::default(),
+            |_| (),
+            Some(&mut all),
+        )
+        .unwrap();
+        let out = &all.points;
+        assert_eq!(shard.outcome.status, Status::Diagnosed, "{}", shard.outcome.message);
+        let at = |needle: &str| u32::try_from(source.find(needle).unwrap()).unwrap();
+        assert_eq!(out[0].primary.offset, at("OUTER(S)"));
+        assert_eq!(out[0].spelling.map(|p| p.offset), Some(at("MappingTraits<Type>")));
+        let expansions: Vec<u32> = out[0].expansions.iter().map(|p| p.offset).collect();
+        assert_eq!(expansions, [at("INNER(Type)\n"), at("OUTER(S)")], "{:?}", out[0]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // spec/model.md §8.4 "Inputs" (WP-066): two buffers of one real path
     // that differ are `Err`; the same bytes twice are one entry. A file
     // cannot be made to change between two reads of one parse from
