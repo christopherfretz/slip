@@ -519,6 +519,37 @@ in `crates/slip_cli/tests/wrong-images/gstr-any/`:
 | Rule mutant: marks compared as sets, not as sequences | a wrong image with two swapped marked names must stay `changed` |
 | Rule mutant: a claim that fails in the pre parse only is taken as holding | `changed` |
 
+### 4.8 Corrections and the owner's amendment (WP-285)
+
+They win over the text of sections 4.1 to 4.7; `spec/verify.md` §4 step 2r, §4.4, §7.4
+and §8, and `m4-trusted-base-gaps.md` §5.1, are the rules as built.
+
+- C1: "only the gate sites change" is false. `relaxed_active_for` gates the whole
+  `RelaxedContext`, which carried `has_namespace_rule: true` whatever the declaration,
+  and with it WP-345's discharge of failed attempts. The context now carries the
+  declaration's own `has_namespace_rule`, and the discharge runs only under a namespace
+  rule: without one every unmatched attempt stays a `derived_changed` finding, as with no
+  context. The set arm's `!has_namespace_rule` check is live again (a context without a
+  namespace rule now exists). Must-fail test: a rename, a changed string literal and a
+  one-sided failed deduction attempt whose holder is equal in the same observer give
+  `derived_changed`.
+- C2: without a namespace rule each mark is exactly the name on both sides. The post
+  side read the spelling check's `held`, which accepts any answering name that ends at the
+  range's end, so a hand-built edit set could put a prefix (a qualifier, `struct`) into
+  the literal; the pre side read the whole written range, qualifier included. Both now also
+  need every name Kiln records that answers the range to start at its start
+  (`spelling::exact_name_claims`). Under a namespace rule nothing changes: the qualifier
+  is the rule's mapping.
+- C3 (as amended by the owner: strict is retired, there is no `--require strict`):
+  without a namespace rule, an observer in which step 2r accepted a changed string literal
+  is accepted **by outcome** with the reason `strings_changed` (n: the literals), never
+  strict, and the run's strict verdict is not `verified`; the run is accepted by outcome.
+  Every changed literal is listed in the report and by `slip rename` and `slip check`. The
+  reason: a stringized name can be read at run time
+  (`#define REG(fn) (fn, register_fn(#fn, &fn))` and later `lookup("old_name")`), which no
+  comparison sees. Under a namespace rule nothing changes: the migration's tiers and
+  reports are byte-identical.
+
 ## 5. C. Declared behaviour changes and derived keys
 
 ### 5.1 The counterexample the sentence protects against

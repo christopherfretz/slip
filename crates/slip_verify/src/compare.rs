@@ -322,6 +322,8 @@ pub struct RelaxedContext<'a> {
     /// alternate for k" holds even if a pre-image carries alternates).
     pub pre_alternates: &'a [Alternate],
     /// Whether `Declared.rules` contains at least one namespace rule (§5.1).
+    /// Without one, no set site passes and no failed attempt is discharged
+    /// (§4 step 3): string sites alone are compared relaxed (WP-285).
     pub has_namespace_rule: bool,
     /// Whether a namespace rule was used in this observer (`rule_use` count > 0; §3.3).
     pub namespace_rule_used: bool,
@@ -1048,10 +1050,10 @@ fn site_passes(
             }
             Some(SitePass::Changed(flags))
         }
+        // G-str holds for any edit with a claim on the edited name, with or
+        // without a namespace rule (`m4-trusted-base-gaps.md` §4.2, §5.1;
+        // WP-285): no step of its argument reads a rule.
         SiteKind::String => {
-            if !cx.has_namespace_rule {
-                return None;
-            }
             if pre_s.marks.is_empty() || pre_s.marks != post_s.marks {
                 return None;
             }
@@ -1398,6 +1400,11 @@ fn compare_derived(
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
     let mut operands_one_sided = 0u64;
+    // WP-345's discharge of a failed attempt through the selection it fed
+    // is decided only under a namespace rule (WP-285): without one, a
+    // relaxed context compares string sites alone, and every unmatched
+    // attempt stays a finding, as with no context.
+    let discharge = relaxed.is_some_and(|cx| cx.has_namespace_rule);
     for &(key, pk, qk) in derived {
         // An indeterminate unit on either side, also on one side only.
         if pk.iter().chain(qk).any(|o| o.indeterminate) {
@@ -1418,7 +1425,7 @@ fn compare_derived(
                 }
                 // A failed attempt that differs: decided once every key
                 // is compared, through the selection it fed (WP-345).
-                if relaxed.is_some() && pk.iter().chain(qk).any(|o| o.substitution_attempt) {
+                if discharge && pk.iter().chain(qk).any(|o| o.substitution_attempt) {
                     attempts.push(key);
                     continue;
                 }
@@ -1431,7 +1438,7 @@ fn compare_derived(
             _ if pk.iter().any(|o| o.substitution_attempt && r.contains(&o.digest))
                 || qk.iter().any(|o| o.substitution_attempt && a.contains(&o.digest)) =>
             {
-                if relaxed.is_some() {
+                if discharge {
                     attempts.push(key);
                 } else {
                     findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));

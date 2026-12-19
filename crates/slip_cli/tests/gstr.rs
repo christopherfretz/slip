@@ -4112,3 +4112,96 @@ mod proc;
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+// ===========================================================================
+// WP-285 C2: without a namespace rule each mark is exactly the name, on both
+// sides. A hand-built edit set whose spelled piece (post) or edited range
+// (pre) also holds a qualifier or an elaborated-type keyword keeps the claim
+// from holding: the holder is `changed`. Each wrong image has its right twin.
+// ===========================================================================
+
+/// A rename of the entity `kind` named `from` at the root to `to`, as the
+/// declaration states it (post name to pre name), and no namespace rule.
+fn wp285_rename_declared(kind: KeyKind, from: &str, to: &str) -> Declared {
+    let rule = Rule {
+        parent: Parent::Root,
+        kind,
+        name: Name::Identifier(to.as_bytes().to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(from.as_bytes().to_vec()),
+    };
+    Declared::new(vec![rule], vec![], vec![], vec![]).unwrap()
+}
+
+/// Verifies the overlay of `edits` on `a.cpp` of `fx` under `declared`.
+fn wp285_verify(
+    fx: &Fx,
+    o: &Observer,
+    key: Digest,
+    edits: Vec<(&str, usize, Vec<TestPiece>)>,
+    declared: Declared,
+) -> Shard {
+    let (ov, ov_id) = fx.build_overlay(&[("a.cpp", edits)], vec![key]);
+    assert!(!markable_edits_from_overlay(&ov).is_empty(), "the overlay has a markable span");
+    fx.verify_overlay(o, ov_id, &ov, declared).0
+}
+
+const WP285_ASSERT: &str = "\
+void fail(const char*);
+#define ASSERT(x) ((x) ? (void)0 : fail(#x))
+";
+
+#[test]
+fn wp285_c2_a_qualifier_in_the_post_mark_is_changed() {
+    let src = format!("{WP285_ASSERT}int zz();\nvoid check() {{ ASSERT(zz() == 0); }}\n");
+    let fx = Fx::new("wp285-c2-post-qualifier", &[("a.cpp", &src)]);
+    let o = fx.observer("a.cpp", &[], 0);
+    fx.map_and_publish(&o);
+    let key = fx.pre_key(&o, "zz()");
+    let decl = || wp285_rename_declared(KeyKind::Function, "zz", "yy");
+    let right = wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
+    assert_verified_with_strings("post-qualifier right", &right);
+    let wrong =
+        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "::yy"))], decl());
+    assert_mismatch_changed("post-qualifier wrong", &wrong);
+}
+
+#[test]
+fn wp285_c2_a_qualifier_in_the_pre_mark_is_changed() {
+    let src = format!("{WP285_ASSERT}int zz();\nvoid check() {{ ASSERT(::zz() == 0); }}\n");
+    let fx = Fx::new("wp285-c2-pre-qualifier", &[("a.cpp", &src)]);
+    let o = fx.observer("a.cpp", &[], 0);
+    fx.map_and_publish(&o);
+    let key = fx.pre_key(&o, "zz()");
+    let decl = || wp285_rename_declared(KeyKind::Function, "zz", "yy");
+    // The right twin keeps the qualifier outside the mark: `::yy() == 0`.
+    let right = wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
+    assert_verified_with_strings("pre-qualifier right", &right);
+    // The wrong image drops it with the edit: `yy() == 0`.
+    let wrong =
+        wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("::zz", 0, spelled(0, "yy"))], decl());
+    assert_mismatch_changed("pre-qualifier wrong", &wrong);
+}
+
+#[test]
+fn wp285_c2_an_elaborated_keyword_in_the_post_mark_is_changed() {
+    let src = format!(
+        "{WP285_ASSERT}struct zz {{ int a; }};\nvoid check() {{ ASSERT(sizeof(zz) == 4); }}\n"
+    );
+    let fx = Fx::new("wp285-c2-post-struct", &[("a.cpp", &src)]);
+    let o = fx.observer("a.cpp", &[], 0);
+    fx.map_and_publish(&o);
+    let key = fx.pre_key(&o, "zz");
+    let decl = || wp285_rename_declared(KeyKind::Class, "zz", "yy");
+    let right = wp285_verify(&fx, &o, key, vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "yy"))], decl());
+    assert_verified_with_strings("post-struct right", &right);
+    let wrong = wp285_verify(
+        &fx,
+        &o,
+        key,
+        vec![("zz", 0, lit("yy")), ("zz", 1, spelled(0, "struct yy"))],
+        decl(),
+    );
+    assert_mismatch_changed("post-struct wrong", &wrong);
+}

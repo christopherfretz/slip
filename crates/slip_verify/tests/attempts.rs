@@ -622,3 +622,74 @@ fn wp391_an_outer_attempt_on_both_sides_is_decided_as_an_attempt() {
     assert!(c.findings.is_empty(), "{:?}", c.findings);
     assert_eq!(c.relaxed_stats.attempts_accepted, 2);
 }
+
+/// WP-285 C1: without a namespace rule step 2r compares string sites
+/// alone. A rename whose observer has a changed string literal (accepted
+/// by G-str) and a one-sided failed attempt whose holder is the same in
+/// both images: with a namespace rule the attempt is discharged through
+/// the holder; without one it stays a `derived_changed` finding, as with
+/// no context (`spec/verify.md` §4 step 2r, step 3).
+#[test]
+fn wp285_without_a_namespace_rule_no_attempt_is_discharged() {
+    const HOLDER: u8 = 0x20;
+    let pre_d =
+        group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5), unit(HOLDER, 9)]);
+    let post_d =
+        group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 6), unit(HOLDER, 9)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![]);
+    let caller = |strict, payload| RelaxedUnit {
+        class: GroupClass::Declared,
+        key: d(CALLER),
+        digest: d(strict),
+        relaxed: d(7),
+        frame: d(8),
+        sites: vec![RelaxedSite {
+            kind: SiteKind::String,
+            payload: d(payload),
+            keep: false,
+            rows: 0,
+            hider: false,
+            clear: false,
+            hider_refs: vec![],
+            elems: vec![],
+            main: true,
+            marks: vec![0],
+        }],
+        name: "caller()".into(),
+    };
+    let feeds = [feed(ATTEMPT, 2, Ok(vec![HOLDER]))];
+    let pre = [caller(5, 3)];
+    let post = [caller(6, 4)];
+    let compare = |has_namespace_rule: bool| {
+        let cx = RelaxedContext {
+            pre: &pre,
+            post: &post,
+            pre_alternates: &[],
+            has_namespace_rule,
+            namespace_rule_used: has_namespace_rule,
+            closed_world: None,
+            claim_holds: &|claim| claim == 0,
+            pre_attempts: &feeds,
+            post_attempts: &[],
+        };
+        compare_groups_relaxed(
+            &[&pre_d, &pre_v],
+            &[&post_d, &post_v],
+            &Exemptions::none(),
+            Some(&cx),
+        )
+        .expect("comparison")
+    };
+    let with = compare(true);
+    assert!(with.findings.is_empty(), "{:?}", with.findings);
+    assert_eq!(with.relaxed_stats.attempts_accepted, 1);
+    let without = compare(false);
+    // The string site is still accepted (G-str holds without a rule) ...
+    assert_eq!(without.accepted.len(), 1, "{:?}", without.findings);
+    assert_eq!(without.accepted[0].strings, 1);
+    // ... but the attempt is not discharged.
+    assert_eq!(without.findings.len(), 1, "{:?}", without.findings);
+    assert!(attempt_finding(&without), "{:?}", without.findings);
+    assert_eq!(without.relaxed_stats.attempts_accepted, 0);
+}

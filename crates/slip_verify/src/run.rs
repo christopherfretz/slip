@@ -1132,6 +1132,11 @@ pub struct Report {
     /// The notes `strings_changed` of the `verified` and `mismatch` shards
     /// (`Accepted` entries with `strings > 0`), by key.
     strings: BTreeMap<Digest, StringGroup>,
+    /// Without a namespace rule, the `verified` and `mismatch` observers in
+    /// which step 2r accepted a changed string literal, by plan position:
+    /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
+    /// at best, never strict (§7.4 `strings_changed`, WP-285).
+    strings_by_outcome: BTreeMap<u64, u64>,
     /// Section 33's fold (WP-118).
     rebuilt: RebuiltFold,
     /// Section 23's fold (WP-143 Item 5): per rule, `(references, observers)`
@@ -1272,6 +1277,7 @@ impl Report {
             pattern_residue: OnceCell::new(),
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
+            strings_by_outcome: BTreeMap::new(),
             identities: None,
             rebuilt,
             surplus: BTreeMap::new(),
@@ -1965,16 +1971,12 @@ impl Report {
         }
         let any_changed = relaxed.iter().any(|a| !a.changed.is_empty());
         let any_strings = relaxed.iter().any(|a| a.strings > 0);
-        if !self.relaxed_fold.has_namespace_rule {
-            if any_strings {
-                return Err("the shard's relaxed section has strings > 0 and the declaration has \
-                     no namespace rule"
-                    .to_owned());
-            }
-            return Err(
-                "the shard has a relaxed section and the declaration has no namespace rule"
-                    .to_owned(),
-            );
+        // G-str needs no namespace rule (WP-285); G-pat's changed set sites
+        // do, and a used one.
+        if any_changed && !self.relaxed_fold.has_namespace_rule {
+            return Err("the shard's relaxed section has changed set sites and the declaration \
+                 has no namespace rule"
+                .to_owned());
         }
         if any_changed {
             let ns_used = s.rule_use.as_ref().is_some_and(|ru| {
@@ -2193,6 +2195,23 @@ impl Report {
         } else {
             judged.state
         };
+        // §7.4 `strings_changed` (WP-285): without a namespace rule a
+        // changed string literal step 2r accepted is a change of bytes a
+        // program can read at run time, which no comparison sees. The
+        // observer is never strict, and the run's strict verdict not
+        // `verified`.
+        if !self.relaxed_fold.has_namespace_rule
+            && matches!(state, State::Verified | State::Mismatch)
+        {
+            let n = ours
+                .and_then(|s| s.relaxed.as_deref())
+                .unwrap_or_default()
+                .iter()
+                .fold(0u64, |n, a| n.saturating_add(a.strings));
+            if n > 0 {
+                self.strings_by_outcome.insert(index, n);
+            }
+        }
         if state == State::Mismatch && self.rebuilt.hints.values().any(|p| p.contains_key(&index)) {
             self.rebuilt.mismatch.insert(index);
         }
@@ -2925,7 +2944,10 @@ impl Report {
     }
 
     fn verdict_with_gate(&self, run_wide_failure: bool) -> RunVerdict {
-        let states = if self.any_bad || !self.pattern_residue().is_empty() {
+        let states = if self.any_bad
+            || !self.pattern_residue().is_empty()
+            || !self.strings_by_outcome.is_empty()
+        {
             RunVerdict::NotVerified
         } else if self.selected > 0 && self.all_good {
             RunVerdict::Verified
@@ -4246,6 +4268,16 @@ impl Report {
         if names.len() > TEXT_MAX {
             let _ = writeln!(out, "note: {} more (see the report)", names.len() - TEXT_MAX);
         }
+    }
+
+    /// The `strings_changed` lines of a transform's output (`spec/edits.md`
+    /// §10.5, WP-285): [`Report::strings_text`]'s lines, every changed
+    /// string literal's key with its file, name and count; empty when the
+    /// run changed none.
+    pub fn strings_lines(&self) -> String {
+        let mut out = String::new();
+        self.strings_text(&mut out);
+        out
     }
 
     /// The lines of §7.1 `strings_changed` (`m4-trusted-base-gaps.md` §4.3,
