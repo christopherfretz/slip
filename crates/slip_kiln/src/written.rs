@@ -64,7 +64,7 @@
 //! **origin** of a template's pattern is the template ([`origin`]).
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::Unit;
 use crate::kiln::ast::decl::{DeclKind, FriendKind, FriendTarget};
@@ -73,9 +73,11 @@ use crate::kiln::ast::ids::TemplateNameId;
 use crate::kiln::ast::names::{DeclNameKind as NameKind, DeclNameView};
 use crate::kiln::ast::templates::SpecKind;
 use crate::kiln::ast::types::{Nns, TemplateName, TypeView};
+/// The id of an entry in `Ast::written_refs`.
+pub use crate::kiln::ast::written_refs::WrittenRefId;
 use crate::kiln::ast::written_refs::{
     QualLink, REF_BUILTIN, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefUdirPath,
-    UdirPath, WrittenRef as Entry, WrittenRefId, WrittenRefs,
+    UdirPath, WrittenRef as Entry, WrittenRefs,
 };
 use crate::kiln::ast::{Ast, DeclId, QualType};
 use crate::kiln::lex::{LexMode, LexOptions, Lexer, Punct, TokKind};
@@ -185,19 +187,17 @@ impl WrittenRef {
 }
 
 /// A written name without a referent: a dependent name of a template
-/// pattern (`REF_DEPENDENT`, Kiln `kiln_ast/src/written_refs.rs:138`) or
-/// a name whose lookup or overload resolution failed (`REF_UNRESOLVED`,
-/// `:140`).
+/// pattern (`REF_DEPENDENT`, Kiln `kiln_ast/src/written_refs.rs`) or a name
+/// whose lookup or overload resolution failed (`REF_UNRESOLVED`).
 ///
-/// The declarations found for it at the template's definition (the
-/// overload set of an unqualified dependent call, `spec/edits.md` §9.4
-/// row 1) are **not** available at this pin: Kiln's entry has no entity
-/// and links no overload set, whether one overload is visible or several,
-/// and in the current instantiation too (`this->a(t)`, `C::a(t)`). WP-073
-/// needs that set from Kiln: a finding for Kiln (the found set of each
-/// dependent entry).
+/// [`DependentName::entry`] is the [`WrittenRefId`] in `Ast::written_refs`,
+/// through which callers read Kiln's definition-time lookup set
+/// (`WrittenRefs::found_at_definition`, `spec/edits.md` §9.4 row 1) and
+/// entry flags (`REF_DEPENDENT_CALL`, qualifier link).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DependentName {
+    /// Its entry in `Ast::written_refs`.
+    pub entry: WrittenRefId,
     /// The syntactic role.
     pub role: Role,
     /// The span of the name alone, as for [`WrittenRef::name`].
@@ -428,14 +428,14 @@ impl DetailedRef {
 /// "Order independence"). A span absent from the map has no row: no
 /// instantiation this unit made resolved it, or the table has no row for
 /// its shape. Empty when the unit was parsed without `written`.
-pub fn instances(unit: &Unit<'_>) -> std::collections::HashMap<Span, Vec<Instance>> {
+pub fn instances(unit: &Unit<'_>) -> HashMap<Span, Vec<Instance>> {
     let ast = unit.ast();
     instances_of(&ast.written_refs, left_out, |spec, at| in_template_head(ast, spec, at))
 }
 
 /// Like [`instances`], but includes `Role::Operator` and `Role::UdSuffix`
 /// dependent entries (`docs/wp/WP-176.md` decision 1).
-pub fn all_instances(unit: &Unit<'_>) -> std::collections::HashMap<Span, Vec<Instance>> {
+pub fn all_instances(unit: &Unit<'_>) -> HashMap<Span, Vec<Instance>> {
     let ast = unit.ast();
     instances_of(&ast.written_refs, |_| false, |spec, at| in_template_head(ast, spec, at))
 }
@@ -463,8 +463,8 @@ fn instances_of(
     table: &WrittenRefs,
     skip: impl Fn(Role) -> bool,
     head: impl Fn(DeclId, Span) -> bool,
-) -> std::collections::HashMap<Span, Vec<Instance>> {
-    let mut out: std::collections::HashMap<Span, Vec<Instance>> = std::collections::HashMap::new();
+) -> HashMap<Span, Vec<Instance>> {
+    let mut out: HashMap<Span, Vec<Instance>> = HashMap::new();
     for (_, r) in table.specs() {
         let e = table.get(r.entry);
         if e.entity.is_some() || skip(e.role) || head(r.spec, e.range) {
@@ -929,9 +929,9 @@ fn dependents_of(table: &WrittenRefs) -> Vec<DependentName> {
 /// The entries of `table` without a referent, excluding roles for which `skip`
 /// returns true, deduplicated, in the table's order.
 fn dependents_of_filtered(table: &WrittenRefs, skip: impl Fn(Role) -> bool) -> Vec<DependentName> {
-    let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for (_, e) in table.iter() {
+    let mut seen: HashMap<(Role, (u32, u32), bool), usize> = HashMap::new();
+    let mut out: Vec<DependentName> = Vec::new();
+    for (id, e) in table.iter() {
         if e.entity.is_some() || skip(e.role) {
             continue;
         }
@@ -946,10 +946,23 @@ fn dependents_of_filtered(table: &WrittenRefs, skip: impl Fn(Role) -> bool) -> V
         // unmapped flag): classify as `unresolved: true`, never silently treat
         // as a normal dependent name or crash.
         let unresolved = (e.flags & REF_UNRESOLVED != 0) || (e.flags & REF_DEPENDENT == 0);
-        if !seen.insert((e.role, span_key(e.range), unresolved)) {
+        let key = (e.role, span_key(e.range), unresolved);
+        if let Some(&idx) = seen.get(&key) {
+            if table.found_at_definition(out[idx].entry).is_none()
+                && table.found_at_definition(id).is_some()
+            {
+                out[idx].entry = id;
+            }
             continue;
         }
-        out.push(DependentName { role: e.role, name: e.range, enclosing: e.enclosing, unresolved });
+        seen.insert(key, out.len());
+        out.push(DependentName {
+            entry: id,
+            role: e.role,
+            name: e.range,
+            enclosing: e.enclosing,
+            unresolved,
+        });
     }
     out
 }
@@ -1491,5 +1504,30 @@ mod tests {
             [(20, Role::Expr, true), (30, Role::Operator, true), (40, Role::Expr, true)]
         );
         assert!(!left_out(Role::Label));
+    }
+
+    // Deduplication in `dependents_of_filtered`: when two dependent entries
+    // share `(role, span, unresolved)` and only the later entry carries a
+    // `found_at_definition` set, the kept entry upgrades to the one with it.
+    #[test]
+    fn dependents_of_upgrades_duplicate_entry_to_one_with_found_at_definition() {
+        use kiln_ast::written_refs::FoundDecl;
+
+        let mut t = WrittenRefs::default();
+        t.set_on(true);
+        let first = t.push(entry(10, None, Role::Expr, RefQualifier::NONE)).expect("first");
+        let second = t.push(entry(10, None, Role::Expr, RefQualifier::NONE)).expect("second");
+        let set = t.intern_found(
+            &[FoundDecl { decl: DeclId::new(1), found: DeclId::new(1) }],
+            RefLookup::Unqualified,
+            0,
+        );
+        t.set_found(second, set);
+        assert!(t.found_at_definition(first).is_none());
+        assert!(t.found_at_definition(second).is_some());
+
+        let deps = dependents_of(&t);
+        assert_eq!(deps.len(), 1);
+        assert_eq!(deps[0].entry, second);
     }
 }

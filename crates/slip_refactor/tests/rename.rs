@@ -93,7 +93,7 @@ fn read_case(dir: &Path) -> Case {
         .unwrap_or_else(|e| panic!("{name}: test.txt: {e}"));
     let (mut target, mut kind, mut new_name, mut args, mut spec) =
         (None, None, None, Vec::new(), 0);
-    // The request's default (`leave`) unless the case names one.
+    // The request's default (`offer`) unless the case names one.
     let mut dependent = Dependent::default();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         let (k, v) = line.split_once(':').unwrap_or_else(|| panic!("{name}: bad line {line:?}"));
@@ -3545,6 +3545,8 @@ fn wp139_directories_decided_by_row_2() {
             || case.kind != TargetKind::Function
             || !case.args.is_empty()
             || case.dependent != Dependent::Offer
+            || !case.name.starts_with("s9_4-")
+            || case.name.starts_with("s9_4-row1-")
         {
             continue;
         }
@@ -3567,8 +3569,26 @@ fn wp139_directories_decided_by_row_2() {
         if !r.refusals.is_empty() {
             continue;
         }
-        if r.instances.iter().any(|i| i.starts_with("edited ")) {
-            assert!(holder_differs(&r), "{n}: {r:?}");
+        let holder_expected_to_differ = matches!(
+            case.name.as_str(),
+            "s9_4-dependent-call-all-subjects"
+                | "s9_4-dependent-call-holder-without-key"
+                // Keeping `f(x)` (because `n::t(q::Q())` binds `q::f` by ADL)
+                // removes `n::f` from `n::t`'s definition-time lookup set, so
+                // `n::t`'s pattern genuinely changes.
+                | "s9_4-dependent-call-adl-finds-another"
+        );
+        if r.instances.iter().any(|i| i.starts_with("edited ")) || holder_expected_to_differ {
+            if case.name == "s9_4-dependent-call-holder-without-key" {
+                assert!(
+                    r.refusals.is_empty()
+                        && r.exempt == 0
+                        && r.differences.iter().any(|d| d.contains("<static_assert>")),
+                    "{n}: {r:?}"
+                );
+            } else {
+                assert!(holder_differs(&r), "{n}: {r:?}");
+            }
             edited.push(case.name);
         } else {
             assert!(r.differences.is_empty(), "{n}: {r:?}");
@@ -3753,21 +3773,19 @@ fn wp139_second_review_other_observer_is_not_verified_wp154() {
     }
 }
 
-/// The default, `dependent: leave` (the second review): row 2 is not
-/// read, the dependent name is `unresolved` (residue `dependent`), no
-/// instance is recorded, and only the member's declaration is edited.
-/// With `n::S<int>`, whose base declares an `f`, the post-image's `t.f()`
-/// binds `Base::f`: the instantiation differs, so the run is not
-/// verified (loud), as before this package.
+/// The default is `dependent: offer` (`spec/edits.md` §3, §9.4), which
+/// proposes the dependent edit and records the instance; explicit
+/// `dependent: leave` leaves the dependent name `unresolved` (residue
+/// `dependent`) with no instance and only edits the member's declaration.
 #[test]
-fn wp139_default_leaves_a_dependent_name_unresolved() {
-    assert_eq!(Dependent::default(), Dependent::Leave);
+fn wp139_default_offers_and_leave_keeps_dependent_name_unresolved() {
+    assert_eq!(Dependent::default(), Dependent::Offer);
     let text = format!(
         "{WP139_CLASSES}template <class T> int call(T t) {{ return t.f(); }}\nint u() {{ return call(n::S<int>()); }}\n"
     );
     let files: [(&str, &[u8]); 1] = [("main.cpp", text.as_bytes())];
-    let r = end_to_end_with(
-        "wp139-leave",
+    let offered = end_to_end_with(
+        "wp139-default-offer",
         &files,
         &["main.cpp"],
         &["n", "S", "f"],
@@ -3776,10 +3794,24 @@ fn wp139_default_leaves_a_dependent_name_unresolved() {
         "c++20",
         &right,
     );
-    assert!(r.refusals.is_empty() && r.exempt == 0, "{r:?}");
-    assert_eq!((r.edits.len(), r.unresolved), (1, 1), "{r:?}");
-    assert!(r.instances.is_empty(), "{r:?}");
-    assert!(r.differences.iter().any(|d| d.contains("call")), "{r:?}");
+    assert!(offered.refusals.is_empty() && offered.exempt == 0, "{offered:?}");
+    assert_eq!((offered.edits.len(), offered.unresolved), (2, 0), "{offered:?}");
+    assert!(offered.instances.iter().any(|i| i.starts_with("edited ")), "{offered:?}");
+
+    let left = end_to_end_with(
+        "wp139-leave",
+        &files,
+        &["main.cpp"],
+        &["n", "S", "f"],
+        "h",
+        Dependent::Leave,
+        "c++20",
+        &right,
+    );
+    assert!(left.refusals.is_empty() && left.exempt == 0, "{left:?}");
+    assert_eq!((left.edits.len(), left.unresolved), (1, 1), "{left:?}");
+    assert!(left.instances.is_empty(), "{left:?}");
+    assert!(left.differences.iter().any(|d| d.contains("call")), "{left:?}");
 }
 
 /// The second review's S2 (R2): a row with no entity is no evidence
@@ -4919,6 +4951,121 @@ fn wp149_unserved_roles_refused_naming_role_and_place() {
             set.reports
         );
     }
+}
+
+/// §9.4 row 1 (unqualified dependent call with no instantiation rows):
+/// - all definition-time candidates are subjects and no enclosing scope captures
+///   `new_name` -> `replace` (literal, no instances);
+/// - enclosing scope already declares `new_name` -> `refuse(captured_at_instance)`
+///   with a `note` naming the template and capturing declaration;
+/// - under `dependent: refuse` with no instantiation -> `unresolved`;
+/// - dependent base on the enclosing class (with a dependent using-declarator)
+///   -> `unresolved`;
+/// - empty definition-time lookup (pure ADL, uninstantiated) -> `unresolved`.
+#[test]
+fn s9_4_row1_definition_time_dependent_calls() {
+    // 1. Uninstantiated class-template constructor calling renamed function
+    //    unqualified with a dependent argument: replaced under default `offer`,
+    //    left `unresolved` under `refuse`.
+    let ctor_src = b"namespace n {\n\
+        unsigned compute(unsigned x) { return x + 1; }\n\
+        template <class T>\n\
+        struct Box {\n\
+            unsigned cap;\n\
+            explicit Box(T x) : cap(compute(x)) {}\n\
+        };\n\
+    }\n";
+    let offered = end_to_end_with(
+        "row1-ctor-offer",
+        &[("main.cpp", ctor_src)],
+        &["main.cpp"],
+        &["n", "compute"],
+        "calc",
+        Dependent::Offer,
+        "c++20",
+        &right,
+    );
+    assert!(offered.refusals.is_empty(), "{offered:?}");
+    assert_eq!((offered.edits.len(), offered.unresolved), (2, 0), "{offered:?}");
+    assert!(offered.instances.is_empty(), "{offered:?}");
+
+    let refused_mode = end_to_end_with(
+        "row1-ctor-refuse",
+        &[("main.cpp", ctor_src)],
+        &["main.cpp"],
+        &["n", "compute"],
+        "calc",
+        Dependent::Refuse,
+        "c++20",
+        &right,
+    );
+    assert!(refused_mode.refusals.is_empty(), "{refused_mode:?}");
+    assert_eq!((refused_mode.edits.len(), refused_mode.unresolved), (1, 1), "{refused_mode:?}");
+
+    // 2. Enclosing-scope capture: `n::calc` already exists in `namespace n`.
+    let capture_src = b"namespace n {\n\
+        unsigned compute(unsigned x) { return x + 1; }\n\
+        unsigned calc(unsigned x) { return x + 2; }\n\
+        template <class T> unsigned call(T x) { return compute(x); }\n\
+    }\n";
+    let captured = end_to_end_with(
+        "row1-capture",
+        &[("main.cpp", capture_src)],
+        &["main.cpp"],
+        &["n", "compute"],
+        "calc",
+        Dependent::Offer,
+        "c++20",
+        &right,
+    );
+    assert!(captured.refusals.iter().any(|r| r.contains("captured_at_instance")), "{captured:?}");
+    assert!(
+        captured.reports.iter().any(|r| r.contains("calc") && r.contains("n::calc")),
+        "{captured:?}"
+    );
+
+    // 3. Dependent using-declarator in a class with the dependent base it
+    //    names: Kiln's set has both `FOUND_DEPENDENT_BASE` and
+    //    `FOUND_UNRESOLVED_USING`, and the first of the two guards already
+    //    keeps `compute(x)` `unresolved` (the second alone:
+    //    `s9_4-row1-unresolved-using`).
+    let dep_using_src = b"namespace n {\n\
+        unsigned compute(unsigned x) { return x + 1; }\n\
+        template <class T>\n\
+        struct Derived : T {\n\
+            using T::compute;\n\
+            unsigned m(T x) { return compute(x); }\n\
+        };\n\
+    }\n";
+    let dep_using = end_to_end_with(
+        "row1-dep-using",
+        &[("main.cpp", dep_using_src)],
+        &["main.cpp"],
+        &["n", "compute"],
+        "calc",
+        Dependent::Offer,
+        "c++20",
+        &right,
+    );
+    assert!(dep_using.refusals.is_empty(), "{dep_using:?}");
+    assert_eq!((dep_using.edits.len(), dep_using.unresolved), (1, 2), "{dep_using:?}");
+
+    // 4. Empty definition-time lookup (pure ADL, uninstantiated): no element
+    //    is a subject or named like the old name, so `unresolved`.
+    let adl_only_src = b"namespace n { unsigned compute(unsigned x) { return x + 1; } }\n\
+        template <class T> unsigned call(T x) { return compute(x); }\n";
+    let adl_only = end_to_end_with(
+        "row1-empty-found",
+        &[("main.cpp", adl_only_src)],
+        &["main.cpp"],
+        &["n", "compute"],
+        "calc",
+        Dependent::Offer,
+        "c++20",
+        &right,
+    );
+    assert!(adl_only.refusals.is_empty(), "{adl_only:?}");
+    assert_eq!((adl_only.edits.len(), adl_only.unresolved), (1, 1), "{adl_only:?}");
 }
 
 // spec/harness.md §11.5: this crate's work directories follow the rule.

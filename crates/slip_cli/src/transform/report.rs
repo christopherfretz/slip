@@ -4,7 +4,7 @@
 //! The records hold everything; the lines are bounded (64 `finding`
 //! groups, [`DETAIL_MAX`] lines of each other kind, each cut announced).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use slip_exec::store::Store;
 use slip_model::declared::Declared;
 use slip_model::editset::EditSet;
 use slip_model::json::Value;
-use slip_model::result::{Category, TransformResult};
+use slip_model::result::{Category, Residue, TransformResult};
 use slip_model::{Digest, Overlay, Plan};
 use slip_verify::run::Report;
 
@@ -325,6 +325,112 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         line
     });
     write_capped("residue", residue, d.result_record, out);
+    if let Some(r) = d.report {
+        let at_residue = not_parsed_at_residue_lines(r, &d.result.residue, d.overlay, d.store, rel);
+        write_capped("not_parsed at residue", at_residue.into_iter(), d.result_record, out);
+    }
+}
+
+/// 1-based `(line, column)` of byte offset `lo` in a file whose `\n` offsets
+/// are `nl`.
+fn offset_line_col(nl: &[u64], lo: u64) -> (u64, u64) {
+    let before = nl.partition_point(|&n| n < lo);
+    let start = if before == 0 { 0 } else { nl[before - 1] + 1 };
+    ((before + 1) as u64, lo - start + 1)
+}
+
+#[derive(Clone, Copy)]
+struct ResidueToken {
+    post_lo: u64,
+    post_hi: u64,
+    line: u64,
+    col: u64,
+    category: Category,
+}
+
+/// For `not_parsed` observers whose first error position (from Kiln's
+/// structured diagnostic point) lands on a token the run listed as `dependent`
+/// or `not_compiled` residue, formats one line per site (`spec/edits.md`
+/// §10.5).
+fn not_parsed_at_residue_lines(
+    report: &Report,
+    residue: &[Residue],
+    overlay: Option<&Overlay>,
+    store: &Store,
+    rel: Option<&[u8]>,
+) -> Vec<Vec<u8>> {
+    let errors: Vec<(u64, &[u8], u64)> = report.not_parsed_first_errors().collect();
+    if errors.is_empty() {
+        return Vec::new();
+    }
+    let relevant: Vec<&Residue> = residue
+        .iter()
+        .filter(|r| matches!(r.category, Category::Dependent | Category::NotCompiled))
+        .collect();
+    if relevant.is_empty() {
+        return Vec::new();
+    }
+
+    // Index residue tokens by file and post-image byte span `[post_lo, post_hi)`
+    // so shifted byte offsets in edited files match Kiln's post-image caret
+    // offset directly without text parsing or path re-resolution.
+    let overlay_by_path: HashMap<&[u8], usize> = overlay
+        .map(|o| o.files.iter().enumerate().map(|(i, f)| (f.path.as_slice(), i)).collect())
+        .unwrap_or_default();
+    let mut posts = overlay.map(|o| PostLines { store, overlay: o, newlines: HashMap::new() });
+    let mut by_file: HashMap<&[u8], Vec<ResidueToken>> = HashMap::new();
+    for r in &relevant {
+        let (post_lo, post_hi, line, col) = if let (Some(o), Some(posts)) =
+            (overlay, posts.as_mut())
+            && let Some(&fi) = overlay_by_path.get(r.file.as_slice())
+        {
+            let Some((post_lo, post_hi)) = o.files[fi].kept_post_range(r.lo, r.hi) else {
+                continue;
+            };
+            if post_lo > o.files[fi].post.size {
+                continue;
+            }
+            let (line, col) = posts
+                .newlines_of(fi as u64)
+                .map_or((r.line, r.column), |nl| offset_line_col(nl, post_lo));
+            (post_lo, post_hi.max(post_lo + 1), line, col)
+        } else {
+            (r.lo, r.hi.max(r.lo + 1), r.line, r.column)
+        };
+        by_file.entry(r.file.as_slice()).or_default().push(ResidueToken {
+            post_lo,
+            post_hi,
+            line,
+            col,
+            category: r.category,
+        });
+    }
+
+    let mut counts: BTreeMap<(Vec<u8>, u64, u64), (Category, u64)> = BTreeMap::new();
+    for (_pos, file, offset) in errors {
+        let Some(tokens) = by_file.get(file) else { continue };
+        if let Some(&tok) = tokens.iter().find(|t| offset >= t.post_lo && offset < t.post_hi) {
+            counts
+                .entry((file.to_vec(), tok.line, tok.col))
+                .and_modify(|(_, n)| *n += 1)
+                .or_insert((tok.category, 1));
+        }
+    }
+
+    counts
+        .into_iter()
+        .map(|((file, line, col), (category, n))| {
+            let option = match category {
+                Category::Dependent => "--dependent offer",
+                Category::NotCompiled => "--db",
+                Category::NotPlanned | Category::Mention => unreachable!(),
+            };
+            let mut out = format!("not_parsed at residue {}: ", category.name()).into_bytes();
+            out.extend_from_slice(shown_path(&file, rel));
+            out.extend_from_slice(format!(":{line}:{col} ({n} command(s); {option})").as_bytes());
+            out
+        })
+        .collect()
 }
 
 /// Line and column of an offset of an overlay file's post-image, from its
@@ -336,17 +442,27 @@ struct PostLines<'a> {
 }
 
 impl PostLines<'_> {
+    fn newlines_of(&mut self, file: u64) -> Option<&[u64]> {
+        let f = usize::try_from(file).ok().and_then(|i| self.overlay.files.get(i))?;
+        let store = self.store;
+        self.newlines
+            .entry(file)
+            .or_insert_with(|| {
+                let bytes = store.read_blob(&f.post.content).ok()??;
+                Some(newlines(&bytes))
+            })
+            .as_deref()
+    }
+
     fn place(&mut self, file: u64, lo: u64, rel: Option<&[u8]>) -> Vec<u8> {
         let Some(f) = usize::try_from(file).ok().and_then(|i| self.overlay.files.get(i)) else {
             return format!("<file {file}>:@{lo}").into_bytes();
         };
-        let store = self.store;
-        let nl = self.newlines.entry(file).or_insert_with(|| {
-            let bytes = store.read_blob(&f.post.content).ok()??;
-            Some(newlines(&bytes))
-        });
-        let mut out = shown_path(&f.path, rel).to_vec();
-        out.extend_from_slice(&line_column(nl.as_deref(), lo, f.post.size));
+        let path = f.path.clone();
+        let size = f.post.size;
+        let nl = self.newlines_of(file);
+        let mut out = shown_path(&path, rel).to_vec();
+        out.extend_from_slice(&line_column(nl, lo, size));
         out
     }
 }
@@ -446,5 +562,162 @@ mod tests {
         assert_eq!(json_bytes(Some(&Value::Str("/a".into()))), b"/a");
         let hex = Value::Object(vec![("hex".into(), Value::Str("2fff".into()))]);
         assert_eq!(json_bytes(Some(&hex)), b"/\xff");
+    }
+
+    fn diagnosed_verify_shard(
+        observer: Digest,
+        binding: slip_model::Binding,
+        inputs: Vec<slip_model::FileRef>,
+    ) -> slip_model::Shard {
+        slip_model::Shard {
+            observer,
+            phase: slip_model::Phase::Verify,
+            round: 1,
+            outcome: slip_model::Outcome {
+                status: slip_model::Status::Diagnosed,
+                errors: 1,
+                warnings: 0,
+                message: "ignored display text".to_owned(),
+            },
+            inputs: Some(inputs),
+            counters: Vec::new(),
+            digests: None,
+            verdict: None,
+            edits: None,
+            binding: Some(binding),
+            rule_use: None,
+            spellings: None,
+            names: None,
+            negatives: None,
+            found: None,
+            rebuilt_use: None,
+            surplus: None,
+            existing_use: None,
+            ownership: None,
+            token_use: None,
+            watched_rows: None,
+            facts: None,
+            consulted: None,
+            relaxed: None,
+            owned_lists: None,
+            ownership_pending: None,
+            pins: None,
+            cmdline_skipped: None,
+            read_only_cuts: None,
+            made_by: None,
+            by_outcome: None,
+            causes: None,
+            blame: None,
+        }
+    }
+
+    #[test]
+    fn not_parsed_at_residue_reports_dependent_not_compiled_and_shifted_columns() {
+        use slip_exec::store::{Access, Store};
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_model::{Binding, DiagnosticPoint, FileRef, MigrationDiagnostic, Status};
+        use slip_verify::run::{Header, MapShard};
+        use std::os::unix::ffi::OsStrExt;
+
+        let scratch =
+            crate::case_scratch::Scratch::in_temp("slip-report-not-parsed-residue").unwrap();
+        let dir = scratch.path();
+        let store = Store::open(&dir.join("store"), Access::Exclusive).unwrap();
+
+        // Include `:1:2: ` in a file name to prove matching never parses display text.
+        let h_dep_bytes = dir.join("dep:1:2: .h").as_os_str().as_bytes().to_vec();
+        let h_nc_bytes = dir.join("nc.h").as_os_str().as_bytes().to_vec();
+
+        // Pre-image of dep.h had "void f(); void x() { f(); }\n" (28 bytes),
+        // edited to "void long_name(); void x() { f(); }\n" (36 bytes): the
+        // second `f` shifts from pre byte 21 (1:22) to post byte 29 (1:30).
+        let post_bytes = b"void long_name(); void x() { f(); }\n";
+        let post_digest = store.publish_blob(post_bytes).unwrap();
+        let pre_digest = slip_model::hash::content_digest(b"void f(); void x() { f(); }\n");
+        let nc_bytes = b"#if 0\nf();\n#endif\n";
+        let nc_digest = slip_model::hash::content_digest(nc_bytes);
+        let overlay = Overlay {
+            edits: Digest([1; 32]),
+            files: vec![OverlayFile {
+                path: h_dep_bytes.clone(),
+                pre: Content { size: 28, content: pre_digest },
+                post: Content { size: post_bytes.len() as u64, content: post_digest },
+                spans: vec![OverlaySpan { pre_lo: 5, pre_hi: 6, post_lo: 5, post_hi: 14 }],
+            }],
+            spellings: Vec::new(),
+            heads: Vec::new(),
+            spelling_roles: Vec::new(),
+            residue: Vec::new(),
+        };
+
+        let declared = Declared::none();
+        let header = Header {
+            plan: Digest([9; 32]),
+            round: 1,
+            declared: Digest([2; 32]),
+            rules: Digest([3; 32]),
+            image: Vec::new(),
+            limit: 64,
+            locate: 0,
+            plan_observers: 4,
+            run: Vec::new(),
+        };
+        let binding = Binding { overlay: None, declared: Digest([2; 32]), pre: 0 };
+        let map = MapShard::Read { status: Status::Ok, id: Digest([7; 32]) };
+        let inputs = vec![
+            FileRef {
+                path: h_dep_bytes.clone(),
+                size: post_bytes.len() as u64,
+                content: post_digest,
+            },
+            FileRef { path: h_nc_bytes.clone(), size: nc_bytes.len() as u64, content: nc_digest },
+        ];
+        let mut report = Report::new(header, &declared);
+        for (pos, input_idx, offset) in [(0u64, 0usize, 29u32), (1, 0, 29), (2, 1, 6), (3, 1, 0)] {
+            let obs_id = Digest([(pos + 1) as u8; 32]);
+            let main = format!("/src/u{}.cpp", pos + 1).into_bytes();
+            let shard = diagnosed_verify_shard(obs_id, binding, inputs.clone());
+            report.add_at(pos, &obs_id, &main, Some(&shard), Some(map));
+            report.record_first_error_point(
+                pos,
+                &shard,
+                &[MigrationDiagnostic {
+                    primary: DiagnosticPoint { input: input_idx, offset },
+                    candidates: Vec::new(),
+                }],
+            );
+        }
+
+        let mk_res = |category, file: Vec<u8>, lo, line, column| Residue {
+            category,
+            file,
+            lo,
+            hi: lo + 1,
+            line,
+            column,
+            reasons: 0,
+        };
+        let residue = vec![
+            mk_res(Category::Dependent, h_dep_bytes, 21, 1, 22),
+            mk_res(Category::NotCompiled, h_nc_bytes.clone(), 6, 2, 1),
+            mk_res(Category::Mention, h_nc_bytes, 0, 1, 1),
+        ];
+
+        let lines = not_parsed_at_residue_lines(
+            &report,
+            &residue,
+            Some(&overlay),
+            &store,
+            Some(dir.as_os_str().as_bytes()),
+        );
+        let text: Vec<String> = lines.into_iter().map(|b| String::from_utf8(b).unwrap()).collect();
+        assert_eq!(
+            text,
+            vec![
+                "not_parsed at residue dependent: dep:1:2: .h:1:30 (2 command(s); --dependent offer)"
+                    .to_owned(),
+                "not_parsed at residue not_compiled: nc.h:2:1 (1 command(s); --db)".to_owned(),
+            ]
+        );
     }
 }
