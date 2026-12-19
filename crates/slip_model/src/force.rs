@@ -15,6 +15,8 @@
 //! after the first round (the judge's and verify's pins, the publication
 //! gate's repairs; as without the switch when unset): once spent, the round's
 //! image publishes as judged. `0` gives the forced image of one round.
+//! `SLIP_FORCE_ERROR_LIMIT=N` runs every post-image parse with
+//! `-ferror-limit=N` (`0`: no limit); unset, the command's own limit holds.
 //!
 //! Every forced site carries a report `forced <class>` at its range, so the
 //! accepted edit set says which sites it holds by force.
@@ -39,6 +41,8 @@ pub const ENV: &str = "SLIP_FORCE_PROPOSE";
 pub const REFUTED_ENV: &str = "SLIP_FORCE_REFUTED";
 /// The bound on the re-plans after the first round.
 pub const REPIN_ROUNDS_ENV: &str = "SLIP_FORCE_REPIN_ROUNDS";
+/// The error limit of a forced run's post-image parses.
+pub const ERROR_LIMIT_ENV: &str = "SLIP_FORCE_ERROR_LIMIT";
 /// The prefix of a forced site's report.
 pub const NOTE: &[u8] = b"forced ";
 /// The prefix of the report, at a using-declaration's site, of a name RQ-24
@@ -71,6 +75,26 @@ pub fn repin_rounds() -> Option<u64> {
         return None;
     }
     std::env::var(REPIN_ROUNDS_ENV).ok().and_then(|v| v.trim().parse().ok())
+}
+
+/// The error limit a forced run's post-image parses run with
+/// (`SLIP_FORCE_ERROR_LIMIT=N`: `-ferror-limit=N`, `0` for none), else the
+/// command's own (unset). Off without the switch.
+///
+/// # Panics
+///
+/// When the variable is set and is not a number: a measurement switch's
+/// setup error.
+pub fn error_limit() -> Option<u64> {
+    static LIMIT: OnceLock<Option<u64>> = OnceLock::new();
+    if !propose() {
+        return None;
+    }
+    *LIMIT.get_or_init(|| {
+        let value = std::env::var(ERROR_LIMIT_ENV).ok().filter(|v| !v.is_empty())?;
+        let limit = value.trim().parse();
+        Some(limit.unwrap_or_else(|_| panic!("{ERROR_LIMIT_ENV}={value}: not a number")))
+    })
 }
 
 type Sites = BTreeMap<Vec<u8>, BTreeSet<(u64, u64)>>;

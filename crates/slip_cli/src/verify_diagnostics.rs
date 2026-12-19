@@ -75,6 +75,14 @@ pub fn write(
             }
         }
     }
+    // WP-277: a third trailer, one entry per diagnostic: its expansion
+    // sites (a count, then the points). A sidecar without it has none.
+    for diagnostic in diagnostics {
+        e.count(diagnostic.expansions.len());
+        for &at in &diagnostic.expansions {
+            encode_point(&mut e, at);
+        }
+    }
     let path = dir.join(id.to_string());
     let tmp = crate::verify_cmd::beside(&path);
     std::fs::write(&tmp, e.into_bytes())?;
@@ -129,6 +137,12 @@ pub fn read(dir: &Path, plan: Digest, id: Digest, shard: &Shard) -> Option<Migra
         }
     }
     let first_error = if d.remaining() != 0 { first_error(&mut d)? } else { None };
+    if d.remaining() != 0 {
+        for diagnostic in &mut diagnostics {
+            let count = d.count().ok()?;
+            diagnostic.expansions = (0..count).map(|_| point(&mut d)).collect::<Option<_>>()?;
+        }
+    }
     d.finish().ok()?;
     if diagnostics.is_empty() && first_error.is_none() {
         return None;
@@ -236,18 +250,21 @@ mod tests {
                 primary: point(40),
                 spelling: Some(point(7)),
                 index: Some(0),
+                expansions: vec![point(20), point(40)],
                 candidates: vec![],
             },
             MigrationDiagnostic {
                 primary: point(50),
                 spelling: None,
                 index: Some(1),
+                expansions: vec![],
                 candidates: vec![],
             },
             MigrationDiagnostic {
                 primary: point(60),
                 spelling: Some(point(60)),
                 index: Some(2),
+                expansions: vec![],
                 candidates: vec![point(3)],
             },
         ];
@@ -305,6 +322,7 @@ mod tests {
             primary: point(50),
             spelling: Some(point(50)),
             index: Some(1),
+            expansions: vec![],
             candidates: vec![],
         };
         // With a point, and alone; and a record with every field unknown.
@@ -336,6 +354,47 @@ mod tests {
         // A record's presence tag of 2 is no sidecar.
         let mut bytes = std::fs::read(dir.join(id.to_string())).unwrap();
         bytes.push(2);
+        std::fs::write(dir.join(id.to_string()), bytes).unwrap();
+        assert_eq!(read(&dir, plan, id, &shard), None);
+    }
+
+    /// WP-277: each diagnostic's expansion sites round-trip in the third
+    /// trailer; a sidecar written before it (two trailers) reads as none,
+    /// and an expansion past its input is no sidecar.
+    #[test]
+    fn wp277_the_sidecar_carries_the_expansions_and_reads_without_them() {
+        let dir = case_scratch::Scratch::in_temp("slip-wp277-expansions").unwrap();
+        let (plan, shard) = (Digest([9; 32]), diagnosed());
+        let id = content_id(&shard.to_bytes()).unwrap();
+        let point = |offset| DiagnosticPoint { input: 0, offset };
+        let first = MigrationDiagnostic {
+            primary: point(70),
+            spelling: Some(point(12)),
+            index: Some(0),
+            expansions: vec![point(33), point(70)],
+            candidates: vec![],
+        };
+        let all = MigrationDiagnostics { points: vec![first.clone()], first_error: None };
+        write(&dir, plan, &shard, &all).unwrap();
+        assert_eq!(read(&dir, plan, id, &shard), Some(all));
+
+        // Two trailers: the index and spelling, and no record.
+        let mut e = Encoder::new();
+        e.digest(&plan).digest(&id).count(1);
+        encode_point(&mut e, first.primary);
+        e.count(0);
+        e.uv(1).uv(2);
+        encode_point(&mut e, point(12));
+        e.uv(0);
+        std::fs::write(dir.join(id.to_string()), e.into_bytes()).unwrap();
+        let old = read(&dir, plan, id, &shard).unwrap();
+        let expected = MigrationDiagnostic { expansions: vec![], ..first };
+        assert_eq!(old.points, [expected]);
+
+        // An expansion at offset 200 of a 100-byte input: no sidecar.
+        let mut bytes = std::fs::read(dir.join(id.to_string())).unwrap();
+        bytes.extend([1, 0]);
+        bytes.extend([0xc8, 0x01]);
         std::fs::write(dir.join(id.to_string()), bytes).unwrap();
         assert_eq!(read(&dir, plan, id, &shard), None);
     }

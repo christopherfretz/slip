@@ -662,7 +662,13 @@ impl Image {
         let parsed = match side {
             Side::Pre => observer,
             Side::Post => {
-                post = Observer { command: self.command(&observer.command), ..observer.clone() };
+                let mut command = self.command(&observer.command);
+                // WP-277: `SLIP_FORCE_ERROR_LIMIT` sets a forced run's
+                // post-image error limit (the last `-ferror-limit=` wins).
+                if let Some(limit) = slip_model::force::error_limit() {
+                    command.argv.push(format!("-ferror-limit={limit}").into_bytes());
+                }
+                post = Observer { command, ..observer.clone() };
                 &post
             }
         };

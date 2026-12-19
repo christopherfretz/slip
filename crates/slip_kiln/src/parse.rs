@@ -1487,6 +1487,8 @@ impl DiagnosticInputs {
                 use kiln_diag::DiagId;
                 let primary = self.point(d.physical.loc()?, inputs)?;
                 let spelling = d.caret.spelled_at().and_then(|at| self.point(at, inputs));
+                let expansions =
+                    d.caret.expansions.iter().filter_map(|at| self.point(at, inputs)).collect();
                 let candidates = if d.id == Some(DiagId::sema_ambiguous_reference) {
                     d.notes
                         .iter()
@@ -1497,7 +1499,13 @@ impl DiagnosticInputs {
                 } else {
                     Vec::new()
                 };
-                Some(MigrationDiagnostic { primary, spelling, index: Some(index), candidates })
+                Some(MigrationDiagnostic {
+                    primary,
+                    spelling,
+                    index: Some(index),
+                    expansions,
+                    candidates,
+                })
             }));
         }
     }

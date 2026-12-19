@@ -70,6 +70,12 @@ pub struct MigrationDiagnostic {
     /// caret is dropped. `None`: not known (a sidecar written before the
     /// index was carried).
     pub index: Option<u32>,
+    /// WP-277: the macro expansion sites the caret's token came through, in
+    /// the parse's inputs, innermost first (Kiln's `TokenSite::expansions`;
+    /// the outermost is most often the caret itself). Empty for a token
+    /// written in a file, or not known (a sidecar written before they were
+    /// carried).
+    pub expansions: Vec<DiagnosticPoint>,
     pub candidates: Vec<DiagnosticPoint>,
 }
 
@@ -77,7 +83,13 @@ impl MigrationDiagnostic {
     /// A caret with no spelling or index recorded, as read before WP-277: a
     /// written caret (only those were kept).
     pub fn written_at(primary: DiagnosticPoint, candidates: Vec<DiagnosticPoint>) -> Self {
-        MigrationDiagnostic { primary, spelling: Some(primary), index: None, candidates }
+        MigrationDiagnostic {
+            primary,
+            spelling: Some(primary),
+            index: None,
+            expansions: Vec::new(),
+            candidates,
+        }
     }
 
     /// Whether the caret is where its token is written: a token of a file or

@@ -404,6 +404,11 @@ pub(super) struct Repairs {
     /// WP-277: under forced proposals, how each rejected reader was
     /// attributed ([`ReaderRepair`]).
     pub readers: BTreeMap<Digest, ReaderRepair>,
+    /// WP-277: the readers frozen while a forced site of their files was
+    /// still above its own refusal before this gate: not the unforced
+    /// planner's own freeze. The unforced plan the run compares itself with
+    /// leaves them out. Empty unless the gate's rule is broken.
+    pub frozen_forced_left: BTreeSet<Digest>,
 }
 
 /// WP-277: why a rejected reader is unattributed: its post-image did not
@@ -488,19 +493,25 @@ pub(super) fn step_down(current: Rung, candidate: bool) -> Rung {
 ///
 /// WP-277: under forced proposals a refutation a forced site takes never
 /// freezes the reader and pins nothing: the site steps down the undo ladder
-/// ([`step_down`]), per site, for every reader of it. First (a) the forced
-/// sites and the fold checks let through (`FoldOutput::forced`) that
-/// verify's output blames ([`blame::reader`]: error 0 in the site's range or
-/// at the check's reference, a finding on a subject or on the check's
-/// units) step down, or pin the check's repair (`ForcedFold::repair`: the
-/// end of a split hold its stayer left behind); the reader's other forced
-/// sites are cleared as collateral. A reader (a) blames nothing has every
-/// forced site of the files it read step down to its own refusal (step 2),
-/// and the checks let through there pin their repairs: by file (J2) when
-/// its error 0 is placed, as `collateral_reverted` when it is not. Only a
-/// reader none of these take gets the ordinary repair (step 3), by its
-/// error 0's caret only. Every forced site of a rejected reader's files gets
-/// its outcome in `Repairs::sites` (`fold_sites` for the checks).
+/// ([`step_down`]), per site, for every reader of it, once per gate from its
+/// rung before the gate. First (a) what verify's output blames
+/// ([`blame::reader`]: error 0's spelling, expansion sites or caret in a
+/// forced site's range (an edit written by force or a site kept as written),
+/// in an ordinary planned edit, or at a fold check's reference; a finding on
+/// a subject or on a check's units) takes it: a forced site steps down, a
+/// check let through pins its repair (`ForcedFold::repair`: the end of a
+/// split hold its stayer left behind), an ordinary edit pins its subjects. A
+/// forced site blamed while at its own refusal before the gate is at step 3
+/// and pins the subjects of its edits. The reader's other forced sites are
+/// cleared as collateral. (b) A reader nothing above step 2 takes has every
+/// forced site of the files it read that is still above its own refusal
+/// step down to it together (step 2), and the checks let through there pin
+/// their repairs: by file (J2) when its error 0 is placed, as
+/// `collateral_reverted` when it is not. Only a reader with nothing forced
+/// left in what it read gets the ordinary repair, by its error 0's caret,
+/// and is frozen when that pins nothing: the unforced planner's own freeze.
+/// Every forced site of a rejected reader's files gets its outcome in
+/// `Repairs::sites` (`fold_sites` for the checks).
 #[allow(clippy::too_many_arguments, reason = "the gate's inputs, one per source")]
 #[allow(clippy::too_many_lines, reason = "one pass over the rejected readers")]
 pub(super) fn repairs(
@@ -535,6 +546,10 @@ pub(super) fn repairs(
     }
     for (observer, rejection) in &verdict.rejected {
         let mut record = ReaderRepair { blamed_from: "none", ..ReaderRepair::default() };
+        // Under forcing: whether a forced site of its files was still above
+        // its own refusal before this gate (a freeze then is not the
+        // unforced planner's own, [`Repairs::frozen_forced_left`]).
+        let mut forced_left = false;
         if forcing {
             let inputs = given.inputs.get(observer).copied().unwrap_or(&NO_FILES);
             let blame =
@@ -545,46 +560,54 @@ pub(super) fn repairs(
             if !placed && rejection.findings.is_empty() && rejection.units.is_empty() {
                 record.unattributed = Some(UNPLACED);
             }
-            // (a): the sites verify's output blames step down.
-            // A blamed site already at its own refusal is past step 2: the
-            // reader goes on to step 3.
-            if blame.blamed() {
+            forced_left = blame.places.keys().any(|p| before(given, &site_key(set, p)).is_some());
+            // (a): what error 0 (or a finding) falls on takes the
+            // refutation: a forced site steps down from its rung before this
+            // gate (once, whichever readers blame it: a site another reader
+            // of this gate stepped is taken here too), a check let through
+            // pins its repair, an ordinary edit pins its subjects. A blamed
+            // site already at its own refusal before this gate is at step 3:
+            // the edits there pin their subjects (the gate's ordinary repair).
+            let blamed = blame.blamed();
+            if blamed {
                 let mut by = blame.places.values().filter_map(|p| p.by.as_ref());
                 let by_point = by.any(|b| matches!(b, Blame::Error { .. }))
-                    || blame.checks.values().flatten().any(|b| matches!(b, Blame::Error { .. }));
+                    || blame.checks.values().flatten().any(|b| matches!(b, Blame::Error { .. }))
+                    || blame.ordinary.iter().any(|(_, b)| matches!(b, Blame::Error { .. }));
                 record.blamed_from = if by_point { "first_error" } else { "finding" };
-                if let Some(under) = blamed_pins(set, &blame, given, settled, &mut out) {
-                    out.pins.extend(under);
-                    out.readers.insert(*observer, record);
-                    continue;
-                }
-                for (place, site) in &blame.places {
-                    if site.by.is_some() {
-                        out.step3.insert(site_key(set, place));
-                    }
-                }
-            } else {
-                // No site took it: the forced sites of its files step down to
-                // their own refusal together (J2 by file, or
-                // collateral_reverted).
-                let outcome = if placed {
-                    SiteOutcome::Refuted(Blame::File { observer: *observer })
-                } else {
-                    SiteOutcome::Reverted { observer: *observer }
-                };
-                let (under, reverted) =
-                    revert_pins(set, &blame, given, settled, &outcome, &mut out);
-                if reverted > 0 || !under.is_empty() {
-                    record.blamed_from = if placed { "file" } else { "none" };
-                    if placed {
-                        out.forced_units.insert(*observer, reverted);
-                    }
+                let (under, taken) = blamed_pins(set, &blame, given, settled, &mut out);
+                if taken || !under.is_empty() {
                     out.pins.extend(under);
                     out.readers.insert(*observer, record);
                     continue;
                 }
             }
-            // Step 3: error 0 in a site already at its own refusal.
+            // (b): nothing took it: every forced site of its files still
+            // above its own refusal before this gate steps down to it
+            // together (J2 by file when error 0 is placed, as
+            // `collateral_reverted` when it is not; a site another reader of
+            // this gate reverted counts here too), and the checks let
+            // through there pin their repairs. No reader is frozen while a
+            // forced site of its files is left.
+            let outcome = if placed {
+                SiteOutcome::Refuted(Blame::File { observer: *observer })
+            } else {
+                SiteOutcome::Reverted { observer: *observer }
+            };
+            let (under, reverted) = revert_pins(set, &blame, given, settled, &outcome, &mut out);
+            if reverted > 0 || !under.is_empty() {
+                if !blamed {
+                    record.blamed_from = if placed { "file" } else { "none" };
+                }
+                if placed {
+                    out.forced_units.insert(*observer, reverted);
+                }
+                out.pins.extend(under);
+                out.readers.insert(*observer, record);
+                continue;
+            }
+            // Step 3, nothing forced left in what it read: error 0 in a site
+            // already at its own refusal; the ordinary repair follows.
             for (path, range, _) in blame::first_places(rejection)
                 .into_iter()
                 .filter_map(|p| blame::place_range(overlay, p))
@@ -615,6 +638,9 @@ pub(super) fn repairs(
             let failure =
                 FrozenMapFailure { main_file: main.clone(), round, cause: FROZEN_CAUSE.to_owned() };
             out.frozen.insert(*observer, failure);
+            if forced_left {
+                out.frozen_forced_left.insert(*observer);
+            }
             if forcing && unattributed {
                 out.unattributed.insert(*observer);
                 record.frozen = Some(record.unattributed.unwrap_or(if points.is_empty() {
@@ -650,43 +676,58 @@ pub(super) fn repairs(
 }
 
 /// WP-277 (a): the forced sites `blame` blames step down the ladder
-/// (`out.steps`), and the fold checks it blames pin their open repairs,
-/// each with its check's cause (returned). Every site and check of `blame`
-/// gets its outcome in `out`: refuted when blamed, else collateral.
+/// (`out.steps`), the fold checks it blames pin their open repairs, and the
+/// ordinary edits it blames pin their open subjects, each with its cause.
+/// A blamed site already at its own refusal before this gate is at step 3
+/// (`out.step3`) and pins the open subjects of its edits. Every site and
+/// check of `blame` gets its outcome in `out`: refuted when blamed, else
+/// collateral. The pins, and whether a site stepped down.
 fn blamed_pins(
     set: &EditSet,
     blame: &blame::ReaderBlame,
     given: Forcing<'_>,
     (adopted, stay_set): (&BTreeSet<Digest>, &StaySetPart),
     out: &mut Repairs,
-) -> Option<BTreeSet<Digest>> {
+) -> (BTreeSet<Digest>, bool) {
     let open = |key: &&Digest| !adopted.contains(*key) && stay_set.get(key).is_none();
     let mut under = BTreeSet::new();
+    let mut pin = |keys: &[Digest], cause: &dyn Fn() -> String, out: &mut Repairs| {
+        for key in keys.iter().filter(open) {
+            under.insert(*key);
+            out.causes.entry(*key).or_insert_with(cause);
+        }
+    };
     let mut stepped = false;
     let outcome =
         |b: &Option<Blame>| b.clone().map_or(SiteOutcome::Collateral, SiteOutcome::Refuted);
+    let verify_point = || "verify_point".to_owned();
     for (place, site) in &blame.places {
         let key = site_key(set, place);
         blame::note(&mut out.sites, key.clone(), outcome(&site.by));
         if site.by.is_some() {
-            stepped |= step(given, out, key, site.candidate);
+            if step(given, out, key.clone(), site.candidate) {
+                stepped = true;
+            } else {
+                out.step3.insert(key);
+                pin(&site.subjects, &verify_point, out);
+            }
         }
     }
     for (&i, by) in &blame.checks {
         blame::note(&mut out.fold_sites, i, outcome(by));
         if by.is_some() {
             let check = &given.fold[i];
-            for key in check.repair.iter().filter(open) {
-                under.insert(*key);
-                out.causes.entry(*key).or_insert_with(|| format!("forced:{}", check.class));
-            }
+            pin(&check.repair, &|| format!("forced:{}", check.class), out);
         }
     }
-    (stepped || !under.is_empty()).then_some(under)
+    for (subjects, _) in &blame.ordinary {
+        pin(subjects, &verify_point, out);
+    }
+    (under, stepped)
 }
 
 /// WP-277: every forced site of `blame` (those of the files its reader
-/// read) not yet at its own refusal steps down to it, and every fold check
+/// read) not at its own refusal before this gate steps down to it, and every fold check
 /// let through in one of those files pins its open repairs, each with
 /// `outcome`. The open repairs, and how many sites stepped down.
 fn revert_pins(
@@ -700,8 +741,7 @@ fn revert_pins(
     let mut reverted = 0;
     for place in blame.places.keys() {
         let key = site_key(set, place);
-        let current = out.steps.get(&key).or(given.ladder.get(&key)).copied();
-        if current.unwrap_or(Rung::Forced) < Rung::Refuse {
+        if before(given, &key).is_some() {
             blame::note(&mut out.sites, key.clone(), outcome.clone());
             out.steps.insert(key, Rung::Refuse);
             reverted += 1;
@@ -724,14 +764,18 @@ fn revert_pins(
     (under, reverted)
 }
 
-/// Steps the site `key` down the ladder from its rung (this gate's, else
-/// the run's).
+/// The rung of the site `key` before this gate (the run's ladder), when it
+/// is above its own refusal: what a gate steps down from, once per gate
+/// whichever of its readers blame the site.
+fn before(given: Forcing<'_>, key: &SiteKey) -> Option<Rung> {
+    let rung = given.ladder.get(key).copied().unwrap_or(Rung::Forced);
+    (rung < Rung::Refuse).then_some(rung)
+}
+
+/// Steps the site `key` down the ladder from its rung before this gate;
+/// false when it was at its own refusal already (step 3).
 fn step(given: Forcing<'_>, out: &mut Repairs, key: SiteKey, candidate: bool) -> bool {
-    let current = out.steps.get(&key).or(given.ladder.get(&key)).copied();
-    let current = current.unwrap_or(Rung::Forced);
-    if current == Rung::Refuse {
-        return false;
-    }
+    let Some(current) = before(given, &key) else { return false };
     let next = step_down(current, candidate);
     let slot = out.steps.entry(key).or_insert(next);
     *slot = (*slot).max(next);
@@ -851,7 +895,12 @@ mod tests {
         let place = |(file, offset)| Some(CaretPlace::Image(file, offset));
         (0u32..)
             .zip(points)
-            .map(|(i, at)| ErrorCaret { index: Some(i), spelling: place(at), caret: place(at) })
+            .map(|(i, at)| ErrorCaret {
+                index: Some(i),
+                spelling: place(at),
+                caret: place(at),
+                expansions: vec![],
+            })
             .collect()
     }
 
@@ -865,7 +914,17 @@ mod tests {
     }
 
     fn mains() -> BTreeMap<Digest, Vec<u8>> {
-        BTreeMap::from([(READER, b"/src/main.cpp".to_vec())])
+        BTreeMap::from([(READER, b"/src/main.cpp".to_vec()), (SECOND, b"/src/two.cpp".to_vec())])
+    }
+
+    const SECOND: Digest = Digest([8; 32]);
+
+    /// [`READER`] and [`SECOND`] rejected, each with error 0 at `point`.
+    fn both_rejected(point: (usize, u64)) -> Verdict {
+        let mut out = rejected(vec![point]);
+        let rejection = out.rejected[&READER].clone();
+        out.rejected.insert(SECOND, rejection);
+        out
     }
 
     fn subjects(set: &EditSet) -> BTreeSet<Digest> {
@@ -961,6 +1020,78 @@ mod tests {
         let kept = rejected(vec![(0, 40)]);
         let out = forced_repairs(&set, &overlay, &kept, &SiteLadder::new());
         assert_eq!(out.steps, BTreeMap::from([(b, Rung::Refuse)]));
+    }
+
+    /// WP-277 (a): readers that share error 0 at a site kept as written
+    /// (the `#define` body their expansions spell) all take it at the site:
+    /// it steps once, from its rung before the gate, to its own refusal;
+    /// no reader goes to step 3 or is frozen, and no other site moves.
+    #[test]
+    fn wp277_readers_sharing_error_0_step_its_site_once_and_none_freezes() {
+        let (set, overlay) = forced_shape();
+        let b = key(&set, 40, 50);
+        let at = both_rejected((0, 42));
+        let out = forced_repairs(&set, &overlay, &at, &SiteLadder::new());
+        assert_eq!(out.steps, BTreeMap::from([(b.clone(), Rung::Refuse)]));
+        assert!(out.step3.is_empty() && out.frozen.is_empty() && out.pins.is_empty());
+        assert!(out.frozen_forced_left.is_empty());
+        for reader in [READER, SECOND] {
+            assert_eq!(out.readers[&reader].blamed_from, "first_error");
+        }
+        assert!(matches!(out.sites[&b], SiteOutcome::Refuted(Blame::Error { .. })));
+    }
+
+    /// WP-277 (b): readers whose error 0 no site, check or edit holds step
+    /// every forced site of their files to its own refusal together, each
+    /// counting the sites still above it before the gate (another reader of
+    /// the gate stepping them first changes nothing): none is frozen. Only
+    /// with nothing forced left do they go to step 3, frozen as the unforced
+    /// planner would.
+    #[test]
+    fn wp277_readers_with_no_hit_step_their_sites_together_without_a_freeze() {
+        let (set, overlay) = forced_shape();
+        let (a, b) = (key(&set, 10, 20), key(&set, 40, 50));
+        let at = both_rejected((0, 25));
+        let out = forced_repairs(&set, &overlay, &at, &SiteLadder::new());
+        assert_eq!(
+            out.steps,
+            BTreeMap::from([(a.clone(), Rung::Refuse), (b.clone(), Rung::Refuse)])
+        );
+        assert!(out.frozen.is_empty() && out.pins.is_empty() && out.step3.is_empty());
+        assert_eq!(out.forced_units, BTreeMap::from([(READER, 2), (SECOND, 2)]));
+        for reader in [READER, SECOND] {
+            assert_eq!(out.readers[&reader].blamed_from, "file");
+        }
+
+        let reverted = SiteLadder::from([(a, Rung::Refuse), (b, Rung::Refuse)]);
+        let out = forced_repairs(&set, &overlay, &at, &reverted);
+        assert!(out.steps.is_empty());
+        assert_eq!(out.frozen.keys().copied().collect::<Vec<_>>(), [READER, SECOND]);
+        assert!(out.frozen_forced_left.is_empty());
+    }
+
+    /// WP-277 (a): error 0 in an ordinary planned edit (no forced site's)
+    /// pins that edit's subjects (`verify_point`), as the gate does without
+    /// forcing; no forced site steps and the reader is not frozen.
+    #[test]
+    fn wp277_error_0_in_an_ordinary_edit_pins_its_subjects() {
+        let (mut set, mut overlay) = forced_shape();
+        let subject = Digest([11; 32]);
+        let mut ordinary = set.edits[0].clone();
+        (ordinary.lo, ordinary.hi, ordinary.subjects) = (60, 70, vec![subject]);
+        set.edits.push(ordinary);
+        overlay.files[0].spans.push(OverlaySpan {
+            pre_lo: 60,
+            pre_hi: 70,
+            post_lo: 54,
+            post_hi: 58,
+        });
+        let at = rejected(vec![(0, 55)]);
+        let out = forced_repairs(&set, &overlay, &at, &SiteLadder::new());
+        assert_eq!(out.pins, BTreeSet::from([subject]));
+        assert_eq!(out.causes[&subject], "verify_point");
+        assert!(out.steps.is_empty() && out.frozen.is_empty());
+        assert_eq!(out.readers[&READER].blamed_from, "first_error");
     }
 
     /// WP-277 item 4: a reader whose error 0 has no place (the caret

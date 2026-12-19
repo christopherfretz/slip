@@ -118,6 +118,10 @@ struct RoundSummary {
     fallback_total: u64,
     /// S8-only stayers in this round's basis, before joining new failures.
     s8_units: u64,
+    /// WP-277: under forced proposals, the unforced plan's stayers and S8
+    /// units at the same pins (the invariant's other side); `None` without
+    /// the switch or when that fold failed.
+    unforced: Option<PlanCounts>,
     /// Owned units under `--from` the round's basis moves, resp. keeps
     /// (`m4.fold.movers`, `m4.fold.stayers`; WP-295, D-C).
     movers: u64,
@@ -221,6 +225,38 @@ struct Forced {
     /// (kept as written) and step 2 (their own refusal), and those at step 3
     /// (already at their own refusal, holding a rejected reader's error 0).
     ladder: [u64; 3],
+    /// The set's blocking refusals by `<rung>:<class>` ([`refusals_by_rung`]).
+    refusals_by_rung: BTreeMap<String, u64>,
+}
+
+/// WP-277 (d): `set`'s blocking refusals (not `no_edit`) by
+/// `<rung>:<class>`, the class a site refusal's reason, else its cause.
+/// The rung: `at_step_2` for a site the run's ladder holds at its own
+/// refusal (its unforced refusal), `at_step_1` for one kept as written,
+/// `not_forced` for any other site (a class forcing never takes, or a site
+/// forcing left to the planner), `set_level` for a refusal of no site.
+fn refusals_by_rung(set: &EditSet) -> BTreeMap<String, u64> {
+    use slip_model::force::Rung;
+    let rung = |file: Option<u64>, lo: u64, hi: u64| {
+        let path = file.and_then(|f| usize::try_from(f).ok()).and_then(|f| set.files.get(f));
+        match path.map(|f| slip_model::force::rung(&f.path, lo, hi)) {
+            None => "set_level",
+            Some(Rung::Refuse) => "at_step_2",
+            Some(Rung::Keep) => "at_step_1",
+            Some(Rung::Forced) => "not_forced",
+        }
+    };
+    let class = |cause: Cause, reason: slip_model::edits::Reason| {
+        if cause == Cause::SiteRefused { reason.name() } else { cause.name() }
+    };
+    let mut out = BTreeMap::new();
+    let rows = set.refusals.iter().map(|r| (r.cause, r.reason, rung(r.file, r.lo, r.hi))).chain(
+        set.insertions.refusals.iter().map(|r| (r.cause, r.reason, rung(Some(r.file), r.at, r.at))),
+    );
+    for (cause, reason, rung) in rows.filter(|r| r.0 != Cause::NoEdit) {
+        *out.entry(format!("{rung}:{}", class(cause, reason))).or_insert(0) += 1;
+    }
+    out
 }
 
 /// WP-277: what the round's publication gate did with refutations: its pins
@@ -245,6 +281,9 @@ struct ForcedRepairs {
     /// list (`publication::Repairs::sites`, `fold_sites`).
     sites: BTreeMap<(Vec<u8>, u64, u64), blame::SiteOutcome>,
     fold_sites: BTreeMap<usize, blame::SiteOutcome>,
+    /// The readers frozen while a forced site of their files was still
+    /// above its own refusal (`publication::Repairs::frozen_forced_left`).
+    frozen_forced_left: u64,
 }
 
 /// A forced site's outcome for the summary.
@@ -292,6 +331,12 @@ impl Forced {
             *self.fold.entry(entry.class.clone()).or_insert(0) += 1;
         }
         self.fold_sites = fold.to_vec();
+        self
+    }
+
+    /// The round's record with its set's refusals ([`refusals_by_rung`]).
+    fn with_refusals(mut self, set: &EditSet) -> Self {
+        self.refusals_by_rung = refusals_by_rung(set);
         self
     }
 
@@ -678,14 +723,16 @@ struct ReaderAudit {
 
 /// An error point of a reader's parse: its index among the parse's errors,
 /// the file's path, the offset (post-image in an overlay file), whether it is
-/// where the token is spelled rather than the caret, and its 1-based line and
-/// column (bytes) when the file could be read.
+/// where the token is spelled rather than the caret, or a macro expansion
+/// site it came through (neither the caret nor the spelling), and its
+/// 1-based line and column (bytes) when the file could be read.
 #[derive(Clone, Debug)]
 struct ErrorPoint {
     index: Option<u32>,
     path: Vec<u8>,
     offset: u64,
     spelling: bool,
+    expansion: bool,
     place: Option<(u64, u64)>,
 }
 
@@ -699,7 +746,7 @@ fn reader_audits(
 ) -> BTreeMap<Digest, ReaderAudit> {
     use slip_verify::run::migration::CaretPlace;
     let mut blobs: BTreeMap<Vec<u8>, Option<Vec<u8>>> = BTreeMap::new();
-    let mut point = |index, at: &CaretPlace, spelling| {
+    let mut point = |index, at: &CaretPlace, (spelling, expansion)| {
         let (path, offset, text) = match at {
             CaretPlace::Image(file, offset) => {
                 let f = overlay.files.get(*file)?;
@@ -721,17 +768,22 @@ fn reader_audits(
             let start = before.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
             Some((line, (before.len() - start) as u64 + 1))
         });
-        Some(ErrorPoint { index, path, offset, spelling, place })
+        Some(ErrorPoint { index, path, offset, spelling, expansion, place })
     };
     let mut out = BTreeMap::new();
     for (observer, rejection) in &verdict.rejected {
         let mut points = Vec::new();
         for caret in &rejection.points {
             if let Some(at) = &caret.caret {
-                points.extend(point(caret.index, at, false));
+                points.extend(point(caret.index, at, (false, false)));
             }
             if let Some(at) = caret.spelling.as_ref().filter(|s| Some(*s) != caret.caret.as_ref()) {
-                points.extend(point(caret.index, at, true));
+                points.extend(point(caret.index, at, (true, false)));
+            }
+            for at in &caret.expansions {
+                if Some(at) != caret.caret.as_ref() && Some(at) != caret.spelling.as_ref() {
+                    points.extend(point(caret.index, at, (false, true)));
+                }
             }
         }
         let first_error = rejection.first_error().and_then(|first| {
@@ -740,7 +792,7 @@ fn reader_audits(
                 (None, Some(at)) => (at, true),
                 (None, None) => return None,
             };
-            point(first.index, at, spelling)
+            point(first.index, at, (spelling, false))
         });
         let shard = format!("shards/{plan}/verify.{}/{observer}.shard", verdict.verify_round);
         let audit = ReaderAudit {
@@ -1091,6 +1143,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // down; each round plans with it (`slip_model::force::set_ladder`, and
     // the map workers' `--migrate-force-ladder`).
     let mut ladder = publication::SiteLadder::new();
+    // WP-277: the readers the gate froze while a forced site of their files
+    // was still above its own refusal (`Repairs::frozen_forced_left`).
+    let mut forced_left: BTreeSet<Digest> = BTreeSet::new();
 
     let blob_store = StoreFactBlobs(&store);
     let file_source = DiskFileSource;
@@ -1114,23 +1169,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if slip_model::force::propose() {
             slip_model::force::set_ladder(force_ladder(&ladder));
         }
-        let mut fold_opts =
-            FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
-        fold_opts.unlisted_readonly = a.unlisted_readonly;
-        fold_opts.policy = policy.clone();
-        fold_opts.pins = pins.adopted.iter().copied().collect();
-        fold_opts.frozen.clone_from(&frozen);
-        fold_opts.directive_fallback = DirectiveFallback {
-            sites: fallback
-                .iter()
-                .chain(judge_driver.pair_origins())
-                .cloned()
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
+        let fold_options = |frozen: &BTreeMap<Digest, FrozenMapFailure>| {
+            let mut fold_opts =
+                FoldOptions::new(rule.clone(), ownership.clone(), Wraps::Wired, Derived::Unwired);
+            fold_opts.unlisted_readonly = a.unlisted_readonly;
+            fold_opts.policy = policy.clone();
+            fold_opts.pins = pins.adopted.iter().copied().collect();
+            fold_opts.frozen.clone_from(frozen);
+            fold_opts.directive_fallback = DirectiveFallback {
+                sites: fallback
+                    .iter()
+                    .chain(judge_driver.pair_origins())
+                    .cloned()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect(),
+            };
+            fold_opts.bringer_holders =
+                BringerHolders { units: bringer_holders.iter().copied().collect() };
+            fold_opts
         };
-        fold_opts.bringer_holders =
-            BringerHolders { units: bringer_holders.iter().copied().collect() };
+        let mut fold_opts = fold_options(&frozen);
 
         let fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
@@ -1161,6 +1220,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     fallback_added: 0,
                     fallback_total: fallback.len() as u64,
                     s8_units: 0,
+                    unforced: None,
                     movers: 0,
                     stayers: 0,
                     physical_friend_links: 0,
@@ -1209,6 +1269,68 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 break;
             }
         };
+
+        // WP-277 (c): the forced plan never keeps more than the unforced
+        // plan at the same pins. The unforced plan is the fold with forcing
+        // off, the same pins, fallback set and holders, and the readers frozen
+        // less those the gate froze while a forced site of theirs was left
+        // (not the unforced planner's own freeze). A round above it stops the
+        // run, named, before it plans.
+        let unforced = if slip_model::force::propose() {
+            let own = frozen
+                .iter()
+                .filter(|(id, _)| !forced_left.contains(*id))
+                .map(|(id, f)| (*id, f.clone()))
+                .collect();
+            let mut opts = fold_options(&own);
+            opts.forcing = false;
+            match fold(survey_shards, &blob_store, &file_source, &mut opts) {
+                Ok(out) => Some(PlanCounts::of(&out)),
+                Err(e) => {
+                    let _ = writeln!(err, "slip: migrate run: round {round}: unforced fold: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let plan_counts = PlanCounts::of(&fold_out);
+        if let Some(reason) = unforced.and_then(|u| forced_invariant(plan_counts, u)) {
+            let u = unforced.unwrap_or_default();
+            let _ = writeln!(
+                err,
+                "slip: migrate run: round {round}: {reason}: stayers {} s8_units {} (unforced {} {})",
+                plan_counts.stayers, plan_counts.s8_units, u.stayers, u.s8_units
+            );
+            let rs = RoundSummary {
+                round,
+                stop_reason: reason.to_owned(),
+                stay_set_size: fold_out.stay_set.entries.len() as u64,
+                pins_total: pins.adopted.len() as u64,
+                frozen_total: frozen.len() as u64,
+                fallback_total: fallback.len() as u64,
+                s8_units: plan_counts.s8_units,
+                movers: fold_out
+                    .counters
+                    .iter()
+                    .find(|c| c.name == "m4.fold.movers")
+                    .map_or(0, |c| c.value),
+                stayers: plan_counts.stayers,
+                unforced,
+                forced: Some(Forced::default()),
+                wall_ns: elapsed_ns(round_start),
+                ..RoundSummary::default()
+            };
+            for t in &mut tracks {
+                t.refuse(reason.to_owned());
+            }
+            write_round_record(a.rounds_dir.as_deref(), &rs)?;
+            rounds.push(rs);
+            reason.clone_into(&mut final_stop_reason);
+            final_edit_set = None;
+            final_fold = Some(fold_out);
+            break;
+        }
 
         // Publish basis parts and basis root.
         for (id, bytes) in &fold_out.parts_bytes {
@@ -1902,6 +2024,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     let cause = repairs.causes.get(key).map_or(publication::FROZEN_CAUSE, |c| c);
                     pinned_by.entry(*key).or_insert_with(|| BTreeSet::from([cause.to_owned()]));
                 }
+                forced_repairs.frozen_forced_left = repairs.frozen_forced_left.len() as u64;
+                forced_left.extend(repairs.frozen_forced_left.iter().copied());
                 pins.adopted.extend(repairs.pins);
                 frozen.extend(repairs.frozen);
                 bringer_holders.extend(repairs.holders);
@@ -1941,6 +2065,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fallback_added,
             fallback_total: (fallback.len() + judge_driver.pair_origins().count()) as u64,
             s8_units: fold_out.frozen_explain.s8_units,
+            unforced,
             movers: fold_count("m4.fold.movers"),
             stayers: fold_count("m4.fold.stayers"),
             physical_friend_links: fold_out.physical_friend_links,
@@ -1989,6 +2114,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 forced_census(census_set.as_ref().unwrap_or(&edit_set))
                     .with(forced_verdicts, forced_units)
                     .with_fold(&fold_out.forced)
+                    .with_refusals(&edit_set)
                     .with_repairs(forced_repairs)
             }),
             wall_ns: elapsed_ns(round_start),
@@ -2194,7 +2320,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         frozen.len(),
         plan.closed_world,
     );
-    Ok(if final_stop_reason == "fold_error" { status::FINDINGS } else { status::OK })
+    Ok(if final_stop_reason == "fold_error" || final_stop_reason == FORCED_ABOVE_UNFORCED {
+        status::FINDINGS
+    } else {
+        status::OK
+    })
 }
 
 fn plan_state(
@@ -2287,6 +2417,36 @@ fn next_step(
         return Step::Stop("max_rounds");
     }
     Step::Continue(new_pins)
+}
+
+/// WP-277: a plan's stayers (`m4.fold.stayers`) and S8-only units
+/// (`FrozenExplain::s8_units`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PlanCounts {
+    stayers: u64,
+    s8_units: u64,
+}
+
+impl PlanCounts {
+    fn of(fold: &FoldOutput) -> Self {
+        let stayers = fold.counters.iter().find(|c| c.name == "m4.fold.stayers");
+        PlanCounts {
+            stayers: stayers.map_or(0, |c| c.value),
+            s8_units: fold.frozen_explain.s8_units,
+        }
+    }
+}
+
+/// WP-277 (c): the stop reason of a forced run whose plan keeps more than
+/// the unforced plan at the same pins.
+const FORCED_ABOVE_UNFORCED: &str = "forced_above_unforced";
+
+/// WP-277 (c): the invariant a forced run checks each round: its stayers and
+/// its S8 units are never above the unforced plan's at the same pins. The
+/// stop reason when either is.
+fn forced_invariant(forced: PlanCounts, unforced: PlanCounts) -> Option<&'static str> {
+    (forced.stayers > unforced.stayers || forced.s8_units > unforced.s8_units)
+        .then_some(FORCED_ABOVE_UNFORCED)
 }
 
 /// WP-277: whether round `round` (from 1) is the last a forced run may plan:
@@ -3555,7 +3715,15 @@ fn round_to_json(rs: &RoundSummary) -> Value {
     if let Some(forced) = &rs.forced {
         fields.push(("forced", forced_json(forced)));
     }
+    if let Some(unforced) = rs.unforced {
+        fields.push(("unforced_plan", plan_counts_json(unforced)));
+    }
     json_obj(fields)
+}
+
+/// WP-277 (c): the unforced plan's counts, as the summary prints them.
+fn plan_counts_json(counts: PlanCounts) -> Value {
+    json_obj(vec![("stayers", json_u64(counts.stayers)), ("s8_units", json_u64(counts.s8_units))])
 }
 
 fn publication_json(gate: &GateRecord) -> Value {
@@ -3611,6 +3779,7 @@ fn audit_fields(audit: &ReaderAudit) -> Vec<(&'static str, Value)> {
             ("line", line),
             ("column", column),
             ("spelling", Value::Bool(point.spelling)),
+            ("expansion", Value::Bool(point.expansion)),
         ])
     };
     let findings = audit.findings.iter().map(|(kind, key)| {
@@ -3882,6 +4051,16 @@ fn forced_summary_json(
                         .as_ref()
                         .map_or(Value::Null, |f| frozen_readers_json(&f.repairs.frozen)),
                 ),
+                (
+                    "frozen_with_forced_left",
+                    json_u64(rs.forced.as_ref().map_or(0, |f| f.repairs.frozen_forced_left)),
+                ),
+                (
+                    "refusals_by_rung",
+                    rs.forced.as_ref().map_or(Value::Null, |f| map_to_json(&f.refusals_by_rung)),
+                ),
+                ("unforced_plan", rs.unforced.map_or(Value::Null, plan_counts_json)),
+                ("s8_units", json_u64(rs.s8_units)),
                 (
                     "readers_blamed_from_first_error",
                     json_u64(rs.forced.as_ref().map_or(0, |f| f.repairs.readers_first_error)),
@@ -4458,10 +4637,37 @@ mod tests {
         };
         assert_eq!(run(&["continue", "continue", "refusal_free"]), Some(3));
         assert_eq!(run(&["pin_none"]), Some(1));
-        for stop in ["max_rounds", "forced_cap", "max_pins", "map_incomplete", "fold_error"] {
+        for stop in [
+            "max_rounds",
+            "forced_cap",
+            "max_pins",
+            "map_incomplete",
+            "fold_error",
+            FORCED_ABOVE_UNFORCED,
+        ] {
             assert_eq!(run(&["continue", stop]), None, "{stop}");
         }
         assert_eq!(run(&[]), None);
+    }
+
+    /// WP-277 (c): a forced plan at or below the unforced plan's stayers
+    /// and S8 units holds the invariant; one above it on either count stops
+    /// the run, named `forced_above_unforced`.
+    #[test]
+    fn wp277_a_forced_plan_above_the_unforced_plan_stops_the_run() {
+        let counts = |stayers, s8_units| PlanCounts { stayers, s8_units };
+        assert_eq!(forced_invariant(counts(3, 1), counts(3, 1)), None);
+        assert_eq!(forced_invariant(counts(0, 0), counts(5, 2)), None);
+        assert_eq!(forced_invariant(counts(4, 1), counts(3, 1)), Some(FORCED_ABOVE_UNFORCED));
+        assert_eq!(forced_invariant(counts(2, 2), counts(3, 1)), Some(FORCED_ABOVE_UNFORCED));
+        assert_eq!(FORCED_ABOVE_UNFORCED, "forced_above_unforced");
+        let json = round_to_json(&RoundSummary {
+            unforced: Some(counts(7, 2)),
+            ..RoundSummary::default()
+        });
+        let plan = json.get("unforced_plan").unwrap();
+        assert_eq!(plan.get("stayers").and_then(Value::as_u64), Some(7));
+        assert_eq!(plan.get("s8_units").and_then(Value::as_u64), Some(2));
     }
 
     /// The judge-pair source has no end-to-end fixture today: the plan certifies

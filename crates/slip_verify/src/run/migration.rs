@@ -355,6 +355,9 @@ pub struct ErrorCaret {
     pub spelling: Option<CaretPlace>,
     /// The caret (for a macro token, its outermost expansion).
     pub caret: Option<CaretPlace>,
+    /// The macro expansion sites the token came through, innermost first
+    /// (`MigrationDiagnostic::expansions`), those with a place.
+    pub expansions: Vec<CaretPlace>,
 }
 
 /// WP-277: where an error's caret or spelling lies.
@@ -656,8 +659,13 @@ impl Report {
                 index: diagnostic.index,
                 spelling: placed(diagnostic.spelling),
                 caret: placed(Some(diagnostic.primary)),
+                expansions: diagnostic
+                    .expansions
+                    .iter()
+                    .filter_map(|&at| placed(Some(at)))
+                    .collect(),
             };
-            if caret.spelling.is_some() || caret.caret.is_some() {
+            if caret.spelling.is_some() || caret.caret.is_some() || !caret.expansions.is_empty() {
                 carets.push(caret);
             }
             // D-1 reads the written carets only.

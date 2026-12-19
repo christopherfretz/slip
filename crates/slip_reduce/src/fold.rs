@@ -262,6 +262,11 @@ pub struct FoldOptions {
     /// `true` (`--unlisted-readonly`) restores the old read-only default and records
     /// those files in [`FoldOutput::unlisted_root_files`].
     pub unlisted_readonly: bool,
+    /// WP-277: whether forced proposals shape the fold (kind 35 rows untied,
+    /// post-fixpoint checks let through, [`FoldOutput::forced`]): the switch
+    /// (`slip_model::force::propose`) by default. A forced run also folds
+    /// with it off, for the unforced plan it compares itself with.
+    pub forcing: bool,
 }
 
 impl fmt::Debug for FoldOptions {
@@ -280,6 +285,7 @@ impl fmt::Debug for FoldOptions {
             .field("wraps", &self.wraps)
             .field("derived", &self.derived)
             .field("unlisted_readonly", &self.unlisted_readonly)
+            .field("forcing", &self.forcing)
             .finish()
     }
 }
@@ -303,6 +309,7 @@ impl FoldOptions {
             wraps,
             derived,
             unlisted_readonly: false,
+            forcing: slip_model::force::propose(),
         }
     }
 }
@@ -1289,7 +1296,7 @@ fn fold_from_summary(
     let mut all_lookup_holds: Vec<(Vec<u8>, HoldRow)> = Vec::new();
     // WP-277: under forced proposals, the kind 35 rows (their tie is off) and what the
     // post-fixpoint checks let through.
-    let forcing = slip_model::force::propose();
+    let forcing = options.forcing;
     let mut untied_holds: HashSet<(Vec<u8>, HoldRow)> = HashSet::new();
     let mut forced: Vec<ForcedFold> = Vec::new();
     let mut ordinary_edges = BTreeMap::<Digest, BTreeSet<Digest>>::new();

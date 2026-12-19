@@ -283,13 +283,24 @@ fn run_tu_in(
     policy: &str,
     env: &[(&str, &str)],
 ) -> (Value, String) {
+    run_units_in(root, files, &["a.cpp"], policy, env)
+}
+
+/// [`run_tu_in`] with `units` the commands, in that order.
+fn run_units_in(
+    root: &Path,
+    files: &[(&str, &str)],
+    units: &[&str],
+    policy: &str,
+    env: &[(&str, &str)],
+) -> (Value, String) {
     let tag = root.to_string_lossy();
     for (name, text) in files {
         fs::write(root.join(name), text).unwrap();
     }
     let policy_path = root.join("policy");
     fs::write(&policy_path, policy).unwrap();
-    let cdb = write_cdb(root, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let cdb = write_cdb(root, oracle::oracle().as_command_word(), units);
     let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
     args.extend(os(&["--closed-world", "--placement-assumptions"]));
     for (flag, path) in [
@@ -598,18 +609,9 @@ fn run_src(root: &Path, files: &[(String, String)], env: &[(&str, &str)]) -> (Va
     (summary, patch)
 }
 
-/// WP-277, the undo ladder's invariant past Kiln's error limit: the DVU pair
-/// shape (`wp277_forces_a_dvu_pair_until_verify_refutes_it`) with 24
-/// directive pairs in one header. Forced, every pair's old leg names a
-/// namespace the image no longer has there, so the unit's post-image parse
-/// has more errors than the default limit (19) and Kiln cuts it before
-/// `dep/late.h` (`cut_by_error_limit`, and the file counts as unread,
-/// `cut_unread_files`). Every forced site listed as refuted (step 2), the run
-/// plans as the unforced one: the same patch and the same stayers pinned by
-/// class. Directive pairs read the ladder's rung; fold checks do not, so none
-/// is forced here.
-#[test]
-fn wp277_every_site_at_step_2_plans_as_unforced_past_the_error_limit() {
+/// A header of 24 directive pairs (the DVU pair shape), enough errors to
+/// pass the default error limit once forced.
+fn error_limit_files() -> Vec<(String, String)> {
     use std::fmt::Write as _;
     const PAIRS: usize = 24;
     let mut header = "#pragma once\n#include \"h.h\"\n".to_owned();
@@ -620,7 +622,7 @@ fn wp277_every_site_at_step_2_plans_as_unforced_past_the_error_limit() {
              inline bool f(APInt a) {{ return 1ul == a; }}\n}}\n"
         );
     }
-    let files: Vec<(String, String)> = [
+    [
         (
             "h.h",
             "#pragma once\nnamespace legacy { struct APInt { int v; };\n\
@@ -636,8 +638,23 @@ fn wp277_every_site_at_step_2_plans_as_unforced_past_the_error_limit() {
     ]
     .iter()
     .map(|(p, t)| ((*p).to_owned(), (*t).to_owned()))
-    .collect();
+    .collect()
+}
 
+/// WP-277, the undo ladder's invariant past Kiln's error limit: the DVU pair
+/// shape (`wp277_forces_a_dvu_pair_until_verify_refutes_it`) with 24
+/// directive pairs in one header. Forced, every pair's old leg names a
+/// namespace the image no longer has there, so the unit's post-image parse
+/// has more errors than the default limit (19) and Kiln cuts it before
+/// `dep/late.h` (`cut_by_error_limit`, and the file counts as unread,
+/// `cut_unread_files`). Every forced site listed as refuted (step 2), the run
+/// plans as the unforced one: the same patch and the same stayers pinned by
+/// class. Directive pairs read the ladder's rung; fold checks do not, so none
+/// is forced here.
+#[test]
+fn wp277_every_site_at_step_2_plans_as_unforced_past_the_error_limit() {
+    use std::fmt::Write as _;
+    let files = error_limit_files();
     let (off, off_patch) = run_src(&test_root("wp277-limit-off"), &files, &[]);
     assert!(get_field(&off, "forced").is_none(), "{off:?}");
 
@@ -668,4 +685,96 @@ fn wp277_every_site_at_step_2_plans_as_unforced_past_the_error_limit() {
         get_field(s, "stayer_census").and_then(|c| get_field(c, "pinned_by_class")).cloned()
     };
     assert_eq!(census(&summary), census(&off), "{summary:?}");
+}
+
+/// WP-277, the round-1 freeze in miniature (`YAMLTraits.h`'s
+/// `LLVM_YAML_IS_SEQUENCE_VECTOR`): a header macro whose body opens
+/// `namespace legacy { namespace yaml {` and specializes a template the run
+/// moves. The macro body's site has no candidate (`macro_body`, kept as
+/// written), and every reader's error 0 is spelled in the `#define` body
+/// (its caret the expansion). Three readers share that error 0.
+const SEQ_HEADER: &str = "#pragma once\n\
+                          namespace legacy { namespace yaml {\n\
+                          template <class T> struct SeqTraits { static const bool flow = true; };\n\
+                          } }\n\
+                          #define DECLARE_SEQ(Type) namespace legacy { namespace yaml { \\\n\
+                          template <> struct SeqTraits<Type> { static const bool flow = false; }; } }\n\
+                          struct Foo {};\n\
+                          DECLARE_SEQ(Foo)\n";
+
+/// The three readers of [`SEQ_HEADER`] each, as the hub's round 1 at
+/// error limit 0 (lib-support slice).
+fn seq_files() -> [(&'static str, &'static str); 4] {
+    [
+        ("y.h", SEQ_HEADER),
+        ("a.cpp", "#include \"y.h\"\nint a() { return legacy::yaml::SeqTraits<Foo>::flow; }\n"),
+        ("b.cpp", "#include \"y.h\"\nint b() { return legacy::yaml::SeqTraits<int>::flow; }\n"),
+        ("c.cpp", "#include \"y.h\"\nint c() { return legacy::yaml::SeqTraits<char>::flow; }\n"),
+    ]
+}
+
+/// WP-277 (a), (b), (c): round 1 of the hub's lib-support slice in
+/// miniature. Three readers include a header whose macro opens the legacy
+/// namespace in its `#define` body (a `macro_body` site with no candidate,
+/// kept as written by force); forced, every reader's error 0 is spelled in
+/// that body. Each reader takes the refutation at the kept site, which
+/// steps to its own refusal once: no reader is frozen in any round
+/// (`first_error_outside_forced_sites` was the round-1 freeze), and each
+/// round's plan keeps no more than the unforced plan at the same pins.
+#[test]
+fn wp277_readers_sharing_error_0_at_a_kept_macro_body_site_are_not_frozen() {
+    let root = test_root("wp277-seq");
+    let units = ["a.cpp", "b.cpp", "c.cpp"];
+    let (summary, _) = run_units_in(&root, &seq_files(), &units, "", STEP2);
+    let f = forced(&summary);
+    let rounds = get_field(f, "rounds").and_then(Value::as_array).unwrap();
+    let first = &rounds[0];
+    assert_eq!(get_u64(first, "readers_blamed_from_first_error"), Some(3), "{f:?}");
+    let ladder = get_field(first, "ladder").unwrap();
+    assert_eq!(get_u64(ladder, "step2"), Some(1), "{f:?}");
+    assert_eq!(get_u64(ladder, "step3"), Some(0), "{f:?}");
+    let outcomes = get_field(first, "site_outcomes").unwrap();
+    assert_eq!(get_u64(outcomes, "refuted"), Some(1), "{f:?}");
+    for (i, round) in rounds.iter().enumerate() {
+        let frozen = get_field(round, "frozen_readers").and_then(Value::as_array).unwrap();
+        assert!(frozen.is_empty(), "round {}: {f:?}", i + 1);
+        assert_eq!(get_u64(round, "frozen_with_forced_left"), Some(0), "{f:?}");
+        let unforced = get_field(round, "unforced_plan").unwrap();
+        for count in ["stayers", "s8_units"] {
+            assert!(
+                get_u64(round, count).unwrap() <= get_u64(unforced, count).unwrap(),
+                "round {} {count}: {f:?}",
+                i + 1
+            );
+        }
+    }
+    let all = get_field(&summary, "rounds").and_then(Value::as_array).unwrap();
+    assert!(all.iter().all(|r| get_u64(r, "frozen_total") == Some(0)), "{summary:?}");
+    let rejected = all[0]
+        .get("publication")
+        .and_then(|g| g.get("rejected"))
+        .and_then(Value::as_array)
+        .unwrap();
+    assert_eq!(rejected.len(), 3, "{summary:?}");
+    for reader in rejected {
+        assert_eq!(get_str(reader, "blamed_from"), Some("first_error"), "{reader:?}");
+        assert!(get_field(reader, "frozen").is_none_or(|v| *v == Value::Null), "{reader:?}");
+    }
+}
+
+/// WP-277: `SLIP_FORCE_ERROR_LIMIT=0` runs a forced run's post-image
+/// parses with no error limit: none is cut by it (unset, the same run's
+/// parses are cut, as `wp277_every_site_at_step_2_plans_as_unforced_past_
+/// the_error_limit` shows). Without the switch it changes nothing.
+#[test]
+fn wp277_the_error_limit_switch_lifts_the_limit() {
+    let files = error_limit_files();
+    let env = [STEP2[0], ("SLIP_FORCE_ERROR_LIMIT", "0")];
+    let (on, _) = run_src(&test_root("wp277-limit-zero"), &files, &env);
+    let parses = get_field(forced(&on), "post_image_parses").unwrap();
+    assert_eq!(get_u64(parses, "cut_by_error_limit"), Some(0), "{:?}", forced(&on));
+    assert!(get_u64(parses, "complete_with_errors").unwrap() >= 1, "{:?}", forced(&on));
+    let (off, _) =
+        run_src(&test_root("wp277-limit-zero-off"), &files, &[("SLIP_FORCE_ERROR_LIMIT", "0")]);
+    assert!(get_field(&off, "forced").is_none(), "{off:?}");
 }

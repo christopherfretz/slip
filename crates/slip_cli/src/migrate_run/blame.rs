@@ -71,6 +71,9 @@ pub(super) type Place = (u64, u64, u64);
 pub(super) struct PlaceBlame {
     pub candidate: bool,
     pub by: Option<Blame>,
+    /// The subjects of the edits at the place (none for a site kept as
+    /// written): what the gate's ordinary repair pins at step 3.
+    pub subjects: Vec<Digest>,
 }
 
 /// One reader's forced sites: those of the files it read, each with what
@@ -82,12 +85,18 @@ pub(super) struct ReaderBlame {
     /// By index in the fold's list, the checks let through in a file the
     /// reader read or naming a unit its findings name.
     pub checks: BTreeMap<usize, Option<Blame>>,
+    /// The ordinary planned edits (no forced site's) of the reader's files
+    /// error 0 falls in, each with its subjects: the gate pins them as
+    /// without forcing.
+    pub ordinary: Vec<(Vec<Digest>, Blame)>,
 }
 
 impl ReaderBlame {
-    /// Whether a site or a check took the refutation.
+    /// Whether a site, a check or an ordinary edit took the refutation.
     pub fn blamed(&self) -> bool {
-        self.places.values().any(|p| p.by.is_some()) || self.checks.values().any(Option::is_some)
+        self.places.values().any(|p| p.by.is_some())
+            || self.checks.values().any(Option::is_some)
+            || !self.ordinary.is_empty()
     }
 }
 
@@ -107,13 +116,15 @@ pub(super) fn meets((a_lo, a_hi): (u64, u64), (b_lo, b_hi): (u64, u64)) -> bool 
     }
 }
 
-/// The places of `rejection`'s error 0, the spelling first: none when error
-/// 0 has no place in the image (a caret dropped, outside the parse's inputs,
-/// or an index not known). Later errors never count.
+/// The places of `rejection`'s error 0: its spelling, then the macro
+/// expansion sites it came through (innermost first), then its caret; none
+/// when error 0 has no place in the image (a caret dropped, outside the
+/// parse's inputs, or an index not known). Later errors never count.
 pub(super) fn first_places(rejection: &Rejection) -> Vec<&CaretPlace> {
     let Some(first) = rejection.first_error() else { return Vec::new() };
     let mut out: Vec<&CaretPlace> = Vec::new();
-    for place in [&first.spelling, &first.caret].into_iter().flatten() {
+    let places = first.spelling.iter().chain(&first.expansions).chain(&first.caret);
+    for place in places {
         if !out.contains(&place) {
             out.push(place);
         }
@@ -205,14 +216,32 @@ pub(super) fn reader(
             site.0.push((place.1, place.2));
         }
     }
-    // The one point of error 0 that blames: its spelling when a site or a
-    // check holds it, else its caret.
+    // The ordinary planned edits of the reader's files: those at no forced
+    // place, each with its ranges (a pair's token and `;`) and subjects.
+    let mut ordinary: Vec<(u64, Vec<(u64, u64)>, &[Digest])> = Vec::new();
+    let read_file = |file: u64| path_of(file).is_some_and(|p| read.contains(p));
+    for e in &set.edits {
+        if !classes.contains_key(&(e.file, e.lo, e.hi)) && read_file(e.file) {
+            ordinary.push((e.file, vec![(e.lo, e.hi)], &e.subjects));
+        }
+    }
+    for e in &set.insertions.edits {
+        if !classes.contains_key(&(e.file, e.token.lo, e.token.hi)) && read_file(e.file) {
+            ordinary.push((e.file, vec![(e.token.lo, e.token.hi), (e.at, e.at)], &e.subjects));
+        }
+    }
+    // The one point of error 0 that blames: the first of its spelling, its
+    // expansion sites (innermost first) and its caret that a site, a check
+    // or an ordinary edit holds, else its caret.
     let holds = |(path, range, _): &(Vec<u8>, (u64, u64), u64)| {
-        sites.iter().any(|(place, (ranges, _, _))| {
-            path_of(place.0) == Some(path.as_slice()) && ranges.iter().any(|r| meets(*r, *range))
-        }) || fold.iter().any(|check| {
-            check.at.as_ref().is_some_and(|(p, at)| p == path && meets((*at, *at), *range))
-        })
+        let at = |file: u64, ranges: &[(u64, u64)]| {
+            path_of(file) == Some(path.as_slice()) && ranges.iter().any(|r| meets(*r, *range))
+        };
+        sites.iter().any(|(place, (ranges, _, _))| at(place.0, ranges))
+            || ordinary.iter().any(|(file, ranges, _)| at(*file, ranges))
+            || fold.iter().any(|check| {
+                check.at.as_ref().is_some_and(|(p, at)| p == path && meets((*at, *at), *range))
+            })
     };
     let point = points.iter().find(|p| holds(p)).or(points.last());
     let at_point = |path: &[u8], range: (u64, u64)| {
@@ -235,7 +264,8 @@ pub(super) fn reader(
             .iter()
             .find_map(|range| at_point(path, *range))
             .or_else(|| named(&mut subjects.iter()));
-        out.places.insert(place, PlaceBlame { candidate, by });
+        let subjects = subjects.into_iter().collect();
+        out.places.insert(place, PlaceBlame { candidate, by, subjects });
     }
     for (i, check) in fold.iter().enumerate() {
         let in_read = check.at.as_ref().filter(|(path, _)| read.contains(path.as_slice()));
@@ -244,6 +274,12 @@ pub(super) fn reader(
             .or_else(|| named(&mut check.key.iter().chain(&check.repair)));
         if in_read.is_some() || blame.is_some() {
             out.checks.insert(i, blame);
+        }
+    }
+    for (file, ranges, subjects) in ordinary {
+        let path = path_of(file).unwrap_or_default();
+        if let Some(by) = ranges.iter().find_map(|range| at_point(path, *range)) {
+            out.ordinary.push((subjects.to_vec(), by));
         }
     }
     out
@@ -298,7 +334,12 @@ mod tests {
         let place = |(file, offset)| Some(CaretPlace::Image(file, offset));
         (0u32..)
             .zip(points)
-            .map(|(i, at)| ErrorCaret { index: Some(i), spelling: place(at), caret: place(at) })
+            .map(|(i, at)| ErrorCaret {
+                index: Some(i),
+                spelling: place(at),
+                caret: place(at),
+                expansions: vec![],
+            })
             .collect()
     }
 
@@ -404,6 +445,7 @@ mod tests {
                 index: Some(0),
                 spelling: Some(CaretPlace::Image(0, spelling)),
                 caret: Some(CaretPlace::Image(0, caret)),
+                expansions: vec![],
             };
             let r = Rejection { points: vec![first], ..rejection(vec![], &[]) };
             let at = reader(&set, &overlay, (READER, &NONE), &r, &classes, &[]);
@@ -411,6 +453,52 @@ mod tests {
         };
         assert_eq!(blame(36, 11), [(10, None), (40, error(36))]);
         assert_eq!(blame(60, 11), [(10, error(11)), (40, None)]);
+    }
+
+    /// WP-277 (a): error 0's macro expansion sites blame too, after its
+    /// spelling and before its caret: an expansion site a forced site holds
+    /// (a site kept as written, the `#define` use) blames it when neither
+    /// the spelling nor an earlier expansion site is held; the innermost
+    /// held one wins.
+    #[test]
+    fn wp277_error_0_blames_at_an_expansion_site() {
+        let (set, overlay, classes) = shape();
+        let path = set.files[0].path.clone();
+        let error = |offset| Some(Blame::Error { observer: READER, path: path.clone(), offset });
+        let blame = |expansions: &[u64]| {
+            let first = ErrorCaret {
+                index: Some(0),
+                spelling: Some(CaretPlace::Image(0, 60)),
+                caret: Some(CaretPlace::Image(0, 70)),
+                expansions: expansions.iter().map(|&at| CaretPlace::Image(0, at)).collect(),
+            };
+            let r = Rejection { points: vec![first], ..rejection(vec![], &[]) };
+            let at = reader(&set, &overlay, (READER, &NONE), &r, &classes, &[]);
+            at.places.iter().map(|(place, p)| (place.1, p.by.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(blame(&[]), [(10, None), (40, None)]);
+        assert_eq!(blame(&[80, 36]), [(10, None), (40, error(36))]);
+        assert_eq!(blame(&[11, 36]), [(10, error(11)), (40, None)]);
+    }
+
+    /// WP-277 (a): error 0 in an ordinary planned edit (no forced site's)
+    /// of the reader's files blames that edit, with its subjects; it blames
+    /// no forced site, and an edit it does not fall in is not blamed.
+    #[test]
+    fn wp277_error_0_in_an_ordinary_edit_blames_it() {
+        let (set, overlay, mut classes) = shape();
+        classes.remove(&(0, 40, 50));
+        let path = set.files[0].path.clone();
+        let blame = |offset| {
+            let r = rejection(vec![(0, offset)], &[]);
+            reader(&set, &overlay, (READER, &NONE), &r, &classes, &[])
+        };
+        let at = blame(36);
+        let by = Blame::Error { observer: READER, path, offset: 36 };
+        assert_eq!(at.ordinary, [(vec![OTHER], by)]);
+        assert!(at.blamed() && at.places.values().all(|p| p.by.is_none()));
+        let at = blame(11);
+        assert!(at.ordinary.is_empty());
     }
 
     #[test]
