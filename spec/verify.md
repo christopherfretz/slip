@@ -4163,6 +4163,89 @@ empty message.
 `add` keeps the findings of a shard and drops the shard; a report over
 4000 observers of 64 findings each holds a quarter of a million findings.
 
+### 7.4 Acceptance
+
+`Report::acceptance` (WP-284, `slip_verify::run::acceptance`, trusted
+base) is the one acceptance result every consumer reads: `slip rename`,
+`slip check` (the script form), `apply` through the stored result
+(`edits.md` §8.5), and the migration (§10.5, whose verdicts are a
+projection of it with the migration's own reasons added). No consumer
+decides a tier of its own, and none passes a policy: accepted by outcome
+is the acceptance; `strict` and `by_outcome` are labels of an accepted
+observer, counted apart, never a requirement. The result is computed
+from the fields the report holds; an observer's state (§7) and the run's
+verdict (`Report::verdict`) do not change.
+
+Per observer, in plan order, a **tier** with its **reasons**:
+
+- `by_outcome`: the observer is in the outcome set: a `mismatch` in the
+  tier of §4 step 5, or an observer whose unwitnessed pattern sites the
+  closed world waives (§9.3), both as `outcome_observers` gives them (none
+  when the comparison requested the closed world and it is not complete).
+- `strict`: `verified` or `unchanged`, and no unwitnessed pattern site
+  (C1: an unwitnessed site is never strict; a waived one is `by_outcome`,
+  an unwaived one `not_accepted` with `pattern_residue`).
+- `not_accepted`: every other observer.
+
+The reasons, a closed list, each once, in this order: `finding` (kind,
+n: the findings by kind of a `mismatch` outside the tier), `notes` (n:
+strict findings from notes, `--strict-names`, `--strict-strings`),
+`tier_rule` (the rule of `verify.outcome.refused.<rule>`, §7.2),
+`coverage` (the state, for `not_parsed`, `unverifiable`, `never_parsed`,
+`failed`), `residue` (the observer read a residue file, §10.2: no other
+reason then), `pattern_residue` (sites: unwaived unwitnessed pattern
+sites); then the reasons that bar the run and leave the tier as the
+comparison gave it: `stale` (rule, §9.2), `spelling` (obligation: the
+first observer in plan order that failed it, §10.3) and
+`ownership_pending` (§9.3).
+
+The **run** tier: `strict` when the verdict is `verified`; else
+`by_outcome` when no observer is `not_accepted` and no run reason
+applies; else `not_accepted`. The run reasons, a closed list in this
+order (`RunReason` of `edits.md` §8.5):
+
+| Reason | When |
+|---|---|
+| `no_observer` | no observer is `strict` or `by_outcome` (C4: a run whose every observer is `by_outcome` has one) |
+| `partial` | fewer observers selected than the plan has |
+| `stale` | a stale pair (§9.2) |
+| `spelling` | an obligation did not pass (§10.3) |
+| `kept_rejected` | a kept key the run rejects (§9.2) |
+| `ownership_conflict` | an ownership conflict or unkeyable entry (§9.6) |
+| `ownership_pending` | an observer's ownership is pending (§9.3) |
+| `pattern_premise_incomplete` | the closed world is not complete, and the comparison requested it or some changed set site has `CHANGED_OWNED` (C3: needed only beside such a site or a site the closed world waives; a transform does not request it) |
+| `pattern_residue` | an unwaived unwitnessed pattern site; or, when the comparison did not request the closed world (it does not attribute its sites to observers), any unwitnessed site |
+
+A `strict` run may list a reason (`partial`, `pattern_residue`): the
+strict verdict is `Report::verdict`'s, and the stored result keeps its
+own rows for them (`edits.md` §8.5). Nothing here widens what R1 to R5
+accept: the outcome set is §4 step 5's, and the closed-world waiver
+§9.3's.
+
+`rename` and `check` print one line after `verify:`:
+
+```
+tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …]
+```
+
+```rust
+pub enum Tier { Strict, ByOutcome, NotAccepted }
+pub enum Reason { Finding { kind: FindingKind, n: u64 }, Notes { n: u64 }, TierRule { rule: String },
+                  Coverage { state: State }, Residue, Stale { rule: u64 }, Spelling { obligation: u64 },
+                  OwnershipPending, PatternResidue { sites: u64 } }
+pub struct ObserverAcceptance { pub position: u64, pub observer: Digest, pub main: Vec<u8>,
+                                pub state: State, pub tier: Tier, pub reasons: Vec<Reason> }
+pub struct Acceptance { pub run: Tier, pub observers: Vec<ObserverAcceptance>,
+                        pub reasons: Vec<RunReason> }
+impl Acceptance {
+    pub fn counts(&self) -> [u64; 3];          // per tier, in Tier's order
+    pub fn mismatch_by_outcome(&self) -> u64;  // the result's tally.by_outcome
+    pub fn tier_line(&self) -> String;
+    pub fn to_json(&self) -> slip_model::json::Value;
+}
+impl Report { pub fn acceptance(&self) -> Acceptance; }
+```
+
 ## 8. What this does not show
 
 - **What a reference to a namespace names in addition** (WP-141, WP-143). A
@@ -5332,7 +5415,8 @@ When comparison used the premise, `observers.strict_verified` counts
 strictly verified observers after accounting for pattern residue and
 missing coverage. The comparison-state counts of §7.1 are unchanged.
 For a closed-world plan, `outcome_verdict` is `verified`,
-`verified_by_outcome` or `not_verified`. The outcome tier still needs
+`verified_by_outcome` or `not_verified`: the run tier of §7.4 (`strict`,
+`by_outcome`, `not_accepted`). The outcome tier still needs
 the run-wide agreement, ownership and spelling checks to pass.
 When any selected observer could not be compared, a run that used the
 closed-world comparison reports a run-wide failure.
@@ -6046,6 +6130,11 @@ for the accepted tiers. Report residue as `unverified` with reason
 `residue` even when other failures also apply.
 The existing comparison states, findings and harness observer lists keep
 their existing meaning.
+
+The tier of each row is §7.4's (WP-284): a row is `verified_by_outcome`
+exactly when its observer's §7.4 tier is `by_outcome`, and a row whose
+§7.4 reasons hold `pattern_residue` has the reason `pattern_residue`; the
+reasons below are the migration's own, added to that one result.
 
 A changed observer can earn `verified` only with a strict local pass and
 `verified_by_outcome` only by passing the existing outcome rules, with all

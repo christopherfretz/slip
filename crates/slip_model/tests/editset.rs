@@ -462,6 +462,7 @@ fn tally_values(t: &Tally) -> [u64; 11] {
 
 fn raw_result(x: &TransformResult) -> Raw {
     const S: &str = "sections.result";
+    let v5 = x.state == State::VerifiedByOutcome;
     let mut r = Raw::new();
     r.mark(format!("{S}.scheme"));
     r.e.uv(x.scheme).digest(&x.plan).uv(x.round).digest(&x.transform).digest(&x.edits);
@@ -514,11 +515,32 @@ fn raw_result(x: &TransformResult) -> Raw {
         r.e.uv(e.line);
         r.mark(format!("{S}.residue[{i}].column"));
         r.e.uv(e.column);
+        if v5 {
+            r.mark(format!("{S}.residue[{i}].reasons"));
+            r.e.uv(e.reasons);
+        }
     }
     r.e.count(x.exempt.len());
     for (i, k) in x.exempt.iter().enumerate() {
         r.mark(format!("{S}.exempt[{i}]"));
         r.e.digest(k);
+    }
+    if v5 {
+        // Version 5 (WP-284): the fields of versions 3 and 4, then
+        // `tally.by_outcome` and the run reasons. The tests give a
+        // `verified_by_outcome` result no token and no unwitnessed pattern.
+        assert!(x.tokens.is_empty() && x.unwitnessed_patterns.is_empty());
+        r.mark(format!("{S}.tokens"));
+        r.e.count(0).count(0);
+        r.mark(format!("{S}.unwitnessed_patterns"));
+        r.e.count(0);
+        r.mark(format!("{S}.tally.by_outcome"));
+        r.e.uv(x.tally.by_outcome).count(x.run_reasons.len());
+        for (i, &reason) in x.run_reasons.iter().enumerate() {
+            r.mark(format!("{S}.run_reasons[{i}]"));
+            r.e.uv(reason as u64);
+        }
+        r.version = Some(5);
     }
     r
 }
@@ -950,6 +972,7 @@ fn result() -> TransformResult {
             unverifiable: 1,
             never_parsed: 1,
             failed: 2,
+            by_outcome: 0,
         },
         agreement: vec![
             Stale { rule: 0, observer: d(0xa1), direct: 2, kept_via: 0 },
@@ -1019,6 +1042,7 @@ fn result() -> TransformResult {
         exempt: vec![d(0x20), d(0x21)],
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: Vec::new(),
+        run_reasons: Vec::new(),
     }
 }
 
@@ -1065,6 +1089,10 @@ fn result_in(s: State) -> TransformResult {
         State::Incomplete => x.verdict = Some(RunVerdict::Incomplete),
         State::NotVerified => {}
         State::Refused => return refused_result(),
+        State::VerifiedByOutcome => {
+            x.allow_unparsed = true;
+            x.tally.by_outcome = 1;
+        }
     }
     x
 }
@@ -1328,6 +1356,7 @@ fn small_result() -> TransformResult {
         exempt: Vec::new(),
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: Vec::new(),
+        run_reasons: Vec::new(),
     }
 }
 
@@ -1581,8 +1610,8 @@ fn result_v3() -> TransformResult {
     x
 }
 
-// spec/edits.md §8.5 (WP-111, WP-154): `RSLT` reads versions 2 and 3;
-// version 1 and version 5 are refused, from bytes (`UnsupportedVersion` at
+// spec/edits.md §8.5 (WP-111, WP-154, WP-284): `RSLT` reads versions 2
+// to 5; version 1 and version 6 are refused, from bytes (`UnsupportedVersion` at
 // the version field) and from JSON (at `version`).
 #[test]
 fn result_version_1_is_refused() {
@@ -1590,7 +1619,7 @@ fn result_version_1_is_refused() {
     assert_eq!(&bytes[12..16], &[2, 0, 0, 0]);
     TransformResult::from_bytes(&bytes).unwrap();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 5] {
+    for v in [1u32, 6] {
         let mut w = Writer::new(*b"RSLT", v);
         w.section(1, payload);
         let old = w.finish();
@@ -1600,7 +1629,7 @@ fn result_version_1_is_refused() {
             "{v}"
         );
     }
-    for v in [1i128, 5] {
+    for v in [1i128, 6] {
         let mut j = small_result().to_json();
         set(&mut j, &["version"], Value::Int(v));
         let e = TransformResult::from_json(&j).unwrap_err();
@@ -1655,6 +1684,104 @@ fn result_v4_unwitnessed_patterns_round_trip_and_invariants() {
     assert_eq!(
         (je.path.as_str(), je.message.as_str()),
         ("sections.result.unwitnessed_patterns", "a version 4 result has no unwitnessed pattern")
+    );
+}
+
+/// A `verified_by_outcome` result (`spec/edits.md` §8.5, WP-284): version
+/// 5, with `tally.by_outcome` and the run reasons.
+fn result_v5() -> TransformResult {
+    let mut x = result_in(State::VerifiedByOutcome);
+    x.agreement.clear();
+    x.spellings = Spellings { obligations: 5, passed: 5, failed: Vec::new() };
+    x
+}
+
+// spec/edits.md §8.5 (WP-284): version 5 is written for a
+// `verified_by_outcome` result only, round trips through bytes and JSON,
+// and every result of another state keeps the version and the bytes it
+// had: the golden `result.json`, `result-refused.json` and
+// `result-v3.json` are unchanged, and each older state's bytes are the
+// version 2 raw encoder's.
+#[test]
+fn result_v5_verified_by_outcome_and_older_results_keep_their_bytes() {
+    use slip_model::result::RunReason;
+    let v5 = result_v5();
+    v5.validate().unwrap();
+    let bytes = v5.to_bytes();
+    assert_eq!(&bytes[12..16], &5u32.to_le_bytes());
+    assert_eq!(TransformResult::from_bytes(&bytes).unwrap(), v5);
+    let text = dump(&bytes).unwrap();
+    golden("result-v5.json", &text);
+    let parsed = parse(&text);
+    assert_eq!(TransformResult::from_json(&parsed).unwrap(), v5);
+    assert_eq!(undump(&parsed).unwrap(), bytes);
+    // A stored run reason survives both forms.
+    let mut with = v5.clone();
+    with.run_reasons = vec![RunReason::Stale, RunReason::OwnershipPending];
+    with.validate().unwrap();
+    let with_bytes = with.to_bytes();
+    assert_eq!(TransformResult::from_bytes(&with_bytes).unwrap(), with);
+    assert_eq!(TransformResult::from_json(&parse(&dump(&with_bytes).unwrap())).unwrap(), with);
+    for (i, r) in RunReason::ALL.into_iter().enumerate() {
+        assert_eq!(r as usize, i);
+    }
+
+    // Older states: their version and their bytes are as before.
+    for s in State::ALL.into_iter().filter(|&s| s != State::VerifiedByOutcome) {
+        let old = result_in(s);
+        let old_bytes = old.to_bytes();
+        assert_eq!(&old_bytes[12..16], &2u32.to_le_bytes(), "{s:?}");
+        assert_eq!(old_bytes, raw_file(&old), "{s:?}");
+    }
+    assert_eq!(&result_v3().to_bytes()[12..16], &3u32.to_le_bytes());
+
+    // The invariants version 5 adds, at their paths.
+    let bad = |f: fn(&mut TransformResult), path: &str, what: &str| {
+        let mut y = result_v5();
+        f(&mut y);
+        assert_eq!(rejected(&y, path), what);
+    };
+    bad(
+        |y| y.run_reasons = vec![RunReason::Stale, RunReason::Partial],
+        "sections.result.run_reasons[1]",
+        "run reasons are not strictly ascending",
+    );
+    bad(
+        |y| y.tally.by_outcome = 2,
+        "sections.result.tally.by_outcome",
+        "by_outcome is more than mismatch",
+    );
+    bad(
+        |y| y.allow_unparsed = false,
+        "sections.result.state",
+        "the state is not the one the verdict and the tally give",
+    );
+    bad(
+        |y| y.verdict = Some(RunVerdict::Verified),
+        "sections.result.state",
+        "the state is not the one the verdict and the tally give",
+    );
+    // Below version 5 no field holds the count: validate refuses it.
+    let mut lower = result_in(State::NotVerified);
+    lower.tally.by_outcome = 1;
+    assert_eq!(
+        lower.validate().unwrap_err(),
+        "sections.result.tally.by_outcome: a result not verified by outcome has a by_outcome count"
+    );
+    // A run reason cannot be written below version 5: the reader of a
+    // version 4 JSON form with one refuses it.
+    let mut v4 = v5.to_json();
+    set(&mut v4, &["version"], Value::Int(4));
+    let e = TransformResult::from_json(&v4).unwrap_err();
+    assert_eq!(e.path, "sections.result.run_reasons");
+    // A version 5 container whose state is not verified_by_outcome.
+    let mut not_vbo = v5.to_json();
+    set(&mut not_vbo, &["sections", "result", "state"], Value::Str("not_verified".to_owned()));
+    set(&mut not_vbo, &["sections", "result", "tally", "by_outcome"], Value::Int(0));
+    let e = TransformResult::from_json(&not_vbo).unwrap_err();
+    assert_eq!(
+        (e.path.as_str(), e.message.as_str()),
+        ("sections.result.state", "a version 5 result is not verified by outcome")
     );
 }
 
@@ -1722,7 +1849,7 @@ fn unlisted_values() {
     );
     let res = small_result_bytes();
     assert_eq!(
-        error(TransformResult::from_bytes(&patch(&res, 118, 0x04, 0x05))),
+        error(TransformResult::from_bytes(&patch(&res, 118, 0x04, 0x06))),
         (ErrorKind::Malformed, 118)
     );
     assert_eq!(
@@ -3385,6 +3512,7 @@ fn result_invariants() {
             unverifiable: t[8],
             never_parsed: t[9],
             failed: t[10],
+            by_outcome: 0,
         };
         let what = rejected(&x, &format!("sections.result.tally.{name}"));
         assert_eq!(what, "a refused result has a count of observers verified");
@@ -3578,7 +3706,7 @@ fn result_state_against_verdict() {
             }
             let fits = match s {
                 State::Verified | State::VerifiedWithResidue => v == Some(Verified),
-                State::NotVerified => v == Some(NotVerified),
+                State::NotVerified | State::VerifiedByOutcome => v == Some(NotVerified),
                 State::Incomplete => v.is_none() || v == Some(Incomplete),
                 State::Refused => unreachable!(),
             };
@@ -3654,6 +3782,7 @@ fn tally_from(t: [u64; 11]) -> Tally {
         unverifiable: t[8],
         never_parsed: t[9],
         failed: t[10],
+        by_outcome: 0,
     }
 }
 

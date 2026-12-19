@@ -330,6 +330,41 @@ impl Run {
         self.ok(obs, v, &[], &[])
     }
 
+    /// A `mismatch` in the tier of `spec/verify.md` §4 step 5 (WP-342):
+    /// one `derived_indeterminate` finding, waived by its section 49 and
+    /// counted by `verify.outcome.waived`. Accepted by outcome (§7.4).
+    pub fn by_outcome(&self, obs: u8) -> Shard {
+        let mut v = self.verdict(VerdictKind::Mismatch);
+        v.total = 1;
+        v.findings = vec![Finding {
+            kind: FindingKind::DerivedIndeterminate,
+            key: Some(key(2)),
+            file: b"/s/a.h".to_vec(),
+            pre: None,
+            post: None,
+            name: String::new(),
+            location: None,
+        }];
+        let mut s = self.ok(obs, v, &[], &[]);
+        s.by_outcome = Some(slip_model::verdict::ByOutcome {
+            keys: 1,
+            waived: vec![slip_model::verdict::Waived {
+                cause: "substitution/unaccounted".into(),
+                kind: "class".into(),
+                keys: 1,
+            }],
+            templates: vec![slip_model::verdict::WaivedTemplate {
+                name: "std::vector".into(),
+                keys: 1,
+            }],
+            templates_more: 0,
+        });
+        s.counters.push(Counter { name: "verify.outcome.waived".to_owned(), value: 1 });
+        s.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        s.validate().expect("a valid shard");
+        s
+    }
+
     pub fn unverifiable(&self, obs: u8, reason: &str) -> Shard {
         let mut v = self.verdict(VerdictKind::Unverifiable);
         reason.clone_into(&mut v.reason);
@@ -539,6 +574,7 @@ pub fn result_of(
         exempt: vec![],
         tokens: slip_model::result::Tokens::default(),
         unwitnessed_patterns: c.unwitnessed_patterns.clone(),
+        run_reasons: c.run_reasons.clone(),
     }
 }
 

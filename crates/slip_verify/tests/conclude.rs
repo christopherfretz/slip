@@ -1292,3 +1292,203 @@ fn wp174_insertion_refusal_reaches_conclude_and_permits() {
     forged.state = State::Verified;
     assert!(!permits(&forged, &s, ALL_ALLOWED));
 }
+
+// ---------------------------------------------------------------------------
+// WP-284: `verified_by_outcome`, the run accepted by outcome
+// (`spec/verify.md` §7.4, `spec/edits.md` §8.5).
+
+/// A run of `set` over its own overlay (without obligations) and a plan of
+/// as many observers as `shards`, each added at the next position.
+fn outcome_report(run: &Run, shards: &[slip_model::Shard]) -> Report {
+    let mut r = run.report();
+    for s in shards {
+        r.add(&s.observer, b"/m.cc", Some(s), common::MAP_OK);
+    }
+    r
+}
+
+/// The run of `set` (overlay without obligations, plan of two observers)
+/// under `rules`.
+fn outcome_run(set: &EditSet, rules: Vec<slip_model::keys::Rule>) -> Run {
+    let mut run = Run::new(rules, Some(overlay_for(set)));
+    run.plan_observers = 2;
+    run
+}
+
+/// conclude over `r` for `set`, and the result it makes.
+fn outcome_result(
+    set: &EditSet,
+    r: &Report,
+    allow_unparsed: bool,
+    residue: &[Residue],
+) -> (Concluded, slip_model::result::TransformResult) {
+    let f = Facts {
+        set,
+        selected: 2 + u64::from(set.unparsed.len() as u8),
+        report: Some(r),
+        allow_unparsed,
+        scan: Scan::Done(residue),
+    };
+    let c = conclude(&f, Some(&overlay_for(set)));
+    assert_eq!(state(&f), c.state);
+    let result = result_of(&c, set, false, allow_unparsed, residue);
+    assert_eq!(result.validate(), Ok(()));
+    (c, result)
+}
+
+// §8.5 row 4 (WP-284): a `not_verified` run accepted by outcome is
+// `verified_by_outcome`, with `tally.by_outcome` its `mismatch` observers
+// in the tier, and permits a write; so does a run whose every observer is
+// by outcome (C4). A `mismatch` outside the tier stays `not_verified`.
+#[test]
+fn s8_5_wp284_by_outcome_state_tally_and_permits() {
+    let s = set(SetFacts::default());
+    let run = outcome_run(&s, vec![]);
+    for (shards, verified) in [
+        (vec![run.verified(0xa0), run.by_outcome(0xa1)], 1),
+        (vec![run.by_outcome(0xa0), run.by_outcome(0xa1)], 0),
+    ] {
+        let r = outcome_report(&run, &shards);
+        let (c, result) = outcome_result(&s, &r, false, &[]);
+        assert_eq!(c.state, State::VerifiedByOutcome);
+        assert_eq!(c.verdict, Some(RunVerdict::NotVerified));
+        assert_eq!((c.tally.verified, c.tally.mismatch), (verified, 2 - verified));
+        assert_eq!(c.tally.by_outcome, 2 - verified);
+        assert!(c.run_reasons.is_empty());
+        assert!(permits(&result, &s, Allow::default()));
+        let back = slip_model::result::TransformResult::from_bytes(&result.to_bytes()).unwrap();
+        assert_eq!(back, result);
+    }
+    let strict = outcome_report(&run, &[run.verified(0xa0), run.verified(0xa1)]);
+    let (c, _) = outcome_result(&s, &strict, false, &[]);
+    assert_eq!((c.state, c.tally.by_outcome), (State::Verified, 0));
+    let outside = outcome_report(&run, &[run.verified(0xa0), run.mismatch(0xa1)]);
+    let (c, result) = outcome_result(&s, &outside, false, &[]);
+    assert_eq!((c.state, c.tally.by_outcome), (State::NotVerified, 0));
+    assert!(!permits(&result, &s, ALL_ALLOWED));
+}
+
+// §8.5 `permits` (WP-284, C2): a `verified_by_outcome` result permits only
+// when its own fields hold the acceptance: every `mismatch` observer by
+// outcome (`mismatch == by_outcome`) and no run-wide reason.
+#[test]
+fn s8_5_wp284_by_outcome_permits_reads_the_result() {
+    let s = set(SetFacts::default());
+    let run = outcome_run(&s, vec![]);
+    let r = outcome_report(&run, &[run.verified(0xa0), run.by_outcome(0xa1)]);
+    let (_, good) = outcome_result(&s, &r, false, &[]);
+    assert!(permits(&good, &s, Allow::default()));
+    // A mismatch observer outside the tier.
+    let mut outside = good.clone();
+    outside.tally.verified -= 1;
+    outside.tally.mismatch += 1;
+    assert_eq!(outside.validate(), Ok(()));
+    assert!(!permits(&outside, &s, ALL_ALLOWED));
+    // A run-wide reason stored with the result.
+    for reason in slip_model::result::RunReason::ALL {
+        let mut barred = good.clone();
+        barred.run_reasons = vec![reason];
+        assert_eq!(barred.validate(), Ok(()), "{reason:?}");
+        assert!(!permits(&barred, &s, ALL_ALLOWED), "{reason:?}");
+    }
+}
+
+// §8.5 (WP-284, C2): a run accepted by outcome is held to every row a
+// `verified` one is: an unparsed observer without `--allow-unparsed` is
+// `incomplete`; residue or a refusal in the set needs `--allow-residue`;
+// a failed run or an error report `--allow-errors`.
+#[test]
+fn s8_5_wp284_by_outcome_keeps_every_reason() {
+    let clean = SetFacts::default();
+    let dependent = residue_of(Res::Dependent);
+    for (what, facts, residue, allow_unparsed, needs) in [
+        ("residue", clean, &dependent[..], false, Allow { residue: true, ..Allow::default() }),
+        (
+            "set refusal",
+            SetFacts { refusal: true, ..clean },
+            &[][..],
+            false,
+            Allow { residue: true, ..Allow::default() },
+        ),
+        (
+            "failed run",
+            SetFacts { failed_runs: 1, ..clean },
+            &[][..],
+            false,
+            Allow { errors: true, ..Allow::default() },
+        ),
+        (
+            "error report",
+            SetFacts { error_report: true, ..clean },
+            &[][..],
+            false,
+            Allow { errors: true, ..Allow::default() },
+        ),
+        ("unparsed allowed", SetFacts { unparsed: 1, ..clean }, &[][..], true, Allow::default()),
+    ] {
+        let s = set(facts);
+        let run = outcome_run(&s, vec![]);
+        let r = outcome_report(&run, &[run.verified(0xa0), run.by_outcome(0xa1)]);
+        let (c, result) = outcome_result(&s, &r, allow_unparsed, residue);
+        assert_eq!(c.state, State::VerifiedByOutcome, "{what}");
+        assert!(permits(&result, &s, needs), "{what}");
+        for bits in 0u8..4 {
+            let allow = Allow { residue: bits & 1 != 0, errors: bits & 2 != 0, partial: false };
+            let enough = (!needs.residue || allow.residue) && (!needs.errors || allow.errors);
+            assert_eq!(permits(&result, &s, allow), enough, "{what} {allow:?}");
+        }
+        let mut partial = result.clone();
+        partial.partial = true;
+        assert!(!permits(&partial, &s, needs), "{what}");
+        assert!(permits(&partial, &s, Allow { partial: true, ..needs }), "{what}");
+    }
+    // Unparsed without `--allow-unparsed`: row 3 bars it, and the state is
+    // the verdict's.
+    let s = set(SetFacts { unparsed: 1, ..clean });
+    let run = outcome_run(&s, vec![]);
+    let r = outcome_report(&run, &[run.verified(0xa0), run.by_outcome(0xa1)]);
+    let (c, result) = outcome_result(&s, &r, false, &[]);
+    assert_eq!(c.state, State::NotVerified);
+    assert!(!permits(&result, &s, ALL_ALLOWED));
+}
+
+// §8.5 (WP-284, C2): the run-wide blockers keep a run beside an observer
+// by outcome `not_verified`: a stale observer, a failed obligation, a
+// partial selection.
+#[test]
+fn s8_5_wp284_run_wide_blockers_are_not_verified() {
+    let s = set(SetFacts::default());
+    // A stale observer.
+    let run = outcome_run(&s, vec![rule(KeyKind::Namespace, "n", "m")]);
+    let v = run.verdict(VerdictKind::Verified);
+    let stale = run.ok(0xa0, v, &[], &[used(0, 0, 2)]);
+    let r = outcome_report(&run, &[stale, run.by_outcome(0xa1)]);
+    assert_eq!(r.stale().len(), 1);
+    let (c, result) = outcome_result(&s, &r, false, &[]);
+    assert_eq!(c.state, State::NotVerified);
+    assert!(!permits(&result, &s, ALL_ALLOWED));
+    // A failed obligation: obligation 1 denotes another entity.
+    let mut run = Run::new(vec![], Some(overlay()));
+    run.plan_observers = 2;
+    let mut failing = run.ok(0xa0, run.verdict(VerdictKind::Verified), &[0, 1], &[]);
+    let inputs = failing.inputs.clone().unwrap();
+    failing.spellings = Some(section(run.overlay.as_ref().unwrap(), &inputs, &[0, 2], &[(1, 3)]));
+    failing.validate().unwrap();
+    let r = outcome_report(&run, &[failing, run.by_outcome(0xa1)]);
+    let f = Facts {
+        set: &s,
+        selected: 2,
+        report: Some(&r),
+        allow_unparsed: false,
+        scan: Scan::Done(&[]),
+    };
+    let c = conclude(&f, run.overlay.as_ref());
+    assert_eq!(c.state, State::NotVerified);
+    assert_eq!(c.spellings.failed.len(), 1);
+    // A partial selection: two of three observers.
+    let mut run = outcome_run(&s, vec![]);
+    run.plan_observers = 3;
+    let r = outcome_report(&run, &[run.verified(0xa0), run.by_outcome(0xa1)]);
+    let (c, _) = outcome_result(&s, &r, false, &[]);
+    assert_eq!(c.state, State::NotVerified);
+}

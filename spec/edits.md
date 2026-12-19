@@ -2615,7 +2615,7 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2, 3, or 4, deterministic. One required section `result`
+Kind `RSLT`, version 2, 3, 4 or 5, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
@@ -2631,6 +2631,13 @@ not empty (so v2/v3 results remain byte-identical when empty). A reader
 reads versions 2 and 3 as `unwitnessed_patterns` empty, refuses a version-3
 container with neither `tokens` nor `reasons`, and refuses a version-4
 container with empty `unwitnessed_patterns` or `state == verified`.
+Version 5 (WP-284) adds the state `verified_by_outcome = 5`,
+`Tally.by_outcome` and `run_reasons: list<RunReason>` (`verify.md` §7.4);
+a writer writes version 5 iff `state` is `verified_by_outcome`, so every
+other result keeps the bytes and content id of its version 2, 3 or 4. A
+reader reads versions 2 to 4 as `by_outcome` 0 and `run_reasons` empty,
+refuses a version-5 container whose state is not `verified_by_outcome`,
+and one of a lower version whose state is.
 
 ```
 Result := scheme:    uv               1
@@ -2653,12 +2660,20 @@ Result := scheme:    uv               1
           exempt:    list<KeyId>      Declared.changed, repeated here for the report
           tokens:    Tokens           version 3 (WP-154): folded dependent-token records
           unwitnessed_patterns: list<UnwitnessedPattern>  version 4 (WP-189): unwitnessed G-pat sites (verify.md §9.3)
+          run_reasons: list<RunReason>  version 5 (WP-284): the run-wide reasons of verify.md §7.4, strictly
+                                      ascending; permits needs it empty
 
 UnwitnessedPattern := key: KeyId, file: bytes, name: str, index: uv   strictly ascending by (key, index, file, name); name <= 4096 bytes
 
 Tally := selected: uv, unparsed: uv, failed_runs: uv, error_reports: uv,
          verified: uv, unchanged: uv, mismatch: uv, not_parsed: uv, unverifiable: uv,
-         never_parsed: uv, failed: uv
+         never_parsed: uv, failed: uv,
+         by_outcome: uv              version 5 (WP-284): the `mismatch` observers accepted by
+                                     outcome (verify.md §7.4); 0 unless the state is verified_by_outcome
+
+RunReason := no_observer = 0 | partial = 1 | stale = 2 | spelling = 3 | kept_rejected = 4
+           | ownership_conflict = 5 | ownership_pending = 6 | pattern_premise_incomplete = 7
+           | pattern_residue = 8          verify.md §7.4
 
 RunVerdict := verified = 0 | not_verified = 1 | incomplete = 2
 
@@ -2683,6 +2698,7 @@ FailedTokenRow := token: uv, spec: opt<KeyId>, spec_name: str, found: opt<KeyId>
                   first: digest               first observer in plan order
 
 State := verified = 0 | verified_with_residue = 1 | not_verified = 2 | incomplete = 3 | refused = 4
+       | verified_by_outcome = 5      version 5 (WP-284)
 ```
 
 The seven states of `Tally` are those of `verify.md` §7, over the
@@ -2713,8 +2729,9 @@ every `agreement` entry's `direct` or `kept_via` not 0 (a stale pair,
 `spellings.failed` and `tokens.failed` empty (`verify.md` §9.3); the
 state the one rows 2 to 5 below give as far as the file decides them:
 `verified` and `verified_with_residue` only with the verdict `verified`
-and `unparsed` 0 or `allow_unparsed`; `not_verified` only with the
-verdict `not_verified`; `incomplete` never with it, and with the verdict
+and `unparsed` 0 or `allow_unparsed`; `verified_by_outcome` only with
+the verdict `not_verified` and `unparsed` 0 or `allow_unparsed`;
+`not_verified` only with the verdict `not_verified`; `incomplete` never with it, and with the verdict
 `verified` only when `unparsed` is not 0 without `allow_unparsed`; a
 `verified` result with no residue entry that is not a `mention` and
 `failed_runs` and `error_reports` 0; then `tokens` (WP-154):
@@ -2727,7 +2744,10 @@ read`, `not_instantiated <= unvouched`, `outcome_only <= unvouched`, and
 strictly ascending by `(token, spec, spec_name, found, name)` with
 `observers >= 1` and each entry's `token` present in `tokens.tokens`;
 and version 3 iff `tokens` is not empty or some `residue` has `reasons !=
-0`. The format checks nothing else: not a
+0`; then (WP-284) `run_reasons` strictly ascending, `by_outcome` at most
+`mismatch` and 0 unless the state is `verified_by_outcome`,
+`run_reasons` empty below version 5, and version 5 iff the state is
+`verified_by_outcome`. The format checks nothing else: not a
 residue's range against its file, nor whether a `verified_with_residue`
 has a reason (a refusal is in the edit set), which is conclude's (below).
 (The rows on failed spellings, on a residue's range, line and column, on
@@ -2739,17 +2759,27 @@ The state is the first that applies:
 1. `refused`: the edit set is refused.
 2. `not_verified`: the verdict is `not_verified`: some observer is
    `mismatch` or `not_parsed`, or is stale for a rule, or some spelling
-   obligation failed or was seen by no observer (`verify.md` §9.3).
+   obligation failed or was seen by no observer (`verify.md` §9.3); and
+   the run is not accepted by outcome (`verify.md` §7.4, WP-284).
 3. `incomplete`: the verdict is `incomplete` or absent (the run was
    cancelled); or `unparsed` is not 0 and the run was not given
-   `--allow-unparsed`. (The temporary condition on unchecked namespace
+   `--allow-unparsed` (`not_verified` instead for a run accepted by
+   outcome: its verdict). (The temporary condition on unchecked namespace
    rules was removed by WP-111: a namespace rule is checked by §9.2's
    counts.)
-4. `verified_with_residue`: everything that was applied is verified, and
+4. `verified_by_outcome` (WP-284): the verdict is `not_verified` and the
+   run is accepted by outcome (`verify.md` §7.4), with or without the
+   reasons of row 5, which `--write` reads as for row 5.
+5. `verified_with_residue`: everything that was applied is verified, and
    something that was asked or found was not done: the residue has an
    entry that is not a `mention`; or the edit set has a refusal (a group
    was rejected); or `failed_runs` or `error_reports` is not 0.
-5. `verified`.
+6. `verified`.
+
+Accepted by outcome is the acceptance of every consumer (`rename`,
+`check`, `apply` and the migration); strict and by outcome are labels
+of one accepted result, counted apart (`verify.md` §7.4). No option
+requires either, and the result stores no requirement.
 
 A report that is not of this run is read as none: another plan or
 round; states that do not add up to `selected` less `unparsed`; not of
@@ -2767,12 +2797,23 @@ row 3, no verdict, no state counted, every obligation `unseen`
 failed runs and `error` reports (`api.md` §2.8 rule 4, §7.4 rule 2).
 Neither is implied by the other or by anything else: by default a run
 with a failed run or an `error` report writes nothing, however good its
-verification. They
+verification. They act on `verified_by_outcome` (WP-284) as on
+`verified_with_residue`, with or without a reason. They
 never act on a `partial` result unless `--allow-partial` is given, nor
 on a result its edit set contradicts: its `edits`, `plan`, `round` and
-`transform` must be the set's, its verdict `verified` with no stale
-pair or failed spelling, and its counts the set's
-(`slip_verify::conclude::permits`, `spec/landed/verify/WP-070.md` §5). Under
+`transform` must be the set's, with no stale pair or failed spelling,
+and its counts the set's
+(`slip_verify::conclude::permits`, `spec/landed/verify/WP-070.md` §5).
+A `verified` or `verified_with_residue` result's verdict is `verified`
+and every observer `verified` or `unchanged`. A `verified_by_outcome`
+result's verdict is `not_verified`, its `run_reasons` empty, every
+`mismatch` observer by outcome (`mismatch == by_outcome`), every other
+observer `verified` or `unchanged`, and some observer `verified`,
+`unchanged` or by outcome (C4: a run whose every observer is by outcome
+is permitted). The result holds no `ownership`, `kept` or pattern fact
+of its own: its `run_reasons`, empty, stand for them, and conclude
+writes `verified_by_outcome` only from a run whose §7.4 tier is
+`by_outcome`, so none of them is ever read from the verdict alone. Under
 `--allow-unparsed` the main file of every unparsed observer is scanned as
 a file no observer read.
 
@@ -3639,6 +3680,7 @@ rebuilt <path>: <n> name(s) the build would have to change; slip rename cannot m
 declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
+tier <strict|by_outcome|not_accepted>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …]   verify.md §7.4 (WP-284)
 agreement: stale <n>, unused rules <n>
 identical: unchanged <n>, rule matched <n>, walks differ <n>       Rule U (verify.md §5.5); omitted when the first two are 0
 walks differ <main file>                  one per observer of the third count, in plan order
@@ -3722,8 +3764,8 @@ Exit status (`exec.md` §8.5):
 
 | Status | `rename`, `check` | `map` | `reduce` | `apply` |
 |---|---|---|---|---|
-| 0 | state `verified`, and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
-| 1 | `not_verified`, `verified_with_residue` or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
+| 0 | state `verified`, or `verified_by_outcome` with no reason of row 5 (§8.5), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
+| 1 | `not_verified`, `verified_with_residue`, `verified_by_outcome` with a reason of row 5, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
 | 2 | usage | usage | usage | usage |
 | 3 | input error: as `parse`; a shard without the request; a stale file; a store with a journal; a transform that does not compile | the same | the same | an error: as `parse`; a store with a journal; a failed operation; `--recover` with a file it had to report, or a journal it refuses |
 | 4 | `incomplete` | — | — | — |
@@ -3770,7 +3812,7 @@ action:
   `never_parsed <n>`, `failed <n>`, `unparsed <n>` (unless
   `--allow-unparsed`), `failed_runs <n>`, or `verify incomplete` when the
   verify phase did not finish;
-- for `verified_with_residue`: `residue <n>` (non-mention entries, unless
+- for `verified_with_residue` and `verified_by_outcome`: `residue <n>` (non-mention entries, unless
   `--allow-residue`), `partial selection` (unless `--allow-partial`), and
   `error_reports <n>` (unless `--allow-errors`);
 - for `verified`: `partial selection` (unless `--allow-partial`) and

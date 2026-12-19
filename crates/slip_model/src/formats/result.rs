@@ -5,8 +5,9 @@
 use crate::Digest;
 use crate::json::Value;
 use crate::result::{
-    Category, FailedSpelling, FailedTokenRow, Residue, RunVerdict, SCHEME, Spellings, Stale, State,
-    Tally, TokenSummary, Tokens, TransformResult, UnwitnessedPattern, Why, residue_reasons,
+    Category, FailedSpelling, FailedTokenRow, Residue, RunReason, RunVerdict, SCHEME, Spellings,
+    Stale, State, Tally, TokenSummary, Tokens, TransformResult, UnwitnessedPattern, Why,
+    residue_reasons,
 };
 use crate::transform::is_file_path;
 use crate::wire::{Decoder, Encoder, Error, ErrorKind};
@@ -61,10 +62,29 @@ impl Enumeration for State {
         (State::NotVerified, 2, "not_verified"),
         (State::Incomplete, 3, "incomplete"),
         (State::Refused, 4, "refused"),
+        (State::VerifiedByOutcome, 5, "verified_by_outcome"),
     ];
     const UNLISTED: &'static str = "unlisted State value";
     const EXPECTED: &'static str = "expected one of \"verified\", \"verified_with_residue\", \
-         \"not_verified\", \"incomplete\", \"refused\"";
+         \"not_verified\", \"incomplete\", \"refused\", \"verified_by_outcome\"";
+}
+
+impl Enumeration for RunReason {
+    const TABLE: &'static [(Self, u64, &'static str)] = &[
+        (RunReason::NoObserver, 0, "no_observer"),
+        (RunReason::Partial, 1, "partial"),
+        (RunReason::Stale, 2, "stale"),
+        (RunReason::Spelling, 3, "spelling"),
+        (RunReason::KeptRejected, 4, "kept_rejected"),
+        (RunReason::OwnershipConflict, 5, "ownership_conflict"),
+        (RunReason::OwnershipPending, 6, "ownership_pending"),
+        (RunReason::PatternPremiseIncomplete, 7, "pattern_premise_incomplete"),
+        (RunReason::PatternResidue, 8, "pattern_residue"),
+    ];
+    const UNLISTED: &'static str = "unlisted RunReason value";
+    const EXPECTED: &'static str = "expected one of \"no_observer\", \"partial\", \"stale\", \
+         \"spelling\", \"kept_rejected\", \"ownership_conflict\", \"ownership_pending\", \
+         \"pattern_premise_incomplete\", \"pattern_residue\"";
 }
 
 impl Category {
@@ -102,15 +122,37 @@ impl Why {
 
 impl State {
     /// Every value, in code order.
-    pub const ALL: [State; 5] = [
+    pub const ALL: [State; 6] = [
         State::Verified,
         State::VerifiedWithResidue,
         State::NotVerified,
         State::Incomplete,
         State::Refused,
+        State::VerifiedByOutcome,
     ];
 
     /// The name of `spec/edits.md` §8.5 (`verified`, …), as in JSON.
+    pub fn name(self) -> &'static str {
+        Enumeration::name(self)
+    }
+}
+
+impl RunReason {
+    /// Every value, in code order.
+    pub const ALL: [RunReason; 9] = [
+        RunReason::NoObserver,
+        RunReason::Partial,
+        RunReason::Stale,
+        RunReason::Spelling,
+        RunReason::KeptRejected,
+        RunReason::OwnershipConflict,
+        RunReason::OwnershipPending,
+        RunReason::PatternPremiseIncomplete,
+        RunReason::PatternResidue,
+    ];
+
+    /// The name of `spec/verify.md` §7.4 (`no_observer`, …), as in JSON
+    /// and in the output.
     pub fn name(self) -> &'static str {
         Enumeration::name(self)
     }
@@ -149,6 +191,8 @@ enum Loc {
     UnwitnessedPatterns,
     UnwitnessedPattern(usize),
     UnwitnessedPatternName(usize),
+    ByOutcome,
+    RunReasons(usize),
 }
 
 const TALLY: [&str; 11] = [
@@ -216,6 +260,8 @@ impl Loc {
             Loc::UnwitnessedPatterns => format!("{S}.unwitnessed_patterns"),
             Loc::UnwitnessedPattern(i) => format!("{S}.unwitnessed_patterns[{i}]"),
             Loc::UnwitnessedPatternName(i) => format!("{S}.unwitnessed_patterns[{i}].name"),
+            Loc::ByOutcome => format!("{S}.tally.by_outcome"),
+            Loc::RunReasons(i) => format!("{S}.run_reasons[{i}]"),
         }
     }
 }
@@ -228,8 +274,16 @@ fn needs_v3(x: &TransformResult) -> bool {
     !x.tokens.is_empty() || x.residue.iter().any(|r| r.reasons != 0)
 }
 
+/// Version 5 (WP-284): only a `verified_by_outcome` result, so every
+/// result of another state keeps its bytes and content id.
+fn needs_v5(x: &TransformResult) -> bool {
+    x.state == State::VerifiedByOutcome
+}
+
 fn version_of(x: &TransformResult) -> u32 {
-    if needs_v4(x) {
+    if needs_v5(x) {
+        5
+    } else if needs_v4(x) {
         4
     } else if needs_v3(x) {
         3
@@ -394,7 +448,7 @@ fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static 
                 "reason is present without outcome_only or absent with it",
             ));
         }
-        if x.state == State::Verified && unvouched != 0 {
+        if matches!(x.state, State::Verified | State::VerifiedByOutcome) && unvouched != 0 {
             return Some((
                 Loc::Token(i),
                 "a verified result has a token that is not vouched or covered",
@@ -451,6 +505,34 @@ fn tokens_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static 
             "a version below 4 result has an unwitnessed pattern",
         ));
     }
+    by_outcome_violation(x, version)
+}
+
+/// What version 5 adds (`spec/edits.md` §8.5, WP-284): `tally.by_outcome`
+/// counts `mismatch` observers, and only a `verified_by_outcome` result
+/// has one; `run_reasons` is strictly ascending; a result of a lower
+/// version has neither, and only a `verified_by_outcome` result is of
+/// version 5.
+fn by_outcome_violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
+    let rr = &x.run_reasons;
+    if let Some(i) = (1..rr.len()).find(|&i| rr[i - 1] >= rr[i]) {
+        return Some((Loc::RunReasons(i), "run reasons are not strictly ascending"));
+    }
+    if x.tally.by_outcome > x.tally.mismatch {
+        return Some((Loc::ByOutcome, "by_outcome is more than mismatch"));
+    }
+    if x.tally.by_outcome != 0 && x.state != State::VerifiedByOutcome {
+        return Some((Loc::ByOutcome, "a result not verified by outcome has a by_outcome count"));
+    }
+    if version < 5 && !rr.is_empty() {
+        return Some((Loc::RunReasons(0), "a version below 5 result has a run reason"));
+    }
+    if version == 5 && !needs_v5(x) {
+        return Some((Loc::State, "a version 5 result is not verified by outcome"));
+    }
+    if version < 5 && needs_v5(x) {
+        return Some((Loc::State, "a version below 5 result is verified by outcome"));
+    }
     None
 }
 
@@ -481,6 +563,7 @@ fn verdict_violation(x: &TransformResult) -> Option<(Loc, &'static str)> {
     let verified = x.verdict == Some(RunVerdict::Verified);
     let contradicts = match x.state {
         State::Verified | State::VerifiedWithResidue => !verified || barred,
+        State::VerifiedByOutcome => x.verdict != Some(RunVerdict::NotVerified) || barred,
         State::NotVerified => x.verdict != Some(RunVerdict::NotVerified),
         State::Incomplete => x.verdict == Some(RunVerdict::NotVerified) || (verified && !barred),
         State::Refused => false,
@@ -585,6 +668,12 @@ pub(super) fn encode(x: &TransformResult, extras: &[Extra<'_>]) -> Vec<u8> {
             e.digest(&u.key).bytes(&u.file).str(&u.name).uv(u.index);
         }
     }
+    if version >= 5 {
+        e.uv(x.tally.by_outcome).count(x.run_reasons.len());
+        for &r in &x.run_reasons {
+            enc_enum(&mut e, r);
+        }
+    }
     seal(TransformResult::KIND, version, &[(RESULT, e.as_bytes())], extras)
 }
 
@@ -610,6 +699,8 @@ struct Offsets {
     token_failed: Vec<[usize; 2]>,
     unwitnessed_patterns: usize,
     unwitnessed_pattern: Vec<[usize; 2]>,
+    by_outcome: usize,
+    run_reasons: Vec<usize>,
 }
 
 impl Offsets {
@@ -643,6 +734,10 @@ impl Offsets {
             Loc::UnwitnessedPatterns => self.unwitnessed_patterns,
             Loc::UnwitnessedPattern(i) => self.unwitnessed_pattern[i][0],
             Loc::UnwitnessedPatternName(i) => self.unwitnessed_pattern[i][1],
+            Loc::ByOutcome => self.by_outcome,
+            // A version below 5 has no list: its first element is where
+            // it would start.
+            Loc::RunReasons(i) => self.run_reasons.get(i).copied().unwrap_or(self.by_outcome),
         }
     }
 }
@@ -715,6 +810,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
         unverifiable,
         never_parsed,
         failed,
+        by_outcome: 0,
     };
     let agreement = dec_list(d, Some(&mut o.agreement), |d| {
         Ok(Stale { rule: d.uv()?, observer: d.digest()?, direct: d.uv()?, kept_via: d.uv()? })
@@ -810,6 +906,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
     } else {
         Vec::new()
     };
+    o.by_outcome = d.offset();
+    let (by_outcome, run_reasons) = if opened.version >= 5 {
+        let n = d.uv()?;
+        (n, dec_list(d, Some(&mut o.run_reasons), dec_enum)?)
+    } else {
+        (0, Vec::new())
+    };
     section.finish()?;
     let x = TransformResult {
         scheme,
@@ -831,7 +934,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(TransformResult, Vec<Extra<'_>>, D
         exempt,
         tokens,
         unwitnessed_patterns,
+        run_reasons,
     };
+    let x = TransformResult { tally: Tally { by_outcome, ..x.tally }, ..x };
     if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
     }
@@ -903,6 +1008,43 @@ const FIELDS_V4: [&str; 19] = [
     "tokens",
     "unwitnessed_patterns",
 ];
+const FIELDS_V5: [&str; 20] = [
+    "scheme",
+    "plan",
+    "round",
+    "transform",
+    "edits",
+    "declared",
+    "overlay",
+    "state",
+    "partial",
+    "allow_unparsed",
+    "verdict",
+    "tally",
+    "agreement",
+    "unused",
+    "spellings",
+    "residue",
+    "exempt",
+    "tokens",
+    "unwitnessed_patterns",
+    "run_reasons",
+];
+/// The tally of version 5: [`TALLY`] and `by_outcome`.
+const TALLY_V5: [&str; 12] = [
+    "selected",
+    "unparsed",
+    "failed_runs",
+    "error_reports",
+    "verified",
+    "unchanged",
+    "mismatch",
+    "not_parsed",
+    "unverifiable",
+    "never_parsed",
+    "failed",
+    "by_outcome",
+];
 const UNWITNESSED_PATTERN: [&str; 4] = ["key", "file", "name", "index"];
 const STALE: [&str; 4] = ["rule", "observer", "direct", "kept_via"];
 const SPELLINGS: [&str; 3] = ["obligations", "passed", "failed"];
@@ -969,7 +1111,15 @@ pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
             Value::Bool(x.partial),
             Value::Bool(x.allow_unparsed),
             json_opt(x.verdict.as_ref(), |&v| json_enum(v)),
-            record(TALLY, tally_fields(&x.tally).map(json_uv)),
+            if version >= 5 {
+                let t = tally_fields(&x.tally);
+                let mut v5 = [0u64; 12];
+                v5[..11].copy_from_slice(&t);
+                v5[11] = x.tally.by_outcome;
+                record(TALLY_V5, v5.map(json_uv))
+            } else {
+                record(TALLY, tally_fields(&x.tally).map(json_uv))
+            },
             Value::Array(
                 x.agreement
                     .iter()
@@ -1054,6 +1204,10 @@ pub(super) fn render(x: &TransformResult, extras: &[Extra<'_>]) -> Value {
             .collect();
         members.push(("unwitnessed_patterns", Value::Array(up)));
     }
+    if version >= 5 {
+        let rr = x.run_reasons.iter().map(|&r| json_enum(r)).collect();
+        members.push(("run_reasons", Value::Array(rr)));
+    }
     let result = super::common::object(members);
     render_container(TransformResult::KIND, version, &NAMES, vec![("result", result)], extras)
 }
@@ -1097,7 +1251,55 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
         ],
         tokens_v,
         unwitnessed_v,
-    ) = if s.version >= 4 {
+        run_reasons_v,
+    ) = if s.version >= 5 {
+        let [
+            scheme,
+            plan,
+            round,
+            transform,
+            edits,
+            declared,
+            overlay,
+            state,
+            partial,
+            allow_unparsed,
+            verdict,
+            tally,
+            agreement,
+            unused,
+            spellings,
+            residue,
+            exempt,
+            tokens,
+            unwitnessed,
+            run_reasons,
+        ] = read_record(section, &at, FIELDS_V5)?;
+        (
+            [
+                scheme,
+                plan,
+                round,
+                transform,
+                edits,
+                declared,
+                overlay,
+                state,
+                partial,
+                allow_unparsed,
+                verdict,
+                tally,
+                agreement,
+                unused,
+                spellings,
+                residue,
+                exempt,
+            ],
+            Some(tokens),
+            Some(unwitnessed),
+            Some(run_reasons),
+        )
+    } else if s.version >= 4 {
         let [
             scheme,
             plan,
@@ -1141,6 +1343,7 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             ],
             Some(tokens),
             Some(unwitnessed),
+            None,
         )
     } else if s.version >= 3 {
         let [
@@ -1185,15 +1388,29 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             ],
             Some(tokens),
             None,
+            None,
         )
     } else {
-        (read_record(section, &at, FIELDS)?, None, None)
+        (read_record(section, &at, FIELDS)?, None, None, None)
     };
     let tally_at = at.key("tally");
-    let members = read_record(tally, &tally_at, TALLY)?;
     let mut t = [0u64; 11];
-    for (i, v) in members.into_iter().enumerate() {
-        t[i] = read_uv(v, &tally_at.key(TALLY[i]))?;
+    let mut by_outcome = 0;
+    if s.version >= 5 {
+        let members = read_record(tally, &tally_at, TALLY_V5)?;
+        for (i, v) in members.into_iter().enumerate() {
+            let n = read_uv(v, &tally_at.key(TALLY_V5[i]))?;
+            if i < 11 {
+                t[i] = n;
+            } else {
+                by_outcome = n;
+            }
+        }
+    } else {
+        let members = read_record(tally, &tally_at, TALLY)?;
+        for (i, v) in members.into_iter().enumerate() {
+            t[i] = read_uv(v, &tally_at.key(TALLY[i]))?;
+        }
     }
     let [
         selected,
@@ -1234,6 +1451,7 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
             unverifiable,
             never_parsed,
             failed,
+            by_outcome,
         },
         agreement: read_list(agreement, &at.key("agreement"), |v, at| {
             let [rule, observer, direct, kept_via] = read_record(v, at, STALE)?;
@@ -1332,6 +1550,10 @@ pub(super) fn read(v: &Value) -> JResult<(TransformResult, OwnedExtras)> {
                 })
             })?,
         },
+        run_reasons: match run_reasons_v {
+            None => Vec::new(),
+            Some(rv) => read_list(rv, &at.key("run_reasons"), read_enum)?,
+        },
     };
     if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
@@ -1381,6 +1603,7 @@ mod tests {
                 }],
             },
             unwitnessed_patterns: Vec::new(),
+            run_reasons: Vec::new(),
         };
         assert!(needs_v3(&x), "non-empty tokens.failed requires version 3");
         assert_eq!(version_of(&x), 3);

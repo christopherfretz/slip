@@ -1,0 +1,356 @@
+//! One acceptance result for every consumer (`spec/verify.md` §7.4,
+//! WP-284): per observer a tier (strict, by outcome, not accepted) with
+//! its reasons from a closed list, and one run tier with the run-wide
+//! reasons.
+//!
+//! Computed from the fields the [`Report`] already holds, in the trusted
+//! base: the tier is a projection of the comparison. An observer's state
+//! and the run's strict verdict ([`Report::verdict`]) do not change.
+//! `rename`, `check` and the migration read this one result; none
+//! decides a tier of its own.
+
+use std::collections::BTreeMap;
+
+use slip_model::Digest;
+use slip_model::json::Value;
+use slip_model::result::RunReason;
+use slip_model::verdict::FindingKind;
+
+use super::{BY_KIND, Report, RunVerdict, State, bytes, digest, kind_name, obj, uv};
+use crate::spelling::Outcome;
+
+/// An observer's or the run's tier (§7.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tier {
+    /// The comparison found no difference: `verified` or `unchanged`,
+    /// with no unwitnessed pattern site.
+    Strict,
+    /// Accepted by outcome: a `mismatch` in the tier of §4 step 5, or an
+    /// observer whose only unwitnessed pattern sites the closed world
+    /// waives (§9.3).
+    ByOutcome,
+    NotAccepted,
+}
+
+impl Tier {
+    /// In code order.
+    pub const ALL: [Tier; 3] = [Tier::Strict, Tier::ByOutcome, Tier::NotAccepted];
+
+    /// Its name in the output (`strict`, `by_outcome`, `not_accepted`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Tier::Strict => "strict",
+            Tier::ByOutcome => "by_outcome",
+            Tier::NotAccepted => "not_accepted",
+        }
+    }
+}
+
+/// Why an observer is not accepted, or what of it bars the run (§7.4):
+/// the closed list. An accepted observer lists only the reasons that bar
+/// the run (`Stale`, `Spelling`, `OwnershipPending`); its tier is the
+/// comparison's claim, which they do not change. An observer lists its
+/// own reasons first, in this order, then its unwaived pattern sites,
+/// then its stale rules, failed obligations and pending ownership.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Reason {
+    /// `n` findings of `kind` (§6) of a `mismatch` not in the tier.
+    Finding { kind: FindingKind, n: u64 },
+    /// `n` strict findings from notes (`--strict-names`, `--strict-strings`).
+    Notes { n: u64 },
+    /// The tier refused the observer: its rule (`r1` to `r5`, or `inputs`,
+    /// counter `verify.outcome.refused.<rule>`, §7.2).
+    TierRule { rule: String },
+    /// The observer is `not_parsed`, `unverifiable`, `never_parsed` or
+    /// `failed`.
+    Coverage { state: State },
+    /// The observer read a residue file (§10.2): its grade is
+    /// `unverifiable`, whatever its comparison said.
+    Residue,
+    /// A stale pair of the rule (§9.2).
+    Stale { rule: u64 },
+    /// The observer is the first in plan order that failed the obligation
+    /// (§10.3, `denotes_other`).
+    Spelling { obligation: u64 },
+    /// Its ownership is pending (§9.3, section 44).
+    OwnershipPending,
+    /// `sites` unwitnessed pattern sites (§9.3) the closed world does not
+    /// waive.
+    PatternResidue { sites: u64 },
+}
+
+impl Reason {
+    /// Its name in the output.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Reason::Finding { .. } => "finding",
+            Reason::Notes { .. } => "notes",
+            Reason::TierRule { .. } => "tier_rule",
+            Reason::Coverage { .. } => "coverage",
+            Reason::Residue => "residue",
+            Reason::Stale { .. } => "stale",
+            Reason::Spelling { .. } => "spelling",
+            Reason::OwnershipPending => "ownership_pending",
+            Reason::PatternResidue { .. } => "pattern_residue",
+        }
+    }
+
+    fn to_json(&self) -> Value {
+        let mut m = vec![("reason", Value::Str(self.name().to_owned()))];
+        match self {
+            Reason::Finding { kind, n } => {
+                m.push(("kind", Value::Str(kind_name(*kind).to_owned())));
+                m.push(("n", uv(*n)));
+            }
+            Reason::Notes { n } => m.push(("n", uv(*n))),
+            Reason::TierRule { rule } => m.push(("rule", Value::Str(rule.clone()))),
+            Reason::Coverage { state } => m.push(("state", Value::Str(state.name().to_owned()))),
+            Reason::Stale { rule } => m.push(("rule", uv(*rule))),
+            Reason::Spelling { obligation } => m.push(("obligation", uv(*obligation))),
+            Reason::PatternResidue { sites } => m.push(("sites", uv(*sites))),
+            Reason::Residue | Reason::OwnershipPending => {}
+        }
+        obj(m)
+    }
+}
+
+/// One observer's acceptance (§7.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObserverAcceptance {
+    /// Its plan position.
+    pub position: u64,
+    pub observer: Digest,
+    pub main: Vec<u8>,
+    /// Its state of §7 (after the residue grade).
+    pub state: State,
+    pub tier: Tier,
+    /// In the order of [`Reason`]'s documentation, each once.
+    pub reasons: Vec<Reason>,
+}
+
+/// The acceptance of a run (§7.4): what every consumer reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Acceptance {
+    pub run: Tier,
+    /// In plan order: every observer added.
+    pub observers: Vec<ObserverAcceptance>,
+    /// The run-wide reasons the run is not accepted by outcome, ascending.
+    /// A `strict` run may have one (`partial`): the strict verdict is
+    /// [`Report::verdict`]'s.
+    pub reasons: Vec<RunReason>,
+}
+
+impl Acceptance {
+    /// The observers in each tier, in the order of [`Tier::ALL`].
+    pub fn counts(&self) -> [u64; 3] {
+        let mut n = [0u64; 3];
+        for o in &self.observers {
+            n[o.tier as usize] += 1;
+        }
+        n
+    }
+
+    /// The `mismatch` observers accepted by outcome: the result's
+    /// `tally.by_outcome` (`spec/edits.md` §8.5).
+    pub fn mismatch_by_outcome(&self) -> u64 {
+        self.observers
+            .iter()
+            .filter(|o| o.tier == Tier::ByOutcome && o.state == State::Mismatch)
+            .count() as u64
+    }
+
+    /// The one line every consumer prints (§7.4): the run's tier, the
+    /// observers in each tier, and the run-wide reasons if any. Strict
+    /// and by outcome are labels: a by-outcome run is accepted.
+    pub fn tier_line(&self) -> String {
+        let [strict, by_outcome, not_accepted] = self.counts();
+        let mut line = format!(
+            "tier {}: strict {strict}, by_outcome {by_outcome}, not_accepted {not_accepted}",
+            self.run.name()
+        );
+        if !self.reasons.is_empty() {
+            let names: Vec<_> = self.reasons.iter().map(|r| r.name()).collect();
+            line.push_str("; run reasons ");
+            line.push_str(&names.join(" "));
+        }
+        line
+    }
+
+    /// The JSON form (§7.4).
+    pub fn to_json(&self) -> Value {
+        let [strict, by_outcome, not_accepted] = self.counts();
+        let observers = self
+            .observers
+            .iter()
+            .map(|o| {
+                obj(vec![
+                    ("position", uv(o.position)),
+                    ("observer", digest(&o.observer)),
+                    ("main", bytes(&o.main)),
+                    ("state", Value::Str(o.state.name().to_owned())),
+                    ("tier", Value::Str(o.tier.name().to_owned())),
+                    ("reasons", Value::Array(o.reasons.iter().map(Reason::to_json).collect())),
+                ])
+            })
+            .collect();
+        obj(vec![
+            ("run", Value::Str(self.run.name().to_owned())),
+            (
+                "counts",
+                obj(vec![
+                    ("strict", uv(strict)),
+                    ("by_outcome", uv(by_outcome)),
+                    ("not_accepted", uv(not_accepted)),
+                ]),
+            ),
+            (
+                "reasons",
+                Value::Array(
+                    self.reasons.iter().map(|r| Value::Str(r.name().to_owned())).collect(),
+                ),
+            ),
+            ("observers", Value::Array(observers)),
+        ])
+    }
+}
+
+impl Report {
+    /// The acceptance of the run (`spec/verify.md` §7.4, WP-284), from
+    /// the fields the report holds:
+    ///
+    /// - An observer is `by_outcome` when it is in the tier of §4 step 5
+    ///   or its unwitnessed pattern sites are all waived (§9.3);
+    ///   `strict` when it is `verified` or `unchanged` and has no
+    ///   unwitnessed pattern site; else `not_accepted`.
+    /// - The run is `strict` when [`Report::verdict`] is `verified`;
+    ///   `by_outcome` when no observer is `not_accepted` and no run-wide
+    ///   reason applies (`no_observer` says no observer is accepted);
+    ///   else `not_accepted`.
+    /// - The closed world is needed only beside a changed set site with
+    ///   `CHANGED_OWNED`, or when the comparison requested it
+    ///   (`pattern_premise_incomplete`, §1.1); a transform does not.
+    /// - An unwitnessed pattern site is never strict (C1): per observer
+    ///   when the comparison requested the closed world (it attributes
+    ///   them), else run-wide (`pattern_residue`).
+    pub fn acceptance(&self) -> Acceptance {
+        let outcome = self.outcome_observers();
+        let residue = self.pattern_residue();
+        let mut extra: BTreeMap<u64, Vec<Reason>> = BTreeMap::new();
+        for &(rule, pos) in self.stale.keys() {
+            extra.entry(pos).or_default().push(Reason::Stale { rule });
+        }
+        for (i, o) in (0u64..).zip(self.spellings()) {
+            if let Outcome::DenotesOther { first, .. } = o {
+                extra.entry(*first as u64).or_default().push(Reason::Spelling { obligation: i });
+            }
+        }
+        for &pos in self.ownership_pending.keys() {
+            extra.entry(pos).or_default().push(Reason::OwnershipPending);
+        }
+        let positions = self.accepted.keys().chain(self.not_verified.keys());
+        let mut positions: Vec<u64> = positions.copied().collect();
+        positions.sort_unstable();
+        let observers = positions
+            .into_iter()
+            .map(|pos| {
+                let in_outcome = outcome.contains_key(&pos);
+                let pattern = residue.get(&pos);
+                let mut reasons = Vec::new();
+                let (observer, main, state) = if let Some((o, m, s)) = self.accepted.get(&pos) {
+                    (*o, m.clone(), *s)
+                } else {
+                    let nv = &self.not_verified[&pos];
+                    if !in_outcome {
+                        reasons.extend(not_accepted_reasons(nv));
+                    }
+                    (nv.observer, nv.main.clone(), nv.state)
+                };
+                let strict = matches!(state, State::Verified | State::Unchanged);
+                let tier = if in_outcome {
+                    Tier::ByOutcome
+                } else if strict && pattern.is_none() {
+                    Tier::Strict
+                } else {
+                    Tier::NotAccepted
+                };
+                if let Some(p) = pattern.filter(|_| !in_outcome) {
+                    reasons.push(Reason::PatternResidue { sites: p.sites });
+                }
+                reasons.extend(extra.remove(&pos).unwrap_or_default());
+                ObserverAcceptance { position: pos, observer, main, state, tier, reasons }
+            })
+            .collect::<Vec<_>>();
+        let mut reasons = Vec::new();
+        if !observers.iter().any(|o| o.tier != Tier::NotAccepted) {
+            reasons.push(RunReason::NoObserver);
+        }
+        if self.selected != self.header.plan_observers {
+            reasons.push(RunReason::Partial);
+        }
+        if self.stale_count != 0 {
+            reasons.push(RunReason::Stale);
+        }
+        if self.spellings().iter().any(|o| !o.passed()) {
+            reasons.push(RunReason::Spelling);
+        }
+        if self.kept_rejected().next().is_some() {
+            reasons.push(RunReason::KeptRejected);
+        }
+        if self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0) {
+            reasons.push(RunReason::OwnershipConflict);
+        }
+        if !self.ownership_pending.is_empty() {
+            reasons.push(RunReason::OwnershipPending);
+        }
+        if !self.closed_world_complete()
+            && (self.pattern_premise.requested || self.patterns.any_owned)
+        {
+            reasons.push(RunReason::PatternPremiseIncomplete);
+        }
+        // A comparison that did not request the closed world does not
+        // attribute its unwitnessed pattern sites to observers (§9.3), and
+        // nothing waives them: any one bars the run (§7.4, C1).
+        let unattributed =
+            !self.pattern_premise.requested && self.patterns.by_site.values().any(|s| !s.witnessed);
+        if unattributed || residue.keys().any(|pos| !outcome.contains_key(pos)) {
+            reasons.push(RunReason::PatternResidue);
+        }
+        let run = if self.verdict() == RunVerdict::Verified {
+            Tier::Strict
+        } else if reasons.is_empty() && observers.iter().all(|o| o.tier != Tier::NotAccepted) {
+            Tier::ByOutcome
+        } else {
+            Tier::NotAccepted
+        };
+        Acceptance { run, observers, reasons }
+    }
+}
+
+/// The reasons of an observer not in the outcome set, from its entry.
+fn not_accepted_reasons(nv: &super::NotVerified) -> Vec<Reason> {
+    let mut reasons = Vec::new();
+    if nv.independent.is_some() {
+        reasons.push(Reason::Residue);
+        return reasons;
+    }
+    match nv.state {
+        State::Mismatch => {
+            for (i, &n) in nv.kinds.iter().enumerate() {
+                if n > 0 {
+                    reasons.push(Reason::Finding { kind: BY_KIND[i].0, n });
+                }
+            }
+            if nv.notes > 0 {
+                reasons.push(Reason::Notes { n: nv.notes });
+            }
+            if let Some(rule) = &nv.tier_refused {
+                reasons.push(Reason::TierRule { rule: rule.clone() });
+            }
+        }
+        State::NotParsed | State::Unverifiable | State::NeverParsed | State::Failed => {
+            reasons.push(Reason::Coverage { state: nv.state });
+        }
+        State::Verified | State::Unchanged => {}
+    }
+    reasons
+}

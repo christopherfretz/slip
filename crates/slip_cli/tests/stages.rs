@@ -615,7 +615,7 @@ impl Fx {
         let refused = state == State::Refused;
         let verdict = match state {
             State::Verified | State::VerifiedWithResidue => Some(RunVerdict::Verified),
-            State::NotVerified => Some(RunVerdict::NotVerified),
+            State::NotVerified | State::VerifiedByOutcome => Some(RunVerdict::NotVerified),
             State::Incomplete | State::Refused => None,
         };
         let parsed = 2 - unparsed;
@@ -634,6 +634,7 @@ impl Fx {
                 None => 0,
             },
             mismatch: u64::from(verdict == Some(RunVerdict::NotVerified)),
+            by_outcome: u64::from(state == State::VerifiedByOutcome),
             ..Tally::default()
         };
         TransformResult {
@@ -656,6 +657,7 @@ impl Fx {
             exempt: vec![],
             tokens: slip_model::result::Tokens::default(),
             unwitnessed_patterns: vec![],
+            run_reasons: Vec::new(),
         }
     }
 
@@ -1133,6 +1135,46 @@ fn s8_5_apply_permits_table() {
             request: Fx::rename,
             shards: agreeing,
             state: State::Verified,
+            shape: partial,
+            short: &["--allow-residue", "--allow-errors"],
+            enough: Some(&["--allow-partial"]),
+        },
+        // WP-284 (C2): a result accepted by outcome is held to every
+        // reason of a `verified_with_residue`: residue needs
+        // `--allow-residue`, a failed run `--allow-errors`, a partial
+        // selection `--allow-partial`.
+        Case {
+            what: "by outcome, residue",
+            request: Fx::rename,
+            shards: agreeing,
+            state: State::VerifiedByOutcome,
+            shape: residue,
+            short: &["--allow-errors", "--allow-partial"],
+            enough: Some(&["--allow-residue"]),
+        },
+        Case {
+            what: "by outcome, rejected group",
+            request: Fx::script,
+            shards: rejected_group,
+            state: State::VerifiedByOutcome,
+            shape: none,
+            short: &["--allow-errors"],
+            enough: Some(&["--allow-residue"]),
+        },
+        Case {
+            what: "by outcome, failed run",
+            request: Fx::script,
+            shards: failed_run,
+            state: State::VerifiedByOutcome,
+            shape: none,
+            short: &["--allow-residue", "--allow-partial"],
+            enough: Some(&["--allow-errors"]),
+        },
+        Case {
+            what: "by outcome, partial",
+            request: Fx::rename,
+            shards: agreeing,
+            state: State::VerifiedByOutcome,
             shape: partial,
             short: &["--allow-residue", "--allow-errors"],
             enough: Some(&["--allow-partial"]),
