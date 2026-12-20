@@ -227,9 +227,7 @@ pub fn extract_facts_from_digest(
         bqual_unattributed,
     } = ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache)?;
     let def_rows = defined::collect(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
-    let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
-    block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
-    keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
+    let mut ties = decl_only_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::macro_using_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let mut hold_rows =
@@ -343,16 +341,36 @@ pub fn extract_facts_from_digest(
     })
 }
 
+/// Declaration-only ties needed by `members::collect` (shared by
+/// [`extract_facts_from_digest`] and `discover_members`, WP-482): friend links,
+/// block-scope declarations of `--from` entities, and keyless
+/// specialisation/deduction-guide primary links (WJ1). Reads only declarations,
+/// extents, and unit keys — never `written_refs`, `odr_uses`, or `lookups` — so
+/// it runs identically under `decl_extents_only` survey-discovery parses.
+fn decl_only_ties(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> Result<FriendTies, String> {
+    let mut ties = friend_ties(unit, keys, ns_cache, file_cache)?;
+    block_scope_ties(unit, keys, ns_cache, file_cache, &mut ties)?;
+    keyless::specialisation_ties(unit, keys, ns_cache, file_cache, &mut ties);
+    Ok(ties)
+}
+
 /// Runs only the member and wrap-directive placement queries needed for
-/// round-0 placement discovery (WP-482): skips the semantic digest, ownership,
-/// defined, keyless ties, holds, primaries, existing, destination,
-/// readings, macro-opening, and survey row writers, and constructs neither
+/// round-0 placement discovery (WP-482): shares [`decl_only_ties`] with
+/// [`extract_facts_from_digest`], skips the semantic digest, ownership,
+/// defined, use/macro-using keyless ties, holds, primaries, existing,
+/// destination, macro-opening, and survey row writers, and constructs neither
 /// `slip_digest::Output` nor [`ObserverFacts`].
 ///
 /// # Errors
 ///
 /// Returns `Err` if `rule` is invalid, if the unit was not parsed with
-/// declaration extents (`decl_extents`), or if `members::collect` fails.
+/// declaration extents (`decl_extents`), or if `decl_only_ties` or
+/// `members::collect` fails.
 pub fn discover_survey_placements(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -384,10 +402,7 @@ fn discover_members(
     let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro_files));
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
-    // A friend introduced inside a class has no separate namespace
-    // member span. The census needs the same class-to-friend links as
-    // extract_facts_from_digest, even when no raw facts are emitted.
-    let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
+    let mut ties = decl_only_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     let rd = slip_kiln::readings::Readings::of(unit);
     let mut pp_barrier_checks = 0u64;
     let (members, _) = members::collect(
