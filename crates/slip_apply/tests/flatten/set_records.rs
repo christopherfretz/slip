@@ -147,3 +147,256 @@ fn m4_reject_disagreement_in_identity_tables() {
     }
     assert!(accepted.is_empty(), "{accepted:?}");
 }
+
+/// Keep the byte experiment's RNG and its admission decisions untouched.
+/// Every later pass has different witnesses, counters and claim keys.
+pub(super) fn generate(set: &mut EditSet, trial: usize, previous: &MemFiles) {
+    if set.files.is_empty() {
+        return;
+    }
+    let who = d(set.round as u8);
+    set.subjects.push(subject(who));
+    set.unparsed.push(who);
+    set.counters.push(Counter { name: "count".into(), value: set.round });
+    if !set.edits.is_empty() {
+        let e = &set.edits[trial % set.edits.len()];
+        decorate(set, Place { file: e.file, lo: e.lo, hi: e.hi });
+    }
+    let i = (trial + set.round as usize) % set.files.len();
+    let f = &set.files[i];
+    let n = previous.0[&f.path].len() as u64;
+    let lo = (trial as u64 / 3) % (n + 1);
+    let hi = (lo + 1 + (trial as u64 % 5)).min(n);
+    let file = i as u64;
+    let p = Place { file, lo, hi };
+    let admitted = (trial as u64 + set.round) % 3 != 0;
+    let insertion = trial % 2 == 0;
+    let (site, reason) = if insertion {
+        let s = InsertSite { file, at: lo, side: Side::Before, rank: 1 };
+        set.insertions.refusals.push(InsertRefusal {
+            file,
+            at: lo,
+            side: s.side,
+            rank: s.rank,
+            cause: Cause::Contested,
+            reason: Reason::None,
+            subject: None,
+            display: None,
+            macro_site: None,
+            other: Some(Place { file, lo: 0, hi: n }),
+            other_insert: None,
+            observers: 1,
+            first: vec![who],
+        });
+        (PinSite::Insert(s), "contested")
+    } else {
+        set.refusals.push(Refusal {
+            file: Some(file),
+            lo,
+            hi,
+            cause: Cause::SiteRefused,
+            reason: Reason::MacroBody,
+            subject: None,
+            display: None,
+            macro_site: None,
+            other: None,
+            observers: 1,
+            first: vec![who],
+        });
+        (PinSite::Range(p), "macro_body")
+    };
+    set.pins.push(PinEntry {
+        site,
+        pins: vec![],
+        reasons: if insertion { vec![] } else { vec![Reason::MacroBody] },
+    });
+    if admitted {
+        set.residue.push(ResidueSite {
+            path: f.path.clone(),
+            lo,
+            hi: if insertion { lo } else { hi },
+            expected_entities: vec![who],
+            reasons: vec![reason.into()],
+            observers: vec![who],
+        });
+    }
+    set.validate().expect("R5 generated pass");
+}
+
+/// For each T1 byte, the original interval responsible for it. A pure
+/// deletion contributes no bytes. At EOF the right anchor is T0's size.
+struct Labels {
+    bytes: Vec<(u64, u64)>,
+    eof: u64,
+}
+impl Labels {
+    fn new(base: &EditSet, file: u64) -> Self {
+        let mut bytes = Vec::new();
+        let eof = base.files[file as usize].size;
+        let mut at = 0;
+        for e in base.edits.iter().filter(|e| e.file == file) {
+            bytes.extend((at..e.lo).map(|b| (b, b + 1)));
+            for piece in &e.pieces {
+                let len = match piece {
+                    Piece::Copy(p) => (p.hi - p.lo) as usize,
+                    Piece::Literal(t)
+                    | Piece::Spelled { text: t, .. }
+                    | Piece::Identifier { text: t, .. }
+                    | Piece::Dependent { text: t, .. } => t.len(),
+                };
+                bytes.extend(std::iter::repeat_n((e.lo, e.hi), len));
+            }
+            at = e.hi;
+        }
+        bytes.extend((at..eof).map(|b| (b, b + 1)));
+        Self { bytes, eof }
+    }
+    fn interval(&self, lo: u64, hi: u64) -> (u64, u64) {
+        let start = self.bytes.get(lo as usize).map_or(self.eof, |b| b.0);
+        (start, if hi == lo { start } else { self.bytes[hi as usize - 1].1 })
+    }
+}
+
+pub(super) fn empty_result(flat: &EditSet, empty: &EditSet) -> EditSet {
+    let mut expected = flat.clone();
+    expected.basis = empty.basis;
+    expected.round = expected.round.max(empty.round);
+    expected.unparsed.clone_from(&empty.unparsed);
+    expected.counters.clone_from(&empty.counters);
+    expected
+}
+
+fn union<T: Ord>(a: &mut Vec<T>, b: Vec<T>) {
+    a.extend(b);
+    a.sort();
+    a.dedup();
+}
+
+/// Compare records by physical path. The original flat input is already in
+/// T0; only the incoming set goes through the byte labels.
+pub(super) fn check(base: Option<&EditSet>, set: &EditSet, flat: &EditSet) -> Result<(), String> {
+    flat.validate().map_err(|e| format!("R5 invalid flat: {e:?}"))?;
+    let mut expected = make_set(0, vec![], vec![], vec![]);
+    expected.files.clone_from(&flat.files);
+    expected.edits.clone_from(&flat.edits);
+    expected.flat.clone_from(&flat.flat);
+    expected = empty_result(&expected, set);
+    let labels: BTreeMap<_, _> = base
+        .into_iter()
+        .flat_map(|b| {
+            b.files.iter().enumerate().map(move |(i, f)| (&f.path, Labels::new(b, i as u64)))
+        })
+        .collect();
+    for (pass, project) in base.map(|b| (b, false)).into_iter().chain([(set, true)]) {
+        let map = |p: Place| -> Result<Place, String> {
+            let path = &pass.files[p.file as usize].path;
+            let file = flat.file_index(path).ok_or_else(|| format!("R5 missing {path:?}"))?;
+            let (lo, hi) = if project && let Some(t) = labels.get(path) {
+                t.interval(p.lo, p.hi)
+            } else {
+                (p.lo, p.hi)
+            };
+            Ok(Place { file, lo, hi })
+        };
+        let ins = |mut s: InsertSite| -> Result<InsertSite, String> {
+            let p = map(Place { file: s.file, lo: s.at, hi: s.at })?;
+            (s.file, s.at) = (p.file, p.lo);
+            Ok(s)
+        };
+        expected.round = expected.round.max(pass.round);
+        if expected.rules.is_empty() {
+            expected.rules.clone_from(&pass.rules);
+        }
+        expected.subjects.extend(pass.subjects.iter().cloned());
+        for mut row in pass.changed.iter().cloned() {
+            row.place = map(row.place)?;
+            let p = row.place;
+            row.in_force =
+                flat.edits.iter().any(|e| e.file == p.file && e.lo.max(p.lo) < e.hi.min(p.hi));
+            expected.changed.push(row);
+        }
+        for mut row in pass.reports.iter().cloned() {
+            row.report.place = row.report.place.map(map).transpose()?;
+            expected.reports.push(row);
+        }
+        for mut row in pass.instances.iter().cloned() {
+            row.instance.place = map(row.instance.place)?;
+            expected.instances.push(row);
+        }
+        if pass.residue.is_empty() {
+            continue;
+        }
+        for mut r in pass.refusals.iter().cloned() {
+            let p = map(Place { file: r.file.unwrap(), lo: r.lo, hi: r.hi })?;
+            (r.file, r.lo, r.hi) = (Some(p.file), p.lo, p.hi);
+            r.other = r.other.map(map).transpose()?;
+            expected.refusals.push(r);
+        }
+        for mut r in pass.insertions.refusals.iter().cloned() {
+            let p = map(Place { file: r.file, lo: r.at, hi: r.at })?;
+            (r.file, r.at) = (p.file, p.lo);
+            r.other = r.other.map(map).transpose()?;
+            assert!(r.other_insert.is_none(), "WithGroup is never admitted");
+            expected.insertions.refusals.push(r);
+        }
+        for mut r in pass.pins.iter().cloned() {
+            r.site = match r.site {
+                PinSite::Range(p) => PinSite::Range(map(p)?),
+                PinSite::Insert(i) => PinSite::Insert(ins(i)?),
+            };
+            expected.pins.push(r);
+        }
+        for mut r in pass.residue.iter().cloned() {
+            let p = map(Place { file: pass.file_index(&r.path).unwrap(), lo: r.lo, hi: r.hi })?;
+            (r.lo, r.hi) = (p.lo, p.hi);
+            if let Some(a) = expected
+                .residue
+                .iter_mut()
+                .find(|a| a.path == r.path && a.lo == r.lo && a.hi == r.hi)
+            {
+                union(&mut a.expected_entities, r.expected_entities);
+                union(&mut a.observers, r.observers);
+                union(&mut a.reasons, r.reasons);
+            } else {
+                expected.residue.push(r);
+            }
+        }
+    }
+    expected.subjects.sort_by_key(|s| s.id);
+    expected.subjects.dedup_by_key(|s| s.id);
+    expected.reports.sort_by(|a, b| a.report.cmp(&b.report));
+    expected.instances.retain(|row| {
+        let p = row.instance.place;
+        flat.edits.iter().any(|e| e.file == p.file && e.lo <= p.lo && p.hi <= e.hi)
+            || expected
+                .refusals
+                .iter()
+                .any(|r| r.file == Some(p.file) && (r.lo, r.hi) == (p.lo, p.hi))
+    });
+    expected.instances.sort_by(|a, b| a.instance.cmp(&b.instance));
+    expected.refusals.sort_by(Refusal::cmp_key);
+    expected.refusals.dedup_by(|a, b| a.cmp_key(b).is_eq());
+    expected.insertions.refusals.sort_by(InsertRefusal::cmp_key);
+    expected.insertions.refusals.dedup_by(|a, b| a.cmp_key(b).is_eq());
+    expected.pins.sort_by_key(|p| p.site);
+    expected.pins.dedup_by_key(|p| p.site);
+    expected.residue.sort_by(|a, b| (&a.path, a.lo, a.hi).cmp(&(&b.path, b.lo, b.hi)));
+    if expected != *flat {
+        return Err(format!("R5 records differ: expected {expected:?}, got {flat:?}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn m4_r5_generated_set_records() {
+    for trial in 0..12 {
+        let (files, base, mut next) = sample(false);
+        next.reports.clear();
+        next.changed.clear();
+        next.instances.clear();
+        let previous = MemFiles(apply_map(&base, &files));
+        generate(&mut next, trial, &previous);
+        let flat = flatten(&base, &next, 2, &files).unwrap();
+        check(Some(&base), &next, &flat).unwrap();
+    }
+}
