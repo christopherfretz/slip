@@ -21,6 +21,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slip_exec::store::Store;
 use slip_exec::worker::ImageIdentity;
@@ -31,6 +32,12 @@ use slip_model::{Digest, Observer, Phase, Plan, RunRecord, Shard, Status};
 use crate::commands::{Failure, Result as CommandResult};
 
 static IMAGE: OnceLock<Option<Digest>> = OnceLock::new();
+static IMAGE_HASH_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// Number of times this process has hashed its executable image locally (WP-482).
+pub(crate) fn image_hash_count() -> usize {
+    IMAGE_HASH_COUNT.load(Ordering::Relaxed)
+}
 
 #[cfg(target_os = "linux")]
 struct PinnedImage {
@@ -44,6 +51,7 @@ struct PinnedImage {
 static PINNED: OnceLock<Option<PinnedImage>> = OnceLock::new();
 
 fn hash_file(file: &mut File) -> Option<Digest> {
+    IMAGE_HASH_COUNT.fetch_add(1, Ordering::Relaxed);
     let mut hasher = Hasher::new();
     let mut buf = vec![0u8; 64 * 1024];
     loop {
@@ -100,6 +108,22 @@ pub(crate) fn coordinator_image_identity() -> Option<ImageIdentity> {
         let pinned = pinned_image()?;
         let _ = IMAGE.set(Some(pinned.identity.digest));
         Some(pinned.identity)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+/// Returns the coordinator's [`ImageIdentity`] only if this process has
+/// already computed it via [`coordinator_image_identity`] or [`running_image`]
+/// — never triggers a binary hash (WP-482). Used by pools such as `verify_cmd`
+/// that may run either standalone (zero hashes) or inside `migrate_run`
+/// (reusing the coordinator's already-pinned identity).
+pub(crate) fn cached_coordinator_image_identity() -> Option<ImageIdentity> {
+    #[cfg(target_os = "linux")]
+    {
+        PINNED.get().and_then(|opt| opt.as_ref().map(|p| p.identity))
     }
     #[cfg(not(target_os = "linux"))]
     {
