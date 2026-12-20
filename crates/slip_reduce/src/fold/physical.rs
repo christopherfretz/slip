@@ -59,6 +59,11 @@ pub struct DeclarationRoot {
 }
 
 impl Physical {
+    /// Name in the survey inventory, including a mover held by the judge.
+    pub fn label(&self, key: &Digest) -> Option<&str> {
+        self.labels.get(key).map(String::as_str)
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "borrow existing fold tables without rebuilding them"

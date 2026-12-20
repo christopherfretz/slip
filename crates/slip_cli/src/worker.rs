@@ -1537,6 +1537,7 @@ impl Task for VerifyTask {
         } else {
             self.diagnostics_dir.as_ref().map(|_| Capture::Points(Vec::new()))
         };
+        let mut placement = BTreeMap::new();
         let shard = verify_caching_diagnostics(
             store,
             job,
@@ -1544,6 +1545,7 @@ impl Task for VerifyTask {
             &mut self.published,
             capture.as_mut(),
             self.observe.as_ref().map(|(rule, dir)| Observation { rule, dir, walked: None }),
+            self.ladders.then_some(&mut placement),
         );
         if let (Some(dir), Ok(shard), Some(data)) = (&self.diagnostics_dir, &shard, capture) {
             // If the transport fails, keep the diagnosed shard and its original
@@ -1553,6 +1555,9 @@ impl Task for VerifyTask {
                     crate::verify_diagnostics::write(dir, job.plan, shard, &points)
                 }
                 Capture::Ladder(unit) => {
+                    let _ = crate::verify_diagnostics::write_placement(
+                        dir, job.plan, shard, &placement,
+                    );
                     crate::verify_diagnostics::write_ladder(dir, job.plan, shard, &unit)
                 }
             };

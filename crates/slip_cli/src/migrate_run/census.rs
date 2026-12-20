@@ -42,7 +42,7 @@ fn survey_units(
     shards: &dyn Shards,
     blobs: &dyn BlobStore,
     rule: &MigrateRule,
-) -> BTreeSet<Digest> {
+) -> BTreeMap<Digest, String> {
     let mut ids = BTreeSet::new();
     for i in 0..shards.len() {
         if let Ok(Some(bytes)) = shards.open(i)
@@ -55,7 +55,7 @@ fn survey_units(
             ids.extend(facts.blobs);
         }
     }
-    let mut keys = BTreeMap::<Digest, (bool, bool)>::new();
+    let mut keys = BTreeMap::<Digest, (bool, bool, String)>::new();
     for id in ids {
         let Ok(Some(bytes)) = blobs.get(&id) else { continue };
         if slip_model::hash::content_digest(&bytes) != id {
@@ -70,17 +70,23 @@ fn survey_units(
                 .map(|e| (e.key, e))
                 .chain(fact.local.iter().map(|e| (local_unit_key(&e.key, &blob.file), e)))
             {
-                let (owned, unit) = keys.entry(k).or_default();
+                let (owned, unit, name) = keys.entry(k).or_default();
+                if name.is_empty() {
+                    name.clone_from(&ent.name);
+                }
                 *owned |= !ent.dependency;
                 *unit |= ent.is_unit;
             }
         }
     }
-    keys.into_iter().filter_map(|(k, (owned, unit))| (owned && unit).then_some(k)).collect()
+    keys.into_iter()
+        .filter_map(|(k, (owned, unit, name))| (owned && unit).then_some((k, name)))
+        .collect()
 }
 
 pub(super) struct Unpublished<'a> {
     pub(super) owned: BTreeSet<Digest>,
+    names: BTreeMap<Digest, String>,
     pub(super) stop: &'a str,
 }
 
@@ -92,11 +98,35 @@ impl<'a> Unpublished<'a> {
         blobs: &dyn BlobStore,
         rule: &MigrateRule,
     ) -> Self {
-        let owned = fold.map_or_else(
-            || survey_units(shards, blobs, rule),
-            |f| f.mover_units.iter().chain(&f.stayer_units).copied().collect(),
-        );
-        Self { owned, stop }
+        let mut names = BTreeMap::new();
+        let owned = if let Some(f) = fold {
+            f.mover_units.iter().chain(&f.stayer_units).copied().collect()
+        } else {
+            names = survey_units(shards, blobs, rule);
+            names.keys().copied().collect()
+        };
+        Self { owned, names, stop }
+    }
+
+    pub(super) fn json(&self, ladder: bool) -> Value {
+        let mut value = self.census().json();
+        if ladder && let Value::Object(fields) = &mut value {
+            let rows = self
+                .owned
+                .iter()
+                .map(|key| {
+                    row(
+                        *key,
+                        self.names.get(key).map_or("", String::as_str),
+                        format!("stop:{}", self.stop),
+                        Value::Null,
+                    )
+                })
+                .collect();
+            fields.push(("rows".into(), Value::Array(rows)));
+            fields.push(("unexplained".into(), json_u64(0)));
+        }
+        value
     }
 
     pub(super) fn project(&self, last: &mut RoundSummary, attempted: Option<StayerCensus>) {
@@ -133,6 +163,116 @@ impl StayerCensus {
             ("by_rule", map_to_json(&self.by_rule)),
             ("pinned_by_class", map_to_json(&self.pinned)),
         ])
+    }
+}
+
+/// On a composed or replayed image read the final comparison against
+/// T(0). The union of the intermediate winners is only a projection.
+pub(super) fn recount(fold: &mut FoldOutput, evidence: &crate::verify_diagnostics::Evidence) {
+    let owned: BTreeSet<_> = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
+    (fold.mover_units, fold.stayer_units) = owned
+        .into_iter()
+        .partition(|key| !evidence.missing && evidence.placement.get(key) == Some(&true));
+    fold.stay_why.retain(|why| fold.stayer_units.binary_search(&why.key).is_ok());
+    if let Some(table) = &fold.physical {
+        fold.adl_reach_lost = table.reach_lost(&|key| fold.mover_units.binary_search(key).is_err());
+    }
+}
+
+/// Same label for the aggregate and each individual key. A bracketed
+/// member detail belongs to its own explanation, not the histogram.
+pub(super) fn label(why: Option<&slip_reduce::fold::StayWhy>, ladder: bool) -> String {
+    let Some(why) = why else {
+        return if ladder { "-:unexplained" } else { "-:unrecorded" }.into();
+    };
+    let rule = why.rule.map_or("-", super::stay_rule_name);
+    let arm = why.arm.split('[').next().unwrap_or_default();
+    format!("{rule}:{arm}")
+}
+
+fn row(key: Digest, name: &str, rule: String, finding: Value) -> Value {
+    json_obj(vec![
+        ("name", Value::Str(name.into())),
+        ("key", Value::Str(key.to_string())),
+        ("rule", Value::Str(rule)),
+        ("finding_id", finding),
+    ])
+}
+
+pub(super) fn summary(
+    fold: Option<&FoldOutput>,
+    unpublished: Option<&Unpublished<'_>>,
+    pinned_by: &BTreeMap<Digest, BTreeSet<String>>,
+    rounds: &[RoundSummary],
+    ladder: bool,
+) -> Value {
+    if let Some(stopped) = unpublished {
+        return stopped.json(ladder);
+    }
+    let Some(fold) = fold else { return Value::Null };
+    let mut value = super::stayer_census(fold, pinned_by).json();
+    let Value::Object(fields) = &mut value else { return value };
+    if ladder {
+        list(fields, fold, rounds);
+    }
+    if let Some(table) = &fold.physical {
+        let (yes, no) = table.census(&fold.mover_units, &fold.stayer_units);
+        fields.push((
+            "written_declarations".to_owned(),
+            json_obj(vec![
+                ("movers", json_u64(yes)),
+                ("stayers", json_u64(no)),
+                ("moved_pct", moved_pct_json(yes, no)),
+            ]),
+        ));
+    }
+    value
+}
+
+fn finding_id(rounds: &[RoundSummary], key: &Digest) -> Value {
+    rounds
+        .iter()
+        .rev()
+        .find_map(|r| {
+            let &(site, finding) = r.rung_zero_findings.get(key)?;
+            Some(json_obj(vec![
+                ("round", json_u64(r.round)),
+                ("site", json_u64(site as u64)),
+                ("refutation", json_u64(finding as u64)),
+            ]))
+        })
+        .unwrap_or(Value::Null)
+}
+
+fn list(fields: &mut Vec<(String, Value)>, fold: &FoldOutput, rounds: &[RoundSummary]) {
+    let why: BTreeMap<_, _> = fold.stay_why.iter().map(|w| (w.key, w)).collect();
+    let mut unexplained = 0;
+    let rows = fold
+        .stayer_units
+        .iter()
+        .map(|&key| {
+            let reason = why.get(&key).copied();
+            let name = reason
+                .map(|w| w.name.as_str())
+                .filter(|n| !n.is_empty())
+                .or_else(|| fold.physical.as_ref()?.label(&key))
+                .unwrap_or_default();
+            let rule = label(reason, true);
+            unexplained += u64::from(rule == "-:unexplained");
+            let finding =
+                if rule == "-:rung_zero" { finding_id(rounds, &key) } else { Value::Null };
+            row(key, name, rule, finding)
+        })
+        .collect();
+    fields.push(("rows".into(), Value::Array(rows)));
+    fields.push(("unexplained".into(), json_u64(unexplained)));
+}
+
+pub(super) fn report_defect(out: &mut dyn std::io::Write, census: &StayerCensus) {
+    if let Some(&count) = census.by_rule.get("-:unexplained")
+        && count != 0
+    {
+        let _ = writeln!(out, "migrate run: census defect: {count} unexplained stayers");
     }
 }
 
@@ -181,7 +321,8 @@ mod tests {
     // These stops can withhold an already reduced set. Neither the state
     // of that set nor the stop label can authorize a moved count.
     fn withheld(stop: &str) {
-        let stopped = Unpublished { owned: BTreeSet::from([Digest([1; 32])]), stop };
+        let stopped =
+            Unpublished { names: BTreeMap::new(), owned: BTreeSet::from([Digest([1; 32])]), stop };
         let mut last =
             RoundSummary { movers: 1, stop_reason: stop.into(), ..RoundSummary::default() };
         let attempted = StayerCensus {

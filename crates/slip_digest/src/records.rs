@@ -119,6 +119,49 @@ fn record_options<'a>(
     }
 }
 
+/// Run the ordinary post-image digest. In a ladder judge only, retain the
+/// namespace of each declaration under the migration rule, using the same
+/// key, file scoping and namespace identities as the judge. A key seen on
+/// both sides of a split has not moved in full. Specialisations have their
+/// own semantic parent even though their key is formed under a template.
+pub fn digest_with_placement(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::Relax<'_>>,
+    placement: &mut std::collections::BTreeMap<Digest, bool>,
+) -> Output {
+    walk::run_relaxed(input, options, kept, relax, |w, written, output| {
+        placement.clear();
+        let scope = crate::gpat::RuleScope::namespaces(options.rules.rules());
+        let mut by_namespace = std::collections::HashMap::new();
+        // An instantiated friend is a derived digest unit yet has its
+        // own entry in the ownership fold. Retain such keys too. Only
+        // the caller's owned inventory contributes to the denominator.
+        for u in written {
+            if u.kind == KeyKind::Namespace || is_part(u) {
+                continue;
+            }
+            let Some(ns) = u.entity.and_then(|e| crate::ns_refs::enclosing_namespace(w.ast, e))
+            else {
+                continue;
+            };
+            let (dest, source) = *by_namespace
+                .entry(ns)
+                .or_insert_with(|| scope.ns_dest_source(w.ast, options.rules, ns));
+            if (dest || source)
+                && let (Some(id), _) = record_unit_id(w, u, false)
+            {
+                placement
+                    .entry(id)
+                    .and_modify(|moved| *moved &= dest && !source)
+                    .or_insert(dest && !source);
+            }
+        }
+        output
+    })
+}
+
 /// The part of a pre-image [`Record`] that resolves and covers a stayer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CoverRecord {

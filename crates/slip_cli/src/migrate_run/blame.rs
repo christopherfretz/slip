@@ -20,7 +20,7 @@ use slip_reduce::ladder::{Ladders, Site};
 use super::{json_obj, json_u64, map_to_json, publication, sweep::coordinates};
 use crate::commands::{Failure, Result};
 use crate::transform::store::StoreBlobs;
-use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
+use crate::verify_diagnostics::{Diagnostic, Diagnostics as Evidence, Kind};
 
 /// Facts from the adopted survey, including unchanged files omitted from
 /// the overlay. A declaration note can name a unit even when its name

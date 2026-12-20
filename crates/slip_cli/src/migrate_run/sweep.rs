@@ -302,7 +302,7 @@ pub(super) struct Trace {
 }
 
 pub(super) struct ResultOfPass {
-    census: census::Census,
+    pub(super) census: census::Census,
     pub shared_writes: BTreeSet<Digest>,
     pub trials: Trials,
     pub judges: u64,
@@ -381,6 +381,7 @@ impl Progress {
 #[derive(Default)]
 pub(super) struct Projection {
     shared_writes: BTreeSet<Digest>,
+    placement: crate::verify_diagnostics::Evidence,
     declarations: census::Declarators,
     trace: Trace,
     pub ladders: Ladders,
@@ -539,7 +540,7 @@ impl Projection {
         table: &Physical,
         verdict: &publication::Verdict,
         overlay: &Overlay,
-        evidence: &crate::verify_diagnostics::Evidence,
+        evidence: &crate::verify_diagnostics::Diagnostics,
     ) {
         use crate::verify_diagnostics::Kind;
         let mut points = Proposals::default();
@@ -961,14 +962,14 @@ impl Projection {
         basis: &Basis<'_>,
         first_id: Digest,
         offers: &mut Offers,
-        movers: &[Digest],
+        plan: &slip_reduce::fold::FoldOutput,
         context: Context<'_>,
         declare: impl Fn(&BTreeSet<Digest>, &BTreeSet<Digest>) -> Result<Declared>,
         driver: &mut Driver,
         basis_id: Digest,
         err: &mut dyn Write,
     ) -> Result<Outcome> {
-        let movers: BTreeSet<_> = movers.iter().copied().collect();
+        let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
         let mut previous_stays = BTreeSet::new();
         let mut counts = std::mem::take(&mut self.trace.counts);
         counts.joined = self.ladders.sites.len() as u64;
@@ -1205,7 +1206,7 @@ impl Projection {
                 stop = "pass_abandoned";
                 break;
             }
-            self.tag_diagnostics(context.table, &verdict, &overlay, &evidence);
+            self.tag_diagnostics(context.table, &verdict, &overlay, &evidence.diagnosed);
             let mut refuted = withdraw::Refuted::default();
             self.checked_slots.clear();
             let bindings = report.migration_refuted_bindings();
@@ -1229,9 +1230,9 @@ impl Projection {
                 &movers,
                 &verdict,
                 &report,
-                &evidence,
+                &evidence.diagnosed,
             );
-            self.attribute(&verdict, &overlay, &evidence, &mut blame.failures);
+            self.attribute(&verdict, &overlay, &evidence.diagnosed, &mut blame.failures);
             // Ownership and unconditional spellings have independent
             // evidence even when every candidate reader agrees. An unfit
             // C-linkage keep still does not identify a broken choice.
@@ -1251,6 +1252,7 @@ impl Projection {
                 break;
             }
             if clean {
+                self.placement = evidence;
                 self.summarize(self.evidence.len(), self.trials.records.len());
                 basis.publish(&set, id)?;
                 winner = Some(Winner {
@@ -1339,7 +1341,7 @@ impl Projection {
             terminal,
             gate,
             context.table,
-            &movers,
+            &movers.iter().chain(&plan.stayer_units).copied().collect(),
             judges,
             withdrawal_bound,
             refutations,
@@ -1350,7 +1352,7 @@ impl Projection {
         &self,
         verdict: &publication::Verdict,
         overlay: &Overlay,
-        evidence: &crate::verify_diagnostics::Evidence,
+        evidence: &crate::verify_diagnostics::Diagnostics,
         failures: &mut BTreeMap<Site, &'static str>,
     ) {
         let mut points = BTreeMap::<usize, BTreeSet<u64>>::new();
@@ -1385,7 +1387,7 @@ impl Projection {
         terminal: Option<u64>,
         gate: Option<publication::Verdict>,
         table: &Physical,
-        movers: &BTreeSet<Digest>,
+        owned: &BTreeSet<Digest>,
         judges: u64,
         withdrawal_bound: u64,
         refutations: Vec<super::issues::Issue>,
@@ -1400,14 +1402,18 @@ impl Projection {
             self.evidence.push(record);
             self.explain.push_str(&line);
         }
-        let report = self.report(counts.passes.len() as u64, terminal);
+        let mut report = self.report(counts.passes.len() as u64, terminal);
         let image =
             winner.as_ref().and_then(|w| w.final_image.as_ref()).map(|(_, o, _)| o.as_ref());
         let mut census = census::Census::measure(table, &self.declarations, &self.ladders, image);
         if let (Some(w), Some(image)) = (&winner, image) {
             census.account_wraps(&self.trials, &w.set, image);
         }
-        census.applied.retain(|k| movers.contains(k));
+        census.applied.retain(|k| owned.contains(k));
+        if winner.is_some() && stop != "base_verified" {
+            census.reconcile(&self.placement, owned, &self.ladders, &self.history);
+        }
+        census.report(&mut report);
         ResultOfPass {
             census,
             shared_writes: self.shared_writes,
@@ -1591,7 +1597,7 @@ pub(super) fn record_sides(
         let pinned = pins.contains(&key);
         let frozen = withdrawn.contains(&key);
         let held = result.census.held.get(&key);
-        if moved && !pinned && !frozen && !result.shared_writes.contains(&key) && held.is_none() {
+        if moved && result.census.applied.contains(&key) {
             continue;
         }
         if pinned {
@@ -1600,7 +1606,7 @@ pub(super) fn record_sides(
         fold.stayer_units.push(key);
         fold.stay_why.push(slip_reduce::fold::StayWhy {
             key,
-            name: String::new(),
+            name: fold.physical.as_ref().and_then(|t| t.label(&key)).unwrap_or_default().to_owned(),
             rule: if frozen {
                 Some(slip_model::migrate::StayReason::S8Frozen)
             } else {
@@ -1625,15 +1631,11 @@ pub(super) fn record_sides(
             at: None,
         });
     }
+    fold.stayer_units.retain(|key| !result.census.applied.contains(key));
     fold.stayer_units.sort_unstable();
+    fold.stay_why.retain(|w| !result.census.applied.contains(&w.key));
     fold.stay_why.sort_unstable_by_key(|w| w.key);
-    fold.mover_units.retain(|key| {
-        moved
-            && !pins.contains(key)
-            && !withdrawn.contains(key)
-            && !result.shared_writes.contains(key)
-            && !result.census.held.contains_key(key)
-    });
+    fold.mover_units = result.census.applied.iter().copied().collect();
     if let Some(table) = &fold.physical {
         fold.adl_reach_lost = table.reach_lost(&|key| fold.mover_units.binary_search(key).is_err());
     }

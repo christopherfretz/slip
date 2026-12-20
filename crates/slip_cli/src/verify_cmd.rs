@@ -270,7 +270,7 @@ pub(crate) fn verify_pass(
         worker.args.push("--closed-world".into());
     }
     if let Some(evidence) = &mut evidence {
-        evidence.clear();
+        **evidence = crate::verify_diagnostics::Evidence::new();
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
@@ -426,6 +426,9 @@ fn collect_ladder(
         })
         .zip(last.get(&observer).copied().flatten());
     if let Some(verdict) = &mut shard.verdict {
+        evidence.observe(
+            bound.and_then(|(s, id)| crate::verify_diagnostics::read_placement(s.dir, s.plan, id)),
+        );
         if !verdict.findings.is_empty()
             && let Some((s, id)) = bound
         {
@@ -439,7 +442,7 @@ fn collect_ladder(
     let data = bound
         .and_then(|(s, id)| crate::verify_diagnostics::read_ladder(s.dir, s.plan, id, shard))
         .unwrap_or_else(|| crate::verify_diagnostics::unavailable(shard));
-    evidence.insert(observer, data);
+    evidence.diagnosed.insert(observer, data);
 }
 
 // The in-process planner needs every made key for repair. Standalone
@@ -997,7 +1000,7 @@ mod tests {
                 (observer, 0, expected),
                 Some(&mut diagnosed.clone()),
             );
-            evidence.remove(&observer).unwrap()
+            evidence.diagnosed.remove(&observer).unwrap()
         };
         let good = || vec![job(observer, Some(id))];
         let lost = |data: UnitEvidence| {

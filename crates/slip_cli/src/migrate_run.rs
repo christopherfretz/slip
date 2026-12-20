@@ -184,6 +184,7 @@ struct RoundSummary {
     placement_assumptions: BTreeMap<String, u64>,
     judge: Option<judge::Counts>,
     ladder_report: Option<Value>,
+    rung_zero_findings: BTreeMap<Digest, (usize, usize)>,
     /// WP-250: the publication gate's reading of a stop's image.
     publication: Option<GateRecord>,
     fold_error: Option<String>,
@@ -693,6 +694,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     wrap_causes: BTreeMap::new(),
                     placement_assumptions: BTreeMap::new(),
                     ladder_report: None,
+                    rung_zero_findings: BTreeMap::new(),
                     judge: (a.judge_rounds > 0).then(judge::Counts::default),
                     publication: None,
                     fold_error: Some(reason.clone()),
@@ -1037,7 +1039,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &basis,
                 id,
                 &mut offers,
-                &fold_out.mover_units,
+                &fold_out,
                 repairs::Context { table, rule: &rule },
                 |extra, created| {
                     build_declared_with_repairs(
@@ -1195,6 +1197,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let all_movers = (result.stop == "base_verified")
                 .then(|| reported.mover_units.iter().copied().collect());
             let provisional = reported.mover_units.len();
+            if let Value::Object(fields) = &mut result.report {
+                fields.push(("plan_movers".into(), json_u64(provisional as u64)));
+                fields.push(("plan_stayers".into(), json_u64(reported.stayer_units.len() as u64)));
+            }
             if let Err(problem) = sweep::record_sides(&mut reported, &result, &mut pinned_by) {
                 let _ = writeln!(err, "slip: {problem}");
                 return Ok(status::INTERNAL);
@@ -1204,7 +1210,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             sweep_created = result.created;
             // All earlier pins are already stayers in this fold.
             let pin_count = (pins.adopted.len() + sweep_pins.len()) as u64;
-            let held = (provisional - reported.mover_units.len()) as u64;
+            let held = provisional.saturating_sub(reported.mover_units.len()) as u64;
             let frozen_count = result.frozen.len() as u64;
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
@@ -1230,6 +1236,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 publication: result.gate.as_ref().map(|v| gate_record(v, &mut tracks)),
                 judge: Some(result.counts),
                 ladder_report: Some(result.report),
+                rung_zero_findings: result.census.findings,
                 placement_assumptions,
                 indeterminate,
                 h_violation,
@@ -1735,6 +1742,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wrap_causes: counts.wrap_causes,
             placement_assumptions,
             ladder_report: None,
+            rung_zero_findings: BTreeMap::new(),
             judge: (a.judge_rounds > 0).then_some(judge_counts),
             publication: gate,
             fold_error: None,
@@ -1830,6 +1838,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 final_judged = None;
                 "verify_rejected".clone_into(&mut final_stop_reason);
             }
+        }
+        if checked.clean
+            && let Some(fold) = &mut final_fold
+        {
+            census::recount(fold, &checked.placement);
         }
         if let Some(last) = rounds.last_mut() {
             last.publication = Some(gate_record(&checked.verdict, &mut tracks));
@@ -2059,6 +2072,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             use std::fmt::Write as _;
             let _ = write!(share, ", {p:.1}% moved");
         }
+        let census = stayer_census(fold, &pinned_by);
+        census::report_defect(out, &census);
     }
     let (ownership_issues, failed_spellings) =
         refutations(&rounds).fold((0u64, 0u64), |(o, s), (_, issue, _)| {
@@ -3703,26 +3718,7 @@ fn render_summary_json(
         ("sides", sides_json(final_fold, unpublished)),
         (
             "stayer_census",
-            unpublished.map_or_else(
-                || {
-                    final_fold.map_or(Value::Null, |f| {
-                        let mut value = stayer_census(f, pinned_by).json();
-                        if let (Some(table), Value::Object(fields)) = (&f.physical, &mut value) {
-                            let (yes, no) = table.census(&f.mover_units, &f.stayer_units);
-                            fields.push((
-                                "written_declarations".to_owned(),
-                                json_obj(vec![
-                                    ("movers", json_u64(yes)),
-                                    ("stayers", json_u64(no)),
-                                    ("moved_pct", moved_pct_json(yes, no)),
-                                ]),
-                            ));
-                        }
-                        value
-                    })
-                },
-                |s| s.census().json(),
-            ),
+            census::summary(final_fold, unpublished, pinned_by, rounds, site_ladders),
         ),
         // WP-407: the lost potential argument-dependent reaches of the last round (the
         // `adl_reach_lost` lines of its `stay-explain`).
@@ -3889,13 +3885,10 @@ fn stayer_census(
     let mut by_rule: BTreeMap<String, u64> = BTreeMap::new();
     let mut pinned: BTreeMap<String, u64> = BTreeMap::new();
     for u in &fold.stayer_units {
-        let (rule, arm) = why
-            .get(u)
-            .map_or(("-", "unrecorded"), |w| (w.rule.map_or("-", stay_rule_name), w.arm.as_str()));
-        // The arm without its bracketed per-unit detail (`member[virtual=0,…]`).
-        let arm = arm.split_once('[').map_or(arm, |(a, _)| a);
-        *by_rule.entry(format!("{rule}:{arm}")).or_default() += 1;
-        if (rule, arm) == ("S6", "pin") {
+        let label = census::label(why.get(u).copied(), fold.physical.is_some());
+        let pin = label == "S6:pin";
+        *by_rule.entry(label).or_default() += 1;
+        if pin {
             let class = pinned_by.get(u).filter(|c| !c.is_empty()).map_or_else(
                 || "unattributed".to_owned(),
                 |c| c.iter().map(String::as_str).collect::<Vec<_>>().join(","),

@@ -1,6 +1,7 @@
-//! Reconcile the final cursor positions with what apply actually wrote.
-//! Both measurements use Kiln's pre-image declaration locations. Neither
-//! infers movement from write subjects: a reference to a held unit may itself be edited.
+//! The judge records the actual side of each declaration. Separately,
+//! follow the pre-image declarations to the spans apply wrote, including
+//! tokens delivered through a macro. Sites explain a stay and audit a
+//! write. A missing site does not decide which namespace owns the entity.
 use super::{Digest, Ladders, Overlay, Site};
 use slip_reduce::fold::Physical;
 use slip_refactor::relocate::requalify::{Side, SiteProposal};
@@ -37,12 +38,68 @@ impl Declarators {
 }
 
 #[derive(Default)]
-pub(super) struct Census {
+pub(in crate::migrate_run) struct Census {
     pub held: BTreeMap<Digest, &'static str>,
     pub applied: BTreeSet<Digest>,
+    pub findings: BTreeMap<Digest, (usize, usize)>,
+    unselected: BTreeMap<(Vec<u8>, u64, u64), BTreeSet<Digest>>,
+    pub without_span: BTreeSet<Digest>,
+    pub missing: bool,
 }
 
 impl Census {
+    pub(super) fn reconcile(
+        &mut self,
+        evidence: &crate::verify_diagnostics::Evidence,
+        owned: &BTreeSet<Digest>,
+        ladders: &Ladders,
+        history: &BTreeMap<Site, Vec<(u64, usize, &'static str)>>,
+    ) {
+        self.missing = evidence.missing;
+        let written = std::mem::take(&mut self.applied);
+        for key in owned {
+            if !self.missing && evidence.placement.get(key) == Some(&true) {
+                self.held.remove(key);
+                self.applied.insert(*key);
+                if !written.contains(key) {
+                    self.without_span.insert(*key);
+                }
+            } else {
+                self.held.entry(*key).or_insert("unexplained");
+            }
+        }
+        // Indices address this round's site and its last refuted nonzero
+        // rung. An initial refusal has no such finding and retains its cause.
+        for (index, (at, ladder)) in ladders.sites.iter().enumerate() {
+            if ladder.number() != 0 {
+                continue;
+            }
+            let Some(finding) =
+                history.get(at).and_then(|rows| rows.iter().rposition(|r| r.1 != 0))
+            else {
+                continue;
+            };
+            let (file, lo, hi, _) = super::coordinates(at);
+            let Some(keys) = self.unselected.get(&(file.to_vec(), lo, hi)) else { continue };
+            for key in keys {
+                if let Some(reason) = self.held.get_mut(key) {
+                    *reason = "rung_zero";
+                    self.findings.entry(*key).or_insert((index, finding));
+                }
+            }
+        }
+    }
+
+    pub(super) fn report(&self, report: &mut super::Value) {
+        use super::Value;
+        let Value::Object(fields) = report else { return };
+        fields.push(("placement_missing".into(), Value::Bool(self.missing)));
+        fields.push((
+            "moved_without_span".into(),
+            Value::Array(self.without_span.iter().map(|key| Value::Str(key.to_string())).collect()),
+        ));
+    }
+
     pub(super) fn account_wraps(
         &mut self,
         trials: &super::Trials,
@@ -54,7 +111,7 @@ impl Census {
         }
     }
 
-    pub fn measure(
+    pub(super) fn measure(
         table: &Physical,
         declarations: &Declarators,
         ladders: &Ladders,
@@ -63,19 +120,22 @@ impl Census {
         let mut chosen: BTreeMap<&[u8], Spans> = BTreeMap::new();
         let mut reasons = BTreeMap::new();
         for (at, ladder) in &ladders.sites {
-            if ladder.number() == 0 {
-                if let Some(reason) = ladder.reasons.first() {
-                    for key in &ladder.subjects {
-                        reasons.entry(*key).or_insert(reason.name());
-                    }
-                }
-                continue;
-            }
             let (file, span) = match at {
                 Site::Range(r) => (r.path.as_slice(), (r.lo, r.hi)),
                 Site::Insert(i) => (i.path.as_slice(), (i.at, i.at)),
             };
-            chosen.entry(file).or_default().insert(span);
+            if ladder.number() == 0 {
+                if let Some(reason) = ladder.reasons.first() {
+                    // A refusal may address the opening keyword rather
+                    // than its namespace token. It records the subjects
+                    // whose declaration could not be written there.
+                    for &key in &ladder.subjects {
+                        reasons.entry((file, key, span.0)).or_insert(reason.name());
+                    }
+                }
+            } else {
+                chosen.entry(file).or_default().insert(span);
+            }
         }
         let mut written: BTreeMap<&[u8], Spans> = BTreeMap::new();
         for file in image.into_iter().flat_map(|i| &i.files) {
@@ -109,9 +169,18 @@ impl Census {
         }
         let mut result = Self::default();
         let mut complete = BTreeMap::new();
-        let mut require = |key: Digest, path: &[u8], alternatives: &Spans| {
+        let mut require = |key: Digest, path: &[u8], alternatives: &Spans, open: Option<u64>| {
             if chosen.get(path).is_none_or(|writes| writes.is_disjoint(alternatives)) {
-                result.held.insert(key, reasons.get(&key).copied().unwrap_or("rung_zero"));
+                for &(lo, hi) in alternatives {
+                    result.unselected.entry((path.to_vec(), lo, hi)).or_default().insert(key);
+                }
+                if let Some(&reason) = open
+                    .into_iter()
+                    .chain(alternatives.iter().map(|p| p.0))
+                    .find_map(|offset| reasons.get(&(path, key, offset)))
+                {
+                    result.held.insert(key, reason);
+                }
             }
             let covered =
                 alternatives.iter().any(|at| written.get(path).is_some_and(|w| w.contains(at)));
@@ -122,10 +191,10 @@ impl Census {
                 for &key in &root.units {
                     if let Some(tokens) = deliveries.get(&(file.as_slice(), root.open, key)) {
                         for token in tokens {
-                            require(key, &token.path, &Spans::from([(token.lo, token.hi)]));
+                            require(key, &token.path, &Spans::from([(token.lo, token.hi)]), None);
                         }
                     } else {
-                        require(key, file, &root.sites);
+                        require(key, file, &root.sites, Some(root.open));
                     }
                 }
             }
@@ -143,12 +212,12 @@ impl Census {
                     {
                         continue;
                     }
-                    require(key, file, &Spans::from([at]));
+                    require(key, file, &Spans::from([at]), None);
                     found = true;
                 }
                 if !found && !declarations.carried.get(file).is_some_and(|keys| keys.contains(&key))
                 {
-                    require(key, file, &Spans::new());
+                    require(key, file, &Spans::new(), None);
                 }
             }
         }
@@ -264,11 +333,11 @@ mod tests {
             table.roots = BTreeMap::from([(file.to_vec(), vec![root(opening, subject)])]);
             let m = Census::measure(&table, &Declarators::default(), &ladders, Some(&image));
             assert_eq!(m.applied.contains(&subject), covered);
-            assert_ne!(m.held.contains_key(&subject), covered);
+            assert_eq!(m.unselected.is_empty(), covered);
         }
         table.roots = BTreeMap::from([(b"/a.cpp".to_vec(), vec![root(8, key), root(32, key)])]);
         let m = Census::measure(&table, &Declarators::default(), &ladders, Some(&image));
-        assert!(m.applied.is_empty() && m.held.contains_key(&key));
+        assert!(m.applied.is_empty() && !m.unselected.is_empty());
         table.roots.get_mut(b"/a.cpp".as_slice()).unwrap().pop();
         image.files[0].spans.clear();
         let m = Census::measure(&table, &Declarators::default(), &ladders, Some(&image));
@@ -333,7 +402,7 @@ mod tests {
         assert!(check(&[key], &partial.applied, &[], &units).is_err());
         ladders.undo(&Site::Range(Range { path: file, lo: 40, hi: 49 }));
         let held = Census::measure(&table, &names, &ladders, Some(&image));
-        assert_eq!(held.held[&key], "rung_zero");
+        assert!(held.held.is_empty(), "no judge refutation");
         assert!(held.applied.is_empty());
     }
 }

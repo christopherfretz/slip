@@ -2024,22 +2024,50 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   Failures that return before a summary, including invalid arguments or an
   interruption, do not produce a movement result.
 
-  **Ladder counts (WP-495).** A completed `--site-ladders` sweep checks
-  each provisional mover against every owned declaration, including roots
-  with no proposal. Each opening must have a selected write at its name
-  or leading macro cut. A qualified declaration outside the openings
-  needs its own write unless its name is kept through a moving binding.
-  Such a keep never establishes a move on its own. Repeated declarations
-  and readers contribute one unit to the count. Editing a use alone does
-  not move a declaration.
+  **Ladder counts (WP-495, WP-501).** For each owned unit in a published
+  image, use the declarations in the final post-image judgment. The unit
+  moved if the judgment saw it in the destination namespace and every
+  observation of the unit agrees. Its namespace is the semantic namespace
+  of its declaration, using the judge's namespace identities under the
+  migration rule. Its key is the judge's corresponding unit key, scoped
+  by file for local entities. This includes instantiated friends. Part
+  records are not declarations. Repeated sightings in one or more
+  commands contribute one unit. The final comparison of a composed or
+  replayed image takes precedence over the intermediate counts.
 
-  Independently, match the same declaration locations against the applied
-  pre-image spans in changed overlay files. Before reporting, compare the
-  mover keys and check that movers and stayers partition the owned units.
-  A disagreement is an internal error with counts and differing keys.
-  A verified identity and an abandoned pass have no movers. Their ladder
-  causes remain in `by_rule`. The summary, round and printed percentage
-  use the final partition, leaving the checked plan and image unchanged.
+  Each ladder comparison takes these observations from the existing
+  digest walk. A temporary, uncapped table per observer stores the plan
+  and exact verify shard ids, a row count and one sorted key and side
+  per unit in either namespace (33 bytes per row). The coordinator
+  combines sides by conjunction. The table has the same lifetime and
+  attempt, observer, round and image checks as the diagnostic files.
+  An absent, stale or incomplete table gives no positive evidence of
+  movement. The round reports `placement_missing` and unexplained stays
+  remain visible. This evidence cannot change selection, verification
+  or publication. Ordinary runs do not collect or emit it.
+
+  Separately, audit the applied spans against each opening or leading
+  cut and each qualified declarator outside the openings. A kept
+  declarator can follow its moved binding. For a macro opening join the
+  invocation file, offset and delivered unit key to the token in the
+  replacement list, even if the definition is in a different file.
+  The round's `site_ladders.moved_without_span` lists moved keys for
+  which this audit finds incomplete coverage. A missing span neither
+  proves a stay nor identifies a refutation. The checked plan retains
+  its own `plan_movers` and `plan_stayers` counts in the ladder report.
+
+  `stayer_census.rows` lists every stayer in key order with its name,
+  key and rule. The histogram `by_rule` counts these labels. A pin has
+  its recorded evidence under its key, and a rejected reader has its
+  withdrawal record. A `-:rung_zero` row has a `finding_id` naming the
+  map round and the zero-based indices of the site and refutation in
+  that round's `site_ladders.sites[site].refutations[refutation]`.
+  Only a recorded refutation of a nonzero choice can supply this reason.
+  A stayer without a recorded cause is `-:unexplained`. Its count
+  appears in `stayer_census.unexplained` and a nonzero count prints a
+  census defect line. The summary, round and printed percentage all
+  describe the same partition. A verified identity and an abandoned
+  pass have no movers and retain their ladder causes.
 
   Both corpus commands require an overlay, changed files and a nonempty
   final patch to credit moves, including when reading older summaries.
