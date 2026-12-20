@@ -186,7 +186,7 @@ fn wp469_a_using_declaration_whose_set_changes_is_still_refused() {
     let run = harness_run(tag, &files, &["apint.h"], &["a.cpp", "b.cpp"]);
     assert!(run.pins_added() > 0, "{tag}: {:?}", run.summary);
     assert!(!run.patch.contains("using ::acme::hash_value;"), "{tag}: {}", run.patch);
-    if !run.report.is_null() {
+    if run.report != Value::Null {
         run.assert_final_verified(tag);
     }
 }

@@ -1,2 +1,5 @@
 declare ok
 states mismatch
+finding changed client::g()
+finding added client::<shadow acme::f(long)>
+findings 4

@@ -1,2 +1,5 @@
 declare ok
 states mismatch
+finding changed client::g()
+finding removed client::<shadow legacy::f(long)>
+findings 2

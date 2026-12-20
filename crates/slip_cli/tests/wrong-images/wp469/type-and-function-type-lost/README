@@ -3,3 +3,4 @@ stays, the function moves, and the respelled `using ::acme::N;` names the functi
 alone: the call is the same, but the using-declaration lost the class. The type side
 keeps its comparison: verify must not accept it.
 clang++-19 -std=c++20: pre and post both compile.
+slip verify: `mismatch`, `removed client::<shadow legacy::N>` (the class's shadow).

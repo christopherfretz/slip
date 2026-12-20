@@ -7594,7 +7594,8 @@ fn wp389_every_textless_instance_takes_its_patterns_side() {
 /// WP-469 (`spec/migrate.md` §11.5): what each using-declarator outside the
 /// root names, with what its anchor is spelled. One that names an overload
 /// set (two overloads, a single function, a function template, a type and a
-/// function of one name) is written with no key; one of a single class,
+/// function of one name, a class and a variable of one name) is written with
+/// no key; one of a single class,
 /// variable or enumerator keeps its key, as do `using enum`, a member and an
 /// inheriting-constructor using-declarator (anchored at their class) and the
 /// base specifier.
@@ -7602,13 +7603,14 @@ const WP469_USINGS: &str = "namespace legacy { namespace a {\n\
     struct T { int k = 3; };\ninline int f() { return 1; }\ninline int f(int) { return 2; }\n\
     inline int g() { return 3; }\ntemplate <class U> int t(U) { return 4; }\ninline int v = 5;\n\
     enum E { red };\nenum class C { x };\nstruct N { int k = 6; };\ninline int N(int) { return 7; }\n\
+    struct W { int k = 9; };\ninline int W = 10;\n\
     struct B {\n  B() {}\n  B(int) {}\n  int m() { return 8; }\n};\n} }\n\
     namespace client {\nusing legacy::a::T;\nusing legacy::a::f;\nusing legacy::a::g;\n\
-    using legacy::a::t;\nusing legacy::a::v;\nusing legacy::a::red;\nusing legacy::a::N;\n\
+    using legacy::a::t;\nusing legacy::a::v;\nusing legacy::a::red;\nusing legacy::a::N;\nusing legacy::a::W;\n\
     using enum legacy::a::C;\n\
     struct D : legacy::a::B {\n  using legacy::a::B::m;\n  using legacy::a::B::B;\n};\n\
     inline int h() {\n  T t0;\n  D d(1);\n\
-    return t0.k + f() + f(1) + g() + t(1) + v + red + N(1) + int(x) + d.m();\n}\n}\n\
+    return t0.k + f() + f(1) + g() + t(1) + v + red + N(1) + W + int(x) + d.m();\n}\n}\n\
     int main() { return client::h(); }\n";
 
 #[test]
@@ -7624,6 +7626,8 @@ fn wp469_a_using_declarator_of_an_overload_set_has_no_key() {
         ("legacy::a::g", false),
         ("legacy::a::t", false),
         ("legacy::a::N", false),
+        // A class and a variable of one name: two targets, no function.
+        ("legacy::a::W", false),
     ] {
         let c = s.claim("a.cpp", text);
         assert_eq!(c.stance, Stance::Replace, "{text}: {c:?}\n{d}");
