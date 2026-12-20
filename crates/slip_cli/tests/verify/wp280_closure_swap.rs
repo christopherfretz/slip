@@ -318,8 +318,8 @@ int use() { return S().f(); }
     });
 }
 
-/// The class-template member form of the last: verify has no number for
-/// the instantiated default argument's closure and fails closed on it.
+/// The class-template member form. The instantiated default argument's
+/// closure follows the body closure in this member's numbering (WP-475).
 #[test]
 fn wp280_control_class_template_default_argument_and_body() {
     check(&Shape {
@@ -331,8 +331,12 @@ fn wp280_control_class_template_default_argument_and_body() {
 int use() { return S<int>().f(); }
 "
         .to_owned(),
-        twin: Twin::Indeterminate,
-        swap: &[("changed", "S::f(int)"), ("derived_changed", "S<int>::f(int)::<definition>")],
+        twin: Twin::Verified,
+        swap: &[
+            ("changed", "S::f(int)"),
+            ("derived_changed", "S<int>::f(int)::<default_argument 0>"),
+            ("derived_changed", "S<int>::f(int)::<definition>"),
+        ],
     });
 }
 

@@ -2,3 +2,8 @@
 # specialisation's prototype parameter; the friend's operand unit is
 # indeterminate (Unsupported("local/closure-owner")), not silently equal.
 indeterminate n::FL::<friend n::ftn<int (*)[4]>(int (*)[4])>::<operands>
+# WP-475. The operand contributes to the friend key, which the enclosing
+# class records. The class and its operand inherit the uncertainty too.
+indeterminate n::FL
+indeterminate n::FL::<friend n::ftn<int (*)[4]>(int (*)[4])>
+indeterminate n::FL::<operands>
