@@ -1638,82 +1638,76 @@ fn wp329_conversion_id_inside_an_opaque_profile_fails_closed() {
     );
 }
 
-/// WP-467: the TinyPtrVector shape. `{conv}` names the plain conversion from
-/// the conversion function template's body; `{decl}` is how the class
-/// declares it.
-fn wp467_tiny(decl: &str, conv: &str) -> String {
+/// WP-467: the TinyPtrVector shape. `{conv}` names a conversion from the
+/// conversion function template's body.
+fn wp467_tiny(conv: &str) -> String {
     format!(
-        "namespace legacy {{\n\
+        "namespace other {{ template <typename T> struct ArrayRef {{}}; }}\n\
+         namespace legacy {{\n\
          template <typename T> struct ArrayRef {{ ArrayRef(); }};\n\
          template <typename T, typename A = int> struct Vec {{ Vec(); }};\n\
-         template <class...> using void_t = void;\n\
          template <typename T> using Ref = ArrayRef<T>;\n\
          template <typename EltTy> class TinyPtrVector {{\n\
          public:\n\
            typedef ArrayRef<EltTy> Own;\n\
-           operator {decl}() const;\n\
+           operator ArrayRef<EltTy>() const;\n\
            operator ArrayRef<EltTy *>() const;\n\
            operator const ArrayRef<EltTy> &() const;\n\
+           operator other::ArrayRef<EltTy>() const;\n\
            operator Vec<EltTy>() const;\n\
            operator Vec<EltTy, long>() const;\n\
            template <typename U> operator ArrayRef<U>() const {{ return operator {conv}(); }}\n\
          }};\n\
-         }}\n\
-         namespace other {{ template <typename T> struct ArrayRef {{}}; }}\n"
+         }}\n"
     )
 }
 
-const WP467_HOLDER: &str =
-    "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
-
-/// The digest of the conversion function template whose body names the
+/// The digest of the conversion function template whose body names a
 /// conversion by `conv`.
 fn wp467_digest(conv: &str) -> U {
-    let units = units(&wp467_tiny("ArrayRef<EltTy>", conv));
-    let unit = units.get(WP467_HOLDER).unwrap_or_else(|| panic!("{conv}: {:?}", units.keys()));
+    let name = "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
+    let units = units(&wp467_tiny(conv));
+    let unit = units.get(name).unwrap_or_else(|| panic!("{conv}: {:?}", units.keys()));
     assert!(unit.causes.is_empty(), "{conv}: {unit:?}");
     unit.clone()
 }
 
 /// spec/landed/digest/WP-467.md: a conversion-function name is compared by
-/// the type it denotes. A qualifier, a typedef, an alias template whose
-/// result uses its argument, and a default template argument written out
-/// keep the denoted type and the digest.
+/// the type it denotes. A namespace or global qualifier, a typedef (also
+/// through the class), and a default template argument written out keep
+/// the denoted type and the digest; so does a qualified alias template.
 #[test]
 fn wp467_conversion_name_respelled_keeps_the_digest() {
     let base = wp467_digest("ArrayRef<EltTy>");
-    for conv in [
-        "legacy::ArrayRef<EltTy>",
-        "::legacy::ArrayRef<EltTy>",
-        "Own",
-        "TinyPtrVector::Own",
-        "Ref<EltTy>",
-        "legacy::Ref<EltTy>",
-    ] {
+    for conv in
+        ["legacy::ArrayRef<EltTy>", "::legacy::ArrayRef<EltTy>", "Own", "TinyPtrVector::Own"]
+    {
         assert_eq!(wp467_digest(conv), base, "{conv}");
     }
     let base = wp467_digest("Vec<EltTy>");
     assert_eq!(wp467_digest("legacy::Vec<EltTy, int>"), base);
+    let base = wp467_digest("Ref<EltTy>");
+    assert_eq!(wp467_digest("legacy::Ref<EltTy>"), base);
 }
 
 /// spec/landed/digest/WP-467.md: a conversion-function name that denotes
 /// another type differs: another specialisation, a cv or reference change,
 /// a different default template argument, a same-spelled template in
-/// another namespace.
+/// another namespace. An alias template is an operand of its own, so
+/// writing it out (or in) is a finding too (the limit the spec states).
 #[test]
 fn wp467_conversion_name_of_another_denoted_type_differs() {
     let base = wp467_digest("ArrayRef<EltTy>");
-    for conv in ["legacy::ArrayRef<EltTy *>", "const legacy::ArrayRef<EltTy> &"] {
+    for conv in [
+        "legacy::ArrayRef<EltTy *>",
+        "const legacy::ArrayRef<EltTy> &",
+        "other::ArrayRef<EltTy>",
+        "Ref<EltTy>",
+    ] {
         assert_ne!(wp467_digest(conv), base, "{conv}");
     }
     let base = wp467_digest("Vec<EltTy>");
     assert_ne!(wp467_digest("legacy::Vec<EltTy, long>"), base);
-    // `other::ArrayRef<EltTy>` names no member: the declared conversion
-    // is to it, so the class differs too; the body's name differs.
-    let units = units(&wp467_tiny("other::ArrayRef<EltTy>", "other::ArrayRef<EltTy>"));
-    let name =
-        "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
-    assert_ne!(units[name].digest, wp467_digest("ArrayRef<EltTy>").digest);
 }
 
 /// spec/landed/digest/WP-467.md: an alias template's arguments are
