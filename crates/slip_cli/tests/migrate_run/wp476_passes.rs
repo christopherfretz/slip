@@ -263,24 +263,140 @@ fn wp476_two_observers_gain_the_repaired_macro_from_the_banked_tree() {
 }
 
 #[test]
-fn wp476_every_judge_refutes_and_stops_at_the_bound() {
+fn wp476_every_choice_refutes_and_confirmation_stays_within_the_bound() {
     let root = test_root("wp476-bound");
     let src = "namespace acme { inline int f(int) {return 9;} }\nnamespace legacy { inline int f(long x) {return x;} }\nnamespace legacy { template<class T> inline int call(T x) { return f(x); } }\nnamespace legacy { int unrelated() { return 3; } }\nint main() { return legacy::call(3) - legacy::unrelated(); }\n";
     let result = run(&root, src, &["--site-ladders", "--passes"]);
-    let [pass] = rows(&result, "passes") else { panic!() };
-    assert_eq!(get_str(pass, "state"), Some("abandoned"));
-    assert_eq!(get_str(pass, "cause"), Some("judge_limit"));
-    assert_eq!(get_u64(&result, "sweeps"), Some(5));
-    assert_eq!(get_u64(&result, "sweep_bound"), Some(11));
-    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
-    let blame = rows(rows(&result, "rounds")[0].get("site_ladders").unwrap(), "blame");
-    assert_eq!(blame.len(), 3);
-    for b in blame {
+    let [first, next] = rows(&result, "passes") else { panic!() };
+    assert_eq!(get_str(first, "state"), Some("banked"));
+    assert_eq!(get_str(next, "state"), Some("no_advance"));
+    assert_eq!(get_u64(&result, "sweeps"), Some(10));
+    let ladder = rows(&result, "rounds")[0].get("site_ladders").unwrap();
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(3));
+    let (confirmation, choices) = rows(ladder, "blame").split_last().unwrap();
+    assert_eq!(choices.len(), 3);
+    for b in choices {
         assert!(
             get_u64(b, "sites_refuted").unwrap() + get_u64(b, "units_refuted").unwrap() > 0,
             "{b:?}"
         );
     }
+    assert_eq!(confirmation.get("verify_round"), ladder.get("terminal_verify_round"));
+    assert_eq!(confirmation.get("overlay"), result.get("overlay"));
+    assert!(rows(confirmation, "refutations").is_empty());
+    check_bound(&result);
+}
+
+// Preserve the whole published report except the extra pass summary
+// and run-dependent resource measurements.
+fn published(mut report: Value) -> Value {
+    fn strip_costs(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields.retain(|(k, _)| {
+                    !matches!(
+                        k.as_str(),
+                        "wall_ns" | "verify_cpu_ns" | "peak_rss_sum" | "peak_rss_max"
+                    )
+                });
+                for (_, v) in fields {
+                    strip_costs(v);
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip_costs),
+            _ => {}
+        }
+    }
+    let Value::Object(fields) = &mut report else { panic!() };
+    fields.retain(|(key, _)| {
+        !matches!(key.as_str(), "passes" | "replays" | "sweeps" | "sweep_bound")
+    });
+    strip_costs(&mut report);
+    report
+}
+
+#[test]
+fn wp476_pass_one_keeps_the_ladder_withdrawal_rechecks_after_j() {
+    let root = test_root("wp476-rechecks");
+    // The last choice adds a forwarder that changes overload resolution.
+    // Losing the private write is insufficient. Only withdrawing the
+    // shared header on the second recheck saves the independent move.
+    let main = r#"#define BAD
+#include "common.h"
+int bad() { return legacy::call(3); }
+namespace legacy { int private_move() {return 0;} }
+"#;
+    let common = r"#ifdef BAD
+namespace acme { inline int f(int) {return 9;} }
+namespace legacy { inline int f(long x) {return x;} }
+namespace legacy { template<class T> inline int call(T x) { return f(x); } }
+#endif
+";
+    let good = r#"#include "common.h"
+namespace legacy { int unrelated() {return 3;} }
+int bad();
+int main(){return bad()-legacy::unrelated();}
+"#;
+    let attempt = |options: &[&str]| {
+        run_with_options(
+            &root,
+            "1",
+            main,
+            "stay legacy::call\n",
+            &[("common.h", common), ("good.cpp", good)],
+            options,
+        )
+    };
+    let one = attempt(&["--site-ladders"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(patch.contains("+namespace acme { int unrelated()"));
+    let result = attempt(TWO);
+    let [first, last] = rows(&result, "passes") else { panic!() };
+    assert_eq!(get_str(first, "state"), Some("banked"));
+    assert_eq!(get_u64(first, "movers_gained"), Some(1));
+    assert_eq!(get_u64(first, "sweeps"), Some(5));
+    assert_eq!(first.get("image"), last.get("image"));
+    assert_eq!(get_str(last, "state"), Some("no_advance"));
+    assert_eq!(get_u64(last, "movers_gained"), Some(0));
+    let [r] = rows(&result, "rounds") else { panic!() };
+    assert_eq!(r.get("edit_set_id"), rows(&one, "rounds")[0].get("edit_set_id"));
+    let ladder = r.get("site_ladders").unwrap();
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(1));
+    let [choice, terminal, rejected, accepted] = rows(ladder, "blame") else { panic!() };
+    for trial in [choice, terminal, rejected] {
+        assert!(!rows(trial, "refutations").is_empty());
+    }
+    assert_eq!(terminal.get("verify_round"), ladder.get("terminal_verify_round"));
+    let checks = rows(ladder.get("withdrawal").unwrap(), "recheck_rounds");
+    assert_eq!(
+        checks,
+        &[
+            rejected.get("verify_round").unwrap().clone(),
+            accepted.get("verify_round").unwrap().clone()
+        ]
+    );
+    assert!(rows(accepted, "refutations").is_empty());
+    assert_eq!(accepted.get("verify_round"), first.get("judge_round"));
+    assert_eq!(accepted.get("overlay"), one.get("overlay"));
+    // The bank rebinds only the edit id to its flat set. Check the bytes
+    // and obligations used for the next pass against the one-pass image.
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let load = |obj, id| store.read_object(obj, &id).unwrap().unwrap();
+    let id = Digest::from_hex(get_str(first, "image").unwrap()).unwrap();
+    let bank = slip_model::ImageObject::from_bytes(&load(Object::Image, id)).unwrap();
+    let original = Digest::from_hex(get_str(&one, "overlay").unwrap()).unwrap();
+    let mut expected = Overlay::from_bytes(&load(Object::Overlay, original)).unwrap();
+    expected.edits = bank.flat;
+    assert_eq!(load(Object::Overlay, bank.overlay), expected.to_bytes());
+    // Eight sites after the forwarder repair, three movers, two readers.
+    // The second pass has fewer sites and movers. J = 1 and R = 2.
+    assert_eq!(get_u64(first, "proposed"), Some(8));
+    let w = 1 + 8 + 3 + 8 * 2;
+    assert_eq!(get_u64(&result, "sweep_bound"), Some(1 + 2 * (1 + 1 + w) + 2));
+    assert_eq!(get_u64(&result, "sweeps"), Some(10));
+    check_bound(&result);
+    assert_eq!(patch, fs::read_to_string(root.join("final.patch")).unwrap());
+    assert_eq!(published(one), published(result));
 }
 
 #[test]
@@ -308,36 +424,25 @@ fn wp476_disagreeing_readers_keep_and_list_the_contested_macro() {
 #[test]
 fn wp476_abandoned_second_pass_retains_the_exact_first_patch() {
     let root = test_root("wp476-abandoned");
-    let defs = format!("{TEMPLATE}\nnamespace legacy {{ inline int* h(){{return nullptr;}} }}\n");
-    let a = format!("{defs}namespace sub {{ namespace acme {{}}\n#include \"shared.h\"\n}}\n");
-    let b = format!(
-        "{defs}namespace legacy {{ inline int f(long*){{return 0;}} }}\nnamespace sub {{ namespace acme {{ int h(); }}\n#include \"shared.h\"\n}}\n"
-    );
-    let header = format!("{SHARED}static int other(){{return legacy::f((long*)0);}}\n");
+    // The requested function has moved. The original policy names
+    // nothing in the banked survey, so the next fold cannot proceed.
     let attempt = |options: &[&str]| {
-        run_with_options(
-            &root,
-            "4",
-            &a,
-            "stay legacy::f(long*)",
-            &[("b.cpp", &b), ("shared.h", &header)],
-            options,
-        )
+        run_with_options(&root, "3", SIMPLE, "moves legacy::f()\n", &[], options)
     };
     let one = attempt(&["--site-ladders"]);
     let patch = fs::read(root.join("final.patch")).unwrap();
     assert!(!patch.is_empty());
     let result = attempt(TWO);
     let [first, last] = rows(&result, "passes") else { panic!() };
+    assert_eq!(get_str(first, "state"), Some("banked"));
     assert_eq!(get_str(last, "state"), Some("abandoned"));
-    assert_eq!(get_str(last, "cause"), Some("judge_limit"));
+    assert_eq!(get_str(last, "cause"), Some("policy_names_nothing"));
     assert_eq!(last.get("image"), first.get("image"));
-    assert_eq!(get_u64(last, "sweeps"), Some(5));
-    assert_eq!(get_u64(&result, "sweeps"), Some(11));
-    assert_eq!(one.get("overlay"), result.get("overlay"));
-    assert_eq!(one.get("stayer_census"), result.get("stayer_census"));
+    assert_eq!(get_u64(last, "sweeps"), Some(0));
+    assert_eq!(get_u64(&result, "sweeps"), Some(3));
     assert_eq!(patch, fs::read(root.join("final.patch")).unwrap());
     check_bound(&result);
+    assert_eq!(published(one), published(result));
 }
 
 // The unbanked judge uses strict input cover records, including when a

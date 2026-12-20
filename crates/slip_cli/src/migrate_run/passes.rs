@@ -193,6 +193,7 @@ pub(super) const REPLAYS: u64 = 2;
 pub(super) struct Log {
     pub rows: Vec<Value>,
     pub sweeps: u64,
+    withdrawal_bound: u64,
     pub replays: Vec<Value>,
 }
 
@@ -201,6 +202,13 @@ fn list<'a>(v: &'a Value, name: &str) -> &'a [Value] {
 }
 
 impl Log {
+    // Excludes the initial survey, as does self.sweeps.
+    fn sweep_budget(&self, limit: u64, rounds: u64) -> u64 {
+        limit
+            .saturating_mul(rounds.saturating_add(1).saturating_add(self.withdrawal_bound))
+            .saturating_add(REPLAYS)
+    }
+
     pub fn record(
         &mut self,
         result: &sweep::ResultOfPass,
@@ -226,6 +234,7 @@ impl Log {
                 }
             }
         }
+        self.withdrawal_bound = self.withdrawal_bound.max(result.withdrawal_bound);
         let judges = result.judges;
         self.sweeps += 1 + judges;
         self.rows.push(json_obj(vec![
@@ -264,15 +273,12 @@ impl Log {
     }
 
     pub fn append(self, doc: &mut Value, limit: u64, rounds: u64) {
+        let budget = self.sweep_budget(limit, rounds);
+        debug_assert!(self.sweeps <= budget);
         if let Value::Object(fields) = doc {
             fields.push(("passes".into(), Value::Array(self.rows)));
             fields.push(("sweeps".into(), json_u64(self.sweeps + 1)));
-            fields.push((
-                "sweep_bound".into(),
-                json_u64(
-                    limit.saturating_mul(rounds.saturating_add(1)).saturating_add(1 + REPLAYS),
-                ),
-            ));
+            fields.push(("sweep_bound".into(), json_u64(budget.saturating_add(1))));
             fields.push(("replays".into(), Value::Array(self.replays)));
         }
     }
@@ -786,11 +792,7 @@ pub(super) fn replay(
     .unwrap()
     .1
     .clone();
-    let bound = basis
-        .args
-        .passes
-        .saturating_mul(basis.args.judge_rounds.saturating_add(1))
-        .saturating_add(REPLAYS);
+    let bound = log.sweep_budget(basis.args.passes, basis.args.judge_rounds);
     let mut last = BTreeSet::<Origin>::new();
     while log.sweeps < bound {
         let mut hits: BTreeSet<_> =

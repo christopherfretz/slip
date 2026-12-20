@@ -269,6 +269,7 @@ pub(super) fn project(
 pub(super) struct ResultOfPass {
     pub trials: Trials,
     pub judges: u64,
+    pub withdrawal_bound: u64,
     pub ladders: Ladders,
     pub winner: Option<Winner>,
     pub created: BTreeSet<Digest>,
@@ -753,10 +754,6 @@ impl Projection {
             let pass = counts.passes.len() as u64;
             let recheck = self.withdrawal.active();
             let choosing = pass < budget && !recheck;
-            if basis.pass.is_some() && judges >= budget {
-                stop = "judge_limit";
-                break;
-            }
             if !complete {
                 break;
             }
@@ -1059,9 +1056,24 @@ impl Projection {
             self.evidence.push(record);
             self.explain.push_str(&line);
         }
+        // WP-463 permits a terminal confirmation, then each withdrawal
+        // removes a write, holds a mover or retires a site/reader pair.
+        // Repairs can add sites during choosing. Withdrawal changes rungs
+        // and readings only, so the final inventory includes those sites.
+        let sites = self.ladders.sites.len() as u64;
+        let withdrawal_bound = 1u64
+            .saturating_add(sites)
+            .saturating_add(movers.len() as u64)
+            .saturating_add(sites.saturating_mul(basis.plan.observers.len() as u64));
+        debug_assert!(
+            self.withdrawal.rechecks.len() as u64 + u64::from(terminal.is_some())
+                <= withdrawal_bound
+        );
+        debug_assert!(judges <= budget.saturating_add(withdrawal_bound));
         let report = self.report(counts.passes.len() as u64, terminal);
         Ok(ResultOfPass {
             judges,
+            withdrawal_bound,
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             trials: self.trials,
             winner,
