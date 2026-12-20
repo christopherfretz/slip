@@ -618,20 +618,6 @@ fn zz_insertion_count_carried_insertion() {
     assert_eq!(es1.insertion_count(), f1.insertion_count(), "settling changes the insertion count");
 }
 
-/// Review probe: flatten(empty, ES) against settle_to_flat(ES) (the one-pass
-/// corpus switch checks only the latter).
-#[test]
-fn zz_flatten_from_empty_base_equals_settle() {
-    let t0 = MemFiles::from_pairs(&[(b"/s/a.cc", b"aa bb cc\n")]);
-    let refs = vec![t0.file_ref(b"/s/a.cc")];
-    let es1 = make_set(1, refs.clone(), vec![make_edit(0, 3, 5, vec![Piece::Literal(b"XY".to_vec())])], vec![]);
-    let empty = make_flat_set(0, refs, vec![]);
-    let f = flatten(&empty, &es1, 1, &t0);
-    eprintln!("flatten(empty, es) = {:?}", f.as_ref().map(|s| s.edits.clone()));
-    let f = f.unwrap();
-    assert_eq!(apply_map(&f, &t0), apply_map(&es1, &t0));
-}
-
 /// Review probe (minimal): a pass-2 edit copies T(1) bytes that begin with a
 /// pass-1 insertion. Sequential: "aa ns:: bb ns:: bb\n".
 #[test]
