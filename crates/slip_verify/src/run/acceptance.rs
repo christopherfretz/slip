@@ -428,9 +428,7 @@ impl Report {
                 } else {
                     Tier::NotAccepted
                 };
-                if let Some(n) = strings {
-                    reasons.push(Reason::StringsChanged { n });
-                }
+                reasons.extend(strings.map(|n| Reason::StringsChanged { n }));
                 if let Some(&n) = self.sites_by_outcome.get(&pos).filter(|_| in_outcome) {
                     reasons.push(Reason::DeclaredSite { n });
                 }

@@ -2020,3 +2020,96 @@ fn wp291_sibling_lambda_with_an_unused_pack() {
         assert!(site_refused(&t, "generic_lambda") > 0, "{}", s.check.stdout);
     }
 }
+
+const RENAME_K: &str = "  for (slip::info e : slip::lookup(\"lib::k\"))\n    \
+                        for (slip::info d : slip::declarations_of(e))\n      \
+                        slip::replace(slip::name_range_of(d), slip::identifier(\"h\"));";
+
+/// Only the swap writes inside `foo(a, b) + h(1L)`. Renaming k(long)
+/// outside the widened place changes which overload h(1L) selects.
+#[test]
+fn wp291_widened_place_hides_a_selection_changed_from_outside() {
+    let lib = "int h(int);\nint k(long);\n\
+               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
+               return f(g(r[0]), g(r[5]));\n}\n\
+               template <class R, class G> int each(R &&r, G g) {\n  \
+               return reduce(r, [](int a, int b) { return foo(a, b) + h(1L); }, g);\n}\n";
+    let t = site_tree("wp291-r3-widen-out", "c++17", lib, PARALLEL_USE);
+    let x = site_transform(&t, "rk", RENAME_K);
+    let s = site_run(&t, &x);
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "holed_differs"), 1);
+    let text = t.read("src/lib.h");
+    let lo = text.find("foo(a, b) + h(1L)").unwrap() as u64;
+    let hi = lo + "foo(a, b) + h(1L)".len() as u64;
+    let check = check_with_places(&t, &s, |p| {
+        p.lo = lo;
+        p.hi = hi;
+    });
+    assert!(check.has_line("state not_verified"), "{check:?}");
+    assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
+    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+    assert_eq!(site_refused(&t, "unaligned"), 1);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
+}
+
+/// A non-generic lambda can still declare a pack of the enclosing
+/// template's types (`T... xs`).
+#[test]
+fn wp291_site_lambda_with_an_enclosing_pack_parameter() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [](T... xs) { return foo(1, 2); }(ts...);\n}\n";
+    let t = site_tree("wp291-r3-lpp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed");
+    assert_eq!(site_refused(&t, "generic_lambda"), 1);
+}
+
+/// The same lambda as a sibling of the site's lambda.
+#[test]
+fn wp291_sibling_lambda_with_an_enclosing_pack_parameter() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [](T... xs) { return 0; }(ts...);\n}\n";
+    let t = site_tree("wp291-r3-slpp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed");
+    assert_eq!(site_refused(&t, "generic_lambda"), 1);
+}
+
+/// A type-level pack expansion (`list<T...>`) in the body of the lambda
+/// that holds the site ("an expansion ... in a lambda body").
+#[test]
+fn wp291_site_lambda_body_holds_a_type_pack_expansion() {
+    let lib = "template <class... X> struct list { int n = 0; };\n\
+               template <class... T> int each(T... ts) {\n  \
+               return [](int a, int b) { list<T...> l; return foo(a, b) + l.n; }(1, 2);\n}\n";
+    let t = site_tree("wp291-r3-ltp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed");
+}
+
+/// The same, in a sibling lambda.
+#[test]
+fn wp291_sibling_lambda_body_holds_a_type_pack_expansion() {
+    let lib = "template <class... X> struct list { int n = 0; };\n\
+               template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [] { list<T...> l; return l.n; }();\n}\n";
+    let t = site_tree("wp291-r3-sltp", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed");
+    assert_eq!(site_refused(&t, "pack"), 1);
+}
+
+/// Control: a pack-free generic sibling is allowed (spec 4.5); the site's
+/// own lambda is plain. Expected accepted by outcome.
+#[test]
+fn wp291_control_pack_free_generic_sibling() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               int r = [](int a, int b) { return foo(a, b); }(1, 2);\n  \
+               return r + [](auto v) { return v; }(0);\n}\n";
+    let t = site_tree("wp291-r3-gs", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:6:37", 1)], "lib::each");
+}

@@ -2918,8 +2918,11 @@ inside the place. Every replacement that intersects the place must be
 contained in it. They must form one atomic write, either a single edit
 or members of the same edit-set replacement group. This includes nested
 edits that the overlay represents by one outer span. An insertion in
-the interior disqualifies the place. An exact enclosing node cannot
-therefore hide an independent edit next to the declared write.
+the interior disqualifies the place. Take the span from the first byte
+of those replacements to their last byte in the pre-image. No strictly
+smaller written node inside the place may contain that span. Otherwise
+even a single write could hide a change of binding next to it caused
+by a declaration edited elsewhere.
 The place is mapped to the post-image through the
 overlay's own spans: a span that straddles either end leaves no site,
 and an insertion exactly at either end stays outside it (its bytes are
@@ -2936,7 +2939,9 @@ accepted by Rule S when all five hold:
    tree's file and bounds).
 2. Each site is one written node of the definition tree, of exactly
    the site's extent (never a list run, never a narrower range: `locate`
-   tie rules, `digest.md` §15.5), on both images.
+   tie rules, `digest.md` §15.5), on both images. On the pre-image the
+   node must be minimal for the atomic write as above. The post-image
+   node must match the mapped place exactly.
 3. `slip_digest::tree::edit_verdict` of D's entity tree (compared
    whole, no hole) with its definition tree holed at the sites is
    `Aligned` on the flat sides of the same walk: no indeterminate unit,
@@ -2950,8 +2955,12 @@ accepted by Rule S when all five hold:
    expansion, fold, `sizeof...` or pack index; no lambda that holds the
    site is generic. Anywhere in the definition, even in a sibling of
    the site, a lambda with a pack capture or parameter, a lambda in
-   a fold or expansion, or a pack expression inside a lambda refuses
-   the definition. A generic sibling without a pack is allowed.
+   a fold or expansion, or a pack used inside a lambda refuses the
+   definition. This includes an unused function parameter pack of an
+   enclosing template's types and an expansion in a type alone. Check
+   the lambda call operator's parameters and the declarations named by
+   written references as well as the expression kinds. A generic
+   sibling without a pack is allowed.
    The definition's extent also holds no `sizeof...`
    and no pack index expression (Kiln gives the instantiated forms of
    those an extent that is only a prefix of the pattern's).
