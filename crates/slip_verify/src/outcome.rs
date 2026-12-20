@@ -390,8 +390,8 @@ fn key_rules(
     // R4: the same units, digest and flags, in both images; or (WP-299)
     // a failed attempt in one image only that the comparison's attempt
     // decision proves.
-    if !same_units(key, pre.groups, post.groups)
-        && !(attempts.binary_search(key).is_ok() && lost_attempt(key, pre.groups, post.groups))
+    if !(same_units(key, pre.groups, post.groups)
+        || (attempts.binary_search(key).is_ok() && lost_attempt(key, pre.groups, post.groups)))
     {
         return Err(Refused::Units { key: *key });
     }
