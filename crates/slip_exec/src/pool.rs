@@ -49,7 +49,7 @@ use crate::process::{self, Child, Io, Killed, Limits, Sampler};
 use crate::signals;
 use crate::store::{Store, StoreError};
 use crate::worker::{
-    FRAME_MAX, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
+    FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, ToCoordinator, ToWorker, read_frame, write_frame,
 };
 
 /// `--observer-timeout` by default (§5.4).
@@ -103,6 +103,9 @@ pub struct Options {
     /// The run record's `tool_slip` and `tool_kiln`.
     pub tool_slip: String,
     pub tool_kiln: String,
+    /// Optional coordinator executable identity hint sent once to each new
+    /// worker before its first job (WP-482, §5.2).
+    pub image_identity: Option<ImageIdentity>,
 }
 
 impl Options {
@@ -116,6 +119,7 @@ impl Options {
             sample_interval: process::SAMPLE_INTERVAL,
             tool_slip: String::new(),
             tool_kiln: String::new(),
+            image_identity: None,
         }
     }
 }
@@ -752,6 +756,9 @@ impl Coordinator<'_> {
         let log: LogSink = Arc::new(Mutex::new(None));
 
         let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
+        if let Some(image) = self.options.image_identity {
+            let _ = input_tx.send(ToWorker::Image(image).encode());
+        }
         std::thread::Builder::new().name("slip-worker-in".into()).spawn(move || {
             for frame in input_rx {
                 if write_frame(&mut stdin, &frame).is_err() {

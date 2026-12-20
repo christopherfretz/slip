@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{
-    FRAME_MAX, Job, PROTOCOL, Post, PostImage, ServeOptions, Task, ToCoordinator, ToWorker,
-    cpu_ns_from_stat, read_frame, serve, write_frame,
+    FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, PostImage, ServeOptions, Task, ToCoordinator,
+    ToWorker, cpu_ns_from_stat, read_frame, serve, write_frame,
 };
 use slip_model::wire::ErrorKind;
 use slip_model::{
@@ -117,7 +117,11 @@ fn s5_2_messages_hand_written_bytes() {
             ]),
         ),
         (ToWorker::Exit.encode(), hex(&["02"])),
-        (ToCoordinator::Ready { protocol: 4, tool: "t".into() }.encode(), hex(&["01 04 01 74"])),
+        (
+            ToWorker::Image(ImageIdentity { dev: 7, ino: 300, digest: d(0x55) }).encode(),
+            hex(&["03 07 ac 02", &rep("55", 32)]),
+        ),
+        (ToCoordinator::Ready { protocol: 5, tool: "t".into() }.encode(), hex(&["01 05 01 74"])),
         (
             ToCoordinator::Done {
                 observer: d(1),
@@ -139,6 +143,10 @@ fn s5_2_messages_hand_written_bytes() {
     }
     assert_eq!(ToWorker::decode(&cases[0].1).unwrap(), ToWorker::Job(Box::new(job)));
     assert_eq!(ToWorker::decode(&cases[1].1).unwrap(), ToWorker::Exit);
+    assert_eq!(
+        ToWorker::decode(&cases[2].1).unwrap(),
+        ToWorker::Image(ImageIdentity { dev: 7, ino: 300, digest: d(0x55) })
+    );
 }
 
 /// §5.2: tag 4 extends a Done with the measured work. A truncated
@@ -178,6 +186,7 @@ fn s5_2_messages_round_trip() {
             files: None,
         })),
         ToWorker::Exit,
+        ToWorker::Image(ImageIdentity { dev: 1, ino: u64::MAX, digest: d(0xab) }),
     ];
     for m in &to_worker {
         assert_eq!(&ToWorker::decode(&m.encode()).unwrap(), m);
@@ -202,7 +211,7 @@ fn s5_2_messages_round_trip() {
 /// §5.2 "Protocol 3": the last three fields of `Job`, by hand-written bytes.
 #[test]
 fn s5_2_protocol_2_fields_hand_written_bytes() {
-    assert_eq!(PROTOCOL, 4);
+    assert_eq!(PROTOCOL, 5);
     let base = Job {
         store: b"/s".to_vec(),
         plan: d(0x44),
@@ -412,7 +421,7 @@ fn s5_5_protocol_2_encodings_rejected() {
 #[test]
 fn s5_2_messages_rejected() {
     // Unknown tags (and tag 0), at offset 0.
-    for bytes in [hex(&["00"]), hex(&["03"]), hex(&["7f"])] {
+    for bytes in [hex(&["00"]), hex(&["04"]), hex(&["7f"])] {
         let e = ToWorker::decode(&bytes).unwrap_err();
         assert_eq!((e.kind, e.offset), (ErrorKind::Malformed, 0));
     }
@@ -714,6 +723,45 @@ fn s5_2_serve_limits_and_bad_input() {
         );
         assert_eq!(answers(&out), [ready()]);
     }
+}
+
+#[test]
+fn s5_2_serve_image_message_rules() {
+    struct Record {
+        seen: Vec<ImageIdentity>,
+    }
+    impl Task for Record {
+        fn coordinator_image(&mut self, image: ImageIdentity) {
+            self.seen.push(image);
+        }
+        fn run(&mut self, job: &Job) -> Result<Shard, String> {
+            assert_eq!(self.seen.len(), 1, "image hint must arrive before job 0");
+            Ok(ok_shard(job))
+        }
+    }
+
+    let s = scratch("img");
+    let img = ImageIdentity { dev: 11, ino: 22, digest: d(0x77) };
+    let input = frames(&[ToWorker::Image(img), ToWorker::Job(Box::new(job(&s, "a")))]);
+    let mut out = Vec::new();
+    serve(Record { seen: Vec::new() }, &options(1), Cursor::new(input), &mut out).unwrap();
+    let got = answers(&out);
+    assert_eq!(got.len(), 2);
+    assert!(matches!(got[1], ToCoordinator::Done { .. }));
+
+    // A second Image before job 0 is rejected.
+    let dup = frames(&[ToWorker::Image(img), ToWorker::Image(img)]);
+    let mut out = Vec::new();
+    let e = serve(Make(|j: &Job| Ok(ok_shard(j))), &options(2), Cursor::new(dup), &mut out)
+        .unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+
+    // An Image after job 0 is rejected.
+    let late = frames(&[ToWorker::Job(Box::new(job(&s, "a"))), ToWorker::Image(img)]);
+    let mut out = Vec::new();
+    let e = serve(Make(|j: &Job| Ok(ok_shard(j))), &options(2), Cursor::new(late), &mut out)
+        .unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::InvalidData);
 }
 
 // ---------------------------------------------------------------------------
