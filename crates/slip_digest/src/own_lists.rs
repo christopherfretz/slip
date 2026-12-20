@@ -459,6 +459,7 @@ mod tests {
                     rule_use: true,
                     owned_lists: false,
                     reach_net: false,
+                    tokens: &[],
                 };
                 let made = crate::walk::run_with(&input, &opts_owned, |w, _, _| {
                     // Re-seed `Counting` from a clean walk with `rule_use` on, then

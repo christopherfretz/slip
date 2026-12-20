@@ -130,6 +130,7 @@ fn causes_of(input: &Input<'_>, name: &str) -> Vec<Vec<crate::Cause>> {
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         },
     );
@@ -524,6 +525,7 @@ fn digest_all_counted(
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         );
@@ -790,6 +792,7 @@ fn unit_digest(src: &str, name: &str) -> slip_model::Digest {
                 names: true,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             },
         );
