@@ -38,8 +38,9 @@ use slip_model::Digest;
 use slip_model::transform::FileClass;
 
 use super::{
-    AliasRedecls, FileCache, FriendTies, NsCache, closure_text_owner, deduction_guide_template,
-    is_synthetic_or_invalid, namespace_scope_unit, past_requires_body, unit_key_why,
+    AliasRedecls, FileCache, FriendTies, NsCache, deduction_guide_template,
+    is_synthetic_or_invalid, namespace_scope_unit, parameter_carrier, past_requires_body,
+    unit_key_why,
 };
 
 /// WJ1: ties the keyed primary of every keyless explicit specialisation, partial
@@ -95,16 +96,17 @@ pub(super) enum Holder {
     Outside,
 }
 
-/// The unit holding a reference whose `enclosing` is `e`: a parameter's function, a
+/// Project Kiln's canonical text owner for `e` to a unit: a real parameter's function, a
 /// template parameter's template, a closure's owner (as [`super::block_scope_ties`]
 /// maps them), mapped to its namespace-scope unit.
 pub(super) fn holder_of(
     ast: &Ast,
+    refs: &WrittenRefs,
     keys: &Keys<'_>,
     params: &mut Option<HashMap<DeclId, DeclId>>,
     e: Option<DeclId>,
 ) -> Holder {
-    let Some(e) = e else { return Holder::Text };
+    let Some(e) = super::written_holder(refs, e) else { return Holder::Text };
     match ast.decls.get(e).kind() {
         DeclKind::TranslationUnit => return Holder::Outside,
         DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => return Holder::Text,
@@ -113,7 +115,7 @@ pub(super) fn holder_of(
     // A parameter of no function (the declarator of an explicit instantiation of a
     // function, which declares nothing) or a template parameter of no template: its
     // text is the namespace's.
-    let Some(d) = closure_text_owner(ast, params, e) else { return Holder::Text };
+    let Some(d) = parameter_carrier(ast, params, e) else { return Holder::Text };
     unit_holding(ast, keys, params, d)
 }
 
@@ -121,7 +123,7 @@ pub(super) fn holder_of(
 /// and, while that is a closure type (no unit: a lambda at namespace scope, in a
 /// variable's initializer, an alias, a default argument, a template parameter's
 /// default argument), the unit of the declaration owning the lambda
-/// (`Ast::closure_owner`, through [`closure_text_owner`]). [`Holder::Text`] for a
+/// (`Ast::closure_owner`, through [`parameter_carrier`]). [`Holder::Text`] for a
 /// closure owned by a namespace or linkage block (a `static_assert`'s, an expression
 /// at namespace scope) or by a parameter of no function; [`Holder::Outside`] for one
 /// owned by the translation unit.
@@ -135,7 +137,9 @@ pub(super) fn unit_holding(
     // closure whose owner holds the requires-expression.
     let mut w = past_requires_body(ast, keys, d, namespace_scope_unit(ast, keys, d));
     for _ in 0..64 {
-        let Some(owner) = ast.closure_owner(w) else { return Holder::Unit(w) };
+        let Some(owner) = super::written_holder(&ast.written_refs, ast.closure_owner(w)) else {
+            return Holder::Unit(w);
+        };
         match ast.decls.get(owner).kind() {
             DeclKind::TranslationUnit => return Holder::Outside,
             DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => {
@@ -143,7 +147,7 @@ pub(super) fn unit_holding(
             }
             _ => {}
         }
-        let Some(t) = closure_text_owner(ast, params, owner) else { return Holder::Text };
+        let Some(t) = parameter_carrier(ast, params, owner) else { return Holder::Text };
         w = past_requires_body(ast, keys, t, namespace_scope_unit(ast, keys, t));
     }
     // A closure chain this deep is no shape a front end writes: its holder is unknown.
@@ -406,7 +410,7 @@ fn use_tie(
     if !holder_tie {
         return Ok(());
     }
-    match holder_of(ast, keys, params, e.enclosing) {
+    match holder_of(ast, refs, keys, params, e.enclosing) {
         Holder::Outside => {}
         Holder::Text => {
             if !e.range.lo.is_valid() {

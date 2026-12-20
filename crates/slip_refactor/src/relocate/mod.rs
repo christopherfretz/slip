@@ -49,6 +49,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
+use slip_kiln::kiln::ast::written_refs::WrittenRefs;
 use slip_kiln::kiln::pp::{Conditional, IncOutcome, MadeKind, Origin, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
@@ -1182,7 +1183,9 @@ pub(super) fn block_scope_ties(
         // `closure_owner` maps it: a parameter to its function, a template parameter to
         // its template).
         for _ in 0..64 {
-            let Some(owner) = ast.closure_owner(writer) else { break };
+            let Some(owner) = written_holder(&ast.written_refs, ast.closure_owner(writer)) else {
+                break;
+            };
             if matches!(
                 ast.decls.get(owner).kind(),
                 DeclKind::Namespace
@@ -1197,7 +1200,7 @@ pub(super) fn block_scope_ties(
                     name()
                 ));
             }
-            let Some(text_owner) = closure_text_owner(ast, &mut params, owner) else {
+            let Some(text_owner) = parameter_carrier(ast, &mut params, owner) else {
                 return Err(format!(
                     "unit_unknown: {} under --from is declared at block scope in a lambda \
                      whose owner (a parameter or a template parameter) has no function or \
@@ -1272,13 +1275,21 @@ pub(super) fn past_requires_body(ast: &Ast, keys: &Keys<'_>, d: DeclId, w: DeclI
     w
 }
 
-/// MF-I1 (FR9): the declaration whose text holds closure owner `o`
-/// (`Ast::closure_owner`), as `slip_digest`'s `closure_owner` maps it: a function
-/// parameter's function, a template parameter's template (Kiln gives a template parameter
-/// the template's context, not the template), and otherwise `o` itself. `None` for a
-/// parameter with no function or a template parameter of no template. `params` is the
-/// template-parameter map, built once per translation unit when first needed.
-pub(super) fn closure_text_owner(
+/// Kiln §18.3.2. The declaration recorded on a row can be a parameter
+/// of a nested prototype. Its lexical context is not the declaration that
+/// wrote it. Resolve the link before any unit, side or pin lookup. Real
+/// parameters retain their own identity for the subsequent unit mapping.
+fn written_holder(refs: &WrittenRefs, raw: Option<DeclId>) -> Option<DeclId> {
+    raw.map(|decl| refs.text_owner(decl))
+}
+
+/// MF-I1 (FR9). Project a canonical writer to its carrier before finding
+/// the namespace unit. Real function and template parameters keep their own
+/// IDs under `text_owner`, so take the function or template that declares
+/// them. A template parameter's context is its template's context, hence
+/// the lazy parameter map. Return `None` for an unattached parameter and
+/// leave all other writers unchanged.
+pub(super) fn parameter_carrier(
     ast: &Ast,
     params: &mut Option<HashMap<DeclId, DeclId>>,
     o: DeclId,

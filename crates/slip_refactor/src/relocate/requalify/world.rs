@@ -706,7 +706,9 @@ impl<'u> World<'u> {
     fn text_ctx(&self, x: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         match ast.closure_owner(x) {
-            Some(o) if o != ast.closure_owner_default(ast.first(x)) => Some(o),
+            Some(o) if o != ast.closure_owner_default(ast.first(x)) => {
+                super::super::written_holder(&ast.written_refs, Some(o))
+            }
             _ => ast.decls.lexical_ctx(x),
         }
     }

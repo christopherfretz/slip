@@ -63,6 +63,8 @@ mod wp287_traced;
 mod wp475_content;
 #[path = "verify/wp475_determinate.rs"]
 mod wp475_determinate;
+#[path = "verify/wp484_prototypes.rs"]
+mod wp484_prototypes;
 
 use std::collections::BTreeMap;
 use std::io::Read;

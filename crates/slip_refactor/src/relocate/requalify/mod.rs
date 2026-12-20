@@ -49,7 +49,7 @@ pub use udir::{VISIBILITY_NOTE, VisibilityArm};
 pub use world::{HViolation, RefusedRoot, Side, World};
 
 use super::blocks::{MigrateClaimBuilder, plan_blocks};
-use super::{FileCache, NsCache, namespace_scope_unit, unit_key};
+use super::{FileCache, NsCache, namespace_scope_unit, unit_key, written_holder};
 
 /// What K1 learns about one unit: its rows, the breaks of H, and the counters.
 #[derive(Clone, Debug, Default)]
@@ -199,7 +199,7 @@ pub fn survey<L: BasisPartLoader>(
     let holders: Vec<DeclId> = rows
         .iter()
         .filter(|row| row.past_bringer)
-        .filter_map(|row| ast.written_refs.get(row.id).enclosing)
+        .filter_map(|row| written_holder(&ast.written_refs, ast.written_refs.get(row.id).enclosing))
         .map(|d| namespace_scope_unit(ast, keys, d))
         .collect();
     let mut brought: Vec<Digest> = holders
@@ -461,7 +461,7 @@ pub(super) fn bringer_holders<L: BasisPartLoader>(
     let ast = unit.ast();
     let mut seen: HashMap<DeclId, bool> = HashMap::new();
     for (_, r) in ast.written_refs.iter() {
-        let Some(d) = r.enclosing else { continue };
+        let Some(d) = written_holder(&ast.written_refs, r.enclosing) else { continue };
         if seen.contains_key(&d) {
             continue;
         }
@@ -610,7 +610,7 @@ fn body_sites<L: BasisPartLoader>(
             .map(|&d| namespace_scope_unit(ast, keys, d))
             .collect();
         if !classifier.rooted(row.id, ns_cache)
-            && let Some(h) = r.enclosing
+            && let Some(h) = written_holder(&ast.written_refs, r.enclosing)
         {
             units.push(namespace_scope_unit(ast, keys, h));
         }

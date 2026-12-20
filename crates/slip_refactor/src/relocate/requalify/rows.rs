@@ -55,7 +55,7 @@ use slip_model::edits::tiers;
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
 use slip_model::transform::FileClass;
 
-use super::super::{FileCache, NsCache, namespace_scope_unit_by};
+use super::super::{FileCache, NsCache, namespace_scope_unit_by, written_holder};
 use super::world::{Side, World};
 
 /// A written name's file and byte range.
@@ -679,7 +679,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// `id` (WP-264): not in a bringer holder, where every bringer must hold
     /// (WP-398).
     fn dismisses(&self, id: WrittenRefId) -> bool {
-        !self.ast.written_refs.get(id).enclosing.is_some_and(|d| self.bringer_holders.contains(&d))
+        !written_holder(&self.ast.written_refs, self.ast.written_refs.get(id).enclosing)
+            .is_some_and(|d| self.bringer_holders.contains(&d))
     }
 
     /// The independent spelling rows, in `WrittenRefId` order, classified and proposed,
@@ -1044,7 +1045,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let start = match wr.get(chain[0]).qualifier.link() {
             QualLink::Global => Start::Global,
             QualLink::None | QualLink::Specifier | QualLink::Entry(_) => {
-                Start::Holder(or.enclosing.map(|h| self.holder_side(h, cx)))
+                Start::Holder(written_holder(wr, or.enclosing).map(|h| self.holder_side(h, cx)))
             }
         };
         let mut components = Vec::with_capacity(last + 1);

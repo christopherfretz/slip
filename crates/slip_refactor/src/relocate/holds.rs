@@ -675,8 +675,7 @@ fn collect_ordinary_definition(
     let holder_units = holders
         .iter()
         .map(|&decl| {
-            let owner = if row.role == RefRole::Operator { refs.text_owner(decl) } else { decl };
-            let holder = holder_of(ast, keys, params, Some(owner));
+            let holder = holder_of(ast, refs, keys, params, Some(decl));
             match resolve_holder(ast, sm, keys, ns_cache, file_cache, ties, &holder) {
                 ResolvedUnit::Ref(unit) => Ok(unit),
                 _ => Err(refuses("definition lookup endpoint has no canonical namespace unit")),
@@ -1030,7 +1029,7 @@ fn process_row(
     let holder_values: Vec<Holder> = if raw_holders.is_empty() {
         vec![Holder::Text]
     } else {
-        raw_holders.iter().map(|&h| holder_of(ast, keys, params, Some(h))).collect()
+        raw_holders.iter().map(|&h| holder_of(ast, refs, keys, params, Some(h))).collect()
     };
 
     for holder_val in holder_values {
@@ -2009,6 +2008,102 @@ mod tests {
                 "ordinary_lookup_unknown: None: definition candidate has no ordinary route record",
                 "{role:?}"
             );
+        }
+    }
+
+    #[test]
+    fn wp484_prototype_rows_belong_to_the_writing_unit_with_and_without_keys() {
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+        let source = include_str!("../../../../tests/common/wp484_prototypes.cpp");
+        let snippet =
+            Snippet { files: &[("m.cpp", source)], main: "m.cpp", include: &[], std: "c++17" };
+        for off in [false, true] {
+            let extra = Extra { subst_keys_off: off, ..Extra::default() };
+            parse_with_tables(&snippet, &extra, |parsed| {
+                assert_eq!(parsed.errors, 0, "{}", parsed.diagnostics);
+                let ast = parsed.ast;
+                let sm = parsed.sm;
+                let refs = &ast.written_refs;
+                let path = b"/src/m.cpp";
+                let subject_path = |_| path.to_vec();
+                let input =
+                    slip_digest::Input { ast, sm, subject_path: &subject_path, inclusions: None };
+                let mut keys = Keys::new(&input);
+                let rule = MigrateRule::parse("legacy", "acme").unwrap();
+                let ownership =
+                    Ownership { owned: vec![path.to_vec()], readonly: vec![], rebuilt: vec![] };
+                let facts = collect_from_refs(
+                    ast,
+                    sm,
+                    refs,
+                    Some(path),
+                    &rule,
+                    &mut keys,
+                    &mut NsCache::new(&rule),
+                    &mut FileCache::new(&ownership, &subject_path),
+                    &mut FriendTies::default(),
+                )
+                .unwrap();
+                let ordinary = &facts.ordinary[path.as_slice()].rows;
+                let expected = [
+                    "by_ptr",
+                    "by_ref",
+                    "by_member",
+                    "nested",
+                    "Class",
+                    "fun",
+                    "Alias",
+                    "var",
+                    "Member",
+                    "Host",
+                ];
+                assert_eq!(ordinary.len(), expected.len());
+                let lines: Vec<_> = source
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, line)| line.contains("legacy::Tag"))
+                    .map(|(i, _)| i + 1)
+                    .collect();
+                let mut seen = [(false, false); 10];
+                for (id, row) in refs.iter() {
+                    let tag = row.role == RefRole::Type
+                        && row
+                            .entity
+                            .is_some_and(|d| slip_digest::display_name(ast, d) == "legacy::Tag");
+                    let call = row.role == RefRole::Expr && refs.found_at_definition(id).is_some();
+                    if !tag && !call {
+                        continue;
+                    }
+                    let line = sm.line_col(row.range.lo).unwrap().line as usize;
+                    let index = lines.iter().position(|&l| l == line).unwrap();
+                    let param = row.enclosing.unwrap();
+                    let owner = refs.prototype_param_owner(param).expect("prototype owner");
+                    assert_ne!(Some(owner), ast.decls.get(param).ctx());
+                    let Holder::Unit(unit) = holder_of(ast, refs, &keys, &mut None, Some(param))
+                    else {
+                        panic!("prototype attributed to namespace text at {index}");
+                    };
+                    assert_eq!(
+                        slip_digest::display_name(ast, unit),
+                        format!("legacy::{}", expected[index])
+                    );
+                    if call {
+                        let site = u64::from(sm.offset_of(row.range.lo).unwrap().1);
+                        let hold = ordinary.iter().find(|h| h.site == site).unwrap();
+                        assert_eq!(hold.class, HoldClass::HDep);
+                        assert_eq!(hold.holder, Some(UnitRef::Keyed(keys.unit_id(unit).unwrap())));
+                    }
+                    seen[index].0 |= tag;
+                    seen[index].1 |= call;
+                }
+                assert_eq!(
+                    seen,
+                    [(true, true); 10],
+                    "both the owned type and dependent call in every prototype"
+                );
+            })
+            .unwrap();
         }
     }
 

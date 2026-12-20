@@ -136,12 +136,14 @@ fn collect_macro_names(
         defs_with_refs.insert(def_ix);
         let qualified = r.first != r.name.lo || r.global;
         let ctx_unit =
-            r.enclosing.and_then(|enc| match unit_holding(ast, keys, &mut params_cache, enc) {
-                Holder::Unit(u) if ns_cache.under_from(ast, u) => {
-                    unit_key(ast, sm, keys, file_cache, u)
-                }
-                _ => None,
-            });
+            super::written_holder(&ast.written_refs, r.enclosing).and_then(
+                |enc| match unit_holding(ast, keys, &mut params_cache, enc) {
+                    Holder::Unit(u) if ns_cache.under_from(ast, u) => {
+                        unit_key(ast, sm, keys, file_cache, u)
+                    }
+                    _ => None,
+                },
+            );
         let acc = by_exp.entry(exp).or_insert_with(|| ExpAcc {
             referents: BTreeSet::new(),
             context_unit: ctx_unit,

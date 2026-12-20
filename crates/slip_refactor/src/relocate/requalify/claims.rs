@@ -97,7 +97,7 @@ use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invoca
 use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
-use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
+use crate::relocate::{FileCache, NsCache, namespace_scope_unit, written_holder};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1318,13 +1318,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     let pins = holder_and_found(&classifier, ast, keys, row.id, written_rooted);
                     let family = row.head.map(|_| {
                         let mut family = holder_and_found(&classifier, ast, keys, row.id, true);
-                        family.holders = ast
-                            .written_refs
-                            .get(row.id)
-                            .enclosing
-                            .map(|h| namespace_scope_unit(ast, keys, h))
-                            .into_iter()
-                            .collect();
+                        family.holders = written_holder(
+                            &ast.written_refs,
+                            ast.written_refs.get(row.id).enclosing,
+                        )
+                        .map(|h| namespace_scope_unit(ast, keys, h))
+                        .into_iter()
+                        .collect();
                         family
                     });
                     landings_at.entry(site).or_default().push(Landing {
@@ -2404,7 +2404,7 @@ fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
 fn route_pins(ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
     let mut units: Vec<DeclId> =
         row.route_decls.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect();
-    if let Some(hd) = ast.written_refs.get(row.id).enclosing {
+    if let Some(hd) = written_holder(&ast.written_refs, ast.written_refs.get(row.id).enclosing) {
         units.push(namespace_scope_unit(ast, keys, hd));
     }
     let (units, non_units) =
@@ -2690,7 +2690,7 @@ fn holder_and_found(
         .iter()
         .map(|&d| namespace_scope_unit(ast, keys, d))
         .collect();
-    if !rooted && let Some(h) = r.enclosing {
+    if !rooted && let Some(h) = written_holder(&ast.written_refs, r.enclosing) {
         units.push(namespace_scope_unit(ast, keys, h));
     }
     Pins { units, names: row_names(ast, id), ..Pins::default() }

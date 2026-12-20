@@ -1053,6 +1053,23 @@ Invariants checked by `LookupHoldsFact::from_bytes` and `LookupHoldsFact::valida
 **Extraction (WP-P1, design 227r).** The extract writes kind 7 from Kiln's written-reference tables only: entries, per-specialisation rows (`specs()`), substitution rows and token-less selections, each with its route set (`routes`, `spec_routes`, `subst_routes`, `token_less_routes`; `spec/ast.md` §18.16) and its ADL set's bringers. It performs no lookup and reads no definition-context found set.
 The ordinary type and value routes supplied by WP-4536 stay with P0's written-name walk. The kind-7 eligibility check reads the selected declaration kind.
 
+**Written-reference holders (WP-484).** For every role, relocation resolves
+each holder through Kiln's `WrittenRefs::text_owner` (Kiln `spec/ast.md`
+§18.3.2) before it asks which declaration owns the text or which unit
+moves it. This applies to `enclosing`, every member of a holder group,
+token-less holders, and the owner of a closure. A nested function-prototype
+parameter's lexical `ctx` may be a namespace or a class. Kiln's link gives
+the writing declaration, including a template pattern when the prototype
+occurs in a default argument. Slip uses that link for holds, ties,
+requalification and linkage attribution. Lexical scope and the identity
+of a directive still come from their original declarations.
+
+Real function parameters and template parameters retain their own IDs
+under `text_owner`. Mapping a declaration to a namespace-scope unit still
+projects those parameters to their function or template and members to
+their containing unit. This projection does not infer a prototype owner
+from context. The existing rules for missing endpoints apply.
+
 - *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, no route through an explicit block-scope using-directive under `from` to a `found` in editable text (WP-346), every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`, or a named call's route passes through a block-scope using-directive under `from` to a `found` in editable text), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
 - *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
 - *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directives, holder)`, `directives` the units of **every** directive on the route's using-directive path (`route_udirs`, Kiln `spec/ast.md` §18.16.4; WP-245: a path of more than one directive no longer fails closed), deduplicated and ascending; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with directives it is then `ord_ns(directive, holder)` when the path has exactly one directive (counted **before** deduplication: two directives of one unit give `ord_udir(d, {d}, holder)`), else `ord_udir(d, directives, holder)` with `d` the least directive unit standing in for `found`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
@@ -1083,10 +1100,8 @@ The payload uses `LookupHoldsFact` with class `h_dep`, a holder and exactly
 one `ord_ns` route per row. Rows are separate requirements, so every
 recorded pair must stay on one side. An unavailable route record or
 canonical endpoint for an applicable candidate fails closed as
-`ordinary_lookup_unknown`. For an operator held by a function-prototype
-parameter, the extract uses the canonical text owner from Kiln's
-`WrittenRefs::text_owner` (WP-4702). A missing canonical endpoint uses the
-same `ordinary_lookup_unknown` refusal for every prototype parameter.
+`ordinary_lookup_unknown`. Operators and id-expressions use the same
+canonical holder rule as kind 7, including in function prototypes.
 The extract reads Kiln's facts without performing lookup or comparing
 names. The fold checks the units and enforces the pairs in S6 (§4.3).
 
