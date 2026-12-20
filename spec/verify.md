@@ -2207,7 +2207,12 @@ The observer is **verified** when there is no finding.
      of `G` (§4.1), as multisets of `(digest, flags)`, are not empty and
      are equal in the two images. A key on one side only, or with another
      digest or flag, fails. (Groups outside `G` hold the same units in
-     both images.)
+     both images.) One exception (WP-299): a key that step 3 lists as an
+     indeterminate failed attempt it decided, whose units are in one image
+     only and are each a failed attempt (flag bit 3), holds R4. The
+     decision is the evidence that the selection the attempt fed is the
+     same in both images; R4 reads the flags again rather than trust the
+     list alone.
    - **R5. Preconditions**, on both shards: the counters
      `digest.instantiated.unheld` and `digest.operands.names.unclaimed`
      are present and 0, and no key of either walk carries a sentinel cause
@@ -2528,6 +2533,20 @@ Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
 step 2r's context (`RelaxedContext`): a comparison without it keeps every
 unmatched attempt a finding. The verify job gives every comparison one,
 with or without a namespace rule (WP-289).
+
+**An indeterminate attempt on one side only** (WP-299,
+`spec/landed/verify/WP-299.md`). Indeterminacy still takes precedence: a
+key with an indeterminate unit is a `derived_indeterminate` finding,
+which this rule never removes, and it counts in neither
+`verify.relaxed.attempts_*` counter. Listing an indeterminate attempt
+requires a namespace rule in step 2r's context. Under that rule, when the
+key's units are all in one image and every one is a failed attempt (flag
+bit 3), the comparison checks its places, holders and outer keys as above.
+When the decision holds, the key is listed
+(`Comparison::indeterminate_attempts`, ascending). Step 5's R4 alone reads
+the list; the finding stays, so the verdict, and the strict count, do not
+move. A key in both images, or with a unit that is no failed attempt, is
+never listed.
 
 **Why an attempt is unproven** (WP-287). Each attempt the rule keeps as
 a finding names one reason, from a closed list of fifteen
@@ -5893,7 +5912,9 @@ Other members, each present only when it applies:
                                                "tainted": [ <path>, … ], "tainted_more": <n>,
                                                "observers": <n>, "affected_observers": <n>,
                                                "first": <main file> }, … ],
-                                   "cuts_more": <n> } }  /* omitted when empty; section 64 (ignorable) */
+                                   "cuts_more": <n> },  /* omitted when empty; section 64 (ignorable) */
+               "token_cover": [ { "token": <index>, "read": <n>, "vouched": <n>, "covered": <n>,
+                                  "not_instantiated": [ <main file>, … ] }, … ] }  /* omitted when empty; one per declared token some observer compared mapped, ascending by token: the cover check over the verify shards' `token_homes` (section 39); `not_instantiated` lists, in plan order, the observers with an entry that has no row and is not covered (WP-294, `spec/digest.md` §8.2) */
 "limits": [ { "limit": "open_configuration", "position": <n>, "observer": <id>, "main": <path>,
               "causes": [ <cause>, … ], "file": <path>, "line": <n>, "column": <n> }, … ]
                                                            WP-290 (§7.4, §9.3): section 44 without a namespace rule; plan order; after "agreement", omitted when empty
@@ -5938,6 +5959,8 @@ note: verify.ownership.cmdline_once_guard_skips <skips> (guard or once skip of a
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))    each such group that holds a skipped inclusion is also a `kiln/skipped-include-rows` cause (WP-180 limit (iii) option (c), WP-216); omitted when 0
 note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
 note: cmdline skipped group at <file>:<line>:<column> (<macros, ", ">) in <observers> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
+dependent tokens: compared mapped <n>, not instantiated <k>[ (no observer instantiates them and no verified observer vouches the same copy: residue not_instantiated)]    WP-294; omitted when no observer compared a declared token mapped; the parenthesis only when k > 0
+token not instantiated: #<index> in <main file>       one per token not instantiated and observer in which it is not, at most 100, then `token not instantiated: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0
 rebuilt <entry> relied on by <n> observer(s)

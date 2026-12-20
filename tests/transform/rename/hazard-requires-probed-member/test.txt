@@ -1,5 +1,5 @@
-# spec/pitfalls.md row R07 subject 2: the probed member itself is renamed. Under the default `--dependent offer`, `t.f()` inside `requires { t.f(); }` is edited on the instantiation so the probe holds, while the template pattern differs (`not_verified` until WP-154 compares dependent tokens mapped).
+# spec/pitfalls.md row R07 subject 2: the probed member itself is renamed. Under the default `--dependent offer`, `t.f()` inside `requires { t.f(); }` is edited on the instantiation so the probe holds, and the template pattern is compared with the edited name mapped (digest §8.2): verified.
 spec: pitfalls §3
 spec: edits §9.4
 run: rename --from a::S::f --to g
-state: not_verified
+state: verified

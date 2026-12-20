@@ -2230,6 +2230,7 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<(Hashed, Causes)> {
     let h = if total > 0 {
         crate::own_spelling::write_unit_list(w, &mut s);
         let (h, causes) = s.finish_unit(UNIT_TAG);
+        w.respell_unit(h.digest);
         Some((w.hashed(h), causes))
     } else {
         None
@@ -3148,6 +3149,7 @@ pub(crate) fn order(w: &mut Walk<'_>, parent: &Written) -> Option<Written> {
         return None;
     }
     let (h, causes) = s.finish_unit(UNIT_TAG);
+    w.respell_unit(h.digest);
     let h = w.hashed(h);
     Some(unit_of(w, None, parent, (h, causes)))
 }
@@ -3419,6 +3421,7 @@ mod tests {
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             let out = crate::digest(&input, &options);
@@ -3534,6 +3537,7 @@ G<n::R> gr;
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::walk::run_with(&input, &options, |w, written, _| {
@@ -3622,6 +3626,7 @@ G<n::R> gr;
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::walk::run_with(&input, &options, |w, _, _| f(w));
@@ -3844,6 +3849,7 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             let out = crate::digest(&input, &options);
@@ -3966,6 +3972,7 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             crate::walk::run_kept(&input, &options, &[], |w, written, _| {

@@ -217,6 +217,7 @@ fn write_part(
     // The part's stream ends before its operand unit's begins (an armed
     // stream module records one stream at a time, `trace.rs`).
     let (finished, mut causes) = stream.finish_unit(UNIT_TAG);
+    w.respell_unit(finished.digest);
     // Its operand unit, in its state (`operands.rs`, S6).
     let operands = crate::operands::finish(w);
     w.restore_unit(saved);
@@ -1445,6 +1446,7 @@ mod tests {
                     names: true,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 let o = crate::digest(&input, &options);

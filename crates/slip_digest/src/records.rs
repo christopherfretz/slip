@@ -114,6 +114,7 @@ fn record_options<'a>(
         names: true,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     }
 }
@@ -191,6 +192,7 @@ pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
         names: false,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     walk::run_with(input, &options, |w, written, _| {
@@ -272,6 +274,7 @@ pub fn key_agreement(
         names: false,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     let (memo, all_keys, views) = walk::run_with(input, &options, |w, written, _| {
@@ -857,6 +860,7 @@ mod tests {
             fixed: Vec::new(),
             rebuilt: crate::RebuiltOutput::default(),
             existing_use: slip_model::ExistingUse::default(),
+            token_homes: Vec::new(),
             skipped_group_opener: None,
             relaxed: Vec::new(),
             attempts: Vec::new(),
@@ -969,6 +973,7 @@ mod tests {
                     fixed: Vec::new(),
                     rebuilt: crate::RebuiltOutput::default(),
                     existing_use: slip_model::ExistingUse::default(),
+                    token_homes: Vec::new(),
                     skipped_group_opener: None,
                     relaxed: Vec::new(),
                     attempts: Vec::new(),
@@ -1042,8 +1047,7 @@ mod tests {
                 &[],
             )
             .unwrap();
-            let other_y = plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id;
-            let existing = [other_y];
+            let existing = [plain.iter().find(|r| r.name == "other::y()").expect("other::y()").id];
             // Normal walk passes `key_agreement` (including counterfactuals).
             super::key_agreement(&input, &rules, crate::ReadOnly::NO_FILE, &existing, &[], &[])
                 .expect("real walk passes counterfactual oracle");
@@ -1060,6 +1064,7 @@ mod tests {
                 names: false,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
@@ -1242,6 +1247,7 @@ mod tests {
                 names: false,
                 rule_use: false,
                 reach_net: false,
+                tokens: &[],
                 owned_lists: false,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
@@ -1332,6 +1338,7 @@ mod tests {
             names: false,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         crate::walk::run_with(input, &opts, |w, _, _| {

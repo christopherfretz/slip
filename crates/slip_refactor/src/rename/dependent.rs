@@ -96,9 +96,11 @@
 //! Row 1 and row 2 are read under `dependent: offer` (the default) or
 //! `refuse`. Under `leave`, every dependent name is `unresolved` (residue
 //! `dependent`). A `replace` here gives no `changed` entry: no unit is
-//! withdrawn from the comparison for a token (WP-139's second review), so
-//! the holder of an edited name differs and the run is not verified until
-//! dependent names are compared mapped (`docs/wp/WP-154.md`).
+//! withdrawn from the comparison for a token (WP-139's second review). Its
+//! piece is `dependent(new, old)`, which declares the token, and the
+//! verification compares the holder with that name mapped where Kiln's rows
+//! say each instantiated use denotes a renamed subject
+//! (`spec/landed/edits/WP-154.md`, `spec/digest.md` §8.2).
 //!
 //! A row whose entity is not named like the old name is not a subject
 //! and is counted with those that "do not" bind one, but alone it makes
@@ -250,9 +252,9 @@ fn claim(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName, rows: &[Row]) {
                 if found.is_empty() {
                     // No `changed` entry: no unit is withdrawn from the
                     // comparison for a token (WP-139's second review). The
-                    // holder differs, and the run is not verified, until
-                    // dependent names are compared mapped (§9.4).
-                    ctx.claims.replace(&ctx.sites, name.name, &subjects, Written::Literal);
+                    // token is declared, and the holder compared with the
+                    // name mapped (§9.4).
+                    ctx.claims.replace(&ctx.sites, name.name, &subjects, Written::Dependent);
                 } else {
                     ctx.claims.refuse(&ctx.sites, name.name, &subjects, Reason::CapturedAtInstance);
                     record_captures(ctx, name.name, &found);
@@ -341,7 +343,7 @@ fn claim_row1(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) {
             } else {
                 let found = row1_captures(ctx, name);
                 if found.is_empty() {
-                    ctx.claims.replace(&ctx.sites, name.name, &subjects, Written::Literal);
+                    ctx.claims.replace(&ctx.sites, name.name, &subjects, Written::Dependent);
                 } else {
                     ctx.claims.refuse(&ctx.sites, name.name, &subjects, Reason::CapturedAtInstance);
                     record_captures(ctx, name.name, &found);
