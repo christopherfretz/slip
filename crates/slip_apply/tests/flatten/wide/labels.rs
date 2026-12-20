@@ -275,6 +275,7 @@ fn removals(pass: &Layout<'_>, node: usize, owners: &mut BTreeSet<usize>) -> Res
 fn cancellations(
     oracle: &Oracle<'_>,
     roots: &[Vec<RootFacts>],
+    previous: &MemFiles,
 ) -> Result<Vec<(u64, u64, EditProvenance)>, String> {
     let mut rows = Vec::new();
     for (file, nodes) in oracle.pass.root_inserts.iter().enumerate() {
@@ -284,8 +285,16 @@ fn cancellations(
             }
             let mut owners = BTreeSet::new();
             removals(&oracle.pass, node, &mut owners)?;
-            let (_, _, inline) =
-                roots[file].first().ok_or("R1 missing insertion token's settled span")?;
+            let fallback;
+            let inline = if let Some((_, _, inline)) = roots[file].first() {
+                inline
+            } else {
+                // An insertion can be a file's only operation, and
+                // settle to nothing without even a separator.
+                fallback = slip_apply::flatten::settled_inline(oracle.pass.set, previous, file)
+                    .map_err(|e| format!("R1 inline: {e:?}"))?;
+                &fallback
+            };
             let mut fold = Fold::default();
             oracle.own(node, inline, &mut fold);
             for owner in owners {
@@ -354,7 +363,7 @@ pub(super) fn check(
             }
         }
     }
-    added.extend(cancellations(&oracle, &roots)?);
+    added.extend(cancellations(&oracle, &roots, previous)?);
     added.sort_by_key(|(file, at, _)| (*file, *at));
     cancelled.extend(added.into_iter().map(|(_, _, row)| row));
     let out = flat.flat.as_ref().unwrap();

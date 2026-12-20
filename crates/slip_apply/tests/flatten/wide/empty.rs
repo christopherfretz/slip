@@ -43,8 +43,18 @@ fn scenario(seed: usize, retain_byte: bool) -> (MemFiles, EditSet) {
         }
         t0.0.insert(vec![b'/', b'a' + file as u8], bytes);
     }
-    t0.0.insert(b"/z".to_vec(), b"z".to_vec());
-    edits.push(make_edit(sources as u64, 0, 1, vec![]));
+    // On an otherwise untouched destination an ordinary token needs a
+    // separator even for an empty insertion. A whitespace token does
+    // not, so no settled span survives to supply its inline decision.
+    let token = match seed % 5 {
+        1 => b' ',
+        2 => b'z',
+        _ => {
+            edits.push(make_edit(sources as u64, 0, 1, vec![]));
+            b'z'
+        }
+    };
+    t0.0.insert(b"/z".to_vec(), vec![token]);
     for (index, e) in edits.iter_mut().enumerate() {
         e.subjects = vec![d(index as u8 + 1)];
         e.notes = vec![format!("at{index}").into_bytes()];
@@ -66,8 +76,9 @@ pub(super) fn exercise(seed: usize) {
         labels::check(&empty_base(), &pass, &flat, &t0).unwrap_or_else(|why| {
             panic!("empty-copy seed {seed}, retain_byte={retain_byte}: {why}\n{pass:?}")
         });
-        assert_eq!(flat.flat.as_ref().unwrap().cancelled.len(), usize::from(!retain_byte));
-        assert_eq!(flat.insertion_count(), usize::from(retain_byte));
+        let live = retain_byte || seed % 5 == 2;
+        assert_eq!(flat.flat.as_ref().unwrap().cancelled.len(), usize::from(!live));
+        assert_eq!(flat.insertion_count(), usize::from(live));
     }
 }
 
