@@ -281,15 +281,12 @@ fn wrap(
     })?;
     let key = *row.keys.first()?;
     let closed = cx.table.close([key]);
-    if !cx.table.covers_opening(&r.path, row, &closed) {
-        return None;
-    }
+    let runs = cx.table.wrap_runs(&r.path, row, &closed)?;
     let (lo, hi) = row.root_name?;
     let opening = Site::Range(Range { path: r.path.clone(), lo, hi });
     if ladders.sites.get(&opening)?.number() == 0 {
         return None;
     }
-    let (after, before) = (*cx.table.anchors.get(&r.path)?.get(&(row.lo, row.hi))?)?;
     let slot = |at, side, token, path: &[Vec<u8>]| {
         (
             Insertion { path: r.path.clone(), at, side, rank: 1 },
@@ -297,14 +294,12 @@ fn wrap(
             format!("}} namespace {} {{ ", MigrateRule::format_path(path)).into_bytes(),
         )
     };
-    Some((
-        key,
-        Wrap { opening, close: row.root_close?, closed, halves: BTreeSet::new() },
-        vec![
-            slot(row.lo, Side::Before, TokenRange { lo: row.lo, hi: after }, &cx.rule.from),
-            slot(row.hi, Side::After, TokenRange { lo: before, hi: row.hi }, &cx.rule.to),
-        ],
-    ))
+    let mut slots = Vec::with_capacity(2 * runs.len());
+    for [lead, trail] in runs {
+        slots.push(slot(lead.lo, Side::Before, lead, &cx.rule.from));
+        slots.push(slot(trail.hi, Side::After, trail, &cx.rule.to));
+    }
+    Some((key, Wrap { opening, close: row.root_close?, closed, halves: BTreeSet::new() }, slots))
 }
 
 // Propose one named import after a declaration in its own file. Both

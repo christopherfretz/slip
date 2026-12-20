@@ -187,7 +187,7 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
 fn wp466_wrap_checks_writers_missing_from_the_block_inventory() {
     let (mut p, mut table) = shared_opening();
     let mut survey = slip_model::wire::Encoder::new();
-    survey.count(1).bytes(FILE).uv(62).uv(66).digest(&MOVING).uv(0).uv(0).uv(0).uv(0);
+    survey.count(1).bytes(FILE).uv(62).uv(66).uv(0).uv(0).bool(true).digest(&MOVING).uv(0).uv(0);
     table.add_written(survey.as_bytes()).unwrap();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
     let failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
@@ -217,4 +217,31 @@ fn wp466_withdrawal_settles_both_halves_before_the_next_judge() {
     let events = p.withdrawal.json();
     let event = &events.get("events").unwrap().as_array().unwrap()[0];
     assert_eq!(event.get("writes"), Some(&json_u64(4)));
+}
+
+#[test]
+fn wp466_a_cut_never_encloses_another_key() {
+    for (lo, hi) in [(24, 26), (30, 31), (25, 51), (50, 55), (20, 57)] {
+        let (_, mut table) = shared_opening();
+        let row = table.declarations[FILE][0].clone();
+        let mut survey = slip_model::wire::Encoder::new();
+        survey.count(1).bytes(FILE).uv(lo).uv(hi).uv(0).uv(0).bool(true).digest(&OTHER).uv(0).uv(0);
+        table.add_written(survey.as_bytes()).unwrap();
+        assert!(table.wrap_runs(FILE, &row, &row.keys).is_none(), "{lo}..{hi}");
+    }
+}
+
+#[test]
+fn wp466_a_shared_span_requires_every_owner_and_agreed_guards() {
+    let (_, mut table) = shared_opening();
+    let row = &mut table.declarations.get_mut(FILE).unwrap()[0];
+    row.keys.insert(HELD);
+    let row = row.clone();
+    assert!(table.wrap_runs(FILE, &row, &BTreeSet::from([MOVING])).is_none());
+    assert_eq!(table.wrap_runs(FILE, &row, &row.keys).unwrap().len(), 1);
+    let mut survey = slip_model::wire::Encoder::new();
+    survey.count(1).bytes(FILE).uv(25).uv(51).uv(29).uv(50).bool(false);
+    table.add_written(survey.as_bytes()).unwrap();
+    assert!(table.wrap_runs(FILE, &row, &row.keys).is_none());
+    assert_eq!(table.census(&[MOVING], &[]), (0, 0));
 }
