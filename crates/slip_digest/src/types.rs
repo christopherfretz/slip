@@ -1409,6 +1409,10 @@ fn declaration_aligned(ast: &slip_kiln::kiln::ast::Ast, r: DeclId) -> bool {
 }
 
 #[cfg(test)]
+#[path = "conversion_tests.rs"]
+mod conversion_tests;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 

@@ -1856,14 +1856,22 @@ fn wp467_conversion_packs_and_value_types_keep_nested_aliases() {
     let template = |index| TemplateName::CanonTemplateTemplateParm { depth: 0, index, pack: false };
     let inner = ast.types.template_name(template(0));
     let outer = ast.types.template_name(template(1));
-    let value = ast
-        .consts
-        .push_scalar(Scalar::Int {
-            ty: QualType::INT,
-            signed: true,
-            bits: IntBits::from_i128(32, 7),
-        })
-        .unwrap();
+    let mut integer = |n| {
+        ast.consts
+            .push_scalar(Scalar::Int {
+                ty: QualType::INT,
+                signed: true,
+                bits: IntBits::from_i128(32, n),
+            })
+            .unwrap()
+    };
+    let (value, other) = (integer(7), integer(8));
+    // Substitution reads the converted value even when the alias ignores it.
+    let mut converted = |n| {
+        let args = ast.types.arg_list(&[TemplateArg::value(QualType::INT, n)]);
+        ast.types.template_specialization(outer, args, Some(QualType::VOID), true)
+    };
+    let (seven, eight) = (converted(value), converted(other));
     let mut targets = |arg| {
         let args = ast.types.arg_list(&[TemplateArg::ty(arg)]);
         let alias = ast.types.template_specialization(inner, args, Some(QualType::INT), true);
@@ -1874,6 +1882,7 @@ fn wp467_conversion_packs_and_value_types_keep_nested_aliases() {
             ast.types.template_specialization(outer, pack, None, false),
             ast.types.template_specialization(outer, pack, Some(QualType::VOID), true),
             ast.types.template_specialization(outer, values, Some(QualType::VOID), true),
+            ast.types.template_specialization(outer, values, None, false),
         ]
     };
     let left = targets(QualType::INT);
@@ -1886,9 +1895,14 @@ fn wp467_conversion_packs_and_value_types_keep_nested_aliases() {
         assert_eq!(result.cause, None);
         result.digest
     };
-    for ((a, b), case) in
-        left.into_iter().zip(right).zip(["class pack", "alias pack", "alias value type"])
-    {
+    assert_eq!(ast.types.canonical(seven), ast.types.canonical(eight));
+    assert_ne!(digest(seven), digest(eight), "alias value 7 vs 8");
+    for ((a, b), case) in left.into_iter().zip(right).zip([
+        "class pack",
+        "alias pack",
+        "alias value type",
+        "class value type",
+    ]) {
         assert_eq!(ast.types.canonical(a), ast.types.canonical(b), "{case}");
         assert_ne!(digest(a), digest(b), "{case}");
     }
