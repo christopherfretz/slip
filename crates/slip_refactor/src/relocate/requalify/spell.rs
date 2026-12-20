@@ -2200,6 +2200,24 @@ namespace use_site { ENABLE() }
     }
 
     #[test]
+    fn wp471_refused_spellings_exclude_heads_even_with_an_exact_binding() {
+        with_name(
+            "namespace n { int v; } struct acme {}; int f() { return n::v; }",
+            "n::v",
+            "n",
+            "acme",
+            |ask, keys, view| {
+                let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
+                assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
+                let target = Some((Side::M, view));
+                assert!(refused_spellings(ask, keys, target, why).is_some());
+                ask.head = true;
+                assert!(refused_spellings(ask, keys, target, why).is_none());
+            },
+        );
+    }
+
+    #[test]
     fn judge_keeps_lookup_refusal_and_checks_the_splice() {
         with_name(
             "namespace n { int v; } struct acme {}; int f(int x) { return x?0:n::v; }",

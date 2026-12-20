@@ -143,3 +143,38 @@ impl Offer {
         Self { start: JudgeRung::Keep, candidates }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_digest::spelling::Role;
+    use slip_model::Digest;
+
+    #[test]
+    fn wp471_supplement_preserves_the_readers_key_and_requirement() {
+        let expected =
+            ExpectedBinding { key: Digest([1; 32]), requirement: Requirement::Role(Role::Expr) };
+        let other_key = ExpectedBinding { key: Digest([2; 32]), ..expected };
+        let other_role =
+            ExpectedBinding { requirement: Requirement::DefinitionCandidates, ..expected };
+        let write = |rung, text: &[u8], expected| JudgeCandidate {
+            rung,
+            action: JudgeAction::Replace(text.to_vec()),
+            expected,
+            check: JudgeCertificate::Post(PostReason::UnrootedFull),
+        };
+        let rooted = write(JudgeRung::Rooted, b"::acme::f", expected);
+        let full = write(JudgeRung::Full, b"acme::f", expected);
+        let mut offer = Offer { start: rooted.rung, candidates: vec![rooted.clone()] };
+        offer.supplement(Offer {
+            start: JudgeRung::Reroot,
+            candidates: vec![
+                write(JudgeRung::Reroot, b"acme::g", other_key),
+                write(JudgeRung::Relative, b"f", other_role),
+                full.clone(),
+            ],
+        });
+        assert_eq!(offer.start, JudgeRung::Full);
+        assert_eq!(offer.candidates, [full, rooted]);
+    }
+}

@@ -692,6 +692,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wp471_only_a_refusal_activates_the_keep_readers_alternative() {
+        use slip_model::edits::Reason;
+        use slip_reduce::ladder::{Base, Proposals};
+
+        let site = Site {
+            file: FileRef { path: b"/src/shared.h".to_vec(), size: 1, content: Digest([1; 32]) },
+            lo: 0,
+            hi: 1,
+        };
+        let expected = ExpectedBinding {
+            key: Digest([2; 32]),
+            requirement: Requirement::Role(slip_digest::spelling::Role::Expr),
+        };
+        let write = JudgeAction::Replace(b"::acme::f".to_vec());
+        let keep = Offer {
+            site: site.clone(),
+            original: Stance::Keep,
+            start: JudgeRung::Keep,
+            candidates: vec![
+                Candidate {
+                    rung: JudgeRung::Keep,
+                    action: JudgeAction::Keep,
+                    expected,
+                    certified: true,
+                },
+                Candidate {
+                    rung: JudgeRung::Rooted,
+                    action: write.clone(),
+                    expected,
+                    certified: false,
+                },
+            ],
+        };
+        let mut offers = Offers::default();
+        offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep)]));
+        // The second reader supplies only a refusal. Its shard has no replacement bytes.
+        for (reason, action) in [(Reason::None, JudgeAction::Keep), (Reason::SpellRejected, write)]
+        {
+            let mut proposals = Proposals::default();
+            proposals.observe(site.physical(), &[expected.key], reason);
+            offers.propose(&mut proposals);
+            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            assert_eq!(offers.sweep_actions(&ladders)[&site], action, "{reason:?}");
+        }
+    }
+
+    #[test]
     fn header_ladder_requires_one_action_for_every_reader() {
         use JudgeRung::{Full, Relative, Reroot, Rooted};
         use slip_refactor::relocate::requalify::ContestTally;
