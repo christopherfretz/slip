@@ -2300,3 +2300,6 @@ int ua() { head<int> x{1}; return lib::k() + x.field; }
     assert!(check.has_line("state not_verified"), "{}", check.stdout);
     assert!(check.stdout.contains("unmappable_place"), "{}", check.stdout);
 }
+
+#[path = "zz_review_473_map.rs"]
+mod zz_review_473_map;
