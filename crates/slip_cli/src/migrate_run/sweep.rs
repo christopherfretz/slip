@@ -1120,6 +1120,44 @@ mod physical_tests {
     }
 
     #[test]
+    fn wp466_wrap_withdrawal_reopens_the_route_but_keeps_independent_pins() {
+        for independent in [false, true] {
+            let (mut p, mut table) = shared_opening();
+            table.lookups.entry(FILE.to_vec()).or_default().insert(
+                42,
+                vec![HoldRow {
+                    class: HoldClass::HDep,
+                    site: 42,
+                    holder: Some(UnitRef::Keyed(MOVING)),
+                    routes: vec![HoldRoute { found: UnitRef::Keyed(HELD), kind: RouteKind::OrdNs }],
+                }],
+            );
+            let rule = MigrateRule::parse("legacy", "acme").unwrap();
+            let cx = Some(Context { table: &table, rule: &rule });
+            let movers = BTreeSet::from([MOVING, OTHER]);
+            let mut failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
+            assert!(p.step(&failed, 1, false, &movers, cx));
+            assert_eq!(p.trials.pending.len(), 1);
+            if independent {
+                // A second refutation holds the same key on its own merits.
+                p.ladders.sites.get_mut(&site(FILE, 60, 61)).unwrap().subjects =
+                    BTreeSet::from([MOVING]);
+                let other = BTreeMap::from([(site(FILE, 60, 61), "binding")]);
+                p.step(&other, 2, false, &movers, cx);
+            }
+            assert!(p.trials.rejected_trials(&mut p.ladders, &mut failed, &mut p.pins));
+            assert!(p.trials.pending.is_empty());
+            assert_eq!(p.pins.contains(&MOVING), independent);
+            if independent {
+                assert_eq!(p.evidence[0].get("reason").unwrap().as_str(), Some("binding"));
+            } else {
+                assert!(p.step(&failed, 3, false, &movers, cx));
+                assert_eq!(p.evidence[0].get("repair").unwrap().as_str(), Some("co_location"));
+            }
+        }
+    }
+
+    #[test]
     fn wp466_tag_wrap_beats_pin_and_failure_of_both_halves_withdraws_one_trial() {
         let (mut p, table) = shared_opening();
         let rule = MigrateRule::parse("legacy", "acme").unwrap();
