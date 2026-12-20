@@ -187,7 +187,7 @@ fn make_set(
 fn make_flat_set(round: u64, files: Vec<FileRef>, edits: Vec<Edit>) -> EditSet {
     let mut set = make_set(round, files, edits, Vec::new());
     let provenance = set.edits.iter().map(|e| EditProvenance::from_edit(round, 0, e)).collect();
-    set.flat = Some(FlatSet { provenance });
+    set.flat = Some(FlatSet { cancelled: Vec::new(), provenance });
     set
 }
 
@@ -1225,3 +1225,6 @@ fn m4_property_invariant_i4_deterministic_with_shrinker() {
         "expected at least 40 valid 3-pass I4 trials, ran {three_pass_tested}"
     );
 }
+
+#[path = "flatten/wide.rs"]
+mod wide;

@@ -679,15 +679,7 @@ fn map_shard_with_reach_net(
                     }
                     continue;
                 }
-                if let Some(inputs) = &sh.inputs
-                    && let Some(bad) = loaded.not_overlaid(inputs, &read)
-                {
-                    return Err(format!(
-                        "base image {img_id}: overlay file {} was not read through the overlay",
-                        crate::image::show_path(bad)
-                    ));
-                }
-                sh.base_image = Some(img_id);
+                finish_base_map(&mut sh, img_id, &loaded, &read)?;
                 break (sh, ran);
             }
         }
@@ -738,6 +730,25 @@ fn map_shard_with_reach_net(
         });
     }
     Ok(shard)
+}
+
+/// Mark an image only after the final parse accounts for every overlay input.
+fn finish_base_map(
+    shard: &mut Shard,
+    img_id: Digest,
+    loaded: &post::Loaded<'_>,
+    read: &[post::Read],
+) -> Result<(), String> {
+    if let Some(inputs) = &shard.inputs
+        && let Some(bad) = loaded.not_overlaid(inputs, read)
+    {
+        return Err(format!(
+            "base image {img_id}: overlay file {} was not read through the overlay",
+            crate::image::show_path(bad)
+        ));
+    }
+    shard.base_image = Some(img_id);
+    Ok(())
 }
 
 /// [`BlobSink`] backed by a [`Store`] with an in-worker deduplication cache
@@ -1552,6 +1563,35 @@ mod tests {
         };
         let shard = map_observer(&observer, 2, true);
         (dir, shard)
+    }
+
+    #[test]
+    fn m4_map_refuses_an_overlay_file_read_from_disk() {
+        use super::post::{Loaded, Read};
+        use slip_model::overlay::{Content, Overlay, OverlayFile};
+        let (_dir, shard) = map_in("image-disk", &[("a.cpp", "int f();\n")], &["c++", "a.cpp"]);
+        let mut shard = shard.unwrap();
+        let inputs = shard.inputs.as_ref().unwrap();
+        let file = inputs.iter().find(|f| f.path.ends_with(b"/a.cpp")).unwrap();
+        let image = Digest([5; 32]);
+        let overlay = Overlay {
+            edits: Digest([6; 32]),
+            files: vec![OverlayFile {
+                path: file.path.clone(),
+                pre: Content { size: file.size, content: file.content },
+                post: Content { size: 9, content: super::content_digest(b"int g();\n") },
+                spans: Vec::new(),
+            }],
+            heads: Vec::new(),
+            spellings: Vec::new(),
+            spelling_roles: Vec::new(),
+            residue: Vec::new(),
+        };
+        let loaded = Loaded::new(&overlay, Digest([7; 32]));
+        let disk = vec![Read::Disk; inputs.len()];
+        let err = super::finish_base_map(&mut shard, image, &loaded, &disk).unwrap_err();
+        assert!(err.ends_with("/a.cpp was not read through the overlay"), "{err}");
+        assert!(shard.base_image.is_none());
     }
 
     fn names(shard: &slip_model::Shard) -> Vec<&str> {

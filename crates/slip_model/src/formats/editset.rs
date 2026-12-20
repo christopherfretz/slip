@@ -972,7 +972,7 @@ fn named_violation(x: &EditSet) -> Violation {
         }
     }
     if let Some(flat) = &x.flat {
-        for p in &flat.provenance {
+        for p in flat.provenance.iter().chain(&flat.cancelled) {
             for o in &p.origins {
                 name(o.file);
             }
@@ -1205,7 +1205,9 @@ fn counter_violation(counters: &[Counter]) -> Violation {
     None
 }
 
-/// Row 19: an accepted set has an edit or admitted residue, and no refusal of a subject,
+/// Row 19: an accepted non-flat set has an edit or admitted residue.
+/// F(0) and a fully cancelled flat image can be empty (§8.7).
+/// No accepted set has a refusal of a subject,
 /// `no_observer` or `rule_conflict`; a refused set has a refusal (§5.5:
 /// "with the refusals that explain it, or with `no_edit`"); a set with a
 /// `header_units` refusal is refused (G1, WP-174 I0).
@@ -1215,7 +1217,8 @@ fn state_violation(x: &EditSet) -> Violation {
     };
     let what = match x.state {
         SetState::Accepted
-            if (!x.has_edits() && x.residue.is_empty()) || x.refusals.iter().any(forces) =>
+            if (!x.is_flat() && !x.has_edits() && x.residue.is_empty())
+                || x.refusals.iter().any(forces) =>
         {
             "an edit set with no edit, or with a refusal of a subject, no_observer or \
              rule_conflict, is not refused"

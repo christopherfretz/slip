@@ -1699,17 +1699,51 @@ fn residue_readers(set: &EditSet, tracks: &[UnitTrack]) -> BTreeMap<Vec<u8>, BTr
         .collect()
 }
 
+/// F(0) has no edits or file references. Its input is the working tree.
+fn original_image(plan: Digest, transform: Digest) -> EditSet {
+    EditSet {
+        scheme: slip_model::editset::SCHEME,
+        plan,
+        transform,
+        round: 0,
+        basis: slip_model::editset::basis_id(&[]),
+        state: SetState::Accepted,
+        files: Vec::new(),
+        subjects: Vec::new(),
+        rules: Vec::new(),
+        edits: Vec::new(),
+        groups: Vec::new(),
+        changed: Vec::new(),
+        kept: Vec::new(),
+        unresolved: Vec::new(),
+        unresolved_reasons: Vec::new(),
+        refusals: Vec::new(),
+        reports: Vec::new(),
+        failures: Vec::new(),
+        unparsed: Vec::new(),
+        counters: Vec::new(),
+        instances: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
+        residue: Vec::new(),
+        flat: Some(slip_model::editset::FlatSet::default()),
+    }
+}
+
 /// Verifies Invariant I4 (`spec/edits.md` §8, M4; WP-464) on a corpus run's
 /// accepted edit set and built overlay when `--assert-flatten-i4` is set:
-/// settles `edit_set` into a flat edit set, builds its post-image over `T(0)`,
+/// composes the first pass with F(0), checks sequential apply,
 /// and checks every edited file byte for byte against the overlay's blobs.
 fn verify_corpus_flatten_i4(
     store: &Store,
     edit_set: &EditSet,
     overlay: &slip_model::Overlay,
 ) -> Result<()> {
-    let flat = slip_apply::flatten::settle_to_flat(edit_set, 1, &DiskFiles)
-        .map_err(|e| Failure::Input(format!("assert-flatten-i4: settle_to_flat failed: {e:?}")))?;
+    let base = original_image(edit_set.plan, edit_set.transform);
+    let flat = slip_apply::flatten::flatten(&base, edit_set, 1, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: flatten failed: {e:?}")))?;
+    slip_apply::flatten::assert_i4(&base, edit_set, &flat, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: {e:?}")))?;
     let flat_built = slip_apply::flatten::build_flat(&flat, &DiskFiles)
         .map_err(|e| Failure::Input(format!("assert-flatten-i4: build_flat failed: {e:?}")))?;
     let flat_blobs: BTreeMap<Digest, &[u8]> =
@@ -3367,6 +3401,64 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wp464_corpus_assertion_detects_a_different_overlay() {
+        use slip_model::overlay::{Content, OverlayFile};
+        let root = crate::case_scratch::Scratch::in_test_root_or_temp("m4-corpus")
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+        let file = root.join("a.cc");
+        fs::write(&file, b"abc").unwrap();
+        let id = content_digest(b"abc");
+        let mut set = original_image(id, id);
+        set.flat = None;
+        set.files.push(slip_model::FileRef {
+            path: file.as_os_str().as_bytes().to_vec(),
+            size: 3,
+            content: id,
+        });
+        set.edits.push(slip_model::editset::Edit {
+            file: 0,
+            lo: 1,
+            hi: 2,
+            pieces: vec![slip_model::edits::Piece::Literal(b"x".to_vec())],
+            subjects: Vec::new(),
+            tiers: slip_model::edits::tiers::T0,
+            macro_site: None,
+            notes: Vec::new(),
+            observers: 1,
+            votes: 1,
+            first: vec![id],
+        });
+        let bytes = Content { size: 3, content: id };
+        let mut overlay = slip_model::Overlay {
+            edits: id,
+            files: vec![OverlayFile {
+                path: file.as_os_str().as_bytes().to_vec(),
+                pre: bytes,
+                post: bytes,
+                spans: Vec::new(),
+            }],
+            spellings: Vec::new(),
+            heads: Vec::new(),
+            spelling_roles: Vec::new(),
+            residue: Vec::new(),
+        };
+        overlay.files[0].post.content = store.publish_blob(b"axc").unwrap();
+        verify_corpus_flatten_i4(&store, &set, &overlay).unwrap();
+        overlay.files[0].post.content = store.publish_blob(b"abc").unwrap();
+        let Err(Failure::Input(reason)) = verify_corpus_flatten_i4(&store, &set, &overlay) else {
+            panic!("different image passed I4");
+        };
+        assert!(
+            reason.contains("assert-flatten-i4: I4 violated")
+                && reason.contains("first diff at byte 1"),
+            "{reason}"
+        );
+    }
 
     fn track() -> UnitTrack {
         UnitTrack {

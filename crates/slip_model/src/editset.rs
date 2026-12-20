@@ -530,6 +530,10 @@ pub struct FlatSet {
     /// Provenance of each edit in `EditSet::edits`, in parallel
     /// (`provenance.len() == edits.len()`).
     pub provenance: Vec<EditProvenance>,
+    /// Fully cancelled sites, in composition order. Each records the
+    /// original contributors and the later pass that removed their bytes.
+    /// History only, with no live landing, obligation or insertion count.
+    pub cancelled: Vec<EditProvenance>,
 }
 /// The edit set (§6).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -638,14 +642,18 @@ impl EditSet {
     }
 
     /// Number of insertion edits in this set: unsettled `insertions.edits`
-    /// plus settled insertion origins recorded in flat provenance.
+    /// plus distinct settled insertion origins across all destinations.
     pub fn insertion_count(&self) -> usize {
         let settled = self.flat.as_ref().map_or(0, |f| {
             f.provenance
                 .iter()
                 .flat_map(|p| p.origins.iter())
-                .filter(|o| o.insertion.is_some())
-                .count()
+                // Inline placement is a property of the destination.
+                .filter_map(|o| {
+                    o.insertion.map(|i| (o.pass, o.file, o.rung, i.at, i.side, i.rank, i.token))
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
         });
         self.insertions.edits.len() + settled
     }

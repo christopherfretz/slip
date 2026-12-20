@@ -282,7 +282,7 @@ fn m4_edts_flat_section_5_round_trip_and_uncapped_provenance() {
     let set = minimal_accepted_set(
         vec![file_ref(b"/s/a.cc", 20)],
         vec![e],
-        Some(FlatSet { provenance: vec![prov] }),
+        Some(FlatSet { cancelled: Vec::new(), provenance: vec![prov] }),
     );
     let bytes = set.to_bytes();
     let r = Reader::open(&bytes, *b"EDTS", 6).unwrap();
@@ -323,7 +323,10 @@ fn m4_cond1_non_flat_rejects_zero_width_and_omits_section_5() {
     let flat_valid = minimal_accepted_set(
         vec![file_ref(b"/s/a.cc", 20)],
         vec![zw.clone()],
-        Some(FlatSet { provenance: vec![EditProvenance::from_edit(1, 0, &zw)] }),
+        Some(FlatSet {
+            cancelled: Vec::new(),
+            provenance: vec![EditProvenance::from_edit(1, 0, &zw)],
+        }),
     );
     let flat_bytes = flat_valid.to_bytes();
     let fr = Reader::open(&flat_bytes, *b"EDTS", 6).unwrap();
@@ -349,7 +352,10 @@ fn m4_flat_geometry_and_provenance_invariants_enforced() {
     let bad = minimal_accepted_set(
         f.clone(),
         vec![empty_zw.clone()],
-        Some(FlatSet { provenance: vec![EditProvenance::from_edit(1, 0, &empty_zw)] }),
+        Some(FlatSet {
+            cancelled: Vec::new(),
+            provenance: vec![EditProvenance::from_edit(1, 0, &empty_zw)],
+        }),
     );
     assert!(bad.validate().is_err());
 
@@ -360,6 +366,7 @@ fn m4_flat_geometry_and_provenance_invariants_enforced() {
         f.clone(),
         vec![rep_before.clone(), zw.clone()],
         Some(FlatSet {
+            cancelled: Vec::new(),
             provenance: vec![
                 EditProvenance::from_edit(1, 0, &rep_before),
                 EditProvenance::from_edit(1, 0, &zw),
@@ -374,6 +381,7 @@ fn m4_flat_geometry_and_provenance_invariants_enforced() {
         f.clone(),
         vec![zw.clone(), rep_after.clone()],
         Some(FlatSet {
+            cancelled: Vec::new(),
             provenance: vec![
                 EditProvenance::from_edit(1, 0, &zw),
                 EditProvenance::from_edit(1, 0, &rep_after),
@@ -386,7 +394,7 @@ fn m4_flat_geometry_and_provenance_invariants_enforced() {
     let bad = minimal_accepted_set(
         f.clone(),
         vec![rep_before.clone()],
-        Some(FlatSet { provenance: Vec::new() }),
+        Some(FlatSet { cancelled: Vec::new(), provenance: Vec::new() }),
     );
     assert!(bad.validate().is_err());
 
@@ -396,7 +404,7 @@ fn m4_flat_geometry_and_provenance_invariants_enforced() {
     let bad = minimal_accepted_set(
         f.clone(),
         vec![rep_before.clone()],
-        Some(FlatSet { provenance: vec![bad_prov] }),
+        Some(FlatSet { cancelled: Vec::new(), provenance: vec![bad_prov] }),
     );
     assert!(bad.validate().is_err());
 
@@ -406,7 +414,10 @@ fn m4_flat_geometry_and_provenance_invariants_enforced() {
     let ok_empty = minimal_accepted_set(
         empty_file,
         vec![zw0.clone()],
-        Some(FlatSet { provenance: vec![EditProvenance::from_edit(1, 0, &zw0)] }),
+        Some(FlatSet {
+            cancelled: Vec::new(),
+            provenance: vec![EditProvenance::from_edit(1, 0, &zw0)],
+        }),
     );
     assert!(ok_empty.validate().is_ok());
     assert_eq!(EditSet::from_bytes(&ok_empty.to_bytes()).unwrap(), ok_empty);

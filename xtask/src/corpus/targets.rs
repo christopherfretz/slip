@@ -44,7 +44,7 @@ pub const USAGE: &str = "\
 usage: cargo xtask corpus target list
        cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep] [-j <n>]
                [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
-               [--test-timeout <seconds>] [--fresh-baseline]
+               [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
        cargo xtask corpus target sweep --tier <tier> [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--history-dir <dir>] [--test-timeout <seconds>]
        cargo xtask corpus target plot [--history-dir <dir>]";
@@ -865,6 +865,7 @@ pub fn render_list(targets: &[Target]) -> String {
 pub struct RunOptions {
     pub target: String,
     pub plan_only: bool,
+    pub assert_flatten_i4: bool,
     pub no_tests: bool,
     pub keep: bool,
     pub jobs: Option<usize>,
@@ -898,6 +899,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
     while let Some(arg) = it.next() {
         let mut value = || it.next().cloned().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
+            "--assert-flatten-i4" if !o.assert_flatten_i4 => o.assert_flatten_i4 = true,
             "--plan-only" if !o.plan_only => o.plan_only = true,
             "--no-tests" if !o.no_tests => o.no_tests = true,
             "--keep" if !o.keep => o.keep = true,
@@ -916,8 +918,16 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
                 o.test_timeout = Some(Duration::from_secs(positive(arg, &value()?)?));
             }
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
-            "--plan-only" | "--no-tests" | "--keep" | "-j" | "--slip" | "--verify-timeout"
-            | "--history-dir" | "--test-timeout" | "--fresh-baseline" => {
+            "--plan-only"
+            | "--no-tests"
+            | "--keep"
+            | "-j"
+            | "--slip"
+            | "--verify-timeout"
+            | "--history-dir"
+            | "--test-timeout"
+            | "--fresh-baseline"
+            | "--assert-flatten-i4" => {
                 return Err(format!("{arg} given twice"));
             }
             a if a.starts_with('-') => return Err(format!("unknown option {a}")),
@@ -1066,7 +1076,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         unobserved: paths(&t.unobserved),
         only: t.only.clone(),
         closed_world: t.corpus == "llvm" && t.excluded.is_empty(),
-        assert_flatten_i4: false,
+        assert_flatten_i4: o.assert_flatten_i4,
         max_rounds: o.max_rounds.unwrap_or(t.max_rounds),
         residue_budget: t.residue_budget,
         jobs: o.jobs.or_else(|| t.jobs.and_then(|j| usize::try_from(j).ok())),
@@ -2589,6 +2599,20 @@ state = \"planned\"
                 String::from_utf8_lossy(bad)
             );
         }
+    }
+
+    #[test]
+    fn wp464_target_run_forwards_the_flatten_assertion() {
+        let targets = parse(&registry("")).unwrap();
+        let t = target(&targets, "root");
+        let mut args = vec!["root".to_owned()];
+        let options =
+            |a: &[String]| migrate_options(Path::new("/repo"), t, &parse_run_args(a).unwrap());
+        assert!(!options(&args).assert_flatten_i4);
+        args.push("--assert-flatten-i4".to_owned());
+        assert!(options(&args).assert_flatten_i4);
+        args.push("--assert-flatten-i4".to_owned());
+        assert!(parse_run_args(&args).unwrap_err().contains("given twice"));
     }
 
     #[test]

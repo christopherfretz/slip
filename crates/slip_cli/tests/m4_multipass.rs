@@ -381,6 +381,19 @@ fn m4_downstream_stringized_argument_acceptance_on_two_pass_flat_set() {
 // ---------------------------------------------------------------------------
 // 3. Condition 4: flat insertion readers (`guard::refuses_set`, refusal counts)
 
+fn check_carried_count(set: &EditSet) {
+    // A second destination carries the very same insertion.
+    let mut carried = set.clone();
+    let mut destination = carried.edits[0].clone();
+    destination.lo = 4;
+    destination.hi = 5;
+    carried.edits.push(destination);
+    let provenance = &mut carried.flat.as_mut().unwrap().provenance;
+    provenance.push(provenance[0].clone());
+    assert_eq!(carried.insertion_count(), 1);
+    assert_eq!(count_edit_set_refusals(&carried).wraps, 1);
+}
+
 #[test]
 fn m4_cond4_flat_insertions_readers_guard_and_counts() {
     let tree = MiniTree::new("cond4-readers", &[("a.cpp", "int f() { return 0; }\n")], &["a.cpp"]);
@@ -448,7 +461,7 @@ fn m4_cond4_flat_insertions_readers_guard_and_counts() {
         insertions: SetInsertions::default(),
         pins: Vec::new(),
         residue: Vec::new(),
-        flat: Some(FlatSet { provenance: vec![prov] }),
+        flat: Some(FlatSet { cancelled: Vec::new(), provenance: vec![prov] }),
     };
     assert!(flat_with_ins.insertions.edits.is_empty());
     assert!(flat_with_ins.has_insertions());
@@ -459,6 +472,7 @@ fn m4_cond4_flat_insertions_readers_guard_and_counts() {
     );
     let counts = count_edit_set_refusals(&flat_with_ins);
     assert_eq!(counts.wraps, 1);
+    check_carried_count(&flat_with_ins);
 
     // Control: flat set with ONLY a replace edit -> guard G1 does NOT refuse,
     // wraps count is 0.
@@ -476,7 +490,10 @@ fn m4_cond4_flat_insertions_readers_guard_and_counts() {
         first: vec![tree.plan.observers[0].id],
     };
     let mut flat_no_ins = flat_with_ins;
-    flat_no_ins.flat = Some(FlatSet { provenance: vec![EditProvenance::from_edit(1, 0, &rep)] });
+    flat_no_ins.flat = Some(FlatSet {
+        cancelled: Vec::new(),
+        provenance: vec![EditProvenance::from_edit(1, 0, &rep)],
+    });
     flat_no_ins.edits = vec![rep];
     assert!(!flat_no_ins.has_insertions());
     assert!(guard::refuses_set(&mod_plan, &flat_no_ins).is_none());
@@ -511,4 +528,18 @@ fn m4_cond1_one_pass_run_omits_m4_sections_and_matches_flat_build() {
     let flat = settle_to_flat(&es1, 1, &Disk).unwrap();
     let built_flat = build_flat(&flat, &Disk).unwrap();
     assert_eq!(built_raw.blobs, built_flat.blobs);
+}
+
+#[test]
+fn m4_map_refuses_image_stored_under_wrong_id() {
+    let tree = MiniTree::new("wrong-id", &[("a.cpp", "int f() { return 0; }\n")], &["a.cpp"]);
+    let (set, _, _, declared) = tree.map_and_reduce(1, "f", "mid_fn", None);
+    let flat = settle_to_flat(&set, 1, &Disk).unwrap();
+    let (actual, _, _) = tree.publish_flat_image(1, &flat, declared, None);
+    let wrong = Digest([0x73; 32]);
+    let path = tree.store.object_path(Object::Image, &wrong);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::copy(tree.store.object_path(Object::Image, &actual), path).unwrap();
+    let err = tree.map_job(&tree.plan.observers[0], 2, None, Some(wrong)).unwrap_err();
+    assert!(err.contains(&format!("has the content id {actual}, not {wrong}")), "{err}");
 }

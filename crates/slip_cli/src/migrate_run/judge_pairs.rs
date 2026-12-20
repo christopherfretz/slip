@@ -306,7 +306,7 @@ mod tests {
             insertions: SetInsertions::default(),
             pins: vec![],
             residue: vec![],
-            flat: Some(FlatSet { provenance: vec![prov_single] }),
+            flat: Some(FlatSet { cancelled: Vec::new(), provenance: vec![prov_single] }),
         };
         let overlay = Overlay {
             edits: OTHER,

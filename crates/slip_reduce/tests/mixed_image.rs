@@ -79,3 +79,20 @@ fn m4_reduce_accepts_homogeneous_base_image_and_emits_non_flat() {
     assert!(reduced.edits.flat.is_none(), "reduce never emits a flat EditSet (Condition 1)");
     assert_eq!(reduced.edits.edits.len(), 1);
 }
+
+#[test]
+fn m4_mixed_image_basis_across_runs_is_refused() {
+    let mk = |i: usize, img: u8| {
+        let mut s = ShardB::new(i)
+            .seed(d(1))
+            .claim(replace(A, 0, 1, vec![lit("x")]).subjects(&[d(1)]))
+            .build();
+        s.base_image = Some(d(img));
+        s
+    };
+    let store = Store::new(vec![mk(0, 0x11), mk(1, 0x11), mk(2, 0x22)]);
+    let mut o = options("m4_mixed_runs");
+    o.fan_in = 2;
+    let msg = input_error(slip_reduce::reduce(&script(), REQUEST, PLAN, 0, &store, &o));
+    assert!(msg.contains("mixed-image basis"), "{msg}");
+}

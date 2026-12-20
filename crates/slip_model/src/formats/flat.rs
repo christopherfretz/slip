@@ -21,6 +21,7 @@ pub(super) const ID: u64 = 5;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Loc {
     Section,
+    Cancelled(usize),
     Entry(usize),
     Origin(usize, usize),
     Subjects(usize),
@@ -34,6 +35,7 @@ impl Loc {
         const S: &str = "sections.flat";
         match self {
             Loc::Section => S.to_owned(),
+            Loc::Cancelled(i) => format!("{S}.cancelled[{i}]"),
             Loc::Entry(i) => format!("{S}.provenance[{i}]"),
             Loc::Origin(i, j) => format!("{S}.provenance[{i}].origins[{j}]"),
             Loc::Subjects(i) => format!("{S}.provenance[{i}].subjects"),
@@ -63,7 +65,7 @@ struct EntryOffsets {
 impl Offsets {
     pub(super) fn of(&self, l: Loc) -> usize {
         match l {
-            Loc::Section => self.section,
+            Loc::Section | Loc::Cancelled(_) => self.section,
             Loc::Entry(i) => self.entries[i].start,
             Loc::Origin(i, j) => self.entries[i].origin[j],
             Loc::Subjects(i) => self.entries[i].subjects,
@@ -85,71 +87,78 @@ pub(super) fn violation(x: &EditSet) -> Option<(Loc, &'static str)> {
     if flat.provenance.len() != x.edits.len() {
         return Some((Loc::Section, "flat provenance length does not match the number of edits"));
     }
-    for (i, p) in flat.provenance.iter().enumerate() {
-        if p.origins.is_empty() {
-            return Some((Loc::Entry(i), "a flat edit has no provenance origin"));
+    for (i, p) in flat.cancelled.iter().enumerate() {
+        if p.origins.first().map(|o| o.pass) == p.origins.last().map(|o| o.pass) {
+            return Some((Loc::Cancelled(i), "a cancellation needs an earlier and a later pass"));
         }
-        if let Some(j) = ascending(&p.origins) {
-            return Some((Loc::Origin(i, j), "provenance origins are not strictly ascending"));
+        if let Some((_, reason)) = row_violation(x, i, p) {
+            return Some((Loc::Cancelled(i), reason));
         }
-        for (j, o) in p.origins.iter().enumerate() {
-            if o.pass == 0 {
-                return Some((Loc::Origin(i, j), "provenance pass is 0"));
-            }
-            if usize::try_from(o.file).ok().is_none_or(|f| f >= x.files.len()) {
+    }
+    flat.provenance.iter().enumerate().find_map(|(i, p)| row_violation(x, i, p))
+}
+
+fn row_violation(x: &EditSet, i: usize, p: &EditProvenance) -> Option<(Loc, &'static str)> {
+    if p.origins.is_empty() {
+        return Some((Loc::Entry(i), "a flat edit has no provenance origin"));
+    }
+    if let Some(j) = ascending(&p.origins) {
+        return Some((Loc::Origin(i, j), "provenance origins are not strictly ascending"));
+    }
+    for (j, o) in p.origins.iter().enumerate() {
+        if o.pass == 0 {
+            return Some((Loc::Origin(i, j), "provenance pass is 0"));
+        }
+        if usize::try_from(o.file).ok().is_none_or(|f| f >= x.files.len()) {
+            return Some((Loc::Origin(i, j), "provenance origin file is not an index of files"));
+        }
+        if o.lo > o.hi {
+            return Some((Loc::Origin(i, j), "provenance origin range is inverted"));
+        }
+        if let Some(ins) = o.insertion {
+            if o.lo != o.hi || o.lo != ins.at {
                 return Some((
                     Loc::Origin(i, j),
-                    "provenance origin file is not an index of files",
+                    "an insertion provenance origin's range does not equal its insertion offset",
                 ));
             }
-            if o.lo > o.hi {
-                return Some((Loc::Origin(i, j), "provenance origin range is inverted"));
+            if ins.token.lo >= ins.token.hi {
+                return Some((
+                    Loc::Origin(i, j),
+                    "an insertion provenance origin's bound token is empty",
+                ));
             }
-            if let Some(ins) = o.insertion {
-                if o.lo != o.hi || o.lo != ins.at {
+            match ins.side {
+                Side::Before if ins.at > ins.token.lo => {
                     return Some((
                         Loc::Origin(i, j),
-                        "an insertion provenance origin's range does not equal its insertion offset",
+                        "a before insertion provenance origin's offset is past its bound token",
                     ));
                 }
-                if ins.token.lo >= ins.token.hi {
+                Side::After if ins.token.hi > ins.at => {
                     return Some((
                         Loc::Origin(i, j),
-                        "an insertion provenance origin's bound token is empty",
+                        "an after insertion provenance origin's offset is before its bound token",
                     ));
                 }
-                match ins.side {
-                    Side::Before if ins.at > ins.token.lo => {
-                        return Some((
-                            Loc::Origin(i, j),
-                            "a before insertion provenance origin's offset is past its bound token",
-                        ));
-                    }
-                    Side::After if ins.token.hi > ins.at => {
-                        return Some((
-                            Loc::Origin(i, j),
-                            "an after insertion provenance origin's offset is before its bound token",
-                        ));
-                    }
-                    _ => {}
-                }
+                _ => {}
             }
         }
-        if ascending(&p.subjects).is_some() {
-            return Some((Loc::Subjects(i), "provenance subjects are not strictly ascending"));
-        }
-        if p.tiers == 0 || (p.tiers & !tiers::ALL) != 0 {
-            return Some((Loc::Tiers(i), "provenance tiers is 0 or has a bit above 4 set"));
-        }
-        if ascending(&p.macro_sites).is_some() {
-            return Some((Loc::MacroSites(i), "provenance macro_sites are not strictly ascending"));
-        }
-        if p.tiers == tiers::T0 && !p.macro_sites.is_empty() {
-            return Some((Loc::Tiers(i), "provenance of tier 0 alone has a macro site"));
-        }
-        if ascending(&p.notes).is_some() {
-            return Some((Loc::Notes(i), "provenance notes are not strictly ascending"));
-        }
+    }
+    if ascending(&p.subjects).is_some() {
+        return Some((Loc::Subjects(i), "provenance subjects are not strictly ascending"));
+    }
+    if p.tiers == 0 || (p.tiers & !tiers::ALL) != 0 {
+        return Some((Loc::Tiers(i), "provenance tiers is 0 or has a bit above 4 set"));
+    }
+    if ascending(&p.macro_sites).is_some() {
+        return Some((Loc::MacroSites(i), "provenance macro_sites are not strictly ascending"));
+    }
+    if p.tiers == tiers::T0 && !p.macro_sites.is_empty() {
+        return Some((Loc::Tiers(i), "provenance of tier 0 alone has a macro site"));
+    }
+    if ascending(&p.notes).is_some() {
+        return Some((Loc::Notes(i), "provenance notes are not strictly ascending"));
     }
     None
 }
@@ -180,8 +189,15 @@ fn dec_insertion_origin(d: &mut Decoder<'_>) -> Result<InsertionOrigin> {
 }
 
 pub(super) fn encode(e: &mut Encoder, flat: &FlatSet) {
-    e.count(flat.provenance.len());
-    for p in &flat.provenance {
+    encode_rows(e, &flat.provenance);
+    if !flat.cancelled.is_empty() {
+        encode_rows(e, &flat.cancelled);
+    }
+}
+
+fn encode_rows(e: &mut Encoder, rows: &[EditProvenance]) {
+    e.count(rows.len());
+    for p in rows {
         e.count(p.origins.len());
         for o in &p.origins {
             e.uv(o.pass).uv(o.file).uv(o.lo).uv(o.hi).uv(o.rung);
@@ -205,7 +221,22 @@ pub(super) fn encode(e: &mut Encoder, flat: &FlatSet) {
 
 pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FlatSet, Offsets)> {
     let mut o = Offsets { section: d.offset(), entries: Vec::new() };
-    let provenance = dec_list(d, None, |d| {
+    let provenance = decode_rows(d, &mut o)?;
+    let cancelled = if d.remaining() == 0 {
+        Vec::new()
+    } else {
+        let at = d.offset();
+        let entries = decode_rows(d, &mut o)?;
+        if entries.is_empty() {
+            return Err(super::common::malformed(at, "empty trailing cancelled list"));
+        }
+        entries
+    };
+    Ok((FlatSet { provenance, cancelled }, o))
+}
+
+fn decode_rows(d: &mut Decoder<'_>, o: &mut Offsets) -> Result<Vec<EditProvenance>> {
+    dec_list(d, None, |d| {
         let mut eo = EntryOffsets { start: d.offset(), ..EntryOffsets::default() };
         let origins = dec_list(d, Some(&mut eo.origin), |d| {
             let pass = d.uv()?;
@@ -228,8 +259,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FlatSet, Offsets)> {
         let notes = dec_list(d, None, |d| Ok(d.bytes()?.to_vec()))?;
         o.entries.push(eo);
         Ok(EditProvenance { origins, subjects, tiers, macro_sites, notes })
-    })?;
-    Ok((FlatSet { provenance }, o))
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -241,9 +271,16 @@ const PROV_FIELDS: [&str; 5] = ["origins", "subjects", "tiers", "macro_sites", "
 const MACRO_FIELDS: [&str; 2] = ["name_start", "name"];
 
 pub(super) fn render(flat: &FlatSet) -> Value {
-    let provenance = Value::Array(
-        flat.provenance
-            .iter()
+    let mut fields = vec![("provenance", render_rows(&flat.provenance))];
+    if !flat.cancelled.is_empty() {
+        fields.push(("cancelled", render_rows(&flat.cancelled)));
+    }
+    object(fields)
+}
+
+fn render_rows(rows: &[EditProvenance]) -> Value {
+    Value::Array(
+        rows.iter()
             .map(|p| {
                 let origins = Value::Array(
                     p.origins
@@ -287,13 +324,26 @@ pub(super) fn render(flat: &FlatSet) -> Value {
                 )
             })
             .collect(),
-    );
-    object(vec![("provenance", provenance)])
+    )
 }
 
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FlatSet> {
-    let [provenance] = read_record(v, at, ["provenance"])?;
-    let provenance = read_list(provenance, &at.key("provenance"), |v, at| {
+    let (provenance, cancelled) = if v.get("cancelled").is_some() {
+        let [active, history] = read_record(v, at, ["provenance", "cancelled"])?;
+        let rows = read_rows(history, &at.key("cancelled"))?;
+        if rows.is_empty() {
+            return Err(at.key("cancelled").error("empty cancelled list must be omitted"));
+        }
+        (active, rows)
+    } else {
+        let [active] = read_record(v, at, ["provenance"])?;
+        (active, Vec::new())
+    };
+    Ok(FlatSet { provenance: read_rows(provenance, &at.key("provenance"))?, cancelled })
+}
+
+fn read_rows(v: &Value, at: &At<'_>) -> JResult<Vec<EditProvenance>> {
+    read_list(v, at, |v, at| {
         let [origins, subjects, tiers, macro_sites, notes] = read_record(v, at, PROV_FIELDS)?;
         let origins = read_list(origins, &at.key("origins"), |v, at| {
             let [pass, file, lo, hi, rung, insertion] = read_record(v, at, ORIGIN_FIELDS)?;
@@ -327,6 +377,5 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FlatSet> {
         })?;
         let notes = read_list(notes, &at.key("notes"), read_bytes)?;
         Ok(EditProvenance { origins, subjects, tiers, macro_sites, notes })
-    })?;
-    Ok(FlatSet { provenance })
+    })
 }
