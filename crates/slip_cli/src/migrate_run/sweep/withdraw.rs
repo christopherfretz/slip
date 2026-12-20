@@ -60,8 +60,17 @@ impl Withdrawal {
     }
 }
 
+/// Refuted slots are attributed even when their candidate-only obligation
+/// does not make any one observer a publication rejection.
+#[derive(Default)]
+pub(super) struct Refuted {
+    pub(super) keys: BTreeSet<Digest>,
+    pub(super) readers: BTreeSet<Digest>,
+}
+
 impl Projection {
-    /// Only a definite rejection freezes a reader. First withdraw its
+    /// Withdraw a refuted binding's live targets before freezing its readers.
+    /// A definite rejection or an unrepairable slot first withdraws a reader's
     /// unvouched files. A reader that still fails may have been broken by
     /// a shared file. In that case include shared writes and check again.
     pub(super) fn withdraw(
@@ -71,12 +80,30 @@ impl Projection {
         table: &Physical,
         movers: &BTreeSet<Digest>,
         plan_round: u64,
+        mut slots: Refuted,
     ) -> bool {
-        if verdict.rejected.is_empty() {
+        // Prefer the existing reader withdrawal when there is a definite
+        // rejection. Recheck any other slot against the resulting image.
+        if !verdict.rejected.is_empty() {
+            slots = Refuted::default();
+        }
+        slots.keys.retain(|key| {
+            movers.contains(key)
+                && !self.pins.contains(key)
+                && !self.withdrawal.entities.contains(key)
+        });
+        if !slots.keys.is_empty()
+            && self.remove_writes(&BTreeMap::new(), table, movers, verdict, slots.keys)
+        {
+            return true;
+        }
+        let mut rejected = slots.readers;
+        rejected.extend(verdict.rejected.keys());
+        if rejected.is_empty() {
             return false;
         }
         let mut repeated = BTreeSet::new();
-        for track in tracks.iter().filter(|t| verdict.rejected.contains_key(&t.observer)) {
+        for track in tracks.iter().filter(|t| rejected.contains(&t.observer)) {
             if self.withdrawal.readers.contains_key(&track.observer) {
                 repeated.insert(track.observer);
             }
@@ -99,14 +126,14 @@ impl Projection {
             .collect();
         let mut files = BTreeMap::<&[u8], BTreeSet<Digest>>::new();
         for shared in [false, true] {
-            for t in tracks.iter().filter(|t| verdict.rejected.contains_key(&t.observer)) {
+            for t in tracks.iter().filter(|t| rejected.contains(&t.observer)) {
                 for f in &t.inputs {
                     if shared || repeated.contains(&t.observer) || !vouched.contains(f) {
                         files.entry(f).or_default().insert(t.observer);
                     }
                 }
             }
-            if self.remove_writes(&files, table, movers, verdict) {
+            if self.remove_writes(&files, table, movers, verdict, BTreeSet::new()) {
                 return true;
             }
         }
@@ -119,8 +146,8 @@ impl Projection {
         table: &Physical,
         movers: &BTreeSet<Digest>,
         verdict: &publication::Verdict,
+        mut roots: BTreeSet<Digest>,
     ) -> bool {
-        let mut roots = BTreeSet::new();
         let mut removed = BTreeSet::new();
         let mut affected = BTreeSet::new();
         for &file in files.keys() {
@@ -190,7 +217,10 @@ impl Projection {
         }
         self.withdrawal.events.push(json_obj(vec![
             ("verify_round", json_u64(verdict.verify_round)),
-            ("readers", ids(verdict.rejected.keys().copied())),
+            (
+                "readers",
+                ids(files.values().flatten().copied().collect::<BTreeSet<_>>().into_iter()),
+            ),
             ("entities", ids(keys.iter().copied())),
             ("writes", json_u64(removed.len() as u64)),
             (
@@ -237,14 +267,14 @@ mod tests {
         let movers = BTreeSet::from([a, b, c]);
         let files = BTreeMap::from([(b"/x".as_slice(), BTreeSet::new())]);
         let verdict = publication::Verdict::default();
-        assert!(p.remove_writes(&files, &table, &movers, &verdict));
+        assert!(p.remove_writes(&files, &table, &movers, &verdict, BTreeSet::new()));
         assert_eq!(p.withdrawal.entities, BTreeSet::from([a, b]));
         assert!(p.pins.is_empty());
         for at in [left, right, dependent, reference] {
             assert_eq!(p.ladders.sites[&at].number(), 0);
         }
         assert_eq!(p.ladders.sites[&survivor].number(), 1);
-        assert!(!p.remove_writes(&files, &table, &movers, &verdict));
+        assert!(!p.remove_writes(&files, &table, &movers, &verdict, BTreeSet::new()));
         assert_eq!(p.withdrawal.events.len(), 1);
     }
 }

@@ -415,6 +415,22 @@ impl Report {
         out
     }
 
+    /// Actual bindings of refuted spelling slots by obligation and reader.
+    /// These are the scoped answers used by the migration site comparison.
+    pub fn migration_refuted_bindings(&self) -> BTreeMap<u64, BTreeMap<Digest, Digest>> {
+        let mut bindings = BTreeMap::<_, BTreeMap<_, _>>::new();
+        for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
+            if let Some(spellings) = &row.spellings {
+                for failed in &spellings.failed {
+                    if let Some(found) = failed.found {
+                        bindings.entry(failed.index).or_default().insert(row.id, found);
+                    }
+                }
+            }
+        }
+        bindings
+    }
+
     /// Readers bound to this file in the recorded post-image.
     pub fn migration_file_readers(&self, path: &[u8]) -> impl Iterator<Item = Digest> + '_ {
         let file = self.overlay.as_ref().and_then(|overlay| {

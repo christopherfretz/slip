@@ -362,14 +362,16 @@ impl Projection {
         mut self,
         basis: &Basis<'_>,
         first_id: Digest,
-        offers: &Offers,
+        offers: &mut Offers,
+        rule: &slip_model::migrate::MigrateRule,
         movers: &[Digest],
         table: &slip_reduce::fold::Physical,
         declare: impl Fn(&BTreeSet<Digest>) -> Result<Declared>,
         driver: &mut Driver,
         err: &mut dyn Write,
     ) -> Result<ResultOfPass> {
-        let movers = movers.iter().copied().collect();
+        let movers: BTreeSet<_> = movers.iter().copied().collect();
+        let mut previous_stays = BTreeSet::new();
         let mut counts = Counts { joined: self.ladders.sites.len() as u64, ..Counts::default() };
         let mut winner = None;
         let mut gate = None;
@@ -419,6 +421,31 @@ impl Projection {
                 stop = "pass_abandoned";
                 break;
             }
+            let stays = self.pins.union(&self.withdrawal.entities).copied().collect();
+            let applied = if unchanged { &movers } else { &stays };
+            if applied != &previous_stays {
+                let delta: BTreeSet<_> =
+                    applied.symmetric_difference(&previous_stays).copied().collect();
+                let affected = basis
+                    .tracks
+                    .iter()
+                    .filter(|t| {
+                        t.inputs.iter().any(|path| {
+                            table
+                                .declarations
+                                .get(path)
+                                .is_some_and(|keys| !keys.is_disjoint(&delta))
+                        })
+                    })
+                    .map(|t| t.observer)
+                    .collect();
+                let live = movers.difference(applied).copied().collect();
+                if !offers.recheck_definitions(basis, rule, &live, &affected)? {
+                    stop = "pass_abandoned";
+                    break;
+                }
+                previous_stays.clone_from(applied);
+            }
             let actions = offers.sweep_actions(&self.ladders);
             let choices = offers.sweep_choices(&actions);
             let mut kept = kept_spellings(&set, basis.retained.clone())?;
@@ -452,8 +479,7 @@ impl Projection {
             // EDTS NoEdit is an identity image. The judge and the emitted
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
-            let stays = self.pins.union(&self.withdrawal.entities).copied().collect();
-            let declared = declare(if unchanged { &movers } else { &stays })?;
+            let declared = declare(applied)?;
             let declared_id =
                 basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
             let round = if recheck {
@@ -476,11 +502,23 @@ impl Projection {
             )?;
             let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
             let mut failures = BTreeMap::new();
+            let mut refuted = withdraw::Refuted::default();
             self.checked_slots.clear();
-            for (at, answer) in choices.keys().zip(&checked.sites) {
+            let bindings = report.migration_refuted_bindings();
+            for ((at, candidate), answer) in choices.keys().zip(&sites).zip(&checked.sites) {
                 self.checked_slots.insert(at.physical(), *answer);
                 if *answer == SiteAnswer::Refuted {
                     failures.insert(at.physical(), "binding");
+                    // A slot can refute the image without a direct unit
+                    // mismatch. Its actual target can itself be a mover.
+                    if let Some(slots) = &candidate.ordinary {
+                        for index in slots.indices.keys() {
+                            if let Some(found) = bindings.get(&(*index as u64)) {
+                                refuted.keys.extend(found.values());
+                                refuted.readers.extend(found.keys());
+                            }
+                        }
+                    }
                 }
             }
             self.attribute(&verdict, &overlay, &mut failures);
@@ -535,7 +573,7 @@ impl Projection {
                 }
             }
             // A subset never inherits the old verdict, even in unshared files.
-            if !self.withdraw(basis.tracks, decision, table, &movers, basis.round) {
+            if !self.withdraw(basis.tracks, decision, table, &movers, basis.round, refuted) {
                 break;
             }
         }

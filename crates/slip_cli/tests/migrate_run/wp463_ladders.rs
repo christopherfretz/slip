@@ -426,3 +426,51 @@ fn wp463_unit_order_and_parallelism_preserve_the_judged_image() {
     };
     assert_eq!(run("1", &["a.cpp", "b.cpp"]), run("2", &["b.cpp", "a.cpp"]));
 }
+
+#[test]
+fn wp463_withdrawal_refreshes_the_definition_set_of_a_kept_call() {
+    let root = test_root("wp463-staying-overloads");
+    let source = r#"
+namespace legacy { inline int f(){return 1;} }
+namespace legacy {
+template<class T> int pick(T t) { return int(t); }
+int pick(int t) { return t; }
+}
+template<class T> int call(T t) { return legacy::pick(t); }
+#include "shared.h"
+int bad() { return use() + call(0); }
+"#;
+    let good = r#"
+namespace other { namespace legacy { inline int f(){return 2;} }
+#include "shared.h"
+}
+namespace legacy { int unrelated() {return 3;} }
+int bad();
+int main(){return bad()+other::use()-legacy::unrelated();}
+"#;
+    let summary = run_with_options(
+        &root,
+        "1",
+        source,
+        "",
+        &[("shared.h", "inline int use(){return legacy::f();}\n"), ("good.cpp", good)],
+        &["--site-ladders"],
+    );
+    let report = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{report:?}");
+    let withdrawn = report.get("withdrawal").unwrap();
+    let [check] = rows(withdrawn, "recheck_rounds") else { panic!("{withdrawn:?}") };
+    assert_eq!(
+        rows(&summary, "rounds")[0].get("publication").unwrap().get("verify_round"),
+        Some(check)
+    );
+    let at = source.find("legacy::pick(t)").unwrap();
+    let call = rows(report, "sites").iter().find(|s| get_u64(s, "lo") == Some(at as u64)).unwrap();
+    assert_eq!(get_str(call, "comparison"), Some("confirmed"), "{call:?}");
+    assert_eq!(get_u64(call, "rung"), Some(0));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { int unrelated()") && !patch.contains("pick"),
+        "{patch}"
+    );
+}

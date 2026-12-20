@@ -574,6 +574,78 @@ impl Offers {
         }
     }
 
+    /// Role obligations always name entities in the pre-image key space.
+    /// A closed definition set instead embeds destination identities. Read
+    /// the exact original lookup again for observers whose movement changed.
+    pub(super) fn recheck_definitions(
+        &mut self,
+        basis: &super::judge::Basis<'_>,
+        rule: &slip_model::migrate::MigrateRule,
+        live: &BTreeSet<Digest>,
+        affected: &BTreeSet<Digest>,
+    ) -> crate::commands::Result<bool> {
+        use crate::commands::Failure;
+        use slip_model::Phase;
+        use slip_refactor::relocate::requalify::recheck;
+        let mut requests = BTreeMap::<_, BTreeSet<_>>::new();
+        for (site, offers) in &self.by_site {
+            for (&reader, offer) in offers {
+                if affected.contains(&reader)
+                    && offer.candidates[0].expected.requirement == Requirement::DefinitionCandidates
+                {
+                    requests.entry(reader).or_default().insert((
+                        site.file.path.clone(),
+                        site.lo,
+                        site.hi,
+                    ));
+                }
+            }
+        }
+        for observer in basis.selected {
+            let Some(sites) = requests.get(&observer.id) else { continue };
+            let mut parse = slip_kiln::ParseOptions::default();
+            parse.written = true;
+            parse.pp_record = true;
+            parse.odr_uses = true;
+            let (shard, answer) =
+                slip_kiln::parse_observer_with(observer, Phase::Map, basis.round, parse, |unit| {
+                    recheck::recheck_definitions(unit, rule, live, sites)
+                })
+                .map_err(Failure::Input)?;
+            let original = basis
+                .store
+                .read_shard(&basis.plan_id, Phase::Map, basis.round, &observer.id)
+                .map_err(|e| crate::commands::store_failure(basis.store.root(), &e))?
+                .map(|bytes| Shard::from_bytes(&bytes))
+                .transpose()
+                .map_err(|e| Failure::Input(e.to_string()))?;
+            if shard.outcome.status != slip_model::Status::Ok
+                || shard.inputs.is_none()
+                || shard.inputs != original.and_then(|s| s.inputs)
+            {
+                return Ok(false);
+            }
+            let Some(Ok(keys)) = answer else { return Ok(false) };
+            for at in sites {
+                let Some(&key) = keys.get(at) else { return Ok(false) };
+                let Some(files) = &shard.inputs else { return Ok(false) };
+                let Ok(index) = files.binary_search_by(|file| file.path.cmp(&at.0)) else {
+                    return Ok(false);
+                };
+                let site = Site { file: files[index].clone(), lo: at.1, hi: at.2 };
+                let offer = self
+                    .by_site
+                    .get_mut(&site)
+                    .and_then(|offers| offers.get_mut(&observer.id))
+                    .expect("requested reading");
+                for candidate in &mut offer.candidates {
+                    candidate.expected.key = key;
+                }
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn sweep_choices<'a>(
         &'a self,
         actions: &'a BTreeMap<Site, JudgeAction>,
