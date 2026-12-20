@@ -2503,7 +2503,14 @@ template argument) leaves no string site: the literal is then a
 `changed` row of a holder step 2r does not accept, and the attempt
 stays. An attempt that fails for `T = char[N]` in each image (the
 stringized text changed its length) names the bound in its key only:
-the selection it fed is in the holder, and the holder is the same. A key
+the selection it fed is in the holder, and the holder is the same. A
+candidate that fails deduction in one image and is viable but not
+selected in the other (a fail and succeed-unselected pair) leaves a
+failed attempt on its failing side only, since a successful deduction
+leaves no attempt unit: that failed side is discharged when its holder
+is accepted, as any one-sided attempt is (the selection it fed is the
+same, and the holder holds it; WP-289, test
+`wp289_w1u_bound_viable_unselected_is_by_outcome`). A key
 Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
 that record no selected function, an exemption) proves nothing; so
 does a key with no place, a place that is a specialisation's own
