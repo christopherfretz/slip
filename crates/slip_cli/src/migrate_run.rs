@@ -987,6 +987,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
             };
             let pin_count = sweep_pins.len() as u64;
+            let held = pin_count + result.withdrawn.len() as u64;
+            let frozen_count = result.frozen.len() as u64;
+            for row in &result.frozen {
+                frozen.insert(row.observer, row.failure.clone());
+                if let Some(t) = tracks.iter_mut().find(|t| t.observer == row.observer) {
+                    t.refuse(publication::FROZEN_CAUSE.into());
+                }
+            }
             let identity = final_stop_reason == "base_verified";
             let moved = result.winner.is_some() && !identity;
             let mut rs = RoundSummary {
@@ -996,12 +1004,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 unparsed,
                 basis_id: Some(basis_id.to_string()),
                 basis_verified: true,
-                movers: if moved { count("m4.fold.movers").saturating_sub(pin_count) } else { 0 },
+                movers: if moved { count("m4.fold.movers").saturating_sub(held) } else { 0 },
                 stayers: count("m4.fold.stayers")
-                    + if moved { pin_count } else { count("m4.fold.movers") },
+                    + if moved { held } else { count("m4.fold.movers") },
                 pins_added: pin_count,
                 pins_total: pin_count,
-                stay_set_size: fold_out.stay_set.entries.len() as u64 + pin_count,
+                frozen_added: frozen_count,
+                frozen_total: frozen.len() as u64,
+                s8_units: result.withdrawn.len() as u64,
+                stay_set_size: fold_out.stay_set.entries.len() as u64 + held,
                 publication: result.gate.as_ref().map(|v| gate_record(v, &mut tracks)),
                 judge: Some(result.counts),
                 ladder_report: Some(result.report),
@@ -1012,6 +1023,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 wall_ns: elapsed_ns(round_start),
                 ..RoundSummary::default()
             };
+            if let Some(gate) = &mut rs.publication {
+                gate.frozen_added = frozen_count;
+            }
             if let Some(winner) = result.winner.take() {
                 rs.edits = winner.set.edits.len() as u64;
                 rs.edit_set_id = Some(winner.set_id.to_string());
@@ -1028,7 +1042,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             rounds.push(rs);
             let mut reported = fold_out;
             let all_movers = identity.then(|| reported.mover_units.iter().copied().collect());
-            sweep::record_sides(&mut reported, &sweep_pins, moved, identity, &mut pinned_by);
+            sweep::record_sides(
+                &mut reported,
+                &sweep_pins,
+                &result.withdrawn,
+                moved,
+                identity,
+                &mut pinned_by,
+            );
+            if !result.frozen.is_empty() {
+                let explanation = &mut reported.frozen_explain;
+                explanation.observers.extend(result.frozen);
+                explanation.s8_units += result.withdrawn.len() as u64;
+                explanation.movers = reported.mover_units.len() as u64;
+                explanation.stayers = reported.stayer_units.len() as u64;
+                write_store_file_atomic(
+                    &store,
+                    &format!("frozen-explain.{round}"),
+                    explanation.to_text().as_bytes(),
+                )?;
+            }
+            sweep_pins.extend(result.withdrawn);
             if let Some(keys) = all_movers {
                 sweep_pins = keys;
             }

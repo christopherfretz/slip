@@ -1293,7 +1293,9 @@ fn wp463_refusal_ladders_and_disagreement_do_not_refuse_the_set() {
     }
     let run = |reverse| {
         let mut rows = vec![];
-        for (obs, text) in [(1, b"b"), (2, b"a")] {
+        // z arrives at both ranks 5 and 0. Keeping the first rank
+        // makes the competing a at rank 3 win in only one order.
+        for (obs, text) in [(1, b"z"), (2, b"a"), (3, b"z")] {
             let mut input = claims.clone();
             input.push(replace_claim(80, 81, vec![Piece::Literal(text.to_vec())]));
             rows.push(make_shard(
@@ -1309,17 +1311,34 @@ fn wp463_refusal_ladders_and_disagreement_do_not_refuse_the_set() {
             rows.reverse();
         }
         let mut p = Proposals::default();
-        for (_, raw) in &rows {
-            p.add_shard(&Shard::from_bytes(raw).unwrap(), 0).unwrap();
+        for (observer, raw) in &rows {
+            let rank = if *observer == d(1) {
+                5
+            } else if *observer == d(2) {
+                3
+            } else {
+                0
+            };
+            p.add_shard(&Shard::from_bytes(raw).unwrap(), rank).unwrap();
         }
         let ladders = p.reduce(|_, reasons| Base { rank: u32::MAX, start: !reasons.is_empty() });
+        let expected =
+            slip_reduce::ladder::Rung::replace(vec![slip_reduce::ladder::Piece::Literal(
+                b"z".to_vec(),
+            )]);
+        let choice = ladders.sites.values().find(|l| l.number() != 0).unwrap();
+        assert_eq!(choice.chosen(), &expected);
+        assert_eq!(choice.rungs()[0], (0, expected));
+        // Arrival order can differ, but EDTS binds the ordered plan's
+        // shard digests. Both applications read exactly that same plan.
+        rows.sort_by_key(|row| row.0);
         let scratch_case = scratch("wp463");
         let result = reduce(
             &req,
             id,
             d(9),
             1,
-            &Input(VecShards(rows), ladders),
+            &Input(VecShards(rows), ladders.clone()),
             &Options::new(scratch_case.to_path_buf()),
         )
         .unwrap();
@@ -1328,8 +1347,8 @@ fn wp463_refusal_ladders_and_disagreement_do_not_refuse_the_set() {
         assert!(set.refusals.is_empty());
         assert_eq!(set.kept.len(), reasons.len());
         assert_eq!(set.edits.len(), 1);
-        assert_eq!(set.edits[0].pieces, [Piece::Literal(b"a".to_vec())]);
-        (set.kept, set.edits[0].pieces.clone())
+        assert_eq!(set.edits[0].pieces, [Piece::Literal(b"z".to_vec())]);
+        (ladders, set)
     };
     assert_eq!(run(false), run(true));
 }

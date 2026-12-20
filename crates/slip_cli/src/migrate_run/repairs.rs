@@ -61,6 +61,13 @@ impl Trials {
             .collect()
     }
 
+    pub fn source_in(&self, at: &Site, files: &BTreeMap<&[u8], BTreeSet<Digest>>) -> bool {
+        self.origins.get(at).is_some_and(|source| match source {
+            Site::Range(r) => files.contains_key(r.path.as_slice()),
+            Site::Insert(i) => files.contains_key(i.path.as_slice()),
+        })
+    }
+
     pub fn preserves(&self, at: &Site) -> bool {
         self.protected.values().any(|members| members.contains(at))
     }
