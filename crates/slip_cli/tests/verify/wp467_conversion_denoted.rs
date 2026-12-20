@@ -100,8 +100,11 @@ int main() {{
 // the old root, so every `ArrayRef` is respelled `legacy::ArrayRef`.
 #[test]
 fn wp467_tiny_ptr_vector_respelled_with_a_qualifier_verifies() {
-    let (out, report) =
-        verify_moved("wp467-tiny-stay", &tiny("legacy", "ArrayRef"), &tiny("acme", "legacy::ArrayRef"));
+    let (out, report) = verify_moved(
+        "wp467-tiny-stay",
+        &tiny("legacy", "ArrayRef"),
+        &tiny("acme", "legacy::ArrayRef"),
+    );
     assert_verified(&out, &report);
 }
 
@@ -137,11 +140,17 @@ int main() {{
 // `acme::Ref`, and an unqualified `Ref` becomes `::acme::Ref`.
 #[test]
 fn wp467_tiny_ptr_vector_respelled_to_the_new_root_verifies() {
-    let (out, report) =
-        verify_moved("wp467-tiny-moved", &tiny_own("legacy", "legacy::"), &tiny_own("acme", "acme::"));
+    let (out, report) = verify_moved(
+        "wp467-tiny-moved",
+        &tiny_own("legacy", "legacy::"),
+        &tiny_own("acme", "acme::"),
+    );
     assert_verified(&out, &report);
-    let (out, report) =
-        verify_moved("wp467-tiny-moved-root", &tiny_own("legacy", ""), &tiny_own("acme", "::acme::"));
+    let (out, report) = verify_moved(
+        "wp467-tiny-moved-root",
+        &tiny_own("legacy", ""),
+        &tiny_own("acme", "::acme::"),
+    );
     assert_verified(&out, &report);
 }
 
@@ -268,8 +277,9 @@ fn wp467_pick_of_another_denoted_type_is_refuted() {
         ("wp467-pick-default-arg", "Vec<EltTy>", "legacy::Vec<EltTy, legacy::Alloc2>"),
     ] {
         let (out, report) = verify_pick(name, pre, post);
-        assert_verdict(&out, &report, "not_verified");
-        eprintln!("{name}: {:?}", groups(&report));
+        assert_refuted(&out, &report, "legacy::Box::pick() const");
+        let use_name = "template <class> int legacy::use(const legacy::Box<type-parameter-0-0> &)";
+        assert_refuted(&out, &report, use_name);
     }
 }
 
@@ -325,16 +335,18 @@ fn wp467_alias_template_respelled_with_a_qualifier_verifies() {
 // changes the denoted type.
 #[test]
 fn wp467_alias_operand_or_result_changed_is_refuted() {
-    for (name, member, target) in
-        [("wp467-alias-operand", "missing", "T"), ("wp467-alias-result", "conv", "T *")]
-    {
+    let probe =
+        "template <class> decltype(s.operator void *() , 1) legacy::probe(const legacy::S &, int)";
+    for (name, member, target, holder) in [
+        ("wp467-alias-operand", "missing", "T", probe),
+        ("wp467-alias-result", "conv", "T *", "legacy::Box::pick() const"),
+    ] {
         let (out, report) = verify_moved(
             name,
             &aliases("legacy", "", "conv", "T"),
             &aliases("acme", "legacy::", member, target),
         );
-        assert_verdict(&out, &report, "not_verified");
-        eprintln!("{name}: {:?}", groups(&report));
+        assert_refuted(&out, &report, holder);
     }
 }
 
@@ -378,11 +390,10 @@ fn wp467_dependent_target_naming_another_template_is_refuted() {
     let other_pick = "typename Tr::template Other<EltTy>";
     let other = dependent("acme", "legacy::", "legacy::ArrayRef", other_pick, "");
     let (out, report) = verify_moved("wp467-dependent-other", &pre, &other);
-    assert_verdict(&out, &report, "not_verified");
-    eprintln!("dependent-other: {:?}", groups(&report));
+    assert_refuted(&out, &report, "legacy::Conv::pick() const");
     let pre = dependent("legacy", "", "ArrayRef", "ArrayRef<EltTy *>", "");
-    let using = dependent("acme", "legacy::", "ArrayRef", "ArrayRef<EltTy *>", "using other::ArrayRef;");
+    let using =
+        dependent("acme", "legacy::", "ArrayRef", "ArrayRef<EltTy *>", "using other::ArrayRef;");
     let (out, report) = verify_moved("wp467-using-other", &pre, &using);
-    assert_verdict(&out, &report, "not_verified");
-    eprintln!("using-other: {:?}", groups(&report));
+    assert_refuted(&out, &report, "legacy::Conv::pick() const");
 }

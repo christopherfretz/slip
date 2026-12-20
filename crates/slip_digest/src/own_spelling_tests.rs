@@ -1663,7 +1663,8 @@ fn wp467_tiny(decl: &str, conv: &str) -> String {
     )
 }
 
-const WP467_HOLDER: &str = "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
+const WP467_HOLDER: &str =
+    "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
 
 /// The digest of the conversion function template whose body names the
 /// conversion by `conv`.
@@ -1710,7 +1711,8 @@ fn wp467_conversion_name_of_another_denoted_type_differs() {
     // `other::ArrayRef<EltTy>` names no member: the declared conversion
     // is to it, so the class differs too; the body's name differs.
     let units = units(&wp467_tiny("other::ArrayRef<EltTy>", "other::ArrayRef<EltTy>"));
-    let name = "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
+    let name =
+        "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
     assert_ne!(units[name].digest, wp467_digest("ArrayRef<EltTy>").digest);
 }
 

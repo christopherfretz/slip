@@ -41,12 +41,12 @@ mod wp315_member_qualifier;
 mod wp327_namespace_operands;
 #[path = "verify/wp336_conversion_name.rs"]
 mod wp336_conversion_name;
-#[path = "verify/wp467_conversion_denoted.rs"]
-mod wp467_conversion_denoted;
 #[path = "verify/wp383_explicit_instantiation.rs"]
 mod wp383_explicit_instantiation;
 #[path = "verify/wp383_review_variants.rs"]
 mod wp383_review_variants;
+#[path = "verify/wp467_conversion_denoted.rs"]
+mod wp467_conversion_denoted;
 
 #[path = "verify/wp420_closed_world.rs"]
 mod wp420_closed_world;
