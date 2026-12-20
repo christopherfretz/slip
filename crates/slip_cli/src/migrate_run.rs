@@ -1248,14 +1248,20 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut macro_block_new_pins = BTreeMap::new();
         let mut frozen_added = 0u64;
         let mut fallback_added = 0u64;
-        let step = next_step(
-            &refusal_pins,
-            &pins.adopted,
-            newly_failed,
-            counts.requalify_refusals.contains_key("rq_unemitted"),
-            round == a.max_rounds + growth_rounds + gate_rounds,
-            a.max_pins,
-        );
+        // A missing judge reader leaves the original refusals in the edit
+        // set. Do not adopt their pins or fallbacks on the way to the stop.
+        let step = if judged_gate.as_ref().is_some_and(|(record, _)| !record.missing.is_empty()) {
+            Step::Stop("incomplete_verification")
+        } else {
+            next_step(
+                &refusal_pins,
+                &pins.adopted,
+                newly_failed,
+                counts.requalify_refusals.contains_key("rq_unemitted"),
+                round == a.max_rounds + growth_rounds + gate_rounds,
+                a.max_pins,
+            )
+        };
         let mut stop_reason = match step {
             Step::Stop("pin_none")
                 if a.residue_budget != 0
