@@ -349,11 +349,46 @@ fn wp462_nested_ranges_sharing_an_end_are_both_kept() {
         let mut p = Proposals::default();
         p.add(offer(&site(1, 8), outer, b"outer", 1));
         p.add(offer(&site(4, 8), inner, b"inner", 1));
-        p.add(offer(&site(1, 3), 3, b"head", 1));
+        p.add(offer(&site(1, 3), 0, b"head", 1));
         let ls = p.reduce(terminal);
         assert!(ls.dropped.is_empty(), "{:?}", ls.dropped);
         for s in [site(1, 8), site(4, 8), site(1, 3)] {
             assert_eq!(ls.sites[&s].number(), 1);
         }
     }
+}
+
+#[test]
+fn wp462_base_before_deletion_and_copy_after_bytes_regardless_of_record_tag() {
+    let at = site(1, 2);
+    let deletion = Rung::replace(vec![]);
+    let copy = Rung::replace(vec![Piece::Copy(Range { path: b"/t.h".to_vec(), lo: 3, hi: 5 })]);
+    let text = Rung::replace(vec![Piece::Spelled { key: key(2), text: vec![0xff] }]);
+    let mut proposals = Proposals::default();
+    proposals.add(Proposal {
+        site: at.clone(),
+        rungs: vec![(1, copy.clone()), (1, text.clone()), (1, deletion.clone())],
+        subjects: vec![],
+        unit: vec![],
+    });
+    let mut ls = proposals.reduce(|_, _| Base { rank: 1, start: false });
+    assert_eq!(ls.sites[&at].chosen(), &Rung::Base);
+    for expected in [deletion, text, copy] {
+        assert!(ls.advance(&at));
+        assert_eq!(ls.sites[&at].chosen(), &expected);
+    }
+    assert!(!ls.advance(&at));
+}
+
+#[test]
+fn wp462_touching_is_not_crossing_and_dropped_cannot_advance_from_base() {
+    let mut proposals = Proposals::default();
+    for (lo, hi, rank) in [(5, 9, 1), (1, 5, 2), (3, 7, 3)] {
+        proposals.add(offer(&site(lo, hi), rank, b"write", 1));
+    }
+    let mut ls = proposals.reduce(|_, _| Base { rank: 0, start: false });
+    assert_eq!(ls.dropped, BTreeMap::from([(site(3, 7), site(5, 9))]));
+    assert!(!ls.advance(&site(3, 7)));
+    assert!(ls.advance(&site(1, 5)));
+    assert!(ls.advance(&site(5, 9)));
 }
