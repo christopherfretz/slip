@@ -254,8 +254,6 @@ instantiation_copy pattern_copy_same_loc rules/subst/relocate-nothing-moves (B) 
 instantiation_copy pattern_copy_same_loc rules/subst/relocate-nothing-moves (B) main.cpp:10:57 DependentScopeDeclRefExpr
 instantiation_copy pattern_copy_same_loc rules/subst/relocate-nothing-moves (B) main.cpp:8:67 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc rules/subst/relocate-nothing-moves (B) main.cpp:8:79 UnresolvedLookupExpr
-instantiation_copy pattern_copy_same_loc rules/wp158/class-tmpl-member-default-lambda (A) main.cpp:3:73 CXXDependentScopeMemberExpr
-instantiation_copy pattern_copy_same_loc rules/wp158/class-tmpl-member-default-lambda (B) main.cpp:3:73 CXXDependentScopeMemberExpr
 instantiation_copy pattern_copy_same_loc rules/wp158/requires-clause-lambda (A) main.cpp:3:59 CXXDependentScopeMemberExpr
 instantiation_copy pattern_copy_same_loc rules/wp158/requires-clause-lambda (B) main.cpp:3:59 CXXDependentScopeMemberExpr
 not_part_of_program error_recovery differ/_/operands-one-location-two-entities (B) main.cpp:13:50 UnresolvedLookupExpr
