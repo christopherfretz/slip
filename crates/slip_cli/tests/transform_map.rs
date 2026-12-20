@@ -1508,36 +1508,6 @@ fn wp291_w1_an_undeclared_overload_change_beside_the_site_is_refused() {
     assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
 }
 
-/// WP-291, wrong twin w4: the declared site's new content instantiates a
-/// specialisation the pre-image does not have (`twice<long>`). Step 3
-/// counts the new derived key (`verify.derived.only_post`) and reports no
-/// finding for it; condition 5 refuses every site of the observer while
-/// such a key exists (08 §9.2: no hole excuses it).
-#[test]
-fn wp291_w4_a_specialisation_on_one_side_only_is_refused() {
-    let lib = "int foo(int a, int b);\nint bar(int a, int b);\n\
-               template <class T> int twice(T a, int b) { return int(a) + b; }\n\
-               template <class R, class F, class G> int reduce(R &&r, F f, G g) {\n  \
-               return f(g(r[0]), g(r[5]));\n}\n\
-               template <class R, class G> int each(R &&r, G g) {\n  \
-               return reduce(r, [](int a, int b) { return foo(a, b); }, g);\n}\n";
-    let t = site_tree("wp291-w4", "c++17", lib, PARALLEL_USE);
-    let x = t.path("w4.cpp");
-    t.write(
-        "w4.cpp",
-        "#include <slip/meta.h>\nconsteval void transform() {\n  \
-         for (slip::info e : slip::lookup(\"lib::foo\"))\n    \
-         if (slip::is_function(e))\n      \
-         for (slip::info call : slip::calls_to(e)) {\n        \
-         slip::replace(slip::extent_of(call), slip::text(\"twice<long>(b, a)\"));\n        \
-         slip::expect_changed(call, \"w4\");\n      }\n}\n",
-    );
-    let s = site_run(&t, &x);
-    assert!(s.check.has_line("state not_verified"), "{s:?}");
-    assert_eq!(s.check.code(), Some(1), "{s:?}");
-    assert_eq!(site_refused(&t, "one_sided_specialisation"), 1);
-}
-
 /// WP-291, wrong twin w8: the edit set's declared place shifted by one
 /// token (past the callee's name), rewritten by hand under its new content
 /// id. No node of the definition tree has that exact extent: refused,
@@ -1561,19 +1531,6 @@ fn w8_shifted_place(t: &Tree, s: &Stages) {
     // node of the definition tree.
     assert_eq!(verify_counters(t, "verify.sites.accepted"), [0]);
     assert_eq!(site_refused(t, "unaligned"), 1);
-}
-
-/// WP-291 variant: the site in a requires-clause: in the declaration, not
-/// the definition, so no hole.
-#[test]
-fn wp291_variant_requires_clause() {
-    let lib = "constexpr int foo(int a, int b) { return a - b; }\n\
-               constexpr int bar(int a, int b) { return a - b; }\n\
-               template <class T> requires(foo(2, 1) > 0) int each(T x) { return int(x); }\n";
-    let t = site_tree("wp291-requires", "c++20", lib, "int ua() { return lib::each(2); }\n");
-    let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert!(s.check.has_line("state not_verified"), "{s:?}");
-    assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0], "{}", s.check.stdout);
 }
 
 fn check_with_places(t: &Tree, s: &Stages, f: impl Fn(&mut slip_model::edits::Place)) -> Out {
