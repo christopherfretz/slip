@@ -3,11 +3,38 @@
 //! uses write subjects: a reference to a held unit may itself be edited.
 use super::{Digest, Ladders, Overlay, Site};
 use slip_reduce::fold::Physical;
+use slip_refactor::relocate::requalify::{Side, SiteProposal};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Spans = BTreeSet<(u64, u64)>;
 #[derive(Default)]
-pub(super) struct Declarators(pub BTreeMap<Vec<u8>, BTreeMap<Digest, Spans>>);
+pub(super) struct Declarators {
+    direct: BTreeMap<Vec<u8>, BTreeMap<Digest, Spans>>,
+    carried: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
+}
+
+impl Declarators {
+    pub fn observe(&mut self, s: &SiteProposal) {
+        let Some(key) = s.declaration else { return };
+        // The name in `void A::f()` reached via `using legacy::A`
+        // remains spelled A when the class and using-declaration move.
+        // Keep only follows an actual root write for that unit. It never
+        // supplies movement evidence of its own.
+        if s.proposal == "keep"
+            && !s.found.is_empty()
+            && s.found.iter().all(|(_, side)| *side == Side::M)
+        {
+            self.carried.entry(s.path.clone()).or_default().insert(key);
+        } else {
+            self.direct
+                .entry(s.path.clone())
+                .or_default()
+                .entry(key)
+                .or_default()
+                .insert((s.lo.into(), s.hi.into()));
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Census {
@@ -69,7 +96,8 @@ impl Census {
         for (file, keys) in &table.outside {
             for &key in keys {
                 let mut found = false;
-                for &at in declarations.0.get(file).and_then(|d| d.get(&key)).into_iter().flatten()
+                for &at in
+                    declarations.direct.get(file).and_then(|d| d.get(&key)).into_iter().flatten()
                 {
                     if table
                         .roots
@@ -81,7 +109,8 @@ impl Census {
                     require(key, file, &Spans::from([at]));
                     found = true;
                 }
-                if !found {
+                if !found && !declarations.carried.get(file).is_some_and(|keys| keys.contains(&key))
+                {
                     require(key, file, &Spans::new());
                 }
             }

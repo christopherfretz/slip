@@ -117,3 +117,17 @@ fn wp495_macro_name_moves_by_leading_cut() {
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace L { int x; } namespace acme { int z; }"), "{patch}");
 }
+
+#[test]
+fn wp495_a_kept_declarator_can_follow_its_moved_class() {
+    let root = test_root("wp495-using");
+    let source = "namespace legacy { struct A {void f();}; }\nusing legacy::A;\nvoid A::f() {}\n";
+    let summary = run_with_options(&root, "10", source, "", &[], &["--site-ladders"]);
+    check(&summary, 1, 0, 100.0, &[]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { struct A")
+            && patch.contains("+using acme::A;\n void A::f() {}"),
+        "{patch}"
+    );
+}

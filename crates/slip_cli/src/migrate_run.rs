@@ -3081,6 +3081,14 @@ fn paths_json(paths: &[PathBuf]) -> Value {
     Value::Array(paths.iter().map(|p| Value::Str(p.display().to_string())).collect())
 }
 
+fn phase_val(m: &PhaseMetrics) -> Value {
+    json_obj(vec![
+        ("wall_ns", json_u64(m.wall_ns)),
+        ("peak_rss_max", json_u64(m.peaks.max)),
+        ("peak_rss_sum", json_u64(m.peaks.sum)),
+    ])
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_summary_json(
     plan_id: &Digest,
@@ -3118,14 +3126,6 @@ fn render_summary_json(
             unit_summary_json(t, edited, frozen.get(&t.observer))
         })
         .collect();
-
-    let phase_val = |m: &PhaseMetrics| {
-        json_obj(vec![
-            ("wall_ns", json_u64(m.wall_ns)),
-            ("peak_rss_max", json_u64(m.peaks.max)),
-            ("peak_rss_sum", json_u64(m.peaks.sum)),
-        ])
-    };
 
     let budget = PinBudget::of(rounds);
     let macro_line = MacroLine::of(rounds);

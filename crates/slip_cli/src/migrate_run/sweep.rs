@@ -65,15 +65,7 @@ impl Sweep {
         // Keep comparison coordinates even when the planner emitted no
         // spelling at all. Never interpret a proposal string as C++.
         for s in sites {
-            if let Some(key) = s.declaration {
-                self.declarations
-                    .0
-                    .entry(s.path.clone())
-                    .or_default()
-                    .entry(key)
-                    .or_default()
-                    .insert((s.lo.into(), s.hi.into()));
-            }
+            self.declarations.observe(s);
             self.proposals.observe(site(&s.path, s.lo.into(), s.hi.into()), &[], Reason::None);
         }
         Ok(())
