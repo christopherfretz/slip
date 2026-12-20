@@ -165,6 +165,7 @@ fn walk_opts(
             names: true,
             rule_use: true,
             reach_net: false,
+            tokens: &[],
             owned_lists,
         },
     )

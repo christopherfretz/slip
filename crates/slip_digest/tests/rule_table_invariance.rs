@@ -52,6 +52,7 @@ fn digest_snippet(
             existing: &[],
             existing_local: &[],
             existing_openings: &[],
+            tokens: &[],
             detail: Detail::All,
             names: true,
             rule_use,
