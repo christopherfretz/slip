@@ -410,3 +410,78 @@ fn m4_one_residue_site_keeps_distinct_refusal_keys() {
     let points: Vec<_> = flat.insertions.refusals.iter().map(|r| (r.at, r.rank)).collect();
     assert_eq!(points, [(1, 0), (1, 1)]);
 }
+
+#[test]
+fn m4_unadmitted_refusal_is_only_in_the_pass() {
+    let (mut pass, files) = residue_set(true);
+    pass.residue.clear();
+    pass.validate().unwrap();
+    let base = f0(&pass);
+    let direct = slip_apply::flatten::settle_to_flat(&pass, 1, &files).unwrap();
+    let via_empty = flatten(&base, &pass, 1, &files).unwrap();
+    assert_i4(&base, &pass, &via_empty, &files).unwrap();
+    assert_eq!(pass.refusals.len(), 1);
+    assert!(direct.refusals.is_empty());
+    assert_eq!(direct, via_empty);
+}
+
+#[test]
+fn m4_unadmitted_then_admitted_does_not_abort() {
+    let (mut pass, files) = residue_set(true);
+    pass.residue.clear();
+    pass.refusals[0].hi = 1;
+    pass.validate().unwrap();
+    let base = slip_apply::flatten::settle_to_flat(&pass, 1, &files).unwrap();
+    let (mut next, _) = residue_set(false);
+    next.round = 2;
+    let out = checked(&base, &next, &files);
+    assert_eq!(out.refusals.len(), 1);
+    assert_eq!(out.refusals[0].hi, 4);
+}
+
+#[test]
+fn m4_other_insert_requires_a_group_refusal_which_cannot_be_admitted() {
+    use slip_model::editset::InsertSite;
+    let (mut pass, files) = residue_set(true);
+    pass.refusals.clear();
+    pass.residue[0].hi = 0;
+    let mut r = contested_insert(1, 0, Place { file: 0, lo: 0, hi: 1 });
+    r.other = None;
+    r.other_insert = Some(InsertSite { file: 0, at: 1, side: Side::After, rank: 1 });
+    pass.insertions.refusals.push(r);
+    assert!(pass.validate().is_err(), "other_insert must be with_group");
+    pass.insertions.refusals[0].cause = Cause::WithGroup;
+    assert!(pass.validate().is_err(), "with_group cannot support residue");
+    pass.residue.clear();
+    pass.validate().unwrap();
+    let flat = flatten(&f0(&pass), &pass, 1, &files).unwrap();
+    assert!(flat.insertions.refusals.is_empty());
+}
+
+#[test]
+fn m4_equal_refusal_retains_first_witness_and_unions_residue() {
+    let (first, files) = residue_set(false);
+    let base = flatten(&f0(&first), &first, 1, &files).unwrap();
+    let mut next = first.clone();
+    next.round = 2;
+    next.refusals[0].first = vec![key_id(3)];
+    next.residue[0].observers = vec![key_id(3)];
+    let flat = checked(&base, &next, &files);
+    assert_eq!(flat.refusals, first.refusals);
+    assert_eq!(flat.residue[0].observers, vec![key_id(2), key_id(3)]);
+}
+
+#[test]
+fn m4_copy_does_not_duplicate_the_residue_permission() {
+    use slip_model::edits::Piece;
+    let (pass, files) = residue_set(false);
+    let base = flatten(&f0(&pass), &pass, 1, &files).unwrap();
+    let (next, _, _) = set(
+        &[("/a", b"old"), ("/b", b"held")],
+        vec![edit(0, 0, 3, vec![Piece::Copy(Place { file: 1, lo: 0, hi: 4 })])],
+    );
+    let flat = checked(&base, &next, &files);
+    assert_eq!(flat.residue, pass.residue);
+    assert_eq!(flat.refusals.len(), 1);
+    assert_eq!(flat.refusals[0].file, flat.file_index(b"/b"));
+}

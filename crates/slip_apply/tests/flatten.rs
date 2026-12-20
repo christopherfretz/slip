@@ -1228,3 +1228,6 @@ fn m4_property_invariant_i4_deterministic_with_shrinker() {
 
 #[path = "flatten/wide.rs"]
 mod wide;
+
+#[path = "flatten/set_records.rs"]
+mod set_records;
