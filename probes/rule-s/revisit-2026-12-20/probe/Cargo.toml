@@ -1,0 +1,43 @@
+[package]
+name = "rules_probe"
+version = "0.0.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+slip_kiln = { path = "../../../../crates/slip_kiln" }
+slip_digest = { path = "../../../../crates/slip_digest" }
+
+[profile.release]
+debug = 1
+lto = "thin"
+codegen-units = 4
+
+[profile.release.package.kiln_lex]
+codegen-units = 1
+
+[profile.release.package.kiln_source]
+codegen-units = 1
+
+[profile.release.package.kiln_pp]
+codegen-units = 1
+
+[profile.bench]
+inherits = "release"
+
+# The quick gate's profile: optimised, no LTO, incremental.
+[profile.harness]
+inherits = "release"
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = true
+debug-assertions = false
+overflow-checks = false
+
+# WP-206: optimise dependencies (Kiln, hashbrown) in tests while workspace crates
+# stay at opt-level = 0 so debug_assert!, overflow checks and debugging are unchanged.
+[profile.dev.package."*"]
+opt-level = 1
