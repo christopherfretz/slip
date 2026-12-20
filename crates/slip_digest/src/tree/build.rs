@@ -39,7 +39,7 @@ use slip_kiln::kiln::ast::stmt::{
     IfData, LoopData, RangeForData, StmtKind, SwitchData,
 };
 use slip_kiln::kiln::ast::templates::Requirement;
-use slip_kiln::kiln::ast::types::{ExcSpec, TypeKind};
+use slip_kiln::kiln::ast::types::TypeKind;
 use slip_kiln::kiln::ast::{
     ArgListId, Ast, ConstValueId, DeclId, ExprId, HeapSize, LambdaId, ListId, NnsId, QualType,
     RawId, StmtId, StringLitId, TemplateParamListId,
@@ -338,13 +338,25 @@ impl<'a> TreeContext<'a> {
 pub(crate) type TreeBase = (Option<slip_kiln::kiln::source::FileId>, u32);
 
 /// The cause of a constructor definition in a template, whose
-/// mem-initializers Kiln does not resolve ([`crate::decl_class::mem_inits_outside_ast`]).
+/// mem-initializers Kiln does not resolve ([`crate::decl_class::ctor_lists`]).
 /// The flat walk digests them from Kiln's `TemplateTables`
 /// `pattern_mem_inits` record since WP-214 (`spec/digest-kinds.md` §9.5);
 /// the tree has no node for that record yet, so it stays refused here
 /// (fail-closed; before WP-214 the flat walk's cause was
 /// `kiln/pattern-mem-initializers`, which the tree shared).
 const PATTERN_MEM_INITS: Cause = Cause::Unsupported("tree/pattern-mem-initializers");
+
+fn tree_ctor_inits(w: &Walk<'_>, s: &mut Stream, d: DeclId) -> Vec<CtorInit> {
+    use crate::decl_class::CtorLists;
+    match crate::decl_class::ctor_lists(w, s, d) {
+        CtorLists::Absent => Vec::new(),
+        CtorLists::Resolved(inits) => inits,
+        CtorLists::Pattern(_) => {
+            s.indeterminate(PATTERN_MEM_INITS);
+            Vec::new()
+        }
+    }
+}
 
 /// The cause every entity and definition tree of the TU takes, before any
 /// other (WP-185 fix round 4, WA-d1 and N-d1): the flat walk's whole-TU
@@ -1027,24 +1039,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             if let Some(b) = body {
                 children.push(BuildTask::Stmt(b));
             }
-            let inits: Vec<CtorInit> = ast.ctor_inits(def).copied().collect();
-            // Unreachable (WP-185 re-check g, N-G2): a definition tree is
-            // built only for a `definition_class` entity (an instantiation,
-            // an implicit or first-defaulted member, or one that exists only
-            // through instantiations), whose definition Kiln made with no
-            // template head open, so it is never a constructor pattern
-            // whose mem-initializers Kiln keeps unresolved. A pattern
-            // constructor's mem-initializers are refused in its entity tree
-            // (`expand_decl_cold`). No shape reaches this: re-check g's 17,
-            // the closing commit's 12 (instantiations made inside a
-            // template's body, explicit instantiation, inherited
-            // constructors, member templates of instantiations), and every
-            // suite with this branch made a panic. Kept fail-closed should
-            // that change.
-            if crate::decl_class::mem_inits_outside_ast(self.w, def) {
-                s.indeterminate(PATTERN_MEM_INITS);
-                debug_assert!(false, "a definition tree of a pattern constructor");
-            }
+            let inits = tree_ctor_inits(self.w, &mut s, def);
             s.opt(!inits.is_empty());
             if !inits.is_empty() {
                 children.push(self.push_ctor_init_list_task(&inits));
@@ -1499,7 +1494,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             }
         }
         if function {
-            self.write_own_exception_spec(&mut s, d);
+            self.w.own_exception_spec(&mut s, d);
         }
         crate::own_spelling::explicit_specialisation(self.w, &mut s, d);
         crate::own_spelling::out_of_line_member(self.w, &mut s, d);
@@ -1608,29 +1603,6 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         s.tag(access::row(&misc.access()));
         s.tag(friend_kind::row(&friend));
         s.flags(FlagWord::new().bit(local_extern).bit(misc.name_independent()).bit(definition));
-    }
-
-    fn write_own_exception_spec(&mut self, s: &mut Stream, d: DeclId) {
-        let ast = self.w.ast;
-        let local = self.w.is_local(d);
-        if !local && crate::demand::deferrable(self.w, d) {
-            s.opt(false);
-            return;
-        }
-        match self.w.own_proto(d) {
-            Some(p) => {
-                s.opt(true);
-                let exc = ast.types.exc_spec(&p);
-                let deferred = matches!(exc, ExcSpec::Deferred(_));
-                self.w.write_exc_spec(s, exc, !local);
-                if local && deferred {
-                    s.indeterminate(crate::local::DEFERRED_EXCEPTION_SPEC);
-                }
-            }
-            None => {
-                s.opt(false);
-            }
-        }
     }
 
     #[allow(clippy::too_many_lines, clippy::match_same_arms, reason = "exhaustive over DeclKind")]
@@ -2243,10 +2215,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         if definition_class {
             s.opt(false);
         } else {
-            if crate::decl_class::mem_inits_outside_ast(self.w, d) {
-                s.indeterminate(PATTERN_MEM_INITS);
-            }
-            let inits: Vec<CtorInit> = ast.ctor_inits(d).copied().collect();
+            let inits = tree_ctor_inits(self.w, s, d);
             s.opt(!inits.is_empty());
             if !inits.is_empty() {
                 children.push(self.push_ctor_init_list_task(&inits));

@@ -92,8 +92,8 @@ bad-27:  mismatch derived_only_post vt<int>::<definition>
 # lambda in a function template's default argument (pre-28), a generic
 # lambda whose call operator's specialisation has `used` (pre-29), local
 # classes three deep (pre-30), a static data member's out-of-class
-# initialiser (pre-31). pre-28 also gives an unrelated
-# `derived_indeterminate f<int>(int)::<default_argument 0>` (undeclared_local).
+# initialiser (pre-31). WP-475 numbers the default lambda in pre-28.
+# The missing definition remains a determinate finding.
 good-28: none as pre
 bad-28:  mismatch derived_only_pre f<int>(int)::<definition>
 good-29: none as pre

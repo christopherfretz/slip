@@ -293,7 +293,7 @@ impl Ladder {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ladders {
     pub sites: BTreeMap<Site, Ladder>,
     pub units: BTreeMap<Digest, Vec<Site>>,
@@ -327,6 +327,13 @@ impl Ladders {
                 }
             }
         } else if let Some(ladder) = self.sites.get_mut(site) {
+            ladder.reset();
+        }
+    }
+
+    /// Discard the whole tentative pass without manufacturing any pins.
+    pub fn reset_all(&mut self) {
+        for ladder in self.sites.values_mut() {
             ladder.reset();
         }
     }
