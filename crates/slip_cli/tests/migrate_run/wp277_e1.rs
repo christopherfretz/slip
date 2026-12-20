@@ -40,11 +40,28 @@ fn by_rule(summary: &Value) -> Vec<(String, u64)> {
 }
 
 /// The run's sites of `class` that ended at their original bytes:
-/// `[accepted, refuted_pinned, refuted_unpinned, unjudged]`.
-fn ended(summary: &Value, class: &str) -> [u64; 4] {
+/// `[accepted, refuted_pinned, refuted_unpinned, rejected_unattributed,
+/// unjudged]`.
+fn ended(summary: &Value, class: &str) -> [u64; 5] {
     let row = get_field(e1(summary), "original_bytes").and_then(|m| get_field(m, class));
     let slot = |name| row.and_then(|r| get_u64(r, name)).unwrap_or(0);
-    [slot("accepted"), slot("refuted_pinned"), slot("refuted_unpinned"), slot("unjudged")]
+    [
+        slot("accepted"),
+        slot("refuted_pinned"),
+        slot("refuted_unpinned"),
+        slot("rejected_unattributed"),
+        slot("unjudged"),
+    ]
+}
+
+/// Every round's refutations of sites at rung 0, with their evidence.
+fn evidence(summary: &Value) -> Vec<&Value> {
+    rounds_of(summary)
+        .iter()
+        .filter_map(|r| get_field(get_field(r, "forced")?, "e1"))
+        .filter_map(|e| get_field(e, "rung0_refutations")?.as_array())
+        .flatten()
+        .collect()
 }
 
 /// Off by default: the same shapes report no `forced` object (the
@@ -148,9 +165,12 @@ fn dvu_run(tag: &str, env: &[(&str, &str)]) -> HarnessRun {
 }
 
 /// (c) The declined directives keep their bytes (rung 0) and pin nothing:
-/// `APInt` moves in the one plan's image. With one judge round, the
-/// judge's refutation of the kept directives is reported with its evidence
-/// and not taken: each ends at its original bytes, refuted and unpinned.
+/// `APInt` moves in the one plan's image. The kept directive of `t.h`
+/// names `legacy` where the image no longer declares it, so the judge
+/// rejects the reader; its error falls on the directive's name, outside
+/// the declined site (the directive's end, with no subject), so it blames
+/// no site: with one judge round both end at their original bytes
+/// rejected and unattributed, not accepted.
 #[test]
 fn wp277_e1_a_declined_site_keeps_its_bytes_without_a_pin() {
     let env = [E1[0], ("SLIP_E1_JUDGE_ROUNDS", "1")];
@@ -159,34 +179,26 @@ fn wp277_e1_a_declined_site_keeps_its_bytes_without_a_pin() {
     assert_eq!(get_str(summary, "stop_reason"), Some("forced_unverified"), "{summary:?}");
     assert_eq!(pinned(summary, "directive_visibility_unknown"), None, "{summary:?}");
     assert_eq!(get_field(e1(summary), "rung0_pins"), Some(&Value::Object(Vec::new())));
+    assert_eq!(ended(summary, "directive_visibility_unknown"), [0, 0, 0, 2, 0]);
     assert!(run.patch.contains("+namespace acme { struct APInt"), "{}", run.patch);
     assert!(!run.patch.contains("-using namespace legacy;"), "{}", run.patch);
 }
 
-/// (d) The same directives, judged: verify refutes their readers there, and
-/// each refutation at rung 0 pins the site's subjects (`rung0:<class>`)
-/// with its evidence (what blamed it and the reader's message): `APInt`
-/// stays and the image verifies. Every declined site ended at its original
-/// bytes refuted and pinned.
+/// (d) The same directives with the judge rounds: a refutation at rung 0
+/// pins the site's subjects, and these sites have none, so nothing is
+/// pinned; the unattributed reader is frozen (`S8`) and its units stay.
 #[test]
-fn wp277_e1_a_site_refuted_at_rung_0_pins_its_subject() {
-    let tag = "wp277-e1-refuted";
-    let run = dvu_run(tag, E1);
+fn wp277_e1_a_rung_0_site_with_no_subject_freezes_its_reader() {
+    let run = dvu_run("wp277-e1-frozen", E1);
     let summary = &run.summary;
-    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert!(get_u64(e1(summary), "judge_rounds_used").is_some_and(|n| (1..=3).contains(&n)));
-    let evidence: Vec<&Value> = rounds_of(summary)
-        .iter()
-        .filter_map(|r| get_field(get_field(r, "forced")?, "e1"))
-        .filter_map(|e| get_field(e, "rung0_refutations")?.as_array())
-        .flatten()
-        .collect();
-    assert!(!evidence.is_empty(), "{summary:?}");
-    for row in &evidence {
-        assert_eq!(get_field(row, "applied"), Some(&Value::Bool(true)), "{row:?}");
-        assert!(get_field(row, "by").and_then(|b| get_str(b, "by")).is_some(), "{row:?}");
-    }
-    run.assert_final_verified(tag);
+    assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"), "{summary:?}");
+    assert!(by_rule(summary).iter().any(|(r, _)| r == "S8"), "{summary:?}");
+    assert_eq!(get_field(e1(summary), "rung0_pins"), Some(&Value::Object(Vec::new())));
+    assert!(evidence(summary).is_empty(), "{summary:?}");
+    let first = get_field(get_field(&rounds_of(summary)[0], "forced").unwrap(), "e1").unwrap();
+    let dvu =
+        get_field(get_field(first, "original_bytes").unwrap(), "directive_visibility_unknown");
+    assert_eq!(dvu.and_then(|d| get_u64(d, "rejected_unattributed")), Some(2), "{first:?}");
 }
 
 /// (c, d) A written site the judge refutes steps to rung 0 with no pin;
@@ -207,7 +219,20 @@ fn wp277_e1_a_refuted_written_site_steps_to_rung_0_then_pins() {
     assert_eq!(get_u64(e1(summary), "judge_round_cap"), Some(3));
     assert!(get_u64(e1(summary), "refuted_to_rung0").is_some_and(|n| n >= 1), "{summary:?}");
     assert_eq!(e1_u64(summary, "rung0_pins", "refuted"), Some(1), "{:?}", e1(summary));
-    assert_eq!(ended(summary, "refuted"), [0, 1, 0, 0], "{:?}", e1(summary));
+    assert_eq!(ended(summary, "refuted"), [0, 1, 0, 0, 0], "{:?}", e1(summary));
+    // The evidence: the refuted site, what blamed it, the reader's message,
+    // and the subject the refutation pinned.
+    let rows: Vec<&Value> =
+        evidence(summary).into_iter().filter(|r| get_str(r, "class") == Some("refuted")).collect();
+    let pinned_rows: Vec<&&Value> = rows
+        .iter()
+        .filter(|r| get_field(r, "pinned").and_then(Value::as_array).is_some_and(|p| p.len() == 1))
+        .collect();
+    assert_eq!(pinned_rows.len(), 1, "{rows:?}");
+    let row = pinned_rows[0];
+    assert_eq!(get_field(row, "applied"), Some(&Value::Bool(true)), "{row:?}");
+    assert!(get_field(row, "by").and_then(|b| get_str(b, "by")).is_some(), "{row:?}");
+    assert!(get_str(row, "path").is_some_and(|p| p.ends_with("tiny.h")), "{row:?}");
     assert!(run.patch.contains("+  acme::Other o;"), "{}", run.patch);
     run.assert_final_verified(tag);
 }
@@ -303,8 +328,10 @@ fn wp277_e1_a_macro_written_opening_keeps_its_members() {
     show(tag, &run);
     let summary = &run.summary;
     assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(e1_u64(summary, "unit_refusal_pins", "macro_body"), Some(2), "{:?}", e1(summary));
-    assert_eq!(pinned(summary, "macro_body"), Some(2), "{summary:?}");
+    assert_eq!(e1_u64(summary, "unit_refusal_pins", "macro_body"), Some(1), "{:?}", e1(summary));
+    assert_eq!(pinned(summary, "macro_body"), Some(1), "{summary:?}");
+    let rules = by_rule(summary);
+    assert_eq!(rules, vec![("S6".to_owned(), 1), ("S7".to_owned(), 1)]);
     assert!(!run.patch.contains("-#define YAML_IS"), "{}", run.patch);
     assert!(run.patch.contains("legacy::yaml::Traits<S>::v() + acme::yaml::plain()"));
     assert!(

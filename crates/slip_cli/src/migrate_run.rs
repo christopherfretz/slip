@@ -273,6 +273,24 @@ struct E1Round {
     findings: BTreeMap<String, u64>,
     /// The sites the gate stepped to rung 0 this round.
     to_rung0: u64,
+    /// The files the judge's rejected readers read: a site at its original
+    /// bytes there that no refutation names is not counted accepted.
+    rejected_files: BTreeSet<Vec<u8>>,
+}
+
+/// WP-277 E1: a judge verdict's rejected readers' findings by kind, and the
+/// files those readers read.
+type E1Verdict = (BTreeMap<String, u64>, BTreeSet<Vec<u8>>);
+
+fn e1_verdict_of(verdict: &publication::Verdict, tracks: &[UnitTrack]) -> E1Verdict {
+    let inputs = inputs_of(tracks);
+    let files = verdict
+        .rejected
+        .keys()
+        .filter_map(|observer| inputs.get(observer))
+        .flat_map(|files| files.iter().cloned())
+        .collect();
+    (e1_findings(verdict), files)
 }
 
 /// WP-277 E1: one judge verdict's rejected readers' findings by kind.
@@ -323,16 +341,25 @@ fn rung0_sites(set: &EditSet) -> BTreeMap<publication::SiteKey, String> {
 }
 
 /// WP-277 E1: what became of a round's sites at their original bytes, by
-/// class: `[sites, accepted, refuted_pinned, refuted_unpinned, unjudged]`.
-/// Accepted: the round's image was judged and no rejected reader refuted
-/// the site. Refuted and pinned: a rejected reader refuted it and the gate
-/// pinned its subjects (the next round plans with them). Refuted, unpinned:
-/// refuted with nothing left to pin, or past the judge-round cap.
+/// class: `[sites, accepted, refuted_pinned, refuted_unpinned,
+/// rejected_unattributed, unjudged]`. Accepted: the round's image was
+/// judged and no rejected reader read the site's file. Refuted and pinned:
+/// a rejected reader refuted it and the gate pinned its subjects (the next
+/// round plans with them). Refuted, unpinned: refuted with nothing left to
+/// pin, or past the judge-round cap. Rejected, unattributed: a rejected
+/// reader read its file but blamed no site there by its error or finding.
 /// Unjudged: no judge read the round's image.
-type E1Split = [u64; 5];
+type E1Split = [u64; 6];
 
 /// The names of an [`E1Split`]'s slots.
-const E1_SPLIT: [&str; 5] = ["sites", "accepted", "refuted_pinned", "refuted_unpinned", "unjudged"];
+const E1_SPLIT: [&str; 6] = [
+    "sites",
+    "accepted",
+    "refuted_pinned",
+    "refuted_unpinned",
+    "rejected_unattributed",
+    "unjudged",
+];
 
 fn e1_split(forced: &Forced) -> BTreeMap<String, E1Split> {
     let mut out: BTreeMap<String, E1Split> = BTreeMap::new();
@@ -344,8 +371,9 @@ fn e1_split(forced: &Forced) -> BTreeMap<String, E1Split> {
         slot[match refuted.get(key) {
             Some((r, true)) if !r.pinned.is_empty() => 2,
             Some(_) => 3,
-            None if e1.judge_round.is_some() => 1,
-            None => 4,
+            None if e1.judge_round.is_none() => 5,
+            None if e1.rejected_files.contains(&key.0) => 4,
+            None => 1,
         }] += 1;
     }
     // A refuted site the census did not hold at rung 0 still counts.
@@ -471,7 +499,7 @@ fn e1_summary_json(rounds: &[RoundSummary]) -> Value {
     let mut unit_pins = BTreeMap::new();
     let mut findings = BTreeMap::new();
     let mut back: BTreeMap<String, u64> = BTreeMap::new();
-    let mut ended: BTreeMap<String, [u64; 4]> = BTreeMap::new();
+    let mut ended: BTreeMap<String, [u64; 5]> = BTreeMap::new();
     let (mut judged, mut to_rung0) = (0, 0);
     for forced in &records {
         let e1 = forced.e1.as_ref().unwrap_or(last);
@@ -497,15 +525,17 @@ fn e1_summary_json(rounds: &[RoundSummary]) -> Value {
         row[0] = slots[1];
         row[2] = slots[3];
         row[3] = slots[4];
+        row[4] = slots[5];
     }
     let ended = Value::Object(
         ended
             .into_iter()
-            .map(|(class, [accepted, pinned, unpinned, unjudged])| {
+            .map(|(class, [accepted, pinned, unpinned, unattributed, unjudged])| {
                 let row = json_obj(vec![
                     ("accepted", json_u64(accepted)),
                     ("refuted_pinned", json_u64(pinned)),
                     ("refuted_unpinned", json_u64(unpinned)),
+                    ("rejected_unattributed", json_u64(unattributed)),
                     ("unjudged", json_u64(unjudged)),
                 ]);
                 (class, row)
@@ -2051,7 +2081,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // census of its forced sites: no forced site ends with no outcome.
         let mut census_set: Option<EditSet> = None;
         // E1: whether an image was judged this round, and its findings.
-        let mut e1_verdict: Option<BTreeMap<String, u64>> = None;
+        let mut e1_verdict: Option<E1Verdict> = None;
         final_judged = None;
         if let (Some(mut offers), Some(proposals)) = (judge_offers, &residue_proposals)
             && failed.is_empty()
@@ -2115,7 +2145,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         Some(publication::forced_reading(&winner.set, &overlay, &verdict));
                     census_set = Some(winner.set.clone());
                 }
-                e1_verdict = Some(e1_findings(&verdict));
+                e1_verdict = Some(e1_verdict_of(&verdict, &tracks));
                 let record = gate_record(&verdict, &mut tracks, (&store, plan_id, &overlay));
                 if !repairs.is_empty() {
                     judge_counts.deferred.extend(winner.sites.iter().cloned());
@@ -2128,7 +2158,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 {
                     forced_verdicts =
                         Some(publication::forced_reading(&winner.set, overlay, verdict));
-                    e1_verdict = Some(e1_findings(verdict));
+                    e1_verdict = Some(e1_verdict_of(verdict, &tracks));
                 }
                 edit_set_id = winner.set_id;
                 edit_set = winner.set;
@@ -2377,7 +2407,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     Some(publication::forced_reading(&edit_set, &checked.image.1, verdict));
             }
             if verdict.checked {
-                e1_verdict = Some(e1_findings(verdict));
+                e1_verdict = Some(e1_verdict_of(verdict, &tracks));
             }
             if decision == publication::Decision::Publish {
                 gate = Some(gate_record(verdict, &mut tracks, (&store, plan_id, &checked.image.1)));
@@ -2592,7 +2622,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                                 fold_count("m4.fold.written_decls_split"),
                             ],
                             unit_pins: e1_unit_pins,
-                            findings: e1_verdict.unwrap_or_default(),
+                            findings: e1_verdict.as_ref().map(|v| v.0.clone()).unwrap_or_default(),
+                            rejected_files: e1_verdict.map(|v| v.1).unwrap_or_default(),
                             ..E1Round::default()
                         }),
                         census_set.as_ref().unwrap_or(&edit_set),
