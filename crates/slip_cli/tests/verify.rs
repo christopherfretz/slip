@@ -5558,16 +5558,49 @@ mod case_scratch;
 fn wp483_new_detail_and_interrupted_snapshot() {
     let f = two_units("wp483-replay");
     let plan = f.parse();
-    let (o, _) = f.observers(&plan)[0].clone();
-    let mut s = Vec::new();
-    let mut args = image(&f, &mut s);
-    args.extend(["--only", "u0"]);
-    let run = |hit| {
-        let out = f.verify(&plan, &args);
-        let record = Fixture::run_record(&out);
-        let job = record.jobs.iter().rfind(|j| j.observer == o).unwrap();
+    use slip_exec::pool::{self, JobExtra, Options, WorkerCommand};
+    use slip_exec::worker::{ImageIdentity, Post};
+    use slip_exec::{admission::Config, jobserver::Pool, process::ProcSampler};
+    let store = Store::open(&f.path("store"), Access::Shared).unwrap();
+    let declared = store.publish_declared(&Declared::none().to_bytes()).unwrap();
+    let roots = PostImage::Tree(vec![(
+        f.path("s").into_os_string().into_encoded_bytes(),
+        f.path("post").into_os_string().into_encoded_bytes(),
+    )]);
+    let extra =
+        JobExtra { post: Some(Post { pre: 0, declared, image: roots }), ..JobExtra::default() };
+    let exe = std::fs::File::open(SLIP).unwrap();
+    let meta = exe.metadata().unwrap();
+    let digest = slip_model::hash::content_digest(&std::fs::read(SLIP).unwrap());
+    let image = ImageIdentity { dev: meta.dev(), ino: meta.ino(), digest };
+    let worker = WorkerCommand {
+        program: SLIP.into(),
+        args: ["__worker", "--worker-jobs", "1", "--worker-stack", "67108864"]
+            .map(Into::into)
+            .to_vec(),
+        env_remove: vec![],
+    };
+    let observers = f.plan(&plan).observers;
+    let o = observers[0].id;
+    let send = |hint, hit| {
+        let mut options = Options::new(1, Config::with_budget(0));
+        options.image_identity = hint;
+        let summary = pool::run_with(
+            &store,
+            &Digest::from_hex(&plan).unwrap(),
+            &observers[..1],
+            slip_model::Phase::Verify,
+            0,
+            &extra,
+            &worker,
+            &options,
+            &Pool::none().with_jobs(1),
+            &ProcSampler,
+        )
+        .unwrap();
+        let job = summary.run.jobs.last().unwrap();
         let work = job.verify.unwrap();
-        assert_eq!(work.pre_cached, hit, "{out:?}");
+        assert_eq!(work.pre_cached, hit, "{summary:?}");
         assert_eq!(work.frontend_runs, if hit { 1 } else { 2 });
         let (shard, id) = f.shard(&plan, "verify", 0, &o);
         assert_eq!(counter(&shard, "verify.reparsed"), Some(1));
@@ -5576,8 +5609,21 @@ fn wp483_new_detail_and_interrupted_snapshot() {
         shard
     };
     f.write("post/u0.cpp", &U0.replace("h(1)", "h('1')"));
+    let unhinted = send(None, false);
+    let wrong = ImageIdentity { ino: image.ino.wrapping_add(1), ..image };
+    assert_eq!(unhinted.to_bytes(), send(Some(wrong), false).to_bytes());
+    let dir = f.path("store/verify-pre");
+    assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none());
+    let run = |hit| send(Some(image), hit);
     let first = run(false);
+    assert_eq!(unhinted.to_bytes(), first.to_bytes());
+    if !cfg!(target_os = "linux") {
+        assert_eq!(first.to_bytes(), run(false).to_bytes());
+        return;
+    }
     assert_eq!(first.to_bytes(), run(true).to_bytes());
+    assert_eq!(first.to_bytes(), send(None, false).to_bytes());
+    assert_eq!(first.to_bytes(), send(Some(wrong), false).to_bytes());
     f.write("post/u0.cpp", U0);
     f.write("post/a.h", &HEADER.replace("int g(", "long g("));
     let second = run(true);

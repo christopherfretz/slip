@@ -92,7 +92,7 @@ pub(super) fn run(
     walk: impl Fn(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> WalkResult + Sync,
 ) -> Result<Result<PreParse, String>, String> {
     opts.lookups = true;
-    let key = crate::survey_key::running_image()
+    let key = crate::survey_key::accepted_image()
         .and_then(|tool| key(observer, pre, tool, params.declared.rules_id(), opts));
     if let Some(id) = key
         && let Ok(Some(bytes)) = store.read_verify_pre(&id)
@@ -380,8 +380,11 @@ mod tests {
         assert!(checked.is_some());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_snapshot_under_another_binary_or_recording_key_is_a_miss() {
+        let hint = crate::survey_key::coordinator_image_identity().unwrap();
+        assert!(crate::survey_key::accept_coordinator_image(hint));
         let f = Fixture::new("pre-binary");
         let opts = options();
         let id = f.id(opts);

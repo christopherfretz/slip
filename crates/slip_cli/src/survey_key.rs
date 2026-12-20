@@ -107,6 +107,15 @@ pub(crate) fn coordinator_image_identity() -> Option<ImageIdentity> {
     }
 }
 
+// Verification never initiates a binary read. The only source of this
+// value is a checked coordinator message, even if a different task has
+// already computed a local digest for its own use.
+static ACCEPTED: OnceLock<Digest> = OnceLock::new();
+
+pub(crate) fn accepted_image() -> Option<Digest> {
+    ACCEPTED.get().copied()
+}
+
 /// Worker-side handler for `ToWorker::Image` (WP-482).
 ///
 /// On Linux, opens `/proc/self/exe` and accepts `hint.digest` iff its
@@ -123,6 +132,10 @@ pub(crate) fn accept_coordinator_image(hint: ImageIdentity) -> bool {
             return false;
         };
         let _ = IMAGE.set(Some(digest));
+        if IMAGE.get() != Some(&Some(digest)) {
+            return false;
+        }
+        let _ = ACCEPTED.set(digest);
         true
     }
     #[cfg(not(target_os = "linux"))]

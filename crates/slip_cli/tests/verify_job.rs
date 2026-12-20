@@ -855,15 +855,31 @@ fn g2_not_reached_at_the_sums() {
 // A guard that always misses cannot establish the positive control alone,
 // so the unit tests also observe the cached walk and the front-end count.
 fn pre_entries(tree: &Tree) -> usize {
-    std::fs::read_dir(tree.store.root().join("verify-pre")).unwrap().count()
+    std::fs::read_dir(tree.store.root().join("verify-pre")).map_or(0, Iterator::count)
 }
 
 fn warm_pre(tree: &Tree, o: &Observer, params: &Params) -> Shard {
+    // Supply the same checked hint as a migration pool. The executable
+    // remains the running test program for the lifetime of these jobs.
+    #[cfg(target_os = "linux")]
+    {
+        use slip_exec::worker::ImageIdentity;
+        use std::os::unix::fs::MetadataExt;
+        use std::sync::OnceLock;
+        static HINT: OnceLock<ImageIdentity> = OnceLock::new();
+        let hint = HINT.get_or_init(|| {
+            let meta = std::fs::metadata("/proc/self/exe").unwrap();
+            let digest =
+                slip_model::hash::content_digest(&std::fs::read("/proc/self/exe").unwrap());
+            ImageIdentity { dev: meta.dev(), ino: meta.ino(), digest }
+        });
+        PhaseTask::new(64, 16).coordinator_image(*hint);
+    }
     tree.map(o);
     let cold = tree.verify_with(o, params).unwrap();
     assert_eq!(kind(&cold), VerdictKind::Mismatch, "{}", reason(&cold));
     assert_eq!(counter(&cold, "verify.reparsed"), Some(1));
-    assert_eq!(pre_entries(tree), 1);
+    assert_eq!(pre_entries(tree), usize::from(cfg!(target_os = "linux")));
     assert_eq!(tree.verify_with(o, params).unwrap().to_bytes(), cold.to_bytes());
     cold
 }
@@ -929,7 +945,7 @@ fn wp483_changed_command_uses_its_own_pre_unit() {
     tree.map(&second);
     let b = tree.verify(&second);
     assert_eq!(kind(&b), VerdictKind::Mismatch, "{}", reason(&b));
-    assert_eq!(pre_entries(&tree), 2);
+    assert_eq!(pre_entries(&tree), if cfg!(target_os = "linux") { 2 } else { 0 });
     let pre = |v: &Shard| v.verdict.as_ref().unwrap().findings[0].pre.unwrap();
     assert_ne!(pre(&a), pre(&b));
 }
@@ -943,7 +959,7 @@ fn wp483_changed_rules_use_their_own_pre_unit() {
     let a = warm_pre(&tree, &o, &params("old"));
     let b = tree.verify_with(&o, &params("other")).unwrap();
     assert_eq!(kind(&b), VerdictKind::Mismatch, "{}", reason(&b));
-    assert_eq!(pre_entries(&tree), 2);
+    assert_eq!(pre_entries(&tree), if cfg!(target_os = "linux") { 2 } else { 0 });
     assert_ne!(a.verdict.unwrap().findings, b.verdict.unwrap().findings);
 }
 
