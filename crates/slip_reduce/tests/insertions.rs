@@ -158,6 +158,7 @@ fn make_shard(
         by_outcome: None,
         causes: None,
         blame: None,
+        one_sided_derived: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())
