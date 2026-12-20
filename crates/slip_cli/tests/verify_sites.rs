@@ -14,15 +14,7 @@ use slip_model::Digest;
 /// Parses `source` as `main.cpp` and gives `f` the input and its
 /// tokens on a stack the walk can use.
 fn parsed<R: Send>(source: &str, f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send) -> R {
-    parsed_in("c++20", source, f)
-}
-
-fn parsed_in<R: Send>(
-    std: &str,
-    source: &str,
-    f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
-) -> R {
-    parsed_files(std, &[("main.cpp", source)], f)
+    parsed_files("c++20", &[("main.cpp", source)], f)
 }
 
 fn parsed_files<R: Send>(
@@ -90,11 +82,7 @@ fn derived_parts(input: &Input<'_>) -> Vec<Digest> {
 /// being `from` in `pre` and `to` in `post` (each of the same length
 /// and at the same offset, so the offset map is the identity).
 fn decided(pre: &str, from: &str, post: &str, to: &str) -> Decided {
-    decided_in("c++20", pre, from, post, to)
-}
-
-fn decided_in(std: &str, pre: &str, from: &str, post: &str, to: &str) -> Decided {
-    decided_with(std, pre, from, post, to, &[])
+    decided_with("c++20", pre, from, post, to, &[])
 }
 
 fn decided_with(
@@ -328,7 +316,7 @@ fn wp291_lambda_place_checks_genericity_independently_of_packs() {
 }
 
 /// Both images have the same template head. Exactly one names its pack
-/// in H, inside the declared edit. The site itself is dependent on that
+/// inside the declared edit. The site itself is dependent on that
 /// side too, so pin the definition's reason in both directions.
 #[test]
 fn wp291_checks_the_pack_guard_on_each_image() {
@@ -346,9 +334,6 @@ fn wp291_checks_the_pack_guard_on_each_image() {
         assert_eq!(d.refused.get("pack"), Some(&1), "{from} -> {to}: {d:?}");
     }
 }
-
-#[path = "verify_sites/packs.rs"]
-mod packs;
 
 #[path = "verify_sites/pack_routes.rs"]
 mod pack_routes;

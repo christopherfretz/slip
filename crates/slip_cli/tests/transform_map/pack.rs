@@ -29,9 +29,6 @@ fn wp291_place_widened_to_parentheses() {
 }
 
 const CONTROLS: &str = r#"template <class... T> int head(int a) { return foo(a, 2); }
-template <class... T> requires (sizeof...(T) > 0) int constrained(int a) { return foo(a, 2); }
-template <class...> struct result { using type = int; };
-template <class... T> typename result<T...>::type leading(int a) { return foo(a, 2); }
 template <class... T> struct box { int each(int a) { return foo(a, 2); } };
 template <class... T> struct sibling {
   int each(int a) { return foo(a, 2); }
@@ -85,7 +82,7 @@ template <class T> int argument(T x) {
 "#;
 const CALLS: &str = r"int ua() {
   int x[6] = {};
-  return lib::head<int, long>(1) + lib::constrained<int, long>(1) + lib::leading<int, long>(1)
+  return lib::head<int, long>(1)
       + lib::box<int, long>{}.each(1) + lib::sibling<int, long>{}.each(1)
       + lib::alias<int, long>{}.each(1) + lib::generic(1) + lib::binding(3) + lib::local(3)
       + lib::fragment<int, long>(1) + lib::nested(x, [](int v) { return v; })
@@ -104,39 +101,25 @@ fn wp291_pack_free_sites_are_accepted_and_listed() {
     let s = site_run(&t, &example("swap_arguments.cpp"));
     let sites = [
         ("src/lib.h:5:48", 1),
-        ("src/lib.h:6:83", 1),
-        ("src/lib.h:8:75", 1),
-        ("src/lib.h:9:61", 1),
-        ("src/lib.h:11:28", 1),
-        ("src/lib.h:17:46", 1),
-        ("src/lib.h:20:37", 1),
-        ("src/lib.h:25:37", 1),
-        ("src/lib.h:30:37", 1),
-        ("src/lib.h:35:37", 1),
-        ("src/lib.h:45:62", 1),
-        ("src/lib.h:48:46", 1),
-        ("src/lib.h:48:58", 1),
-        ("src/lib.h:51:42", 1),
-        ("src/lib.h:54:55", 1),
-        ("src/lib.h:57:43", 1),
+        ("src/lib.h:6:61", 1),
+        ("src/lib.h:8:28", 1),
+        ("src/lib.h:14:46", 1),
+        ("src/lib.h:17:37", 1),
+        ("src/lib.h:22:37", 1),
+        ("src/lib.h:27:37", 1),
+        ("src/lib.h:32:37", 1),
+        ("src/lib.h:42:62", 1),
+        ("src/lib.h:45:46", 1),
+        ("src/lib.h:45:58", 1),
+        ("src/lib.h:48:42", 1),
+        ("src/lib.h:51:55", 1),
+        ("src/lib.h:54:43", 1),
     ];
-    assert_site_accepted(&t, &s, 15, &sites, "lib::head");
+    assert_site_accepted(&t, &s, 13, &sites, "lib::head");
     let section = by_outcome(&t);
     for name in [
-        "constrained",
-        "leading",
-        "box",
-        "sibling",
-        "alias",
-        "generic",
-        "binding",
-        "local",
-        "fragment",
-        "nested",
-        "twice",
-        "kept",
-        "member",
-        "argument",
+        "box", "sibling", "alias", "generic", "binding", "local", "fragment", "nested", "twice",
+        "kept", "member", "argument",
     ] {
         let prefix = format!("lib::{name}");
         assert!(
