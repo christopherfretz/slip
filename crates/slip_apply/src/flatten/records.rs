@@ -260,7 +260,7 @@ fn original_range(roots: &[RootPostSpan], lo: u64, hi: u64) -> (u64, u64) {
 }
 
 impl Context<'_> {
-    /// R5. Exhaustive table: adding a field to EditSet or SetInsertions
+    /// R5. Exhaustive table: adding a field to `EditSet` or `SetInsertions`
     /// requires deciding its composition rule here.
     fn set_records(
         &self,

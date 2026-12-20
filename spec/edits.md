@@ -3023,7 +3023,10 @@ if the same cluster consumes neighbouring original bytes. An overwritten
 nonempty pre range, including a pure deletion, remains live. A cancelled
 row has no footprint, landing or live insertion count, joins no cluster and
 travels unchanged through later passes except for file numbering. An
-insertion with an empty expansion and no output span is also cancelled
+insertion whose carried replacements empty its expansion, leaving no
+output span, is also cancelled. A same-pass cancellation must name
+the insertion and its contributing replacements, which must also
+appear among the live origins
 (`empty_insert_expansion_does_not_lose_an_origin`). These
 rules are also checked by `m4_overwriting_a_move_keeps_nested_and_root_provenance`
 and `m4_cancelled_insertion_keeps_both_passes_and_rungs`.
@@ -3153,9 +3156,20 @@ and print a failing pass on its original input. Besides sequential bytes
 |---|---|
 | R2a | Compare every field after settling pass 1 and after composing it with the empty flat set |
 | R2b | Force writing out every destination and compare ranges, bytes, spelled and dependent landings, live and cancelled records, edit fields and set records. Only the literal or copy representation can differ |
-| R3 | Add an unrelated insertion in a fresh file and a valid extra edit or insertion in an existing file. Compare by path. A row without the added origin must have an equal old row. A displaced old row must lie inside a row naming the addition. Compare set records after excluding the new file |
+| R3 | Add an unrelated insertion in a fresh file and a valid extra edit or insertion in an existing file. Compare by path. Compare the affected footprints as below. Exclude only records of the addition itself |
 | R4 | Find every previous live or cancelled origin and every new edit or insertion in the resulting live or cancelled rows |
 | R6 | Composing an empty pass preserves the whole base except for the last-pass fields |
+
+**Irrelevance (R3).** Adding a site `x` leaves each row whose footprint
+neither overlaps nor touches a footprint of `x` exactly equal in every
+field. At a touched footprint a former span can split into consecutive
+spans. They must cover exactly its former range without gaps or extra
+bytes, and name between them exactly its old origins plus `x`. R1
+determines where each old origin belongs from the bytes it wrote or
+deleted. At least one of the pieces names `x`. The inverse operation
+joins the pieces. This matters when a formerly empty replacement starts
+writing bytes, so N no longer joins it to an adjacent deletion. Set
+records remain equal except for the added site's own records.
 
 `cargo xtask corpus target run <target> --assert-flatten-i4` forwards
 the flag through corpus migration to `slip migrate run`. The first

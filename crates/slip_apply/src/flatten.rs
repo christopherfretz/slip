@@ -623,18 +623,13 @@ fn post_to_pre_in_gap(spans: &[RootPostSpan], p: u64, prefer_before: bool) -> u6
 /// range `[e.lo, e.hi)`).
 fn spans_interact(r: RootPostSpan, e_lo: u64, e_hi: u64) -> bool {
     let r_zero_pre = r.pre_lo == r.pre_hi;
-    let r_zero_post = r.post_lo == r.post_hi;
     let e_zero = e_lo == e_hi;
     if r_zero_pre || e_zero {
         // A zero-width edit on either side interacts whenever its offset
         // touches the other's closed post-interval (Condition 3).
         e_lo <= r.post_hi && r.post_lo <= e_hi
-    } else if r_zero_post {
-        // Pure deletion (`pre_lo < pre_hi`, `post_lo == post_hi == P`):
-        // strictly straddled by a non-empty `E` (`e_lo < P < e_hi`).
-        e_lo < r.post_lo && r.post_lo < e_hi
     } else {
-        // Both non-empty in post coordinates: strictly overlap.
+        // Strict overlap also handles a deletion's seam.
         e_lo < r.post_hi && r.post_lo < e_hi
     }
 }

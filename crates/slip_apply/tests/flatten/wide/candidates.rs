@@ -191,15 +191,28 @@ fn empty_insert_expansion_does_not_lose_an_origin() {
     let expected = image(&pass, &t0);
     let flat = settle_to_flat(&pass, 1, &t0).unwrap();
     assert_eq!(image(&flat, &t0), expected);
-    let section = flat.flat.unwrap();
-    assert!(
-        section
-            .provenance
-            .iter()
-            .chain(&section.cancelled)
-            .flat_map(|p| &p.origins)
-            .any(|o| o.insertion.is_some())
+    assert_eq!(flat.insertion_count(), 0);
+    let section = flat.flat.as_ref().unwrap();
+    assert_eq!(section.cancelled.len(), 1);
+    let row = &section.cancelled[0];
+    assert_eq!(
+        row.origins.iter().map(|o| (o.file, o.lo, o.hi, o.insertion.is_some())).collect::<Vec<_>>(),
+        [(0, 0, 1, false), (0, 1, 2, false), (1, 0, 0, true)]
     );
+    assert_eq!(EditSet::from_bytes(&flat.to_bytes()).unwrap(), flat);
+    for insertion_only in [false, true] {
+        let mut invalid = flat.clone();
+        invalid.flat.as_mut().unwrap().cancelled[0]
+            .origins
+            .retain(|o| o.insertion.is_some() == insertion_only);
+        assert!(invalid.validate().is_err());
+    }
+    let mut missing = flat.clone();
+    missing.flat.as_mut().unwrap().provenance[0].origins.remove(0);
+    assert!(missing.validate().is_err());
+    let mut forged = flat.clone();
+    forged.flat.as_mut().unwrap().cancelled[0].origins[0].rung = 12;
+    assert!(forged.validate().is_err());
 }
 
 // The copy of "aa" carries an insertion whose own copy reads a third

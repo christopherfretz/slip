@@ -87,9 +87,29 @@ pub(super) fn violation(x: &EditSet) -> Option<(Loc, &'static str)> {
     if flat.provenance.len() != x.edits.len() {
         return Some((Loc::Section, "flat provenance length does not match the number of edits"));
     }
+    // Same-pass cancellation is possible when the replacements carried
+    // inside an insertion's copy emptied its expansion. Check the actual
+    // replacement identities, not just the presence of a second origin.
+    let mut live = None;
     for (i, p) in flat.cancelled.iter().enumerate() {
         if p.origins.first().map(|o| o.pass) == p.origins.last().map(|o| o.pass) {
-            return Some((Loc::Cancelled(i), "a cancellation needs an earlier and a later pass"));
+            let replacements = live.get_or_insert_with(|| {
+                flat.provenance
+                    .iter()
+                    .flat_map(|row| &row.origins)
+                    .filter(|o| o.insertion.is_none() && o.lo < o.hi)
+                    .collect::<std::collections::BTreeSet<_>>()
+            });
+            let mut sources = p.origins.iter().filter(|o| o.insertion.is_none()).peekable();
+            if !p.origins.iter().any(|o| o.insertion.is_some())
+                || sources.peek().is_none()
+                || !sources.all(|o| replacements.contains(o))
+            {
+                return Some((
+                    Loc::Cancelled(i),
+                    "a same-pass cancellation needs an insertion and its contributing replacements",
+                ));
+            }
         }
         if let Some((_, reason)) = row_violation(x, i, p) {
             return Some((Loc::Cancelled(i), reason));
