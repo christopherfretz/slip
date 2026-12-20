@@ -5612,6 +5612,8 @@ fn wp483_new_detail_and_interrupted_snapshot() {
     let unhinted = send(None, false);
     let wrong = ImageIdentity { ino: image.ino.wrapping_add(1), ..image };
     assert_eq!(unhinted.to_bytes(), send(Some(wrong), false).to_bytes());
+    let wrong_dev = ImageIdentity { dev: image.dev.wrapping_add(1), ..image };
+    assert_eq!(unhinted.to_bytes(), send(Some(wrong_dev), false).to_bytes());
     let dir = f.path("store/verify-pre");
     assert!(!dir.exists() || std::fs::read_dir(&dir).unwrap().next().is_none());
     let run = |hit| send(Some(image), hit);

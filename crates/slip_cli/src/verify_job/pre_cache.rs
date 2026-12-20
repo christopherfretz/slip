@@ -386,6 +386,13 @@ mod tests {
             return;
         }
         let hint = crate::survey_key::coordinator_image_identity().unwrap();
+        // A local hash alone cannot enable reuse, and a conflicting hint
+        // for the same inode must leave the reuse gate closed.
+        assert_eq!(crate::survey_key::accepted_image(), None);
+        let mut conflict = hint;
+        conflict.digest.0[0] ^= 1;
+        assert!(!crate::survey_key::accept_coordinator_image(conflict));
+        assert_eq!(crate::survey_key::accepted_image(), None);
         assert!(crate::survey_key::accept_coordinator_image(hint));
         let f = Fixture::new("pre-binary");
         let opts = options();
