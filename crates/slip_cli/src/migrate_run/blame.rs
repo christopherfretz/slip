@@ -481,6 +481,10 @@ impl Round {
 }
 
 #[cfg(test)]
+#[path = "zz_blame_lines.rs"]
+mod zz_blame_lines;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::verify_diagnostics::{Site as Written, UnitEvidence};
@@ -504,7 +508,7 @@ mod tests {
         Content { size: bytes.len() as u64, content: content_digest(bytes) }
     }
 
-    fn fixture() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {
+    pub(super) fn fixture() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {
         let mut proposals = Proposals::default();
         for (site, bytes) in [
             (
@@ -553,7 +557,7 @@ mod tests {
         (survey, image, ladders, BTreeSet::from([KEY]))
     }
 
-    fn diag(sites: &[(Kind, u32)]) -> Diagnostic {
+    pub(super) fn diag(sites: &[(Kind, u32)]) -> Diagnostic {
         Diagnostic {
             message: "bad reference".into(),
             sites: sites
