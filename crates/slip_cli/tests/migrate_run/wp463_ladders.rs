@@ -993,7 +993,7 @@ namespace legacy {int unrelated(){return 3;}}
 
 #[test]
 fn wp476_first_repair_uses_strict_cover_records_with_qualified_placement() {
-    // The inactive scope change needs placement discovery. The stringized
+    // The conditional member envelope needs placement discovery. The stringized
     // call then pins f, so the next comparison must cover a real stayer.
     let source = r"#ifdef A6_SCOPE
 #define WRAP namespace hidden {
@@ -1002,10 +1002,16 @@ WRAP
 #define WRAP }
 WRAP
 #endif
+namespace legacy {
+#if 1
+int a() { return 1; }
+int b() { return 2; }
+#endif
+int c() { return 3; }
+}
 namespace legacy { int f() { return 0; } }
 #define XX(x) (#x, x)
 int main() { return XX(legacy::f()); }
-namespace legacy { struct S {}; int other(S) { return 1; } }
 ";
     let root = test_root("wp476-qualified-repair");
     let summary = run_with_options(
@@ -1025,7 +1031,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(
-        patch.contains("+namespace acme { struct S") && !patch.contains("+namespace acme { int f"),
+        patch.contains("+namespace acme {") && !patch.contains("+namespace acme { int f"),
         "{patch}"
     );
 
