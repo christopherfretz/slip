@@ -2637,3 +2637,6 @@ mod wp473_indices {
         assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0], "{}", s.check.stdout);
     }
 }
+
+#[path = "zz_review_473_map.rs"]
+mod zz_review_473_map;
