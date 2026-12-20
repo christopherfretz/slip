@@ -133,6 +133,7 @@ fn run(plan: Digest, phase: Phase, round: u64, started: u64, jobs: usize) -> Run
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                verify: None,
             })
             .collect(),
     }

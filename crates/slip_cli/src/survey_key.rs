@@ -478,6 +478,7 @@ mod tests {
                 cpu_ns: 0,
                 peak_rss: 0,
                 estimate: 0,
+                verify: None,
             })
             .collect();
         RunRecord { run, jobs }

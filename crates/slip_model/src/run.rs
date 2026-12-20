@@ -39,6 +39,16 @@ pub enum End {
     Cancelled = 4,
 }
 
+/// Measured front-end work for a completed verify job. Kept out of SHRD
+/// because a cache hit can differ between runs on identical inputs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VerifyWork {
+    /// Number of front-end invocations actually made.
+    pub frontend_runs: u64,
+    /// The store supplied the pre-image result for this job.
+    pub pre_cached: bool,
+}
+
 /// One attempt at one observer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
@@ -57,6 +67,8 @@ pub struct Job {
     pub peak_rss: u64,
     /// Bytes the admission controller reserved for it.
     pub estimate: u64,
+    /// Absent for other phases, failed attempts and older workers.
+    pub verify: Option<VerifyWork>,
 }
 
 /// A run record (`spec/model.md` §9).

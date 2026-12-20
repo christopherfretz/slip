@@ -282,6 +282,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
                 shard: id,
                 cpu_ns: 0,
                 peak_rss: 0,
+                verify: None,
             })
         }
         "no-shard" => answer_and_exit(&ToCoordinator::Done {
@@ -289,6 +290,7 @@ fn behave(job: &Job) -> Result<Shard, String> {
             shard: content_digest(b"slip-fake-worker: no such shard"),
             cpu_ns: 0,
             peak_rss: 0,
+            verify: None,
         }),
         "late-output" => {
             LATE.store(true, Ordering::SeqCst);
