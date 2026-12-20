@@ -7645,7 +7645,7 @@ fn wp469_a_using_declarator_of_an_overload_set_has_no_key() {
 /// WP-469: a using-declarator of an overload set written in an owned macro's
 /// replacement list (tier 2) keeps its key: the landings of the body combine
 /// by key into one edit (`m4_identifier_using_overlay_verifies_every_landing`
-/// in slip_cli runs it end to end).
+/// in `slip_cli` runs it end to end).
 #[test]
 fn wp469_a_macro_body_using_declarator_keeps_its_key() {
     let a = "#define USING_F using legacy::a::f;\n\
