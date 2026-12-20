@@ -462,7 +462,7 @@ fn s7_changed_callee_mismatch_localised() {
     );
     let (o0, _) = f.observers(&plan)[0].clone();
     let (shard, _) = f.shard(&plan, "verify", 0, &o0);
-    assert_eq!(counter(&shard, "verify.reparsed"), Some(2), "pre-image and localisation");
+    assert_eq!(counter(&shard, "verify.reparsed"), Some(1), "only the pre-image");
     golden("mismatch.txt", &mask(&out.stdout, &f.root));
     golden(
         "mismatch.json",

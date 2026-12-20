@@ -354,7 +354,7 @@ fn s5_2_mismatch_on_a_changed_callee() {
     assert_eq!(verdict.kind, VerdictKind::Mismatch);
     assert_eq!(verdict.pre, pre_id);
     assert!(verdict.total >= 1);
-    assert_eq!(counter(&v, "verify.reparsed"), Some(2));
+    assert_eq!(counter(&v, "verify.reparsed"), Some(1));
     assert!(counter(&v, "verify.groups.differing").unwrap() >= 1);
     assert!(counter(&v, "verify.findings.changed").unwrap() >= 1);
     check_post_shard(&v);
@@ -463,7 +463,7 @@ fn s6_1_locate() {
     assert!(verdict.findings.iter().all(|f| f.name.is_empty()));
     let v = tree.verify_with(&o, &tree.params_with(64, 1)).unwrap();
     let verdict = v.verdict.as_ref().unwrap();
-    assert_eq!(counter(&v, "verify.reparsed"), Some(2));
+    assert_eq!(counter(&v, "verify.reparsed"), Some(1));
     let named: Vec<&str> = verdict.findings.iter().map(|f| f.name.as_str()).collect();
     assert!(!named[0].is_empty() && named[1..].iter().all(|n| n.is_empty()), "{named:?}");
     let v = tree.verify_with(&o, &tree.params_with(64, 16)).unwrap();
@@ -907,7 +907,7 @@ fn g3_case(case: &str, one: &'static str, two: &'static str, under_rules: bool) 
             if under_rules {
                 check_sections_under_rules(&v, &params);
             }
-            assert_eq!(counter(&v, "verify.reparsed"), Some(2));
+            assert_eq!(counter(&v, "verify.reparsed"), Some(1));
             check_post_shard(&v);
             seen = Some(attempt);
             break;
