@@ -388,3 +388,27 @@ fn wp291_empty_function_parameter_pack() {
     let lib = "template <class... T> int each(T... ts) { return foo(1, 2); }\n";
     assert_pack("wp291-empty-param", "c++17", lib, "int ua() { return lib::each(); }\n");
 }
+
+/// An expansion statement can repeat a local without declaring or
+/// naming a pack. Its body is still compared outside the hole.
+fn template_for_control(name: &str, body: &str) {
+    let lib = format!(
+        "struct S {{ int x, y; }};\n\
+         template <class Q> int each(Q q) {{\n  \
+         int r = [](int a, int b) {{ return foo(a, b); }}(1, 2);\n  \
+         template for (auto e : {{1, 2}}) {{ {body} r += p; }}\n  return r;\n}}\n"
+    );
+    let t = site_tree(name, "c++26", &lib, "int ua() { return lib::each(3); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:7:37", 1)], "lib::each");
+}
+
+#[test]
+fn wp291_template_for_binding_control() {
+    template_for_control("wp291-template-for-binding", "auto [p, w] = S{e, int(q)};");
+}
+
+#[test]
+fn wp291_template_for_plain_local_control() {
+    template_for_control("wp291-template-for-plain", "int p = e + int(q);");
+}

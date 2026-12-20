@@ -14,13 +14,17 @@ use slip_model::Digest;
 /// Parses `source` as `main.cpp` and gives `f` the input and its
 /// tokens on a stack the walk can use.
 fn parsed<R: Send>(source: &str, f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send) -> R {
+    parsed_in("c++20", source, f)
+}
+
+fn parsed_in<R: Send>(
+    std: &str,
+    source: &str,
+    f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
+) -> R {
     let files = [("main.cpp", source)];
-    let snippet = slip_kiln::snippet::Snippet {
-        files: &files,
-        main: "main.cpp",
-        include: &[""],
-        std: "c++20",
-    };
+    let snippet =
+        slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
     let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
@@ -80,12 +84,17 @@ fn derived_parts(input: &Input<'_>) -> Vec<Digest> {
 /// being `from` in `pre` and `to` in `post` (each of the same length
 /// and at the same offset, so the offset map is the identity).
 fn decided(pre: &str, from: &str, post: &str, to: &str) -> Decided {
+    decided_in("c++20", pre, from, post, to)
+}
+
+fn decided_in(std: &str, pre: &str, from: &str, post: &str, to: &str) -> Decided {
     let (pre_site, post_site) = (site(pre, from), site(post, to));
     assert_eq!((pre_site.lo, pre_site.hi), (post_site.lo, post_site.hi), "an identity map");
     let sites = Sites { pre: vec![pre_site], post: vec![post_site] };
-    let p =
-        parsed(pre, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
-    let q = parsed(post, |input, tokens| post_sides(input, tokens, &p, &sites));
+    let p = parsed_in(std, pre, |input, tokens| {
+        pre_sites(input, tokens, &derived_parts(input), &sites.pre)
+    });
+    let q = parsed_in(std, post, |input, tokens| post_sides(input, tokens, &p, &sites));
     decide(&p, Some(&q), 0)
 }
 
@@ -316,3 +325,6 @@ fn wp291_checks_the_pack_guard_on_each_image() {
         assert_eq!(d.refused.get("pack"), Some(&1), "{from} -> {to}: {d:?}");
     }
 }
+
+#[path = "verify_sites/packs.rs"]
+mod packs;
