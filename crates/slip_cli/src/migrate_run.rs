@@ -798,7 +798,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         evidence,
                         &mut retained,
                         &mut heads,
-                        residue_proposals.as_mut(),
+                        residue_proposals.as_mut().filter(|_| !rollback.readers.contains(&obs.id)),
                     );
                     let dropped = evidence.rq_dropped.values().sum::<u64>();
                     if dropped != 0 && !rollback.readers.contains(&obs.id) {
@@ -1083,7 +1083,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &tracks,
             &fold_out.mover_units,
             &step,
-            (pair_blocked, stringized_blocked),
+            &rollback::Bounds {
+                guards: (pair_blocked, stringized_blocked),
+                deferred: deferred.clone(),
+            },
             &pins.adopted,
         );
         let mut stop_reason = match step {

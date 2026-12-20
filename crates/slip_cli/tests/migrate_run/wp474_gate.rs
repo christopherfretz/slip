@@ -101,3 +101,48 @@ fn wp474_gate_freeze_then_nomination_only_still_publishes() {
     assert!(get_str(&summary, "overlay").is_some(), "{summary:?}");
     assert!(patch.contains(MOVED), "{patch}");
 }
+
+/// The macro refusal withdraws q.cpp before the dependent call can be
+/// judged. The judge certifies the call but still sees the dropped
+/// nomination. Only the ordinary gate can now decide the run.
+#[test]
+fn wp474_unverified_judged_choice_cannot_finish_a_rollback() {
+    let root = test_root("wp474-judge-after-rollback");
+    let summary = wp438_judge::run_with_options(
+        &root,
+        "4",
+        wp438_judge::SOURCE,
+        "stay legacy::s()\n",
+        &[
+            ("dep/keep.h", DEP),
+            ("own.h", OWN_YAML),
+            ("uses.h", "using namespace yaml;\n"),
+            ("a.cpp", A),
+            ("b.cpp", B),
+            ("h.h", "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n"),
+            (
+                "q.cpp",
+                "#include \"h.h\"\n#define CALL_S s()\nnamespace legacy {\n\
+                       inline int m() { return 1; }\n}\ninline int u() { return m() + CALL_S; }\n",
+            ),
+        ],
+        &["--max-rounds", "20"],
+    );
+    let rounds = rounds_of(&summary);
+    let withdrawal = rounds.iter().position(|r| get_u64(r, "frozen_added") == Some(1)).unwrap();
+    let judged = rounds[withdrawal + 1..]
+        .iter()
+        .find(|r| get_u64(r, "m4.rq.judge.passes") == Some(1))
+        .unwrap();
+    let pass = &judged.get("judge_passes").unwrap().as_array().unwrap()[0];
+    assert_eq!(get_field(pass, "preview"), Some(&Value::Bool(false)));
+    assert_eq!(get_u64(pass, "m4.rq.cert.post"), Some(1));
+    assert_eq!(get_u64(judged, "m4.rq.cert.post"), Some(0));
+    let gate = get_field(rounds.last().unwrap(), "publication").unwrap();
+    assert!(get_u64(gate, "verify_round").unwrap() > get_u64(pass, "verify_round").unwrap());
+    assert_eq!(get_u64(gate, "unverified"), Some(1));
+    assert_eq!(get_u64(gate, "nomination_only"), Some(1));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("verify_rejected"));
+    assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}

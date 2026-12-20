@@ -15,6 +15,12 @@ pub(super) struct Rollback {
 }
 
 #[derive(Default)]
+pub(super) struct Bounds {
+    pub guards: (bool, bool),
+    pub deferred: BTreeSet<Place>,
+}
+
+#[derive(Default)]
 pub(super) struct Retry {
     pub pins: BTreeMap<Digest, &'static str>,
     pub readers: BTreeMap<Digest, &'static str>,
@@ -94,7 +100,7 @@ impl Rollback {
         tracks: &[UnitTrack],
         movers: &[Digest],
         step: &Step,
-        (pair, stringized): (bool, bool),
+        bounds: &Bounds,
         adopted: &BTreeSet<Digest>,
     ) -> Option<Retry> {
         use slip_refactor::relocate::harness::guarded_directive_pair_origins;
@@ -107,6 +113,13 @@ impl Rollback {
                 for (cause, reason, file, subject, count, first) in set
                     .refusals
                     .iter()
+                    // The judge has deferred these choices until after
+                    // the other refusal is repaired. Keep them available.
+                    .filter(|r| {
+                        !r.file.is_some_and(|file| {
+                            bounds.deferred.contains(&Place { file, lo: r.lo, hi: r.hi })
+                        })
+                    })
                     .map(|r| (r.cause, r.reason, r.file, r.subject, r.observers, &r.first))
                     .chain(set.insertions.refusals.iter().map(|r| {
                         (r.cause, r.reason, Some(r.file), r.subject, r.observers, &r.first)
@@ -135,14 +148,14 @@ impl Rollback {
                         unbounded = true;
                     }
                 }
-                if pair {
+                if bounds.guards.0 {
                     for e in &set.insertions.edits {
                         if guarded_directive_pair_origins(e).next().is_some() {
                             sites.insert(e.file, "directive_visibility_unknown");
                         }
                     }
                 }
-                if stringized {
+                if bounds.guards.1 {
                     for e in judge::stringized_splits(set) {
                         sites.insert(e.file, "stringized_argument_unverified");
                     }
@@ -313,7 +326,7 @@ mod tests {
                 &tracks,
                 &[key],
                 &Step::Stop(step),
-                (false, false),
+                &Bounds::default(),
                 &BTreeSet::new(),
             )
         };
@@ -374,7 +387,7 @@ mod tests {
                 &tracks,
                 &[],
                 &Step::Stop("stuck"),
-                guards,
+                &Bounds { guards, ..Bounds::default() },
                 &BTreeSet::new(),
             )
         };
@@ -412,7 +425,7 @@ mod tests {
                     &tracks,
                     movers,
                     &Step::Stop("refusal_free"),
-                    (false, false),
+                    &Bounds::default(),
                     &BTreeSet::new(),
                 )
                 .unwrap()
