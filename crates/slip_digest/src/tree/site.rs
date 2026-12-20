@@ -18,9 +18,10 @@
 use std::collections::BTreeMap;
 
 use slip_kiln::Tokens;
-use slip_kiln::kiln::ast::decl::ParamData;
+use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId, LambdaId};
+use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::parse::{ExprExtents, StmtExtents};
 use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
@@ -63,10 +64,7 @@ pub struct SiteSide {
     /// The display name of the pattern the specialisation is
     /// instantiated from ([`crate::display_name`]): for a person.
     pub template: String,
-    /// [`PlaceRefusal::PackQuery`] when the definition's written extent
-    /// holds a `sizeof...` or a pack index expression (by Kiln's kind and
-    /// written extent, the pattern's own or an instance's). Also refuses
-    /// lambdas combined with packs anywhere in this definition.
+    /// Condition 4 over the whole definition, including siblings of the site.
     pub body: Result<(), PlaceRefusal>,
 }
 
@@ -108,17 +106,10 @@ pub enum PlaceRefusal {
     /// The site sits under an instantiation-dependent expression before
     /// its full-expression.
     UnderDependent,
-    /// The site is in a pack expansion, a fold, or a lambda that one
-    /// expands or whose body expands one (Kiln has not stated extents for
-    /// lambdas and packs together).
+    /// A pack is declared or named in the definition, or cannot be placed.
     Pack,
-    /// The site is in a generic lambda, or one that captures a pack.
+    /// The site is inside the body of a generic lambda.
     GenericLambda,
-    /// The specialisation's pattern body holds a `sizeof...` or a pack
-    /// index: Kiln gives the instantiated forms of those a written extent
-    /// that is only a prefix of the pattern's, so no instance extent of
-    /// that body is trusted (`unaligned`; Kiln gaps D1 and D2 of WP-291).
-    PackQuery,
 }
 
 impl PlaceRefusal {
@@ -130,22 +121,8 @@ impl PlaceRefusal {
             PlaceRefusal::UnderDependent => "under_dependent",
             PlaceRefusal::Pack => "pack",
             PlaceRefusal::GenericLambda => "generic_lambda",
-            PlaceRefusal::PackQuery => "pack_query",
         }
     }
-}
-
-/// Whether an expression kind expands or names a pack.
-fn packish(k: ExprKind) -> bool {
-    matches!(
-        k,
-        ExprKind::PackExpansionExpr
-            | ExprKind::CXXFoldExpr
-            | ExprKind::SizeOfPackExpr
-            | ExprKind::PackIndexingExpr
-            | ExprKind::SubstNonTypeTemplateParmPackExpr
-            | ExprKind::FunctionParmPackExpr
-    )
 }
 
 /// The file of `input` whose subject path is `path`.
@@ -163,13 +140,10 @@ fn file_of(input: &Input<'_>, path: &[u8]) -> Option<FileId> {
 ///   or of the expressions inside it may be instantiation-dependent.
 /// - The site's full-expression ends at the body of the innermost lambda
 ///   whose body holds the site (a lambda's body is a function body); every
-///   enclosing expression inside that body must be neither
-///   instantiation-dependent nor a pack expansion; without such a lambda,
-///   every enclosing expression.
-/// - Around a lambda that holds the site: no enclosing expression expands
-///   a pack, no lambda body on the way holds a pack expansion, and no such
-///   lambda is generic or captures a pack (lambdas and packs together are
-///   not yet stated by Kiln: `unaligned`).
+///   enclosing expression inside that body must be independent. Without
+///   such a lambda this applies to every enclosing expression.
+/// - No generic lambda body holds the site. The separate definition-wide
+///   pack check is recorded in [`SiteSide::body`].
 ///
 /// An enclosing expression is found by its extent: that over-approximates
 /// the ancestors (an expression from a macro may span more), which only
@@ -193,8 +167,6 @@ pub fn site_place(
     let mut exact = false;
     // Enclosing expressions: (lo, hi, id).
     let mut around: Vec<(u32, u32, ExprId)> = Vec::new();
-    // Pack expressions anywhere in the file, by extent, for the lambda test.
-    let mut packs: Vec<(u32, u32)> = Vec::new();
     for i in 1..=ast.exprs.len() {
         let Some(e) = u32::try_from(i).ok().and_then(ExprId::try_new) else {
             continue;
@@ -206,16 +178,13 @@ pub fn site_place(
             continue;
         }
         let node = ast.exprs.get(e);
-        if packish(node.kind()) {
-            packs.push((start, end));
-        }
         if start == lo && end == hi {
             exact = true;
-            if node.is_instantiation_dependent() || packish(node.kind()) {
+            if node.is_instantiation_dependent() {
                 return Err(PlaceRefusal::Dependent);
             }
         } else if lo <= start && end <= hi {
-            if node.is_instantiation_dependent() || packish(node.kind()) {
+            if node.is_instantiation_dependent() {
                 return Err(PlaceRefusal::Dependent);
             }
         } else if start <= lo && hi <= end {
@@ -252,11 +221,8 @@ pub fn site_place(
             continue;
         }
         let generic = data.call_op.is_none_or(|op| ast.described_template(op).is_some());
-        if generic || data.captures.iter().any(|c| c.ellipsis.is_valid()) {
+        if generic {
             return Err(PlaceRefusal::GenericLambda);
-        }
-        if packs.iter().any(|&(pa, pb)| start <= pa && pb <= end) {
-            return Err(PlaceRefusal::Pack);
         }
         bodies.push((start, end));
     }
@@ -265,116 +231,60 @@ pub fn site_place(
     for &(a, b, e) in &around {
         let n = ast.exprs.get(e);
         let inside = inner.is_none_or(|(ia, ib)| ia <= a && b <= ib);
-        if inside {
-            if packish(n.kind()) {
-                return Err(PlaceRefusal::Pack);
-            }
-            if n.is_instantiation_dependent() {
-                return Err(PlaceRefusal::UnderDependent);
-            }
-        } else if packish(n.kind()) {
-            return Err(PlaceRefusal::Pack);
+        if inside && n.is_instantiation_dependent() {
+            return Err(PlaceRefusal::UnderDependent);
         }
     }
     Ok(())
 }
 
-/// Kiln has not guaranteed rebuilt extents for pack queries or for
-/// lambdas combined with packs. Index these by written position, including
-/// shapes in siblings of the declared expression.
-#[derive(Default)]
-struct PackHazards {
-    queries: Vec<(FileId, u32)>,
-    captures_or_parameters: Vec<(FileId, u32)>,
-    nested: Vec<(FileId, u32)>,
+/// Kiln's pack model, including packs named only in types.
+fn is_pack(ast: &Ast, d: DeclId) -> bool {
+    ast.template_parm(d).is_some_and(|p| p.pack)
+        || ast
+            .decls
+            .get(d)
+            .ty()
+            .is_some_and(|t| matches!(ast.types.view(t.ty()), TypeView::PackExpansion { .. }))
 }
 
-impl PackHazards {
-    fn collect(input: &Input<'_>, tokens: Tokens<'_>) -> Self {
+/// The two tables are read once per image. A declaration is a point,
+/// a written reference a range. An unplaceable pack prevents a proof
+/// for every definition on this image.
+struct PackPositions(Vec<(FileId, u32, u32)>);
+
+impl PackPositions {
+    fn collect(input: &Input<'_>) -> Option<Self> {
         let ast = input.ast;
-        let ee = ExprExtents::new(ast, input.sm, tokens.interner(), tokens.lex_options());
-        let mut hazards = Self::default();
-        let mut ranges = Vec::new();
-        // A pack can occur solely in a type, with no expression for the
-        // expansion. Kiln still records the name and the declaration it
-        // denotes in the pattern, including in an uninstantiated sibling.
-        let pack_param = |d| ast.decls.param(d).is_some_and(|p| p.flags & ParamData::PACK != 0);
+        let position = |loc| input.sm.offset_of(input.sm.expansion_loc(loc));
+        let mut rows = Vec::new();
+        // M1. Unnamed declarations also have a start.
+        for d in ast.decls.ids().filter(|&d| is_pack(ast, d)) {
+            let loc = ast.decl_extent(d).map_or_else(|| ast.decls.get(d).loc(), |e| e.own.lo);
+            let (file, at) = position(loc)?;
+            rows.push((file, at, at));
+        }
+        // M2. A macro name is positioned at its expansion.
         for (_, r) in ast.written_refs.iter() {
-            if let Some(d) = r.entity
-                && (ast.template_parm(d).is_some_and(|p| p.pack) || pack_param(d))
-                && let Some((file, lo)) = input.sm.offset_of(input.sm.expansion_loc(r.range.lo))
-            {
-                ranges.push((file, lo, lo.saturating_add(1), false));
-            }
-        }
-        for e in
-            (1..=ast.exprs.len()).filter_map(|i| u32::try_from(i).ok().and_then(ExprId::try_new))
-        {
-            let node = ast.exprs.get(e);
-            let lambda = node.kind() == ExprKind::LambdaExpr;
-            if !lambda && !packish(node.kind()) {
-                continue;
-            }
-            let Some((file, lo, hi)) = ee.written_range(e) else { continue };
-            if matches!(node.kind(), ExprKind::SizeOfPackExpr | ExprKind::PackIndexingExpr) {
-                hazards.queries.push((file, lo));
-            }
-            if lambda {
-                let data = ast.exprs.lambdas.get(LambdaId::try_new(node.a()).expect("lambda id"));
-                let own_pack = data
-                    .call_op
-                    .and_then(|op| ast.described_template(op))
-                    .and_then(|t| ast.template_info(t))
-                    .is_some_and(|info| {
-                        let list = ast.templates.param_list(info.params);
-                        ast.lists
-                            .iter::<DeclId>(list.params)
-                            .any(|p| ast.template_parm(p).is_some_and(|tp| tp.pack))
-                    });
-                // A non-generic call operator may use the enclosing
-                // template's pack, even if its body never names it.
-                let parameter_pack = data
-                    .call_op
-                    .and_then(|op| ast.decls.function(op))
-                    .is_some_and(|f| ast.lists.iter::<DeclId>(f.params).any(pack_param));
-                if own_pack || parameter_pack || data.captures.iter().any(|c| c.ellipsis.is_valid())
-                {
-                    hazards.captures_or_parameters.push((file, lo));
+            if r.entity.is_some_and(|d| is_pack(ast, d)) {
+                let (file, lo) = position(r.range.lo)?;
+                let (end_file, hi) = position(r.range.hi)?;
+                if file != end_file || hi < lo {
+                    return None;
                 }
+                rows.push((file, lo, hi));
             }
-            ranges.push((file, lo, hi, lambda));
         }
-        // Sweep in start order. Overlap in either direction covers both
-        // a fold around a lambda and a pack expression inside a lambda.
-        // A macro's imprecise overlap can only refuse more.
-        ranges.sort_unstable();
-        let mut ends = [None; 2];
-        for (file, lo, hi, lambda) in ranges {
-            if ends[usize::from(!lambda)].is_some_and(|(f, end)| f == file && lo < end) {
-                hazards.nested.push((file, lo));
-            }
-            let end = &mut ends[usize::from(lambda)];
-            *end = (*end).max(Some((file, hi)));
-        }
-        hazards.queries.sort_unstable();
-        hazards.captures_or_parameters.sort_unstable();
-        hazards
+        rows.sort_unstable();
+        Some(Self(rows))
     }
 
-    fn check(&self, file: FileId, lo: u32, hi: u32) -> Result<(), PlaceRefusal> {
-        let holds = |starts: &[(FileId, u32)]| {
-            let i = starts.partition_point(|&q| q < (file, lo));
-            starts.get(i).is_some_and(|&(f, offset)| f == file && offset < hi)
-        };
-        if holds(&self.queries) {
-            Err(PlaceRefusal::PackQuery)
-        } else if holds(&self.captures_or_parameters) {
-            Err(PlaceRefusal::GenericLambda)
-        } else if holds(&self.nested) {
-            Err(PlaceRefusal::Pack)
-        } else {
-            Ok(())
-        }
+    fn pack_free(&self, file: FileId, lo: u32, hi: u32) -> bool {
+        let start = self.0.partition_point(|&(f, a, _)| (f, a) < (file, lo));
+        !self.0[start..]
+            .iter()
+            .take_while(|&&(f, a, _)| f == file && a < hi)
+            .any(|&(_, _, b)| b <= hi)
     }
 }
 
@@ -435,7 +345,7 @@ pub fn site_sides(
         }
         (FlatUnits::from_written(written, image), wanted)
     });
-    let hazards = PackHazards::collect(input, tokens);
+    let packs = PackPositions::collect(input);
     let mut ctx = TreeContext::new(input, tokens, &rules);
     keys.iter()
         .map(|&key| {
@@ -481,7 +391,11 @@ pub fn site_sides(
                             definition.base_offset.saturating_add(lo),
                             definition.base_offset.saturating_add(hi),
                         );
-                        hazards.check(f, lo, hi)
+                        if packs.as_ref().is_some_and(|p| p.pack_free(f, lo, hi)) {
+                            Ok(())
+                        } else {
+                            Err(PlaceRefusal::Pack)
+                        }
                     }
                     _ => Err(PlaceRefusal::NoNode),
                 };
