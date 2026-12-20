@@ -94,6 +94,69 @@ pub struct Proposals {
 }
 
 impl Proposals {
+    /// A qualified-name candidate can cover the same token as an
+    /// opening in another command. Only the joined body decision may
+    /// write those bytes. Preserve comparison points for the judge.
+    pub fn reserve_definitions(&mut self, tokens: &BTreeMap<Vec<u8>, BTreeMap<u64, u64>>) {
+        if tokens.is_empty() {
+            return;
+        }
+        for (at, entry) in &mut self.entries {
+            if let Site::Range(r) = at
+                && let Some(spans) = tokens.get(&r.path)
+                && spans.range(..r.hi).next_back().is_some_and(|(_, &hi)| hi > r.lo)
+            {
+                entry.candidates.clear();
+                entry.reasons.remove(&Reason::MacroBody);
+            }
+        }
+    }
+
+    /// A comparison-only name consumes no bytes. Attribute it to the
+    /// shared write without inventing a replacement or an unwritable rung.
+    /// Real writes in this same replacement list move as one unit.
+    pub fn join_body(&mut self, definition: &Site, extent: &Range) -> Vec<Range> {
+        let mut comparisons = Vec::new();
+        let start = Site::Range(Range { path: extent.path.clone(), lo: extent.lo, hi: extent.lo });
+        for (at, entry) in self.entries.range_mut(start..) {
+            let Site::Range(r) = at else { break };
+            if r.path != extent.path || r.lo >= extent.hi {
+                break;
+            }
+            if r.hi > extent.hi || at == definition {
+                continue;
+            }
+            entry.reasons.remove(&Reason::MacroBody);
+            if entry.candidates.is_empty() {
+                comparisons.push(r.clone());
+            } else {
+                self.ties.union(definition.id(), at.id());
+            }
+        }
+        comparisons
+    }
+
+    /// A primary may live in a nested namespace. The map's root claim
+    /// already carries the movers of its entire subtree.
+    pub fn join_primaries(
+        &mut self,
+        roots: &BTreeSet<Range>,
+        by_key: &BTreeMap<Digest, Vec<Site>>,
+    ) {
+        if by_key.is_empty() {
+            return;
+        }
+        for root in roots {
+            let at = Site::Range(root.clone());
+            let Some(entry) = self.entries.get(&at) else { continue };
+            for key in &entry.subjects {
+                for definition in by_key.get(key).into_iter().flatten() {
+                    self.ties.union(definition.id(), at.id());
+                }
+            }
+        }
+    }
+
     pub fn add(&mut self, proposal: Proposal) {
         let Proposal { site, rungs, subjects, unit } = proposal;
         if !unit.is_empty() {
@@ -235,7 +298,7 @@ impl Proposals {
             }
             sites.insert(site, ladder);
         }
-        let mut result = Ladders { sites, units, unwritable, dropped: BTreeMap::new() };
+        let mut result = Ladders { sites, units, unwritable, ..Ladders::default() };
         // A unit that cannot start together stays together.
         for members in result.units.values() {
             if members.iter().any(|s| result.unwritable.contains_key(s)) {
@@ -295,6 +358,11 @@ impl Ladder {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ladders {
+    /// Exactly one input shard contributes the claim for a joined body token.
+    pub bodies: BTreeMap<Range, Digest>,
+    /// Insertion slots added by a judge repair. These are run through
+    /// ordinary insertion reduction and geometry on each application.
+    pub(crate) repairs: BTreeSet<Insertion>,
     pub sites: BTreeMap<Site, Ladder>,
     pub units: BTreeMap<Digest, Vec<Site>>,
     /// Unit members with no proposed write, with any observer reasons.
@@ -305,6 +373,47 @@ pub struct Ladders {
 }
 
 impl Ladders {
+    /// A joined definition has one contributing input, even if all map
+    /// shards contain that definition and many expansions of its body.
+    pub fn body_claims(&self, observer: Digest) -> impl Iterator<Item = &Range> {
+        self.bodies.iter().filter_map(move |(site, owner)| (*owner == observer).then_some(site))
+    }
+
+    /// Add fresh slots for one judge repair, as an atomic group if
+    /// there are two halves. Existing map claims can never be replaced.
+    pub fn insert_repair(
+        &mut self,
+        slots: &[(Insertion, TokenRange, Vec<u8>)],
+        key: Digest,
+    ) -> bool {
+        if slots.is_empty()
+            || slots.iter().any(|(s, _, _)| self.sites.contains_key(&Site::Insert(s.clone())))
+        {
+            return false;
+        }
+        let mut offers = Proposals::default();
+        let sites: Vec<_> = slots.iter().map(|(s, _, _)| Site::Insert(s.clone())).collect();
+        if sites.len() > 1 {
+            offers.tie(&sites);
+        }
+        for (slot, token, text) in slots {
+            self.repairs.insert(slot.clone());
+            offers.add(Proposal {
+                site: Site::Insert(slot.clone()),
+                rungs: vec![(
+                    0,
+                    Rung::Write { pieces: vec![Piece::Literal(text.clone())], token: Some(*token) },
+                )],
+                subjects: vec![key],
+                unit: vec![],
+            });
+        }
+        let result = offers.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        self.sites.extend(result.sites);
+        self.units.extend(result.units);
+        true
+    }
+
     /// False hands the site to repair. Never advance one member of a unit.
     pub fn advance(&mut self, site: &Site) -> bool {
         let Some(ladder) = self.sites.get_mut(site) else { return false };

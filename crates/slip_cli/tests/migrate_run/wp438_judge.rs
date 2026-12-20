@@ -32,6 +32,18 @@ pub(super) fn run_with_options(
     additional: &[(&str, &str)],
     options: &[&str],
 ) -> Value {
+    run_configured(root, limit, source, policy, additional, options, |_| {})
+}
+
+pub(super) fn run_configured(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    options: &[&str],
+    configure: impl FnOnce(&Path),
+) -> Value {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -50,6 +62,7 @@ pub(super) fn run_with_options(
         }
     }
     let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &units);
+    configure(&cdb);
     let mut args = os(&[
         "migrate",
         "run",

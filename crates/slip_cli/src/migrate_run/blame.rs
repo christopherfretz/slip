@@ -25,6 +25,7 @@ use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
+    pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     seen: BTreeSet<Digest>,
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
@@ -56,6 +57,15 @@ impl Survey {
             }
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_units(pairs: &[(Digest, Digest)]) -> Self {
+        let mut survey = Self::default();
+        for &(key, unit) in pairs {
+            survey.units.entry(key).or_default().insert(unit);
+        }
+        survey
     }
 
     pub fn unit(&self, key: Digest) -> Option<Digest> {
@@ -190,6 +200,18 @@ impl<'a> Index<'a> {
             };
             // Never count a replaced or swallowed site as unchanged.
             let Some((post_lo, post_hi)) = post else { continue };
+            if edited {
+                for (file, start, end) in survey.body_locations.get(site).into_iter().flatten() {
+                    let (lo, hi) = (*start, *end);
+                    this.pre.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                    let mapped = image
+                        .find(file)
+                        .map_or(Some((lo, hi)), |i| image.files[i].kept_post_range(lo, hi));
+                    if let Some((lo, hi)) = mapped {
+                        this.post.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                    }
+                }
+            }
             this.pre.entry(path).or_default().push(Interval { lo, hi, site, edited });
             this.post.entry(path).or_default().push(Interval {
                 lo: post_lo,
@@ -329,12 +351,43 @@ fn diagnostic_detail(d: &Diagnostic) -> Value {
     json_obj(vec![("message", Value::Str(d.message.clone())), ("sites", Value::Array(sites))])
 }
 
+/// Preserve verify's run-wide evidence separately from site and unit
+/// refutations. In particular, a C-linkage stayer can be unfit even when
+/// its spelling held and every reader parsed the intended image.
+fn run_wide(
+    checked: &slip_verify::run::migration::MigrationReport,
+    report: &slip_verify::run::Report,
+) -> Value {
+    if !checked.run_wide_failure {
+        return Value::Null;
+    }
+    let reasons: BTreeSet<_> =
+        checked.observers.iter().flat_map(|o| o.reasons.iter().map(|r| r.name())).collect();
+    let kept = report
+        .kept()
+        .into_iter()
+        .filter(|&(_, held, _, unfit)| held == 0 || unfit != 0)
+        .map(|(key, held, via, unfit)| {
+            json_obj(vec![
+                ("key", digest(&key)),
+                ("held", json_u64(held)),
+                ("via", json_u64(via)),
+                ("unfit", json_u64(unfit)),
+            ])
+        })
+        .collect();
+    json_obj(vec![
+        ("reasons", Value::Array(reasons.into_iter().map(|s| Value::Str(s.into())).collect())),
+        ("kept", Value::Array(kept)),
+    ])
+}
+
 #[derive(Default)]
 pub(super) struct Round {
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
     pub unattributed: BTreeSet<Digest>,
-    pub no_verdict: BTreeSet<Digest>,
+    pub(super) no_verdict: BTreeSet<Digest>,
     rows: Vec<Value>,
     counts: BTreeMap<String, u64>,
 }
@@ -395,9 +448,7 @@ impl Round {
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {
-                for d in &unit.diagnostics {
-                    self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
-                }
+                self.diagnostics(id, unit, &index);
             }
             for f in report.ladder_findings(&id) {
                 self.add(Some(id), "finding", index.finding(f), finding_detail(f));
@@ -405,6 +456,29 @@ impl Round {
             if self.rows.len() == before {
                 self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
             }
+        }
+    }
+
+    fn diagnostics(
+        &mut self,
+        id: Digest,
+        unit: &crate::verify_diagnostics::UnitEvidence,
+        index: &Index<'_>,
+    ) {
+        // The engine may deliver independent errors in a different order.
+        // Keep the frame chain inside each error intact and retain repeats.
+        let mut diagnostics: Vec<_> = unit.diagnostics.iter().collect();
+        diagnostics.sort_unstable_by(|a, b| {
+            let site = |s: &crate::verify_diagnostics::Site| (s.lo, s.hi, s.kind as u8);
+            a.message.cmp(&b.message).then_with(|| {
+                a.sites
+                    .iter()
+                    .map(|s| (&s.file, site(s)))
+                    .cmp(b.sites.iter().map(|s| (&s.file, site(s))))
+            })
+        });
+        for d in diagnostics {
+            self.add(Some(id), "diagnostic", index.diagnostic(d), diagnostic_detail(d));
         }
     }
 
@@ -416,14 +490,28 @@ impl Round {
         self.no_verdict.is_empty() && self.counts.values().all(|&n| n == 0)
     }
 
-    pub fn json(&mut self, round: u64, overlay: &Digest, run_wide: Value) -> Value {
+    pub fn retry(&self, changed: bool) -> bool {
+        changed || !self.no_verdict.is_empty()
+    }
+
+    pub fn json(
+        &mut self,
+        round: u64,
+        overlay: &Digest,
+        checked: &slip_verify::run::migration::MigrationReport,
+        report: &slip_verify::run::Report,
+    ) -> Value {
+        self.json_with_evidence(round, overlay, run_wide(checked, report))
+    }
+
+    fn json_with_evidence(&mut self, round: u64, overlay: &Digest, evidence: Value) -> Value {
         for class in ["edited", "unit", "unedited", "unattributed"] {
             self.counts.entry(class.into()).or_default();
         }
         json_obj(vec![
             ("verify_round", json_u64(round)),
             ("overlay", digest(overlay)),
-            ("run_wide", run_wide),
+            ("run_wide", evidence),
             ("counts", map_to_json(&self.counts)),
             ("sites_refuted", json_u64(self.failures.len() as u64)),
             ("units_refuted", json_u64(self.units.len() as u64)),
@@ -525,6 +613,23 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn wp468_member_names_follow_the_post_image_only_while_the_body_is_live() {
+        let (mut survey, image, mut ladders, movers) = fixture();
+        survey.body_locations.entry(range(0)).or_default().insert((PATH.to_vec(), 6, 7));
+        let diagnostic = diag(&[(Kind::Caret, 10)]);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diagnostic), Target::Edited(range(0)));
+        // A shared call point for two different active names cannot
+        // identify which name to undo.
+        survey.body_locations.entry(range(4)).or_default().insert((PATH.to_vec(), 6, 7));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diagnostic), Target::Unattributed);
+        ladders.undo(&range(0));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diagnostic), Target::Edited(range(4)));
     }
 
     #[test]
@@ -689,12 +794,75 @@ mod tests {
         round.attribute(&survey, &image, &ladders, &movers, &rejected, &report, &Evidence::new());
         assert!(!round.can_accept());
         assert_eq!(round.unattributed, BTreeSet::from([READER]));
-        let row = round.json(1, &KEY, Value::Null);
+        let row = round.json_with_evidence(1, &KEY, Value::Null);
         assert_eq!(row.get("counts").unwrap().get("unattributed"), Some(&json_u64(1)));
         let [one] = row.get("refutations").unwrap().as_array().unwrap() else { panic!("{row:?}") };
         assert_eq!(one.get("reader"), Some(&digest(&READER)));
         assert_eq!(one.get("reason").unwrap().as_str(), Some("rejected_reader"));
         assert_eq!(one.get("blame").unwrap().as_str(), Some("unattributed"));
+    }
+
+    #[test]
+    fn wp465_ambiguous_declarations_and_unchanged_names_do_not_select_a_subject() {
+        let (mut survey, image, mut ladders, mut movers) = fixture();
+        let other = Digest([19; 32]);
+        movers.insert(other);
+        survey.members.entry(PATH.to_vec()).or_default().insert(MemberUnit {
+            lo: 6,
+            hi: 7,
+            key: other,
+        });
+        let original = ladders.sites[&range(2)].clone();
+        ladders.sites.insert(range(6), original);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        // The point at 10 names two survey declarations sharing a span.
+        // The general caret there only supplies an unedited site.
+        for chain in [
+            [(Kind::Declaration, 10), (Kind::Caret, 5)],
+            [(Kind::Caret, 5), (Kind::Declaration, 10)],
+        ] {
+            assert_eq!(index.diagnostic(&diag(&chain)), Target::Unattributed);
+        }
+        for chain in [[(Kind::Frame, 5), (Kind::Frame, 10)], [(Kind::Frame, 10), (Kind::Frame, 5)]]
+        {
+            assert_eq!(index.diagnostic(&diag(&chain)), Target::Unattributed);
+        }
+        // 4 is just beyond the first edited spelling, 6 just beyond the
+        // unchanged one. The next byte must not inherit either subject.
+        for offset in [4, 6, 9, 11] {
+            assert_eq!(index.diagnostic(&diag(&[(Kind::Caret, offset)])), Target::Unattributed);
+        }
+    }
+
+    #[test]
+    fn wp465_order_and_multiplicity_do_not_change_blame_or_coverage() {
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut errors = vec![
+            diag(&[(Kind::Caret, 2)]),
+            diag(&[]),
+            diag(&[(Kind::Frame, 7)]),
+            diag(&[(Kind::Caret, 2)]),
+        ];
+        let run = |errors: Vec<Diagnostic>| {
+            let unit = UnitEvidence { cut_short: true, diagnostics: errors };
+            let mut round = Round::default();
+            round.coverage(&Evidence::from([(READER, unit.clone())]));
+            round.diagnostics(READER, &unit, &index);
+            assert_eq!(round.failures.keys().cloned().collect::<Vec<_>>(), [range(0), range(4)]);
+            assert_eq!(round.counts["unattributed"], 1);
+            assert_eq!(round.counts["edited"], 3);
+            assert_eq!(round.rows.len(), 4);
+            assert_eq!(round.no_verdict, BTreeSet::from([READER]));
+            assert!(!round.can_accept());
+            let report = round.json_with_evidence(1, &KEY, Value::Null);
+            assert!(!round.can_accept());
+            assert!(round.retry(false));
+            report
+        };
+        let forward = run(errors.clone());
+        errors.reverse();
+        assert_eq!(forward, run(errors));
     }
 
     #[test]
@@ -706,8 +874,10 @@ mod tests {
         )]));
         assert_eq!(round.no_verdict, BTreeSet::from([READER]));
         assert!(!round.can_accept());
+        assert!(round.retry(false));
         let mut next = Round::default();
         next.coverage(&Evidence::new());
         assert!(next.can_accept());
+        assert!(!next.retry(false));
     }
 }

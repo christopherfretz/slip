@@ -125,10 +125,12 @@ impl Projection {
         let mut affected = BTreeSet::new();
         for &file in files.keys() {
             if let Some(decls) = table.declarations.get(file) {
-                for key in decls.intersection(movers) {
-                    if !self.pins.contains(key) && !self.withdrawal.entities.contains(key) {
-                        roots.insert(*key);
-                        affected.insert(file);
+                for decl in decls {
+                    for key in decl.keys.intersection(movers) {
+                        if !self.pins.contains(key) && !self.withdrawal.entities.contains(key) {
+                            roots.insert(*key);
+                            affected.insert(file);
+                        }
                     }
                 }
             }
@@ -144,7 +146,10 @@ impl Projection {
                 }
                 let file = path(at);
                 let local = files.get_key_value(file);
-                if local.is_none() && l.subjects.is_disjoint(&roots) {
+                if local.is_none()
+                    && l.subjects.is_disjoint(&roots)
+                    && !self.trials.source_in(at, files)
+                {
                     continue;
                 }
                 if let Some((&f, _)) = local {
@@ -181,9 +186,12 @@ impl Projection {
                         .files
                         .push(FrozenFile { path: f.to_vec(), incomplete_blobs: BTreeSet::new() });
                 }
-                if let Some(decls) = table.declarations.get(*f) {
-                    for k in decls.intersection(&keys) {
-                        reader.units.insert(*k, table.names.get(k).cloned().unwrap_or_default());
+                for row in table.declarations.get(*f).into_iter().flatten() {
+                    for k in row.keys.intersection(&keys) {
+                        let name = table.names.get(k).map_or_else(String::new, |(_, d)| {
+                            String::from_utf8_lossy(&d.spelling).into_owned()
+                        });
+                        reader.units.insert(*k, name);
                     }
                 }
             }
