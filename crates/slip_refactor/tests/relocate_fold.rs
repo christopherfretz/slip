@@ -8609,6 +8609,10 @@ fn wp468_kiln_reports_each_replacement_list_fate() {
     ] {
         let body = table.sites.values().find(|b| b.name == name).unwrap();
         assert_eq!(body.reason.as_deref(), Some(why), "{body:?}");
+        if name == "PARAM" {
+            let at = body.disagreement.as_ref().unwrap();
+            assert!(at.invocation.ends_with(b"a.cpp") && at.line == 3 && at.column == 1, "{at:?}");
+        }
         if ["DECL", "MIX", "LOSE", "INDIRECT"].contains(&name) {
             let at = body.disagreement.as_ref().unwrap();
             assert!(at.invocation.ends_with(b"b.cpp") && at.line > 0 && at.column > 0, "{at:?}");

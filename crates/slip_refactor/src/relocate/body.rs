@@ -60,6 +60,20 @@ fn members(
     out
 }
 
+fn locate(row: &mut BodyUse, unit: &Unit<'_>, name: Loc, files: &mut FileCache<'_>) {
+    let sm = unit.sm();
+    let loc = sm.expansion_loc(name);
+    if let Some((f, offset)) = sm.offset_of(loc)
+        && let Some(path) = files.path(f)
+        && let Some(lc) = sm.line_col(loc)
+    {
+        row.invocation = path.to_vec();
+        row.offset = offset.into();
+        row.line = lc.line.into();
+        row.column = lc.col.into();
+    }
+}
+
 pub(super) fn collect(
     unit: &Unit<'_>,
     root: &[u8],
@@ -120,28 +134,29 @@ pub(super) fn collect(
                 None
             };
             if fates.peek().is_none() {
-                if let Some(why) = excluded {
-                    base.delivery = other(why);
-                } else if pp.def_of(&rec.def).is_none_or(|id| pp.expansions_of(id).next().is_some())
-                {
-                    base.delivery = other("record_gap");
+                // Parameters have no body-token fate. Their expansions
+                // still supply genuine invocation coordinates.
+                let definition = pp.def_of(&rec.def);
+                let mut seen = false;
+                for exp in definition.into_iter().flat_map(|id| pp.expansions_of(id)) {
+                    seen = true;
+                    let mut row = base.clone();
+                    locate(&mut row, unit, pp.exp(exp).name, files);
+                    row.delivery = other(excluded.unwrap_or("record_gap"));
+                    uses.insert(row);
                 }
-                uses.insert(base);
+                if !seen {
+                    if let Some(why) = excluded.or(definition.is_none().then_some("record_gap")) {
+                        base.delivery = other(why);
+                    }
+                    uses.insert(base);
+                }
                 continue;
             }
             for (exp, fate) in fates {
                 let mut row = base.clone();
                 if let Some(e) = exp {
-                    let loc = sm.expansion_loc(pp.exp(e).name);
-                    if let Some((f, offset)) = sm.offset_of(loc)
-                        && let Some(path) = files.path(f)
-                        && let Some(lc) = sm.line_col(loc)
-                    {
-                        row.invocation = path.to_vec();
-                        row.offset = offset.into();
-                        row.line = lc.line.into();
-                        row.column = lc.col.into();
-                    }
+                    locate(&mut row, unit, pp.exp(e).name, files);
                 }
                 row.delivery = if let Some(why) = excluded {
                     other(why)

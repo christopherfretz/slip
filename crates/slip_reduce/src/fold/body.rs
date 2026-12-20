@@ -71,7 +71,11 @@ impl Bodies {
                         body.subjects.extend(keys);
                     }
                     Delivery::Other(reason) => {
-                        if body.disagreement.is_none() {
+                        // A command which never invokes this definition
+                        // cannot supply the first disagreeing location.
+                        if body.disagreement.as_ref().is_none_or(|previous| {
+                            previous.invocation.is_empty() && !row.invocation.is_empty()
+                        }) {
                             body.disagreement = Some(row.clone());
                             body.reason = Some(reason.clone());
                         }
@@ -86,21 +90,24 @@ impl Bodies {
                 return false;
             }
             for row in &body.observations {
-                if let Delivery::Opening(keys) | Delivery::Declarator(keys) = &row.delivery {
-                    if options.ownership.is_owned(&row.invocation) {
+                if row.invocation.is_empty() {
+                    continue;
+                }
+                if options.ownership.is_owned(&row.invocation) {
+                    body.owned_invocations.insert((row.invocation.clone(), row.offset));
+                    if let Delivery::Opening(keys) | Delivery::Declarator(keys) = &row.delivery {
                         body.owned_entities.extend(keys);
-                        body.owned_invocations.insert((row.invocation.clone(), row.offset));
-                    } else if body.reason.is_none() {
-                        body.reason = Some(
-                            if self.read_only.contains(&row.invocation) {
-                                "read_only_invocation"
-                            } else {
-                                "generated_invocation"
-                            }
-                            .to_string(),
-                        );
-                        body.disagreement = Some(row.clone());
                     }
+                } else if body.reason.is_none() {
+                    body.reason = Some(
+                        if self.read_only.contains(&row.invocation) {
+                            "read_only_invocation"
+                        } else {
+                            "generated_invocation"
+                        }
+                        .to_string(),
+                    );
+                    body.disagreement = Some(row.clone());
                 }
             }
             let why = match options.ownership.class(&site.path) {
