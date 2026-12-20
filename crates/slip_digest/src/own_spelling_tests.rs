@@ -1637,3 +1637,137 @@ fn wp329_conversion_id_inside_an_opaque_profile_fails_closed() {
         "{units:?}"
     );
 }
+
+/// WP-467: the TinyPtrVector shape. `{conv}` names the plain conversion from
+/// the conversion function template's body; `{decl}` is how the class
+/// declares it.
+fn wp467_tiny(decl: &str, conv: &str) -> String {
+    format!(
+        "namespace legacy {{\n\
+         template <typename T> struct ArrayRef {{ ArrayRef(); }};\n\
+         template <typename T, typename A = int> struct Vec {{ Vec(); }};\n\
+         template <class...> using void_t = void;\n\
+         template <typename T> using Ref = ArrayRef<T>;\n\
+         template <typename EltTy> class TinyPtrVector {{\n\
+         public:\n\
+           typedef ArrayRef<EltTy> Own;\n\
+           operator {decl}() const;\n\
+           operator ArrayRef<EltTy *>() const;\n\
+           operator const ArrayRef<EltTy> &() const;\n\
+           operator Vec<EltTy>() const;\n\
+           operator Vec<EltTy, long>() const;\n\
+           template <typename U> operator ArrayRef<U>() const {{ return operator {conv}(); }}\n\
+         }};\n\
+         }}\n\
+         namespace other {{ template <typename T> struct ArrayRef {{}}; }}\n"
+    )
+}
+
+const WP467_HOLDER: &str = "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
+
+/// The digest of the conversion function template whose body names the
+/// conversion by `conv`.
+fn wp467_digest(conv: &str) -> U {
+    let units = units(&wp467_tiny("ArrayRef<EltTy>", conv));
+    let unit = units.get(WP467_HOLDER).unwrap_or_else(|| panic!("{conv}: {:?}", units.keys()));
+    assert!(unit.causes.is_empty(), "{conv}: {unit:?}");
+    unit.clone()
+}
+
+/// spec/landed/digest/WP-467.md: a conversion-function name is compared by
+/// the type it denotes. A qualifier, a typedef, an alias template whose
+/// result uses its argument, and a default template argument written out
+/// keep the denoted type and the digest.
+#[test]
+fn wp467_conversion_name_respelled_keeps_the_digest() {
+    let base = wp467_digest("ArrayRef<EltTy>");
+    for conv in [
+        "legacy::ArrayRef<EltTy>",
+        "::legacy::ArrayRef<EltTy>",
+        "Own",
+        "TinyPtrVector::Own",
+        "Ref<EltTy>",
+        "legacy::Ref<EltTy>",
+    ] {
+        assert_eq!(wp467_digest(conv), base, "{conv}");
+    }
+    let base = wp467_digest("Vec<EltTy>");
+    assert_eq!(wp467_digest("legacy::Vec<EltTy, int>"), base);
+}
+
+/// spec/landed/digest/WP-467.md: a conversion-function name that denotes
+/// another type differs: another specialisation, a cv or reference change,
+/// a different default template argument, a same-spelled template in
+/// another namespace.
+#[test]
+fn wp467_conversion_name_of_another_denoted_type_differs() {
+    let base = wp467_digest("ArrayRef<EltTy>");
+    for conv in ["legacy::ArrayRef<EltTy *>", "const legacy::ArrayRef<EltTy> &"] {
+        assert_ne!(wp467_digest(conv), base, "{conv}");
+    }
+    let base = wp467_digest("Vec<EltTy>");
+    assert_ne!(wp467_digest("legacy::Vec<EltTy, long>"), base);
+    // `other::ArrayRef<EltTy>` names no member: the declared conversion
+    // is to it, so the class differs too; the body's name differs.
+    let units = units(&wp467_tiny("other::ArrayRef<EltTy>", "other::ArrayRef<EltTy>"));
+    let name = "template <class> legacy::TinyPtrVector::operator ArrayRef<type-parameter-1-0>() const";
+    assert_ne!(units[name].digest, wp467_digest("ArrayRef<EltTy>").digest);
+}
+
+/// spec/landed/digest/WP-467.md: an alias template's arguments are
+/// substitution's operands although the denoted type drops them, so they
+/// stay in the operand however the alias is qualified, wherever the walk
+/// meets the alias: directly, under a pointer, in an alias's argument, in a
+/// class template's argument, in a dependent name's qualifier and in a
+/// dependent template specialisation's argument.
+#[test]
+fn wp467_alias_operand_is_kept_through_a_qualifier() {
+    let prelude = "namespace n { template<class...> using void_t = void; }\n\
+        template<class> struct W {};\n\
+        template<class> struct Q { typedef int type; };\n";
+    let name = "template <class> void observe(type-parameter-0-0)";
+    let digest = |conv: &str| {
+        let source = format!(
+            "{prelude}template<class T> void observe(T t) {{ (void)t.operator {conv}(); }}\n"
+        );
+        let units = units(&source);
+        assert!(units[name].causes.is_empty(), "{conv}: {:?}", units[name]);
+        units[name].digest
+    };
+    let base = digest("n::void_t<typename T::conv> *");
+    assert_eq!(digest("::n::void_t<typename T::conv> *"), base);
+    assert_ne!(digest("n::void_t<typename T::conv, int> *"), base);
+    for conv in [
+        "n::void_t<typename T::conv> *",
+        "n::void_t<n::void_t<typename T::conv>> *",
+        "W<n::void_t<typename T::conv>>",
+        "typename Q<W<n::void_t<typename T::conv>>>::type",
+        "typename T::template R<n::void_t<typename T::conv>>",
+    ] {
+        let missing = conv.replace("T::conv", "T::missing");
+        assert_ne!(digest(conv), digest(&missing), "{conv}");
+        let global = conv.replace("n::", "::n::");
+        assert_eq!(digest(conv), digest(&global), "{conv}");
+    }
+}
+
+/// spec/landed/digest/WP-467.md: the walk enters a typedef's underlying
+/// type, so a member typedef's alias argument is the use's operand too.
+#[test]
+fn wp467_alias_operand_is_kept_through_a_typedef() {
+    let digest = |member: &str| {
+        let source = format!(
+            "template<class...> using void_t = void;\n\
+             template<class T> struct H {{\n\
+               typedef void_t<typename T::{member}> V;\n\
+               void f(T t) {{ (void)t.operator V *(); }}\n\
+             }};\n"
+        );
+        let units = units(&source);
+        let f = units.iter().find(|(n, _)| n.ends_with("::f(type-parameter-0-0)"));
+        let (_, unit) = f.unwrap_or_else(|| panic!("{:?}", units.keys()));
+        assert!(unit.causes.is_empty(), "{unit:?}");
+        unit.digest
+    };
+    assert_ne!(digest("conv"), digest("missing"));
+}

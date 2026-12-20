@@ -131,7 +131,8 @@ impl Walk<'_> {
             | TypeView::Record(_)
             | TypeView::Enum(_)
             | TypeView::CanonTemplateTypeParm { .. }
-            | TypeView::TemplateTypeParm(_) => {}
+            | TypeView::TemplateTypeParm(_)
+            | TypeView::InjectedClassName { .. } => {}
             _ => {
                 s.indeterminate(Cause::Unaccounted("spelling/conversion-name"));
             }
