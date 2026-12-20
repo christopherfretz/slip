@@ -174,6 +174,19 @@ fn s8_2_with_rules_every_ok_observer_gets_a_job() {
         let b = Shard::from_bytes(&bytes).unwrap().binding.expect("a binding");
         assert_eq!((b.overlay, b.declared, b.pre), (Some(overlay), declared, 1));
     }
+    // WP-493. The declared rename maps the two functions to the same
+    // key. An unruled post walk would find the pre key missing.
+    let (code, out, err) = t.slip(&[
+        "units", "--plan", &plan, "--store", "store", "--only", "a.cpp", "--fields", "--name", "f",
+    ]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let key = out.lines().find(|l| l.contains("\tfunction\t")).unwrap().split('\t').nth(1).unwrap();
+    let (code, out, err) = t.slip(&[
+        "units", "--plan", &plan, "--store", "store", "--only", "a.cpp", "--fields", "--diff", key,
+        "--round", "1",
+    ]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_eq!(out.lines().nth(1), Some("equal"), "{out}");
 }
 
 // §8.2, verify.md §5.5: without rules, only the observers that read a file
@@ -223,3 +236,158 @@ fn s8_2_without_rules_an_observer_reading_no_overlay_file_is_unchanged() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+fn snapshot(dir: &std::path::Path) -> Vec<(std::path::PathBuf, std::time::SystemTime, Vec<u8>)> {
+    use std::fs;
+    fn visit(
+        p: &std::path::Path,
+        entries: &mut Vec<(std::path::PathBuf, std::time::SystemTime, Vec<u8>)>,
+    ) {
+        let dir = p.is_dir();
+        entries.push((
+            p.to_owned(),
+            fs::metadata(p).unwrap().modified().unwrap(),
+            if dir { vec![] } else { fs::read(p).unwrap() },
+        ));
+        if dir {
+            for e in fs::read_dir(p).unwrap() {
+                visit(&e.unwrap().path(), entries);
+            }
+        }
+    }
+    let mut entries = vec![];
+    visit(dir, &mut entries);
+    entries.sort();
+    entries
+}
+
+// WP-493. Only the operand stream changes: the alias's result discards
+// its argument. The store has the new header only as an overlay blob.
+#[test]
+fn wp493_fields_of_the_runs_operand_unit() {
+    use slip_exec::store::Object;
+    use slip_model::hash::content_digest;
+    use slip_model::overlay::{Content, Overlay, OverlayFile};
+    use slip_model::verdict::FindingKind;
+    use std::fs;
+
+    let t = Tree::new("fields");
+    let before = "template<class> using Ignore = int;\nusing A = Ignore<char[7]>;\n";
+    let after = before.replace("[7]", "[9]");
+    t.write("src/h.h", before);
+    t.write("src/b.cpp", "#include \"h.h\"\nA b;\n");
+    let (code, out, err) =
+        t.slip(&["parse", "--db", "cdb.json", "--store", "store", "--only", "b.cpp"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let plan = id(&out, "plan");
+    let store = t.store();
+    let blob = store.publish_blob(after.as_bytes()).unwrap();
+    let overlay = Overlay {
+        edits: Digest([42; 32]),
+        files: vec![OverlayFile {
+            path: t.root.join("src/h.h").as_os_str().as_encoded_bytes().to_vec(),
+            pre: Content { content: content_digest(before.as_bytes()), size: before.len() as u64 },
+            post: Content { content: blob, size: after.len() as u64 },
+            spans: vec![],
+        }],
+        spellings: vec![],
+        heads: vec![],
+        spelling_roles: vec![],
+        residue: vec![],
+    };
+    let ov = store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap();
+    let (code, out, err) = t.slip(&[
+        "verify",
+        "--plan",
+        &plan.to_string(),
+        "--store",
+        "store",
+        "--round",
+        "5",
+        "--overlay",
+        &ov.to_string(),
+        "--only",
+        "b.cpp",
+    ]);
+    assert_eq!(code, Some(1), "{out}{err}");
+    let run =
+        RunRecord::from_bytes(&store.latest_run(&plan, Phase::Verify).unwrap().unwrap()).unwrap();
+    let observer = run.jobs[0].observer;
+    let shard =
+        Shard::from_bytes(&store.read_shard(&plan, Phase::Verify, 5, &observer).unwrap().unwrap())
+            .unwrap();
+    let findings = shard.verdict.unwrap().findings;
+    let finding = findings
+        .iter()
+        .find(|f| f.name == "A::<operands>")
+        .unwrap_or_else(|| panic!("{findings:?}"));
+    assert_eq!(finding.kind, FindingKind::DerivedChanged);
+    let key = finding.key.unwrap();
+    let diff = |dir: &str, obs: Digest| {
+        t.slip(&[
+            "units",
+            "--plan",
+            &plan.to_string(),
+            "--store",
+            dir,
+            "--round",
+            "5",
+            "--fields",
+            "--diff",
+            &key.to_string(),
+            "--observer",
+            &obs.to_string(),
+        ])
+    };
+    let original = snapshot(store.root());
+    let (code, out, err) = diff("store", observer);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains(&format!("observer\t{observer}\toverlay\t{ov}\tkey\t{key}\n")), "{out}");
+    assert!(out.contains("first_difference\t"), "{out}");
+    check_streams(&out, finding);
+    assert_eq!(diff("missing", observer).0, Some(3));
+    assert!(!t.root.join("missing").exists());
+    assert_eq!(diff("store", Digest([0; 32])).0, Some(3));
+    t.write("src/h.h", &after);
+    let (code, out, err) = diff("store", observer);
+    assert_eq!(code, Some(3), "{out}{err}");
+    assert!(out.is_empty() && err.contains("inputs differ"), "{out}{err}");
+    t.write("src/h.h", before);
+    assert_eq!(snapshot(store.root()), original);
+    fs::write(store.blob_path(&blob), before).unwrap();
+    let (code, out, err) = diff("store", observer);
+    assert_eq!(code, Some(3), "{out}{err}");
+    assert!(out.is_empty() && err.contains("does not hash to its name"), "{out}{err}");
+}
+
+fn check_streams(out: &str, finding: &slip_model::verdict::Finding) {
+    for (side, bound, expected) in [("pre", "[7]", finding.pre), ("post", "[9]", finding.post)] {
+        let rows: Vec<_> = out
+            .lines()
+            .filter(|l| l.starts_with(side))
+            .skip(1)
+            .map(|l| l.split('\t').collect::<Vec<_>>())
+            .collect();
+        assert!(
+            rows.iter().any(|r| r[3] == "operands"
+                && r[4] == "type"
+                && r[5].contains("char")
+                && r[5].contains(bound)),
+            "{out}"
+        );
+        let mut stream = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            assert_eq!(row.len(), 7);
+            assert_eq!(row[1], index.to_string());
+            assert_eq!(row[2], stream.len().to_string());
+            for offset in (0..row[6].len()).step_by(2) {
+                stream.push(u8::from_str_radix(&row[6][offset..offset + 2], 16).unwrap());
+            }
+        }
+        assert_eq!(
+            Some(slip_model::hash::tagged_digest("slip.unit.v1", &stream)),
+            expected,
+            "{out}"
+        );
+    }
+}
