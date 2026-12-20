@@ -85,7 +85,7 @@
 //! [`PREDEF`] when it or an earlier branch read a compiler predefine; and
 //! the first inclusion row of (g) and of (h).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use slip_kiln::inclusions::{PpCtx, PpEventKind, PpIncOutcome, PpStream};
 use slip_kiln::kiln::pp::{CondKind, CondOutcome};
@@ -112,6 +112,11 @@ pub(crate) const PREDEF: u8 = 16;
 /// (design 180r3 G3, G4).
 pub(crate) struct WalkResult {
     pub bits: Vec<u8>,
+    /// Root owned definitions by skipped conditional, including earlier
+    /// branches and influence through a taken group.
+    pub owned_defs: HashMap<u32, Vec<u32>>,
+    /// All refusing inclusion rows and their root owned definitions.
+    pub inclusions: Vec<(u32, Vec<u32>)>,
     pub cmdline_macros: HashMap<u32, Vec<u32>>,
     /// Rule (2)(g), G3: the first inclusion row ([`PpStream::incs`]) in a
     /// read-only context whose operand was computed (or is malformed).
@@ -143,11 +148,26 @@ pub(crate) struct Classes<'a> {
     pub main_ro: bool,
 }
 
+/// Root inputs to a directive. Command-line indices name macros, owned
+/// indices name exact definitions. Both follow the same taken groups.
+#[derive(Clone, Default)]
+struct Roots {
+    cmdline: Vec<u32>,
+    owned: Vec<u32>,
+}
+
+impl Roots {
+    fn extend(&mut self, other: &Self, work_steps: &mut u64) {
+        merge_sorted(&mut self.cmdline, &other.cmdline, work_steps);
+        merge_sorted(&mut self.owned, &other.owned, work_steps);
+    }
+}
+
 /// One frame of the conditional stack.
 enum Frame {
     /// An instance entered; `infl` is the influence and `cmd` is the
     /// command-line provenance it was entered under.
-    Inst { infl: bool, cmd: Vec<u32> },
+    Inst { infl: bool, cmd: Roots },
     /// An open conditional.
     Group {
         /// The influence outside it.
@@ -155,9 +175,9 @@ enum Frame {
         /// The influence inside its current group.
         infl: bool,
         /// The command-line provenance outside it (sorted distinct name ids).
-        outer_cmd: Vec<u32>,
+        outer_cmd: Roots,
         /// The command-line provenance inside its current group (sorted distinct name ids).
-        cmd: Vec<u32>,
+        cmd: Roots,
         /// Its conditional lies in a read-only context.
         ro: bool,
         /// Some branch so far read an owned or influenced macro.
@@ -165,7 +185,7 @@ enum Frame {
         /// The same, with the own file's definitions exempt.
         acc_exempt: bool,
         /// Distinct command-line macro name indices read by any branch so far.
-        acc_cmdline: Vec<u32>,
+        acc_cmdline: Roots,
         /// Some branch so far read a compiler predefine.
         acc_predef: bool,
     },
@@ -185,6 +205,10 @@ struct Name {
     /// here (from `-U` ending a definition, or `#undef` under command-line
     /// provenance; sorted distinct).
     cmdline_undef: Vec<u32>,
+    /// Owned definitions controlling a clearing directive.
+    owned_undef: Vec<u32>,
+    /// All owned definitions that disturbed this guard.
+    disturbed_by: Vec<u32>,
 }
 
 /// Inserts every element of `src` into sorted, deduplicated `dst`.
@@ -198,10 +222,11 @@ fn merge_sorted(dst: &mut Vec<u32>, src: &[u32], work_steps: &mut u64) {
 }
 
 /// Command-line provenance active at the top of the conditional stack.
-fn cur_cmd(stack: &[Frame]) -> &[u32] {
+fn cur_cmd(stack: &[Frame]) -> &Roots {
+    static EMPTY: Roots = Roots { cmdline: Vec::new(), owned: Vec::new() };
     match stack.last() {
-        Some(Frame::Inst { cmd, .. } | Frame::Group { cmd, .. }) => cmd.as_slice(),
-        None => &[],
+        Some(Frame::Inst { cmd, .. } | Frame::Group { cmd, .. }) => cmd,
+        None => &EMPTY,
     }
 }
 
@@ -220,15 +245,22 @@ fn ro_ctx(classes: &Classes<'_>, ctx: PpCtx, file_nonro: bool) -> bool {
 /// `result.bits[c]` ([`EVALUATED`], [`HIT`], [`HIT_EXEMPT`], [`CMDLINE`],
 /// [`PREDEF`]).
 #[allow(clippy::too_many_lines, reason = "single-pass preprocessor event dispatch")]
-pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
+pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>, detail: bool) -> WalkResult {
+    let mut owned_defs = HashMap::new();
     let mut bits: Vec<u8> = vec![0; stream.conds as usize];
     let mut cmdline_macros: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut def_nonro: Vec<bool> = vec![false; stream.defs.len()];
     // Command-line provenance per definition: a `-D` definition starts with
     // its own name; a `#define` inside a cmdline-influenced taken group
     // records those inherited names (SF-F1).
-    let mut def_cmdline: Vec<Vec<u32>> =
-        stream.defs.iter().map(|d| if d.cmdline { vec![d.name] } else { Vec::new() }).collect();
+    let mut def_cmdline: Vec<Roots> = stream
+        .defs
+        .iter()
+        .map(|d| Roots {
+            cmdline: if d.cmdline { vec![d.name] } else { Vec::new() },
+            owned: Vec::new(),
+        })
+        .collect();
     // A definition never seen made (command line, predefines, builtin,
     // restored) is read-only: its chain holds a read-only definition.
     let mut chain_ro: Vec<bool> = vec![true; stream.defs.len()];
@@ -248,7 +280,7 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
     // WA-1, WP-247: the marked read-only files, which some inclusion
     // entered, or whose `#pragma once` took effect, under influence (a
     // presence bit per file; never cleared, never ordered).
-    let mut entered_infl: HashSet<FileId> = HashSet::new();
+    let mut entered_infl: HashMap<FileId, Vec<u32>> = HashMap::new();
     let mut stack: Vec<Frame> = Vec::new();
     let infl = |stack: &[Frame]| match stack.last() {
         Some(Frame::Inst { infl, .. } | Frame::Group { infl, .. }) => *infl,
@@ -269,7 +301,11 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                     && let Some(f) = inc.file
                     && !(classes.file_nonro)(f)
                 {
-                    entered_infl.insert(f);
+                    merge_sorted(
+                        entered_infl.entry(f).or_default(),
+                        &cur_cmd(&stack).owned,
+                        &mut work_steps,
+                    );
                 }
             }
             // WP-247 (ledger row 89): a `#pragma once` under influence
@@ -279,11 +315,15 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                     && let Some(f) = ev.file
                     && !file_nonro
                 {
-                    entered_infl.insert(f);
+                    merge_sorted(
+                        entered_infl.entry(f).or_default(),
+                        &cur_cmd(&stack).owned,
+                        &mut work_steps,
+                    );
                 }
             }
             PpEventKind::Enter => {
-                let cmd = cur_cmd(&stack).to_vec();
+                let cmd = cur_cmd(&stack).clone();
                 stack.push(Frame::Inst { infl: here, cmd });
             }
             PpEventKind::Leave => {
@@ -306,7 +346,7 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                 );
                 let taken = outcome == CondOutcome::Taken;
                 let skipped = matches!(outcome, CondOutcome::NotTaken | CondOutcome::NotEvaluated);
-                let here_cmd = cur_cmd(&stack).to_vec();
+                let here_cmd = cur_cmd(&stack).clone();
                 let Reads { own: acc, own_exempt: acc_exempt, cmdline: acc_cmdline, predef } =
                     step_group(
                         &mut stack,
@@ -319,14 +359,17 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                         &mut work_steps,
                     );
                 if skipped && let Some(slot) = bits.get_mut(cond as usize) {
-                    let has_cmd = !acc_cmdline.is_empty();
+                    let has_cmd = !acc_cmdline.cmdline.is_empty();
                     *slot = EVALUATED
                         | if acc { HIT } else { 0 }
                         | if acc_exempt { HIT_EXEMPT } else { 0 }
                         | if has_cmd { CMDLINE } else { 0 }
                         | if predef { PREDEF } else { 0 };
                     if has_cmd {
-                        cmdline_macros.insert(cond, acc_cmdline);
+                        cmdline_macros.insert(cond, acc_cmdline.cmdline);
+                    }
+                    if !acc_cmdline.owned.is_empty() {
+                        owned_defs.insert(cond, acc_cmdline.owned);
                     }
                 }
             }
@@ -337,10 +380,11 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                     *x = nonro;
                 }
                 let here_cmd = cur_cmd(&stack);
-                if !here_cmd.is_empty()
-                    && let Some(x) = def_cmdline.get_mut(d)
-                {
-                    merge_sorted(x, here_cmd, &mut work_steps);
+                if let Some(x) = def_cmdline.get_mut(d) {
+                    x.extend(here_cmd, &mut work_steps);
+                    if detail && file_nonro {
+                        merge_sorted(&mut x.owned, &[def], &mut work_steps);
+                    }
                 }
                 let prev_ro =
                     pd.prev.is_some_and(|p| chain_ro.get(p as usize).copied().unwrap_or(true));
@@ -351,7 +395,9 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                     n.cmdline_undef.clear();
                     if nonro {
                         n.ever = true;
+                        merge_sorted(&mut n.disturbed_by, &def_cmdline[d].owned, &mut work_steps);
                     } else {
+                        n.owned_undef.clear();
                         n.cleared = false;
                     }
                 }
@@ -360,10 +406,13 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                 let Some(n) = names.get_mut(name as usize) else { continue };
                 if nonro {
                     n.ever = true;
+                    let roots = &cur_cmd(&stack).owned;
+                    merge_sorted(&mut n.disturbed_by, roots, &mut work_steps);
                     if let Some(e) = ended
                         && chain_ro.get(e as usize).copied().unwrap_or(true)
                     {
                         n.cleared = true;
+                        merge_sorted(&mut n.owned_undef, roots, &mut work_steps);
                     }
                 }
                 let here_cmd = cur_cmd(&stack);
@@ -374,12 +423,12 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
                         n.cmdline_undef.clear();
                         n.cmdline_undef.push(name);
                     }
-                } else if !here_cmd.is_empty() {
+                } else if !here_cmd.cmdline.is_empty() {
                     // SF-F1: `#undef` inside a cmdline-influenced taken group.
                     if let Some(e) = ended {
-                        merge_sorted(&mut n.cmdline_undef, here_cmd, &mut work_steps);
+                        merge_sorted(&mut n.cmdline_undef, &here_cmd.cmdline, &mut work_steps);
                         if let Some(ec) = def_cmdline.get(e as usize) {
-                            merge_sorted(&mut n.cmdline_undef, ec, &mut work_steps);
+                            merge_sorted(&mut n.cmdline_undef, &ec.cmdline, &mut work_steps);
                         }
                     }
                 } else {
@@ -390,9 +439,25 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
             PpEventKind::Stack { .. } => {}
         }
     }
-    let (computed_include, disturbed_guard, once_skip) =
-        inclusion_hits(stream, classes, &names, &entered_infl, &mut work_steps);
-    WalkResult { bits, cmdline_macros, computed_include, disturbed_guard, once_skip, work_steps }
+    let mut result = WalkResult {
+        bits,
+        cmdline_macros,
+        owned_defs,
+        inclusions: Vec::new(),
+        computed_include: None,
+        disturbed_guard: None,
+        once_skip: None,
+        work_steps,
+    };
+    inclusion_hits(
+        stream,
+        classes,
+        &names,
+        &entered_infl,
+        detail.then_some(&def_cmdline),
+        &mut result,
+    );
+    result
 }
 
 /// Rule (2)(g) and (h), G3 and G4 of design 180r3: the first inclusion row
@@ -414,43 +479,62 @@ fn inclusion_hits(
     stream: &PpStream,
     classes: &mut Classes<'_>,
     names: &[Name],
-    entered_infl: &HashSet<FileId>,
-    work_steps: &mut u64,
-) -> (Option<u32>, Option<u32>, Option<u32>) {
-    let mut computed = None;
-    let mut guard = None;
-    let mut once = None;
+    entered_infl: &HashMap<FileId, Vec<u32>>,
+    defs: Option<&[Roots]>,
+    result: &mut WalkResult,
+) {
     for (i, inc) in stream.incs.iter().enumerate() {
-        *work_steps += 1;
-        if computed.is_some() && guard.is_some() && once.is_some() {
+        result.work_steps += 1;
+        if defs.is_none()
+            && result.computed_include.is_some()
+            && result.disturbed_guard.is_some()
+            && result.once_skip.is_some()
+        {
             break;
         }
         if !inc.computed && !inc.outcome.is_skip() {
             continue;
         }
-        if inc.computed && computed.is_none() {
+        let mut hit = false;
+        let mut roots = Vec::new();
+        if inc.computed {
             let at_nonro = inc.at.is_some_and(|f| (classes.file_nonro)(f));
             if inc.ctx == PpCtx::Unknown || ro_ctx(classes, inc.ctx, at_nonro) {
-                computed = Some(i as u32);
+                result.computed_include.get_or_insert(i as u32);
+                hit = true;
             }
         }
         if let PpIncOutcome::SkippedGuard(g) = inc.outcome
-            && guard.is_none()
             && !inc.file.is_some_and(|f| (classes.file_nonro)(f))
             && (stream.unordered || g.is_none_or(|g| names.get(g as usize).is_none_or(|n| n.ever)))
         {
-            guard = Some(i as u32);
+            result.disturbed_guard.get_or_insert(i as u32);
+            hit = true;
+            if let Some(n) = g.and_then(|g| names.get(g as usize)) {
+                merge_sorted(&mut roots, &n.disturbed_by, &mut result.work_steps);
+            }
         }
         if inc.outcome == PpIncOutcome::SkippedOnce
-            && once.is_none()
-            && inc.file.is_some_and(|f| {
-                !(classes.file_nonro)(f) && (stream.unordered || entered_infl.contains(&f))
-            })
+            && let Some(f) = inc.file
+            && !(classes.file_nonro)(f)
+            && (stream.unordered || entered_infl.contains_key(&f))
         {
-            once = Some(i as u32);
+            result.once_skip.get_or_insert(i as u32);
+            hit = true;
+            if let Some(ids) = entered_infl.get(&f) {
+                merge_sorted(&mut roots, ids, &mut result.work_steps);
+            }
+        }
+        if hit && let Some(defs) = defs {
+            if let Some(reads) = stream.inc_defs.get(&(i as u32)) {
+                for &d in reads {
+                    result.work_steps += 1;
+                    merge_sorted(&mut roots, &defs[d as usize].owned, &mut result.work_steps);
+                }
+            }
+            result.inclusions.push((i as u32, roots));
         }
     }
-    (computed, guard, once)
 }
 
 /// What the reads of a conditional (and, accumulated, of its earlier
@@ -462,7 +546,7 @@ struct Reads {
     own_exempt: bool,
     /// The sorted distinct root command-line macro name indices read
     /// (empty when none).
-    cmdline: Vec<u32>,
+    cmdline: Roots,
     /// A compiler predefine was read.
     predef: bool,
 }
@@ -477,14 +561,14 @@ fn read_hits(
     stream: &PpStream,
     names: &[Name],
     def_nonro: &[bool],
-    def_cmdline: &[Vec<u32>],
+    def_cmdline: &[Roots],
     range: std::ops::Range<u32>,
     file: Option<FileId>,
     work_steps: &mut u64,
 ) -> Reads {
     let mut own = false;
     let mut own_exempt = false;
-    let mut cmdline = Vec::new();
+    let mut cmdline = Roots::default();
     let mut predef = false;
     let reads = stream.reads.get(range.start as usize..range.end as usize).unwrap_or(&[]);
     for r in reads {
@@ -501,13 +585,14 @@ fn read_hits(
             let own_file = def.is_some_and(|x| x.file.is_some() && x.file == file);
             predef |= def.is_some_and(|x| x.predefined);
             if let Some(dc) = def_cmdline.get(d) {
-                merge_sorted(&mut cmdline, dc, work_steps);
+                cmdline.extend(dc, work_steps);
             }
             (owned_def, owned_def && !own_file)
         } else {
             if !n.cmdline_undef.is_empty() {
-                merge_sorted(&mut cmdline, &n.cmdline_undef, work_steps);
+                merge_sorted(&mut cmdline.cmdline, &n.cmdline_undef, work_steps);
             }
+            merge_sorted(&mut cmdline.owned, &n.owned_undef, work_steps);
             (n.cleared, n.cleared)
         };
         own |= hit;
@@ -525,7 +610,7 @@ fn step_group(
     stack: &mut Vec<Frame>,
     kind: CondKind,
     here: bool,
-    here_cmd: &[u32],
+    here_cmd: &Roots,
     taken: bool,
     ro_ctx: bool,
     reads: Reads,
@@ -534,14 +619,14 @@ fn step_group(
     let Reads { own, own_exempt, cmdline, predef } = reads;
     if kind.is_opener() {
         let ret_cmd = cmdline.clone();
-        let mut inner_cmd = here_cmd.to_vec();
-        if taken && ro_ctx && !cmdline.is_empty() {
-            merge_sorted(&mut inner_cmd, &cmdline, work_steps);
+        let mut inner_cmd = here_cmd.clone();
+        if taken && ro_ctx {
+            inner_cmd.extend(&cmdline, work_steps);
         }
         stack.push(Frame::Group {
             outer: here,
             infl: here || (taken && ro_ctx && own),
-            outer_cmd: here_cmd.to_vec(),
+            outer_cmd: here_cmd.clone(),
             cmd: inner_cmd,
             ro: ro_ctx,
             acc: own,
@@ -570,12 +655,11 @@ fn step_group(
         *acc |= own;
         *acc_exempt |= own_exempt;
         *acc_predef |= predef;
-        merge_sorted(acc_cmdline, &cmdline, work_steps);
+        acc_cmdline.extend(&cmdline, work_steps);
         *infl = *outer || (taken && *ro && *acc);
-        cmd.clear();
-        cmd.extend_from_slice(outer_cmd);
-        if taken && *ro && !acc_cmdline.is_empty() {
-            merge_sorted(cmd, acc_cmdline, work_steps);
+        cmd.clone_from(outer_cmd);
+        if taken && *ro {
+            cmd.extend(acc_cmdline, work_steps);
         }
         Reads {
             own: *acc,
@@ -628,7 +712,7 @@ mod tests {
         let early_stream = PpStream { incs: incs.clone(), unordered: true, ..PpStream::default() };
         let mut nonro = |_: FileId| false;
         let mut cls = Classes { file_nonro: &mut nonro, row_ro: &[], main_ro: true };
-        let early_res = run(&early_stream, &mut cls);
+        let early_res = run(&early_stream, &mut cls, false);
         assert!(early_res.computed_include.is_some());
         assert!(early_res.disturbed_guard.is_some());
         assert!(early_res.once_skip.is_some());
@@ -643,7 +727,7 @@ mod tests {
         let full_stream = PpStream { incs: full_incs, ..PpStream::default() };
         let mut nonro2 = |_: FileId| false;
         let mut cls2 = Classes { file_nonro: &mut nonro2, row_ro: &[], main_ro: true };
-        let full_res = run(&full_stream, &mut cls2);
+        let full_res = run(&full_stream, &mut cls2, false);
         assert_eq!(full_res.work_steps, 1_000);
 
         // Conditional reads are counted inside `read_hits` per read (not just
@@ -669,7 +753,7 @@ mod tests {
             };
             let mut f = |_: FileId| false;
             let mut c = Classes { file_nonro: &mut f, row_ro: &[], main_ro: true };
-            run(&stream, &mut c).work_steps
+            run(&stream, &mut c, false).work_steps
         };
         let r1 = run_reads(1);
         let r500 = run_reads(500);
