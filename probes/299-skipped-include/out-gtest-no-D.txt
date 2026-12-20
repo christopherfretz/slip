@@ -1,0 +1,571 @@
+plan dd7055de7c5764a41830eca5c6ef0bee10c70bc90ec3e2b63c36fe0041ce068f
+closed_world false effective false, strict_patterns false
+round 1
+declared 6fa434a07a81ec18649a5c448242b1fa1808f544d64bfc2ea84980480510dda9 rules 87fe258eab644290548db5ba406d0fe8497ab4b97f5cda6c152f878902ae9826
+image gtest/pre => gtest/post
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 1
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 1
+mismatch verified_by_outcome 1
+finding derived_indeterminate e5025d81f7eb5173 observers 1 <substitution unkeyed alias>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unkeyed
+finding derived_indeterminate 592af5ec7b2e0c1c observers 1 <substitution unkeyed default_arg>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unkeyed
+finding derived_indeterminate 7bb3bfc4e2c96e32 observers 1 bindings in alias std::_Hashtable_enable_default_ctor<std::equal_to<int>, std::hash<int>, std::allocator<std::pair<const int, int>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/hashtable.h:58:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/hashtable.h:58:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 57c56eba707dc401 observers 1 bindings in alias std::_Require<std::is_class<testing::Message>, std::__not_<std::is_same<testing::Message, std::ios_base>>, std::is_convertible<testing::Message *, std::ios_base *>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:2323:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:2323:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate c4eea7e41c35ca03 observers 1 bindings in alias std::_Require<std::is_convertible<const std::chrono::duration<long, std::ratio<1, 1000000000>> &, long>, std::__or_<std::chrono::treat_as_floating_point<long>, std::__not_<std::chrono::treat_as_floating_point<std::chrono::duration<long, std::ratio<1, 1000000000>>>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:2323:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:2323:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate ed78577ed88ef88f observers 1 bindings in alias std::_Require<std::is_convertible<const std::chrono::duration<long> &, long>, std::__or_<std::chrono::treat_as_floating_point<long>, std::__not_<std::chrono::treat_as_floating_point<std::chrono::duration<long>>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:2323:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:2323:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate c5c13a5da67f5ac8 observers 1 bindings in alias std::_Require_derived_from_ios_base<testing::Message>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/ostream:787:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/ostream:787:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 2c11ed1fe101bf22 observers 1 bindings in alias std::__is_assignable_impl<std::__shared_ptr<const testing::internal::RE> &, const std::shared_ptr<const testing::internal::RE> &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1219:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1219:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 51224c26f3501243 observers 1 bindings in alias std::__is_assignable_impl<testing::internal::CodeLocation &, testing::internal::CodeLocation &&>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1219:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1219:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 1a31ec71e3842eeb observers 1 bindings in alias std::__is_constructible_impl<const std::__cxx11::basic_string<char>, const char *&&>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 2fe1b3d488945311 observers 1 bindings in alias std::__is_constructible_impl<const std::__cxx11::basic_string<char>, const char *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 72ef2bb680783f4c observers 1 bindings in alias std::__is_constructible_impl<std::_Rb_tree_node_base *, std::_Rb_tree_node<std::pair<const std::__cxx11::basic_string<char>, testing::internal::CodeLocation>> *&>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 3c875c65afd217a3 observers 1 bindings in alias std::__is_constructible_impl<std::__cxx11::basic_string<char>, const char *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 172a4a4660666a0a observers 1 bindings in alias std::__is_constructible_impl<std::pair<const std::__cxx11::basic_string<char>, testing::internal::CodeLocation>, std::pair<const char *, testing::internal::CodeLocation>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1109:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 6eb578d8f761b192 observers 1 bindings in alias std::__is_nothrow_constructible_impl<std::_Rb_tree_key_compare<std::less<>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate f8bca8f79ffa8bda observers 1 bindings in alias std::__is_nothrow_constructible_impl<std::_Rb_tree_key_compare<std::less<std::__cxx11::basic_string<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 574ebfcb5c2c62be observers 1 bindings in alias std::__is_nothrow_constructible_impl<std::default_delete<const bool>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate f9d630ea91a43555 observers 1 bindings in alias std::__is_nothrow_constructible_impl<std::default_delete<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 604d6ea6472377c3 observers 1 bindings in alias std::__is_nothrow_constructible_impl<std::default_delete<const testing::MatcherInterface<const std::basic_string_view<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate c09ff5d6f78ee2f1 observers 1 bindings in alias std::__is_nothrow_constructible_impl<std::default_delete<const testing::MatcherInterface<std::__cxx11::basic_string<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 94cc72b2ee9bf2e9 observers 1 bindings in alias std::__is_nothrow_constructible_impl<std::default_delete<const testing::MatcherInterface<std::basic_string_view<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 47dd055d36155588 observers 1 bindings in alias std::__is_nothrow_constructible_impl<std::default_delete<std::__cxx11::basic_string<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate cc5bc877c4cdf45d observers 1 bindings in alias std::__is_nothrow_constructible_impl<std::default_delete<std::__cxx11::basic_stringstream<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:1177:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 87857d0070e506ce observers 1 bindings in alias std::chrono::duration<long, std::ratio<1, 1000000000>>::__divide<std::ratio<1, 1000000000>, std::ratio<1, 1000000000>, 1, 1000000000>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/chrono.h:550:10 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/chrono.h:550:10 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate d52041ba097712d9 observers 1 bindings in alias std::chrono::duration<long, std::ratio<1, 1000000000>>::__divide<std::ratio<1>, std::ratio<1, 1000000000>, 1, 1>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/chrono.h:550:10 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/chrono.h:550:10 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 8011fb817f60c539 observers 1 bindings in alias std::chrono::duration<long, std::ratio<1, 1000000000>>::__is_harmonic<std::ratio<1, 1000000000>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/chrono.h:555:10 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/chrono.h:555:10 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 66f2d1407a452ae6 observers 1 bindings in alias std::chrono::duration<long, std::ratio<1, 1000000000>>::__is_harmonic<std::ratio<1>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/chrono.h:555:10 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/chrono.h:555:10 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 037d9b5c24d81bfd observers 1 bindings in alias std::chrono::duration<long, std::ratio<1>>::__divide<std::ratio<1>, std::ratio<1>, 1, 1>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/chrono.h:550:10 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/chrono.h:550:10 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 9188d8dccf983628 observers 1 bindings in alias std::chrono::duration<long, std::ratio<1>>::__is_harmonic<std::ratio<1>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/chrono.h:555:10 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/chrono.h:555:10 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate c503b7078bd334d6 observers 1 bindings in alias std::common_type_t<std::chrono::duration<long, std::ratio<1, 1000000000>>, std::chrono::duration<long>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/type_traits:2719:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/type_traits:2719:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate abb2862ade056ef4 observers 1 bindings in alias std::ratio_divide<std::ratio<1, 1000000000>, std::ratio<1>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/ratio:390:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/ratio:390:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 7a48cefe72e94a2a observers 1 bindings in alias std::ratio_divide<std::ratio<1>, std::ratio<1, 1000000000>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/ratio:390:11 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/ratio:390:11 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 80b398f053884c72 observers 1 bindings in alias std::shared_ptr<const testing::internal::RE>::_Assignable<const std::shared_ptr<const testing::internal::RE> &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/shared_ptr.h:183:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/shared_ptr.h:183:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 5dc7e6e7d23910ae observers 1 bindings in alias std::tuple<const bool *, std::default_delete<const bool>>::_ExplicitDefaultCtor<true, const bool *, std::default_delete<const bool>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 1374382c7db4bf84 observers 1 bindings in alias std::tuple<const bool *, std::default_delete<const bool>>::_ImplicitDefaultCtor<true, const bool *, std::default_delete<const bool>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 48af5a6b2f5065b2 observers 1 bindings in alias std::tuple<const std::__cxx11::basic_string<char> *, std::default_delete<const std::__cxx11::basic_string<char>>>::_ExplicitDefaultCtor<true, const std::__cxx11::basic_string<char> *, std::default_delete<const std::__cxx11::basic_string<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 989629d40779af5a observers 1 bindings in alias std::tuple<const std::__cxx11::basic_string<char> *, std::default_delete<const std::__cxx11::basic_string<char>>>::_ImplicitDefaultCtor<true, const std::__cxx11::basic_string<char> *, std::default_delete<const std::__cxx11::basic_string<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 92ce2f82107a2487 observers 1 bindings in alias std::tuple<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *, std::default_delete<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>>>::_ExplicitDefaultCtor<true, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *, std::default_delete<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate a8575ce08b738e6b observers 1 bindings in alias std::tuple<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *, std::default_delete<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>>>::_ImplicitDefaultCtor<true, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *, std::default_delete<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate c0dad46815db9ba9 observers 1 bindings in alias std::tuple<const testing::MatcherInterface<const std::basic_string_view<char> &> *, std::default_delete<const testing::MatcherInterface<const std::basic_string_view<char> &>>>::_ExplicitDefaultCtor<true, const testing::MatcherInterface<const std::basic_string_view<char> &> *, std::default_delete<const testing::MatcherInterface<const std::basic_string_view<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 4cc8d7565c05311d observers 1 bindings in alias std::tuple<const testing::MatcherInterface<const std::basic_string_view<char> &> *, std::default_delete<const testing::MatcherInterface<const std::basic_string_view<char> &>>>::_ImplicitDefaultCtor<true, const testing::MatcherInterface<const std::basic_string_view<char> &> *, std::default_delete<const testing::MatcherInterface<const std::basic_string_view<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 188db840cb5347b8 observers 1 bindings in alias std::tuple<const testing::MatcherInterface<std::__cxx11::basic_string<char>> *, std::default_delete<const testing::MatcherInterface<std::__cxx11::basic_string<char>>>>::_ExplicitDefaultCtor<true, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *, std::default_delete<const testing::MatcherInterface<std::__cxx11::basic_string<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 9f31ba135d2d2339 observers 1 bindings in alias std::tuple<const testing::MatcherInterface<std::__cxx11::basic_string<char>> *, std::default_delete<const testing::MatcherInterface<std::__cxx11::basic_string<char>>>>::_ImplicitDefaultCtor<true, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *, std::default_delete<const testing::MatcherInterface<std::__cxx11::basic_string<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 32a70b9f6aa86fbc observers 1 bindings in alias std::tuple<const testing::MatcherInterface<std::basic_string_view<char>> *, std::default_delete<const testing::MatcherInterface<std::basic_string_view<char>>>>::_ExplicitDefaultCtor<true, const testing::MatcherInterface<std::basic_string_view<char>> *, std::default_delete<const testing::MatcherInterface<std::basic_string_view<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 616f83f6ecda4c58 observers 1 bindings in alias std::tuple<const testing::MatcherInterface<std::basic_string_view<char>> *, std::default_delete<const testing::MatcherInterface<std::basic_string_view<char>>>>::_ImplicitDefaultCtor<true, const testing::MatcherInterface<std::basic_string_view<char>> *, std::default_delete<const testing::MatcherInterface<std::basic_string_view<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 49f961b03748137f observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 77c7e3d4ba61b2ce observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *const &, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 49bb377809bec7bd observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ExplicitDefaultCtor<true, const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 8fef335c39ecba96 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 49b40dbae2819d98 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *const &, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 9908f1a0b0ac9003 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ImplicitDefaultCtor<true, const testing::internal::MatcherBase<const std::__cxx11::basic_string<char> &> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate d2e82d733f38e82e observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate aa73c09f2cfdd495 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<const std::basic_string_view<char> &> *const &, const testing::MatcherInterface<const std::basic_string_view<char> &> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 57a8498023b08f6b observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ExplicitDefaultCtor<true, const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 545eb1bda8f54a7b observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 668b462550378972 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<const std::basic_string_view<char> &> *const &, const testing::MatcherInterface<const std::basic_string_view<char> &> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate f5e53b357087f96e observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ImplicitDefaultCtor<true, const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 4d4f8357a7c80161 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 3f933b6fd691c7e7 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *const &, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 39fafc7edf476f34 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ExplicitDefaultCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate df25b8bf0b3049ff observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 2e1454ff627c7dbb observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *const &, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate c907854bea1b7e5b observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>::_ImplicitDefaultCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<const std::__cxx11::basic_string<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 5ec6a892cb24ff1b observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 55a22dc93c0cdc1d observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *const &, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 698737096673ea77 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>::_ExplicitDefaultCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate fae201b41d8734dd observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 87eac77aa87b994b observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *const &, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 5c888abba54ce385 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>::_ImplicitDefaultCtor<true, const testing::internal::MatcherBase<std::__cxx11::basic_string<char>> *, const testing::MatcherInterface<std::__cxx11::basic_string<char>> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 8b5027655500301c observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 5630d54e91d2b3a8 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *const &, const testing::MatcherInterface<const std::basic_string_view<char> &> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate bf6f714b45a3ed3c observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ExplicitDefaultCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate d5d0433f03da1f1d observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 98bc55935d93efaa observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *const &, const testing::MatcherInterface<const std::basic_string_view<char> &> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate e48807f5e3332c31 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::_ImplicitDefaultCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 4265625255c36931 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 5140008c80cc126d observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>::_ExplicitCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *const &, const testing::MatcherInterface<std::basic_string_view<char>> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2038:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 8528ecab72fd967c observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>::_ExplicitDefaultCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 8ec7139d4046decf observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate f2b260c702ec5286 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>::_ImplicitCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *const &, const testing::MatcherInterface<std::basic_string_view<char>> *const &>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2032:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate b244d9170821a169 observers 1 bindings in alias std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>::_ImplicitDefaultCtor<true, const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 6783d0e55fc9e60b observers 1 bindings in alias std::tuple<llvm::raw_ostream *, std::default_delete<llvm::raw_ostream>>::_ExplicitDefaultCtor<true, llvm::raw_ostream *, std::default_delete<llvm::raw_ostream>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 36f3e29747d20bdf observers 1 bindings in alias std::tuple<llvm::raw_ostream *, std::default_delete<llvm::raw_ostream>>::_ImplicitDefaultCtor<true, llvm::raw_ostream *, std::default_delete<llvm::raw_ostream>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate eb5f9e217a8df41d observers 1 bindings in alias std::tuple<std::__cxx11::basic_string<char> *, std::default_delete<std::__cxx11::basic_string<char>>>::_ExplicitDefaultCtor<true, std::__cxx11::basic_string<char> *, std::default_delete<std::__cxx11::basic_string<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 655b659fb5b721f5 observers 1 bindings in alias std::tuple<std::__cxx11::basic_string<char> *, std::default_delete<std::__cxx11::basic_string<char>>>::_ImplicitDefaultCtor<true, std::__cxx11::basic_string<char> *, std::default_delete<std::__cxx11::basic_string<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate fcd29b2239bc7a91 observers 1 bindings in alias std::tuple<std::__cxx11::basic_stringstream<char> *, std::default_delete<std::__cxx11::basic_stringstream<char>>>::_ExplicitDefaultCtor<true, std::__cxx11::basic_stringstream<char> *, std::default_delete<std::__cxx11::basic_stringstream<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate de43992047a63974 observers 1 bindings in alias std::tuple<std::__cxx11::basic_stringstream<char> *, std::default_delete<std::__cxx11::basic_stringstream<char>>>::_ImplicitDefaultCtor<true, std::__cxx11::basic_stringstream<char> *, std::default_delete<std::__cxx11::basic_stringstream<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 5507277727aa93b5 observers 1 bindings in alias std::tuple<testing::internal::GTestFlagSaver *, std::default_delete<testing::internal::GTestFlagSaver>>::_ExplicitDefaultCtor<true, testing::internal::GTestFlagSaver *, std::default_delete<testing::internal::GTestFlagSaver>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2022:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 6d01255ed54ede96 observers 1 bindings in alias std::tuple<testing::internal::GTestFlagSaver *, std::default_delete<testing::internal::GTestFlagSaver>>::_ImplicitDefaultCtor<true, testing::internal::GTestFlagSaver *, std::default_delete<testing::internal::GTestFlagSaver>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/tuple:2015:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate c5a9aa031f5f918e observers 1 bindings in alias std::unique_ptr<const bool, std::default_delete<const bool>>::_DeleterConstraint<std::default_delete<const bool>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 85fcbeb2c8c1fbf5 observers 1 bindings in alias std::unique_ptr<const std::__cxx11::basic_string<char>, std::default_delete<const std::__cxx11::basic_string<char>>>::__safe_conversion_up<const std::__cxx11::basic_string<char>, std::default_delete<const std::__cxx11::basic_string<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate f5d568f3c4f9f89e observers 1 bindings in alias std::unique_ptr<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>, std::default_delete<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>>>::_DeleterConstraint<std::default_delete<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 6bfb21ae0851c386 observers 1 bindings in alias std::unique_ptr<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>, std::default_delete<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>>>::__safe_conversion_up<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>, std::default_delete<const testing::MatcherInterface<const std::__cxx11::basic_string<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate af94ff9aafe5e3cb observers 1 bindings in alias std::unique_ptr<const testing::MatcherInterface<const std::basic_string_view<char> &>, std::default_delete<const testing::MatcherInterface<const std::basic_string_view<char> &>>>::_DeleterConstraint<std::default_delete<const testing::MatcherInterface<const std::basic_string_view<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 7fa6f1a521067b09 observers 1 bindings in alias std::unique_ptr<const testing::MatcherInterface<const std::basic_string_view<char> &>, std::default_delete<const testing::MatcherInterface<const std::basic_string_view<char> &>>>::__safe_conversion_up<const testing::MatcherInterface<const std::basic_string_view<char> &>, std::default_delete<const testing::MatcherInterface<const std::basic_string_view<char> &>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 1adbaea5295035fa observers 1 bindings in alias std::unique_ptr<const testing::MatcherInterface<std::__cxx11::basic_string<char>>, std::default_delete<const testing::MatcherInterface<std::__cxx11::basic_string<char>>>>::_DeleterConstraint<std::default_delete<const testing::MatcherInterface<std::__cxx11::basic_string<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate f987be913dc42c43 observers 1 bindings in alias std::unique_ptr<const testing::MatcherInterface<std::__cxx11::basic_string<char>>, std::default_delete<const testing::MatcherInterface<std::__cxx11::basic_string<char>>>>::__safe_conversion_up<const testing::MatcherInterface<std::__cxx11::basic_string<char>>, std::default_delete<const testing::MatcherInterface<std::__cxx11::basic_string<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 47b17b3523d350df observers 1 bindings in alias std::unique_ptr<const testing::MatcherInterface<std::basic_string_view<char>>, std::default_delete<const testing::MatcherInterface<std::basic_string_view<char>>>>::_DeleterConstraint<std::default_delete<const testing::MatcherInterface<std::basic_string_view<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate 54ea21ba4e42edaf observers 1 bindings in alias std::unique_ptr<const testing::MatcherInterface<std::basic_string_view<char>>, std::default_delete<const testing::MatcherInterface<std::basic_string_view<char>>>>::__safe_conversion_up<const testing::MatcherInterface<std::basic_string_view<char>>, std::default_delete<const testing::MatcherInterface<std::basic_string_view<char>>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:288:8 substitution unaccounted substitution/unaccounted
+finding derived_indeterminate bd27ced0cbf6a8aa observers 1 bindings in alias std::unique_ptr<std::__cxx11::basic_string<char>, std::default_delete<std::__cxx11::basic_string<char>>>::_DeleterConstraint<std::default_delete<std::__cxx11::basic_string<char>>>
+  first gtest/pre/a.cpp
+  cause unaccounted substitution/unaccounted
+  pre  <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+  post <libstdc++>/bits/unique_ptr.h:274:8 substitution unaccounted substitution/unaccounted
+findings 269 total, 269 listed, 269 group(s)
+cause unaccounted substitution/unaccounted groups 267 observers 1 pre_equals_post 266
+cause unaccounted substitution/unkeyed groups 2 observers 1 pre_equals_post 2
+verified_by_outcome gtest/pre/a.cpp keys 269
+  waived substitution/unaccounted alias 99
+  waived substitution/unaccounted base_clause 57
+  waived substitution/unaccounted deduction 92
+  waived substitution/unaccounted default_arg 15
+  waived substitution/unaccounted partial_match 4
+  waived substitution/unkeyed sentinel 2
+  template 19 std::__and_
+  template 9 std::__is_nothrow_constructible_impl
+  template 9 std::is_nothrow_default_constructible
+  template 9 std::pair<std::_Rb_tree_node_base *, std::_Rb_tree_node_base *>::pair
+  template 6 std::chrono::duration<long, std::ratio<1, 1000000000>>::__divide
+  template 6 std::is_convertible
+  template 5 std::__is_constructible_impl
+  template 5 std::is_constructible
+  template 4 std::__detail::__and_fn
+  template 4 std::tuple<const testing::internal::MatcherBase<const std::basic_string<char> &> *, const testing::MatcherInterface<const std::basic_string<char> &> *>::tuple
+  template 4 std::tuple<const testing::internal::MatcherBase<const std::basic_string_view<char> &> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::tuple
+  template 4 std::tuple<const testing::internal::MatcherBase<std::basic_string<char>> *, const testing::MatcherInterface<const std::basic_string<char> &> *>::tuple
+  template 4 std::tuple<const testing::internal::MatcherBase<std::basic_string<char>> *, const testing::MatcherInterface<std::basic_string<char>> *>::tuple
+  template 4 std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<const std::basic_string_view<char> &> *>::tuple
+  template 4 std::tuple<const testing::internal::MatcherBase<std::basic_string_view<char>> *, const testing::MatcherInterface<std::basic_string_view<char>> *>::tuple
+  template 3 std::_Require
+  template: 122 more
+agreement rules 1 stale 0 unused 0
+note: verify.ownership.predefine_skipped_includes 72 (predefine skipped read-only group holding an inclusion; another standard, compiler, target or flag set may enter it, and a -D may have decided it through a skipped definition (L1); not refused, a lower bound until Kiln WP-3865, limit (iii))
+ownership observers 1 of 1 conflicts 0 unkeyable 0
+one_sided_derived only_pre 77e11c96d64bc2d1 observers 1 std::enable_if<false, testing::Message &&>
+  first gtest/pre/a.cpp
+  at <libstdc++>/type_traits:128:12
+one_sided_derived only_pre a05439967003a15e observers 1 std::enable_if<false, testing::Message &&>::<definition>
+  first gtest/pre/a.cpp
+  at <libstdc++>/type_traits:128:12
+one_sided_derived only_pre 49ad1189c5784ce3 observers 1 std::is_base_of_v<lv::raw_ostream, testing::Message>
+  first gtest/pre/a.cpp
+  at <libstdc++>/type_traits:3529:25
+one_sided_derived only_pre 6850a42fb3262a31 observers 1 std::is_base_of_v<lv::raw_ostream, testing::Message>::<definition>
+  first gtest/pre/a.cpp
+  at <libstdc++>/type_traits:3529:25
+one_sided_derived only_pre 5ffb707abb1fd96a observers 1 std::is_base_of_v<lv::raw_ostream, testing::Message>::<value>
+  first gtest/pre/a.cpp
+  at <libstdc++>/type_traits:3529:25
+one_sided_derived only_pre 6355d3273a00f3ef observers 1 std::is_reference_v<testing::Message>
+  first gtest/pre/a.cpp
+  at <libstdc++>/type_traits:3313:25
+one_sided_derived only_pre 2ea95e19bdc9ea32 observers 1 std::is_reference_v<testing::Message>::<definition>
+  first gtest/pre/a.cpp
+  at <libstdc++>/type_traits:3313:25
+one_sided_derived only_pre f295dad72707728d observers 1 std::is_reference_v<testing::Message>::<value>
+  first gtest/pre/a.cpp
+  at <libstdc++>/type_traits:3313:25
+one_sided_derived: 8 only_pre, 0 only_post, 8 group(s)
+wall 51.009
+peak_rss 202915840 gtest/pre/a.cpp
+run gtest/work/store/runs/dd7055de7c5764a41830eca5c6ef0bee10c70bc90ec3e2b63c36fe0041ce068f/verify.1.1797737476213773921.run
+report rep.json
+verdict not verified

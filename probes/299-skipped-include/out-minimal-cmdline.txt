@@ -1,0 +1,33 @@
+plan bc3597aa5502498c1f828b3a6ce98f07b0e41976153c0946841a033f416032cd
+closed_world false effective false, strict_patterns false
+round 1
+declared 7419539d9ab34ea902b379f3f809ff3ca855e9ef761783e5db61b1f8879953f9 rules 958f308a7d2b2582105eedc06903f3fc9cbd7ac5257e91d8c66ac52fec9294df
+image minimal/pre => minimal/post
+selected 1 of 1
+observer verified 0
+observer unchanged 0
+observer mismatch 1
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 1
+mismatch verified_by_outcome 0
+finding indeterminate 90e57be718dc692b observers 1 <order>
+  first minimal/pre/a.cpp
+  cause unsupported kiln/skipped-include-rows
+  pre  -
+  post - order unsupported kiln/skipped-include-rows
+findings 1 total, 1 listed, 1 group(s)
+cause unsupported kiln/skipped-include-rows groups 1 observers 1 pre_equals_post 0
+not_waived r1 unsupported kiln/skipped-include-rows indeterminate observers 1 keys 1
+agreement rules 1 stale 0 unused 0
+note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s) (command-line macro skipped read-only conditional group; indeterminate where it holds an inclusion, limit (iii))
+note: cmdline skipped by macro: HAS_X=1
+note: cmdline skipped group at minimal/inc/dep.h:1:1 (HAS_X) in 1 observer(s) (first minimal/pre/a.cpp)
+ownership observers 1 of 1 conflicts 0 unkeyable 0
+wall 0.085
+peak_rss 44691456 minimal/pre/a.cpp
+run minimal/work/store/runs/bc3597aa5502498c1f828b3a6ce98f07b0e41976153c0946841a033f416032cd/verify.1.1797737578772776009.run
+report rep.json
+verdict not verified

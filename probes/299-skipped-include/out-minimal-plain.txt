@@ -1,0 +1,23 @@
+plan 91196b49f2d2708a203429ee45c3137962128d4646392b302f5e4f877b75b29f
+closed_world false effective false, strict_patterns false
+round 1
+declared 7419539d9ab34ea902b379f3f809ff3ca855e9ef761783e5db61b1f8879953f9 rules 958f308a7d2b2582105eedc06903f3fc9cbd7ac5257e91d8c66ac52fec9294df
+image minimal/pre => minimal/post
+selected 1 of 1
+observer verified 1
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+mismatch verified_by_outcome 0
+findings 0 total, 0 listed, 0 group(s)
+agreement rules 1 stale 0 unused 0
+ownership observers 1 of 1 conflicts 0 unkeyable 0
+wall 0.032
+peak_rss 41926656 minimal/pre/a.cpp
+run minimal/work/store/runs/91196b49f2d2708a203429ee45c3137962128d4646392b302f5e4f877b75b29f/verify.1.1797737579083075188.run
+report rep.json
+verdict verified
