@@ -1699,37 +1699,6 @@ fn residue_readers(set: &EditSet, tracks: &[UnitTrack]) -> BTreeMap<Vec<u8>, BTr
         .collect()
 }
 
-/// F(0) has no edits or file references. Its input is the working tree.
-fn original_image(plan: Digest, transform: Digest) -> EditSet {
-    EditSet {
-        scheme: slip_model::editset::SCHEME,
-        plan,
-        transform,
-        round: 0,
-        basis: slip_model::editset::basis_id(&[]),
-        state: SetState::Accepted,
-        files: Vec::new(),
-        subjects: Vec::new(),
-        rules: Vec::new(),
-        edits: Vec::new(),
-        groups: Vec::new(),
-        changed: Vec::new(),
-        kept: Vec::new(),
-        unresolved: Vec::new(),
-        unresolved_reasons: Vec::new(),
-        refusals: Vec::new(),
-        reports: Vec::new(),
-        failures: Vec::new(),
-        unparsed: Vec::new(),
-        counters: Vec::new(),
-        instances: Vec::new(),
-        insertions: slip_model::editset::SetInsertions::default(),
-        pins: Vec::new(),
-        residue: Vec::new(),
-        flat: Some(slip_model::editset::FlatSet::default()),
-    }
-}
-
 /// Verifies Invariant I4 (`spec/edits.md` §8, M4; WP-464) on a corpus run's
 /// accepted edit set and built overlay when `--assert-flatten-i4` is set:
 /// composes the first pass with F(0), checks sequential apply,
@@ -1739,7 +1708,7 @@ fn verify_corpus_flatten_i4(
     edit_set: &EditSet,
     overlay: &slip_model::Overlay,
 ) -> Result<()> {
-    let base = original_image(edit_set.plan, edit_set.transform);
+    let base = EditSet::original_image(edit_set.plan, edit_set.transform);
     let flat = slip_apply::flatten::flatten(&base, edit_set, 1, &DiskFiles)
         .map_err(|e| Failure::Input(format!("assert-flatten-i4: flatten failed: {e:?}")))?;
     slip_apply::flatten::assert_i4(&base, edit_set, &flat, &DiskFiles)
@@ -3413,7 +3382,7 @@ mod tests {
         let file = root.join("a.cc");
         fs::write(&file, b"abc").unwrap();
         let id = content_digest(b"abc");
-        let mut set = original_image(id, id);
+        let mut set = EditSet::original_image(id, id);
         set.flat = None;
         set.files.push(slip_model::FileRef {
             path: file.as_os_str().as_bytes().to_vec(),

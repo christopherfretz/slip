@@ -84,7 +84,7 @@ pub struct Edit {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Exempt {
     pub key: KeyId,
-    /// `lo < hi`, within its file.
+    /// Within its file. Only a flat projection may be a point, always inactive.
     pub place: Place,
     pub reason: Vec<u8>,
     /// An accepted edit shares a byte with `place` (§6.2).
@@ -596,6 +596,53 @@ pub struct EditSet {
 }
 
 impl EditSet {
+    /// F(0) has no edits or file references. Its input is the working tree.
+    pub fn original_image(plan: Digest, transform: Digest) -> EditSet {
+        EditSet {
+            scheme: SCHEME,
+            plan,
+            transform,
+            round: 0,
+            basis: basis_id(&[]),
+            state: SetState::Accepted,
+            files: Vec::new(),
+            subjects: Vec::new(),
+            rules: Vec::new(),
+            edits: Vec::new(),
+            groups: Vec::new(),
+            changed: Vec::new(),
+            kept: Vec::new(),
+            unresolved: Vec::new(),
+            unresolved_reasons: Vec::new(),
+            refusals: Vec::new(),
+            reports: Vec::new(),
+            failures: Vec::new(),
+            unparsed: Vec::new(),
+            counters: Vec::new(),
+            instances: Vec::new(),
+            insertions: SetInsertions::default(),
+            pins: Vec::new(),
+            residue: Vec::new(),
+            flat: Some(FlatSet::default()),
+        }
+    }
+
+    /// Raw instances name exactly one edit. After composition its
+    /// original range may be contained in a wider flat edit (§8.7).
+    pub fn edited_instance(&self, place: &Place) -> bool {
+        if !self.is_flat() {
+            return self
+                .edits
+                .binary_search_by_key(&(place.file, place.lo, place.hi), |e| (e.file, e.lo, e.hi))
+                .is_ok();
+        }
+        let n = self.edits.partition_point(|e| (e.file, e.lo) <= (place.file, place.lo));
+        n > 0
+            && self.edits[n - 1].file == place.file
+            && place.lo <= place.hi
+            && place.hi <= self.edits[n - 1].hi
+    }
+
     /// Returns the pin set for refused site `site`, if recorded in section 3 (`pins`).
     /// `Some(&[])` means `pin none` (`09` §11.3).
     pub fn pins_of(&self, site: PinSite) -> Option<&[KeyId]> {
