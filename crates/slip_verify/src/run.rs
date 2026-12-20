@@ -367,7 +367,8 @@ fn by_outcome_agrees(shard: &Shard, verdict: &Verdict, counts: &[u64; 8]) -> Res
     };
     let sites = counter(shard, SITES_ACCEPTED_COUNTER).unwrap_or(0);
     let indeterminate = counts[kind_index(FindingKind::DerivedIndeterminate)];
-    let changed = counts[kind_index(FindingKind::DerivedChanged)];
+    let changed = counts[kind_index(FindingKind::DerivedChanged)]
+        .saturating_add(counts[kind_index(FindingKind::Changed)]);
     if changed != sites || indeterminate.checked_add(sites) != Some(verdict.total) {
         return Err("the shard's by_outcome section waives findings that are not all \
                     derived_indeterminate or accepted at a declared site"
@@ -1203,6 +1204,7 @@ pub struct Report {
     /// The observer and main file of every plan position that became the
     /// `first` of an obligation's failure.
     firsts: BTreeMap<usize, (Digest, Vec<u8>)>,
+    site_scoped: bool,
     changed: Vec<Digest>,
     created: Vec<Digest>,
     removed: Vec<Digest>,
@@ -1404,6 +1406,7 @@ impl Report {
             stale_flat: OnceCell::new(),
             outcomes: OnceCell::new(),
             firsts: BTreeMap::new(),
+            site_scoped: declared.site_scoped(),
             changed: declared.changed().to_vec(),
             created: declared.created().to_vec(),
             removed: declared.removed().to_vec(),
@@ -2007,6 +2010,14 @@ impl Report {
         }
         if s.verdict.as_ref().is_some_and(|v| v.rules != h.rules) {
             return Err("the shard's verdict was made under other rules than the run's".to_owned());
+        }
+        if !self.site_scoped
+            && s.by_outcome.is_some()
+            && counter(s, "verify.findings.changed").unwrap_or(0) != 0
+        {
+            return Err(
+                "a whole-entity declaration cannot waive a changed finding by site".to_owned()
+            );
         }
         if s.outcome.status != Status::Failed {
             let want = Binding {
@@ -3538,6 +3549,10 @@ impl Report {
                 if let Some(f) = e.file {
                     m.push(("file", bytes(f)));
                 }
+                if e.list == "changed" {
+                    let scope = if self.site_scoped { "site" } else { "whole_entity" };
+                    m.push(("scope", Value::Str(scope.to_owned())));
+                }
                 m.push(("observers", uv(e.observers)));
                 obj(m)
             })
@@ -4597,6 +4612,10 @@ impl Report {
     /// The `exemption` lines of [`Report::to_text`].
     fn exemptions_text(&self, out: &mut String) {
         for e in self.exemptions() {
+            if e.list == "changed" {
+                let scope = if self.site_scoped { "site" } else { "whole_entity" };
+                let _ = writeln!(out, "declared {scope} {}", short(&e.key));
+            }
             match e.file {
                 None => {
                     let _ = writeln!(

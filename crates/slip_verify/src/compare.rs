@@ -40,6 +40,9 @@ pub const NO_REASON: &str = "no reason given";
 /// Each list is strictly ascending; a key may be in more than one list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Exemptions {
+    /// Site keys must reach the holed comparison even when a separate
+    /// relaxation could otherwise consume a changed finding.
+    sites: Vec<Digest>,
     changed: Vec<Digest>,
     created: Vec<Digest>,
     removed: Vec<Digest>,
@@ -62,7 +65,7 @@ impl Exemptions {
                 return Err(format!("exemptions `{name}` are not strictly ascending at index {i}"));
             }
         }
-        Ok(Exemptions { changed, created, removed })
+        Ok(Exemptions { changed, created, removed, sites: Vec::new() })
     }
 
     /// The exemption lists of `declared` (§2.2), which are already
@@ -70,7 +73,8 @@ impl Exemptions {
     /// by the walk of the post-image (§2.1).
     pub fn from_declared(declared: &Declared) -> Exemptions {
         Exemptions {
-            changed: declared.changed().to_vec(),
+            sites: if declared.site_scoped() { declared.changed().to_vec() } else { Vec::new() },
+            changed: if declared.site_scoped() { Vec::new() } else { declared.changed().to_vec() },
             created: declared.created().to_vec(),
             removed: declared.removed().to_vec(),
         }
@@ -1308,6 +1312,7 @@ pub fn compare_groups_full(
             // Step 2r: declared/tu pair with multiplicity 1 on each side, not exempt by `changed`.
             if kind == FindingKind::Changed
                 && !is_step4
+                && exemptions.sites.binary_search(&key).is_err()
                 && let Some(cx) = relaxed
             {
                 match try_step_2r(

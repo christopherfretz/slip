@@ -2250,3 +2250,13 @@ fn wp143_many_groups_and_alternates() {
         .expect("unsorted alts");
     assert_eq!(c_rev, c);
 }
+
+#[test]
+fn wp470_an_edit_set_key_alone_is_never_an_entity_exemption() {
+    let whole = slip_model::declared::Declared::new(vec![], vec![key(1)], vec![], vec![]).unwrap();
+    let pre = [decl("/a.h", &[u(1, 1)])];
+    let post = [decl("/a.h", &[u(1, 2)])];
+    assert_eq!(run(&pre, &post, &Exemptions::from_declared(&whole)), used(&[1]));
+    let scoped = whole.at_edit_sites();
+    assert_eq!(run(&pre, &post, &Exemptions::from_declared(&scoped)), plain(&pre, &post));
+}

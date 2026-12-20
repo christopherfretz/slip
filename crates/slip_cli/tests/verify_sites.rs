@@ -82,7 +82,7 @@ fn derived_parts(input: &Input<'_>) -> Vec<Digest> {
 fn decided(pre: &str, from: &str, post: &str, to: &str) -> Decided {
     let (pre_site, post_site) = (site(pre, from), site(post, to));
     assert_eq!((pre_site.lo, pre_site.hi), (post_site.lo, post_site.hi), "an identity map");
-    let sites = Sites { pre: vec![pre_site], post: vec![post_site] };
+    let sites = Sites { pre: vec![pre_site], post: vec![post_site], ..Sites::default() };
     let p =
         parsed(pre, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
     let q = parsed(post, |input, tokens| post_sides(input, tokens, &p, &sites));
@@ -96,7 +96,15 @@ fn post_sides(input: &Input<'_>, tokens: Tokens<'_>, pre: &PreSites, sites: &Sit
         .sides
         .iter()
         .filter_map(|(k, s)| {
-            s.as_ref().ok().map(|s| (*k, (s.entity.base_offset, s.definition.base_offset)))
+            s.as_ref().ok().map(|s| {
+                (
+                    *k,
+                    (
+                        s.entity.base_offset,
+                        s.definition.as_ref().map_or(0, |tree| tree.base_offset),
+                    ),
+                )
+            })
         })
         .collect();
     let back = |_: &[u8], p: u32| p;
@@ -127,7 +135,7 @@ fn rule_s_accepts_a_specialisation_that_differs_only_at_the_site() {
 fn rule_s_refuses_while_a_specialisation_is_on_one_side_only() {
     let post = LAMBDA.replace("foo(a, b)", "bar(b, a)");
     let (pre_site, post_site) = (site(LAMBDA, "foo(a, b)"), site(&post, "bar(b, a)"));
-    let sites = Sites { pre: vec![pre_site], post: vec![post_site] };
+    let sites = Sites { pre: vec![pre_site], post: vec![post_site], ..Sites::default() };
     let p =
         parsed(LAMBDA, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
     let q = parsed(&post, |input, tokens| post_sides(input, tokens, &p, &sites));
@@ -141,8 +149,11 @@ fn rule_s_refuses_while_a_specialisation_is_on_one_side_only() {
 /// side (one image on both sides). Refused, `mispaired`.
 #[test]
 fn rule_s_refuses_a_side_paired_with_itself() {
-    let sites =
-        Sites { pre: vec![site(LAMBDA, "foo(a, b)")], post: vec![site(LAMBDA, "foo(a, b)")] };
+    let sites = Sites {
+        pre: vec![site(LAMBDA, "foo(a, b)")],
+        post: vec![site(LAMBDA, "foo(a, b)")],
+        ..Sites::default()
+    };
     let p =
         parsed(LAMBDA, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
     let q = parsed(LAMBDA, |input, tokens| post_sides(input, tokens, &p, &sites));

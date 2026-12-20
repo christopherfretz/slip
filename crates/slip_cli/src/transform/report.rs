@@ -536,6 +536,16 @@ fn findings(report: &Report, rel: Option<&[u8]>, file: Option<&Path>, out: &mut 
             line.extend_from_slice(shown_path(&path, rel));
             line.extend_from_slice(format!(":{l}:{c}").as_bytes());
         }
+        if let Some(what) = g
+            .get("where")
+            .and_then(|w| w.get("pre"))
+            .and_then(|p| p.get("what"))
+            .and_then(Value::as_str)
+            && what.starts_with("declared site refused")
+        {
+            line.extend_from_slice(b" ");
+            line.extend_from_slice(printable(what.as_bytes()).as_bytes());
+        }
         let _ = out.write_all(&line);
         let _ = out.write_all(b"\n");
     }

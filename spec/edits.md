@@ -1753,8 +1753,9 @@ refused one has none.
 
 That `Declared` is derived by untrusted code is the design: a rule that is
 wrong or missing cannot make two different programs compare equal
-(`verify.md` §2.1). An exemption can: `changed` withdraws a unit from the
-comparison. The edit set lists every entry with its place, its reason and
+(`verify.md` §2.1). An in-force `changed` entry binds the comparison to
+its written place (DECL 7, `verify.md` §2.2 and §4.5). A supplied
+subset of those keys in `check` retains that scope. The edit set lists every entry with its place, its reason and
 whether it is in force; the report prints them; a rename exempts none
 (§9.4 says why: WP-139's second review); and a spelled piece inside an exempt unit is
 still checked (`verify.md` §10).

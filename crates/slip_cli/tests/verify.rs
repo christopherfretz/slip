@@ -927,6 +927,8 @@ fn s2_2_exemption_through_the_whole_path() {
         ("changed", key.to_string().as_str())
     );
     assert_eq!(u64_at(&ex[0], "observers"), 1);
+    assert_eq!(str_at(&ex[0], "scope"), "whole_entity");
+    assert!(out.stdout.contains("declared whole_entity"));
     assert_eq!(
         out.value("exemption"),
         Some(format!("changed {} observers 1", &key.to_string()[..16]).as_str())
