@@ -201,13 +201,13 @@ pub fn pre_sites(
     if keys.is_empty() || sites.is_empty() {
         return PreSites::default();
     }
-    let sides = site_sides(input, tokens, keys, sites, None);
-    if sides.iter().all(|(_, s)| s.is_err()) {
-        return PreSites { sides, ..PreSites::default() };
+    let found = site_sides(input, tokens, keys, sites, None);
+    if found.iter().all(|(_, s)| s.is_err()) {
+        return PreSites { sides: found, ..PreSites::default() };
     }
     let places = sites.iter().map(|s| site_place(input, tokens, s)).collect();
     let labels = sites.iter().map(|s| label(input, s)).collect();
-    PreSites { sides, places, labels }
+    PreSites { sides: found, places, labels }
 }
 
 /// `<path>:<line>:<column>` of `site` in `input` (1-based, by bytes).
@@ -222,7 +222,7 @@ fn label(input: &slip_digest::Input<'_>, site: &DeclaredSite) -> String {
         return path;
     };
     let upto = &bytes[..(site.lo as usize).min(bytes.len())];
-    let line = upto.iter().filter(|&&b| b == b'\n').count() + 1;
+    let line = upto.split(|&b| b == b'\n').count();
     let column = upto.len() - upto.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1) + 1;
     format!("{path}:{line}:{column}")
 }
@@ -244,9 +244,9 @@ pub fn post_sites(
         })
         .collect();
     let back = |path: &[u8], post: u32| map_back(overlay_file(overlay, path), post);
-    let sides = site_sides(input, tokens, &keys, &sites.post, Some((&back, &bases)));
+    let found = site_sides(input, tokens, &keys, &sites.post, Some((&back, &bases)));
     let places = sites.post.iter().map(|s| site_place(input, tokens, s)).collect();
-    (sides, places)
+    (found, places)
 }
 
 /// What Rule S decided in one observer.
@@ -374,11 +374,10 @@ pub fn counters(accepted: u64, decided: &Decided) -> Vec<Counter> {
 fn refusal_name(r: slip_digest::tree::Refusal) -> String {
     use slip_digest::tree::{Refusal, TreeError};
     match r {
-        Refusal::Flat(_) => "indeterminate".to_owned(),
+        Refusal::Flat(_) | Refusal::Tree(TreeError::Indeterminate(_)) => "indeterminate".to_owned(),
         Refusal::Mispaired(_) => "mispaired".to_owned(),
         Refusal::Tree(TreeError::Unaligned) => "unaligned".to_owned(),
         Refusal::Tree(TreeError::OutOfBounds) => "out_of_bounds".to_owned(),
-        Refusal::Tree(TreeError::Indeterminate(_)) => "indeterminate".to_owned(),
         Refusal::Tree(_) => "tree".to_owned(),
     }
 }

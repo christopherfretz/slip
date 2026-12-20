@@ -32,13 +32,10 @@ fn parsed<R: Send>(source: &str, f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + S
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
                 .spawn_scoped(scope, || {
-                    let subject_path = |file: slip_kiln::kiln::source::FileId| -> Vec<u8> {
-                        paths.get(file.index()).cloned().unwrap_or_default()
-                    };
                     let input = Input {
                         ast,
                         sm,
-                        subject_path: &subject_path,
+                        subject_path: &|file| paths.get(file.index()).cloned().unwrap_or_default(),
                         inclusions: Some(inclusions),
                     };
                     f(&input, tokens)
