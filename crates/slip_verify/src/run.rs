@@ -896,6 +896,18 @@ pub const NOMINATIONS_COUNTER: &str = "verify.findings.nominations";
 /// reason `string_qualified_name`); written only when not 0.
 pub const STRING_QUALIFIED_COUNTER: &str = "verify.strings.qualified_name";
 
+/// §4.5, §7.2 (Rule S, WP-291): the `derived_changed` findings of a
+/// specialisation's definition that the verify job accepted by outcome
+/// because the pattern holds a declared site and the specialisation,
+/// holed at it, is aligned; written only when not 0. The observer is by
+/// outcome at best (§7.4 `declared_site`).
+pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
+
+/// §7.2 (WP-291): the prefix of the counters of the specialisations that
+/// hold a declared site and that Rule S did not accept, by reason
+/// (`verify.sites.refused.<reason>`); written only when not 0.
+pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
+
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
 /// with no witness reaching a moved declaration (nothing looks a moved
@@ -1232,6 +1244,10 @@ pub struct Report {
     /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
     /// at best, never strict (§7.4 `strings_changed`, WP-285).
     strings_by_outcome: BTreeMap<u64, u64>,
+    /// The `mismatch` observers whose shard counts findings Rule S
+    /// accepted (§4.5, [`SITES_ACCEPTED_COUNTER`]), by plan position: how
+    /// many (§7.4 `declared_site`, WP-291).
+    sites_by_outcome: BTreeMap<u64, u64>,
     /// Without a namespace rule, the observers whose shard counts string
     /// sites refused because a mark is a qualified name
     /// ([`STRING_QUALIFIED_COUNTER`]), by plan position: how many (§7.4
@@ -1383,6 +1399,7 @@ impl Report {
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
             strings_by_outcome: BTreeMap::new(),
+            sites_by_outcome: BTreeMap::new(),
             string_qualified: BTreeMap::new(),
             identities: None,
             rebuilt,
@@ -2360,6 +2377,12 @@ impl Report {
             if n > 0 {
                 self.strings_by_outcome.insert(index, n);
             }
+        }
+        // §7.4 `declared_site` (WP-291): the findings Rule S accepted.
+        if state == State::Mismatch
+            && let Some(n) = ours.and_then(|s| counter(s, SITES_ACCEPTED_COUNTER)).filter(|&n| n > 0)
+        {
+            self.sites_by_outcome.insert(index, n);
         }
         // §7.4 `string_qualified_name` (WP-285): the refusal of a qualified
         // name in a stringized argument, counted apart.

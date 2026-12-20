@@ -231,6 +231,24 @@ impl<'a> TreeContext<'a> {
         self.build_definition_tree(entity, Some(place_map))
     }
 
+    /// The bases `(file, offset)` [`Self::entity_tree`] and
+    /// [`Self::definition_tree`] would give `entity`'s trees (the second
+    /// `None` when it has no definition tree), without building them: what
+    /// a caller maps local places relative to (Rule S, WP-291).
+    pub(crate) fn bases(
+        &mut self,
+        entity: DeclId,
+    ) -> ((Option<slip_kiln::kiln::source::FileId>, u32), Option<(Option<slip_kiln::kiln::source::FileId>, u32)>) {
+        let e = self.walk.entity(entity);
+        let read = crate::local::stream_source(&mut self.walk, e);
+        let ent = ExtentCtx::entity_base(self.walk.ast, self.walk.sm, read);
+        let def = crate::demand::definition_class(&self.walk, e)
+            .then(|| crate::demand::defining_declaration(&self.walk, e))
+            .flatten()
+            .map(|d| ExtentCtx::entity_base(self.walk.ast, self.walk.sm, d));
+        (ent, def)
+    }
+
     fn build_entity_tree(
         &mut self,
         entity: DeclId,

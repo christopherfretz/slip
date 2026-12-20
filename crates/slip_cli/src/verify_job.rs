@@ -108,7 +108,8 @@ type PreParse = (
     Digests,
     Result<Comparison, CompareError>,
     Option<locate::Side>,
-    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>, Vec<(Digest, String)>, u64, Vec<Digest>),
+    (Vec<outcome::KeyFacts>, Vec<(Digest, KeyKind)>, Vec<(Digest, String)>, u64),
+    crate::verify_sites::PreSites,
 );
 
 /// What step 4 gives when its guards hold: the comparison, and the pre
@@ -129,10 +130,10 @@ struct PreImage {
     /// marks that [`qualified_name_claims`] gives and that does not hold
     /// (counter `verify.strings.qualified_name`, §7.4; WP-285).
     string_qualified: u64,
-    /// The keys of the determinate `derived_changed` findings that are
-    /// expected consequences of declared changes (`spec/verify.md` §7.4,
-    /// `consequence`), ascending: a label, read by no verdict.
-    consequences: Vec<Digest>,
+    /// Rule S on the pre-image (§4.5, WP-291): the sides of the
+    /// determinate `derived_changed` findings' keys, and each declared
+    /// site's place condition.
+    sites: crate::verify_sites::PreSites,
 }
 
 /// `spec/verify.md` §5.2: the verify job of `job` with `params`, reading
@@ -323,6 +324,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     if let Some(exact) = through.as_ref().and_then(|t| t.exact.as_ref()) {
         post_held.retain(|idx| exact.contains(idx));
     }
+    // Rule S (§4.5, WP-291): the declared sites, from the edit set the
+    // overlay names.
+    let declared_sites = crate::verify_sites::sites(
+        store,
+        &params.declared,
+        through.as_ref().map(|t| t.loaded.overlay()),
+    );
     let parsed = pre_image(
         observer,
         params,
@@ -335,6 +343,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         ns_used,
         &edits,
         &post_held,
+        &declared_sites.pre,
     )?;
     post.reparsed += 1;
     let (comparison, pre_side, pre_image) = match parsed {
@@ -351,14 +360,36 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         post.by_kind[kind_index(f.kind)] += 1;
     }
     post.operands_one_sided = comparison.operands_one_sided;
+    // Rule S (§4.5, WP-291): the post-image's sides from a parse of its
+    // own through the same entries as step 1's (G3), when the pre-image
+    // gave a side.
+    let post_sites = match through.as_ref() {
+        Some(t) if pre_image.sites.sides.iter().any(|(_, s)| s.is_ok()) => {
+            let overlay = t.loaded.overlay();
+            let (pre_sites, sites) = (&pre_image.sites, &declared_sites);
+            let f = |input: &slip_digest::Input<'_>, tokens: slip_kiln::Tokens<'_>| {
+                crate::verify_sites::post_sites(input, tokens, pre_sites, sites, overlay)
+            };
+            let (again, value) = overlay_tokens(params, &t.loaded, observer, job.round, f)?;
+            post.reparsed += 1;
+            value.filter(|_| again.outcome.status == Status::Ok && again.inputs == shard.inputs)
+        }
+        _ => None,
+    };
+    let decided = crate::verify_sites::decide(&pre_image.sites, post_sites.as_ref());
+    drop(post_sites);
+    let (accepted, rest) = crate::verify_sites::split(&comparison.findings, &decided);
     // Step 5 of §4 (WP-342): the tier, from every finding, before the
-    // verdict keeps the first `limit`.
-    post.outcome = tier(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
+    // verdict keeps the first `limit`; Rule S's accepted findings waived
+    // by outcome under `declared_site`.
+    post.outcome = crate::verify_sites::tier_with_sites(&comparison.findings, &decided, |f| {
+        tier(f, &g, &pre_image, &pre.shard.counters, &post)
+    });
+    post.counters.extend(crate::verify_sites::counters(accepted, &decided));
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.
     if matches!(post.outcome, Some(Err(_))) {
-        post.not_waived =
-            not_waived(&comparison.findings, &g, &pre_image, &pre.shard.counters, &post);
+        post.not_waived = not_waived(&rest, &g, &pre_image, &pre.shard.counters, &post);
     }
     post.finding_causes = finding_causes(&comparison.findings, &pre_image.keys, &post.outcome_keys);
     // WP-285: string sites refused because a mark is a qualified name.
@@ -367,7 +398,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         post.counters.push(Counter { name, value: pre_image.string_qualified });
     }
     // The `consequence` label (§7.4): read by no verdict and no tier.
-    let (n, only) = consequence_counts(&comparison.findings, &pre_image.consequences, |rest| {
+    let (n, only) = consequence_counts(&rest, &decided.consequences, |rest| {
         tier(rest, &g, &pre_image, &pre.shard.counters, &post)
     });
     post.counters.extend(consequence_counters(n, only));
@@ -1018,6 +1049,37 @@ fn overlay_again<R: Send>(
     Ok((shard, value.filter(|_| ok)))
 }
 
+/// [`overlay_again`] with the unit's tokens too: Rule S's post-image
+/// parse (§4.5, WP-291).
+///
+/// # Errors
+///
+/// The parse's; `with_input`'s.
+fn overlay_tokens<R: Send>(
+    params: &Params,
+    loaded: &Loaded<'_>,
+    observer: &Observer,
+    round: u64,
+    f: impl FnOnce(&slip_digest::Input<'_>, slip_kiln::Tokens<'_>) -> R + Send,
+) -> Result<(Shard, Option<R>), String> {
+    let mut options = loaded.parse_options();
+    options.pp_record |= !params.declared.rules().is_empty();
+    let (shard, ran) = params.image.parse_unit(
+        observer,
+        Side::Post,
+        Phase::Verify,
+        round,
+        options,
+        None,
+        |unit, subject| {
+            (unit.errors() == 0).then(|| with_input(unit, subject, |input| f(input, unit.tokens())))
+        },
+    )?;
+    let value = ran.flatten().transpose()?;
+    let ok = shard.outcome.status == Status::Ok;
+    Ok((shard, value.filter(|_| ok)))
+}
+
 fn candidate_requirements(
     overlay: &Overlay,
     observer: Digest,
@@ -1117,6 +1179,7 @@ fn pre_image(
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
+    declared_sites: &[slip_digest::tree::DeclaredSite],
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -1254,22 +1317,23 @@ fn pre_image(
                             }
                             _ => None,
                         };
-                        let consequences = match &comparison {
-                            Ok(c) => {
-                                consequence_keys(&c.findings, params.declared.changed(), |k| {
-                                    slip_digest::query::Keys::new(input).derived_from_keys(k)
-                                })
-                            }
-                            Err(_) => Vec::new(),
+                        // Rule S (§4.5, WP-291) on the pre-image.
+                        let sites = match &comparison {
+                            Ok(c) => crate::verify_sites::pre_sites(
+                                input,
+                                unit.tokens(),
+                                &crate::verify_sites::candidates(&c.findings),
+                                declared_sites,
+                            ),
+                            Err(_) => crate::verify_sites::PreSites::default(),
                         };
                         let keys = (
                             key_facts(&out),
                             out.nomination_keys,
                             out.directive_nominees,
                             string_qualified,
-                            consequences,
                         );
-                        (out.digests, comparison, side, keys)
+                        (out.digests, comparison, side, keys, sites)
                     })
                 })
             },
@@ -1289,7 +1353,7 @@ fn pre_image(
             pre_shard.outcome.message
         )));
     }
-    let Some((pre_parsed, comparison, pre_side, pre_keys)) = parsed else {
+    let Some((pre_parsed, comparison, pre_side, pre_keys, sites)) = parsed else {
         return Err("the pre-image parsed without error and the walk did not run".to_owned());
     };
     // G2.
@@ -1313,7 +1377,7 @@ fn pre_image(
             nominations: pre_keys.1,
             nominees: pre_keys.2,
             string_qualified: pre_keys.3,
-            consequences: pre_keys.4,
+            sites,
         },
     )))
 }
@@ -1684,38 +1748,8 @@ impl Post {
     }
 }
 
-/// The `consequence` label (`spec/verify.md` §7.4): the keys of the
-/// `derived_changed` findings of `findings` (each determinate: an
-/// indeterminate unit makes a `derived_indeterminate` one) that `reach`
-/// gives for `changed`, the in-force declared changes, ascending, each
-/// once. `reach` is [`slip_digest::query::Keys::derived_from_keys`] on
-/// the pre-image: the derived units Kiln's instantiation links lead to
-/// from an entity whose own declared unit has a key in `changed`. It is
-/// called only when there is such a finding and a declared change. A
-/// label: no verdict and no tier reads it, and no key-level exemption
-/// reaches a derived key through it.
-fn consequence_keys(
-    findings: &[Finding],
-    changed: &[Digest],
-    reach: impl FnOnce(&[Digest]) -> Vec<Digest>,
-) -> Vec<Digest> {
-    let mut derived: Vec<Digest> = findings
-        .iter()
-        .filter(|f| f.kind == FindingKind::DerivedChanged)
-        .filter_map(|f| f.key)
-        .collect();
-    if derived.is_empty() || changed.is_empty() {
-        return Vec::new();
-    }
-    derived.sort_unstable();
-    derived.dedup();
-    let reached = reach(changed);
-    derived.retain(|k| reached.binary_search(k).is_ok());
-    derived
-}
-
 /// Of `findings`, how many are `derived_changed` with a key in
-/// `consequences` ([`consequence_keys`]), and whether there is one and
+/// `consequences` (`verify_sites::Decided::consequences`), and whether there is one and
 /// the tier of §4 step 5 (`tier`, given the other findings) would waive
 /// every other finding: what `verify.findings.consequence` and
 /// `verify.outcome.consequence_only` count (§7.2). A label: the observer

@@ -9,6 +9,7 @@ mod extents;
 mod locate;
 mod merkle;
 mod sl2;
+mod site;
 mod spine;
 mod verdict;
 mod wire;
@@ -20,6 +21,7 @@ pub use merkle::{
     Spine, SpineBody, SpineMerkle, SpineNode, TreeError, TreeIdent, TreeKind, TreeNode,
     ValueCategoryTag, auth_root, expr_hole_digest, hole_digest, spine_key,
 };
+pub use site::{DeclaredSite, NoSide, PlaceRefusal, SiteSide, site_place, site_sides, site_verdict};
 pub use sl2::Sl2;
 pub use spine::{
     check, copy_source_from_spine, copy_source_from_tree, holed, holed_at_places, holed_from_spine,
