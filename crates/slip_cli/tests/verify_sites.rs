@@ -140,7 +140,7 @@ fn rule_s_requires_a_smallest_node_for_the_atomic_write() {
             let mut before = site(&pre, part);
             before.write = site(&pre, "a, b").write;
             let after = site(&post, &part.replace("a, b", "b, a"));
-            let sites = Sites { pre: vec![before], post: vec![after] };
+            let sites = Sites { pre: vec![before], post: vec![after], ..Sites::default() };
             let p = parsed(&pre, |input, tokens| {
                 pre_sites(input, tokens, &derived_parts(input), &sites.pre)
             });

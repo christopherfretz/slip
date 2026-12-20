@@ -201,7 +201,12 @@ pub fn sites(store: &Store, declared: &Declared, overlay: Option<&Overlay>) -> S
         let pre = DeclaredSite { file: file.path.clone(), lo, hi, write };
         let index = out.pre.iter().position(|site| site == &pre).unwrap_or_else(|| {
             out.pre.push(pre);
-            out.post.push(DeclaredSite { file: file.path.clone(), lo: plo, hi: phi, write: (plo, phi) });
+            out.post.push(DeclaredSite {
+                file: file.path.clone(),
+                lo: plo,
+                hi: phi,
+                write: (plo, phi),
+            });
             out.pre.len() - 1
         });
         out.owners.entry(c.key).or_default().push(index);

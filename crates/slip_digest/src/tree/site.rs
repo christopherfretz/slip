@@ -494,9 +494,8 @@ pub fn site_sides(
                     _ => Err(PlaceRefusal::NoNode),
                 };
                 let flat = flat.entity(w.owner);
-                let minimal = held
-                    .iter()
-                    .all(|&(i, place)| minimal_place(tree, place, sites[i].write));
+                let minimal =
+                    held.iter().all(|&(i, place)| minimal_place(tree, place, sites[i].write));
                 Ok(SiteSide { entity, definition, flat, held, minimal, template, body })
             })();
             (key, side)
@@ -570,7 +569,11 @@ fn minimal_place(tree: &EntityTree, place: ByteRange, (lo, hi): (u32, u32)) -> b
 /// is indeterminate (condition 3).
 pub fn site_verdict(pre: &SiteSide, post: &SiteSide) -> Verdict {
     let sites = |s: &SiteSide| s.held.iter().map(|&(i, _)| i).collect::<Vec<_>>();
-    if pre.definition.is_some() != post.definition.is_some() || !pre.minimal || !post.minimal || sites(pre) != sites(post) {
+    if pre.definition.is_some() != post.definition.is_some()
+        || !pre.minimal
+        || !post.minimal
+        || sites(pre) != sites(post)
+    {
         return Verdict::Refused(Refusal::Tree(TreeError::Unaligned));
     }
     for s in [pre, post] {

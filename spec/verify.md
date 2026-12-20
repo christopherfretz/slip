@@ -1483,7 +1483,7 @@ The key must still exist in both images.
 
 | Declaration | Recorded scope | Comparison |
 |---|---|---|
-| Standalone `slip declare` and `slip verify --declared`, including `<order>` | `whole_entity`, DECL 1–6 | The named entity may have any digest. The exemption keeps its strict tier. |
+| Standalone `slip declare` and `slip verify --declared`, including `<order>` | `whole_entity`, DECL 1–6 | The named entity may have any digest. Using this exemption is by outcome, with the entity listed. |
 | An edit set's in-force `Exempt` | `site`, DECL 7 | Compare the holder outside the exact place (§4.5). Acceptance is by outcome. |
 
 Reduction records the scope before it drops places from the key list.
@@ -1492,6 +1492,12 @@ publishes that subset with site scope before dispatch. Reading a stored
 version 7 through another command preserves its scope. Workers never
 infer scope from the presence or absence of a matching place. No key of
 a site-scoped list enters the whole-entity exemption list.
+
+For a standalone declaration, the user takes responsibility for every
+change within that entity. The verdict's `used` keys identify actual uses.
+The report names each entity by key and counts its observers (§7.1).
+An unused entry leaves the tier alone. An edit set never grants this
+authority, even if no place can be mapped.
 
 The other two lists retain their meanings.
 - `created`: a unit with this key may be absent from the pre-image.
@@ -2956,8 +2962,8 @@ The hole covers the declared expression, including names selected inside
 it. Its boundary still compares type and value category. Implicit
 conversions of the result, the callee of an enclosing call and the
 reader of a compile-time value stay outside. Changing a constexpr
-function can therefore be accepted while a changed array bound read
-from it remains a finding. Each of two sites in one function has its
+function can therefore be accepted while a changed array bound or
+template argument read from it remains a finding. Each of two sites in one function has its
 own hole. The interval between them is compared. A failed comparison
 can list changed reference targets from the existing traces of the
 whole unit. Those names are diagnostic and do not select the holes.
@@ -4267,11 +4273,12 @@ left, or put there since, is not read as a result of this one.
 The run has the verdict:
 
 - **verified**: at least one observer was selected, and every selected
-  observer is `verified` or `unchanged`;
+  observer is `verified` or `unchanged`, with none of the exceptions below;
 - **not verified**: some observer is `mismatch` or `not_parsed`; or,
   without a namespace rule, step 2r accepted a changed string literal in
   some `verified` or `mismatch` observer (§7.4 `strings_changed`,
-  WP-285: it is accepted by outcome, never strictly);
+  WP-285: it is accepted by outcome, never strictly), or an observer used
+  a whole-entity change (§7.4 `declared_entity`);
 - **incomplete**: neither of those. A run over no observer is incomplete:
   nothing was checked.
 
@@ -4671,10 +4678,14 @@ Per observer, in plan order, a **tier** with its **reasons**:
 - `by_outcome` also: a `verified` observer in which, without a namespace
   rule, step 2r accepted a changed string literal (§4.4; WP-285), with the
   reason `strings_changed`.
+- A `verified` observer that used a whole-entity change is also
+  `by_outcome` with reason `declared_entity`, subject to the same
+  pattern residue check.
 - `strict`: `verified` or `unchanged`, no unwitnessed pattern site (C1: an
   unwitnessed site is never strict; a waived one is `by_outcome`, an
   unwaived one `not_accepted` with `pattern_residue`), and, without a
-  namespace rule, no changed string literal accepted.
+  namespace rule, no changed string literal accepted. No whole-entity
+  change was used.
 - `not_accepted`: every other observer.
 
 The reasons, a closed list, each once, in this order: `finding` (kind,
@@ -4688,7 +4699,7 @@ strict findings from notes, `--strict-names`, `--strict-strings`),
 reason then), `strings_changed` (n: without a namespace rule, the changed
 string literals step 2r accepted in the observer, the sum of
 `Accepted.strings`; listed in every tier, and it keeps the observer from
-`strict`), `declared_site` (n: below), `string_qualified_name` (sites: of a `not_accepted` observer
+`strict`), `declared_site` and `declared_entity` (n: below), `string_qualified_name` (sites: of a `not_accepted` observer
 without a namespace rule, `verify.strings.qualified_name`, §7.2: string
 sites kept strict because a mark is the name of a qualified reference, which
 G-str does not accept, §4.4; the findings they cause are listed under
@@ -4754,7 +4765,7 @@ that was refused is never labelled. Such findings are counted
 `consequence { n, only }` instead of `finding { derived_changed }`;
 `only` is true when no other reason but `tier_rule` applies to the
 observer (no other finding, determinate or not, no `notes`,
-`strings_changed`, `string_qualified_name`, `stale`, `spelling`,
+`strings_changed`, `declared_entity`, `string_qualified_name`, `stale`, `spelling`,
 `ownership_pending` or `pattern_residue`; it is settled once all of
 them are known) and the tier would waive every finding that is
 not a consequence (`verify.outcome.consequence_only`).
@@ -4766,6 +4777,14 @@ build and the tests judge the candidate (`edits.md` §8.6). Because the
 label is keyed to the site, an undeclared change beside a declared
 site in the same body is a difference outside the hole: its finding
 keeps `finding`, and the observer is not `only`.
+
+**`declared_entity`** (WP-470) counts the observer's `used` keys in
+whole-entity `changed` as `n`. A key also in another list counts once,
+since `used` does not distinguish the lists. The reason can lower a
+strict tier but can never clear a finding. The comparison state stays
+the same. The strict verdict of `slip verify` is `not_verified` (exit 1)
+and the report gives the separate `outcome_verdict` (§9.3). Only a run
+that meets the other acceptance conditions gets `verified_by_outcome`.
 
 **`declared_site`** (n: WP-291): Rule S accepted `n` `changed` or `derived_changed`
 findings of the observer (`verify.sites.accepted`, §4.5). Listed only
@@ -5851,12 +5870,14 @@ stale, or holds a kept key, exactly as it would be without Rule U.
 **The run's verdict**, in full, with the additions in italics:
 
 - **verified**: at least one observer was selected; every selected
-  observer is `verified` or `unchanged`; *no selected observer is stale;
+  observer is `verified` or `unchanged`, with none of the exceptions below;
+  *no selected observer is stale;
   every obligation passed (§10.3); the ownership fold found no
   conflict and no unkeyable entry (§9.6); and, when the declaration has
   a namespace rule, no observer's shard has an `ownership_pending`
   section*;
-- **not verified**: some observer is `mismatch` or `not_parsed`; *or
+- **not verified**: some observer is `mismatch` or `not_parsed`, or
+  a changed string or whole-entity change bars strict verification (§7); *or
   some observer is stale; or some obligation failed or was seen by no
   observer (§10.3); or the ownership fold found a conflict or an
   unkeyable entry (§9.6); or the declaration has a namespace rule and
@@ -6047,9 +6068,10 @@ difference in a selection row remains a finding.
 The report keeps its name, `slip.verify.v1`. Every report gives the
 booleans `closed_world`, `closed_world_effective` and `strict_patterns`.
 When comparison used the premise, `observers.strict_verified` counts
-strictly verified observers after accounting for pattern residue and
-missing coverage. The comparison-state counts of §7.1 are unchanged.
-For a closed-world plan, `outcome_verdict` is `verified`,
+strictly verified observers after accounting for pattern residue,
+whole-entity exemptions and missing coverage. The comparison-state counts of §7.1 are unchanged.
+For a closed-world plan or a run that used a whole-entity change,
+`outcome_verdict` is `verified`,
 `verified_by_outcome` or `not_verified`: the run tier of §7.4 (`strict`,
 `by_outcome`, `not_accepted`). The outcome tier still needs
 the run-wide agreement, ownership and spelling checks to pass.

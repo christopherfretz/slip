@@ -1186,6 +1186,23 @@ struct ByOutcomeAt {
 
 type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
 
+/// The authority recorded by the declaration, independent of which
+/// places the worker could map (§2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChangedScope {
+    WholeEntity,
+    Site,
+}
+
+impl ChangedScope {
+    fn name(self) -> &'static str {
+        match self {
+            Self::WholeEntity => "whole_entity",
+            Self::Site => "site",
+        }
+    }
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
@@ -1216,7 +1233,7 @@ pub struct Report {
     /// The observer and main file of every plan position that became the
     /// `first` of an obligation's failure.
     firsts: BTreeMap<usize, (Digest, Vec<u8>)>,
-    site_scoped: bool,
+    scope: ChangedScope,
     changed: Vec<Digest>,
     created: Vec<Digest>,
     removed: Vec<Digest>,
@@ -1286,6 +1303,9 @@ pub struct Report {
     /// how many (the sum of `Accepted.strings`). Each is accepted by outcome
     /// at best, never strict (§7.4 `strings_changed`, WP-285).
     strings_by_outcome: BTreeMap<u64, u64>,
+    /// Whole-entity changed exemptions actually used, by plan position
+    /// (§2.2, §7.4). An unused declaration does not lower the tier.
+    entities_by_outcome: BTreeMap<u64, u64>,
     /// The `mismatch` observers whose shard counts findings Rule S
     /// accepted (§4.5, [`SITES_ACCEPTED_COUNTER`]), by plan position: how
     /// many (§7.4 `declared_site`, WP-291).
@@ -1422,7 +1442,11 @@ impl Report {
             stale_flat: OnceCell::new(),
             outcomes: OnceCell::new(),
             firsts: BTreeMap::new(),
-            site_scoped: declared.site_scoped(),
+            scope: if declared.site_scoped() {
+                ChangedScope::Site
+            } else {
+                ChangedScope::WholeEntity
+            },
             changed: declared.changed().to_vec(),
             created: declared.created().to_vec(),
             removed: declared.removed().to_vec(),
@@ -1453,6 +1477,7 @@ impl Report {
             names: BTreeMap::new(),
             strings: BTreeMap::new(),
             strings_by_outcome: BTreeMap::new(),
+            entities_by_outcome: BTreeMap::new(),
             sites_by_outcome: BTreeMap::new(),
             string_qualified: BTreeMap::new(),
             identities: None,
@@ -2037,7 +2062,7 @@ impl Report {
         if s.verdict.as_ref().is_some_and(|v| v.rules != h.rules) {
             return Err("the shard's verdict was made under other rules than the run's".to_owned());
         }
-        if !self.site_scoped
+        if self.scope == ChangedScope::WholeEntity
             && s.by_outcome.is_some()
             && counter(s, "verify.findings.changed").unwrap_or(0) != 0
         {
@@ -2492,6 +2517,11 @@ impl Report {
         if let Some((verdict, counts)) = judged.verdict {
             if matches!(state, State::Verified | State::Mismatch) {
                 for k in &verdict.used {
+                    if self.scope == ChangedScope::WholeEntity
+                        && self.changed.binary_search(k).is_ok()
+                    {
+                        *self.entities_by_outcome.entry(index).or_default() += 1;
+                    }
                     if let Some(n) = self.used.get_mut(k) {
                         *n += 1;
                     }
@@ -3271,6 +3301,7 @@ impl Report {
         let states = if self.any_bad
             || !self.pattern_residue().is_empty()
             || !self.strings_by_outcome.is_empty()
+            || !self.entities_by_outcome.is_empty()
         {
             RunVerdict::NotVerified
         } else if self.selected > 0 && self.all_good {
@@ -3504,13 +3535,15 @@ impl Report {
         observers.push(("indeterminate_only", uv(self.indeterminate_only)));
         observers.push(("verified_by_outcome", uv(outcome_count)));
         if self.pattern_premise.requested {
-            let residue = self
-                .pattern_residue()
-                .keys()
-                .filter(|pos| !self.not_verified.contains_key(pos))
-                .count() as u64;
             let verified = if self.closed_world_complete() {
-                self.states[State::Verified.index()] - residue
+                self.accepted
+                    .iter()
+                    .filter(|(pos, (_, _, state))| {
+                        *state == State::Verified
+                            && !self.pattern_residue().contains_key(pos)
+                            && !self.entities_by_outcome.contains_key(pos)
+                    })
+                    .count() as u64
             } else {
                 0
             };
@@ -3576,8 +3609,7 @@ impl Report {
                     m.push(("file", bytes(f)));
                 }
                 if e.list == "changed" {
-                    let scope = if self.site_scoped { "site" } else { "whole_entity" };
-                    m.push(("scope", Value::Str(scope.to_owned())));
+                    m.push(("scope", Value::Str(self.scope.name().to_owned())));
                 }
                 m.push(("observers", uv(e.observers)));
                 obj(m)
@@ -3618,7 +3650,7 @@ impl Report {
         if self.overlay.is_some() {
             members.push(("overlay_read", self.overlay_read_json()));
         }
-        if self.pattern_premise.declared {
+        if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
             members.push(("outcome_verdict", Value::Str(self.outcome_verdict().to_owned())));
         }
         if !outcome.is_empty() {
@@ -4517,7 +4549,7 @@ impl Report {
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
-        if self.pattern_premise.declared {
+        if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
             let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
         }
         let groups = self.sorted_groups();
@@ -4644,7 +4676,7 @@ impl Report {
     fn exemptions_text(&self, out: &mut String) {
         for e in self.exemptions() {
             if e.list == "changed" {
-                let scope = if self.site_scoped { "site" } else { "whole_entity" };
+                let scope = self.scope.name();
                 let _ = writeln!(out, "declared {scope} {}", short(&e.key));
             }
             match e.file {

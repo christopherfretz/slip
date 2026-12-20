@@ -231,5 +231,6 @@
       "keys": 1
     }
   ],
+  "outcome_verdict": "not_verified",
   "run": "/store/runs/0001.run"
 }
