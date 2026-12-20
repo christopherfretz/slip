@@ -278,3 +278,58 @@ fn wp291_lambda_place_refuses_pack_captures_generic_parameters_and_folds() {
         });
     }
 }
+
+/// Simulate a truncated instance node *after* Kiln has provided the
+/// ordinary, aligned pair. Only the post-image specialization is changed.
+/// No pattern node or enclosing node may substitute for the missing extent.
+#[test]
+fn wp473_lambda_and_pack_require_exact_instance_extent() {
+    let pre = "int foo(int, int); int bar(int, int);
+               template<class... T> int each(T... ts) {
+                   return [](int a, int b) { return foo(a, b); }(1, 2) + int(sizeof...(ts));
+               }
+               int ua() { return each(1, 2); }";
+    let post = pre.replace("foo(a, b)", "bar(b, a)");
+    let sites = Sites {
+        pre: vec![site(pre, "foo(a, b)")],
+        post: vec![site(&post, "bar(b, a)")],
+        ..Sites::default()
+    };
+    let p =
+        parsed(pre, |input, tokens| pre_sites(input, tokens, &derived_parts(input), &sites.pre));
+    let mut q = parsed(&post, |input, tokens| post_sides(input, tokens, &p, &sites));
+    let d = decide(&p, Some(&q), 0);
+    assert_eq!(d.accepted.len(), 1, "{d:?}");
+    let side =
+        q.0.iter_mut().find(|(key, _)| d.accepted.contains_key(key)).unwrap().1.as_mut().unwrap();
+    let (_, place) = side.held[0];
+    let mut stack = vec![&mut side.definition.as_mut().unwrap().root];
+    let mut changed = false;
+    while let Some(node) = stack.pop() {
+        if let Some(extent) = &mut node.extent
+            && extent.range() == place
+        {
+            extent.len -= 1;
+            changed = true;
+        }
+        stack.extend(&mut node.children);
+    }
+    assert!(changed);
+    let d = decide(&p, Some(&q), 0);
+    assert!(d.accepted.is_empty(), "{d:?}");
+    assert_eq!(d.refused.get("unaligned"), Some(&1), "{d:?}");
+    assert!(d.consequences.is_empty());
+}
+
+/// The new extents do not make a pack query a non-dependent edit site.
+#[test]
+fn wp473_pack_query_at_the_place_is_still_dependent() {
+    use slip_digest::tree::PlaceRefusal::Dependent;
+    let pre = "template<class... T> int each(T... ts) { return int(sizeof...(ts)); }
+               int ua() { return each(1, 2); }";
+    parsed(pre, |input, tokens| {
+        for name in ["sizeof...(ts)", "int(sizeof...(ts))"] {
+            assert_eq!(site_place(input, tokens, &site(pre, name)), Err(Dependent), "{name}");
+        }
+    });
+}

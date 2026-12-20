@@ -1571,6 +1571,7 @@ fn wp291_w5_a_site_in_a_pack_expansion_is_refused() {
     let t = site_tree("wp291-w5", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "unaligned"), 1);
 }
 
 /// WP-291, wrong twin w6 (`08` §9.2 "The place"): the site sits under an
@@ -1726,31 +1727,23 @@ fn wp291_alignment_templated_unwrap_before_dependent_call_unaligned() {
     assert_site_refused(&t, &s, "finding derived_changed lib::each<int>(int)::<definition>");
 }
 
-/// D1 (a Kiln extent gap at the pin): an instantiated `sizeof...(pack)`
-/// has only `sizeof` as its written extent. A body whose pattern holds a
-/// `sizeof...` is refused (`pack_query`) even where the site is plain.
 #[test]
-fn wp291_d1_a_body_with_sizeof_pack_is_refused() {
+fn wp473_sizeof_pack_beside_the_lambda() {
     let lib = "template <class... T> int each(T... ts) {\n  \
                return [](int a, int b) { return foo(a, b); }(1, 2) + int(sizeof...(ts));\n}\n";
     let t = site_tree("wp291-d1", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
-    assert_eq!(site_refused(&t, "pack_query"), 2);
+    assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:36", 2)], "lib::each");
 }
 
-/// D2 (a Kiln extent gap at the pin): an instantiated pack index on a
-/// function parameter pack is the bare element, its parents cut there. A
-/// body whose pattern holds a pack index is refused (`pack_query`).
 #[test]
-fn wp291_d2_a_body_with_a_pack_index_is_refused() {
+fn wp473_pack_index_in_a_sibling_lambda() {
     let lib = "template <class... T> int each(T... ts) {\n  \
                return [](int a, int b) { return foo(a, b); }(1, 2) + \
                [&](int a) { return a + ts...[0]; }(1);\n}\n";
     let t = site_tree("wp291-d2", "c++2c", lib, "int ua() { return lib::each(1, 2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
-    assert_eq!(site_refused(&t, "pack_query"), 2);
+    assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:36", 2)], "lib::each");
 }
 
 /// WP-291 variant: the site in a lambda nested in the lambda of the
@@ -1855,18 +1848,95 @@ fn wp291_variant_macro_argument_site() {
     assert_site_accepted(&t, &s, 2, &[("src/lib.h:7:43", 2)], "lib::each");
 }
 
-/// D2 on a non-type template parameter pack (a Kiln extent gap at the
-/// pin): `a + xs...[0]` instantiates cut to `a + xs`, the index ending the
-/// expression. A body whose pattern holds a pack index is refused
-/// (`pack_query`).
 #[test]
-fn wp291_d2_a_body_with_an_nttp_pack_index_is_refused() {
+fn wp473_nttp_pack_index_beside_the_lambda() {
     let lib = "template <int... xs> int each(int a) {\n  \
                return [](int a, int b) { return foo(a, b); }(1, 2) + (a + xs...[0]);\n}\n";
     let t = site_tree("wp291-d2-nttp", "c++2c", lib, "int ua() { return lib::each<1, 2>(3); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
-    assert_eq!(site_refused(&t, "pack_query"), 2);
+    assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:36", 2)], "lib::each");
+}
+
+/// A query elsewhere in the very lambda containing the site neither
+/// expands that lambda nor makes an independent call dependent.
+#[test]
+fn wp473_pack_query_in_the_same_lambda() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return [&](int a, int b) { int r = foo(a, b); return r + int(sizeof...(ts)); }(1, 2);\n}\n";
+    let t = site_tree("wp473-same", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_accepted(&t, &s, 2, &[("src/lib.h:6:38", 2)], "lib::each");
+}
+
+/// The outer substitution keeps a pack index over a pack reference
+/// until the sibling call operator's own parameter is known.
+#[test]
+fn wp473_pack_index_kept_until_the_sibling_lambda_is_instantiated() {
+    for (name, template, query, call) in [
+        ("param", "template<class... T> int each(T... ts)", "ts", "each(1, 2)"),
+        ("nttp", "template<int... xs> int each()", "xs", "each<1, 2>()"),
+    ] {
+        let lib = format!(
+            "struct Index {{ static constexpr int value = 0; }};\n\
+             {template} {{\n  \
+             return [](int a, int b) {{ return foo(a, b); }}(1, 2) + \
+             [&](auto i) {{ return {query}...[decltype(i)::value]; }}(Index{{}});\n}}\n"
+        );
+        let t = site_tree(
+            &format!("wp473-kept-{name}"),
+            "c++2c",
+            &lib,
+            &format!("int ua() {{ return lib::{call}; }}\n"),
+        );
+        let s = site_run(&t, &example("swap_arguments.cpp"));
+        assert_site_accepted(&t, &s, 2, &[("src/lib.h:7:36", 2)], "lib::each");
+    }
+}
+
+/// The same declaration and specialization both see the undeclared
+/// overload change. Widening the place would hide a second atomic write.
+#[test]
+fn wp473_pack_queries_do_not_exempt_the_adjacent_edit() {
+    for (name, query) in [("size", "int(sizeof...(ts))"), ("index", "ts...[0]")] {
+        let lib = format!(
+            "int h(int); int h(long);
+             template<class... T> int each(T... ts) {{
+                 int r = [](int a, int b) {{ return foo(a, b) + h(1); }}(1, 2);
+                 return r + {query};
+             }}\n"
+        );
+        let t = site_tree(
+            &format!("wp473-{name}"),
+            "c++2c",
+            &lib,
+            "int ua() { return lib::each(1, 2); }\n",
+        );
+        let s = site_run(&t, &change_h(&t));
+        assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+        assert_eq!(site_refused(&t, "holed_differs"), 2);
+        let parent = "foo(a, b) + h(1)";
+        let lo = t.read("src/lib.h").find(parent).unwrap() as u64;
+        let check = check_with_places(&t, &s, |p| {
+            p.lo = lo;
+            p.hi = lo + parent.len() as u64;
+        });
+        assert!(check.has_line("state not_verified"), "{check:?}");
+        assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
+        assert_eq!(verify_counters(&t, "verify.sites.accepted"), [0]);
+        assert!(site_refused(&t, "unmappable_place") > 0, "{}", check.stdout);
+    }
+}
+
+/// A lambda expanded once per pack element still cannot supply one
+/// aligned node at the written site, even beside a now-exact query.
+#[test]
+fn wp473_lambda_expanded_by_a_fold_is_refused() {
+    let lib = "template <class... T> int each(T... ts) {\n  \
+               return int(sizeof...(ts)) + (0 + ... + [&] { return foo(1, 2) + int(ts); }());\n}\n";
+    let t = site_tree("wp473-fold", "c++17", lib, "int ua() { return lib::each(1, 2); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed");
+    assert_eq!(site_refused(&t, "unaligned"), 1, "{}", s.check.stdout);
 }
 
 #[test]
