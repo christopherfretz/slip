@@ -137,3 +137,25 @@ fn m4_an_empty_step_does_not_legalize_a_malformed_pass() {
     empty.files.push(t0.file_ref(b"/a"));
     assert!(matches!(flatten(&base, &empty, 2, &t0), Err(slip_apply::ApplyError::Invalid(_))));
 }
+
+#[test]
+fn m4_changed_point_inside_a_live_edit_has_no_force() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abc")]);
+    let edit = make_edit(0, 0, 3, vec![Piece::Literal(b"xyz".to_vec())]);
+    let mut flat = make_flat_set(1, vec![t0.file_ref(b"/a")], vec![edit]);
+    flat.changed.push(slip_model::editset::Exempt {
+        key: d(5),
+        place: Place { file: 0, lo: 1, hi: 1 },
+        reason: b"projected".to_vec(),
+        in_force: false,
+        observers: 1,
+        first: vec![d(1)],
+    });
+    flat.validate().unwrap();
+    assert_eq!(EditSet::from_bytes(&flat.to_bytes()).unwrap(), flat);
+    flat.changed[0].in_force = true;
+    assert!(flat.validate().is_err());
+    flat.changed[0].in_force = false;
+    flat.flat = None;
+    assert!(flat.validate().is_err());
+}
