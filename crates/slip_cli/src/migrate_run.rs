@@ -3046,6 +3046,12 @@ fn refutations(rounds: &[RoundSummary]) -> impl Iterator<Item = (u64, &issues::I
     })
 }
 
+fn refutations_json(rounds: &[RoundSummary]) -> Value {
+    Value::Array(
+        refutations(rounds).map(|(round, issue, pinned)| issue.json(round, pinned)).collect(),
+    )
+}
+
 fn publication_json(gate: &GateRecord) -> Value {
     let readers = |rows: &BTreeMap<Digest, Vec<u8>>| {
         let rows = rows.iter().map(|(observer, main)| {
@@ -3168,14 +3174,7 @@ fn render_summary_json(
         ("to", Value::Str(MigrateRule::format_path(&rule.to))),
         ("max_rounds", json_u64(max_rounds)),
         ("rounds_run", json_u64(rounds.len() as u64)),
-        (
-            "refutations",
-            Value::Array(
-                refutations(rounds)
-                    .map(|(round, issue, pinned)| issue.json(round, pinned))
-                    .collect(),
-            ),
-        ),
+        ("refutations", refutations_json(rounds)),
         ("stop_reason", Value::Str(stop_reason.to_owned())),
         ("plan_state", Value::Str(plan_state.to_owned())),
         ("frozen_observers", frozen_observers_json(frozen_explain)),
