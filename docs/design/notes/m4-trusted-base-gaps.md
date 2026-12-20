@@ -286,7 +286,7 @@ What it shows: outside the names the run respelled, the string is what it was; i
 |---|---|
 | G-dep | the reader of `Declared` refuses `qualified` without a namespace rule (check 12): no walk is given such a list |
 | G-pat | `Relax` exists only with a namespace rule; step 2r accepts a set site only with a rule used in this observer; the fold refuses a shard with `changed` otherwise (§1.3) |
-| G-str | Lifted for any claimed edit (WP-285, O6): `Relax.edits` holds the overlay's markable spans whatever the rules; without a namespace rule each mark must be exactly the name on both sides, no failed attempt is discharged, and the observer is accepted by outcome with `strings_changed`, never strict (`spec/verify.md` §4.4, §7.4) |
+| G-str | Lifted for any claimed edit (WP-285, O6): `Relax.edits` holds the overlay's markable spans whatever the rules; without a namespace rule each mark must be exactly the name on both sides (a failed attempt is decided by step 3 whatever the rules, WP-289), and the observer is accepted by outcome with `strings_changed`, never strict (`spec/verify.md` §4.4, §7.4) |
 
 With `Relax` off and no `QToken`, no byte, record or section differs from today (an `inert.rs` test per gap, as 154 §7). Ruling on O6: the three G-str checks may later be lifted for a rename (08's `spell`); G-dep's (N1) and G-pat's never.
 

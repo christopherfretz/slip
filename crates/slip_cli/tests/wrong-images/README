@@ -97,9 +97,9 @@ rule without `created acme` rejected the right image too, with the same finding)
   outcome, and the same set with an unclaimed body token edited (`3` to `(3)`) is `changed`.
   `qualified` (`::f`) is refused, fail closed, with the reason `string_qualified_name`.
   `attempt-kept`: the string is accepted, but the rename adds the template to another call's
-  candidates, where it fails in substitution with the selection unchanged; without a
-  namespace rule that failed attempt is not discharged (`derived_changed`,
-  `attempt/no-context`).
+  candidates, where it fails in substitution with the selection unchanged; the failed
+  attempt is discharged through its holder, which is the same (WP-289; WP-285 kept it as
+  `attempt/no-context` without a namespace rule).
   The wrong images are the rename's own set where the rename must be refused (`bound-*`,
   `viability`, `set-site`: the rename captures a call), or that set changed by hand and given
   to `slip check` (a second edit in the argument, an operator in the edit, a spelled piece
@@ -112,6 +112,19 @@ rule without `created acme` rejected the right image too, with the same finding)
   are accepted through the holder; `w1-builtin-to-function`, `w2-function-to-builtin` and
   `w3-spec-builtin-to-function` change the selection and keep the attempt's finding
   (`holder/differs`). All observe at `-fclang-compat=19`.
+- gstr-attempt: a failed substitution attempt whose holder step 2r accepted through a changed
+  string site (WP-289, spec/verify.md §4 step 3); each probe is a `slip rename` of `f` to
+  `renamed`, tested in `verify_wrong_images/wp289.rs`. The ASSERT_NO_ERROR shape streams a
+  stringized argument into a stream class where a template `operator<<(OS &&, const T &)` fails
+  for `T = char[N]`, `N` the literal's length, so each image has its own attempt key.
+  `a1-bound-rekeyed`, `a2-unrelated-attempt`, `w1u-bound-viable-unselected`, `rename-a1` and
+  the variants `v-braced-pointer`, `v-two-in-one-expression` and `v-two-macros` are right
+  twins, discharged (`rename-a1` strict, the others by outcome). `w1-bound-selects` (a template
+  enabled for one bound becomes selected), `w2-second-argument` (a second call's selection
+  changes), `rename-w1`, `rename-w2` and the variants that read the bound (`v-sizeof`,
+  `v-std-size`, `v-template-bound`, `v-reference-to-array`, `v-braced-array`, `v-constexpr`,
+  `v-template-argument`, `v-conditional`) are wrong images: the holder is `changed` and its
+  attempts stay findings (`holder/differs`).
 - wp469: a using-declaration of an overload set, respelled with no key (`spec/migrate.md`
   §11.5), so no spelling obligation checks it and the digest comparison alone must
   carry its set. `set-lost` (a target stays behind, the call selects another

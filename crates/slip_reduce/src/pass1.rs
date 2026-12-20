@@ -102,7 +102,7 @@ fn site_of(edits: &Edits, p: &Place) -> Site {
     Site { path: edits.files[p.file as usize].path.clone(), lo: p.lo, hi: p.hi }
 }
 
-fn kpieces(edits: &Edits, pieces: &[Piece]) -> Vec<KPiece> {
+pub(crate) fn kpieces(edits: &Edits, pieces: &[Piece]) -> Vec<KPiece> {
     pieces
         .iter()
         .map(|p| match p {

@@ -2365,9 +2365,9 @@ every claim holding in both parses of this observer, with or without a
 namespace rule (WP-285: no step of G-str's argument reads a rule; what the
 rule supplied in the migration is the claim's mapping, and a claim carries its
 own key). Without a namespace rule step 2r compares string sites alone: no set
-site passes (none is recorded), and no failed attempt is discharged through
-its selection (step 3: every unmatched attempt is a `derived_changed`
-finding, as with no context). If every site passes yet no site's strict payloads
+site passes (none is recorded). Step 3 decides a failed attempt with or
+without one (WP-289: the attempt rule reads the walk's places and the
+holders' units, never a rule). If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
 `CompareError::RelaxedNoSiteDiff`. `Accepted::pattern` hashes `(class, key,
 frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
@@ -2484,12 +2484,21 @@ specialisation's `SPEC_BUILTIN` row of an operator entry; WP-298,
 specialisation; a template's pattern is held by the template) has a
 unit the walk wrote. Then every unit of every
 holder (its own, its operand unit, its resolved and `default_argument`
-units) must be equal and determinate, accepted by step 2r with no
-changed string site, or among no group compared (§4.1). A changed
-string site needs a link from the attempt's deduced argument to that
-literal operand before it can discharge the attempt. A selection
-place alone does not supply that link. Those units write what each
-construct selected. A key
+units) must be equal and determinate, accepted by step 2r (whatever its
+sites were, a changed string site included: WP-289), or among no group
+compared (§4.1). Those units write what each construct selected. A
+holder accepted through a changed string site discharges like any
+other: G-str passes a literal only as the operand of an array-to-pointer
+decay, in a frame that is otherwise equal (the relaxed digest covers
+every row but the literal's own), so the holder's every selection is the
+same in both images and only the pointer's target text differs. What
+reads the literal's bound (`sizeof`, a reference to the array, a
+template deducing `N`, an array initialised from it, a literal as a
+template argument) leaves no string site: the literal is then a
+`changed` row of a holder step 2r does not accept, and the attempt
+stays. An attempt that fails for `T = char[N]` in each image (the
+stringized text changed its length) names the bound in its key only:
+the selection it fed is in the holder, and the holder is the same. A key
 Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
 that record no selected function, an exemption) proves nothing; so
 does a key with no place, a place that is a specialisation's own
@@ -2509,18 +2518,19 @@ that substitution's key (`subst:<outer key>`), proves when every such
 outer key is the same in both images or is itself proven, up the chain
 Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
 step 2r's context (`RelaxedContext`): a comparison without it keeps every
-unmatched attempt a finding.
+unmatched attempt a finding. The verify job gives every comparison one,
+with or without a namespace rule (WP-289).
 
 **Why an attempt is unproven** (WP-287). Each attempt the rule keeps as
-a finding names one reason, from a closed list of sixteen
+a finding names one reason, from a closed list of fifteen
 (`slip_verify::compare::UNPROVEN_REASONS`). The comparison works it out
 after the decision, reading the same records in the same order as the
 rule, and no rule, state or verdict reads it. It goes to the report
 only (step 5, "Blame"). The reason is the first that applies, over
 the key's unmatched digests, pre-image first:
-- `attempt/no-context`: the comparison has no step 2r context, or one
-  without a namespace rule (WP-285: string sites alone), so no
-  attempt is decided (not counted in `verify.relaxed.attempts_unproven`);
+- `attempt/no-context`: the comparison has no step 2r context, so no
+  attempt is decided (not counted in `verify.relaxed.attempts_unproven`;
+  the verify job always gives one since WP-289);
 - `attempt/not-attempt`: an unmatched unit of the key is not a failed
   attempt;
 - `attempt/no-feed`: the image's walk records no places for the
@@ -2538,9 +2548,9 @@ the key's unmatched digests, pre-image first:
   substitution place);
 - `attempt/no-holder`: the places have no holder and no outer key;
 - for the first holder whose units are not all equal and determinate:
-  `holder/indeterminate` when a unit of it is indeterminate,
-  `holder/string` when step 2r accepts it with a changed string site,
-  else `holder/differs`;
+  `holder/indeterminate` when a unit of it is indeterminate, else
+  `holder/differs` (WP-289 retired `holder/string`: a holder step 2r
+  accepts is the same);
 - `outer/unproven`: every holder is the same, so an outer key
   (`subst:<outer key>`, WP-391) is neither the same in both images nor
   itself proven.
