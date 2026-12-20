@@ -87,6 +87,26 @@ impl Census {
         // One obligation per opening, plus one for each qualified
         // declarator outside an opening. Repeated readings of one physical
         // declaration and multiple declarations in one root agree.
+        // A namespace emitted by a macro has an opening at the expansion,
+        // but its namespace token is written in the replacement list. Join
+        // by the exact invocation and delivered key. A second root for the
+        // same key still has its own independent obligation.
+        let mut deliveries = BTreeMap::<_, BTreeSet<_>>::new();
+        for (token, body) in &table.bodies.sites {
+            if body.reason.is_some() {
+                continue;
+            }
+            for row in &body.observations {
+                if let slip_model::migrate::body::Delivery::Opening(keys) = &row.delivery {
+                    for &key in keys {
+                        deliveries
+                            .entry((row.invocation.as_slice(), row.offset, key))
+                            .or_default()
+                            .insert(token);
+                    }
+                }
+            }
+        }
         let mut result = Self::default();
         let mut complete = BTreeMap::new();
         let mut require = |key: Digest, path: &[u8], alternatives: &Spans| {
@@ -100,7 +120,13 @@ impl Census {
         for (file, roots) in &table.roots {
             for root in roots {
                 for &key in &root.units {
-                    require(key, file, &root.sites);
+                    if let Some(tokens) = deliveries.get(&(file.as_slice(), root.open, key)) {
+                        for token in tokens {
+                            require(key, &token.path, &Spans::from([(token.lo, token.hi)]));
+                        }
+                    } else {
+                        require(key, file, &root.sites);
+                    }
                 }
             }
         }
@@ -175,6 +201,78 @@ mod tests {
         assert!(check(&[b], &applied, &[b], &owned).is_err());
         assert!(check(&[b, b], &applied, &[a], &owned).is_err());
         assert!(check(&[b], &applied, &[], &owned).is_err());
+    }
+
+    #[test]
+    fn wp495_macro_delivery_covers_only_its_own_opening_and_key() {
+        use slip_model::migrate::body::{BodyUse, Delivery};
+        use slip_model::overlay::{Content, OverlayFile, OverlaySpan};
+        use slip_reduce::fold::{Body, DeclarationRoot};
+        use slip_reduce::ladder::{Base, Piece, Proposal, Proposals, Range, Rung};
+
+        let key = Digest([7; 32]);
+        let other = Digest([8; 32]);
+        let token = Range { path: b"/defs.h".to_vec(), lo: 24, hi: 30 };
+        let mut body = Body::default();
+        body.observations.insert(BodyUse {
+            lo: 24,
+            hi: 30,
+            replacement: (14, 48),
+            name: "DECL".into(),
+            invocation: b"/a.cpp".to_vec(),
+            offset: 8,
+            line: 2,
+            column: 1,
+            names: BTreeSet::new(),
+            delivery: Delivery::Opening(BTreeSet::from([key])),
+        });
+        let mut table = Physical::default();
+        table.bodies.sites.insert(token.clone(), body);
+        let mut proposals = Proposals::default();
+        proposals.add(Proposal {
+            site: Site::Range(token.clone()),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+            subjects: vec![key],
+            unit: vec![],
+        });
+        let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+        let mut image = Overlay {
+            edits: Digest([0; 32]),
+            files: vec![OverlayFile {
+                path: token.path.clone(),
+                pre: Content { content: Digest([1; 32]), size: 48 },
+                post: Content { content: Digest([2; 32]), size: 46 },
+                spans: vec![OverlaySpan { pre_lo: 24, pre_hi: 30, post_lo: 24, post_hi: 28 }],
+            }],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        };
+        let root = |open, k| DeclarationRoot {
+            open,
+            end: open + 6,
+            units: BTreeSet::from([k]),
+            sites: Spans::from([(open, open + 6)]),
+        };
+        for (file, opening, subject, covered) in [
+            (b"/a.cpp", 8, key, true),
+            (b"/b.cpp", 8, key, false),
+            (b"/a.cpp", 9, key, false),
+            (b"/a.cpp", 8, other, false),
+        ] {
+            table.roots = BTreeMap::from([(file.to_vec(), vec![root(opening, subject)])]);
+            let m = Census::measure(&table, &Declarators::default(), &ladders, Some(&image));
+            assert_eq!(m.applied.contains(&subject), covered);
+            assert_ne!(m.held.contains_key(&subject), covered);
+        }
+        table.roots = BTreeMap::from([(b"/a.cpp".to_vec(), vec![root(8, key), root(32, key)])]);
+        let m = Census::measure(&table, &Declarators::default(), &ladders, Some(&image));
+        assert!(m.applied.is_empty() && m.held.contains_key(&key));
+        table.roots.get_mut(b"/a.cpp".as_slice()).unwrap().pop();
+        image.files[0].spans.clear();
+        let m = Census::measure(&table, &Declarators::default(), &ladders, Some(&image));
+        assert!(m.applied.is_empty() && m.held.is_empty());
     }
 
     #[test]
