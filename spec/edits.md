@@ -3025,12 +3025,15 @@ row has no footprint, landing or live insertion count, joins no cluster and
 travels unchanged through later passes except for file numbering. An
 insertion whose carried replacements empty its expansion, leaving no
 output span, is also cancelled. A same-pass cancellation must name
-the insertion and at least two contributing replacements. A copy carries
-only edits properly inside it, so one cannot empty it. Those exact
-replacement origins must occur in live rows or in cancellations covering
-more than one pass (`m4_empty_copy_whose_source_is_also_cancelled`,
-`m4_copy_equal_to_an_edit_is_not_emptied_by_it`)
-(`empty_insert_expansion_does_not_lose_an_origin`). These
+the insertion and one or more distinct nonempty replacement origins.
+The validator requires each such replacement to be accounted for by
+another live or cancelled row or to lie properly inside a recorded
+replacement of the same file and pass that hides it. Only the raw pass
+layout still has the copied ranges. R1 checks the exact contributors
+against those ranges (`m4_empty_copy_whose_source_is_also_cancelled`,
+`cancelled_insert_is_the_only_destination_of_nested_deletions`,
+`m4_copy_equal_to_an_edit_is_not_emptied_by_it`,
+`empty_insert_expansion_does_not_lose_an_origin`). These
 rules are also checked by `m4_overwriting_a_move_keeps_nested_and_root_provenance`
 and `m4_cancelled_insertion_keeps_both_passes_and_rungs`.
 
@@ -3165,9 +3168,10 @@ and print a failing pass on its original input. Besides sequential bytes
 
 **Irrelevance (R3).** Compare `A` without site `x` and `B` with it.
 In `B`, mark every row naming `x`, at home or in a destination
-carrying it, and every row whose footprint touches or overlaps a
-footprint of a row naming `x`. In `A`, mark rows whose footprints touch
-or overlap a marked footprint of `B`. The R3 oracle derives these
+carrying it. In the two images together, repeatedly mark any row
+whose footprint touches or overlaps that of a marked row in the
+same file, until no row can be added. Use the least such closure.
+The R3 oracle derives these
 sets from footprints alone and reports the untouched rows compared
 and the marked counts on each side.
 

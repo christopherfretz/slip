@@ -87,41 +87,54 @@ pub(super) fn violation(x: &EditSet) -> Option<(Loc, &'static str)> {
     if flat.provenance.len() != x.edits.len() {
         return Some((Loc::Section, "flat provenance length does not match the number of edits"));
     }
-    // Same-pass cancellation is possible when the replacements carried
-    // inside an insertion's copy emptied its expansion. Check the actual
-    // replacement identities, not just the presence of a second origin.
-    // One replacement cannot empty a copy: it must be properly
-    // contained in the source, so at least two cover all its bytes.
-    // Supply may itself be inside a cancelled earlier insertion.
-    let mut supplied = None;
+    // Same-pass empty insertions have no live span. Their raw copy
+    // geometry is not in EDTS. Check only the recorded identities here.
+    let mut replacements = None;
     for (i, p) in flat.cancelled.iter().enumerate() {
-        if p.origins.first().map(|o| o.pass) == p.origins.last().map(|o| o.pass) {
-            let replacements = supplied.get_or_insert_with(|| {
-                flat.provenance
-                    .iter()
-                    .chain(flat.cancelled.iter().filter(|row| {
-                        row.origins.first().map(|o| o.pass) != row.origins.last().map(|o| o.pass)
-                    }))
-                    .flat_map(|row| &row.origins)
-                    .filter(|o| o.insertion.is_none() && o.lo < o.hi)
-                    .collect::<std::collections::BTreeSet<_>>()
-            });
-            let mut sources = p.origins.iter().filter(|o| o.insertion.is_none());
-            if !p.origins.iter().any(|o| o.insertion.is_some())
-                || sources.clone().nth(1).is_none()
-                || !sources.all(|o| replacements.contains(o))
-            {
-                return Some((
-                    Loc::Cancelled(i),
-                    "a same-pass cancellation needs an insertion and its contributing replacements",
-                ));
-            }
+        if p.origins.first().map(|o| o.pass) == p.origins.last().map(|o| o.pass)
+            && !accounted_insertion(p, replacements.get_or_insert_with(|| replacement_counts(flat)))
+        {
+            return Some((
+                Loc::Cancelled(i),
+                "a same-pass cancellation needs an insertion and its contributing replacements",
+            ));
         }
         if let Some((_, reason)) = row_violation(x, i, p) {
             return Some((Loc::Cancelled(i), reason));
         }
     }
     flat.provenance.iter().enumerate().find_map(|(i, p)| row_violation(x, i, p))
+}
+
+type ReplacementCounts<'a> = std::collections::BTreeMap<&'a ProvenanceSite, usize>;
+
+fn replacement_counts(flat: &FlatSet) -> ReplacementCounts<'_> {
+    let mut counts = ReplacementCounts::new();
+    for row in flat.provenance.iter().chain(&flat.cancelled) {
+        for site in &row.origins {
+            if site.insertion.is_none() && site.lo < site.hi {
+                *counts.entry(site).or_default() += 1;
+            }
+        }
+    }
+    counts
+}
+
+/// A nested deletion may be visible only through the very insertion
+/// that it empties. At the original site its enclosing edit hides it.
+fn accounted_insertion(row: &EditProvenance, counts: &ReplacementCounts<'_>) -> bool {
+    let mut replacements = row.origins.iter().filter(|o| o.insertion.is_none()).peekable();
+    row.origins.iter().any(|o| o.insertion.is_some())
+        && replacements.peek().is_some()
+        && replacements.all(|o| {
+            o.lo < o.hi
+                && (counts.get(o).is_some_and(|n| *n > 1)
+                    || counts.keys().any(|other| {
+                        other.pass == o.pass
+                            && other.file == o.file
+                            && crate::editset::properly_inside((o.lo, o.hi), (other.lo, other.hi))
+                    }))
+        })
 }
 
 fn row_violation(x: &EditSet, i: usize, p: &EditProvenance) -> Option<(Loc, &'static str)> {
