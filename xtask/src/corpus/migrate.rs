@@ -1122,7 +1122,15 @@ fn execute_run(
         .map_err(|e| format!("cannot read {}: {e}", summary_path.display()))?;
     let summary_val = json::parse(&summary_bytes)
         .map_err(|e| format!("{}: invalid JSON: {e}", summary_path.display()))?;
-    let summary = parse_migrate_summary(&summary_val, opts.residue_budget)?;
+    let mut summary = parse_migrate_summary(&summary_val, opts.residue_budget)?;
+    // Older workers reported the attempted fold even with no overlay.
+    // Both corpus commands request an actual patch.
+    let published = summary.overlay_id.is_some()
+        && !summary.changed_files.is_empty()
+        && fs::metadata(&patch_path).is_ok_and(|m| m.is_file() && m.len() > 0);
+    if !published {
+        summary.withhold_moves()?;
+    }
     let fold_failed = summary.stop_reason == "fold_error";
     if !m_out.status.success() && !fold_failed {
         return Err(
@@ -1184,9 +1192,12 @@ fn execute_run(
         && !t.witnesses.is_empty()
         && !fold_failed
     {
-        let sides = Sides::from_summary(&summary_val)?.ok_or_else(|| {
+        let mut sides = Sides::from_summary(&summary_val)?.ok_or_else(|| {
             "the migration summary has no `sides` to check the witnesses against".to_owned()
         })?;
+        if !published {
+            sides.stayers.append(&mut sides.movers);
+        }
         let mains: Vec<Vec<u8>> =
             selected_observers(&plan, &opts.only).map(|o| o.main.path.clone()).collect();
         let pool = Pool::from_env();
@@ -2991,6 +3002,54 @@ struct MigrateSummary {
     coordinator: PhaseMetrics,
     units: Vec<SummaryUnit>,
     residue: Residue,
+}
+
+impl MigrateSummary {
+    /// WP-496. A legacy summary or an empty patch must not credit the
+    /// attempted fold in results, history, or either command's text.
+    fn withhold_moves(&mut self) -> Result<(), String> {
+        let p = &mut self.pins;
+        if p.movers == 0 {
+            return Ok(());
+        }
+        let owned = p
+            .movers
+            .checked_add(p.stayers)
+            .ok_or_else(|| "migration summary owned count exceeds u64".to_owned())?;
+        if let Value::Array(rounds) = &mut self.rounds_raw
+            && let Some(Value::Object(fields)) = rounds.last_mut()
+        {
+            if !fields.iter().any(|(k, _)| k == "attempted") {
+                fields.push((
+                    "attempted".into(),
+                    obj(vec![("movers", u64_val(p.movers)), ("stayers", u64_val(p.stayers))]),
+                ));
+            }
+            for (name, value) in fields {
+                match name.as_str() {
+                    "movers" => *value = u64_val(0),
+                    "stayers" => *value = u64_val(owned),
+                    _ => {}
+                }
+            }
+        }
+        p.movers = 0;
+        p.stayers = owned;
+        if self.rounds_run == 1 {
+            p.movers_round1 = 0;
+        }
+        p.stayer_census = obj(vec![
+            ("movers", u64_val(0)),
+            ("stayers", u64_val(owned)),
+            ("moved_pct", Value::Float(0.0)),
+            (
+                "by_rule",
+                Value::Object(vec![(format!("stop:{}", self.stop_reason), u64_val(owned))]),
+            ),
+            ("pinned_by_class", Value::Object(Vec::new())),
+        ]);
+        Ok(())
+    }
 }
 
 #[derive(Default)]

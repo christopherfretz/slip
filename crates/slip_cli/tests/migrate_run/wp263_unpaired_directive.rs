@@ -34,7 +34,7 @@ const NAMESPACE_QUALIFIED: &str =
 const RESPELLED: &str = "using namespace ::acme::sys::fs;";
 
 fn pinned(summary: &Value) -> Option<u64> {
-    let census = get_field(summary, "stayer_census")?;
+    let census = fold_census(summary)?;
     get_u64(get_field(census, "pinned_by_class")?, CLASS)
 }
 

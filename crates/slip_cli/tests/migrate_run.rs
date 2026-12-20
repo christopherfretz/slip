@@ -1056,6 +1056,7 @@ fn failed_round_map_can_finish_after_its_freeze() {
     let capped = run_migrate_plan(&root, &src, "--plan", same_plan, &[], policy, Some(1));
     assert_eq!(get_u64(&capped, "rounds_run"), Some(1));
     assert_eq!(get_str(&capped, "stop_reason"), Some("map_incomplete"));
+    assert!(assert_unpublished(&capped, "map_incomplete") > 0);
     let b = unit(&capped, "/b.cpp");
     assert_eq!(get_field(b, "final_map_failed"), Some(&Value::Bool(true)));
     assert_eq!(get_field(b, "frozen"), Some(&Value::Bool(false)));
@@ -1358,6 +1359,7 @@ fn design_11_explicit_instantiation_readers_map_with_a_healthy_observer() {
     );
     assert_eq!(get_str(&no_edit, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_str(&no_edit, "plan_state"), Some("refused"));
+    assert_unpublished(&no_edit, "refusal_free");
     let [round] = rounds_of(&no_edit) else { panic!("expected one round") };
     assert_eq!(get_str(round, "edit_set_state"), Some("refused"));
     assert_eq!(get_u64(round, "frozen_total"), Some(0));
@@ -1764,6 +1766,7 @@ fn migration_run_distinguishes_unlisted_declarations_from_other_fold_errors() {
         } else {
             let report = json::parse(&fs::read(&summary).unwrap()).unwrap();
             assert_eq!(get_str(&report, "stop_reason"), Some("fold_error"));
+            assert_eq!(assert_unpublished(&report, "fold_error"), 1);
             assert_eq!(get_str(&report, "plan_state"), Some("refused"));
             let Some(Value::Array(rounds)) = get_field(&report, "rounds") else {
                 panic!("missing rounds")
@@ -1984,6 +1987,7 @@ fn loop_never_applies_refused_set() {
     for (tag, (summary, patch)) in [("continue", &fixture.continuing), ("stop", &fixture.stopping)]
     {
         assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"), "{tag}");
+        assert_unpublished(summary, "pin_none");
         assert_eq!(get_field(summary, "overlay"), Some(&Value::Null), "{tag}");
         assert_eq!(get_field(summary, "changed_files"), Some(&Value::Array(vec![])), "{tag}");
         assert_eq!(fs::read(patch).unwrap(), b"", "{tag}");
@@ -3140,3 +3144,139 @@ mod wp276_reader_veto;
 
 #[path = "migrate_run/wp469_using_overload_set.rs"]
 mod wp469_using_overload_set;
+
+/// Pin attribution belongs to the fold, including one that published no writes.
+fn fold_census(summary: &Value) -> Option<&Value> {
+    let last = rounds_of(summary).last()?;
+    last.get("attempted").or_else(|| summary.get("stayer_census"))
+}
+
+fn assert_unpublished(summary: &Value, stop: &str) -> u64 {
+    assert_eq!(get_str(summary, "stop_reason"), Some(stop));
+    assert_eq!(get_field(summary, "overlay"), Some(&Value::Null));
+    let sides = summary.get("sides").unwrap();
+    assert_eq!(sides.get("movers").unwrap().as_array().unwrap(), &[]);
+    let census = summary.get("stayer_census").unwrap();
+    let n = get_u64(census, "stayers").unwrap();
+    assert!(strs(sides, "stayers").len() as u64 >= n);
+    assert_eq!(get_u64(census, "movers"), Some(0));
+    if n > 0 {
+        assert_eq!(census.get("moved_pct"), Some(&Value::Float(0.0)));
+    }
+    assert_eq!(get_u64(census.get("by_rule").unwrap(), &format!("stop:{stop}")), Some(n));
+    assert_eq!(census.get("pinned_by_class"), Some(&Value::Object(vec![])));
+    let last = rounds_of(summary).last().unwrap();
+    assert_eq!((get_u64(last, "movers"), get_u64(last, "stayers")), (Some(0), Some(n)));
+    n
+}
+
+#[test]
+fn wp496_capped_fold_withholds_all_three_owned_units() {
+    for (tag, options, stop) in [
+        ("plain", &["--max-rounds", "1"][..], "max_rounds"),
+        ("judge", &["--max-rounds", "1", "--judge-rounds", "10"], "max_rounds"),
+        ("pins", &["--max-pins", "0"], "max_pins"),
+        ("success", &[], "refusal_free"),
+        ("invalid", &["--max-rounds", "0"], "usage"),
+    ] {
+        let root = test_root(&format!("wp496-{tag}"));
+        let src = root.join("src");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("a.cpp"), "namespace legacy{int x,y;} namespace legacy{int z;}\n")
+            .unwrap();
+        let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+        fs::write(root.join("policy"), "stay legacy::x\n").unwrap();
+        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+        for (k, p) in [
+            ("--db", cdb),
+            ("--owned", src),
+            ("--store", root.join("store")),
+            ("--policy", root.join("policy")),
+            ("--patch", root.join("patch")),
+            ("--summary", root.join("summary")),
+            ("--rounds-dir", root.join("rounds")),
+        ] {
+            args.push(k.into());
+            args.push(p.into());
+        }
+        args.extend(os(options));
+        let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+        if stop == "usage" {
+            assert_eq!(code, 2);
+            assert!(!root.join("summary").exists() && !root.join("patch").exists());
+            continue;
+        }
+        assert_eq!(code, 0, "{stdout} {stderr}");
+        let summary = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
+        let patch = fs::read(root.join("patch")).unwrap();
+        let sides = summary.get("sides").unwrap();
+        let last = rounds_of(&summary).last().unwrap();
+        if tag == "success" {
+            assert!(!patch.is_empty());
+            assert_eq!((strs(sides, "movers").len(), strs(sides, "stayers").len()), (1, 2));
+            assert_eq!(
+                summary.get("stayer_census").unwrap().get("moved_pct"),
+                Some(&Value::Float(33.3))
+            );
+            assert!(last.get("attempted").is_none());
+            assert!(!stdout.contains("moved 0/"));
+        } else {
+            assert!(patch.is_empty());
+            assert!(stdout.contains(&format!("moved 0/3 ({stop})")));
+            assert_eq!(assert_unpublished(&summary, stop), 3);
+            assert_eq!(strs(sides, "stayers").len(), 3);
+            assert_eq!(get_u64(last.get("attempted").unwrap(), "movers"), Some(2));
+            assert_eq!(get_u64(&summary, "pin_budget"), Some(1));
+            assert_eq!(
+                &json::parse(&fs::read(root.join("rounds/round-1.json")).unwrap()).unwrap(),
+                last
+            );
+        }
+    }
+}
+
+#[test]
+fn wp496_failed_reader_keeps_other_readers_owned_and_local_units() {
+    let root = test_root("wp496-survey");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    for name in ["a.cpp", "b.cpp"] {
+        fs::write(src.join(name), "namespace legacy { static int local; inline int shared; }\n")
+            .unwrap();
+    }
+    fs::write(src.join("bad.cpp"), "namespace legacy { int missing;\n").unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp", "b.cpp", "bad.cpp"]);
+    let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"]);
+    for (k, p) in [
+        ("--db", cdb),
+        ("--owned", src),
+        ("--store", root.join("store")),
+        ("--summary", root.join("summary")),
+    ] {
+        args.push(k.into());
+        args.push(p.into());
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 1, "{out} {err}");
+    let summary = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
+    assert_eq!(assert_unpublished(&summary, "fold_error"), 3);
+    assert_eq!(strs(summary.get("sides").unwrap(), "stayers").len(), 3);
+    assert!(rounds_of(&summary)[0].get("attempted").is_none());
+}
+
+#[test]
+fn wp496_move_request_is_held_by_the_stop() {
+    let root = test_root("wp496-policy");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a.cpp"), "namespace legacy{int x,y;} namespace legacy{int z;}\n").unwrap();
+    let summary =
+        run_migrate(&root, &src, &["a.cpp"], Some("stay legacy::x\nmoves legacy::z\n"), Some(1));
+    assert_eq!(assert_unpublished(&summary, "max_rounds"), 3);
+    let entries = summary.get("policy").unwrap().as_array().unwrap();
+    let asked = entries.iter().find(|e| get_str(e, "asked") == Some("move")).unwrap();
+    assert_eq!(get_u64(asked, "achieved"), Some(0));
+    let held = &asked.get("held").unwrap().as_array().unwrap()[0];
+    assert_eq!(get_str(held, "rule"), Some("stop"));
+    assert_eq!(get_str(held, "arm"), Some("max_rounds"));
+}

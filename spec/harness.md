@@ -1984,11 +1984,11 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `frozen_added` and `frozen_total` (after joining any new failures),
   `s8_units` (S8-only stayers in the round's basis),
   `movers` and `stayers` (the owned units under `--from` its basis moves and
-  keeps, the fold's `m4.fold.movers` and `m4.fold.stayers`) and
+  keeps, with the final-round publication rule below) and
   `stay_seeds_by_rule` (the stay set's entries, each counted once under its
   lowest rule: `S1` … `S7`, `S1g`). The summary records `pins_added` over
   every round, `pin_budget` (design 09 §11.3's default `--max-pins`: 2% of
-  round 1's movers, rounded up) and `pins_over_budget` (`pins_added` above
+  round 1's attempted movers, rounded up) and `pins_over_budget` (`pins_added` above
   it). The harness passes no `--max-pins`: the budget is recorded and the
   run keeps measuring past it (WP-295, D-C). The summary also records the
   last round's `policy` report and `sides` (§6.6.2, WP-397). Each round also records
@@ -2004,6 +2004,31 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   refusals by cause note (`spec/migrate.md` §9.2: each `note` report whose
   message starts `stay_not_honoured: `, counted under the rest of the
   message, an object from note to count).
+  **Published counts (WP-496).** Earlier rounds describe the fold at that
+  round. The final round and the summary describe the image the ordinary
+  driver published. Before writing a changed image, check every mover key
+  against the union of the final edit set's replacement and insertion
+  subjects. Missing coverage is an internal error reporting the number of
+  movers and the number covered. Other subjects can have writes too.
+
+  With no changed file, the final round has zero movers. Its stayers are
+  all owned units under `--from`. The same counts appear in the summary's
+  `stayer_census`, with `by_rule` attributing all of them to
+  `stop:<stop_reason>`, an empty `pinned_by_class` and `moved_pct` zero
+  (null for an empty population). The run prints `moved 0/<owned> (<stop_reason>)`.
+  Only the final round's optional `attempted` object preserves the
+  unpublished fold's census, including its pin causes. If the fold failed
+  there is no attempted census. Count the owned units evidenced by valid
+  survey ownership rows, with the same file-scoped keys for local entities
+  as in the fold. Readers without facts provide no evidence of further units.
+  Failures that return before a summary, including invalid arguments or an
+  interruption, do not produce a movement result.
+
+  Both corpus commands require an overlay, changed files and a nonempty
+  final patch to credit moves, including when reading older summaries.
+  The outcome line, the target's `moved_owned`, the result and the history
+  point use these published counts. Earlier history lines remain as recorded.
+
   Each round also writes the stay explanation `stay-explain.<round>` into
   its store (kept with `--keep`; diagnostic, read by nothing): a line
   `incomplete_use TAB <file>` per file whose use record is incomplete, then
@@ -2496,16 +2521,19 @@ and `wrong` are unchanged by it. Code: `xtask/src/corpus/asked.rs`.
   `unit`, `name`, and the `rule` and `arm` of its stay explanation
   (`FoldOutput::stay_why`, the line of `stay-explain.<round>`; `-` and
   `outside` for a unit the stay set does not hold that is no mover either:
-  not owned, or not under `--from`). Nothing is derived again: the bindings and the explanation are
-  the fold's. `null` without a fold (a fold error); `[]` without a policy.
+  not owned, or not under `--from`). When no change is published, every
+  bound owned unit stays. A request to move one then has rule `stop`
+  and the stop reason as its arm. The policy is `null` without a fold
+  and `[]` without a policy.
 - **The sides** (the summary's `sides`), unit ids, sorted: `movers`, the
   owned units under `--from` the last round's stay set does not hold (the
   units `m4.fold.movers` counts, `FoldOutput::mover_units`), and `stayers`,
   every unit the stay set holds (the keys of `stay-explain.<round>`): the
   owned units `m4.fold.stayers` counts and the rest, read-only dependencies
-  (S1) included. "Ended as a stayer" has one meaning: a `stay` entry's unit
-  is achieved, a `stayed` witness's unit passes, and the unit has a stay
-  explanation line, exactly when it is in `stayers`. `null` without a fold.
+  (S1) included. Without a published change, `movers` is empty and
+  `stayers` also includes every attempted mover. With a fold error,
+  `stayers` lists the owned keys available from the survey (§6.6).
+  Witnesses use these same published sides.
 - **Witnesses.** A registry target's `moved` and `stayed` names are bound by
   the product, never by the harness: after `slip migrate run`, and before the
   judges, each is passed to `slip units --plan <the run's plan> --store <its

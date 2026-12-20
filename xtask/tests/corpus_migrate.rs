@@ -7010,3 +7010,47 @@ fn wp287_verify_blame_lines_and_json() {
         assert!(migrate::verify_blame(&json::parse(bad).unwrap()).is_err());
     }
 }
+
+/// A legacy worker's final fold says 37/42 even when it returned no
+/// overlay. The same guard applies to a non-null overlay with no patch.
+#[test]
+fn wp496_corpus_and_target_report_only_the_published_moves() {
+    for empty_patch in [false, true] {
+        let fx = if empty_patch {
+            target_fixture()
+        } else {
+            setup_target_fixture(MigrateFixture::with_options(
+                FixtureEdits::None,
+                "corpora",
+                false,
+                None,
+            ))
+        };
+        if empty_patch {
+            fs::write(fx.stage.join("final.patch"), []).unwrap();
+        }
+        let mut out = Vec::new();
+        migrate::run(&fx.repo, &fixture_args(&fx, "1"), &fx.env(), &mut out).unwrap();
+        let transcript = String::from_utf8(out).unwrap();
+        assert!(transcript.contains("): moved=0.0%(0/42) wrong=0 "), "{transcript}");
+        let point = read_json(&history_path(&fx.repo, "mini"));
+        assert_eq!(get_u64(&point, "movers"), Some(0));
+        assert_eq!(get_u64(&point, "movers_final"), Some(0));
+        assert_eq!(get_u64(&point, "stayers"), Some(42));
+        let result = fixture_result(&fx);
+        let census = result.get("stayer_census").unwrap();
+        assert_eq!(get_u64(census, "movers"), Some(0));
+        assert_eq!(get_u64(census.get("by_rule").unwrap(), "stop:refusal_free"), Some(42));
+        let last = result.get("rounds").unwrap().as_array().unwrap().last().unwrap();
+        assert_eq!(get_u64(last, "movers"), Some(0));
+        assert_eq!(get_u64(last.get("attempted").unwrap(), "movers"), Some(37));
+
+        let opts = RunOptions { no_tests: true, ..target_options(&fx, "mini-all.child") };
+        let mut out = Vec::new();
+        targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap();
+        let transcript = String::from_utf8(out).unwrap();
+        let line = transcript.lines().find(|l| l.starts_with("target=")).unwrap();
+        assert!(line.contains(" moved_owned=0.0%(0/42) "), "{line}");
+        assert!(line.contains(" moved=0.0% "), "{line}");
+    }
+}
