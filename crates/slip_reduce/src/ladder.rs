@@ -94,6 +94,24 @@ pub struct Proposals {
 }
 
 impl Proposals {
+    /// A qualified-name candidate can cover the same token as an
+    /// opening in another command. Only the joined body decision may
+    /// write those bytes. Preserve comparison points for the judge.
+    pub fn reserve_definitions(&mut self, tokens: &BTreeMap<Vec<u8>, BTreeMap<u64, u64>>) {
+        if tokens.is_empty() {
+            return;
+        }
+        for (at, entry) in &mut self.entries {
+            if let Site::Range(r) = at
+                && let Some(spans) = tokens.get(&r.path)
+                && spans.range(..r.hi).next_back().is_some_and(|(_, &hi)| hi > r.lo)
+            {
+                entry.candidates.clear();
+                entry.reasons.remove(&Reason::MacroBody);
+            }
+        }
+    }
+
     pub fn add(&mut self, proposal: Proposal) {
         let Proposal { site, rungs, subjects, unit } = proposal;
         if !unit.is_empty() {
@@ -295,6 +313,8 @@ impl Ladder {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ladders {
+    /// Exactly one input shard contributes the claim for a joined body token.
+    pub bodies: BTreeMap<Range, Digest>,
     /// Insertion slots added by a judge repair. These are run through
     /// ordinary insertion reduction and geometry on each application.
     pub(crate) repairs: BTreeSet<Insertion>,
@@ -308,6 +328,12 @@ pub struct Ladders {
 }
 
 impl Ladders {
+    /// A joined definition has one contributing input, even if all map
+    /// shards contain that definition and many expansions of its body.
+    pub fn body_claims(&self, observer: Digest) -> impl Iterator<Item = &Range> {
+        self.bodies.iter().filter_map(move |(site, owner)| (*owner == observer).then_some(site))
+    }
+
     /// Add fresh slots for one judge repair, as an atomic group if
     /// there are two halves. Existing map claims can never be replaced.
     pub fn insert_repair(

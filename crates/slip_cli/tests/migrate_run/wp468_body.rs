@@ -1,0 +1,298 @@
+//! WP-468. The edited span is a single name in the replacement list.
+use super::wp438_judge::run_with_options;
+use super::wp463_ladders::{report, rows};
+use super::*;
+
+fn fixture(tag: &str, src: &str, extra: &[(&str, &str)]) -> (Value, String) {
+    let root = test_root(tag);
+    let summary = run_with_options(&root, "5", src, "", extra, &["--site-ladders"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let mut files = vec!["m.cpp"];
+    files.extend(extra.iter().filter_map(|(f, _)| {
+        Path::new(f).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cpp")).then_some(*f)
+    }));
+    assert!(
+        matches!(get_str(&summary, "stop_reason"), Some("refusal_free" | "base_verified")),
+        "{tag} {patch} {:?}",
+        report(&summary)
+    );
+    wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &files, &patch);
+    (summary, patch)
+}
+
+#[test]
+fn wp468_yaml() {
+    let header = r"namespace legacy { namespace yaml { template<class T> struct Traits {}; } struct A {}; }
+#define IMPL(T) namespace legacy { namespace yaml { template<> struct Traits<T> {}; } }
+#define SPEC(T) IMPL(T)
+";
+    let (s, p) = fixture(
+        "wp468-yaml",
+        "#include \"traits.h\"\nSPEC(legacy::A)\n",
+        &[("traits.h", header), ("b.cpp", "#include \"traits.h\"\nSPEC(int)\n")],
+    );
+    assert!(p.contains("IMPL(T) namespace acme"), "{s:?}");
+    assert!(p.contains("SPEC(acme::A)"));
+    let defs = rows(report(&s), "macro_definitions");
+    assert_eq!(defs.len(), 1);
+    assert_eq!(get_u64(&defs[0], "owned_entities"), Some(2));
+    let census = get_field(&s, "stayer_census").unwrap();
+    assert_eq!(get_u64(census, "stayers"), Some(0), "{census:?}");
+    assert!(
+        get_u64(get_field(census, "written_declarations").unwrap(), "movers").unwrap() >= 4,
+        "{census:?}"
+    );
+    let names: Vec<_> = rows(report(&s), "sites")
+        .iter()
+        .filter(|r| {
+            get_u64(r, "lo") == get_u64(&defs[0], "lo")
+                && get_str(r, "path") == get_str(&defs[0], "path")
+        })
+        .collect();
+    assert_eq!(names.len(), 1);
+    assert_eq!(get_u64(names[0], "rung"), Some(1));
+    assert_eq!(rows(&defs[0], "invocations").len(), 2);
+}
+
+#[test]
+fn wp468_registry() {
+    let (s, p) = fixture(
+        "wp468-registry",
+        r"namespace legacy { template<class T> struct Registry { int n; }; }
+#define INSTANTIATE(T) namespace legacy { template struct Registry<T>; }
+INSTANTIATE(int)
+",
+        &[],
+    );
+    assert!(p.contains("INSTANTIATE(T) namespace acme"), "{s:?}");
+}
+
+#[test]
+fn wp468_readonly() {
+    let (s, p) = fixture(
+        "wp468-readonly",
+        "#define DECL(T) namespace legacy { struct T {}; }\nDECL(Owned)\n#include \"dep/use.h\"\n",
+        &[("dep/use.h", "DECL(Thing)\n")],
+    );
+    assert!(p.is_empty(), "{p}");
+    let d = &rows(report(&s), "macro_definitions")[0];
+    assert_eq!(get_str(d, "reason"), Some("read_only_invocation"), "{d:?}");
+    assert_eq!(get_u64(d, "owned_invocations"), Some(1));
+    assert_eq!(get_u64(d, "owned_entities"), Some(1));
+    assert_eq!(get_u64(get_field(&s, "stayer_census").unwrap(), "stayers"), Some(1));
+    assert_eq!(get_u64(report(&s), "judge_rounds"), Some(1));
+    assert!(
+        rows(d, "invocations")
+            .iter()
+            .any(|i| get_field(i, "read_only") == Some(&Value::Bool(true))
+                && get_u64(i, "line") == Some(1)
+                && get_u64(i, "column") == Some(1))
+    );
+}
+
+#[test]
+fn wp468_disagreement() {
+    let header = r"#define DECL(T) namespace legacy { struct T {}; }
+#define OTHER(T) namespace legacy { struct T {}; }
+#define PASTE legacy##_x
+#define PARAM(legacy) struct legacy {};
+#define STR_I(x) #x
+#define STR(x) STR_I(x)
+#define MIX(T) namespace legacy { struct T {}; }
+";
+    let (s, p) = fixture(
+        "wp468-disagreement",
+        "#include \"decl.h\"\nDECL(A)\nMIX(B)\nint PASTE;\nPARAM(C)\n",
+        &[
+            ("decl.h", header),
+            (
+                "b.cpp",
+                "#include \"decl.h\"\nnamespace shadow { DECL(Q) }\nconst char *s = STR(MIX(E));\n",
+            ),
+        ],
+    );
+    assert!(!p.contains("namespace acme"));
+    let defs = rows(report(&s), "macro_definitions");
+    for (name, why) in [
+        ("DECL", "other_namespace shadow::legacy"),
+        ("OTHER", "unused"),
+        ("PASTE", "pasted"),
+        ("PARAM", "parameter"),
+        ("MIX", "stringized"),
+    ] {
+        assert!(
+            defs.iter()
+                .any(|d| get_str(d, "name") == Some(name) && get_str(d, "reason") == Some(why)),
+            "{defs:?}"
+        );
+    }
+}
+#[test]
+fn wp468_refuted() {
+    let (s, p) = fixture(
+        "wp468-refuted",
+        r#"#include "decl.h"
+DECL(Fine)
+namespace legacy { struct Independent {}; }
+"#,
+        &[
+            ("decl.h", "#define DECL(T) namespace legacy { struct T {}; }\n"),
+            (
+                "b.cpp",
+                "#include \"decl.h\"\nnamespace acme { struct Conflict {}; }\nDECL(Conflict)\n",
+            ),
+        ],
+    );
+    let report = report(&s);
+    assert!(
+        p.contains("namespace acme { struct Independent") && !p.contains("#define"),
+        "{report:?}"
+    );
+    let at = rows(report, "sites")
+        .iter()
+        .find(|r| {
+            get_u64(r, "lo") == Some(26)
+                && get_str(r, "path").is_some_and(|f| f.ends_with("decl.h"))
+        })
+        .unwrap();
+    assert_eq!(get_u64(at, "rung"), Some(0));
+    assert!(!rows(at, "refutations").is_empty(), "{report:?}");
+    assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1));
+    assert_eq!(rows(report, "pins").len(), 2);
+    assert_eq!(get_str(&rows(at, "refutations")[0], "reason"), Some("diagnostic"));
+    assert!(rows(&rows(report, "blame")[1], "refutations").is_empty());
+    assert_eq!(get_u64(report, "judge_rounds"), Some(2));
+}
+
+#[test]
+fn wp468_definitions() {
+    let (s, p) = fixture(
+        "wp468-definitions",
+        r#"#include "dep/defs.h"
+FOREIGN(F)
+#define DECL(T) namespace legacy { struct T {}; }
+DECL(A)
+#undef DECL
+#define DECL(T) namespace legacy { struct T {}; }
+namespace shadow { DECL(B) }
+#define BOTH(T) namespace legacy::nested { struct T {}; inline int use(T){return ::legacy::f();} }
+namespace legacy { inline int f(){return 0;} }
+BOTH(C)
+"#,
+        &[("dep/defs.h", "#define FOREIGN(T) namespace legacy { struct T {}; }\n")],
+    );
+    assert!(
+        p.contains("+#define BOTH(T) namespace acme::nested") && p.contains("::acme::f()"),
+        "{s:?}"
+    );
+    assert_eq!(p.matches("+#define DECL(T) namespace acme").count(), 1);
+    let defs = rows(report(&s), "macro_definitions");
+    assert!(defs.iter().any(|r| get_str(r, "reason") == Some("read_only_definition")));
+}
+
+#[test]
+fn wp468_distinct_arms_and_flags() {
+    let root = test_root("wp468-flags");
+    let header = r"#define COMMON(T) namespace legacy { struct T {}; }
+#ifdef ALT
+#define ARM(T) namespace legacy { struct T {}; }
+#else
+#define ARM(T) namespace legacy { struct T {}; }
+#endif
+";
+    let s = wp438_judge::run_configured(
+        &root,
+        "4",
+        "#include \"defs.h\"\nCOMMON(A)\nARM(B)\n",
+        "",
+        &[("defs.h", header), ("b.cpp", "#include \"defs.h\"\nCOMMON(C)\n")],
+        &["--site-ladders"],
+        |db| {
+            let raw = fs::read_to_string(db).unwrap();
+            fs::write(db, raw.replacen("\"-std=c++20\"", "\"-std=c++20\", \"-DALT\"", 1)).unwrap();
+        },
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let defs = rows(report(&s), "macro_definitions");
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"), "{defs:?}");
+    assert_eq!(patch.matches("+#define COMMON(T) namespace acme").count(), 1);
+    assert_eq!(patch.matches("+#define ARM(T) namespace acme").count(), 1);
+    assert_eq!(defs.len(), 3, "{defs:?}");
+    assert_eq!(get_str(&defs[1], "reason"), Some("proposed"));
+    assert_eq!(get_str(&defs[2], "reason"), Some("unused"));
+    assert_eq!(rows(&defs[0], "invocations").len(), 2);
+    for (tu, flag) in [("m.cpp", "-DALT"), ("b.cpp", "-UALT")] {
+        let out = oracle::oracle()
+            .compile()
+            .args(["-std=c++20", "-fsyntax-only", flag, "-ivfsoverlay"])
+            .arg(root.join("vfs.json"))
+            .arg(root.join("src").join(tu))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+#[test]
+fn wp468_qualifier_shapes() {
+    let (s, p) = fixture(
+        "wp468-qualifiers",
+        r"namespace legacy {
+template<class T> struct SmallVector {};
+namespace detail { inline int TakeError(int x){return x;} inline int TakeExpected(int x){return x;} }
+namespace Intrinsic { enum ID { IndependentIntrinsics }; }
+}
+#define V(T) legacy::SmallVector<T>
+#define TAKE(x) ::legacy::detail::TakeError(x) + legacy::detail::TakeExpected(x)
+#define KIND legacy::Intrinsic::IndependentIntrinsics
+V(int) v;
+int use(){return TAKE(1)+KIND;}
+",
+        &[],
+    );
+    assert_eq!(get_str(&s, "stop_reason"), Some("refusal_free"), "{p}");
+    for spelling in [
+        "acme::SmallVector",
+        "acme::detail::TakeError",
+        "acme::detail::TakeExpected",
+        "acme::Intrinsic::IndependentIntrinsics",
+    ] {
+        assert!(p.contains(spelling), "{p}");
+    }
+}
+
+#[test]
+fn wp468_definition_refuted() {
+    let (s, p) = fixture(
+        "wp468-body-collision",
+        r"namespace acme { struct Conflict {}; }
+#define DECL(T) namespace legacy { struct Conflict { T field; }; }
+DECL(int)
+",
+        &[],
+    );
+    assert!(p.is_empty(), "{p}");
+    let result = report(&s);
+    let def = &rows(result, "macro_definitions")[0];
+    let at = rows(result, "sites").iter().find(|r| get_u64(r, "lo") == get_u64(def, "lo")).unwrap();
+    assert_eq!(get_u64(at, "rung"), Some(0));
+    assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1));
+    assert_eq!(get_u64(&rows(result, "blame")[0], "sites_refuted"), Some(1), "{result:?}");
+    assert_eq!(get_u64(result, "judge_rounds"), Some(2));
+    assert_eq!(get_str(&rows(result, "pins")[0], "repair"), Some("macro_body"));
+}
+
+#[test]
+fn wp468_qualified_declarator() {
+    let (s, p) = fixture(
+        "wp468-declarator",
+        r"namespace legacy { template<class T> struct Trait; int f(); }
+#define DEF(T) template<> struct legacy::Trait<T> {};
+DEF(int)
+#define FUNCTION() int legacy::f(){return 42;}
+FUNCTION()
+",
+        &[],
+    );
+    assert!(p.contains("acme::Trait<T>") && p.contains("acme::f()"), "{p} {:?}", report(&s));
+}

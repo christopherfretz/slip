@@ -13,6 +13,7 @@ type Links = BTreeMap<Digest, BTreeSet<Digest>>;
 
 #[derive(Clone, Debug, Default)]
 pub struct Physical {
+    pub bodies: super::Bodies,
     links: Links,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
@@ -107,6 +108,7 @@ impl Physical {
                         inner.members.iter().any(|m| open < m.lo && m.lo < b.body_hi)
                     });
                 if !can_cut
+                    && !self.bodies.writes(file, open)
                     && (macros.contains(&open)
                         || (root && (open == b.body_lo || b.body_hi == b.close_offset)))
                 {

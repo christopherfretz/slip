@@ -409,6 +409,51 @@ pub(crate) fn fold(
     // Judge-generated insertion proposals share the exact map's file
     // table and the usual insertion checks, without changing its basis id.
     if let Some(ladders) = ctx.shards.site_ladders() {
+        for site in ladders.body_claims(shard.observer) {
+            let ladder = &ladders.sites[&crate::ladder::Site::Range(site.clone())];
+            let f = shard
+                .inputs
+                .iter()
+                .flatten()
+                .find(|f| f.path == site.path)
+                .ok_or("missing macro definition input")?;
+            if !ctx.request.ownership.is_owned(&site.path) || site.lo >= site.hi || site.hi > f.size
+            {
+                return Err("invalid macro definition site".into());
+            }
+            put(
+                records,
+                Key::File { path: f.path.clone(), size: f.size, content: f.content },
+                Val::File,
+            )?;
+            // Keep the same checked comparison range at zero, including
+            // when the body was the map's only write.
+            let (stance, pieces) = match ladder.chosen() {
+                crate::ladder::Rung::Write { token: None, pieces } => {
+                    (Stance::Replace, pieces.clone())
+                }
+                crate::ladder::Rung::Base => (Stance::Keep, Vec::new()),
+                crate::ladder::Rung::Write { token: Some(_), .. } => {
+                    return Err("invalid macro body rung".into());
+                }
+            };
+            put(
+                records,
+                Key::Claim { site: site.clone(), entry: Entry::Claim { stance, pieces } },
+                Val::Claim(ClaimVal {
+                    subjects: ladder.subjects.iter().copied().collect(),
+                    tiers: slip_model::edits::tiers::T2,
+                    macro_site: None,
+                    reason: Reason::None,
+                    notes: vec![],
+                    votes: 1,
+                    sample: Sample::one(index),
+                    single: Sample::one(index),
+                    pins: None,
+                    vocab,
+                }),
+            )?;
+        }
         for slot in &ladders.repairs {
             let Ok(file) = edits.files.binary_search_by(|f| f.path.cmp(&slot.path)) else {
                 continue;

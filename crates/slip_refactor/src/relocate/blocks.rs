@@ -1014,6 +1014,17 @@ pub fn plan_blocks<L: BasisPartLoader>(
             keep_only = !mover_refusals.is_empty();
         }
 
+        // A joined definition owns this name. The map contributes no
+        // refusal or spelling at any of its individual invocations.
+        if ext.name.lo.is_macro()
+            && let Some(raw) =
+                basis.file_extension(&file_path, slip_model::migrate::body::BODY_OPENINGS)?
+            && slip_model::migrate::body::decode_offsets(&raw)
+                .map_err(|e| e.to_string())?
+                .contains(&open_offset)
+        {
+            continue;
+        }
         // Classify the root opening's name token (`ext.name`).
         let located = sites.name_token(ext.name, old_ident);
         let macro_cut = if needs_rename && !keep_only && ext.name.lo.is_macro() {

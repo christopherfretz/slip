@@ -113,7 +113,9 @@ impl Trials {
         let mut added = Vec::new();
         let mut spelling = String::new();
         if let Site::Range(r) = at {
-            if ladders.sites[at].reasons.contains(&Reason::TagDeclares)
+            if ladders.bodies.contains_key(r) {
+                kind = "macro_body";
+            } else if ladders.sites[at].reasons.contains(&Reason::TagDeclares)
                 && self.attempted.insert((at.clone(), "wrap"))
                 && let Some((key, opening, slots)) = wrap(cx, r, &keys, ladders)
                 && ladders.insert_repair(&slots, key)

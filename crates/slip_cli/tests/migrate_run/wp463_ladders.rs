@@ -2,7 +2,7 @@
 use super::wp438_judge::run_with_options;
 use super::*;
 
-fn report(summary: &Value) -> &Value {
+pub(super) fn report(summary: &Value) -> &Value {
     let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
     assert_eq!(rounds.len(), 1);
     let ladders = get_field(&rounds[0], "site_ladders").unwrap();
@@ -11,7 +11,7 @@ fn report(summary: &Value) -> &Value {
     ladders
 }
 
-fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
+pub(super) fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
     get_field(object, name).and_then(Value::as_array).unwrap()
 }
 

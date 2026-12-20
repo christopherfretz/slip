@@ -25,6 +25,7 @@ use crate::verify_diagnostics::{Diagnostic, Evidence, Kind};
 /// needed no edit. Only Kiln's declaration records supply that relation.
 #[derive(Default)]
 pub(super) struct Survey {
+    pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
     seen: BTreeSet<Digest>,
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
@@ -198,6 +199,18 @@ impl<'a> Index<'a> {
             };
             // Never count a replaced or swallowed site as unchanged.
             let Some((post_lo, post_hi)) = post else { continue };
+            if edited {
+                for (file, start, end) in survey.body_locations.get(site).into_iter().flatten() {
+                    let (lo, hi) = (*start, *end);
+                    this.pre.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                    let mapped = image
+                        .find(file)
+                        .map_or(Some((lo, hi)), |i| image.files[i].kept_post_range(lo, hi));
+                    if let Some((lo, hi)) = mapped {
+                        this.post.entry(file).or_default().push(Interval { lo, hi, site, edited });
+                    }
+                }
+            }
             this.pre.entry(path).or_default().push(Interval { lo, hi, site, edited });
             this.post.entry(path).or_default().push(Interval {
                 lo: post_lo,
@@ -570,6 +583,23 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn wp468_member_names_follow_the_post_image_only_while_the_body_is_live() {
+        let (mut survey, image, mut ladders, movers) = fixture();
+        survey.body_locations.entry(range(0)).or_default().insert((PATH.to_vec(), 6, 7));
+        let diagnostic = diag(&[(Kind::Caret, 10)]);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diagnostic), Target::Edited(range(0)));
+        // A shared call point for two different active names cannot
+        // identify which name to undo.
+        survey.body_locations.entry(range(4)).or_default().insert((PATH.to_vec(), 6, 7));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diagnostic), Target::Unattributed);
+        ladders.undo(&range(0));
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        assert_eq!(index.diagnostic(&diagnostic), Target::Edited(range(4)));
     }
 
     #[test]

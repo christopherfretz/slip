@@ -934,11 +934,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .map(|(id, _)| *id)
             .collect();
         let threads = a.run.jobs.unwrap_or(1).max(1);
-        if let Some(pass) = sweep {
+        if let Some(mut pass) = sweep {
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
-            let mut projection = pass.finish(&offers, &tally);
             let table = fold_out.physical.as_ref().expect("ladder fold");
+            pass.bodies(table, &rule.to[0], &fold_out.stayer_units)?;
+            let mut projection = pass.finish(&offers, &tally);
             projection.lookup_points(table);
             let (id, first, _) = sweep::project(
                 &store,

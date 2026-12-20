@@ -41,8 +41,10 @@ use slip_model::{Counter, Phase, Shard, Status};
 use crate::Shards;
 use crate::directives::U1Directives;
 
+mod body;
 mod frozen;
 mod macro_openings;
+pub use body::{Bodies, Body};
 mod physical;
 pub use physical::{Physical, Written};
 
@@ -1280,6 +1282,7 @@ fn fold_from_summary(
     // WP-193 K2: each file's distinct readings (`ReadingFact`s), each with the first
     // blob that carries it, and the file of every blob that carries one.
     let mut file_readings: BTreeMap<Vec<u8>, Vec<(ReadingFact, u32)>> = BTreeMap::new();
+    let mut bodies = Bodies::default();
     let mut macro_opening_facts = macro_openings::Facts::default();
     let mut reading_blob_file: HashMap<u32, Vec<u8>> = HashMap::new();
     // WP-254 (OWN-G2): canonical paths of files in none of `--owned`, `--readonly` or
@@ -1692,6 +1695,11 @@ fn fold_from_summary(
                     });
                     macro_opening_facts.reading(&blob.file, blob_idx, group);
                 }
+                slip_model::migrate::body::FACT_KIND_BODY if options.physical_only => {
+                    let uses = slip_model::migrate::body::BodyUse::read(&row.payload)
+                        .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
+                    bodies.read(&blob.file, blob_idx, uses);
+                }
                 FACT_KIND_MACRO_OPENINGS => {
                     let uses = MacroOpeningUse::read_row(&row.payload).map_err(|e| {
                         FoldError::BadBlob {
@@ -2014,6 +2022,21 @@ fn fold_from_summary(
     // WP-295: where each (key, reason) came from, the first time it was added.
     let mut prov: BTreeMap<(Digest, StayReason), Prov> = BTreeMap::new();
 
+    if options.physical_only {
+        bodies.join(options, &file_readings, &macro_opening_facts, |file| {
+            incomplete_observers.is_empty() && !unvouched.contains(file)
+        });
+        for body in bodies.sites.values().filter(|b| b.reason.is_none()) {
+            // A single name controls every enclosed declaration. Keep this
+            // physical link distinct from lookup holds.
+            if let Some(&first) = body.subjects.first() {
+                for &key in body.subjects.iter().skip(1) {
+                    primary_to_dependents.entry(first).or_default().insert(key);
+                    dependent_to_primaries.entry(key).or_default().insert(first);
+                }
+            }
+        }
+    }
     // S1: dependency entity in any observer (program-wide and file-scoped TU-local; MF-B).
     for (key, info) in &entities {
         if info.ever_dependency {
@@ -2179,6 +2202,7 @@ fn fold_from_summary(
     }
     let mut physical = options.physical_only.then(Physical::default);
     if let Some(table) = &mut physical {
+        table.bodies = bodies;
         // A macro opening with a WP-426 file cut is writable. Check
         // only the availability of this edit kind here. The actual
         // first mover and cut follow the completed physical closure.
@@ -2694,6 +2718,7 @@ fn fold_from_summary(
                 .enumerate()
                 .map(|(i, &(open, acc))| {
                     if root_of[i] != i
+                        || physical.as_ref().is_some_and(|table| table.bodies.writes(file, open))
                         || options.wraps != Wraps::Wired
                         || options.rule.from.len() != 1
                         || options.rule.to.len() != 1
@@ -2815,6 +2840,9 @@ fn fold_from_summary(
                 // An owned macro header can keep its spelling through a checked
                 // file cut. Without such a cut these braces pin the root's movers.
                 if macro_cut[root_of[i]].is_none()
+                    && !physical
+                        .as_ref()
+                        .is_some_and(|table| table.bodies.writes(file, ordered[root_of[i]].0))
                     && (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed
                         || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
@@ -2924,7 +2952,12 @@ fn fold_from_summary(
                     && first.as_ref().is_some_and(|(_, l)| {
                         l.iter().any(|x| x.path == options.rule.from.as_slice() && !x.spelled)
                     });
-                let kind = if unspelled && macro_cut[root_of[i]].is_none() {
+                let kind = if unspelled
+                    && macro_cut[root_of[i]].is_none()
+                    && !physical
+                        .as_ref()
+                        .is_some_and(|table| table.bodies.writes(file, ordered[root_of[i]].0))
+                {
                     BlockRefusalKind::MacroBody
                 } else if opaque.is_some() || fault.is_some() {
                     BlockRefusalKind::IncludeSplit
@@ -3282,6 +3315,10 @@ fn fold_from_summary(
             root_movers.sort_by_key(|r| r.open_offset);
             let row = RootMovers { roots: root_movers }.into_row();
             ext_map.insert(row.kind, row.payload);
+        }
+        if let Some(offsets) = physical.as_ref().and_then(|p| p.bodies.openings.get(file)) {
+            use slip_model::migrate::body::{BODY_OPENINGS, encode_offsets};
+            ext_map.insert(BODY_OPENINGS, encode_offsets(offsets));
         }
         if !macro_cuts.is_empty() {
             macro_cuts.sort_by_key(|cut| cut.root.open_offset);

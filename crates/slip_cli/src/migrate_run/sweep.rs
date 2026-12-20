@@ -35,6 +35,11 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 #[derive(Default)]
 pub(super) struct Sweep {
     proposals: Proposals,
+    readers: BTreeMap<Vec<u8>, Digest>,
+    bodies: BTreeMap<Range, Digest>,
+    tokens: BTreeMap<Vec<u8>, BTreeMap<u64, u64>>,
+    writes: Vec<slip_reduce::ladder::Proposal>,
+    definitions: Vec<Value>,
     survey: blame::Survey,
     stringized: BTreeSet<Site>,
 }
@@ -49,6 +54,9 @@ impl Sweep {
     }
 
     pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
+        for file in shard.inputs.iter().flatten() {
+            self.readers.entry(file.path.clone()).or_insert(shard.observer);
+        }
         self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
         if let Some(edits) = &shard.edits {
             for c in &edits.claims {
@@ -82,15 +90,98 @@ impl Sweep {
         Ok(())
     }
 
+    pub fn bodies(
+        &mut self,
+        table: &slip_reduce::fold::Physical,
+        to: &[u8],
+        stayers: &[Digest],
+    ) -> Result<()> {
+        use slip_model::migrate::body::Delivery;
+        use slip_reduce::ladder::{Piece, Proposal, Rung};
+        let text = |v: &[u8]| Value::Str(String::from_utf8_lossy(v).into_owned());
+        for (range, body) in &table.bodies.sites {
+            if body
+                .observations
+                .iter()
+                .any(|row| matches!(&row.delivery, Delivery::Opening(_) | Delivery::Declarator(_)))
+            {
+                self.tokens.entry(range.path.clone()).or_default().insert(range.lo, range.hi);
+            }
+            let mut reason = body.reason.as_deref();
+            if reason.is_none() && body.subjects.iter().any(|k| stayers.binary_search(k).is_ok()) {
+                reason = Some("physical_stay");
+            }
+            let at = Site::Range(range.clone());
+            let mut invocations = vec![];
+            if reason.is_none() {
+                let owner = self
+                    .readers
+                    .get(&range.path)
+                    .ok_or_else(|| Failure::Input("missing body definition reader".into()))?;
+                self.bodies.insert(range.clone(), *owner);
+                self.writes.push(Proposal {
+                    site: at.clone(),
+                    rungs: vec![(0, Rung::replace(vec![Piece::Literal(to.to_vec())]))],
+                    subjects: body.subjects.iter().copied().collect(),
+                    unit: vec![at.clone()],
+                });
+            }
+            for row in &body.observations {
+                if row.invocation.is_empty() {
+                    continue;
+                }
+                if reason.is_none()
+                    && matches!(row.delivery, Delivery::Opening(_) | Delivery::Declarator(_))
+                {
+                    let locations = self.survey.body_locations.entry(at.clone()).or_default();
+                    locations.insert((
+                        row.invocation.clone(),
+                        row.offset,
+                        row.offset.saturating_add(1),
+                    ));
+                    locations
+                        .extend(row.names.iter().map(|&(lo, hi)| (range.path.clone(), lo, hi)));
+                }
+                invocations.push(json_obj(vec![
+                    ("path", text(&row.invocation)),
+                    ("line", json_u64(row.line)),
+                    ("column", json_u64(row.column)),
+                    ("disagrees", Value::Bool(body.disagreement.as_ref() == Some(row))),
+                    ("read_only", Value::Bool(table.bodies.read_only.contains(&row.invocation))),
+                ]));
+            }
+            self.definitions.push(json_obj(vec![
+                ("name", Value::Str(body.name.clone())),
+                ("path", text(&range.path)),
+                ("lo", json_u64(range.lo)),
+                ("hi", json_u64(range.hi)),
+                ("reason", Value::Str(reason.unwrap_or("proposed").into())),
+                ("invocations", Value::Array(invocations)),
+                ("owned_invocations", json_u64(body.owned_invocations.len() as u64)),
+                ("owned_entities", json_u64(body.owned_entities.len() as u64)),
+                (
+                    "subjects",
+                    Value::Array(body.subjects.iter().map(|k| Value::Str(k.to_string())).collect()),
+                ),
+            ]));
+        }
+        Ok(())
+    }
+
     pub fn finish(mut self, offers: &Offers, tally: &ContestTally) -> Projection {
         offers.propose(&mut self.proposals);
-        let ladders = self.proposals.reduce(|at, reasons| Base {
+        self.proposals.reserve_definitions(&self.tokens);
+        for write in self.writes {
+            self.proposals.add(write);
+        }
+        let mut ladders = self.proposals.reduce(|at, reasons| Base {
             rank: u32::MAX,
             // The bridge-free migration pass ranks the original last.
             // A declined independent name starts there. Writable
             // atomic units always start on their first writes.
             start: self.stringized.contains(at) || !reasons.is_empty(),
         });
+        ladders.bodies = self.bodies;
         let contested = ladders
             .sites
             .keys()
@@ -105,6 +196,7 @@ impl Sweep {
             .collect();
         Projection {
             ladders,
+            definitions: self.definitions,
             survey: self.survey,
             stringized: self.stringized,
             contested,
@@ -157,6 +249,7 @@ pub(super) struct ResultOfPass {
 #[derive(Default)]
 pub(super) struct Projection {
     pub ladders: Ladders,
+    definitions: Vec<Value>,
     survey: blame::Survey,
     blame: Vec<Value>,
     trials: Trials,
@@ -366,6 +459,7 @@ impl Projection {
             ("step_back_rounds", json_u64(self.steps)),
             ("counts", map_to_json(&counts)),
             ("sites", Value::Array(rows)),
+            ("macro_definitions", Value::Array(self.definitions.clone())),
         ])
     }
 
@@ -566,6 +660,20 @@ impl Projection {
         movers: &BTreeSet<Digest>,
     ) -> bool {
         let mut changed = false;
+        // A declaration diagnostic can name an invocation argument
+        // rather than the namespace token. Preserve that unit attribution
+        // and record the rung it withdraws from the shared definition.
+        if !units.is_empty() {
+            for range in self.ladders.bodies.keys() {
+                let at = Site::Range(range.clone());
+                let l = &self.ladders.sites[&at];
+                if l.number() != 0
+                    && let Some(&why) = l.subjects.iter().find_map(|k| units.get(k))
+                {
+                    self.history.entry(at).or_default().push((round, l.number(), why));
+                }
+            }
+        }
         for (&target, &reason) in units {
             for &key in context.table.close([target]).intersection(movers) {
                 if self.pins.insert(key) {
@@ -704,6 +812,55 @@ pub(super) fn record_sides(
 mod tests {
     use super::*;
     use slip_reduce::ladder::{Piece, Proposal, Rung};
+
+    #[test]
+    fn wp468_one_claim_and_one_shared_step() {
+        let first = Digest([1; 32]);
+        let second = Digest([2; 32]);
+        let mut table = slip_reduce::fold::Physical::default();
+        let range = Range { path: b"/src/h".to_vec(), lo: 13, hi: 19 };
+        let at = Site::Range(range.clone());
+        let mut body = slip_reduce::fold::Body::default();
+        body.subjects.extend([first, second]);
+        table.bodies.sites.insert(range.clone(), body);
+        let mut pass = Sweep::default();
+        let wider = site(&range.path, 13, 30);
+        pass.tokens.entry(range.path.clone()).or_default().insert(range.lo, range.hi);
+        pass.proposals.add(Proposal {
+            site: wider.clone(),
+            rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"other".to_vec())]))],
+            subjects: vec![],
+            unit: vec![],
+        });
+        pass.proposals.observe(wider.clone(), &[], Reason::MacroBody);
+        pass.readers.insert(range.path.clone(), first);
+        pass.bodies(&table, b"acme", &[]).unwrap();
+        let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
+        let claims: Vec<_> =
+            [first, second].into_iter().flat_map(|id| projection.ladders.body_claims(id)).collect();
+        assert_eq!(claims, vec![&range]);
+        assert_eq!(projection.ladders.sites[&wider].number(), 0);
+        assert!(projection.ladders.sites[&wider].reasons.is_empty());
+        assert_eq!(projection.ladders.sites[&at].rungs().len(), 2);
+        assert_eq!(
+            projection.ladders.sites[&at].chosen(),
+            &Rung::replace(vec![Piece::Literal(b"acme".to_vec())])
+        );
+        let failed = BTreeMap::from([(at.clone(), "diagnostic")]);
+        let movers = BTreeSet::from([first, second]);
+        assert!(projection.step(&failed, 7, false, &movers, None));
+        assert_eq!(projection.ladders.sites[&at].number(), 0);
+        assert_eq!(projection.pins, movers);
+        assert_eq!(projection.history[&at], vec![(7, 1, "diagnostic")]);
+        for blocked in [false, true] {
+            let mut pass = Sweep::default();
+            let b = table.bodies.sites.get_mut(&range).unwrap();
+            b.reason = blocked.then(|| "pasted".into());
+            let stayers = if blocked { vec![] } else { vec![second] };
+            pass.bodies(&table, b"acme", &stayers).unwrap();
+            assert!(pass.bodies.is_empty());
+        }
+    }
 
     #[test]
     fn wp463_declined_and_stringized_starts_apply_only_to_independent_sites() {
