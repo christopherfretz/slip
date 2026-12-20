@@ -1,0 +1,120 @@
+//! Reconcile the final cursor positions with what apply actually wrote.
+//! Both measurements use Kiln's pre-image declaration locations. Neither
+//! uses write subjects: a reference to a held unit may itself be edited.
+use super::{Digest, Ladders, Overlay, Site};
+use slip_reduce::fold::Physical;
+use std::collections::{BTreeMap, BTreeSet};
+
+type Spans = BTreeSet<(u64, u64)>;
+#[derive(Default)]
+pub(super) struct Declarators(pub BTreeMap<Vec<u8>, BTreeMap<Digest, Spans>>);
+
+#[derive(Default)]
+pub(super) struct Census {
+    pub held: BTreeMap<Digest, &'static str>,
+    pub applied: BTreeSet<Digest>,
+}
+
+impl Census {
+    pub fn measure(
+        table: &Physical,
+        declarations: &Declarators,
+        ladders: &Ladders,
+        image: Option<&Overlay>,
+    ) -> Self {
+        let mut chosen: BTreeMap<&[u8], Spans> = BTreeMap::new();
+        let mut reasons = BTreeMap::new();
+        for (at, ladder) in &ladders.sites {
+            if ladder.number() == 0 {
+                if let Some(reason) = ladder.reasons.first() {
+                    for key in &ladder.subjects {
+                        reasons.entry(*key).or_insert(reason.name());
+                    }
+                }
+                continue;
+            }
+            let (file, span) = match at {
+                Site::Range(r) => (r.path.as_slice(), (r.lo, r.hi)),
+                Site::Insert(i) => (i.path.as_slice(), (i.at, i.at)),
+            };
+            chosen.entry(file).or_default().insert(span);
+        }
+        let mut written: BTreeMap<&[u8], Spans> = BTreeMap::new();
+        for file in image.into_iter().flat_map(|i| &i.files) {
+            if file.pre != file.post {
+                written
+                    .insert(&file.path, file.spans.iter().map(|s| (s.pre_lo, s.pre_hi)).collect());
+            }
+        }
+        // One obligation per opening, plus one for each qualified
+        // declarator outside an opening. Repeated readings of one physical
+        // declaration and multiple declarations in one root agree.
+        let mut result = Self::default();
+        let mut complete = BTreeMap::new();
+        let mut require = |key: Digest, path: &[u8], alternatives: &Spans| {
+            if !chosen.get(path).is_some_and(|writes| !writes.is_disjoint(alternatives)) {
+                result.held.insert(key, reasons.get(&key).copied().unwrap_or("rung_zero"));
+            }
+            let covered =
+                alternatives.iter().any(|at| written.get(path).is_some_and(|w| w.contains(at)));
+            *complete.entry(key).or_insert(true) &= covered;
+        };
+        for (file, roots) in &table.roots {
+            for root in roots {
+                for &key in &root.units {
+                    require(key, file, &root.sites);
+                }
+            }
+        }
+        for (file, keys) in &table.outside {
+            for &key in keys {
+                let mut found = false;
+                for &at in declarations.0.get(file).and_then(|d| d.get(&key)).into_iter().flatten()
+                {
+                    if table
+                        .roots
+                        .get(file)
+                        .is_some_and(|roots| roots.iter().any(|r| r.open <= at.0 && at.1 <= r.end))
+                    {
+                        continue;
+                    }
+                    require(key, file, &Spans::from([at]));
+                    found = true;
+                }
+                if !found {
+                    require(key, file, &Spans::new());
+                }
+            }
+        }
+        result.applied = complete.into_iter().filter_map(|(k, all)| all.then_some(k)).collect();
+        result
+    }
+}
+
+pub(super) fn check(
+    reported: &[Digest],
+    written: &BTreeSet<Digest>,
+    stayers: &[Digest],
+    owned: &BTreeSet<Digest>,
+) -> Result<(), String> {
+    let moved: BTreeSet<_> = reported.iter().copied().collect();
+    let stayed: BTreeSet<_> = stayers.iter().copied().collect();
+    let accounted: BTreeSet<_> = moved.union(&stayed).copied().collect();
+    if moved == *written && reported.len() + stayers.len() == owned.len() && accounted == *owned {
+        return Ok(());
+    }
+    let first = |mut keys: std::collections::btree_set::Difference<'_, Digest>| {
+        keys.next().map_or_else(|| "-".to_owned(), ToString::to_string)
+    };
+    Err(format!(
+        "migrate run: internal error: {} reported movers, {} moved by image, {} stayers, {} owned; first report-only {}, image-only {}, missing {}, extra {}",
+        reported.len(),
+        written.len(),
+        stayers.len(),
+        owned.len(),
+        first(moved.difference(written)),
+        first(written.difference(&moved)),
+        first(owned.difference(&accounted)),
+        first(accounted.difference(owned))
+    ))
+}

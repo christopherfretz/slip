@@ -970,13 +970,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &mut judge_driver,
                 err,
             )?;
+            let mut reported = fold_out;
+            let all_movers = (result.stop == "base_verified")
+                .then(|| reported.mover_units.iter().copied().collect());
+            let provisional = reported.mover_units.len();
+            if let Err(problem) = sweep::record_sides(&mut reported, &result, &mut pinned_by) {
+                let _ = writeln!(err, "slip: {problem}");
+                return Ok(status::INTERNAL);
+            }
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
-            let count = |name: &str| {
-                fold_out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
-            };
             let pin_count = sweep_pins.len() as u64;
-            let held = pin_count + result.withdrawn.len() as u64;
+            let held = (provisional - reported.mover_units.len()) as u64;
             let frozen_count = result.frozen.len() as u64;
             for row in &result.frozen {
                 frozen.insert(row.observer, row.failure.clone());
@@ -984,8 +989,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     t.refuse(publication::FROZEN_CAUSE.into());
                 }
             }
-            let identity = final_stop_reason == "base_verified";
-            let moved = result.winner.is_some() && !identity;
             let mut rs = RoundSummary {
                 round,
                 stop_reason: final_stop_reason.clone(),
@@ -993,15 +996,14 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 unparsed,
                 basis_id: Some(basis_id.to_string()),
                 basis_verified: true,
-                movers: if moved { count("m4.fold.movers").saturating_sub(held) } else { 0 },
-                stayers: count("m4.fold.stayers")
-                    + if moved { held } else { count("m4.fold.movers") },
+                movers: reported.mover_units.len() as u64,
+                stayers: reported.stayer_units.len() as u64,
                 pins_added: pin_count,
                 pins_total: pin_count,
                 frozen_added: frozen_count,
                 frozen_total: frozen.len() as u64,
                 s8_units: result.withdrawn.len() as u64,
-                stay_set_size: fold_out.stay_set.entries.len() as u64 + held,
+                stay_set_size: reported.stay_set.entries.len() as u64 + held,
                 publication: result.gate.as_ref().map(|v| gate_record(v, &mut tracks)),
                 judge: Some(result.counts),
                 ladder_report: Some(result.report),
@@ -1029,16 +1031,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )?;
             write_round_record(a.rounds_dir.as_deref(), &rs)?;
             rounds.push(rs);
-            let mut reported = fold_out;
-            let all_movers = identity.then(|| reported.mover_units.iter().copied().collect());
-            sweep::record_sides(
-                &mut reported,
-                &sweep_pins,
-                &result.withdrawn,
-                moved,
-                identity,
-                &mut pinned_by,
-            );
             if !result.frozen.is_empty() {
                 let explanation = &mut reported.frozen_explain;
                 explanation.observers.extend(result.frozen);
@@ -1657,9 +1649,19 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_file_atomic(summary_path, text.as_bytes())?;
     }
 
+    let mut share = String::new();
+    if a.site_ladders
+        && let Some(fold) = &final_fold
+    {
+        let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
+        share = format!(", {m} movers, {s} stayers");
+        if let Value::Float(p) = moved_pct_json(m as u64, s as u64) {
+            share.push_str(&format!(", {p:.1}% moved"));
+        }
+    }
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}{share}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,

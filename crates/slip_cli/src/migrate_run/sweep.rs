@@ -20,6 +20,7 @@ use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
+mod census;
 mod withdraw;
 
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
@@ -35,6 +36,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 #[derive(Default)]
 pub(super) struct Sweep {
     proposals: Proposals,
+    declarations: census::Declarators,
     stringized: BTreeSet<Site>,
 }
 
@@ -63,6 +65,15 @@ impl Sweep {
         // Keep comparison coordinates even when the planner emitted no
         // spelling at all. Never interpret a proposal string as C++.
         for s in sites {
+            if let Some(key) = s.declaration {
+                self.declarations
+                    .0
+                    .entry(s.path.clone())
+                    .or_default()
+                    .entry(key)
+                    .or_default()
+                    .insert((s.lo.into(), s.hi.into()));
+            }
             self.proposals.observe(site(&s.path, s.lo.into(), s.hi.into()), &[], Reason::None);
         }
         Ok(())
@@ -89,7 +100,13 @@ impl Sweep {
             })
             .cloned()
             .collect();
-        Projection { ladders, stringized: self.stringized, contested, ..Projection::default() }
+        Projection {
+            declarations: self.declarations,
+            ladders,
+            stringized: self.stringized,
+            contested,
+            ..Projection::default()
+        }
     }
 }
 
@@ -124,6 +141,7 @@ pub(super) fn project(
 }
 
 pub(super) struct ResultOfPass {
+    census: census::Census,
     pub winner: Option<Winner>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
@@ -214,6 +232,7 @@ impl Progress {
 pub(super) struct Projection {
     blame: Vec<Value>,
     withdrawal: withdraw::Withdrawal,
+    declarations: census::Declarators,
     pub ladders: Ladders,
     stringized: BTreeSet<Site>,
     contested: BTreeSet<Site>,
@@ -629,7 +648,12 @@ impl Projection {
             self.ladders.reset_all();
         }
         let report = self.report(counts.passes.len() as u64, terminal);
+        let image =
+            winner.as_ref().and_then(|w| w.final_image.as_ref()).map(|(_, o, _)| o.as_ref());
+        let mut census = census::Census::measure(table, &self.declarations, &self.ladders, image);
+        census.applied.retain(|k| movers.contains(k));
         Ok(ResultOfPass {
+            census,
             winner,
             stop: stop.into(),
             counts,
@@ -764,16 +788,19 @@ fn original(
 // remains immutable. On abandonment the banked image is the original tree.
 pub(super) fn record_sides(
     fold: &mut slip_reduce::fold::FoldOutput,
-    pins: &BTreeSet<Digest>,
-    withdrawn: &BTreeSet<Digest>,
-    moved: bool,
-    identity: bool,
+    result: &ResultOfPass,
     pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
-) {
+) -> std::result::Result<(), String> {
+    let pins = &result.pins;
+    let withdrawn = &result.withdrawn;
+    let identity = result.stop == "base_verified";
+    let moved = result.winner.is_some() && !identity;
+    let owned = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
     for &key in &fold.mover_units {
         let pinned = pins.contains(&key);
         let frozen = withdrawn.contains(&key);
-        if moved && !pinned && !frozen {
+        let held = result.census.held.get(&key);
+        if moved && !pinned && !frozen && held.is_none() {
             continue;
         }
         if pinned {
@@ -792,10 +819,14 @@ pub(super) fn record_sides(
                 "pin"
             } else if frozen {
                 "verify_rejected"
+            } else if result.winner.is_none() {
+                "abandoned"
+            } else if let Some(reason) = held {
+                reason
             } else if identity {
                 "base"
             } else {
-                "abandoned"
+                "rung_zero"
             }
             .into(),
             via: Vec::new(),
@@ -805,7 +836,13 @@ pub(super) fn record_sides(
     }
     fold.stayer_units.sort_unstable();
     fold.stay_why.sort_unstable_by_key(|w| w.key);
-    fold.mover_units.retain(|key| moved && !pins.contains(key) && !withdrawn.contains(key));
+    fold.mover_units.retain(|key| {
+        moved
+            && !pins.contains(key)
+            && !withdrawn.contains(key)
+            && !result.census.held.contains_key(key)
+    });
+    census::check(&fold.mover_units, &result.census.applied, &fold.stayer_units, &owned)
 }
 
 #[cfg(test)]
