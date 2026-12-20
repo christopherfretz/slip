@@ -161,6 +161,7 @@ fn sample_shard() -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 
@@ -254,6 +255,7 @@ fn sample_editset() -> EditSet {
             },
         ],
         residue: Vec::new(),
+        flat: None,
     }
 }
 

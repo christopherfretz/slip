@@ -938,6 +938,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         };
         Loaded {
             path: RunPath {

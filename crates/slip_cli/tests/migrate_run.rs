@@ -827,6 +827,45 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
 }
 
 #[test]
+fn wp464_migrate_run_checks_flatten_i4() {
+    let root = test_root("wp464-i4");
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let source = "namespace legacy { int f() { return 1; } }\nint g() { return legacy::f(); }\n";
+    fs::write(src.join("a.cpp"), source).unwrap();
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &["a.cpp"]);
+    let summary = root.join("summary.json");
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--assert-flatten-i4",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+    ]);
+    for (flag, value) in [
+        ("--patch", root.join("change.patch")),
+        ("--db", cdb),
+        ("--owned", src.clone()),
+        ("--store", root.join("store")),
+        ("--rounds-dir", root.join("rounds")),
+        ("--summary", summary.clone()),
+        ("--vfs", root.join("vfs.json")),
+    ] {
+        args.extend([flag.into(), value.into()]);
+    }
+    let (status, stdout, stderr) = run_slip_env(&args, Some("1"));
+    assert_eq!(status, 0, "{stdout} {stderr}");
+    let result = json::parse(&fs::read(summary).unwrap()).unwrap();
+    assert_eq!(get_field(unit(&result, "a.cpp"), "final_map_failed"), Some(&Value::Bool(false)));
+    assert!(fs::read_to_string(root.join("change.patch")).unwrap().contains("acme"));
+    assert_eq!(fs::read_to_string(src.join("a.cpp")).unwrap(), source);
+}
+
+#[test]
 fn migrate_run_respects_max_rounds_cap() {
     let root = test_root("max-rounds");
     let src = root.join("src");
@@ -3150,3 +3189,6 @@ mod wp276_reader_veto;
 
 #[path = "migrate_run/wp463_withdraw.rs"]
 mod wp463_withdraw;
+
+#[path = "migrate_run/wp476_passes.rs"]
+mod wp476_passes;

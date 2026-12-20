@@ -367,6 +367,7 @@ its final name.
 | `RUNT` | A transform run record | no | `edits.md` §10.6 |
 | `JRNL` | The journal of a write of the working tree; never leaves the store | yes | `edits.md` §7.3 |
 | `BASI` | A namespace-migration basis root | yes | `migrate.md` §5.1 |
+| `IMAG` | A multi-pass image object (M4, WP-464) | yes | `edits.md` §8.7.3 |
 
 ### 5.2 Interface
 
@@ -1891,8 +1892,8 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `verdict`) is not rendered; present and empty is `[]`.
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
-  (`PLAN`, `RUNR`, `RUNT`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
-  1 to 6; `EDTS`: 3 or 4; `RSLT`: 2, 3, or 4).
+  (`PLAN`, `RUNR`, `RUNT`, `IMAG`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
+  1 to 6; `EDTS`: 3 to 6; `RSLT`: 2, 3, or 4).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
 - The shard's optional sections appear in ascending id order after

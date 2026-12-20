@@ -420,7 +420,7 @@ struct Coordinator<'a> {
     peak_rss_sum: u64,
 }
 
-/// The optional fields of protocol 3 (§5.2), the same for every job of a run:
+/// The optional fields of protocol 4 (§5.2), the same for every job of a run:
 /// what [`run_with`] puts in each [`Job`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JobExtra {
@@ -432,6 +432,9 @@ pub struct JobExtra {
     /// Only for phase `map` (mutually exclusive with `transform`): the content
     /// id of an encoded `Ownership` blob (version 3 form) in the store.
     pub files: Option<Digest>,
+    /// Only for phase `map`: the content id of an `IMAG` container in the
+    /// store whose single overlay the map job observes (`spec/edits.md` §8, M4).
+    pub base_image: Option<Digest>,
 }
 
 /// [`run_with`] with none of [`JobExtra`]'s fields: a map phase of
@@ -466,6 +469,9 @@ fn refused_extra(phase: Phase, extra: &JobExtra) -> Option<&'static str> {
             Some("a verify phase whose jobs carry a transform")
         }
         Phase::Verify if extra.files.is_some() => Some("a verify phase whose jobs carry files"),
+        Phase::Verify if extra.base_image.is_some() => {
+            Some("a verify phase whose jobs carry a base image")
+        }
         Phase::Verify if extra.post.is_none() => Some("a verify phase whose jobs carry no post"),
         _ => None,
     }
@@ -670,6 +676,7 @@ impl Coordinator<'_> {
             transform: self.extra.transform,
             post: self.extra.post.clone(),
             files: self.extra.files,
+            base_image: self.extra.base_image,
         };
         let frame = ToWorker::Job(Box::new(job)).encode();
         let now = Instant::now();
@@ -1187,6 +1194,7 @@ impl Coordinator<'_> {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            base_image: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,

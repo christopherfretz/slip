@@ -130,6 +130,7 @@ fn make_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     };
     let bytes = shard.to_bytes();
     assert_eq!(Shard::from_bytes(&bytes).unwrap(), shard);

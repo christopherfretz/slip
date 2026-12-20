@@ -2342,11 +2342,15 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
 cargo xtask corpus target list
 cargo xtask corpus target run <target> [--plan-only] [--no-tests] [--keep]
         [-j <n>] [--slip <path>] [--verify-timeout <seconds>] [--history-dir <dir>]
-        [--test-timeout <seconds>] [--fresh-baseline]
+        [--test-timeout <seconds>] [--fresh-baseline] [--assert-flatten-i4]
 cargo xtask corpus target sweep --tier <tier> [the options of run but --plan-only,
         --no-tests, --keep and --fresh-baseline]
 cargo xtask corpus target plot [--history-dir <dir>]
 ```
+
+The optional `--assert-flatten-i4` checks the migration's flattened
+image against sequential application and the published overlay bytes
+(`edits.md` §8.7.2). The flag leaves the candidate and score unchanged.
 
 `bench/targets.toml` names the migrations the harness measures, one table
 per target (WP-392). The code is `xtask/src/corpus/targets.rs`.

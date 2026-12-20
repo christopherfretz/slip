@@ -54,6 +54,7 @@ fn map_shard(facts: bool, made_by: Option<MadeBy>) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 

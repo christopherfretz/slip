@@ -19,9 +19,9 @@ use slip_model::{Digest, Observer, Phase, Shard};
 
 use crate::store::{Access, Store};
 
-/// The protocol version sent in `Ready`: 3 since WP-172, which added
-/// [`Job::files`] after [`Job::post`] (§5.2 "Protocol 3").
-pub const PROTOCOL: u64 = 3;
+/// The protocol version sent in `Ready`: 4 since WP-464, which added
+/// [`Job::base_image`] after [`Job::files`] (`spec/edits.md` §8, M4).
+pub const PROTOCOL: u64 = 4;
 
 /// The largest frame either side accepts (64 MiB).
 pub const FRAME_MAX: usize = 64 << 20;
@@ -44,6 +44,10 @@ pub struct Job {
     /// A map job with the run's files (WP-172, §5.2): the content id of an
     /// encoded `Ownership` blob (version 3 form) in the job's store.
     pub files: Option<Digest>,
+    /// A map job observing a pass `k - 1` image (`spec/edits.md` §8, M4;
+    /// WP-464): the content id of an `IMAG` container in the job's store.
+    /// Absent for pass 1 / base `T(0)` map jobs and verify jobs.
+    pub base_image: Option<Digest>,
 }
 
 /// A verify job's parameters (§5.2, `spec/verify.md` §5.2).
@@ -140,6 +144,14 @@ impl ToWorker {
                         e.u8(1).digest(f);
                     }
                 }
+                match &job.base_image {
+                    None => {
+                        e.u8(0);
+                    }
+                    Some(img) => {
+                        e.u8(1).digest(img);
+                    }
+                }
             }
             ToWorker::Exit => {
                 e.uv(2);
@@ -162,6 +174,7 @@ impl ToWorker {
                 let transform = decode_opt(&mut d, Decoder::digest)?;
                 let post = decode_opt(&mut d, decode_post)?;
                 let files = decode_opt(&mut d, Decoder::digest)?;
+                let base_image = decode_opt(&mut d, Decoder::digest)?;
                 ToWorker::Job(Box::new(Job {
                     store,
                     plan,
@@ -171,6 +184,7 @@ impl ToWorker {
                     transform,
                     post,
                     files,
+                    base_image,
                 }))
             }
             2 => ToWorker::Exit,

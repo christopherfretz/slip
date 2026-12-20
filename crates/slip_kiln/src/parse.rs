@@ -1133,6 +1133,7 @@ fn new_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 

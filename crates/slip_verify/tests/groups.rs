@@ -351,6 +351,7 @@ fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 

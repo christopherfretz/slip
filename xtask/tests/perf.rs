@@ -134,6 +134,7 @@ fn shard(observer: Digest, round: u64, status: Status, counters: &[(&str, u64)])
         causes: None,
         blame: None,
         one_sided_derived: None,
+        base_image: None,
     }
 }
 

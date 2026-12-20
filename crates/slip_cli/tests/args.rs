@@ -220,6 +220,7 @@ fn s8_4_worker_options() {
             migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
+            migrate_pre: false,
         }))
     );
     assert_eq!(
@@ -241,6 +242,7 @@ fn s8_4_worker_options() {
             migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
+            migrate_pre: false,
         }))
     );
     assert_eq!(
@@ -262,6 +264,7 @@ fn s8_4_worker_options() {
             migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
+            migrate_pre: false,
         }))
     );
     assert_eq!(
@@ -283,6 +286,7 @@ fn s8_4_worker_options() {
             migrate_census: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
+            migrate_pre: false,
         }))
     );
 }

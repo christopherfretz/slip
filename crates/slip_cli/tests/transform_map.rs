@@ -787,6 +787,7 @@ impl TaskTree {
                     transform,
                     post: None,
                     files: None,
+                    base_image: None,
                 };
                 let shard = task.run(&job)?;
                 shard.validate().unwrap();

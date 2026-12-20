@@ -626,9 +626,9 @@ captured to the attempt's log file.
 
 | Direction | Message | Fields |
 |---|---|---|
-| to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>` |
+| to worker | `Job = 1` | `store: bytes` (path), `plan: digest`, `phase`, `round: uv`, `observer: Observer`, `transform: opt<digest>`, `post: opt<Post>`, `files: opt<digest>`, `base_image: opt<digest>` |
 | to worker | `Exit = 2` | — |
-| to coordinator | `Ready = 1` | `protocol: uv` (3), `tool: str` |
+| to coordinator | `Ready = 1` | `protocol: uv` (4), `tool: str` |
 | to coordinator | `Done = 2` | `observer: digest`, `shard: digest` (content id), `cpu_ns: uv`, `peak_rss: uv` |
 | to coordinator | `Failed = 3` | `observer: digest`, `message: str` |
 
@@ -643,10 +643,13 @@ PostImage := tree = 0:    list<RootMap>     strictly ascending by `subject`; emp
 RootMap   := subject: path, post: path
 ```
 
-**Protocol 3.** The protocol number is 3 since WP-172, which added `files`
-after `post` on `Job`; protocol 2 (M2) had `transform` and `post` only,
-and protocol 1 (M0, M1 before the verify command) had none of the three.
-The three optional fields carry what a job needs beyond its observer:
+**Protocol 4.** The protocol number is 4 since WP-464 (M4), which added
+`base_image: opt<digest>` after `files` on `Job` (`spec/edits.md` §8.7.3;
+protocol 3 added `files`, protocol 2 had `transform` and `post`, and protocol 1
+had none of the four). When present (Map phase only; refused on Verify),
+`base_image` names an `IMAG` container in the job's store (`images/<id>.imag`)
+whose single overlay the map worker parses over `T(0)` without chaining
+`IMAG.base`. The four optional fields carry what a job needs beyond its observer:
 
 - `transform`, for a map job that runs a transform after the parse and
   the digest (`spec/edits.md` §8.1): the content id of a `TRFM` container

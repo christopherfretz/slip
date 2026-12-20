@@ -70,8 +70,19 @@ mod issues;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+mod passes;
 pub(crate) mod placement;
 mod publication;
+
+pub(crate) fn pre_lane(pass: u64) -> u64 {
+    judge::FIRST_JUDGE_ROUND + pass - 1
+}
+pub(crate) fn observations(store: &Store, verify: u64) -> Result<PathBuf> {
+    Ok(store
+        .scratch_dir()
+        .map_err(|e| commands::store_failure(store.root(), &e))?
+        .join(format!("observations-{verify}")))
+}
 mod repairs;
 mod requal_chains;
 mod sweep;
@@ -479,7 +490,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = fs::remove_dir_all(&sites);
         result?;
     }
-    let survey_shards = qualified_surveys.as_ref().unwrap_or(&strict_surveys);
+    let initial_surveys = qualified_surveys.as_ref().unwrap_or(&strict_surveys);
     let survey_metrics = PhaseMetrics { wall_ns: elapsed_ns(survey_start), peaks: survey_peaks };
 
     // Synthetic transform request shared across rounds (all rounds share rule & ownership).
@@ -533,13 +544,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut final_fold: Option<FoldOutput> = None;
     let mut final_retained = RetainedSpellings::new();
     let mut final_heads = HeadObligations::new();
-    let mut final_judged = None;
+    let mut final_judged: Option<(
+        Digest,
+        std::sync::Arc<slip_model::Overlay>,
+        slip_apply::LineCounts,
+    )> = None;
     let mut sweep_pins = BTreeSet::new();
     let mut sweep_created = BTreeSet::new();
     let mut judge_driver = judge::Driver::default();
 
     let blob_store = StoreFactBlobs(&store);
-    let file_source = DiskFileSource;
+    let mut bank: Option<passes::Bank> = None;
+    let mut pass_log = passes::Log::default();
+    let mut saved_tracks = None;
+    let mut frames = Vec::new();
+    let mut final_declared = None;
     let part_loader = StoreBasisParts(&store);
 
     // WP-361: a round that grows the fallback set takes no pins and does not
@@ -551,9 +570,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // reader (finitely many) and does not count toward `max_rounds`.
     let mut gate_rounds = 0u64;
     let mut round = 0u64;
-    while round < a.max_rounds + growth_rounds + gate_rounds {
+    while if a.passes > 1 {
+        round < a.passes
+    } else {
+        round < a.max_rounds + growth_rounds + gate_rounds
+    } {
         round += 1;
         let round_start = Instant::now();
+        let file_source = passes::Base { rule: &rule, bank: bank.as_ref() };
+        let surveys = if let Some(b) = &bank {
+            survey_round = 0;
+            Some(b.observations(&store, &plan, &sel_indices, &mut ladder_survey)?)
+        } else {
+            None
+        };
+        let survey_shards = surveys.as_ref().unwrap_or(initial_surveys);
         for track in &mut tracks {
             track.rounds.push(UnitRound { round, ..UnitRound::default() });
         }
@@ -578,6 +609,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
             Ok(fo) => fo,
+            Err(e) if bank.is_some() => {
+                pass_log.abandon_fold(
+                    fold_kind(&e),
+                    elapsed_ns(round_start),
+                    bank.as_ref().unwrap().id,
+                );
+                (tracks, frozen) = saved_tracks.take().expect("banked tracks");
+                break;
+            }
             Err(e @ slip_reduce::fold::FoldError::UnlistedDeclaringFiles { .. }) => {
                 let _ = writeln!(err, "slip: migrate run: {e}");
                 return Ok(status::USAGE);
@@ -700,6 +740,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 transform_id,
                 dir,
                 (judge, census, a.site_ladders),
+                (a.passes > 1 && judge, bank.as_ref().map(|b| b.id)),
                 &a.run,
                 err,
             )
@@ -957,6 +998,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &projection.ladders,
             )?;
             let basis = judge::Basis {
+                pass: (a.passes > 1).then_some(&file_source),
                 store: &store,
                 plan: &plan,
                 plan_id,
@@ -984,7 +1026,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         &ownership,
                         &fold_out,
                         &store,
-                        &strict_surveys,
+                        survey_shards,
                         extra,
                         created,
                     )
@@ -992,6 +1034,116 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &mut judge_driver,
                 err,
             )?;
+            let mut advance = false;
+            if a.passes > 1 {
+                let mut state = "abandoned";
+                let mut gained = 0;
+                let mut next_bank = None;
+                if let Some(winner) = &mut result.winner
+                    && winner.set.state == SetState::Accepted
+                    && let Some((judged, image, lines)) = &mut winner.final_image
+                {
+                    let flat = passes::compose(
+                        bank.as_ref(),
+                        &winner.set,
+                        round,
+                        &result.ladders,
+                        a.assert_flatten_i4,
+                    )?;
+                    let stays = result.pins.union(&result.withdrawn).copied().collect();
+                    let mut cumulative = fold_out.clone();
+                    if let Some(first) = &final_fold {
+                        cumulative.residents.clone_from(&first.residents);
+                    }
+                    let created = sweep_created.union(&result.created).copied().collect();
+                    let declared = build_declared_with_repairs(
+                        &rule,
+                        &ownership,
+                        &cumulative,
+                        &store,
+                        &strict_surveys,
+                        &stays,
+                        &created,
+                    )?;
+                    let verify = result.gate.as_ref().expect("judged winner").verify_round;
+                    let mut accepted = true;
+                    let local_id = *judged;
+                    let mut published = std::sync::Arc::clone(image);
+                    if let Some(prior) = &bank {
+                        if image.files.iter().all(|f| f.pre == f.post) {
+                            accepted = false;
+                            state = "no_advance";
+                        } else if let Some(built) =
+                            passes::combined(&store, &flat, &prior.overlay, image)?
+                        {
+                            published = built;
+                            *judged = store
+                                .publish_object(Object::Overlay, &published.to_bytes())
+                                .map_err(|e| commands::store_failure(store.root(), &e))?;
+                            *image = std::sync::Arc::clone(&published);
+                            winner.set_id = image.edits;
+                            winner.set = flat.clone();
+                            if let Some((_, _, previous)) = &final_judged {
+                                lines.directives += previous.directives;
+                                lines.shifted_edits += previous.shifted_edits;
+                            }
+                        } else {
+                            accepted = false;
+                            "unprojectable_obligations".clone_into(&mut result.stop);
+                        }
+                    }
+                    if accepted {
+                        next_bank = Some(passes::Bank::publish(
+                            &store,
+                            round,
+                            bank.as_ref(),
+                            flat,
+                            published,
+                            &declared,
+                            verify,
+                            local_id,
+                            *lines,
+                        )?);
+                        frames.push(passes::Frame {
+                            base: bank.take(),
+                            trials: std::mem::take(&mut result.trials),
+                            prior_created: sweep_created.clone(),
+                            ladders: std::mem::take(&mut result.ladders),
+                            offers,
+                            retained,
+                            heads,
+                            declared: declared.clone(),
+                            movers: fold_out
+                                .mover_units
+                                .iter()
+                                .filter(|k| !stays.contains(*k))
+                                .copied()
+                                .collect(),
+                            stayed: stays.clone(),
+                        });
+                        final_declared = Some(declared);
+                        state = "banked";
+                        gained = fold_out.mover_units.iter().filter(|k| !stays.contains(*k)).count()
+                            as u64;
+                        result.created = created;
+                        advance = round < a.passes;
+                    }
+                } else if result.stop == "no_advance" || result.stop == "base_verified" {
+                    state = "no_advance";
+                }
+                pass_log.record(
+                    &result,
+                    gained,
+                    elapsed_ns(round_start),
+                    state,
+                    next_bank.as_ref().or(bank.as_ref()).map(|b| b.id),
+                );
+                if bank.is_some() && next_bank.is_none() {
+                    (tracks, frozen) = saved_tracks.take().expect("banked tracks");
+                    break;
+                }
+                bank = next_bank;
+            }
             final_stop_reason = result.stop;
             sweep_pins = result.pins;
             sweep_created = result.created;
@@ -1056,7 +1208,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 &format!("pins-explain.{round}"),
                 result.explain.as_bytes(),
             )?;
-            write_round_record(a.rounds_dir.as_deref(), &rs)?;
             rounds.push(rs);
             let mut reported = fold_out;
             let all_movers = identity.then(|| reported.mover_units.iter().copied().collect());
@@ -1084,7 +1235,30 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if let Some(keys) = all_movers {
                 sweep_pins = keys;
             }
+            if let Some(prior) = &final_fold {
+                reported.mover_units.extend(&prior.mover_units);
+                reported.mover_units.sort_unstable();
+                reported.mover_units.dedup();
+                reported.residents.clone_from(&prior.residents);
+                // The written-declaration denominator stays in T(0) coordinates.
+                reported.physical.clone_from(&prior.physical);
+                if let Some(last) = rounds.last_mut() {
+                    last.movers = reported.mover_units.len() as u64;
+                    last.stayers = reported.stayer_units.len() as u64;
+                }
+            }
+            write_round_record(a.rounds_dir.as_deref(), rounds.last().expect("recorded pass"))?;
             final_fold = Some(reported);
+            if advance {
+                saved_tracks = Some((tracks.clone(), frozen.clone()));
+                frozen.clear();
+                for t in &mut tracks {
+                    t.inputs.clear();
+                    t.refusal_reasons.clear();
+                }
+                fact_placement = placement::Prepared::default();
+                continue;
+            }
             break;
         }
         let (mut edit_set_id, mut edit_set, _) = reduce_round_with_residue(
@@ -1112,6 +1286,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             offers.withhold(&withheld);
             let observed = selected.iter().map(|o| o.id).collect();
             let basis = judge::Basis {
+                pass: None,
                 store: &store,
                 plan: &plan,
                 plan_id,
@@ -1340,6 +1515,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && final_judged.is_none()
         {
             let basis = judge::Basis {
+                pass: None,
                 store: &store,
                 plan: &plan,
                 plan_id,
@@ -1541,6 +1717,75 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
+    if frames.len() > 1 {
+        let current = bank.as_ref().expect("accepted bank");
+        let frame = frames.last().expect("last pass");
+        let basis = judge::Basis {
+            pass: None,
+            store: &store,
+            plan: &plan,
+            plan_id,
+            selected: &selected,
+            selection: &sel_indices,
+            withheld: &BTreeSet::new(),
+            request: (transform_id, &transform),
+            round: frames.len() as u64,
+            args: a,
+            ordinary: &current.flat,
+            directive_fallback: &fallback,
+            tracks: &tracks,
+            retained: &RetainedSpellings::default(),
+            heads: &HeadObligations::default(),
+        };
+        let mut checked =
+            passes::gate(&basis, &current.overlay, &frame.declared, &mut judge_driver, err)?;
+        pass_log.sweeps += 1;
+        if !checked.clean {
+            let repaired = passes::replay(
+                &basis,
+                &mut frames,
+                &mut pass_log,
+                &mut judge_driver,
+                &mut checked,
+                &rule,
+                &strict_surveys,
+                err,
+            )?;
+            if let Some(repaired) = repaired {
+                if repaired.set.state != SetState::Accepted {
+                    "base_verified".clone_into(&mut final_stop_reason);
+                }
+                final_edit_set = Some((repaired.image.edits, repaired.set));
+                final_judged = Some((checked.id, repaired.image, repaired.lines));
+                final_declared = Some(repaired.declared);
+                if let Some(fold) = &mut final_fold {
+                    let lost = fold
+                        .mover_units
+                        .iter()
+                        .filter(|k| !repaired.movers.contains(k))
+                        .copied()
+                        .collect();
+                    sweep::record_sides(fold, &lost, &BTreeSet::new(), true, false, &mut pinned_by);
+                }
+            } else {
+                final_edit_set = None;
+                final_judged = None;
+                "verify_rejected".clone_into(&mut final_stop_reason);
+            }
+        }
+        if let Some(last) = rounds.last_mut() {
+            last.publication = Some(gate_record(&checked.verdict, &mut tracks));
+            last.edit_set_id = final_edit_set.as_ref().map(|(id, _)| id.to_string());
+            last.edits = final_edit_set.as_ref().map_or(0, |(_, s)| s.edits.len() as u64);
+            last.edit_set_state = final_edit_set.as_ref().map(|(_, s)| s.state.name().into());
+            last.stop_reason.clone_from(&final_stop_reason);
+            if let Some(fold) = &final_fold {
+                last.movers = fold.mover_units.len() as u64;
+                last.stayers = fold.stayer_units.len() as u64;
+            }
+            write_round_record(a.rounds_dir.as_deref(), last)?;
+        }
+    }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
@@ -1569,6 +1814,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 .as_ref()
                 .zip(final_fold.as_ref())
                 .map(|(path, fold)| {
+                    if let Some(decl) = final_declared {
+                        return Ok((path, decl));
+                    }
                     build_declared_with_repairs(
                         &rule,
                         &ownership,
@@ -1603,6 +1851,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             };
             line_counts = counts;
             overlay_id = Some(ov_id);
+            if a.assert_flatten_i4
+                && edit_set.state == SetState::Accepted
+                && edit_set.flat.is_none()
+            {
+                verify_corpus_flatten_i4(&store, edit_set, &built)?;
+            }
             let mut vfs_entries: Vec<(Vec<u8>, PathBuf)> = Vec::new();
             for f in &built.files {
                 if f.post.content != f.pre.content {
@@ -1676,7 +1930,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             wall_ns: elapsed_ns(coordinator_start),
             peaks: WorkerPeaks { max: coordinator_peak, sum: coordinator_peak },
         };
-        let doc = render_summary_json(
+        let mut doc = render_summary_json(
             &plan_id,
             plan.closed_world,
             &placement_report,
@@ -1701,6 +1955,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
         );
+        if a.passes > 1 {
+            pass_log.append(&mut doc, a.passes, a.judge_rounds);
+        }
         let text = json::write_pretty(&doc)
             .map_err(|e| Failure::Input(format!("migrate run: summary json: {e}")))?;
         write_file_atomic(summary_path, text.as_bytes())?;
@@ -1909,6 +2166,116 @@ fn residue_readers(set: &EditSet, tracks: &[UnitTrack]) -> BTreeMap<Vec<u8>, BTr
             (path.clone(), readers.collect())
         })
         .collect()
+}
+
+/// F(0) has no edits or file references. Its input is the working tree.
+fn original_image(plan: Digest, transform: Digest) -> EditSet {
+    EditSet {
+        scheme: slip_model::editset::SCHEME,
+        plan,
+        transform,
+        round: 0,
+        basis: slip_model::editset::basis_id(&[]),
+        state: SetState::Accepted,
+        files: Vec::new(),
+        subjects: Vec::new(),
+        rules: Vec::new(),
+        edits: Vec::new(),
+        groups: Vec::new(),
+        changed: Vec::new(),
+        kept: Vec::new(),
+        unresolved: Vec::new(),
+        unresolved_reasons: Vec::new(),
+        refusals: Vec::new(),
+        reports: Vec::new(),
+        failures: Vec::new(),
+        unparsed: Vec::new(),
+        counters: Vec::new(),
+        instances: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
+        residue: Vec::new(),
+        flat: Some(slip_model::editset::FlatSet::default()),
+    }
+}
+
+/// Verifies Invariant I4 (`spec/edits.md` §8, M4; WP-464) on a corpus run's
+/// accepted edit set and built overlay when `--assert-flatten-i4` is set:
+/// composes the first pass with F(0), checks sequential apply,
+/// and checks every edited file byte for byte against the overlay's blobs.
+fn verify_corpus_flatten_i4(
+    store: &Store,
+    edit_set: &EditSet,
+    overlay: &slip_model::Overlay,
+) -> Result<()> {
+    let base = original_image(edit_set.plan, edit_set.transform);
+    let flat = slip_apply::flatten::flatten(&base, edit_set, 1, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: flatten failed: {e:?}")))?;
+    slip_apply::flatten::assert_i4(&base, edit_set, &flat, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: {e:?}")))?;
+    let flat_built = slip_apply::flatten::build_flat(&flat, &DiskFiles)
+        .map_err(|e| Failure::Input(format!("assert-flatten-i4: build_flat failed: {e:?}")))?;
+    let flat_blobs: BTreeMap<Digest, &[u8]> =
+        flat_built.blobs.iter().map(|(id, bytes)| (*id, bytes.as_slice())).collect();
+    let flat_by_path: BTreeMap<&[u8], &slip_model::overlay::OverlayFile> =
+        flat_built.overlay.files.iter().map(|f| (f.path.as_slice(), f)).collect();
+    let ov_by_path: BTreeMap<&[u8], &slip_model::overlay::OverlayFile> =
+        overlay.files.iter().map(|f| (f.path.as_slice(), f)).collect();
+    let mut all_paths: BTreeSet<&[u8]> = BTreeSet::new();
+    all_paths.extend(ov_by_path.keys().copied());
+    all_paths.extend(flat_by_path.keys().copied());
+    for path in all_paths {
+        let ov_bytes: Vec<u8> = match ov_by_path.get(path) {
+            Some(ov_file) => store
+                .read_blob(&ov_file.post.content)
+                .map_err(|e| commands::store_failure(store.root(), &e))?
+                .ok_or_else(|| {
+                    Failure::Input(format!(
+                        "assert-flatten-i4: overlay blob {} for {} missing from store",
+                        ov_file.post.content,
+                        String::from_utf8_lossy(path)
+                    ))
+                })?,
+            None => fs::read(std::ffi::OsStr::from_bytes(path)).map_err(|e| {
+                Failure::Input(format!(
+                    "assert-flatten-i4: read {}: {e}",
+                    String::from_utf8_lossy(path)
+                ))
+            })?,
+        };
+        let flat_bytes: Vec<u8> = match flat_by_path.get(path) {
+            Some(ff) => flat_blobs
+                .get(&ff.post.content)
+                .ok_or_else(|| {
+                    Failure::Input(format!(
+                        "assert-flatten-i4: flat blob {} missing for {}",
+                        ff.post.content,
+                        String::from_utf8_lossy(path)
+                    ))
+                })?
+                .to_vec(),
+            None => fs::read(std::ffi::OsStr::from_bytes(path)).map_err(|e| {
+                Failure::Input(format!(
+                    "assert-flatten-i4: read {}: {e}",
+                    String::from_utf8_lossy(path)
+                ))
+            })?,
+        };
+        if ov_bytes != flat_bytes {
+            let diff = ov_bytes
+                .iter()
+                .zip(&flat_bytes)
+                .position(|(a, b)| a != b)
+                .unwrap_or_else(|| ov_bytes.len().min(flat_bytes.len()));
+            return Err(Failure::Input(format!(
+                "assert-flatten-i4: I4 violated on {}: overlay len {}, flat len {}, first diff at byte {diff}",
+                String::from_utf8_lossy(path),
+                ov_bytes.len(),
+                flat_bytes.len()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Every reader of each listed file is in the final fold's frozen set.
@@ -2572,6 +2939,7 @@ fn run_plan_map(
     transform_id: Digest,
     sites_dir: &Path,
     (collect_judge, census, physical): (bool, bool, bool),
+    (pre, base_image): (bool, Option<Digest>),
     run_args: &crate::args::RunArgs,
     err: &mut dyn Write,
 ) -> Result<pool::Summary> {
@@ -2598,7 +2966,10 @@ fn run_plan_map(
         worker.args.push("--migrate-census".into());
     }
 
-    let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+    if pre {
+        worker.args.push("--migrate-pre".into());
+    }
+    let extra = JobExtra { transform: None, post: None, files: Some(files_id), base_image };
     let run = pool::run_with(
         store,
         plan_id,
@@ -3567,6 +3938,64 @@ fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn wp464_corpus_assertion_detects_a_different_overlay() {
+        use slip_model::overlay::{Content, OverlayFile};
+        let root = crate::case_scratch::Scratch::in_test_root_or_temp("m4-corpus")
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+        let file = root.join("a.cc");
+        fs::write(&file, b"abc").unwrap();
+        let id = content_digest(b"abc");
+        let mut set = original_image(id, id);
+        set.flat = None;
+        set.files.push(slip_model::FileRef {
+            path: file.as_os_str().as_bytes().to_vec(),
+            size: 3,
+            content: id,
+        });
+        set.edits.push(slip_model::editset::Edit {
+            file: 0,
+            lo: 1,
+            hi: 2,
+            pieces: vec![slip_model::edits::Piece::Literal(b"x".to_vec())],
+            subjects: Vec::new(),
+            tiers: slip_model::edits::tiers::T0,
+            macro_site: None,
+            notes: Vec::new(),
+            observers: 1,
+            votes: 1,
+            first: vec![id],
+        });
+        let bytes = Content { size: 3, content: id };
+        let mut overlay = slip_model::Overlay {
+            edits: id,
+            files: vec![OverlayFile {
+                path: file.as_os_str().as_bytes().to_vec(),
+                pre: bytes,
+                post: bytes,
+                spans: Vec::new(),
+            }],
+            spellings: Vec::new(),
+            heads: Vec::new(),
+            spelling_roles: Vec::new(),
+            residue: Vec::new(),
+        };
+        overlay.files[0].post.content = store.publish_blob(b"axc").unwrap();
+        verify_corpus_flatten_i4(&store, &set, &overlay).unwrap();
+        overlay.files[0].post.content = store.publish_blob(b"abc").unwrap();
+        let Err(Failure::Input(reason)) = verify_corpus_flatten_i4(&store, &set, &overlay) else {
+            panic!("different image passed I4");
+        };
+        assert!(
+            reason.contains("assert-flatten-i4: I4 violated")
+                && reason.contains("first diff at byte 1"),
+            "{reason}"
+        );
+    }
+
     fn track() -> UnitTrack {
         UnitTrack {
             observer: content_digest(b"observer"),
@@ -3690,6 +4119,7 @@ mod tests {
             insertions: SetInsertions::default(),
             pins: Vec::new(),
             residue: Vec::new(),
+            flat: None,
         };
         assert_eq!(
             unvouched_edit(&set, &explanation, std::slice::from_ref(&failed)),
