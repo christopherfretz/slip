@@ -23,7 +23,7 @@ use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId, LambdaId};
 use slip_kiln::kiln::ast::types::TypeView;
 use slip_kiln::kiln::parse::{ExprExtents, StmtExtents};
-use slip_kiln::kiln::source::FileId;
+use slip_kiln::kiln::source::{FileId, Loc};
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
 
@@ -254,9 +254,7 @@ fn is_pack(ast: &Ast, d: DeclId) -> bool {
 struct PackPositions(Vec<(FileId, u32, u32)>);
 
 impl PackPositions {
-    fn collect(input: &Input<'_>) -> Option<Self> {
-        let ast = input.ast;
-        let position = |loc| input.sm.offset_of(input.sm.expansion_loc(loc));
+    fn collect(ast: &Ast, position: impl Fn(Loc) -> Option<(FileId, u32)>) -> Option<Self> {
         let mut rows = Vec::new();
         // M1. Unnamed declarations also have a start.
         for d in ast.decls.ids().filter(|&d| is_pack(ast, d)) {
@@ -279,9 +277,10 @@ impl PackPositions {
         Some(Self(rows))
     }
 
-    fn pack_free(&self, file: FileId, lo: u32, hi: u32) -> bool {
-        let start = self.0.partition_point(|&(f, a, _)| (f, a) < (file, lo));
-        !self.0[start..]
+    fn pack_free(packs: Option<&Self>, file: FileId, lo: u32, hi: u32) -> bool {
+        let Some(Self(rows)) = packs else { return false };
+        let start = rows.partition_point(|&(f, a, _)| (f, a) < (file, lo));
+        !rows[start..]
             .iter()
             .take_while(|&&(f, a, _)| f == file && a < hi)
             .any(|&(_, _, b)| b <= hi)
@@ -346,7 +345,8 @@ pub fn site_sides(
         }
         (FlatUnits::from_written(written, image), wanted)
     });
-    let packs = PackPositions::collect(input);
+    let packs =
+        PackPositions::collect(input.ast, |loc| input.sm.offset_of(input.sm.expansion_loc(loc)));
     let mut ctx = TreeContext::new(input, tokens, &rules);
     keys.iter()
         .map(|&key| {
@@ -395,7 +395,7 @@ pub fn site_sides(
                             definition.base_offset.saturating_add(lo),
                             definition.base_offset.saturating_add(hi),
                         );
-                        if packs.as_ref().is_some_and(|p| p.pack_free(f, lo, hi)) {
+                        if PackPositions::pack_free(packs.as_ref(), f, lo, hi) {
                             Ok(())
                         } else {
                             Err(PlaceRefusal::Pack)
@@ -525,4 +525,42 @@ pub fn site_verdict(pre: &SiteSide, post: &SiteSide) -> Verdict {
         definition: Some(&post_def),
     };
     edit_verdict(&pre_side, &post_side)
+}
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+
+    use super::PackPositions;
+
+    // A valid parse normally supplies both positions. Withhold each in
+    // turn to exercise the fail-closed case independently for M1 and M2.
+    #[test]
+    fn wp291_an_unplaceable_declaration_or_name_blocks_every_definition() {
+        let source = "template<class... T> int f(int x) { return sizeof...(T); }";
+        let snippet = Snippet {
+            files: &[("main.cpp", source)],
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            assert_eq!(p.errors, 0);
+            let position = |loc| p.sm.offset_of(p.sm.expansion_loc(loc));
+            let all = PackPositions::collect(p.ast, position).expect("positioned pack");
+            let &[(file, decl, _), (_, name, end)] = all.0.as_slice() else {
+                panic!("expected one declaration and one reference, got {:?}", all.0);
+            };
+            assert!(PackPositions::pack_free(Some(&all), file, decl + 1, name));
+            assert!(!PackPositions::pack_free(Some(&all), file, decl, decl + 1));
+            assert!(!PackPositions::pack_free(Some(&all), file, name, end));
+            for missing in [decl, name, end] {
+                let partial = PackPositions::collect(p.ast, |loc| {
+                    position(loc).filter(|&(_, at)| at != missing)
+                });
+                assert!(!PackPositions::pack_free(partial.as_ref(), file, decl + 1, name));
+            }
+        })
+        .expect("parse");
+    }
 }

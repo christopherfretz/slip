@@ -2965,24 +2965,46 @@ accepted by Rule S when all five hold:
    whole, no hole) with its definition tree holed at the sites is
    `Aligned` on the flat sides of the same walk: no indeterminate unit,
    the derived units under it equal, nothing differs outside the holes.
-4. **The place** (`08` §9.2 "The place"), decided on each image from
-   Kiln's records alone: some expression has the site's exact written
-   extent; none of those, and no expression inside the site, is
-   instantiation-dependent or a pack; no expression enclosing the site
-   up to its full-expression (bounded by the body of the innermost
-   lambda that holds it) is instantiation-dependent or a pack
-   expansion, fold, `sizeof...` or pack index; no lambda that holds the
-   site is generic. Anywhere in the definition, even in a sibling of
-   the site, a lambda with a pack capture or parameter, a lambda in
-   a fold or expansion, or a pack used inside a lambda refuses the
-   definition. This includes an unused function parameter pack of an
-   enclosing template's types and an expansion in a type alone. Check
-   the lambda call operator's parameters and the declarations named by
-   written references as well as the expression kinds. A generic
-   sibling without a pack is allowed.
-   The definition's extent also holds no `sizeof...`
-   and no pack index expression (Kiln gives the instantiated forms of
-   those an extent that is only a prefix of the pattern's).
+4. **The place** (`08` §9.2 "The place"). On each image some expression
+   has the site's exact written extent. No such expression, expression
+   inside the site or enclosing expression up to the full-expression is
+   instantiation-dependent. The innermost lambda body containing the site
+   bounds that search. No generic lambda body holds the site.
+
+   For the specialisation, require **`pack_free(H)`** on each image.
+   H is the half-open hull of the cached bounds of the definition root's
+   children in its base file (parameter list, mem-initializers and body).
+   It includes the intervening text, including a trailing return type,
+   trailing requires-clause or `noexcept` specification. The root's own
+   declaration extent can also include the template head. The head and
+   anything else before the parameter list, including a leading return
+   type, are outside H. The holed definition has no child there. The
+   entity is compared whole, and a pack declared only in the template
+   head and never named in H performs no pack operation in H. The check
+   applies to the instantiated definition, not a direct holder's written
+   tree.
+
+   A declaration `d` is a pack if Kiln records a template parameter
+   with `pack` set or its declared type is `TypeView::PackExpansion`.
+   `pack_free(H)` requires both of the following.
+
+   - **M1.** No such declaration has its position in H. Use the start
+     of its own declaration extent, including for unnamed declarations,
+     or its declaration location when there is no extent row.
+   - **M2.** No written reference in H has such an entity. Use the
+     written range, mapping macro locations to their expansion point.
+     A point at the start of H is inside and one at the end is outside.
+
+   A pack declaration or reference that cannot be placed counts as
+   inside. A failure on either image gives `pack`, even if the same
+   comparison is unaligned. Only an aligned comparison can receive the
+   `consequence` label.
+
+   An expansion or fold names an unexpanded pack, and counting or
+   indexing a pack writes its name. A pack capture declares or names a
+   pack, and an implicit capture needs a use in the body. With M1 and M2
+   no pack operation in H can multiply a node or give several locals one
+   written place.
 5. **A specialisation on both sides** (`08` §9.2 "A specialisation on
    one side only"): D is such a unit on both images, and the observer
    has no derived key on one side only (`verify.derived.only_pre` and
@@ -3033,9 +3055,13 @@ instantiated nodes (`ExprExtents`, `StmtExtents`: a node of an
 instantiated body has the written extent of the pattern node it was
 made from, rebuilt or shared; Kiln `spec/ast.md` §21.2, pinned by
 `slip_kiln`'s `rule_s_rebuilt_lambda_body_keeps_the_pattern_written_extent`),
-Kiln's `is_instantiation_dependent` bit, its lambda records
-(`LambdaData::body`, `call_op`, `captures`), template parameter pack flags
-and expression kinds.
+Kiln's `is_instantiation_dependent` bit and its lambda records
+(`LambdaData::body` and `call_op`). For the pack check the reader trusts
+Kiln's declaration and written-reference tables under three assumptions.
+On a clean parse with no unrecorded references, every resolved written
+name has a row naming its entity (K1). The two facts in condition 4
+identify every pack (K2). Every written declaration, even an unnamed
+pack, has a position (K3).
 Slip pairs no instance node with a pattern node: each tree is searched
 by extent on its own. The edit set's places and the overlay's spans are
 read through `slip_model`'s checked decoders. The judge trusts the edit
@@ -4521,7 +4547,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
 | `verify.sites.accepted` | of a `mismatch`'s `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
-| `verify.sites.refused.<reason>` | the specialisations holding a declared site that Rule S did not accept, by reason: `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `pack_query`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
+| `verify.sites.refused.<reason>` | the specialisations holding a declared site that Rule S did not accept, by reason: `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |

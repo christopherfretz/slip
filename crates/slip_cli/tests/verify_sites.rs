@@ -273,15 +273,15 @@ fn rule_s_refuses_a_specialisation_on_one_side_only() {
     assert_eq!(d.refused.get("not_definition"), Some(&1), "{d:?}");
 }
 
-/// WP-291. The definition and the site have independent checks. Pin the
-/// latter directly too, even when the definition would also refuse.
+/// Only a generic lambda body blocks the site itself. A pack in the
+/// definition is checked separately, even outside the enclosing lambda.
 #[test]
-fn wp291_lambda_place_refuses_pack_captures_generic_parameters_and_folds() {
-    use slip_digest::tree::PlaceRefusal::{GenericLambda, Pack};
-    for (lambda, reason) in [
-        ("[ts...] { return foo(1, 2); }()", GenericLambda),
-        ("[](auto... v) { return foo(1, 2); }(ts...)", GenericLambda),
-        ("[&] { int r = foo(1, 2); return r + (0 + ... + int(ts)); }()", Pack),
+fn wp291_lambda_place_checks_genericity_independently_of_packs() {
+    use slip_digest::tree::PlaceRefusal::GenericLambda;
+    for (lambda, expected) in [
+        ("[ts...] { return foo(1, 2); }()", Ok(())),
+        ("[](auto... v) { return foo(1, 2); }(ts...)", Err(GenericLambda)),
+        ("[&] { int r = foo(1, 2); return r + (0 + ... + int(ts)); }()", Ok(())),
     ] {
         let source = format!(
             "int foo(int,int); template<class... T> int each(T... ts) {{ return {lambda}; }}
@@ -290,9 +290,29 @@ fn wp291_lambda_place_refuses_pack_captures_generic_parameters_and_folds() {
         parsed(&source, |input, tokens| {
             assert_eq!(
                 site_place(input, tokens, &site(&source, "foo(1, 2)")),
-                Err(reason),
+                expected,
                 "{lambda}"
             );
         });
+    }
+}
+
+/// Both images have the same template head. Exactly one names its pack
+/// in H, inside the declared edit. The site itself is dependent on that
+/// side too, so pin the definition's reason in both directions.
+#[test]
+fn wp291_checks_the_pack_guard_on_each_image() {
+    let with = "foo(0, sizeof...(T))";
+    let without = "foo(0,            1)";
+    let source = |call| {
+        format!(
+            "int foo(int,int); template<class... T> int each(int a) {{ return {call}; }}
+         int u() {{ return each<long>(2); }}"
+        )
+    };
+    for (from, to) in [(with, without), (without, with)] {
+        let d = decided(&source(from), from, &source(to), to);
+        assert!(d.accepted.is_empty(), "{from} -> {to}: {d:?}");
+        assert_eq!(d.refused.get("pack"), Some(&1), "{from} -> {to}: {d:?}");
     }
 }
