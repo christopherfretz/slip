@@ -337,6 +337,26 @@ mod tests {
     }
 
     #[test]
+    fn wp477_pending_span_with_two_movers_is_unattributed() {
+        use super::super::publication::tests::{golden_set, image};
+        let mut set = golden_set();
+        let overlay = image(&set);
+        let span = &overlay.files[0].spans[0];
+        let (lo, hi) = (span.post_lo, span.post_hi);
+        let [one, two] = [1, 2].map(|n| Digest([n; 32]));
+        let fold = fold_with_movers(&[one, two]);
+        let mut attribute = |subjects: &[Digest]| {
+            set.edits[0].subjects = subjects.to_vec();
+            let mut issue =
+                Issue::new("ownership_pending", Source::Pending { file: 0, lo, hi }, vec![]);
+            issue.attribute(&fold, &overlay, &set);
+            issue.entity
+        };
+        assert_eq!(attribute(&[one]), Some(one));
+        assert_eq!(attribute(&[one, two]), None, "two movers at one new pending span");
+    }
+
+    #[test]
     fn wp477_spelling_prefers_the_expected_mover_or_one_unambiguous_writer() {
         use super::super::publication::tests::{golden_set, image};
         let mut set = golden_set();

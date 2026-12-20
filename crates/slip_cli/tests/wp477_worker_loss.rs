@@ -1,6 +1,6 @@
-//! Re-exec this test as the real coordinator and workers. Only the chosen
-//! verify jobs exit before replying, on every attempt. No timing, signal or
-//! worker-failure switch in the shipped command is needed.
+//! Re-exec this test as the real driver and workers. Selected verify jobs
+//! exit before replying or return incomplete skipped-group evidence.
+//! The shipped command needs no worker-failure switch.
 #![forbid(unsafe_code)]
 
 #[path = "../../../tests/common/oracle.rs"]
@@ -19,6 +19,9 @@ use std::env;
 use std::fs;
 use std::process::ExitCode;
 
+const OWNED_MACRO: &str = "unsupported ownership/skipped-group-reads-owned-macro";
+const TAINTED: &str = "unsupported ownership/skipped-group-in-tainted-file";
+
 struct LosingWorker(VerifyTask, String);
 
 impl Task for LosingWorker {
@@ -33,7 +36,21 @@ impl Task for LosingWorker {
         if job.phase == Phase::Verify && lose {
             std::process::exit(1);
         }
-        self.0.run(job)
+        let mut shard = self.0.run(job)?;
+        if job.phase == Phase::Verify && witness && self.1.starts_with("pending_") {
+            // Keep the survey intact. The post shard originally has a
+            // matching group, so a missing guard would let it publish.
+            let pending = shard.ownership_pending.as_mut().unwrap();
+            assert_eq!(pending.causes, [OWNED_MACRO]);
+            assert!(shard.pending_sites.is_some());
+            match self.1.as_str() {
+                "pending_no_sites" => shard.pending_sites = None,
+                "pending_causes_differ" => pending.causes = vec![TAINTED.into()],
+                _ => {}
+            }
+            shard.validate().unwrap();
+        }
+        Ok(shard)
     }
 }
 
@@ -61,6 +78,9 @@ fn main() -> ExitCode {
         ("only_merge_witness", "witness", &[]),
         ("only_retry", "retry", &[]),
         ("judge", "witness", &["--judge-rounds", "4"]),
+        ("pending_control", "pending_control", &[]),
+        ("pending_no_sites", "pending_no_sites", &[]),
+        ("pending_causes_differ", "pending_causes_differ", &[]),
     ] {
         if args.iter().any(|a| a == "--list") {
             println!("{label}: test");
@@ -90,8 +110,13 @@ fn check(mode: &str, flags: &[&str]) {
     let offer = if flags.is_empty() { "" } else { OFFER };
     fs::write(src.join("m.cpp"),format!("namespace legacy {{ int hook(int x){{return x;}} }}\nnamespace legacy {{ int spare(){{return 0;}} }}\n{offer}")).unwrap();
     fs::write(src.join("b.cpp"), "int user2(){return 2;}\n").unwrap();
-    fs::write(src.join("c.cpp"), "#include \"dep/d.h\"\n").unwrap();
-    fs::write(src.join("dep/d.h"), "namespace acme { int hook(int); }\n").unwrap();
+    let (reader, dependency) = if mode.starts_with("pending_") {
+        ("#define Y_H 1\n#include \"dep/d.h\"\n", "#ifndef Y_H\n#include \"missing.h\"\n#endif\n")
+    } else {
+        ("#include \"dep/d.h\"\n", "namespace acme { int hook(int); }\n")
+    };
+    fs::write(src.join("c.cpp"), reader).unwrap();
+    fs::write(src.join("dep/d.h"), dependency).unwrap();
     let cc = oracle::oracle().as_command_word().display();
     let units = ["m.cpp", "b.cpp", "c.cpp"];
     let db = units.map(|file| {
@@ -128,6 +153,12 @@ fn check(mode: &str, flags: &[&str]) {
     let rounds = result.get("rounds").unwrap().as_array().unwrap();
     let gate = rounds.last().unwrap().get("publication").unwrap();
     let missing = gate.get("missing").unwrap().as_array().unwrap();
+    if mode.starts_with("pending_") {
+        assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+        assert!(missing.is_empty());
+        check_pending(mode, &result, &patch);
+        return;
+    }
     if mode == "control" {
         assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
         assert!(missing.is_empty());
@@ -159,6 +190,40 @@ fn check(mode: &str, flags: &[&str]) {
         assert_eq!(first.get("pins_added").unwrap().as_u64(), Some(1));
     }
     if !flags.is_empty() {
-        assert!(!result.get("judge_passes").unwrap().as_array().unwrap().is_empty());
+        // The partial comparison must not drive a fallback or another pass.
+        assert_eq!(rounds.len(), 1);
+        assert_eq!(result.get("m4.rq.judge.passes").unwrap().as_u64(), Some(1));
+        assert_eq!(result.get("judge_passes").unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(result.get("m4.rq.judge.unobserved").unwrap().as_u64(), Some(0));
     }
+}
+
+// WP-477, closed-world assumption for skipped groups. A section 44 row
+// needs matching section 52 evidence before the gate may carry it.
+fn check_pending(mode: &str, result: &Value, patch: &str) {
+    let stop = result.get("stop_reason").unwrap().as_str();
+    let carried = result.get("carried_pending").unwrap().as_array().unwrap();
+    let issues = result.get("refutations").unwrap().as_array().unwrap();
+    if mode == "pending_control" {
+        assert_eq!(stop, Some("refusal_free"));
+        assert_eq!(carried.len(), 1);
+        assert!(issues.is_empty());
+        assert!(patch.contains("+namespace acme { int spare"), "{patch}");
+        return;
+    }
+    assert_eq!(stop, Some("unattributed_ownership"), "{mode}");
+    assert!(carried.is_empty());
+    assert_eq!(result.get("carried_pending_count").unwrap().as_u64(), Some(0));
+    let [issue] = issues else { panic!("{issues:?}") };
+    assert_eq!(issue.get("cause").unwrap().as_str(), Some("ownership_pending"));
+    let place = issue.get("place").unwrap();
+    assert!(place.get("file").unwrap().as_str().unwrap().ends_with("/dep/d.h"));
+    assert_eq!(place.get("line").unwrap().as_u64(), Some(1));
+    assert_eq!(issue.get("entity"), Some(&Value::Null));
+    assert_eq!(issue.get("pin"), Some(&Value::Null));
+    let cause = if mode == "pending_no_sites" { OWNED_MACRO } else { TAINTED };
+    assert_eq!(issue.get("causes").unwrap().as_array().unwrap(), [Value::Str(cause.into())]);
+    assert_eq!(result.get("pins_added").unwrap().as_u64(), Some(0));
+    assert_eq!(result.get("overlay"), Some(&Value::Null));
+    assert!(patch.is_empty(), "{patch}");
 }
