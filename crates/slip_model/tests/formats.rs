@@ -13,7 +13,7 @@ use slip_model::json::{self, Value};
 use slip_model::wire::{Decoder, Encoder, ErrorKind};
 use slip_model::{
     Command, Configuration, Counter, Digest, End, EnvVar, Excluded, FileRef, Job, Language,
-    Observer, Origin, Outcome, Phase, Plan, Reason, Run, RunRecord, Shard, Status,
+    Observer, Origin, Outcome, Phase, Plan, Reason, Run, RunRecord, Shard, Status, VerifyWork,
 };
 
 // ---------------------------------------------------------------------------
@@ -365,7 +365,7 @@ fn raw_shard(s: &Shard) -> Vec<u8> {
     sealed(*b"SHRD", &raw_shard_sections(s))
 }
 
-fn raw_run(r: &RunRecord) -> Vec<u8> {
+fn raw_run_sections(r: &RunRecord) -> Vec<(u64, Vec<u8>)> {
     let x = &r.run;
     let mut s1 = Encoder::new();
     s1.str(&x.tool_slip)
@@ -389,7 +389,11 @@ fn raw_run(r: &RunRecord) -> Vec<u8> {
         };
         s2.uv(j.queued_ns).uv(j.wall_ns).uv(j.cpu_ns).uv(j.peak_rss).uv(j.estimate);
     }
-    sealed(*b"RUNR", &[(1, s1.into_bytes()), (2, s2.into_bytes())])
+    vec![(1, s1.into_bytes()), (2, s2.into_bytes())]
+}
+
+fn raw_run(r: &RunRecord) -> Vec<u8> {
+    sealed(*b"RUNR", &raw_run_sections(r))
 }
 
 fn malformed_at(result: Result<impl std::fmt::Debug, slip_model::wire::Error>) -> usize {
@@ -834,6 +838,71 @@ fn run_record_round_trips() {
             RunRecord::from_json,
         );
     }
+}
+
+// §9: section 64 is positional even when the same observer was retried.
+#[test]
+fn verify_work_tracks_attempts_and_preserves_old_records() {
+    let mut r = sample_run();
+    r.run.phase = Phase::Verify;
+    assert_eq!(r.to_bytes(), raw_run(&r));
+    assert!(r.to_json().get("sections").unwrap().get("verify").is_none());
+    assert_eq!(RunRecord::from_bytes(&raw_run(&r)).unwrap(), r);
+
+    let mut retry = r.jobs[0].clone();
+    retry.observer = r.jobs[1].observer;
+    retry.attempt = 3;
+    retry.verify = Some(VerifyWork { frontend_runs: 1, pre_cached: true });
+    r.jobs.push(retry);
+    r.jobs[0].verify = Some(VerifyWork { frontend_runs: 300, pre_cached: false });
+    let mut sections = raw_run_sections(&r);
+    sections.push((64, hex(&["03 01 ac 02 00 00 01 01 01"])));
+    assert_eq!(r.to_bytes(), sealed(*b"RUNR", &sections));
+    let json = r.to_json();
+    assert_eq!(
+        json.get("sections").unwrap().get("verify").unwrap(),
+        &parse(
+            r#"[{"frontend_runs":300,"pre_cached":false},null,{"frontend_runs":1,"pre_cached":true}]"#
+        )
+    );
+    round_trip_binary_and_json(
+        &r,
+        RunRecord::to_bytes,
+        RunRecord::from_bytes,
+        RunRecord::to_json,
+        RunRecord::from_json,
+    );
+}
+
+// §9: no all-absent section, wrong length or attribution to an incomplete
+// attempt, a missing shard or the wrong phase. Measured zero is distinct.
+#[test]
+fn verify_work_rejects_misplaced_or_noncanonical_rows() {
+    let mut r = sample_run();
+    r.run.phase = Phase::Verify;
+    let malformed = |r: &RunRecord, payload: &[u8], rows: &str| {
+        let mut sections = raw_run_sections(r);
+        sections.push((64, payload.to_vec()));
+        malformed_at(RunRecord::from_bytes(&sealed(*b"RUNR", &sections)));
+        let mut json = r.to_json();
+        members(&mut json, &["sections"]).push(("verify".into(), parse(rows)));
+        assert!(RunRecord::from_json(&json).is_err(), "{rows}");
+    };
+    let zero = r#"[{"frontend_runs":0,"pre_cached":false},null]"#;
+    malformed(&r, &[1, 0], "[null]");
+    malformed(&r, &[2, 0, 0], "[null,null]");
+    malformed(&r, &[2, 0, 1, 0, 0], r#"[null,{"frontend_runs":0,"pre_cached":false}]"#);
+    malformed(&r, &[2, 1, 0, 2, 0], r#"[{"frontend_runs":0,"pre_cached":2},null]"#);
+    r.jobs[0].verify = Some(VerifyWork::default());
+    assert_eq!(RunRecord::from_bytes(&r.to_bytes()).unwrap(), r);
+    r.jobs[0].shard = None;
+    assert!(r.validate().is_err());
+    r.jobs[0].verify = None;
+    malformed(&r, &[2, 1, 0, 0, 0], zero);
+    let mut map = sample_run();
+    malformed(&map, &[2, 1, 0, 0, 0], zero);
+    map.jobs[0].verify = Some(VerifyWork::default());
+    assert!(map.validate().is_err());
 }
 
 // spec/model.md §10: the JSON forms of uv (2^53 boundary), bytes (UTF-8 or
