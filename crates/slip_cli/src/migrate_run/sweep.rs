@@ -20,6 +20,8 @@ use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
+mod withdraw;
+
 use super::blame;
 use super::judge::{Basis, Counts, Driver, Pass, Winner};
 use super::judge_sites::{self, Offers};
@@ -152,6 +154,8 @@ pub(super) struct ResultOfPass {
     pub report: Value,
     pub explain: String,
     pub gate: Option<publication::Verdict>,
+    pub frozen: Vec<slip_reduce::fold::FrozenObserver>,
+    pub withdrawn: BTreeSet<Digest>,
 }
 
 /// A different diagnostic for the same spelling is not a new choice.
@@ -192,6 +196,7 @@ pub(super) struct Projection {
     survey: blame::Survey,
     blame: Vec<Value>,
     trials: Trials,
+    withdrawal: withdraw::Withdrawal,
     stringized: BTreeSet<Site>,
     contested: BTreeSet<Site>,
     evidence: Vec<Value>,
@@ -395,6 +400,7 @@ impl Projection {
             ("pins", Value::Array(self.evidence.clone())),
             ("blame", Value::Array(self.blame.clone())),
             ("repairs", Value::Array(self.trials.records.clone())),
+            ("withdrawal", self.withdrawal.json()),
             ("step_back_rounds", json_u64(self.steps)),
             ("counts", map_to_json(&counts)),
             ("sites", Value::Array(rows)),
@@ -428,7 +434,10 @@ impl Projection {
         let mut terminal = None;
         let mut progress = Progress::default();
         // The terminal reset gets a confirmation, never another choice.
-        for pass in 0..=budget {
+        loop {
+            let pass = counts.passes.len() as u64;
+            let recheck = self.withdrawal.active();
+            let choosing = pass < budget && !recheck;
             if !complete {
                 break;
             }
@@ -494,10 +503,15 @@ impl Projection {
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
             let created = self.trials.created(&set);
-            let declared = declare(if unchanged { &movers } else { &self.pins }, &created)?;
+            let stays = self.pins.union(&self.withdrawal.entities).copied().collect();
+            let declared = declare(if unchanged { &movers } else { &stays }, &created)?;
             let declared_id =
                 basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
-            let round = if pass == budget {
+            let round = if recheck {
+                let round = driver.take_gate_round()?;
+                self.withdrawal.rechecks.push(round);
+                round
+            } else if pass == budget {
                 let round = driver.take_gate_round()?;
                 terminal = Some(round);
                 round
@@ -552,8 +566,8 @@ impl Projection {
                 });
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             let fresh = progress.observe(&self.ladders, &blame, &verdict);
-            gate = Some(verdict);
-            if pass < budget {
+            let decision = gate.insert(verdict);
+            if choosing {
                 record(&mut counts, &checked, round, cpu, overlay_id, &blame);
             }
             if clean {
@@ -571,20 +585,25 @@ impl Projection {
             // A failed trial is a new refutation even when the judge
             // attributes it to the same original spelling. A terminal
             // verification never changes the image or adopts more pins.
-            let withdrew = pass < budget
-                && self.trials.rejected_trials(&mut self.ladders, &mut blame.failures);
-            if pass == budget || !(fresh || withdrew) {
+            let withdrew =
+                choosing && self.trials.rejected_trials(&mut self.ladders, &mut blame.failures);
+            if choosing && (fresh || withdrew) {
+                let unit_change = self.repair_units(&blame.units, round, context, &movers);
+                let changed =
+                    self.step(&blame.failures, round, pass + 1 >= budget, &movers, Some(context));
+                self.steps += u64::from((unit_change || withdrew) && !changed);
+                if blame.retry(changed || unit_change || withdrew) {
+                    continue;
+                }
+            } else {
                 for (at, &why) in &blame.failures {
                     let number = self.ladders.sites[at].number();
                     self.history.entry(at.clone()).or_default().push((round, number, why));
                 }
-                break;
             }
-            let unit_change = self.repair_units(&blame.units, round, context, &movers);
-            let changed =
-                self.step(&blame.failures, round, pass + 1 >= budget, &movers, Some(context));
-            self.steps += u64::from((unit_change || withdrew) && !changed);
-            if !blame.retry(changed || unit_change || withdrew) {
+            // The default publication gate may freeze a reader. A subset
+            // never inherits the old verdict, even in unshared files.
+            if !self.withdraw(basis.tracks, decision, context.table, &movers, basis.round) {
                 break;
             }
         }
@@ -601,6 +620,8 @@ impl Projection {
             counts,
             report,
             pins: self.pins,
+            withdrawn: std::mem::take(&mut self.withdrawal.entities),
+            frozen: self.withdrawal.frozen(),
             explain: self.explain,
             gate,
         })
@@ -712,13 +733,15 @@ fn original(
 pub(super) fn record_sides(
     fold: &mut slip_reduce::fold::FoldOutput,
     pins: &BTreeSet<Digest>,
+    withdrawn: &BTreeSet<Digest>,
     moved: bool,
     identity: bool,
     pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
 ) {
     for &key in &fold.mover_units {
         let pinned = pins.contains(&key);
-        if moved && !pinned {
+        let frozen = withdrawn.contains(&key);
+        if moved && !pinned && !frozen {
             continue;
         }
         if pinned {
@@ -728,9 +751,15 @@ pub(super) fn record_sides(
         fold.stay_why.push(slip_reduce::fold::StayWhy {
             key,
             name: String::new(),
-            rule: pinned.then_some(slip_model::migrate::StayReason::S6Pin),
+            rule: if frozen {
+                Some(slip_model::migrate::StayReason::S8Frozen)
+            } else {
+                pinned.then_some(slip_model::migrate::StayReason::S6Pin)
+            },
             arm: if pinned {
                 "pin"
+            } else if frozen {
+                "verify_rejected"
             } else if identity {
                 "base"
             } else {
@@ -744,7 +773,7 @@ pub(super) fn record_sides(
     }
     fold.stayer_units.sort_unstable();
     fold.stay_why.sort_unstable_by_key(|w| w.key);
-    fold.mover_units.retain(|key| moved && !pins.contains(key));
+    fold.mover_units.retain(|key| moved && !pins.contains(key) && !withdrawn.contains(key));
     if let Some(table) = &fold.physical {
         fold.adl_reach_lost = table.reach_lost(&|key| fold.mover_units.binary_search(key).is_err());
     }
