@@ -1,0 +1,292 @@
+//! A pin discovered by the judge must produce the same plan as a policy
+//! stay known before the first map. Use identical paths but fresh stores.
+use super::*;
+use slip_model::editset::{Basis, basis_id};
+use slip_model::formats::content_id;
+use slip_model::verdict::VerdictKind;
+use slip_model::{EditSet, Plan, Shard};
+use std::collections::BTreeMap;
+
+struct Image {
+    summary: Value,
+    edits: EditSet,
+    overlay: Overlay,
+    tiers: BTreeMap<Digest, (VerdictKind, bool)>,
+    patch: String,
+}
+
+fn id(row: &Value, field: &str) -> Digest {
+    Digest::from_hex(get_str(row, field).unwrap()).unwrap()
+}
+
+fn read(store: &Store, object: Object, digest: Digest) -> Vec<u8> {
+    let raw = store.read_object(object, &digest).unwrap().unwrap();
+    assert_eq!(content_id(&raw).unwrap(), digest);
+    raw
+}
+
+fn verify_shard(store: &Store, plan: Digest, observer: Digest, pass: &Value) -> Shard {
+    let round = get_u64(pass, "verify_round").unwrap();
+    let bytes = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
+    let shard = Shard::from_bytes(&bytes).unwrap();
+    assert_eq!((shard.observer, shard.round, shard.phase), (observer, round, Phase::Verify));
+    assert_eq!(shard.binding.as_ref().unwrap().overlay, Some(id(pass, "overlay")));
+    shard
+}
+
+fn capture(root: &Path, summary: Value) -> Image {
+    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+    let plan_id = id(&summary, "plan");
+    let raw = store.read_plan(&plan_id).unwrap().unwrap();
+    assert_eq!(content_id(&raw).unwrap(), plan_id);
+    let plan = Plan::from_bytes(&raw).unwrap();
+    let ladder = report(&summary);
+    let round = &rows(&summary, "rounds")[0];
+    let last = rows(ladder, "blame").last().unwrap();
+    let gate = round.get("publication").unwrap();
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
+    assert_eq!(gate.get("verify_round"), last.get("verify_round"));
+    assert_eq!(summary.get("overlay"), last.get("overlay"));
+    assert!(rows(gate, "rejected").is_empty());
+    assert!(rows(gate, "no_pre_image").is_empty());
+    assert!(rows(last, "no_verdict").is_empty());
+    assert!(rows(last, "refutations").is_empty());
+    let overlay =
+        Overlay::from_bytes(&read(&store, Object::Overlay, id(&summary, "overlay"))).unwrap();
+    assert_eq!(overlay.edits, id(round, "edit_set_id"));
+    let edits = EditSet::from_bytes(&read(&store, Object::EditSet, overlay.edits)).unwrap();
+    assert_eq!(edits.plan, plan_id);
+    assert_eq!(Some(edits.round), get_u64(round, "round"));
+    let basis = fs::read(root.join(format!("store/basis.{}", edits.round))).unwrap();
+    assert_eq!(content_digest(&basis), id(round, "basis_id"));
+    for file in &overlay.files {
+        if file.post != file.pre {
+            let blob = store.read_blob(&file.post.content).unwrap().unwrap();
+            assert_eq!(content_digest(&blob), file.post.content);
+            assert_eq!(blob.len() as u64, file.post.size);
+        }
+    }
+    // The map shard id comes from its validated container. Rebuild the
+    // basis in plan order, using the published edit set's own map round.
+    let mut map = Vec::new();
+    let mut tiers = BTreeMap::new();
+    for observer in &plan.observers {
+        let observer = observer.id;
+        let raw = store.read_shard(&plan_id, Phase::Map, edits.round, &observer).unwrap().unwrap();
+        let shard = Shard::from_bytes(&raw).unwrap();
+        assert_eq!((shard.observer, shard.round, shard.phase), (observer, edits.round, Phase::Map));
+        map.push(Basis { observer, shard: Some(content_id(&raw).unwrap()) });
+        let shard = verify_shard(&store, plan_id, observer, last);
+        let tier = (shard.verdict.unwrap().kind, shard.by_outcome.is_some());
+        assert!(tiers.insert(observer, tier).is_none());
+    }
+    assert_eq!(edits.basis, basis_id(&map));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    let tus = rows(&summary, "units")
+        .iter()
+        .map(|u| Path::new(get_str(u, "main_path").unwrap()).file_name().unwrap().to_str().unwrap())
+        .collect::<Vec<_>>();
+    wp343_compile_image("wp489", &root.join("src"), &root.join("vfs.json"), &tus, &patch);
+    Image { summary, edits, overlay, tiers, patch }
+}
+
+// Only provenance changes. Compare every field of both decoded containers,
+// including groups, placements, spelling obligations and all set-level records.
+fn same_edits(after: &EditSet, before: &EditSet) -> bool {
+    let mut normalized = after.clone();
+    normalized.round = before.round;
+    normalized.basis = before.basis;
+    normalized == *before
+}
+
+fn compare(after: &Image, before: &Image) {
+    assert_eq!(after.patch, before.patch);
+    assert_eq!(after.summary.get("sides"), before.summary.get("sides"));
+    assert_eq!(after.tiers, before.tiers);
+    assert!(
+        after
+            .tiers
+            .values()
+            .all(|t| matches!(t, (VerdictKind::Verified, false) | (VerdictKind::Mismatch, true)))
+    );
+    assert!(same_edits(&after.edits, &before.edits), "{:#?}\nvs\n{:#?}", after.edits, before.edits);
+    let mut normalized = after.overlay.clone();
+    normalized.edits = before.overlay.edits;
+    assert_eq!(normalized, before.overlay);
+    assert_eq!(content_id(&normalized.to_bytes()).unwrap(), id(&before.summary, "overlay"));
+}
+
+fn pair(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    holds: &str,
+) -> Image {
+    let run = |policy: &str| {
+        let summary = run_with_options(root, limit, source, policy, files, &["--site-ladders"]);
+        capture(root, summary)
+    };
+    let after = run(policy);
+    fs::rename(root.join("store"), root.join("after")).unwrap();
+    let before = run(&format!("{policy}{holds}"));
+    compare(&after, &before);
+    assert!(rows(report(&before.summary), "pins").is_empty());
+    assert!(rows(report(&before.summary), "replans").is_empty());
+    assert_eq!(before.edits.round, 1);
+    let ladder = report(&after.summary);
+    let history = rows(ladder, "replans");
+    assert!(!history.is_empty());
+    assert_eq!(after.edits.round, 1 + history.len() as u64);
+    for (i, step) in history.iter().enumerate() {
+        let round = i as u64 + 1;
+        assert_eq!(get_u64(step, "map_round"), Some(round));
+        let bytes = fs::read(root.join(format!("after/basis.{round}"))).unwrap();
+        assert_eq!(content_digest(&bytes), id(step, "basis_id"));
+        let mut pins = rows(ladder, "pins")
+            .iter()
+            .filter(|p| p.get("verify_round") == step.get("verify_round"))
+            .map(|p| get_str(p, "key").unwrap())
+            .collect::<Vec<_>>();
+        pins.sort_unstable();
+        assert!(!pins.is_empty());
+        assert_eq!(
+            rows(step, "pins"),
+            pins.into_iter().map(|p| Value::Str(p.into())).collect::<Vec<_>>()
+        );
+    }
+    after
+}
+
+const PICK: &str = "stay legacy::pick\n";
+const SCALAR: &str = "stay legacy::yaml::ScalarTraits\n";
+
+#[test]
+fn wp489_nomination_reader_gets_both_directive_edits() {
+    let root = test_root("wp489-nomination");
+    let source = TRAITS_MEMBER.replace(
+        "output(bool) {}\n",
+        "output(bool) {}\nnamespace legacy { int spare() { return 42; } }\n",
+    );
+    let after = pair(&root, "10", &source, &[("traits.h", TRAITS_HEADER)], PICK, SCALAR);
+    let gate = rows(&after.summary, "rounds")[0].get("publication").unwrap();
+    assert_eq!(get_u64(gate, "nomination_only"), Some(0));
+    assert_eq!(get_u64(gate, "unverified"), Some(0));
+    assert!(rows(&rows(&after.summary, "units")[0], "final_refusal_reasons").is_empty());
+    assert!(
+        after.patch.contains("+using namespace legacy; namespace acme { } using namespace ::acme;")
+    );
+    assert!(after.patch.contains("+using namespace ::legacy::yaml;"));
+    assert!(after.patch.contains("+namespace acme { int spare()"));
+}
+
+#[test]
+fn wp489_member_and_mover_in_different_readers() {
+    let root = test_root("wp489-member");
+    let files = [
+        ("traits.h", TRAITS_HEADER),
+        ("spare.cpp", "namespace legacy { int spare() { return 42; } }\n"),
+    ];
+    let after = pair(&root, "10", TRAITS_MEMBER, &files, PICK, SCALAR);
+    assert_eq!(after.tiers.len(), 2);
+    assert!(after.patch.contains("+++ m.cpp"));
+    assert!(after.patch.contains("+++ spare.cpp"));
+}
+
+#[test]
+fn wp489_macro_opens_namespace_and_specializes() {
+    let root = test_root("wp489-macro");
+    let after = pair(
+        &root,
+        "10",
+        MACRO_SPECIALIZATION,
+        &[],
+        PICK,
+        "stay legacy::yaml::SequenceElementTraits\n",
+    );
+    assert_eq!(rows(report(&after.summary), "pins").len(), 4);
+}
+
+#[test]
+fn wp489_stringized_pin_replans_the_whole_edit_set() {
+    let root = test_root("wp489-stringized");
+    let source = r"namespace legacy { int f() { return 0; } }
+#define XX(x) (#x, x)
+int main() { return XX(legacy::f()); }
+namespace legacy { struct S {}; int other(S) { return 1; } }
+";
+    let after = pair(&root, "10", source, &[], "", "stay legacy::f\n");
+    // Same text and same edited spans, but losing even one kept record
+    // must fail the oracle.
+    let mut missing = after.edits.clone();
+    missing.kept.pop().unwrap();
+    assert!(!same_edits(&missing, &after.edits));
+}
+
+#[test]
+fn wp489_second_step_back_replans_at_the_judge_ceiling() {
+    let root = test_root("wp489-second");
+    let source = r"#define XX(x) (#x, x)
+namespace legacy { int b() { return 2; } }
+namespace legacy { int a() { return XX(b()); } }
+int main() { return XX(legacy::a()); }
+namespace legacy { int spare() { return 42; } }
+";
+    let after = pair(&root, "2", source, &[], "", "stay legacy::a\nstay legacy::b\n");
+    let ladder = report(&after.summary);
+    let [a, b, terminal] = rows(ladder, "blame") else { panic!("{ladder:?}") };
+    let [first, second] = rows(ladder, "replans") else { panic!("{ladder:?}") };
+    assert_eq!(get_u64(ladder, "judge_rounds"), Some(2));
+    assert_eq!(first.get("verify_round"), a.get("verify_round"));
+    assert_eq!(second.get("verify_round"), b.get("verify_round"));
+    assert_eq!(terminal.get("verify_round"), ladder.get("terminal_verify_round"));
+    assert_ne!(first.get("pins"), second.get("pins"));
+    let pins = rows(ladder, "pins");
+    assert_eq!(pins.len(), 2);
+    for (step, token) in [(first, "legacy::a"), (second, "b());")] {
+        let lo = source.find(token).unwrap() as u64;
+        let pin = pins.iter().find(|p| get_u64(p, "lo") == Some(lo)).unwrap();
+        assert_eq!(pin.get("verify_round"), step.get("verify_round"));
+        assert_eq!(get_u64(pin, "rung"), Some(0));
+    }
+    assert_eq!(after.edits.round, 3);
+}
+
+#[test]
+fn wp489_step_back_invalidates_an_accepted_call_in_another_file() {
+    let root = test_root("wp489-earlier");
+    let source = r#"#include "shared.h"
+#define XX(x) (#x, x)
+int main() { return XX(legacy::a()); }
+namespace legacy { int spare() { return 42; } }
+"#;
+    let files = [
+        (
+            "shared.h",
+            "namespace legacy { inline int b() { return 2; } }
+namespace legacy { inline int a() { return b(); } }
+",
+        ),
+        ("two.cpp", "#include \"shared.h\"\nint second() { return legacy::a(); }\n"),
+    ];
+    let after = pair(&root, "10", source, &files, "", "stay legacy::a\n");
+    let store = Store::open(&root.join("after"), Access::Shared).unwrap();
+    let summary = &after.summary;
+    let [trial, last] = rows(report(summary), "blame") else { panic!("{summary:?}") };
+    let other = rows(summary, "units")
+        .iter()
+        .find(|u| get_str(u, "main_path").unwrap().ends_with("/two.cpp"))
+        .unwrap();
+    let old = verify_shard(&store, id(summary, "plan"), id(other, "observer"), trial);
+    assert_eq!(old.verdict.unwrap().kind, VerdictKind::Verified);
+    let overlay =
+        Overlay::from_bytes(&read(&store, Object::Overlay, id(trial, "overlay"))).unwrap();
+    let header = overlay.files.iter().find(|f| f.path.ends_with(b"/shared.h")).unwrap();
+    let old = String::from_utf8(store.read_blob(&header.post.content).unwrap().unwrap()).unwrap();
+    assert!(old.contains("namespace acme { inline int a() { return b(); } }"), "{old}");
+    assert_ne!(trial.get("overlay"), last.get("overlay"));
+    assert!(after.patch.contains("+namespace legacy { inline int a() { return ::acme::b(); } }"));
+    assert_eq!(rows(report(summary), "pins").len(), 1);
+}

@@ -999,9 +999,14 @@ fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
     assert_eq!(get_u64(gate, "unverified"), Some(0));
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
+    assert!(
+        patch.contains("+using namespace legacy; namespace acme { } using namespace ::acme;"),
+        "{patch}"
+    );
+    assert!(patch.contains("+using namespace ::legacy::yaml;"), "{patch}");
     assert_eq!(
         patch.lines().filter(|s| s.starts_with("+++")).collect::<Vec<_>>(),
-        ["+++ spare.cpp"],
+        ["+++ m.cpp", "+++ spare.cpp"],
         "{patch}"
     );
     wp343_compile_image(
@@ -1013,109 +1018,10 @@ fn wp465_out_of_line_member_holds_the_partial_from_its_header() {
     );
 }
 
-#[test]
-fn wp465_in_place_repair_reports_the_unverified_directive_reader() {
-    // This time the reader of the unqualified member also writes spare.
-    // The repair leaves its directives in place. A clear nomination can
-    // permit publication but cannot turn a mismatch into verification.
-    let source = TRAITS_MEMBER.replace(
-        "output(bool) {}\n",
-        "output(bool) {}\nnamespace legacy { int spare() { return 42; } }\n",
-    );
-    let root = test_root("wp465-directive-reader");
-    let summary = run_with_options(
-        &root,
-        "10",
-        &source,
-        "stay legacy::pick\n",
-        &[("traits.h", TRAITS_HEADER)],
-        &["--site-ladders"],
-    );
-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
-    let [reader] = rows(&summary, "units") else { panic!("{summary:?}") };
-    assert_eq!(reader.get("edited"), Some(&Value::Bool(true)));
-    assert_eq!(
-        rows(reader, "final_refusal_reasons"),
-        ["declarator_placement_unknown", "directive_visibility_unknown", "rq_unemitted"]
-            .map(|reason| Value::Str(reason.into()))
-    );
-    let ladder = report(&summary);
-    let [before, after] = rows(ladder, "blame") else { panic!("{ladder:?}") };
-    let gate = rows(&summary, "rounds")[0].get("publication").unwrap();
-    assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
-    assert_eq!(get_u64(gate, "unverified"), Some(1));
-    assert_eq!(get_u64(gate, "nomination_only"), Some(1));
-    assert!(rows(gate, "rejected").is_empty());
-    assert!(rows(gate, "no_pre_image").is_empty());
-    assert!(rows(after, "no_verdict").is_empty());
-    assert!(rows(after, "refutations").is_empty());
-    assert_ne!(before.get("verify_round"), after.get("verify_round"));
-    assert_ne!(before.get("overlay"), after.get("overlay"));
-    assert_eq!(gate.get("verify_round"), after.get("verify_round"));
-    assert_eq!(summary.get("overlay"), after.get("overlay"));
+#[path = "wp489_stepback.rs"]
+mod wp489_stepback;
 
-    let digest = |object, key| Digest::from_hex(get_str(object, key).unwrap()).unwrap();
-    let plan = digest(&summary, "plan");
-    let observer = digest(reader, "observer");
-    let round = get_u64(gate, "verify_round").unwrap();
-    let store = Store::open(&root.join("store"), Access::Shared).unwrap();
-    let bytes = store.read_shard(&plan, Phase::Verify, round, &observer).unwrap().unwrap();
-    let shard = slip_model::Shard::from_bytes(&bytes).unwrap();
-    assert_eq!(shard.observer, observer);
-    assert_eq!(shard.round, round);
-    assert_eq!(shard.binding.unwrap().overlay, Some(digest(&summary, "overlay")));
-    assert_eq!(shard.verdict.unwrap().kind, slip_model::verdict::VerdictKind::Mismatch);
-    assert!(shard.by_outcome.is_none());
-
-    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
-    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
-    assert!(!patch.contains("+using namespace"), "{patch}");
-    assert!(!patch.contains("-using namespace"), "{patch}");
-    wp343_compile_image(
-        "wp465-directive",
-        &root.join("src"),
-        &root.join("vfs.json"),
-        &["m.cpp"],
-        &patch,
-    );
-
-    // Pre-pinning the primary lets planning rewrite both directives.
-    let twin = test_root("wp465-directive-pre-pinned");
-    let pinned = run_with_options(
-        &twin,
-        "10",
-        &source,
-        "stay legacy::pick\nstay legacy::yaml::ScalarTraits\n",
-        &[("traits.h", TRAITS_HEADER)],
-        &["--site-ladders"],
-    );
-    let gate = rows(&pinned, "rounds")[0].get("publication").unwrap();
-    assert_eq!(get_u64(gate, "unverified"), Some(0));
-    assert_eq!(get_u64(gate, "nomination_only"), Some(0));
-    assert!(rows(gate, "rejected").is_empty());
-    let patch = fs::read_to_string(twin.join("final.patch")).unwrap();
-    assert!(
-        patch.contains("+using namespace legacy; namespace acme { } using namespace ::acme;"),
-        "{patch}"
-    );
-    assert!(patch.contains("+using namespace ::legacy::yaml;"), "{patch}");
-    assert!(patch.contains("+namespace acme { int spare()"), "{patch}");
-    wp343_compile_image(
-        "wp465-directive-pre-pinned",
-        &twin.join("src"),
-        &twin.join("vfs.json"),
-        &["m.cpp"],
-        &patch,
-    );
-}
-
-#[test]
-fn wp465_macro_opens_namespace_and_specializes_the_pinned_primary() {
-    // The macro body stays in legacy::yaml. Its unedited specialization
-    // names the moved primary, while a partial and a full specialization
-    // have independently writable namespace openings.
-    let root = test_root("wp465-macro-specialization");
-    let source = r"namespace legacy { namespace yaml { template<class T> struct SequenceElementTraits; } }
+const MACRO_SPECIALIZATION: &str = r"namespace legacy { namespace yaml { template<class T> struct SequenceElementTraits; } }
 namespace legacy { namespace yaml { template<class T> struct SequenceElementTraits<T*> {}; } }
 namespace legacy { namespace yaml { template<> struct SequenceElementTraits<int> {}; } }
 #define IS_SEQUENCE(TYPE) namespace legacy { namespace yaml { template<> struct SequenceElementTraits<TYPE> {}; } }
@@ -1128,6 +1034,14 @@ int pick(int t) { return t; }
 }
 template<class T> int call(T t) { return legacy::pick(t); }
 ";
+
+#[test]
+fn wp465_macro_opens_namespace_and_specializes_the_pinned_primary() {
+    // The macro body stays in legacy::yaml. Its unedited specialization
+    // names the moved primary, while a partial and a full specialization
+    // have independently writable namespace openings.
+    let root = test_root("wp465-macro-specialization");
+    let source = MACRO_SPECIALIZATION;
     let summary =
         run_with_options(&root, "10", source, "stay legacy::pick\n", &[], &["--site-ladders"]);
     let ladder = report(&summary);
