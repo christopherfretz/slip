@@ -89,6 +89,7 @@ fn make_set(
         },
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     set.validate().unwrap_or_else(|e| panic!("invalid set: {e}"));
     let id = formats::content_id(&set.to_bytes()).unwrap();
@@ -1049,6 +1050,7 @@ fn inner_copy_of_unrelated_edit_suppresses_travel() {
             },
             pins: Vec::new(),
             residue: Vec::new(),
+            flat: None,
         };
         if set.validate().is_err() || plan(&set).is_err() {
             continue;
@@ -1733,6 +1735,7 @@ fn make_multi_set(
         },
         pins: Vec::new(),
         residue: Vec::new(),
+        flat: None,
     };
     set.validate().unwrap_or_else(|e| panic!("invalid multi-file set: {e}"));
     let id = formats::content_id(&set.to_bytes()).unwrap();

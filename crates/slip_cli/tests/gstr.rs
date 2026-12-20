@@ -161,6 +161,7 @@ impl Fx {
             transform: None,
             post,
             files: None,
+            base_image: None,
         }
     }
 
@@ -320,6 +321,7 @@ impl Fx {
             insertions: SetInsertions::default(),
             pins: Vec::new(),
             residue: Vec::new(),
+            flat: None,
         };
         set.validate().unwrap();
         let set_id = content_id(&set.to_bytes()).unwrap();

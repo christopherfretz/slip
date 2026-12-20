@@ -14,10 +14,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::BuildHasher;
 use std::io::Write;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_input};
 use slip_digest::{Cause, Detail, Options, ReadOnlyFiles};
-use slip_exec::store::{Access, Store};
+use slip_exec::store::{Access, Object, Store};
 use slip_exec::worker::{Job, Post, PostImage, ServeOptions, Task, serve};
 use slip_kiln::diagnostics::{Capture, UnitEvidence};
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -29,7 +30,9 @@ use slip_model::keys::RuleTable;
 use slip_model::migrate::MigrateRule;
 use slip_model::owned_lists::{OwnedList, OwnedLists, encode as encode_owned_list};
 use slip_model::transform::{Ownership, TransformKind};
-use slip_model::{Counter, Digest, Observer, Phase, Shard, Status, Transform};
+use slip_model::{
+    Counter, Digest, ImageObject, Observer, Overlay, Phase, Shard, Status, Transform,
+};
 use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
 use crate::args::WorkerArgs;
@@ -88,6 +91,9 @@ pub struct MapTask {
     published: HashSet<Digest>,
     /// The last job's `Ownership` blob, kept while `job.files` is the same.
     kept_files: Option<(Digest, Ownership)>,
+    /// The last job's base image `(img_id, ovly_id, overlay)`, kept while
+    /// `job.base_image` is the same (`spec/edits.md` §8, M4; WP-464).
+    kept_base_image: Option<(Digest, Digest, Arc<Overlay>)>,
     /// When set, the map job runs the M4-S0 migration survey under this rule
     /// (`spec/migrate.md` §10, WP-192): raw facts (`1..=6`, `16..=29`, `32`, `33`) are
     /// published as content-addressed `FactBlob`s and referenced by shard
@@ -130,11 +136,12 @@ pub(crate) struct ScriptState<'l> {
     pub(crate) loaded: transform::LoadedScript<'l>,
     store: Option<Store>,
     published: HashSet<Digest>,
+    kept_base_image: Option<(Digest, Digest, Arc<Overlay>)>,
 }
 
 impl<'l> ScriptState<'l> {
     pub(crate) fn new(loaded: transform::LoadedScript<'l>) -> Self {
-        ScriptState { loaded, store: None, published: HashSet::new() }
+        ScriptState { loaded, store: None, published: HashSet::new(), kept_base_image: None }
     }
 }
 
@@ -155,8 +162,13 @@ pub(crate) fn map_script_job(
 ) -> Result<Shard, String> {
     if state.store.as_ref().is_some_and(|s| s.root() != job.store_path()) {
         state.published.clear();
+        state.kept_base_image = None;
     }
     let store = open_store(&mut state.store, job)?;
+    let base_img = match job.base_image {
+        None => None,
+        Some(id) => Some(read_base_image_overlay(store, id, &mut state.kept_base_image)?),
+    };
     let owned = owned_for_map(None, Some(transform));
     map_shard_with_reach_net(
         &job.observer,
@@ -166,7 +178,63 @@ pub(crate) fn map_script_job(
         owned.map(|(id, o)| (id, o, store, &mut state.published)),
         false,
         Some(&mut state.loaded),
+        base_img.as_ref().map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
     )
+}
+
+/// Reads and validates the `IMAG` object `img_id` and its single `OVLY`
+/// (`spec/edits.md` §8, M4; WP-464), reusing `kept` while `img_id` matches.
+///
+/// `ImageObject::base` is history only and is NEVER read or chained here:
+/// parsing an image always applies ONE overlay directly over the original
+/// files.
+fn read_base_image_overlay(
+    store: &Store,
+    img_id: Digest,
+    kept: &mut Option<(Digest, Digest, Arc<Overlay>)>,
+) -> Result<(Digest, Digest, Arc<Overlay>), String> {
+    if let Some((kept_id, ovly_id, ovly)) = kept
+        && *kept_id == img_id
+    {
+        return Ok((*kept_id, *ovly_id, Arc::clone(ovly)));
+    }
+    let img_path = store.object_path(Object::Image, &img_id);
+    let img_bytes = store
+        .read_object(Object::Image, &img_id)
+        .map_err(|e| format!("cannot read base image {img_id}: {e}"))?
+        .ok_or_else(|| {
+            format!("base image {img_id} is not in the store ({})", img_path.display())
+        })?;
+    let (img, actual_img) = ImageObject::from_bytes_with_id(&img_bytes)
+        .map_err(|e| format!("{} is not a valid IMAG file: {e}", img_path.display()))?;
+    if actual_img != img_id {
+        return Err(format!(
+            "{} has the content id {actual_img}, not {img_id}",
+            img_path.display()
+        ));
+    }
+    let ovly_id = img.overlay;
+    let ovly_path = store.object_path(Object::Overlay, &ovly_id);
+    let ovly_bytes = store
+        .read_object(Object::Overlay, &ovly_id)
+        .map_err(|e| format!("cannot read overlay {ovly_id} of base image {img_id}: {e}"))?
+        .ok_or_else(|| {
+            format!(
+                "overlay {ovly_id} of base image {img_id} is not in the store ({})",
+                ovly_path.display()
+            )
+        })?;
+    let (overlay, actual_ovly) = Overlay::from_bytes_with_id(&ovly_bytes)
+        .map_err(|e| format!("{} is not a valid OVLY file: {e}", ovly_path.display()))?;
+    if actual_ovly != ovly_id {
+        return Err(format!(
+            "{} has the content id {actual_ovly}, not {ovly_id}",
+            ovly_path.display()
+        ));
+    }
+    let ovly = Arc::new(overlay);
+    *kept = Some((img_id, ovly_id, Arc::clone(&ovly)));
+    Ok((img_id, ovly_id, ovly))
 }
 
 /// Reads, checks, and decodes the `Ownership` blob `id` (`Job.files`, WP-172),
@@ -312,8 +380,13 @@ impl Task for MapTask {
         if self.store.as_ref().is_some_and(|s| s.root() != job.store_path()) {
             self.published.clear();
             self.kept_files = None;
+            self.kept_base_image = None;
         }
         let store = open_store(&mut self.store, job)?;
+        let base_img = match job.base_image {
+            None => None,
+            Some(id) => Some(read_base_image_overlay(store, id, &mut self.kept_base_image)?),
+        };
         // spec/edits.md §8.1 (WP-074): with a transform, the request is
         // read and checked, and a kind this worker does not run refused,
         // before anything is parsed.
@@ -376,12 +449,17 @@ impl Task for MapTask {
             files.as_ref().map(|(id, o)| (*id, o)),
             transform.as_ref().map(|(t, _)| t),
         );
-        map_shard(
+        map_shard_with_reach_net(
             &job.observer,
             job.round,
             true,
             transform.as_ref().map(|(t, id)| (t, *id)),
             owned.map(|(id, o)| (id, o, store, &mut self.published)),
+            false,
+            None,
+            base_img
+                .as_ref()
+                .map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
         )
     }
 }
@@ -476,9 +554,10 @@ fn map_shard(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
 ) -> Result<Shard, String> {
-    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None)
+    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None, None)
 }
 
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn map_shard_with_reach_net(
     observer: &Observer,
     round: u64,
@@ -486,7 +565,8 @@ fn map_shard_with_reach_net(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
     reach_net: bool,
-    script: Option<&mut transform::LoadedScript<'_>>,
+    mut script: Option<&mut transform::LoadedScript<'_>>,
+    base_image: Option<(Digest, Digest, &Overlay, &Store)>,
 ) -> Result<Shard, String> {
     let rules = RuleTable::empty();
     let options = Options {
@@ -526,24 +606,90 @@ fn map_shard_with_reach_net(
     parse.on_calling_thread = script.is_some();
     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
     let directory = &observer.command.directory;
-    let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
-        let places = unit.lookups().map(|l| {
-            (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
-        });
-        let walked = match ownership {
-            Some(o) => map_unit_owned(unit, o, &identity),
-            None => map_unit(unit, &options, &identity),
-        };
-        // §8.1: the transform is entered once the walk's output is
-        // complete, and only after a walk that succeeded.
-        let edits = match (transform, &walked) {
-            (Some((t, id)), Some(Ok(_))) => Some(with_input(unit, &identity, |input| {
-                transform::run_transform(t, id, unit, input, script)
-            })),
-            _ => None,
-        };
-        (walked, places, edits)
-    })?;
+    let (mut shard, ran) = match base_image {
+        None => parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+            let places = unit.lookups().map(|l| {
+                (
+                    crate::negatives::places(directory, l),
+                    crate::negatives::found_places(directory, l),
+                )
+            });
+            let walked = match ownership {
+                Some(o) => map_unit_owned(unit, o, &identity),
+                None => map_unit(unit, &options, &identity),
+            };
+            // §8.1: the transform is entered once the walk's output is
+            // complete, and only after a walk that succeeded.
+            let edits = match (transform, &walked) {
+                (Some((t, id)), Some(Ok(_))) => Some(with_input(unit, &identity, |input| {
+                    transform::run_transform(t, id, unit, input, script)
+                })),
+                _ => None,
+            };
+            (walked, places, edits)
+        })?,
+        Some((img_id, ovly_id, overlay, store)) => {
+            // M4 (§4.3): parse directly through the image's single overlay over
+            // the original files — never chaining overlays.
+            let mut loaded = post::Loaded::new(overlay, ovly_id);
+            loaded.index()?;
+            loaded.load(store, &mut std::iter::once(observer.main.path.as_slice()))?;
+            loop {
+                let mut opts = parse;
+                opts.overlay = loaded.entries();
+                #[cfg(test)]
+                if !opts.overlay.is_empty() && tests::OMIT_LOADED_OVERLAY.replace(false) {
+                    opts.overlay = &[];
+                }
+                let l = &loaded;
+                let (mut sh, step) =
+                    parse_observer_with(observer, Phase::Map, round, opts, |unit| {
+                        let read = post::reads(unit);
+                        let missing = l.missing(unit.inputs(), &read);
+                        if !missing.is_empty() {
+                            return (read, missing, None);
+                        }
+                        let places = unit.lookups().map(|lk| {
+                            (
+                                crate::negatives::places(directory, lk),
+                                crate::negatives::found_places(directory, lk),
+                            )
+                        });
+                        let walked = match ownership {
+                            Some(o) => map_unit_owned(unit, o, &identity),
+                            None => map_unit(unit, &options, &identity),
+                        };
+                        let edits = match (transform, &walked) {
+                            (Some((t, id)), Some(Ok(_))) => {
+                                Some(with_input(unit, &identity, |input| {
+                                    transform::run_transform(
+                                        t,
+                                        id,
+                                        unit,
+                                        input,
+                                        script.as_deref_mut(),
+                                    )
+                                }))
+                            }
+                            _ => None,
+                        };
+                        (read, missing, Some((walked, places, edits)))
+                    })?;
+                let Some((read, missing, ran)) = step else {
+                    sh.base_image = Some(img_id);
+                    break (sh, None);
+                };
+                if !missing.is_empty() {
+                    if loaded.load_indices(store, &mut missing.into_iter())? == 0 {
+                        unreachable!("missing overlay files are files not given");
+                    }
+                    continue;
+                }
+                finish_base_map(&mut sh, img_id, &loaded, &read)?;
+                break (sh, ran);
+            }
+        }
+    };
     let (walked, places, edits) = ran.map_or((None, None, None), |(w, p, e)| (w, p, e));
     // An `Err` of the transform fails the job, whatever the outcome.
     let edits = edits.map(|ran| ran.and_then(|e| e)).transpose()?;
@@ -590,6 +736,25 @@ fn map_shard_with_reach_net(
         });
     }
     Ok(shard)
+}
+
+/// Mark an image only after the final parse accounts for every overlay input.
+fn finish_base_map(
+    shard: &mut Shard,
+    img_id: Digest,
+    loaded: &post::Loaded<'_>,
+    read: &[post::Read],
+) -> Result<(), String> {
+    if let Some(inputs) = &shard.inputs
+        && let Some(bad) = loaded.not_overlaid(inputs, read)
+    {
+        return Err(format!(
+            "base image {img_id}: overlay file {} was not read through the overlay",
+            crate::image::show_path(bad)
+        ));
+    }
+    shard.base_image = Some(img_id);
+    Ok(())
 }
 
 /// [`BlobSink`] backed by a [`Store`] with an in-worker deduplication cache
@@ -1230,6 +1395,9 @@ impl Task for VerifyTask {
         if job.files.is_some() {
             return Err("a verify job with files".to_owned());
         }
+        if job.base_image.is_some() {
+            return Err("a verify job with a base image".to_owned());
+        }
         let Some(post) = &job.post else {
             return Err("a verify job without a post".to_owned());
         };
@@ -1420,6 +1588,84 @@ mod tests {
         (dir, shard)
     }
 
+    thread_local! {
+        // One-shot parse fault, isolated from jobs on other test threads.
+        pub(super) static OMIT_LOADED_OVERLAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[test]
+    fn m4_map_job_rejects_disk_header_on_final_parse() {
+        use slip_exec::store::{Access, Object, Store};
+        use slip_exec::worker::{Job, Task};
+        use slip_model::image::ImageObject;
+        use slip_model::overlay::{Content, Overlay, OverlayFile};
+        let (dir, shard) = map_in(
+            "image-disk",
+            &[("a.cpp", "#include \"a.h\"\n"), ("a.h", "int f();\n")],
+            &["c++", "a.cpp"],
+        );
+        let inputs = shard.unwrap().inputs.unwrap();
+        let file = inputs.iter().find(|f| f.path.ends_with(b"/a.h")).unwrap();
+        let store = Store::open(&dir.join("store"), Access::Shared).unwrap();
+        let post = store.publish_blob(b"int g();\n").unwrap();
+        let overlay = Overlay {
+            edits: Digest([6; 32]),
+            files: vec![OverlayFile {
+                path: file.path.clone(),
+                pre: Content { size: file.size, content: file.content },
+                post: Content { size: 9, content: post },
+                spans: Vec::new(),
+            }],
+            heads: Vec::new(),
+            spellings: Vec::new(),
+            spelling_roles: Vec::new(),
+            residue: Vec::new(),
+        };
+        let image = ImageObject {
+            plan: Digest([1; 32]),
+            pass: 1,
+            flat: overlay.edits,
+            overlay: store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap(),
+            base: None,
+            declared: Digest([2; 32]),
+            residue: Vec::new(),
+        };
+        let id = store.publish_object(Object::Image, &image.to_bytes()).unwrap();
+        let command = Command {
+            directory: dir.as_os_str().as_encoded_bytes().to_vec(),
+            argv: vec![b"c++".to_vec(), b"a.cpp".to_vec()],
+            env: Vec::new(),
+        };
+        let job = Job {
+            store: store.root().as_os_str().as_encoded_bytes().to_vec(),
+            plan: image.plan,
+            phase: slip_model::Phase::Map,
+            round: 2,
+            observer: Observer {
+                id: command.observer_id(),
+                command,
+                language: Language::Cxx,
+                main: inputs.iter().find(|f| f.path.ends_with(b"/a.cpp")).unwrap().clone(),
+                cost_hint: 1,
+                origins: vec![Origin { configuration: 0, entry: 0 }],
+            },
+            transform: None,
+            post: None,
+            files: None,
+            base_image: Some(id),
+        };
+        let mut task = super::MapTask::new();
+        let ok = task.run(&job).unwrap();
+        assert_eq!(ok.base_image, Some(id));
+        assert!(ok.inputs.unwrap().iter().any(|f| f.path == file.path && f.content == post));
+
+        // The first parse discovers the header and loads its blob. Withhold
+        // it from Kiln on the retry while leaving the loader's state intact.
+        OMIT_LOADED_OVERLAY.set(true);
+        let err = task.run(&job).unwrap_err();
+        assert!(err.ends_with("/a.h was not read through the overlay"), "{err}");
+    }
+
     fn names(shard: &slip_model::Shard) -> Vec<&str> {
         shard.counters.iter().map(|c| c.name.as_str()).collect()
     }
@@ -1505,6 +1751,7 @@ mod tests {
             transform: None,
             post: None,
             files: None,
+            base_image: None,
         };
         let run = |job: &Job| super::MapTask::new().run(job).unwrap_err();
         let verify = Job { phase: slip_model::Phase::Verify, ..job.clone() };
@@ -1610,7 +1857,7 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None).unwrap();
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard
@@ -1675,7 +1922,7 @@ int use() { return hdr_a() + hdr_b(); }
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None).unwrap();
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None).unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard

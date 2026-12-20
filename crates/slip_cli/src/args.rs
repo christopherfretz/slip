@@ -490,6 +490,9 @@ pub struct MigrateRunArgs {
     pub source: PlanSource,
     pub closed_world: bool,
     pub placement_assumptions: bool,
+    /// `--assert-flatten-i4`: assert Invariant I4 (`spec/edits.md` §8, M4) on
+    /// the run's accepted edit set against its built overlay.
+    pub assert_flatten_i4: bool,
     pub from: OsString,
     pub to: OsString,
     pub owned: Vec<PathBuf>,
@@ -638,6 +641,7 @@ const FLAGS: &[&str] = &[
     "--closed-world",
     "--placement-assumptions",
     "--site-ladders",
+    "--assert-flatten-i4",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1513,6 +1517,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--plan",
         "--closed-world",
         "--placement-assumptions",
+        "--assert-flatten-i4",
         "--db",
         "--from",
         "--to",
@@ -1579,6 +1584,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         source,
         closed_world,
         placement_assumptions: values.flag("--placement-assumptions"),
+        assert_flatten_i4: values.flag("--assert-flatten-i4"),
         from,
         to,
         owned,
