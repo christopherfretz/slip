@@ -2918,13 +2918,18 @@ mod case_scratch;
 /// decides the group (`-D` then `-U` of the macro: `kiln/skipped-include-rows`)
 /// the walk holds a cause: under the rename rule the run is verified and the
 /// report names the opener `dep/dep.h:1:1` (the limit `open_configuration`),
-/// and under a namespace rule the same shape still bars the run. Where no
-/// configuration input reads the macro (none defines, undefines or ends it)
-/// the walk holds no cause, so there is no section 44 and no limit (§2.1
-/// limit (iii), as before WP-290): Slip does not resolve the skipped
-/// inclusion itself.
+/// and under a namespace rule the same shape still bars the run.
+///
+/// The plain arm (no configuration input reads the macro: none defines,
+/// undefines or ends it) is the limit of §2.1 (iii), not this package's
+/// limit: the walk holds no cause, so there is no section 44, no limit
+/// line and no bar under either rule, as before WP-290. The arm pins that
+/// silence. Once Kiln records every skipped group of a read-only file that
+/// holds an inclusion, whatever decided its condition, the plain arm under
+/// the rename rule prints one `limit open_configuration at .../dep/dep.h:1:1`
+/// line, and this arm changes with it.
 #[test]
-fn wp290_dep_with_our_api_is_a_limit() {
+fn wp290_dep_with_our_api_on_the_command_line_is_a_limit() {
     const API_PRE: &str = "namespace owned { void f(); }\n";
     const API_POST: &str = "namespace owned { void h(); }\n";
     const API_NS: &str = "namespace fresh { void f(); }\n";
@@ -2974,8 +2979,8 @@ fn wp290_dep_with_our_api_is_a_limit() {
     assert!(ran.summary.contains(&format!("u2.cpp: Verified [pending {ROWS} dep/dep.h:1:1]")));
     assert_eq!(ran.text.lines().filter(|l| l.starts_with("ownership pending ")).count(), 1);
     assert!(!ran.text.contains("limit open_configuration"), "{}", ran.text);
-    // No configuration input reads the macro: no cause, no section 44, no
-    // limit, under either rule.
+    // The plain arm, the limit of §2.1 (iii): no configuration input reads
+    // the macro, so no cause, no section 44, no limit, under either rule.
     for ns in [false, true] {
         let ran = run(shape(if ns { "wp290_dep_plain_ns" } else { "wp290_dep_plain" }, ns, &[]));
         assert_eq!(ran.verdict, RunVerdict::Verified, "\n{}", ran.summary);
