@@ -1523,7 +1523,9 @@ fn wp291_widened_places_cannot_hide_either_overload_change() {
         }
     };
     refused(&s.check, false);
-    assert_eq!(s.set.changed.len(), cases.len());
+    let files =
+        s.set.changed.iter().map(|c| c.place.file).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(files.len(), cases.len());
     let check = check_with_places(&t, &s, |p| {
         let path = &s.set.files[p.file as usize].path;
         let (file, _, _, call) =
