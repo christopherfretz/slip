@@ -480,6 +480,27 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn wp471_a_missing_reader_blocks_both_pin_and_freeze_for_a_known_error() {
+        let set = golden_set();
+        let mut verdict = rejected(vec![(0, set.edits[0].lo + 1)]);
+        verdict.missing.insert(Digest([8; 32]));
+        // The other reader's error would normally pin the edit's subjects
+        // or, on the final round, freeze that reader instead.
+        for last in [false, true] {
+            let out = repairs(
+                &set,
+                &image(&set),
+                &verdict,
+                (&BTreeSet::new(), &StaySetPart::default()),
+                &BTreeMap::new(),
+                (&mains(), &BroughtKeeps::new()),
+                (2, last),
+            );
+            assert!(out.is_empty(), "{out:?}");
+        }
+    }
+
+    #[test]
     fn wp250_the_last_round_freezes_where_it_would_pin() {
         let set = golden_set();
         let at = rejected(vec![(0, set.edits[0].lo + 1)]);
