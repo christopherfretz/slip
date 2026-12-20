@@ -209,6 +209,40 @@ impl Physical {
             .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
     }
 
+    /// The smallest recorded broken route or split overload family
+    /// involving a subject of this site. Never compare printed names.
+    pub fn smallest_tie(
+        &self,
+        path: &[u8],
+        lo: u64,
+        hi: u64,
+        subjects: &BTreeSet<Digest>,
+        stays: &dyn Fn(&Digest) -> bool,
+    ) -> Option<Vec<Digest>> {
+        let families = subjects.iter().filter_map(|key| {
+            let (ns, name) = self.names.get(key)?;
+            if name.scope.iter().any(|s| s.unnamed) {
+                return None;
+            }
+            let mut split = false;
+            let mut moving = Vec::new();
+            for (other, (other_ns, d)) in &self.names {
+                if ns == other_ns && d.scope == name.scope && d.name == name.name {
+                    if stays(other) {
+                        split = true;
+                    } else {
+                        moving.push(*other);
+                    }
+                }
+            }
+            (split && !moving.is_empty()).then_some(moving)
+        });
+        self.co_location(path, lo, hi, stays)
+            .into_iter()
+            .chain(families)
+            .min_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+    }
+
     /// Merge identical extents across observers. Conflicting anchors
     /// make the declaration unavailable as an insertion target.
     pub fn add_written(&mut self, bytes: &[u8]) -> Result<(), slip_model::wire::Error> {

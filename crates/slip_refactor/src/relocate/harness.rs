@@ -101,6 +101,7 @@ pub fn plan_unit_with_judge_sites<L: BasisPartLoader>(
         subject_path,
         judge_sites,
         false,
+        false,
     )
 }
 
@@ -122,6 +123,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
     judge_sites: bool,
     census: bool,
+    site_ladders: bool,
 ) -> Result<(MigratePlan, Survey), String> {
     require_harness_gate()?;
     let input = unit_plan_input(unit, subject_path);
@@ -144,6 +146,7 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
     let mut block_plan = builder.clone();
     if judge_sites {
         builder.enable_judge_sites();
+        builder.site_ladders = site_ladders;
     }
     write_requalify_claims(
         unit,

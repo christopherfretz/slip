@@ -101,7 +101,7 @@ fn digest(id: &Digest) -> Value {
     Value::Str(id.to_string())
 }
 
-fn location(site: &Site) -> Value {
+pub(super) fn location(site: &Site) -> Value {
     let (path, lo, hi, slot) = coordinates(site);
     json_obj(vec![("path", text(path)), ("lo", json_u64(lo)), ("hi", json_u64(hi)), ("slot", slot)])
 }

@@ -213,6 +213,19 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         assert!(get_u64(result, "judge_rounds").is_some_and(|n| (1..=3).contains(&n)));
         let pins = rows(result, "pins");
         assert_eq!(get_u64(&summary, "pins_added"), Some(pins.len() as u64));
+        if class == "tag_declares" {
+            // WP-471. The two offers for S in sizeof(S) have no
+            // observable binding. Neither absence can authorize a pin.
+            let passes = rows(result, "blame");
+            for pass in &passes[..2] {
+                assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
+                let discarded = rows(pass, "unobserved_writes");
+                assert_eq!(discarded.len(), 1);
+                let offset = source.find("sizeof(S)").unwrap() + "sizeof(".len();
+                assert_eq!(get_u64(&discarded[0], "lo"), Some(offset as u64));
+            }
+            assert!(pins.is_empty());
+        }
         for pin in pins {
             if get_field(pin, "unit") == Some(&Value::Bool(true)) {
                 // WP-465: the finding names the declaration of k. Its

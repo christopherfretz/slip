@@ -2467,6 +2467,8 @@ mod wp438_judge;
 mod wp463_ladders;
 #[path = "migrate_run/wp468_body.rs"]
 mod wp468_body;
+#[path = "migrate_run/wp471_convergence.rs"]
+mod wp471_convergence;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;

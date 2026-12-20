@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 use slip_model::designator::DesignatorHow;
-use slip_model::edits::{Reason, Side, TokenRange};
+use slip_model::edits::{Side, TokenRange};
 use slip_model::editset::EditSet;
 use slip_model::json::Value;
 use slip_model::keys::Parent;
@@ -14,11 +14,13 @@ use slip_reduce::ladder::{Insertion, Ladders, Range, Site};
 
 use super::{json_obj, json_u64};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Trials {
+    pub exhausted: BTreeSet<Site>,
+    pub hard: BTreeSet<Site>,
     attempted: BTreeSet<(Site, &'static str)>,
     // The trigger, not an entity found by guessing from a diagnostic.
-    origins: BTreeMap<Site, Site>,
+    origins: BTreeMap<Site, BTreeSet<Site>>,
     created: BTreeMap<Site, [Digest; 2]>,
     pub records: Vec<Value>,
     protected: BTreeMap<Site, BTreeSet<Site>>,
@@ -39,6 +41,17 @@ pub(super) struct Context<'a> {
 }
 
 impl Trials {
+    /// Carry the rejected prefix of the repair order across a rollback.
+    pub fn advance_past(&mut self, at: &Site, kind: &str) {
+        for name in ["wrap", "forwarder", "co_location"] {
+            self.attempted.insert((at.clone(), name));
+            if name == kind {
+                return;
+            }
+        }
+        self.exhausted.insert(at.clone());
+    }
+
     /// Only an applied insertion can authorize created keys. A suppressed
     /// or withdrawn proposal remains in history but has no declared effect.
     pub fn created(&self, set: &EditSet) -> BTreeSet<Digest> {
@@ -62,9 +75,11 @@ impl Trials {
     }
 
     pub fn source_in(&self, at: &Site, files: &BTreeMap<&[u8], BTreeSet<Digest>>) -> bool {
-        self.origins.get(at).is_some_and(|source| match source {
-            Site::Range(r) => files.contains_key(r.path.as_slice()),
-            Site::Insert(i) => files.contains_key(i.path.as_slice()),
+        self.origins.get(at).is_some_and(|sources| {
+            sources.iter().any(|source| match source {
+                Site::Range(r) => files.contains_key(r.path.as_slice()),
+                Site::Insert(i) => files.contains_key(i.path.as_slice()),
+            })
         })
     }
 
@@ -84,16 +99,17 @@ impl Trials {
             .iter()
             .filter(|(at, source)| {
                 ladders.sites[*at].number() != 0
-                    && (failures.contains_key(*at) || failures.contains_key(*source))
+                    && (failures.contains_key(*at)
+                        || source.iter().any(|s| failures.contains_key(s)))
             })
-            .map(|(_, source)| source.clone())
+            .flat_map(|(_, sources)| sources.iter().cloned())
             .collect();
         for source in &rejected {
             self.protected.remove(source);
             failures.entry(source.clone()).or_insert("repair");
         }
-        self.origins.retain(|at, source| {
-            if !rejected.contains(source) {
+        self.origins.retain(|at, sources| {
+            if rejected.is_disjoint(sources) {
                 return true;
             }
             failures.remove(at);
@@ -119,12 +135,21 @@ impl Trials {
         let mut keys = subjects;
         let mut added = Vec::new();
         let mut spelling = String::new();
-        if let Site::Range(r) = at {
-            if ladders.bodies.contains_key(r) {
-                kind = "macro_body";
-            } else if ladders.sites[at].reasons.contains(&Reason::TagDeclares)
-                && self.attempted.insert((at.clone(), "wrap"))
+        let mut skipped = Vec::new();
+        let mut attempt = |name, missing: &str| {
+            let fresh = self.attempted.insert((at.clone(), name));
+            skipped.push(json_obj(vec![
+                ("kind", Value::Str(name.into())),
+                ("reason", Value::Str(if fresh { missing } else { "already_tried" }.into())),
+            ]));
+            fresh
+        };
+        if let Site::Range(r) = at
+            && !ladders.bodies.contains_key(r)
+        {
+            if attempt("wrap", "no_single_moving_declaration_or_free_cut")
                 && let Some((key, opening, slots)) = wrap(cx, r, &keys, ladders)
+                && !stays(&key)
                 && ladders.insert_repair(&slots, key)
             {
                 keys = BTreeSet::from([key]);
@@ -134,33 +159,48 @@ impl Trials {
                 for (slot, _, _) in slots {
                     let s = Site::Insert(slot);
                     protected.insert(s.clone());
-                    self.origins.insert(s, at.clone());
+                    self.origins.entry(s).or_default().insert(at.clone());
                 }
-            } else if self.attempted.insert((at.clone(), "forwarder"))
-                && let Some((key, slot, created)) = forwarder(cx, r, &stays)
-                && ladders.insert_repair(std::slice::from_ref(&slot), key)
+            } else if attempt("forwarder", "no_cross_side_named_route_or_free_anchor")
+                && let Some((key, slot, created)) = forwarder(cx, r, &stays, ladders)
+                && (self.created.get(&Site::Insert(slot.0.clone())) == Some(&created)
+                    || ladders.insert_repair(std::slice::from_ref(&slot), key))
             {
                 spelling = String::from_utf8_lossy(&slot.2).into_owned();
                 let s = Site::Insert(slot.0);
-                self.origins.insert(s.clone(), at.clone());
+                self.origins.entry(s.clone()).or_default().insert(at.clone());
                 self.created.insert(s, created);
                 added.extend(created.into_iter().map(|k| Value::Str(k.to_string())));
                 kind = "forwarder";
                 keys.clear();
-            } else if self.attempted.insert((at.clone(), "co_location"))
-                && let Some(tie) = cx.table.co_location(&r.path, r.lo, r.hi, &stays)
+            } else if attempt("co_location", "no_split_lookup_or_name_family")
+                && let Some(tie) = cx.table.smallest_tie(&r.path, r.lo, r.hi, &keys, &stays)
             {
                 keys = tie.into_iter().collect();
                 kind = "co_location";
             }
+            if kind != "hard_pin" {
+                skipped.pop();
+            }
+        } else {
+            for name in ["wrap", "forwarder", "co_location"] {
+                attempt(name, "atomic_definition_or_insertion");
+            }
+            if matches!(at, Site::Range(_)) {
+                kind = "macro_body";
+            }
         }
         let keys: BTreeSet<_> = cx.table.close(keys).intersection(movers).copied().collect();
+        if kind == "hard_pin" && keys.iter().any(|k| !pins.contains(k)) {
+            self.hard.insert(at.clone());
+        }
         let (path, lo, hi) = match at {
             Site::Range(r) => (&r.path, r.lo, r.hi),
             Site::Insert(i) => (&i.path, i.at, i.at),
         };
         self.records.push(json_obj(vec![
             ("kind", Value::Str(kind.into())),
+            ("skipped", Value::Array(skipped)),
             ("verify_round", json_u64(round)),
             ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
             ("lo", json_u64(lo)),
@@ -215,6 +255,7 @@ fn forwarder(
     cx: Context<'_>,
     r: &Range,
     stays: &dyn Fn(&Digest) -> bool,
+    ladders: &Ladders,
 ) -> Option<(Digest, Slot, [Digest; 2])> {
     let mut candidates = BTreeSet::new();
     for row in cx.table.broken(&r.path, r.lo, r.hi, stays) {
@@ -266,7 +307,18 @@ fn forwarder(
                 .into_bytes();
                 text.extend_from_slice(&designator.spelling);
                 text.extend_from_slice(b"; } ");
-                let slot = Insertion { path: file.clone(), at: hi, side: Side::After, rank: 2 };
+                let mut slot = Insertion { path: file.clone(), at: hi, side: Side::After, rank: 2 };
+                while let Some(existing) = ladders.sites.get(&Site::Insert(slot.clone())) {
+                    // Several refutations can ask for the same named
+                    // import. Share it and keep every initiating site.
+                    if let slip_reduce::ladder::Rung::Write { pieces, .. } = existing.chosen()
+                        && let [slip_reduce::ladder::Piece::Literal(bytes)] = pieces.as_slice()
+                        && *bytes == text
+                    {
+                        break;
+                    }
+                    slot.rank = slot.rank.checked_add(1)?;
+                }
                 let created = slip_digest::forwarder_keys(parent, source, &designator.name, found);
                 return Some((target, (slot, TokenRange { lo, hi }, text), created));
             }

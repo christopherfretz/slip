@@ -548,9 +548,9 @@ impl Offers {
         use slip_reduce::ladder::{Piece as Part, Proposal, Rung};
         for (site, readers) in &self.by_site {
             for offer in readers.values() {
-                if offer.original == Stance::Keep {
-                    // A reader proposing no change contributes only its
-                    // comparison. Do not turn its backups into a write.
+                if offer.original == Stance::Keep && !proposals.refused(&site.physical()) {
+                    // Uncontested keeps are comparison points. A refused
+                    // site may also use another reader's alternatives.
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
                     continue;
                 }

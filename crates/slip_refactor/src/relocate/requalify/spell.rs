@@ -497,6 +497,10 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
     if !provisional_site(ask) {
         return None;
     }
+    exact_binding(ask, keys)
+}
+
+fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
     let dependent = terminal.flags & REF_DEPENDENT != 0;
@@ -513,6 +517,61 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
         }
         _ => None,
     })
+}
+
+/// WP-471. A refused lookup or placement is evidence about the order
+/// of proposals. It says nothing about the post-parse binding. Keep the
+/// same token, key, role and splice requirements as the ordinary offers.
+pub(super) fn refused_spellings(
+    ask: &Ask<'_>,
+    keys: &mut Keys<'_>,
+    target: Option<(Side, DeclId)>,
+    why: Why,
+) -> Option<super::judge::Offer> {
+    let refs = &ask.unit.ast().written_refs;
+    if ask.tier != Tier::File
+        || ask.head
+        || [ask.anchor, ask.terminal]
+            .iter()
+            .any(|&id| refs.get(id).flags & (REF_INEXACT | REF_UNRESOLVED) != 0)
+    {
+        return None;
+    }
+    let expected = exact_binding(ask, keys)?;
+    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+    if components.len() != ask.qualifiers.len() + 1 {
+        return None;
+    }
+    let definition = expected.requirement == Requirement::DefinitionCandidates;
+    let anchor = anchor_piece(ask, keys, definition).ok()?;
+    let mut spellings = Vec::new();
+    let mut add = |rung, lead, path| {
+        let reason = if definition {
+            PostReason::DefinitionCandidates
+        } else {
+            PostReason::LookupRefused(why)
+        };
+        let candidate = JudgeSpelling {
+            spelling: Spelled::Replace(spelled(lead, path, anchor.clone(), 3)),
+            check: SpellingCheck::Post { expected, reason },
+        };
+        spellings.push((rung, checked(ask, candidate)));
+    };
+    if let Ok((lead, path)) = reroot(ask, global) {
+        add(JudgeRung::Reroot, lead, path);
+    }
+    if let Some((side, view)) = target
+        && let Ok(image) = image_path(ask, side, view)
+    {
+        for form in [Form::FullUnrooted, Form::FullRooted] {
+            if let Ok((lead, path)) = image_spelling(ask, form, false, &image.components) {
+                add(form.rung(), lead, path);
+            }
+        }
+    } else if let Ok((lead, path)) = reroot(ask, true) {
+        add(JudgeRung::Rooted, lead, path);
+    }
+    super::judge::Offer::from_edit(spellings, expected)
 }
 
 /// Rung 1 for a dependent terminal whose written qualifier names the

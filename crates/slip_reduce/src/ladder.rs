@@ -169,6 +169,12 @@ impl Proposals {
         }
     }
 
+    /// A reader's refusal can make another reader's keep alternatives
+    /// useful even though an uncontested keep needs no speculative write.
+    pub fn refused(&self, at: &Site) -> bool {
+        self.entries.get(at).is_some_and(|entry| !entry.reasons.is_empty())
+    }
+
     /// A comparison point with no proposed write. This is evidence for
     /// the judge, never a competing stance or a geometry obstacle.
     pub fn observe(&mut self, site: Site, subjects: &[Digest], reason: Reason) {

@@ -178,6 +178,7 @@ pub struct MigrateClaimBuilder {
     /// Exact identifier keeps whose binding still needs verification.
     pub(super) retained_spellings: BTreeMap<(FileId, u64, u64), Digest>,
     /// D-1 spelling offers, collected only on explicit request by the driver.
+    pub(super) site_ladders: bool,
     pub(super) judge_sites: Option<Vec<JudgeSite>>,
     /// WP-351: the namespace-scope directives the requalifier's claims leave
     /// unpaired, which the survey walks the same way.
@@ -206,6 +207,7 @@ impl MigrateClaimBuilder {
             subjects: BTreeMap::new(),
             claims: Vec::new(),
             retained_spellings: BTreeMap::new(),
+            site_ladders: false,
             judge_sites: None,
             unpaired: HashSet::new(),
             insertions: Vec::new(),

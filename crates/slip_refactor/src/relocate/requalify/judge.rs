@@ -50,6 +50,24 @@ pub(super) struct Offer {
 }
 
 impl Offer {
+    /// Preserve any earlier forms (including a relative spelling) when
+    /// supplementing a refused plan. A reader has one binding per site.
+    pub(super) fn supplement(&mut self, more: Self) {
+        let expected = self.candidates[0].expected;
+        for candidate in more.candidates {
+            if candidate.expected == expected
+                && !self
+                    .candidates
+                    .iter()
+                    .any(|c| c.action == candidate.action && c.rung <= candidate.rung)
+            {
+                self.start = self.start.min(candidate.rung);
+                self.candidates.push(candidate);
+            }
+        }
+        self.candidates.sort_by_key(|c| c.rung);
+    }
+
     pub(super) fn unnamed_reroot(
         expected: ExpectedBinding,
         replacement: &super::spell::Replacement,

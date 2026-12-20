@@ -1980,11 +1980,12 @@ fn fold_from_summary(
         let depth = *depth as usize;
         notes.push(format!(
             "to_ambiguous: a new `{}` would be found together with, or hide, `{}` ({what}) at \
-             {}@{offset}: every opening of `{}` that would be renamed refuses",
+             {}@{offset}: every opening of `{}` that would be renamed {}",
             MigrateRule::format_path(&options.rule.to[..depth]),
             String::from_utf8_lossy(&options.rule.to[depth - 1]),
             String::from_utf8_lossy(file),
             MigrateRule::format_path(&options.rule.from),
+            if options.physical_only { "requires judgement" } else { "refuses" },
         ));
     }
 
@@ -3054,7 +3055,9 @@ fn fold_from_summary(
             // (`to_ambiguous`). Any rename of the root declares the new name, so every
             // opening of `--from` that would be renamed refuses, with its subtree's movers
             // across every observer; with none, the empty-pin rule below keeps it whole.
-            if dest_ambiguous.is_some() {
+            // WP-471: the existing opening edit is a proposal in the
+            // ladder driver. Judge its effect on the actual readers.
+            if dest_ambiguous.is_some() && !options.physical_only {
                 for i in 0..n {
                     let (open_offset, acc) = ordered[i];
                     if dispositions[i] == BlockDisposition::AllStayers
