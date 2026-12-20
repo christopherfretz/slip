@@ -272,3 +272,117 @@ fn wp467_pick_of_another_denoted_type_is_refuted() {
         eprintln!("{name}: {:?}", groups(&report));
     }
 }
+
+/// An alias template in a conversion-function-id: `probe` is viable only
+/// when `T::{member}` names a type (the alias drops its argument, so the
+/// denoted type is `void *` either way; WP-336). `Ref` is an owned alias
+/// template whose result is `{q}ArrayRef<{target}>`.
+fn aliases(ns: &str, q: &str, member: &str, target: &str) -> String {
+    format!(
+        r#"#include "dep.h"
+namespace {ns} {{
+struct S {{
+  operator void *() const {{ return nullptr; }}
+}};
+template <class T>
+auto probe(const S &s, int) -> decltype(s.operator {q}void_t<typename T::{member}> *(), 1) {{
+  return 1;
+}}
+template <class T> int probe(const S &, long) {{ return 2; }}
+struct X {{
+  using conv = int;
+}};
+template <class T> using Ref = {q}ArrayRef<{target}>;
+template <typename EltTy> class Box {{
+public:
+  operator {q}ArrayRef<EltTy>() const {{ return {q}ArrayRef<EltTy>(); }}
+  operator {q}ArrayRef<EltTy *>() const {{ return {q}ArrayRef<EltTy *>(); }}
+  int pick() const {{ return operator Ref<EltTy>().size(); }}
+}};
+}}
+int main() {{
+  {ns}::Box<int> b;
+  return {ns}::probe<{ns}::X>({ns}::S(), 0) + b.pick() != 2;
+}}
+"#
+    )
+}
+
+// An alias template written with a qualifier keeps its identity and its
+// arguments: the respelling verifies.
+#[test]
+fn wp467_alias_template_respelled_with_a_qualifier_verifies() {
+    let (out, report) = verify_moved(
+        "wp467-alias",
+        &aliases("legacy", "", "conv", "T"),
+        &aliases("acme", "legacy::", "conv", "T"),
+    );
+    assert_verified(&out, &report);
+}
+
+// The alias's argument is the substitution's operand although the denoted
+// type drops it; the alias `Ref` denoting another type after the edit
+// changes the denoted type.
+#[test]
+fn wp467_alias_operand_or_result_changed_is_refuted() {
+    for (name, member, target) in
+        [("wp467-alias-operand", "missing", "T"), ("wp467-alias-result", "conv", "T *")]
+    {
+        let (out, report) = verify_moved(
+            name,
+            &aliases("legacy", "", "conv", "T"),
+            &aliases("acme", "legacy::", member, target),
+        );
+        assert_verdict(&out, &report, "not_verified");
+        eprintln!("{name}: {:?}", groups(&report));
+    }
+}
+
+/// A dependent conversion target: the template named depends on `Tr`.
+/// `{using}` opens the namespace; the third conversion is to `{arr}<EltTy *>`.
+fn dependent(ns: &str, q: &str, arr: &str, pick: &str, using: &str) -> String {
+    format!(
+        r#"#include "dep.h"
+namespace {ns} {{
+{using}
+struct Traits {{
+  template <class T> using Ref = {q}ArrayRef<T>;
+  template <class T> using Other = other::ArrayRef<T>;
+}};
+template <typename Tr, typename EltTy> class Conv {{
+public:
+  operator typename Tr::template Ref<EltTy>() const {{ return {{}}; }}
+  operator typename Tr::template Other<EltTy>() const {{ return {{}}; }}
+  operator {arr}<EltTy *>() const {{ return {{}}; }}
+  int pick() const {{ return operator {pick}().size(); }}
+}};
+}}
+int main() {{
+  {ns}::Conv<{ns}::Traits, int> c;
+  return c.pick() == 0;
+}}
+"#
+    )
+}
+
+// The template a dependent name names changes (`Ref` to `Other`), and a
+// using-declaration makes the written `ArrayRef` denote `other::ArrayRef`
+// after the edit: both stay findings. The control verifies.
+#[test]
+fn wp467_dependent_target_naming_another_template_is_refuted() {
+    let dependent_pick = "typename Tr::template Ref<EltTy>";
+    let pre = dependent("legacy", "", "ArrayRef", dependent_pick, "");
+    let control = dependent("acme", "legacy::", "legacy::ArrayRef", dependent_pick, "");
+    let (out, report) = verify_moved("wp467-dependent-same", &pre, &control);
+    assert_verified(&out, &report);
+    let other_pick = "typename Tr::template Other<EltTy>";
+    let other = dependent("acme", "legacy::", "legacy::ArrayRef", other_pick, "");
+    let (out, report) = verify_moved("wp467-dependent-other", &pre, &other);
+    assert_verdict(&out, &report, "not_verified");
+    eprintln!("dependent-other: {:?}", groups(&report));
+    let pre = dependent("legacy", "", "ArrayRef", "ArrayRef<EltTy *>", "");
+    let using = dependent("acme", "legacy::", "ArrayRef", "ArrayRef<EltTy *>", "using other::ArrayRef;");
+    let (out, report) = verify_moved("wp467-using-other", &pre, &using);
+    assert_verdict(&out, &report, "not_verified");
+    eprintln!("using-other: {:?}", groups(&report));
+}
