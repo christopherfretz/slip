@@ -926,7 +926,9 @@ impl KeyTree {
 
     /// The report of a survey on a new, empty store.
     fn cold(&self) -> String {
-        let cold = self.store("cold-store");
+        static NEXT_COLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT_COLD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let cold = self.store(&format!("cold-store-{id}"));
         let _ = fs::remove_dir_all(&cold);
         let out = self.report(&cold, &[]);
         fs::remove_dir_all(&cold).unwrap();
@@ -1138,7 +1140,7 @@ fn survey_store_ignores_meta_file() {
 }
 
 /// One way a stored shard's key can stop matching the run (design 254r2 §6 R1).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum KeyPart {
     Tool,
     Files,
@@ -1152,6 +1154,57 @@ enum KeyPart {
     NoMadeBy,
     NoFacts,
     NoDigests,
+}
+
+impl KeyPart {
+    const ALL: [KeyPart; 12] = [
+        KeyPart::Tool,
+        KeyPart::Files,
+        KeyPart::From,
+        KeyPart::To,
+        KeyPart::InputContent,
+        KeyPart::NegativeNowExists,
+        KeyPart::MissingBlob,
+        KeyPart::StatusNotOk,
+        KeyPart::ErrorsNonZero,
+        KeyPart::NoMadeBy,
+        KeyPart::NoFacts,
+        KeyPart::NoDigests,
+    ];
+
+    /// Exhaustive name & store-only classification (no `_` arm).
+    fn name(self) -> &'static str {
+        match self {
+            KeyPart::Tool => "Tool",
+            KeyPart::Files => "Files",
+            KeyPart::From => "From",
+            KeyPart::To => "To",
+            KeyPart::InputContent => "InputContent",
+            KeyPart::NegativeNowExists => "NegativeNowExists",
+            KeyPart::MissingBlob => "MissingBlob",
+            KeyPart::StatusNotOk => "StatusNotOk",
+            KeyPart::ErrorsNonZero => "ErrorsNonZero",
+            KeyPart::NoMadeBy => "NoMadeBy",
+            KeyPart::NoFacts => "NoFacts",
+            KeyPart::NoDigests => "NoDigests",
+        }
+    }
+
+    fn mutates_source_tree(self) -> bool {
+        match self {
+            KeyPart::Tool
+            | KeyPart::Files
+            | KeyPart::From
+            | KeyPart::To
+            | KeyPart::MissingBlob
+            | KeyPart::StatusNotOk
+            | KeyPart::ErrorsNonZero
+            | KeyPart::NoMadeBy
+            | KeyPart::NoFacts
+            | KeyPart::NoDigests => false,
+            KeyPart::InputContent | KeyPart::NegativeNowExists => true,
+        }
+    }
 }
 
 /// Snapshot of every file under `dir` (sorted by relative path) and its exact
@@ -1175,48 +1228,75 @@ fn snapshot_dir(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
-/// Design 254r2 §1.3, §6 R1 (class D): every key part × the poisoned observer (first,
-/// middle, last of three). Every shard of the store carries poisoned facts under
-/// this binary's key (a reuse reports S1), and one observer's key is broken in one
-/// part: the run maps round 0 again, and its report equals a cold store's byte for
-/// byte. The positive control first: the poisoned store alone is reused.
-#[test]
-#[allow(clippy::too_many_lines, reason = "the key matrix: every key part at every position")]
-fn survey_store_key_matrix() {
-    let t = KeyTree::new("key-matrix", &["a", "b", "c"]);
-    let initial_src = snapshot_dir(&t.src);
-    let seeded = t.store("seeded");
-    let cold = t.report(&seeded, &[]);
-    assert_eq!(stay_counts(&cold), (0, 3), "seed");
-    let (plan, observers) = plan_of(&seeded);
-    for (o, _) in &observers {
-        edit_shard(&seeded, &plan, o, poison_facts);
-    }
-    let control = t.store("control");
-    copy_dir(&seeded, &control);
-    assert_eq!(stay_counts(&t.report(&control, &[])), (3, 0), "control: the poison is reused");
-    fs::remove_dir_all(&control).unwrap();
+/// Seeded, poisoned three-observer fixture for the round-0 key matrix
+/// (design 254r2 §1.3, §6 R1; split across named tests in WP-488).
+struct SeededKeyMatrix {
+    tree: KeyTree,
+    initial_src: Vec<(PathBuf, Vec<u8>)>,
+    seeded: PathBuf,
+    cold: String,
+    plan: slip_model::Digest,
+    observers: Vec<(slip_model::Digest, Vec<u8>)>,
+}
 
-    let parts = [
-        KeyPart::Tool,
-        KeyPart::Files,
-        KeyPart::From,
-        KeyPart::To,
-        KeyPart::InputContent,
-        KeyPart::NegativeNowExists,
-        KeyPart::MissingBlob,
-        KeyPart::StatusNotOk,
-        KeyPart::ErrorsNonZero,
-        KeyPart::NoMadeBy,
-        KeyPart::NoFacts,
-        KeyPart::NoDigests,
-    ];
-    for part in parts {
-        for (pos, (o, main)) in observers.iter().enumerate() {
+impl SeededKeyMatrix {
+    fn new(tag: &str) -> Self {
+        let tree = KeyTree::new(tag, &["a", "b", "c"]);
+        let initial_src = snapshot_dir(&tree.src);
+        let seeded = tree.store("seeded");
+        let cold = tree.report(&seeded, &[]);
+        assert_eq!(stay_counts(&cold), (0, 3), "seed");
+        let (plan, observers) = plan_of(&seeded);
+        for (o, _) in &observers {
+            edit_shard(&seeded, &plan, o, poison_facts);
+        }
+        let control = tree.store("control");
+        copy_dir(&seeded, &control);
+        assert_eq!(
+            stay_counts(&tree.report(&control, &[])),
+            (3, 0),
+            "control: the poison is reused"
+        );
+        fs::remove_dir_all(&control).unwrap();
+        Self { tree, initial_src, seeded, cold, plan, observers }
+    }
+}
+
+/// Shared read-only fixture for the store-only `KeyPart` tests so splitting the
+/// matrix does not repeat the seed setup on every store-only test (WP-488).
+fn shared_key_matrix() -> &'static SeededKeyMatrix {
+    static SHARED: std::sync::OnceLock<SeededKeyMatrix> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| SeededKeyMatrix::new("key-matrix-shared"))
+}
+
+/// Store-only matrix groups (run against [`shared_key_matrix`]; never mutate
+/// `tree.src`).
+const MATRIX_STORE_GROUPS: &[&[KeyPart]] = &[
+    &[KeyPart::Tool],
+    &[KeyPart::Files, KeyPart::From],
+    &[KeyPart::To, KeyPart::MissingBlob],
+    &[KeyPart::StatusNotOk, KeyPart::ErrorsNonZero],
+    &[KeyPart::NoMadeBy, KeyPart::NoFacts],
+    &[KeyPart::NoDigests],
+];
+
+/// Source-tree-mutating matrix groups (each runs on its own [`SeededKeyMatrix`]
+/// so concurrent tests never observe transient edits to `tree.src`).
+const MATRIX_TREE_GROUPS: &[&[KeyPart]] =
+    &[&[KeyPart::InputContent], &[KeyPart::NegativeNowExists]];
+
+/// Runs every `(part, observer)` cell for `parts` against `m`
+/// (design 254r2 §1.3, §6 R1, class D).
+#[allow(clippy::too_many_lines, reason = "the key matrix: every key part at every position")]
+fn run_key_matrix_cases(m: &SeededKeyMatrix, parts: &[KeyPart]) {
+    let t = &m.tree;
+    let plan = m.plan;
+    for &part in parts {
+        for (pos, (o, main)) in m.observers.iter().enumerate() {
             let case = format!("{part:?} at observer {pos}");
-            let store = t.store("case");
+            let store = t.store(&format!("case-{}-{pos}", part.name()));
             let _ = fs::remove_dir_all(&store);
-            copy_dir(&seeded, &store);
+            copy_dir(&m.seeded, &store);
             let stem = Path::new(std::ffi::OsStr::new(std::str::from_utf8(main).unwrap()))
                 .file_stem()
                 .unwrap()
@@ -1248,7 +1328,8 @@ fn survey_store_key_matrix() {
                     let negs = shard.negatives.expect("negatives");
                     assert!(
                         negs.iter().any(|n| n.as_slice() == want.as_os_str().as_encoded_bytes()),
-                        "{case}: {want:?} is a negative input: {negs:?}"
+                        "{case}: {} is a negative input: {negs:?}",
+                        want.display()
                     );
                     fs::write(&want, format!("namespace legacy {{ int n{stem}(); }}\n")).unwrap();
                     created = Some(want);
@@ -1302,16 +1383,20 @@ fn survey_store_key_matrix() {
                 | KeyPart::NoFacts
                 | KeyPart::NoDigests => {
                     if matches!(part, KeyPart::Tool) && pos == 0 {
-                        assert_eq!(t.cold(), cold, "cold is deterministic over an unchanged tree");
+                        assert_eq!(
+                            t.cold(),
+                            m.cold,
+                            "cold is deterministic over an unchanged tree"
+                        );
                     }
-                    cold.clone()
+                    m.cold.clone()
                 }
                 KeyPart::InputContent | KeyPart::NegativeNowExists => t.cold(),
             };
             let got = t.report(&store, &[]);
             assert_eq!(got, want, "{case}: the run must equal a cold store's");
             if matches!(part, KeyPart::InputContent | KeyPart::NegativeNowExists) {
-                assert_ne!(want, cold, "{case}: the change reaches the report");
+                assert_ne!(want, m.cold, "{case}: the change reaches the report");
             }
             // Restore the tree and verify byte-for-byte restoration (WP-273 FR1 N-1).
             if let Some(p) = created {
@@ -1322,12 +1407,92 @@ fn survey_store_key_matrix() {
             }
             assert_eq!(
                 snapshot_dir(&t.src),
-                initial_src,
+                m.initial_src,
                 "{case}: source tree must be restored byte-for-byte"
             );
             fs::remove_dir_all(&store).unwrap();
         }
     }
+}
+
+#[test]
+fn survey_store_key_matrix_tool() {
+    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[0]);
+}
+
+#[test]
+fn survey_store_key_matrix_files_and_from() {
+    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[1]);
+}
+
+#[test]
+fn survey_store_key_matrix_to_and_missing_blob() {
+    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[2]);
+}
+
+#[test]
+fn survey_store_key_matrix_status_and_errors() {
+    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[3]);
+}
+
+#[test]
+fn survey_store_key_matrix_no_made_by_and_no_facts() {
+    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[4]);
+}
+
+#[test]
+fn survey_store_key_matrix_no_digests() {
+    run_key_matrix_cases(shared_key_matrix(), MATRIX_STORE_GROUPS[5]);
+}
+
+#[test]
+fn survey_store_key_matrix_input_content() {
+    let m = SeededKeyMatrix::new("key-matrix-input-content");
+    run_key_matrix_cases(&m, MATRIX_TREE_GROUPS[0]);
+}
+
+#[test]
+fn survey_store_key_matrix_negative_now_exists() {
+    let m = SeededKeyMatrix::new("key-matrix-negative-now-exists");
+    run_key_matrix_cases(&m, MATRIX_TREE_GROUPS[1]);
+}
+
+/// WP-488: the union of the split `survey_store_key_matrix_*` tests covers
+/// every `KeyPart` × observer position exactly once, with store-only and
+/// tree-mutating groups cleanly separated.
+#[test]
+fn survey_store_key_matrix_covers_all_key_parts() {
+    let mut seen = std::collections::BTreeSet::new();
+    for group in MATRIX_STORE_GROUPS {
+        for &part in *group {
+            assert!(
+                !part.mutates_source_tree(),
+                "{part:?} mutates the source tree and must not share the read-only fixture"
+            );
+            assert!(seen.insert(part), "{part:?} appears in more than one matrix test");
+        }
+    }
+    for group in MATRIX_TREE_GROUPS {
+        for &part in *group {
+            assert!(
+                part.mutates_source_tree(),
+                "{part:?} does not mutate the source tree and belongs in MATRIX_STORE_GROUPS"
+            );
+            assert!(seen.insert(part), "{part:?} appears in more than one matrix test");
+        }
+    }
+    let expected: std::collections::BTreeSet<KeyPart> = KeyPart::ALL.into_iter().collect();
+    assert_eq!(seen, expected, "split matrix tests must cover every KeyPart exactly once");
+    let mut cases: Vec<String> = Vec::new();
+    for part in &seen {
+        for pos in 0..3 {
+            cases.push(format!("{}:{pos}", part.name()));
+        }
+    }
+    cases.sort();
+    let digest = slip_model::hash::content_digest(cases.join("\n").as_bytes());
+    eprintln!("survey_store_key_matrix cases={} digest={digest}", cases.len());
+    assert_eq!(cases.len(), 36);
 }
 
 #[path = "../../../tests/common/scratch.rs"]

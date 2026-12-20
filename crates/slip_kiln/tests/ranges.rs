@@ -1438,25 +1438,51 @@ fn diff(what: &str, want: &[String], got: &[String]) -> String {
     )
 }
 
+/// Partition of one large unit's expression-range checks (`pending`) across the
+/// existing `PAIR_SHARDS` shards so one large fixture does not pin a single
+/// shard (WP-488). Only the `owner` shard runs the unit's non-`pending` checks
+/// (tier-2 `body`, test 6 references/names, front-end errors, and `none`
+/// tallies), so the union across all shards matches an unsharded run exactly.
+#[derive(Clone, Copy)]
+struct ExprShard {
+    shard: usize,
+    total: usize,
+    owner: bool,
+}
+
 /// Test 4 over one unit: every expression's span (its first and last
 /// token, `Ast::begin_loc`, `Ast::end_loc`), each distinct span once; and
 /// test 6 over every written reference and declaration name.
 fn property(src: &Source, label: &str) -> Tally {
-    property_of(src, label, None, 1)
+    property_of_sharded(src, label, None, 1, None)
 }
 
 /// [`property`] over the expressions of the kinds `only` accepts when
 /// given, else every expression.
-#[allow(clippy::too_many_lines, reason = "one pass over a unit: tests 4 and 6")]
 fn property_of(
     src: &Source,
     label: &str,
     only: Option<fn(ExprKind) -> bool>,
     threads: usize,
 ) -> Tally {
+    property_of_sharded(src, label, only, threads, None)
+}
+
+/// [`property_of`] with optional [`ExprShard`] partitioning of `pending`
+/// expression checks across the existing `PAIR_SHARDS` shards.
+#[allow(clippy::too_many_lines, reason = "one pass over a unit: tests 4 and 6")]
+fn property_of_sharded(
+    src: &Source,
+    label: &str,
+    only: Option<fn(ExprKind) -> bool>,
+    threads: usize,
+    expr_shard: Option<ExprShard>,
+) -> Tally {
+    let is_owner = expr_shard.is_none_or(|s| s.owner);
     let mut tally = Tally::default();
     let res = with_unit(src, |u| {
-        let mut t = Tally { errors: u64::from(u.p.errors), ..Tally::default() };
+        let mut t =
+            Tally { errors: if is_owner { u64::from(u.p.errors) } else { 0 }, ..Tally::default() };
         let ast = u.p.ast;
         let sm = u.sm();
         let parsed_toks = parsed_tokens(u);
@@ -1467,12 +1493,15 @@ fn property_of(
         let before = Seq::of(sm, &plain_toks, |f| u.paths.get(&f).cloned(), u.pp_errors);
         let progress = only.is_some();
         let mut pending: Vec<(ExprId, FileRange, usize, usize)> = Vec::new();
+        let mut pending_idx: usize = 0;
         let mut body: Vec<(ExprId, FileRange)> = Vec::new();
         let exprs = (1..=ast.exprs.len())
             .filter_map(|k| ExprId::try_new(u32::try_from(k).ok()?))
             .filter(|&e| only.is_none_or(|f| f(ast.exprs.get(e).kind())));
         for e in exprs {
-            t.exprs += 1;
+            if is_owner {
+                t.exprs += 1;
+            }
             let (first, last) = (ast.begin_loc(e), ast.end_loc(e));
             if !seen.insert((first, last)) {
                 continue;
@@ -1480,38 +1509,51 @@ fn property_of(
             let detail = std::env::var_os("SLIP_RANGES_DETAIL").is_some();
             let kind = ast.exprs.get(e).kind();
             let Some(r) = file_range(u.p.unit(), first, last) else {
-                let why = none_reason(u, first, last);
-                *t.none.entry(why).or_default() += 1;
-                if detail && why != "invalid location" && !why.starts_with("kiln: within") {
-                    t.notes.push(format!(
-                        "{label}: no range, {why}: {kind:?} {:?}..{:?}",
-                        sm.span_text(Span::new(first, first.with_offset(8))),
-                        sm.span_text(Span::new(last, last.with_offset(8)))
-                    ));
+                if is_owner {
+                    let why = none_reason(u, first, last);
+                    *t.none.entry(why).or_default() += 1;
+                    if detail && why != "invalid location" && !why.starts_with("kiln: within") {
+                        t.notes.push(format!(
+                            "{label}: no range, {why}: {kind:?} {:?}..{:?}",
+                            sm.span_text(Span::new(first, first.with_offset(8))),
+                            sm.span_text(Span::new(last, last.with_offset(8)))
+                        ));
+                    }
                 }
                 continue;
             };
             // A range is given only for tokens: one the property cannot
             // check is a failure.
             let (Some(&i), Some(&j)) = (index.get(&first), index.get(&last)) else {
-                t.failures.push(format!(
-                    "{label}: a range for a span whose ends are no tokens of the sequence: {kind:?} `{}`",
-                    u.text(r)
-                ));
+                if is_owner {
+                    t.failures.push(format!(
+                        "{label}: a range for a span whose ends are no tokens of the sequence: {kind:?} `{}`",
+                        u.text(r)
+                    ));
+                }
                 continue;
             };
             if i > j {
-                t.failures.push(format!(
-                    "{label}: a range for tokens out of order ({i} > {j}): {}",
-                    u.text(r)
-                ));
+                if is_owner {
+                    t.failures.push(format!(
+                        "{label}: a range for tokens out of order ({i} > {j}): {}",
+                        u.text(r)
+                    ));
+                }
                 continue;
             }
-            t.ranges[r.tier as usize] += 1;
             if r.tier == Tier::MacroBody {
-                body.push((e, r));
+                if is_owner {
+                    t.ranges[r.tier as usize] += 1;
+                    body.push((e, r));
+                }
             } else {
-                pending.push((e, r, i, j));
+                let idx = pending_idx;
+                pending_idx += 1;
+                if expr_shard.is_none_or(|s| idx % s.total == s.shard) {
+                    t.ranges[r.tier as usize] += 1;
+                    pending.push((e, r, i, j));
+                }
             }
         }
         // A tier-2 range edits every expansion: Kiln's W1, by the tier-2
@@ -1568,29 +1610,31 @@ fn property_of(
         }
         // Test 6: file_range against file_range_of_span for every
         // reference and every declaration name.
-        let ends: HashMap<Loc, Loc> =
-            parsed_toks.iter().map(|&(t, _)| (t.span.hi, t.span.lo)).collect();
-        let spans = ast
-            .written_refs
-            .iter()
-            // The roles `slip_kiln::written` leaves out (WP-163: Kiln
-            // records them since WP-2820 F1; a ud-suffix is part of a
-            // token) are no reference a consumer is given.
-            .filter(|(_, w)| !slip_kiln::written::left_out(w.role))
-            .map(|(_, w)| (w.range, false))
-            .chain(ast.decl_extents.iter().map(|(_, d)| (d.name, true)))
-            .filter(|(s, _)| s.lo.is_valid());
-        for (s, name) in spans {
-            t.refs += 1;
-            t.names += u64::from(name);
-            let Some(&last) = ends.get(&s.hi) else {
-                t.refs_unchecked += 1;
-                continue;
-            };
-            let a = file_range(u.p.unit(), s.lo, last);
-            let b = file_range_of_span_in(&u.p.unit().tokens(), s);
-            if a != b {
-                t.failures.push(format!("{label}: test 6: {a:?} != {b:?} for {s:?}"));
+        if is_owner {
+            let ends: HashMap<Loc, Loc> =
+                parsed_toks.iter().map(|&(t, _)| (t.span.hi, t.span.lo)).collect();
+            let spans = ast
+                .written_refs
+                .iter()
+                // The roles `slip_kiln::written` leaves out (WP-163: Kiln
+                // records them since WP-2820 F1; a ud-suffix is part of a
+                // token) are no reference a consumer is given.
+                .filter(|(_, w)| !slip_kiln::written::left_out(w.role))
+                .map(|(_, w)| (w.range, false))
+                .chain(ast.decl_extents.iter().map(|(_, d)| (d.name, true)))
+                .filter(|(s, _)| s.lo.is_valid());
+            for (s, name) in spans {
+                t.refs += 1;
+                t.names += u64::from(name);
+                let Some(&last) = ends.get(&s.hi) else {
+                    t.refs_unchecked += 1;
+                    continue;
+                };
+                let a = file_range(u.p.unit(), s.lo, last);
+                let b = file_range_of_span_in(&u.p.unit().tokens(), s);
+                if a != b {
+                    t.failures.push(format!("{label}: test 6: {a:?} != {b:?} for {s:?}"));
+                }
             }
         }
         t
@@ -1598,12 +1642,14 @@ fn property_of(
     match res {
         Ok(t) => tally.add(t),
         Err(e) => {
-            let reason = if e.contains("differ") || e.contains("expansion entries") {
-                "the parse and the preprocessing disagree".to_owned()
-            } else {
-                e.lines().next().unwrap_or_default().to_owned()
-            };
-            *tally.skipped.entry(reason).or_default() += 1;
+            if is_owner {
+                let reason = if e.contains("differ") || e.contains("expansion entries") {
+                    "the parse and the preprocessing disagree".to_owned()
+                } else {
+                    e.lines().next().unwrap_or_default().to_owned()
+                };
+                *tally.skipped.entry(reason).or_default() += 1;
+            }
         }
     }
     tally
@@ -1968,9 +2014,31 @@ fn pair_shard_dirs(tests: &Path, shard: usize) -> Vec<(String, PathBuf)> {
     digest_pair_dirs(tests).into_iter().filter(|(rel, _)| pair_shard_of(rel) == shard).collect()
 }
 
+/// Total file size threshold above which a pair-test directory's `pending`
+/// expression checks are partitioned across all `PAIR_SHARDS` shards instead
+/// of running sequentially inside one shard (WP-488).
+const LARGE_PAIR_DIR_BYTES: u64 = 16 * 1024;
+
+fn pair_dir_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.metadata().ok())
+        .filter(std::fs::Metadata::is_file)
+        .map(|m| m.len())
+        .sum()
+}
+
+fn is_large_pair_dir(dir: &Path) -> bool {
+    pair_dir_bytes(dir) >= LARGE_PAIR_DIR_BYTES
+}
+
 /// Test 4 (and 6) over every expression of every snippet in `shard` of the
-/// digest's pair tests, both sides. Libtest's threads run the 16 shards in
-/// parallel.
+/// digest's pair tests, both sides. Libtest's threads run the `PAIR_SHARDS`
+/// shards in parallel. Large directories (`>= LARGE_PAIR_DIR_BYTES`) partition
+/// their `pending` expression checks modulo `PAIR_SHARDS` across all shards so
+/// no single large fixture pins one shard.
 fn run_digest_pair_shard(shard: usize) {
     let tests = digest_tests_dir();
     let mut support: Vec<(String, String)> = Vec::new();
@@ -1982,15 +2050,38 @@ fn run_digest_pair_shard(shard: usize) {
         }
     }
     support.sort();
-    let dirs = pair_shard_dirs(&tests, shard);
+    let all = digest_pair_dirs(&tests);
+    let mut owned_dirs = 0usize;
+    let mut large_slices = 0usize;
     let mut tally = Tally::default();
-    for (label, dir) in &dirs {
-        for (n, side) in pair_sides(dir, &support).iter().enumerate() {
-            tally.add(property(side, &format!("{label} side {n}")));
+    for (label, dir) in &all {
+        let owner = pair_shard_of(label);
+        if is_large_pair_dir(dir) {
+            if owner == shard {
+                owned_dirs += 1;
+            }
+            large_slices += 1;
+            let part = ExprShard { shard, total: PAIR_SHARDS, owner: owner == shard };
+            for (n, side) in pair_sides(dir, &support).iter().enumerate() {
+                tally.add(property_of_sharded(
+                    side,
+                    &format!("{label} side {n}"),
+                    None,
+                    1,
+                    Some(part),
+                ));
+            }
+        } else if owner == shard {
+            owned_dirs += 1;
+            for (n, side) in pair_sides(dir, &support).iter().enumerate() {
+                tally.add(property(side, &format!("{label} side {n}")));
+            }
         }
     }
     tally.failures.sort();
-    eprintln!("shard {shard:02}: {} pair-test directories", dirs.len());
+    eprintln!(
+        "shard {shard:02}: {owned_dirs} pair-test directories ({large_slices} large-dir slices)"
+    );
     for n in &tally.notes {
         eprintln!("{n}");
     }
@@ -2029,10 +2120,18 @@ digest_pair_shards! {
     s5_4_test4_property_over_digest_pair_tests_shard_15 => 15,
 }
 
-/// WP-206 item 2: the union of all digest pair-test shards covers every
-/// snippet of the unsharded walk exactly once.
+/// WP-206 item 2 & WP-488: the union of all digest pair-test shards covers every
+/// snippet of the unsharded walk exactly once, and `ACTIVE_PAIR_SHARDS` covers
+/// every residue `0..PAIR_SHARDS` exactly once so large directories'
+/// expression-level slices cover `0..pending.len()` disjointly.
 #[test]
 fn s5_4_test4_property_over_digest_pair_tests_shards_cover_all() {
+    let expected_shards: Vec<usize> = (0..PAIR_SHARDS).collect();
+    assert_eq!(
+        ACTIVE_PAIR_SHARDS,
+        expected_shards.as_slice(),
+        "ACTIVE_PAIR_SHARDS must cover every residue 0..PAIR_SHARDS exactly once"
+    );
     let tests = digest_tests_dir();
     let all = digest_pair_dirs(&tests);
     assert!(all.len() > 1000, "found only {} pair-test directories", all.len());
@@ -2047,6 +2146,17 @@ fn s5_4_test4_property_over_digest_pair_tests_shards_cover_all() {
         }
     }
     assert_eq!(total, all.len(), "sum of shard counts must equal unsharded walk");
+    let large_count = all.iter().filter(|(_, d)| is_large_pair_dir(d)).count();
+    let mut list_buf = String::new();
+    for (rel, _) in &all {
+        let _ = writeln!(list_buf, "{rel}");
+    }
+    let list_hash = stable_hash(list_buf.as_bytes());
+    eprintln!(
+        "pair-test union: dirs={} large_dirs={} fnv1a={list_hash:016x}",
+        all.len(),
+        large_count
+    );
     let expected: HashSet<String> = all.into_iter().map(|(rel, _)| rel).collect();
     assert_eq!(seen, expected, "union of shards must equal unsharded walk");
 }
