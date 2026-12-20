@@ -826,6 +826,18 @@ pub(super) fn harness_run(
     harness_run_refuting(tag, files, readonly, units, env, &[])
 }
 
+/// [`harness_run`] with `rebuilt` (files of `files`) also passed as
+/// `--rebuilt`: written by the build, as a generated header is.
+pub(super) fn harness_run_rebuilt(
+    tag: &str,
+    files: &[(&str, &str)],
+    rebuilt: &[&str],
+    units: &[&str],
+    env: &[(&str, &str)],
+) -> HarnessRun {
+    harness_run_in(tag, files, (&[], rebuilt), units, env, &[])
+}
+
 /// [`harness_run`] with `SLIP_FORCE_REFUTED` naming `refuted`, each a file
 /// of `files` and the byte range of a site in it. A run that publishes
 /// nothing (no overlay) has no final verify: its report is null.
@@ -837,12 +849,28 @@ fn harness_run_refuting(
     env: &[(&str, &str)],
     refuted: &[(&str, usize, usize)],
 ) -> HarnessRun {
+    harness_run_in(tag, files, (readonly, &[]), units, env, refuted)
+}
+
+/// [`harness_run_refuting`] with `roles`: the files passed `--readonly`, and
+/// those passed `--rebuilt` as well as `--owned`.
+fn harness_run_in(
+    tag: &str,
+    files: &[(&str, &str)],
+    (readonly, rebuilt): (&[&str], &[&str]),
+    units: &[&str],
+    env: &[(&str, &str)],
+    refuted: &[(&str, usize, usize)],
+) -> HarnessRun {
     let root = test_root(tag);
     let mut scope = Vec::new();
     for (name, text) in files {
         fs::write(root.join(name), text).unwrap();
         let flag = if readonly.contains(name) { "--readonly" } else { "--owned" };
         scope.extend([OsString::from(flag), root.join(name).into()]);
+        if rebuilt.contains(name) {
+            scope.extend([OsString::from("--rebuilt"), root.join(name).into()]);
+        }
     }
     let rows: String = refuted
         .iter()

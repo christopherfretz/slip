@@ -55,6 +55,12 @@ pub const E1_JUDGE_ROUNDS_ENV: &str = "SLIP_E1_JUDGE_ROUNDS";
 /// WP-277 E1: the prefix of a rung-0 site's subject report: the subject's
 /// hex digest follows. One report per subject, at the site's range.
 pub const SUBJECT: &[u8] = b"rung0_subject ";
+/// WP-277 E1: the claim note of a refusal the block planner makes (an
+/// opening, a wrap, a cut: a unit's placement, never a reference site's).
+/// It keeps its pins (the unit repair) whatever its reason: a macro-written
+/// opening's `macro_body` refusal is one. Sorts before any other note, so a
+/// joined claim keeps it.
+pub const UNIT_NOTE: &[u8] = b"!e1_unit";
 /// WP-277 E1: the prefix of a declined reference site's report, naming the
 /// planner's decline class (a refusal's reason, with its code where it has
 /// one: `spell_rejected:<code>`): the class its rung-0 site is counted by.

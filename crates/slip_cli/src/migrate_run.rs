@@ -528,56 +528,19 @@ fn e1_summary_json(rounds: &[RoundSummary]) -> Value {
     ])
 }
 
-/// WP-277 E1: the soft S6 off. Of the refusal pins, only a unit refusal's
-/// (`slip_model::force::unit_refusal`: the unit repair) and the judge's own
-/// (keys no site refusal pins) are kept; every other blocking refusal not
-/// deferred to the judge is a site stepped to rung 0 instead
-/// (`pin_none_sites`). Returns the kept unit refusal pins by class.
-fn e1_soft_pins(
-    refusal_pins: &mut RefusalPins,
-    by_class: &PinsByClass,
-    set: &EditSet,
-    deferred: &BTreeSet<Place>,
-) -> BTreeMap<String, u64> {
-    let unit = |class: &str| slip_model::force::unit_refusal_class(class);
+/// WP-277 E1: the soft S6 off. Under E1 reduce leaves a site refusal only
+/// for a unit's placement (the block planner's refusals, marked
+/// `slip_model::force::UNIT_NOTE`, and the unit reasons of
+/// `slip_model::force::unit_refusal`): a reference site's refusal is kept at
+/// rung 0 there and pins nothing. The pins left are the unit repair (and
+/// the judge's own); this counts them by class.
+fn e1_unit_pins(refusal_pins: &RefusalPins, by_class: &PinsByClass) -> BTreeMap<String, u64> {
     let mut unit_pins = BTreeMap::new();
-    refusal_pins.pin_keys.retain(|key| {
-        let Some((classes, _)) = by_class.keys.get(key) else { return true };
-        let units: Vec<&String> = classes.iter().filter(|c| unit(c)).collect();
-        for class in &units {
-            *unit_pins.entry((*class).clone()).or_insert(0) += 1;
-        }
-        !units.is_empty()
-    });
-    let mut sites = std::mem::take(&mut refusal_pins.pin_none_sites);
-    let blocking = |cause: Cause, reason: slip_model::edits::Reason| {
-        cause != Cause::NoEdit && !(cause == Cause::SiteRefused && slip_model::force::unit_refusal(reason))
-    };
-    for r in &set.refusals {
-        let Some(file) = r.file else { continue };
-        let at = Place { file, lo: r.lo, hi: r.hi };
-        if blocking(r.cause, r.reason) && !deferred.contains(&at) {
-            let site = PinSite::Range(at);
-            if !sites.contains(&site) {
-                sites.push(site);
-            }
+    for key in &refusal_pins.pin_keys {
+        for class in by_class.keys.get(key).map(|(classes, _)| classes).into_iter().flatten() {
+            *unit_pins.entry(class.clone()).or_insert(0) += 1;
         }
     }
-    for r in &set.insertions.refusals {
-        if blocking(r.cause, r.reason) {
-            let site = PinSite::Insert(slip_model::editset::InsertSite {
-                file: r.file,
-                at: r.at,
-                side: r.side,
-                rank: r.rank,
-            });
-            if !sites.contains(&site) {
-                sites.push(site);
-            }
-        }
-    }
-    refusal_pins.has_pin_none |= !sites.is_empty();
-    refusal_pins.pin_none_sites = sites;
     unit_pins
 }
 
@@ -2227,9 +2190,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             refusal_pins.pin_keys.extend(&judge_counts.stringized_pins);
         }
         let by_class = pins_by_class_deferring(&edit_set, &contests, &deferred);
-        // WP-277 E1: no soft S6: a reference site's refusal pins nothing.
+        // WP-277 E1: the unit refusal pins, by class.
         let e1_unit_pins = if slip_model::force::e1() {
-            e1_soft_pins(&mut refusal_pins, &by_class, &edit_set, &deferred)
+            e1_unit_pins(&refusal_pins, &by_class)
         } else {
             BTreeMap::new()
         };

@@ -9,7 +9,7 @@
 //! rung-0 sites by decline class, and the pins by class.
 use super::wp259_image_lookup as wp259;
 use super::wp277_forced::{
-    ADL_HOLD, forced, harness_run, nested_files, pinned, run_tu,
+    ADL_HOLD, HarnessRun, forced, harness_run, harness_run_rebuilt, nested_files, pinned, run_tu,
 };
 use super::wp438_judge::run_with_env;
 use super::*;
@@ -27,6 +27,18 @@ fn e1(summary: &Value) -> &Value {
 
 fn e1_u64(summary: &Value, map: &str, key: &str) -> Option<u64> {
     get_u64(get_field(e1(summary), map)?, key)
+}
+
+/// The last round's stay set by each entry's first rule
+/// (`stay_seeds_by_rule`), with their counts.
+fn by_rule(summary: &Value) -> Vec<(String, u64)> {
+    let last = rounds_of(summary).last().unwrap();
+    match get_field(last, "stay_seeds_by_rule") {
+        Some(Value::Object(rules)) => {
+            rules.iter().map(|(rule, n)| (rule.clone(), n.as_u64().unwrap_or(0))).collect()
+        }
+        other => panic!("no `stay_seeds_by_rule`: {other:?}"),
+    }
 }
 
 /// The run's sites of `class` that ended at their original bytes:
@@ -64,11 +76,9 @@ fn wp277_e1_a_lookup_hold_does_not_make_its_entity_stay() {
     assert!(patch.contains("acme::adl_begin(x)"), "{patch}");
     let census = get_field(&summary, "stayer_census").unwrap();
     assert_eq!(get_u64(census, "movers"), Some(2), "{census:?}");
-    let rules: Vec<String> = match get_field(census, "by_rule") {
-        Some(Value::Object(rules)) => rules.iter().map(|(rule, _)| rule.clone()).collect(),
-        _ => Vec::new(),
-    };
-    assert!(rules.iter().all(|r| !r.starts_with("S4") && !r.starts_with("S6")), "{rules:?}");
+    let rules = by_rule(&summary);
+    assert!(rules.iter().all(|(r, _)| r != "S4" && r != "S6"), "{rules:?}");
+    assert!(rules.iter().any(|(r, _)| r == "S3"), "{rules:?}");
     let fold = get_field(forced(&summary), "fold").unwrap();
     assert_eq!(get_u64(fold, "adl_hold:ordinary_lookup"), Some(1), "{fold:?}");
 
@@ -179,4 +189,147 @@ fn wp277_e1_the_judge_round_cap_publishes_the_last_judged_image() {
     assert_eq!(get_u64(e1(summary), "judge_rounds_used"), Some(1), "{:?}", e1(summary));
     assert_eq!(get_u64(e1(summary), "judge_round_cap"), Some(1), "{:?}", e1(summary));
     assert_eq!(get_u64(e1(summary), "refuted_to_rung0"), Some(0), "{:?}", e1(summary));
+}
+
+
+/// Prints what a closure fixture's run made of its stay set, so a failing
+/// assertion shows the whole outcome.
+fn show(tag: &str, run: &HarnessRun) {
+    eprintln!("{tag}: stop {:?}", get_str(&run.summary, "stop_reason"));
+    eprintln!("{tag}: rules {:?}", by_rule(&run.summary));
+    eprintln!("{tag}: census {:?}", get_field(&run.summary, "stayer_census"));
+    eprintln!("{tag}: e1 {:?}", get_field(forced(&run.summary), "e1"));
+    eprintln!("{tag}: patch\n{}", run.patch);
+}
+
+/// A generated header (`--rebuilt`) opens the nested namespace an owned
+/// header opens too, as the generated `Intrinsics<Target>.h` headers open
+/// `Intrinsic` beside `Intrinsics.h`. The generated opening is a seed
+/// (`S1g`): its enumeration stays whole on the old side, while the owned
+/// header's members of the same namespace move by closure; the use names
+/// each where it is, and the image verifies.
+#[test]
+fn wp277_e1_a_generated_opening_stays_and_its_namespace_splits() {
+    let tag = "wp277-e1-generated";
+    let files = [
+        (
+            "gen.h",
+            "#pragma once\nnamespace legacy {\nnamespace Intrinsic {\n\
+             enum XIntrinsics : unsigned { x_foo = 1 };\n}\n}\n",
+        ),
+        (
+            "intr.h",
+            "#pragma once\n#include \"gen.h\"\nnamespace legacy {\nnamespace Intrinsic {\n\
+             typedef unsigned ID;\ninline unsigned getId(ID i) { return i; }\n}\n}\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"intr.h\"\nnamespace legacy {\n\
+             unsigned use() { return Intrinsic::getId(Intrinsic::x_foo); }\n}\n",
+        ),
+    ];
+    let run = harness_run_rebuilt(tag, &files, &["gen.h"], &["a.cpp"], E1);
+    show(tag, &run);
+    let summary = &run.summary;
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(by_rule(summary).iter().any(|(r, _)| r == "S1g"), "{summary:?}");
+    assert!(!run.patch.contains("gen.h"), "{}", run.patch);
+    assert!(run.patch.contains("+namespace acme {"), "{}", run.patch);
+    run.assert_final_verified(tag);
+}
+
+/// A macro-written opening (`YAML_IS`, as `LLVM_YAML_IS_*` opens `yaml`)
+/// holding a specialization: the opening's own refusal (`macro_body`, a
+/// unit's, which keeps its pins under E1) pins the specialization, and the
+/// primary stays with it (S7). The namespace's other member moves.
+#[test]
+fn wp277_e1_a_macro_written_opening_keeps_its_members() {
+    let tag = "wp277-e1-macro-spec";
+    let files = [
+        (
+            "yaml.h",
+            "#pragma once\nnamespace legacy {\nnamespace yaml {\n\
+             template <class T> struct Traits;\ninline int plain() { return 1; }\n}\n}\n\
+             #define YAML_IS(T) namespace legacy { namespace yaml { \\\n\
+             template <> struct Traits<T> { static int v() { return 2; } }; } }\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"yaml.h\"\nstruct S {};\nYAML_IS(S)\n\
+             int use() { return legacy::yaml::Traits<S>::v() + legacy::yaml::plain(); }\n",
+        ),
+    ];
+    let run = harness_run(tag, &files, &[], &["a.cpp"], E1);
+    show(tag, &run);
+    let summary = &run.summary;
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let units = get_field(e1(summary), "unit_refusal_pins").unwrap();
+    assert!(get_u64(units, "macro_body").is_some_and(|n| n >= 1), "{units:?}");
+    assert!(!run.patch.contains("YAML_IS"), "{}", run.patch);
+    assert!(run.patch.contains("acme::yaml::plain()"), "{}", run.patch);
+    run.assert_final_verified(tag);
+}
+
+/// A namespace every definition of which a macro opens
+/// (`DEMANGLE_NAMESPACE_BEGIN`), with one forward declaration in an
+/// ordinary opening elsewhere (as at `MicrosoftDemangleNodes.h`): the
+/// macro opening's refusal pins the class, the forward declaration is the
+/// same unit and stays with it, and the namespace stays whole on the old
+/// side.
+#[test]
+fn wp277_e1_a_forward_declaration_follows_its_macro_written_class() {
+    let tag = "wp277-e1-macro-fwd";
+    let files = [
+        (
+            "dem.h",
+            "#pragma once\n#define DEM_BEGIN namespace legacy { namespace dem {\n\
+             #define DEM_END } }\nDEM_BEGIN\nclass OutputBuffer { public: int n = 0; };\n\
+             inline int size(const OutputBuffer &b) { return b.n; }\nDEM_END\n",
+        ),
+        (
+            "fwd.h",
+            "#pragma once\nnamespace legacy {\nnamespace dem {\nclass OutputBuffer;\n}\n}\n\
+             int peek(legacy::dem::OutputBuffer *b);\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"fwd.h\"\n#include \"dem.h\"\n\
+             int peek(legacy::dem::OutputBuffer *b) { return legacy::dem::size(*b); }\n",
+        ),
+    ];
+    let run = harness_run(tag, &files, &[], &["a.cpp"], E1);
+    show(tag, &run);
+    let summary = &run.summary;
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    let moved = get_field(e1(summary), "moved_pct").unwrap();
+    assert_eq!(get_u64(moved, "entities_moved"), Some(0), "{moved:?}");
+    assert_eq!(get_u64(moved, "written_decls_split"), Some(0), "{moved:?}");
+    assert!(!run.patch.contains("fwd.h"), "{}", run.patch);
+    run.assert_final_verified(tag);
+}
+
+/// The linkage split of `ABIBreak.cpp`: a generated header declares the
+/// variable and takes its address under the old name; the owned source
+/// defines it. The variable is held on the old side by a rule, not by
+/// chance: the seed of the generated opening (`S1g`) and the linkage rule
+/// (`S2`, a declared-only target) name it; the definition stays with it.
+#[test]
+fn wp277_e1_a_generated_extern_declaration_holds_its_definition() {
+    let tag = "wp277-e1-linkage";
+    let files = [
+        (
+            "abi.h",
+            "#pragma once\nnamespace legacy {\nextern int DisableChecks;\n\
+             __attribute__((weak)) int *VerifyDisable = &DisableChecks;\n}\n",
+        ),
+        ("abi.cpp", "#include \"abi.h\"\nnamespace legacy {\nint DisableChecks = 1;\n}\n"),
+    ];
+    let run = harness_run_rebuilt(tag, &files, &["abi.h"], &["abi.cpp"], E1);
+    show(tag, &run);
+    let summary = &run.summary;
+    assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
+    assert!(!run.patch.contains("abi.cpp"), "{}", run.patch);
+    let rules = by_rule(summary);
+    assert!(rules.iter().any(|(r, _)| r == "S2" || r == "S1g"), "{rules:?}");
+    run.assert_final_verified(tag);
 }

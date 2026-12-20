@@ -61,17 +61,26 @@ pub(crate) struct SiteOut {
 const RUNG0_SUBJECTS: usize = 8;
 
 /// WP-277 E1: the class a refusal takes rung 0 for, if it is one E1 keeps:
-/// a site refusal of a reference site (not a unit's, which keeps its pins:
-/// [`slip_model::force::unit_refusal`]) or a `mixed_set` rejection. A site
-/// the planner declined starts at rung 0, whatever its reason (design 3.3 c).
-fn e1_rung0(cause: Cause, reason: Reason) -> Option<String> {
+/// a site refusal of a reference site or a `mixed_set` rejection, not a
+/// unit's (`unit`: a claim with [`slip_model::force::UNIT_NOTE`], or a
+/// reason of [`slip_model::force::unit_refusal`]), which keeps its pins. A
+/// site the planner declined starts at rung 0, whatever its reason (design
+/// 3.3 c).
+fn e1_rung0(cause: Cause, reason: Reason, unit: bool) -> Option<String> {
+    if unit || slip_model::force::unit_refusal(reason) {
+        return None;
+    }
     match cause {
-        Cause::SiteRefused if !slip_model::force::unit_refusal(reason) => {
-            Some(reason.name().to_owned())
-        }
+        Cause::SiteRefused => Some(reason.name().to_owned()),
         Cause::MixedSet => Some(cause.name().to_owned()),
         _ => None,
     }
+}
+
+/// WP-277 E1: whether one of `vals` is a unit's claim
+/// ([`slip_model::force::UNIT_NOTE`]).
+fn unit_claim<'a>(mut vals: impl Iterator<Item = &'a ClaimVal>) -> bool {
+    vals.any(|v| v.notes.iter().any(|n| n.as_slice() == slip_model::force::UNIT_NOTE))
 }
 
 /// WP-277 (`slip_model::force`): refusals a site with no candidate of its
@@ -200,6 +209,8 @@ pub(crate) fn site(
         subjects = union(&subjects, &val.subjects);
         vals.push((v, stance, val));
     }
+    // WP-277 E1: a unit's refusal (the block planner's) keeps its pins.
+    let e1_unit = unit_claim(refuse.iter().chain(&mixed));
     let least_subject = subjects.first().copied();
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
@@ -273,14 +284,15 @@ pub(crate) fn site(
     if forcing
         && e1
         && let Outcome::Rejected { cause, reason, .. } = &outcome
-        && let Some(class) = e1_rung0(*cause, *reason)
+        && let Some(class) = e1_rung0(*cause, *reason, e1_unit)
     {
         edits.clear();
         keep.extend(refuse_class.iter().chain(&mixed_class));
         outcome = Outcome::Kept;
         forced = Some(class);
     }
-    if forcing && let Outcome::Rejected { cause, reason, .. } = &outcome {
+    // WP-277 E1: a unit's refusal keeps its pins: the physical closure.
+    if forcing && !(e1 && e1_unit) && let Outcome::Rejected { cause, reason, .. } = &outcome {
         let (cause, reason) = (*cause, *reason);
         let class = match cause {
             Cause::Divergent | Cause::Contested => Some(cause.name().to_owned()),
@@ -442,6 +454,8 @@ pub(crate) fn insert_site(
         subjects = union(&subjects, &val.subjects);
         vals.push((v, Stance::Replace, val));
     }
+    // WP-277 E1: a unit's refusal (the block planner's) keeps its pins.
+    let e1_unit = unit_claim(refuse.iter().chain(&mixed));
     let least_subject = subjects.first().copied();
     let count = |class: &BTreeSet<Digest>| exact(&vals, observed, class);
 
@@ -506,13 +520,16 @@ pub(crate) fn insert_site(
     if forcing
         && e1
         && let InsertOutcome::Rejected { cause, reason, .. } = &outcome
-        && let Some(class) = e1_rung0(*cause, *reason)
+        && let Some(class) = e1_rung0(*cause, *reason, e1_unit)
     {
         edits.clear();
         outcome = InsertOutcome::Kept;
         forced = Some(class);
     }
-    if forcing && let InsertOutcome::Rejected { cause, reason, .. } = &outcome {
+    if forcing
+        && !(e1 && e1_unit)
+        && let InsertOutcome::Rejected { cause, reason, .. } = &outcome
+    {
         let (cause, reason) = (*cause, *reason);
         let class = match cause {
             Cause::Divergent | Cause::Contested => Some(cause.name().to_owned()),

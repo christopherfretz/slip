@@ -395,7 +395,12 @@ impl MigrateClaimBuilder {
             reason,
             tiers,
             macro_site,
-            notes: Vec::new(),
+            // WP-277 E1: a unit's refusal, which keeps its pins.
+            notes: if slip_model::force::e1() {
+                vec![slip_model::force::UNIT_NOTE.to_vec()]
+            } else {
+                Vec::new()
+            },
             votes: 1,
         });
         merge_pin_set(&mut self.pins, RawPinSite::Range(file, lo, hi), pin_set, [reason]);
