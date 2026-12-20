@@ -550,6 +550,12 @@ specialisation, a content-keyed unit, a resolved unit (`definition`,
 `exception_spec`), a `default_argument` unit. An operand unit has no
 operand unit. Its cause is its parent's (§10), and its own.
 
+For a content-keyed parent, the operand digest participates in the
+parent's discriminator (§3.3, WP-475). The operand stream is available
+before the key is formed. The operand key still follows from the parent
+key alone, so the verifier can find the part in either image without
+walking its contents.
+
 **Where the operands are read: the holders of a written type.** A
 declaration's written type (the return type, each parameter's type
 before adjustment, a variable's and a variable template
@@ -1438,9 +1444,21 @@ with everything else.
   P2169) names nothing, since a scope may hold several: it is skipped, and
   the rules after it apply.
 - A declaration that introduces no name at all (§2.1) is **keyed by
-  content**: `name` is `content` and `disc` is the unit's own digest. Two
-  identical `static_assert`s in one scope are one unit. Adding or removing
-  such a declaration adds or removes a key; it never renumbers another.
+  content**. Its `name` is `content`. Without an operand unit, `disc` is
+  the unit's own digest. With an operand unit (§2.4), `disc` is
+  `H("slip.content-operands.v1", unit digest ‖ operand digest)`, in that
+  order, two fixed-width digests from the same walk. Each contributes its
+  cause to the key. The two units retain their separate streams and
+  digests. Both digests use the mapped references of this image.
+
+  For example, `static_assert(Same<It>::value)` and
+  `static_assert(Same<Jt>::value)` can both name the same canonical
+  specialization while the written template arguments name different
+  types. Previously their operand collision prevented the walk from
+  losing that distinction. The two owner keys now distinguish it directly.
+  Changing one argument removes one pair of keys and adds another.
+  An exact repeat in the same scope is one unit with one operand unit.
+  Adding or removing a declaration never renumbers a neighbour.
 
 ### 3.4 Mapped keys
 
@@ -1908,6 +1926,10 @@ join into one entity (a using-declaration and its using-shadows, a
 namespace alias, and every declaration keyed by content) are the same
 entity when their keys and their digests are equal, and a collision when
 only their keys are.
+An operand unit of a repeatable declaration follows the same rule.
+Equal operand digests under the same key coalesce. Different digests
+under that key still collide. An owner's collision still marks every
+one of its parts, even if the parts have equal digests.
 The exception is namespaces: two namespaces that a rule gives one key (the
 new namespace mapped onto the old one, which still exists for what stays in
 it) are **merged**. Each is written as a unit with that key; if what the
@@ -2040,9 +2062,16 @@ of the owner's units that hold what its own stream leaves out, each
 recording only what was not met before: the resolved unit `definition`
 of an owner of the definition class (`digest-kinds.md` §11.9: the body
 of an instantiated function, the initialiser of an instantiated
-variable), whose parameters the own stream met first; then the
-`default_argument` unit of a field an instantiation made (§11.4). The
-owner of the variable of each expanded expansion statement is numbered
+variable), whose parameters the own stream met first. Finally it walks
+the instantiated `default_argument` units in parameter order, or the
+one unit for an instantiated field (§11.4). Each part has a fresh
+stream, including its operands. Each default starts checking its local
+type numbers at the number of types already recorded for that owner.
+The owner's key and that ordinal together identify the type. Two
+specialisations can each have a first closure `local(0)` without
+sharing a key. An unused default contributes no instantiated expression.
+
+The owner of the variable of each expanded expansion statement is numbered
 too: Kiln keeps the statement's pattern parts in an instantiated body,
 so a specialisation's `definition` names its pattern's variable, by
 `Ref::outer`. So is the owner of the variable a lifetime-extended
@@ -2051,8 +2080,15 @@ of one: Kiln shares a non-dependent temporary of a pattern's body with
 its instantiations (a range-`for` over a prvalue: the temporary's
 `LetData` `extending` is the pattern's `__range` variable), so the
 specialisation's `definition` names that variable by `Ref::outer` too
-(WP-123). So the numbers cannot depend on
-the order units are written in, and each owner is numbered once. A
+(WP-123). A non-dependent operand such as `decltype(V)` can likewise
+keep a reference to the pattern's variable or structured binding. Before
+sealing the numbering table, the walk reads Kiln's unevaluated
+`DeclRefExpr` targets and numbers the template owners of those local
+objects. A parameter of the function's own prototype already has its
+index. A reference in a specialisation keeps the key of the declaration's
+actual owner, including when the specialisation also declares a local
+named `V`. The order units are written in cannot affect the numbers,
+and each owner is numbered once. A
 local type that the numbering of its owner does not find (a
 lambda-expression that only a type holds, an owner that is a namespace
 or a class) has no key: whatever needs it is indeterminate (§10).
@@ -2129,7 +2165,9 @@ another unit.
   initialiser, a lambda returned from a generic lambda's body:
   `tests/differ/_/inst-*`). A lambda in the default argument of an
   instantiated function is in that function's `default_argument` unit,
-  which numbering does not walk: such a closure has no number.
+  which the numbering of that specialisation now walks (WP-475).
+  A lambda in a default *template* argument for which no unit walks
+  the instantiated expression still has no number.
 - Kiln's owner of a lambda in the default argument of a lambda's
   parameter is the function whose body holds the outer lambda, not the
   call operator whose stream walks the default: the numbering of that
@@ -3746,6 +3784,10 @@ A failed attempt's ADL set is written one entry per mapped scope
 (§2.5). A set whose namespaces map to distinct keys writes the same bytes
 as before. No baseline of scheme 4 is recorded, so the change retains
 that scheme.
+
+WP-475 changes the discriminator of a content-keyed unit with operands
+(§3.3). A class that writes the key of such a member also changes its
+digest. No baseline of scheme 4 is recorded, so WP-475 retains scheme 4.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
