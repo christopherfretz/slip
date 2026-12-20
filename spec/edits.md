@@ -1679,7 +1679,7 @@ row's rules and messages).
 | the piece rules of §4.7 | that piece | `sections.set.edits[i].pieces[j]` |
 | an edit's `subjects` and `notes` strictly ascending; its `tiers` obey the tier rules of a `replace` claim (§4.7) | the field | `sections.set.edits[i].subjects`, `….notes`, `….tiers` |
 | the group rules of §4.7, over `edits` | that group | `sections.set.groups[i]` |
-| every place within its file's size, and a `changed` place not empty; a refusal without `file` has `lo` and `hi` 0 | that record | its path |
+| every place within its file's size, and a `changed` place nonempty except for an inactive flat projection (§8.7.2); a refusal without `file` has `lo` and `hi` 0 | that record | its path |
 | every file is named by a record: an edit, a copy piece, a `changed`, `kept` or `unresolved` place, a refusal's `file` or `other`, a report's place, a failure's `refusal.subject` | that `FileRef` | `sections.set.files[i]` |
 | a `changed` entry's `in_force` is true iff an edit shares a byte with its place (§6.2) | the field | `sections.set.changed[i].in_force` |
 | `first` has at most 8 entries and at most `observers`; `notes` at most 8 | the field | its path |
@@ -1688,7 +1688,7 @@ row's rules and messages).
 | a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`, `header_units`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
 | the counter rules of `model.md` §8.1: the name form, strictly ascending by name | that counter's name, that counter | `sections.set.counters[i].name`, `sections.set.counters[i]` |
 | `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, `header_units`, or no edit (except admitted residue or a flat identity under §8.7.2). A refused set has a refusal | the `state` field | `sections.set.state` |
-| `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
+| `instances` strictly ascending by `instance`; each place the range of an edit (or contained in one for a flat projection under §8.7.2) or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 | `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
 | `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending and every pin key present in `set.subjects`; each entry's `reasons` strictly ascending, never `none` or `outcome_only`, empty exactly when the site's refusal has cause `contested` (WP-193 fix round 4: a `contested` site of a namespace migration pins the rejected claim's subjects); every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
@@ -3025,8 +3025,11 @@ row has no footprint, landing or live insertion count, joins no cluster and
 travels unchanged through later passes except for file numbering. An
 insertion whose carried replacements empty its expansion, leaving no
 output span, is also cancelled. A same-pass cancellation must name
-the insertion and its contributing replacements, which must also
-appear among the live origins
+the insertion and at least two contributing replacements. A copy carries
+only edits properly inside it, so one cannot empty it. Those exact
+replacement origins must occur in live rows or in cancellations covering
+more than one pass (`m4_empty_copy_whose_source_is_also_cancelled`,
+`m4_copy_equal_to_an_edit_is_not_emptied_by_it`)
 (`empty_insert_expansion_does_not_lose_an_origin`). These
 rules are also checked by `m4_overwriting_a_move_keeps_nested_and_root_provenance`
 and `m4_cancelled_insertion_keeps_both_passes_and_rungs`.
@@ -3160,16 +3163,23 @@ and print a failing pass on its original input. Besides sequential bytes
 | R4 | Find every previous live or cancelled origin and every new edit or insertion in the resulting live or cancelled rows |
 | R6 | Composing an empty pass preserves the whole base except for the last-pass fields |
 
-**Irrelevance (R3).** Adding a site `x` leaves each row whose footprint
-neither overlaps nor touches a footprint of `x` exactly equal in every
-field. At a touched footprint a former span can split into consecutive
-spans. They must cover exactly its former range without gaps or extra
-bytes, and name between them exactly its old origins plus `x`. R1
-determines where each old origin belongs from the bytes it wrote or
-deleted. At least one of the pieces names `x`. The inverse operation
-joins the pieces. This matters when a formerly empty replacement starts
-writing bytes, so N no longer joins it to an adjacent deletion. Set
-records remain equal except for the added site's own records.
+**Irrelevance (R3).** Compare `A` without site `x` and `B` with it.
+In `B`, mark every row naming `x`, at home or in a destination
+carrying it, and every row whose footprint touches or overlaps a
+footprint of a row naming `x`. In `A`, mark rows whose footprints touch
+or overlap a marked footprint of `B`. The R3 oracle derives these
+sets from footprints alone and reports the untouched rows compared
+and the marked counts on each side.
+
+Every untouched row must appear unchanged in the other image, in
+every field. The union of the marked footprints in `A` together with
+`x`'s own footprints must equal the union of marked footprints in
+`B`, with no byte gained or lost. N fixes the resulting spans and R1
+fixes their contents. This permits two former deletions that shared
+a span to split when one starts writing bytes. R4 also applies across
+the comparison. Every former origin must appear on a live or cancelled
+row of `B`. Set records remain equal except for the added site's own
+records (`extra_insertion_splits_the_edd_deletion_without_losing_a_member`).
 
 `cargo xtask corpus target run <target> --assert-flatten-i4` forwards
 the flag through corpus migration to `slip migrate run`. The first

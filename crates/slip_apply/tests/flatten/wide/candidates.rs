@@ -36,26 +36,26 @@ fn copied_writer_contributes_counts_and_first_observers() {
     }
 }
 
-fn tagged_writer(piece: Piece) {
+fn tagged_writer(piece: &Piece) {
     let (flat, written) = copied_writer(piece.clone());
     for set in [flat, written] {
-        assert_eq!(set.edits[1].pieces, std::slice::from_ref(&piece));
+        assert_eq!(set.edits[1].pieces, std::slice::from_ref(piece));
     }
 }
 
 #[test]
 fn copied_spelled_writer_keeps_its_landing() {
-    tagged_writer(Piece::Spelled { key: d(1), text: b"z".to_vec() });
+    tagged_writer(&Piece::Spelled { key: d(1), text: b"z".to_vec() });
 }
 
 #[test]
 fn copied_identifier_writer_keeps_its_tag() {
-    tagged_writer(Piece::Identifier { key: Some(d(2)), text: b"z".to_vec() });
+    tagged_writer(&Piece::Identifier { key: Some(d(2)), text: b"z".to_vec() });
 }
 
 #[test]
 fn copied_dependent_writer_keeps_its_landing() {
-    tagged_writer(Piece::Dependent { was: b"a".to_vec(), text: b"z".to_vec() });
+    tagged_writer(&Piece::Dependent { was: b"a".to_vec(), text: b"z".to_vec() });
 }
 
 #[test]
@@ -210,6 +210,9 @@ fn empty_insert_expansion_does_not_lose_an_origin() {
     let mut missing = flat.clone();
     missing.flat.as_mut().unwrap().provenance[0].origins.remove(0);
     assert!(missing.validate().is_err());
+    let mut incomplete = flat.clone();
+    incomplete.flat.as_mut().unwrap().cancelled[0].origins.remove(0);
+    assert!(incomplete.validate().is_err());
     let mut forged = flat.clone();
     forged.flat.as_mut().unwrap().cancelled[0].origins[0].rung = 12;
     assert!(forged.validate().is_err());

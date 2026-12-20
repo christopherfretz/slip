@@ -159,3 +159,98 @@ fn m4_changed_point_inside_a_live_edit_has_no_force() {
     flat.flat = None;
     assert!(flat.validate().is_err());
 }
+
+#[test]
+fn m4_empty_insertion_can_carry_a_nested_copy() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abcd"), (b"/b", b"xy"), (b"/c", b"z")]);
+    let raw = make_set(
+        1,
+        t0.0.keys().map(|p| t0.file_ref(p)).collect(),
+        vec![
+            make_edit(0, 0, 2, vec![Piece::Copy(Place { file: 1, lo: 0, hi: 2 })]),
+            make_edit(0, 2, 4, vec![]),
+            make_edit(1, 0, 1, vec![]),
+            make_edit(1, 1, 2, vec![]),
+            make_edit(2, 0, 1, vec![]),
+        ],
+        vec![make_insert(
+            2,
+            0,
+            Side::Before,
+            0,
+            TokenRange { lo: 0, hi: 1 },
+            vec![Piece::Copy(Place { file: 0, lo: 0, hi: 4 })],
+        )],
+    );
+    let flat = settle_to_flat(&raw, 1, &t0).unwrap();
+    assert_i4(&EditSet::original_image(raw.plan, raw.transform), &raw, &flat, &t0).unwrap();
+    assert_eq!(flat.insertion_count(), 0);
+    let section = flat.flat.unwrap();
+    assert_eq!(section.cancelled.len(), 1);
+    assert_eq!(section.cancelled[0].origins.len(), 5);
+}
+
+#[test]
+fn m4_copy_equal_to_an_edit_is_not_emptied_by_it() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abcd"), (b"/b", b"z")]);
+    let base = make_flat_set(1, vec![t0.file_ref(b"/a")], vec![make_edit(0, 1, 3, vec![])]);
+    let mut refs = post_file_refs(&base, &t0).unwrap();
+    refs.push(t0.file_ref(b"/b"));
+    let raw = make_set(
+        2,
+        refs,
+        vec![make_edit(0, 0, 2, vec![]), make_edit(1, 0, 1, vec![])],
+        vec![make_insert(
+            1,
+            0,
+            Side::Before,
+            0,
+            TokenRange { lo: 0, hi: 1 },
+            vec![Piece::Copy(Place { file: 0, lo: 0, hi: 2 })],
+        )],
+    );
+    let flat = flatten(&base, &raw, 2, &t0).unwrap();
+    assert_i4(&base, &raw, &flat, &t0).unwrap();
+    assert_eq!(flat.insertion_count(), 1);
+    assert!(flat.flat.as_ref().unwrap().cancelled.is_empty());
+    assert!(apply_map(&flat, &t0)[b"/b".as_slice()].windows(2).any(|s| s == b"ad"));
+}
+
+#[test]
+fn m4_empty_copy_whose_source_is_also_cancelled() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"m"), (b"/b", b"z")]);
+    let base = make_flat_set(
+        1,
+        vec![t0.file_ref(b"/a")],
+        vec![make_edit(0, 0, 0, vec![Piece::Literal(b"xy".to_vec())])],
+    );
+    let mut refs = post_file_refs(&base, &t0).unwrap();
+    refs.push(t0.file_ref(b"/b"));
+    let raw = make_set(
+        2,
+        refs,
+        vec![make_edit(0, 0, 1, vec![]), make_edit(0, 1, 2, vec![]), make_edit(1, 0, 1, vec![])],
+        vec![make_insert(
+            1,
+            0,
+            Side::Before,
+            0,
+            TokenRange { lo: 0, hi: 1 },
+            vec![Piece::Copy(Place { file: 0, lo: 0, hi: 2 })],
+        )],
+    );
+    let flat = flatten(&base, &raw, 2, &t0).unwrap();
+    assert_i4(&base, &raw, &flat, &t0).unwrap();
+    assert_eq!(flat.insertion_count(), 0);
+    let history = &flat.flat.as_ref().unwrap().cancelled;
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].origins[0].pass, 1);
+    assert!(history[1].origins.iter().all(|o| o.pass == 2));
+    assert!(
+        history[1]
+            .origins
+            .iter()
+            .filter(|o| o.insertion.is_none())
+            .all(|o| history[0].origins.contains(o))
+    );
+}

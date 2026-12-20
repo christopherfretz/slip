@@ -90,19 +90,25 @@ pub(super) fn violation(x: &EditSet) -> Option<(Loc, &'static str)> {
     // Same-pass cancellation is possible when the replacements carried
     // inside an insertion's copy emptied its expansion. Check the actual
     // replacement identities, not just the presence of a second origin.
-    let mut live = None;
+    // One replacement cannot empty a copy: it must be properly
+    // contained in the source, so at least two cover all its bytes.
+    // Supply may itself be inside a cancelled earlier insertion.
+    let mut supplied = None;
     for (i, p) in flat.cancelled.iter().enumerate() {
         if p.origins.first().map(|o| o.pass) == p.origins.last().map(|o| o.pass) {
-            let replacements = live.get_or_insert_with(|| {
+            let replacements = supplied.get_or_insert_with(|| {
                 flat.provenance
                     .iter()
+                    .chain(flat.cancelled.iter().filter(|row| {
+                        row.origins.first().map(|o| o.pass) != row.origins.last().map(|o| o.pass)
+                    }))
                     .flat_map(|row| &row.origins)
                     .filter(|o| o.insertion.is_none() && o.lo < o.hi)
                     .collect::<std::collections::BTreeSet<_>>()
             });
-            let mut sources = p.origins.iter().filter(|o| o.insertion.is_none()).peekable();
+            let mut sources = p.origins.iter().filter(|o| o.insertion.is_none());
             if !p.origins.iter().any(|o| o.insertion.is_some())
-                || sources.peek().is_none()
+                || sources.clone().nth(1).is_none()
                 || !sources.all(|o| replacements.contains(o))
             {
                 return Some((
