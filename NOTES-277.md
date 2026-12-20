@@ -395,7 +395,16 @@ not_forced class.
   and "(6)" below.
 - Done: the (5)/(6) permanent tests and call-site mutants (below), and
   the (6) analysis.
-- Left: full suites, then freeze.
+- FROZEN at the commit that adds this line (the branch head; besides this
+  section it only refines the (6) root statement below). Code head
+  d301cb8cf4. Checked: fmt, lint, clippy `-D warnings` clean; suites
+  slip_verify (330 passed), slip_kiln (550), slip_model (508), slip_reduce
+  (298), slip_refactor (1614), slip_digest (1730), 0 failed. slip_cli (all
+  binaries) was still running at the freeze: its first 12 binaries 363
+  passed, 0 failed; migrate_run and the rest unfinished. The `wp277_a_`
+  group passed on the test file before its last two test-only edits (an
+  extra assertion in the step-back test, a clippy rewrite of the refuted
+  list).
 
 ### (5) a refusal with no pin candidate steps back
 
@@ -469,9 +478,11 @@ round 2). "Pins" means r1's pins: between r1 and r2 only pins changed
   - tag_declares at its `struct Sem;`;
   - claim-form contested at `const Sem &sem()` (1 keeper of 2 readers).
   The next round pins and is refusal_free.
-  General statement: a block holding a stayer it cannot split
-  (stay_not_honoured) is the root of r2's tag_declares and claim-form
-  contested.
+  General statement: a block holding a stayer it cannot split from its
+  movers (stay_not_honoured; here one macro invocation defines both) is
+  the root of r2's tag_declares and claim-form contested. A stayer that a
+  stayer run can wrap (a plain declaration, or a macro holding only
+  stayers) splits cleanly and does not trigger it.
 - pasted: FORCED by keeping (a name no text spells; the judge reads the
   kept bytes). r2 54/54 name a new r2 stayer: a consequence of pins.
 - tag_declares: FORCED by keeping (a qualified `class T` declares
