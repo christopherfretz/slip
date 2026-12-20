@@ -35,8 +35,9 @@ pub const VERIFY_SOURCE_TOOL_JUDGE: &str = "tool_judge";
 pub const TOOL_JUDGE_PRE_ROUND: u64 = 1 << 63;
 
 /// Default findings and locate limits matching `slip migrate run`'s internal
-/// verify passes.
-const TOOL_JUDGE_FINDINGS: u64 = 100_000;
+/// verify passes (`crates/slip_cli/src/args.rs`: `DEFAULT_FINDINGS = 64`,
+/// `DEFAULT_LOCATE = 16`).
+const TOOL_JUDGE_FINDINGS: u64 = 64;
 const TOOL_JUDGE_LOCATE: u64 = 16;
 
 /// Maps a run-of-record result file path (`foo.json` or `foo.tests.json`) to
@@ -277,12 +278,14 @@ pub fn read_tool_judge_report(
         plan_observers: plan.observers.len() as u64,
         run: run_path.as_os_str().as_encoded_bytes().to_vec(),
     };
-    let closed_world =
-        plan.closed_world && plan.excluded.is_empty() && selected.len() == plan.observers.len();
     let mut report = Report::new(header, &declared);
     report.pre_round(TOOL_JUDGE_PRE_ROUND);
     report.enable_migration_verdicts();
-    report.set_pattern_premise(plan.closed_world, closed_world, true);
+    // `slip migrate run`'s internal judge and publication-gate verify passes
+    // run with `strict_patterns: true` (`judge.rs`, `publication.rs`), under
+    // which `verify_pass` (`verify_cmd.rs`) never requests the closed-world
+    // pattern premise (`requested = false`).
+    report.set_pattern_premise(plan.closed_world, false, true);
     report.overlay(ov_id, &overlay);
 
     let positions: BTreeMap<Digest, u64> =
