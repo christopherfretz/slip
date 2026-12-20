@@ -439,7 +439,9 @@ fn pct_json(part: u64, whole: u64) -> Value {
     if whole == 0 {
         return Value::Null;
     }
-    Value::Str(format!("{:.2}", part as f64 * 100.0 / whole as f64))
+    // Hundredths of a percent, rounded half up.
+    let hundredths = (u128::from(part) * 10_000 + u128::from(whole) / 2) / u128::from(whole);
+    Value::Str(format!("{}.{:02}", hundredths / 100, hundredths % 100))
 }
 
 /// WP-277 E1: a round's moved shares, per entity (owned unit) and per

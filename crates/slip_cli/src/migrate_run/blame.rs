@@ -199,6 +199,7 @@ type OrdinaryEdit<'a> = (u64, Vec<(u64, u64)>, &'a [Digest], Place);
 /// the set's forced places (`classes`) and the fold's checks let through.
 /// Only error 0 blames by its place: at its spelling when a forced site or
 /// check holds that, else at its caret.
+#[allow(clippy::too_many_lines)]
 pub(super) fn reader(
     set: &EditSet,
     overlay: &Overlay,
