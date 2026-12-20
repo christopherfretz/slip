@@ -135,6 +135,30 @@ pub(super) struct ResultOfPass {
     pub withdrawn: BTreeSet<Digest>,
 }
 
+/// A confirmed slot answers only the corresponding binding. A kept
+/// spelling or missing parse can still block the whole image (WP-250).
+fn publishable(
+    checked: &MigrationReport,
+    verdict: &publication::Verdict,
+    slots: usize,
+    observers: usize,
+) -> bool {
+    use slip_verify::run::migration::MigrationReason;
+    checked.sites.len() == slots
+        && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
+        && verdict.rejected.is_empty()
+        && checked.observers.len() == observers
+        && checked.observers.iter().all(|o| {
+            !o.reasons.contains(&MigrationReason::Coverage)
+                && !o.reasons.contains(&MigrationReason::Spelling)
+                && (o.tier == MigrationTier::Unchanged
+                    || checked.parsed_readers.contains(&o.observer))
+        })
+}
+
+#[cfg(test)]
+mod publication_tests;
+
 /// Preserve verify's run-wide evidence separately from site and unit
 /// refutations. In particular, a C-linkage stayer can be unfit even when
 /// its spelling held and every reader parsed the intended image.
@@ -526,20 +550,7 @@ impl Projection {
             // run-wide verdict (e.g. an unfit kept C-linkage key) is
             // separate evidence. It cannot refute a site or trigger a pin.
             let clean = failures.is_empty()
-                && checked.sites.len() == choices.len()
-                && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
-                && verdict.rejected.is_empty()
-                && checked.observers.len() == basis.plan.observers.len()
-                // WP-250 keeps evidence-only rows visible. Require actual
-                // parse coverage or an unchanged reader, and apply the
-                // existing definite-rejection and spelling rules above.
-                && checked.observers.iter().all(|o| {
-                    use slip_verify::run::migration::MigrationReason;
-                    !o.reasons.contains(&MigrationReason::Coverage)
-                        && !o.reasons.contains(&MigrationReason::Spelling)
-                        && (o.tier == MigrationTier::Unchanged
-                            || checked.parsed_readers.contains(&o.observer))
-                });
+                && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
             self.blame.push(json_obj(vec![
                 ("verify_round", json_u64(round)),
                 ("overlay", Value::Str(overlay_id.to_string())),

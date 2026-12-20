@@ -21,8 +21,7 @@ impl Physical {
         let mut table = Self::default();
         for (&a, bs) in links {
             for &b in bs {
-                table.links.entry(a).or_default().insert(b);
-                table.links.entry(b).or_default().insert(a);
+                table.tie(a, b);
             }
         }
         for (file, openings) in blocks {
@@ -45,6 +44,12 @@ impl Physical {
             }
         }
         table
+    }
+
+    /// Record the same-side constraint of a primary and its dependent.
+    pub fn tie(&mut self, primary: Digest, dependent: Digest) {
+        self.links.entry(primary).or_default().insert(dependent);
+        self.links.entry(dependent).or_default().insert(primary);
     }
 
     /// Close a single judge repair without consulting any other site's ties.

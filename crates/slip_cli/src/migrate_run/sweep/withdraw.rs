@@ -244,6 +244,35 @@ mod tests {
     use slip_reduce::ladder::{Piece, Proposal, Rung};
 
     #[test]
+    fn wp463_withdrawing_a_dependent_undoes_its_primary_in_another_file() {
+        let mut pass = Sweep::default();
+        let [primary, dependent, other] = [1, 2, 3].map(|n| Digest([n; 32]));
+        let a = site(b"/primary.h", 1, 2);
+        let b = site(b"/private.cpp", 1, 2);
+        let c = site(b"/primary.h", 4, 5);
+        for (at, key) in [(&a, primary), (&b, dependent), (&c, other)] {
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        let mut table = Physical::default();
+        table.tie(primary, dependent);
+        table.declarations.insert(b"/private.cpp".to_vec(), BTreeSet::from([dependent]));
+        let movers = BTreeSet::from([primary, dependent, other]);
+        let files = BTreeMap::from([(b"/private.cpp".as_slice(), BTreeSet::new())]);
+        let verdict = publication::Verdict::default();
+        assert!(p.remove_writes(&files, &table, &movers, &verdict, BTreeSet::new()));
+        assert_eq!(p.withdrawal.entities, BTreeSet::from([primary, dependent]));
+        assert_eq!(p.ladders.sites[&a].number(), 0);
+        assert_eq!(p.ladders.sites[&b].number(), 0);
+        assert_eq!(p.ladders.sites[&c].number(), 1);
+    }
+
+    #[test]
     fn wp463_withdrawal_closes_units_but_not_independent_reference_targets() {
         let mut pass = Sweep::default();
         let [a, b, c] = [1, 2, 3].map(|n| Digest([n; 32]));
