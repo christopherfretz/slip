@@ -1,0 +1,250 @@
+//! WP-462, spec/landed/edits/WP-462.md. Fixture inputs are the edit
+//! sections after shard validation, with observer-local indices.
+
+use super::*;
+use slip_model::FileRef;
+use slip_model::edits::{Claim, InsertClaim, Piece as Local, Place, SCHEME, Side, tiers};
+
+fn key(id: u8) -> Digest {
+    Digest([id; 32])
+}
+fn site(lo: u64, hi: u64) -> Site {
+    Site::Range(Range { path: b"/t.h".to_vec(), lo, hi })
+}
+fn write(text: &[u8]) -> Rung {
+    Rung::replace(vec![Piece::Literal(text.to_vec())])
+}
+fn offer(at: &Site, rank: u32, text: &[u8], subject: u8) -> Proposal {
+    Proposal {
+        site: at.clone(),
+        rungs: vec![(rank, write(text))],
+        subjects: vec![key(subject)],
+        unit: vec![],
+    }
+}
+fn terminal(_: &Site, _: &BTreeSet<Reason>) -> Base {
+    Base { rank: u32::MAX, start: false }
+}
+fn reader() -> Edits {
+    Edits {
+        scheme: SCHEME,
+        transform: key(1),
+        failure: None,
+        files: vec![FileRef { path: b"/t.h".to_vec(), size: 100, content: key(2) }],
+        subjects: vec![],
+        links: vec![],
+        claims: vec![],
+        groups: vec![],
+        reports: vec![],
+        changed: vec![],
+        renamed: vec![],
+        instances: vec![],
+        insertions: vec![],
+        insert_groups: vec![],
+    }
+}
+fn claim(lo: u64, hi: u64, stance: Stance, reason: Reason) -> Claim {
+    Claim {
+        file: 0,
+        lo,
+        hi,
+        stance,
+        reason,
+        pieces: vec![],
+        subjects: vec![key(3)],
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    }
+}
+
+#[test]
+fn wp462_disagreement_is_rank_then_bytes_in_every_observer_order() {
+    let s = site(1, 2);
+    let run = |order: [usize; 3]| {
+        let mut proposals = Proposals::default();
+        for i in order {
+            let mut p = offer(&s, 4, b"z", 1);
+            match i {
+                0 => p.rungs.push((1, write(b"z"))),
+                1 => {
+                    p.subjects = vec![key(2)];
+                    p.rungs.push((
+                        1,
+                        Rung::replace(vec![Piece::Spelled { key: key(2), text: b"a".to_vec() }]),
+                    ));
+                }
+                _ => {
+                    proposals.observe(s.clone(), &[key(4)], Reason::UsesDisagree);
+                    p.rungs = vec![(2, write(b"A"))];
+                }
+            }
+            proposals.add(p);
+        }
+        proposals.reduce(terminal)
+    };
+    let reference = run([0, 1, 2]);
+    for order in [[0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let mut ls = run(order);
+        assert_eq!(ls, reference);
+        assert_eq!(ls.sites[&s].subjects, BTreeSet::from([key(1), key(2), key(4)]));
+        assert_eq!(ls.sites[&s].rungs().len(), 4);
+        assert_eq!(
+            ls.sites[&s].chosen(),
+            &Rung::replace(vec![Piece::Spelled { key: key(2), text: b"a".to_vec() }])
+        );
+        for expected in [write(b"z"), write(b"A"), Rung::Base] {
+            assert!(ls.advance(&s));
+            assert_eq!(ls.sites[&s].chosen(), &expected);
+        }
+        assert!(!ls.advance(&s));
+    }
+}
+
+#[test]
+fn wp462_pass_can_rank_zero_in_the_middle_and_continue_after_it() {
+    let s = site(1, 3);
+    let mut p = Proposals::default();
+    p.add(offer(&s, 1, b"x", 1));
+    p.add(offer(&s, 3, b"::acme::x", 1));
+    let mut ls = p.reduce(|_, _| Base { rank: 2, start: false });
+    assert_eq!(ls.sites[&s].number(), 1);
+    assert!(ls.advance(&s));
+    assert_eq!(ls.sites[&s].number(), 0);
+    assert!(ls.advance(&s));
+    assert_eq!(ls.sites[&s].number(), 2);
+    assert_eq!(ls.sites[&s].chosen(), &write(b"::acme::x"));
+    assert!(!ls.advance(&s));
+    ls.undo(&s);
+    assert_eq!(ls.sites[&s].chosen(), &Rung::Base);
+}
+
+#[test]
+fn wp462_no_site_outcome_seeds_a_pin_or_veto() {
+    let mut e = reader();
+    let reasons = [
+        Reason::ShadowDeclined,
+        Reason::LinkageIdentity,
+        Reason::SpellRejected,
+        Reason::TagDeclares,
+        Reason::StayNotHonoured,
+        Reason::UsesDisagree,
+        Reason::Pasted,
+        Reason::FoundSplit,
+        Reason::UnnamedView,
+        Reason::ViewSplit,
+    ];
+    for (i, &reason) in reasons.iter().enumerate() {
+        e.claims.push(claim(i as u64, i as u64 + 1, Stance::Refuse, reason));
+    }
+    let mut p = Proposals::default();
+    p.extend(&e, 1);
+    p.add(offer(&site(2, 3), 1, b"declined", 3));
+    p.add(offer(&site(5, 6), 1, b"one", 3));
+    p.add(offer(&site(5, 6), 1, b"two", 3));
+    let mut ls =
+        p.reduce(|_, reasons| Base { rank: 9, start: reasons.contains(&Reason::SpellRejected) });
+    assert_eq!(ls.sites.len(), reasons.len());
+    assert!(ls.dropped.is_empty());
+    assert_eq!(ls.sites[&site(5, 6)].chosen(), &write(b"one"));
+    assert!(ls.advance(&site(5, 6)));
+    assert_eq!(ls.sites[&site(5, 6)].chosen(), &write(b"two"));
+    assert!(ls.advance(&site(5, 6)));
+    for (i, reason) in reasons.into_iter().enumerate() {
+        let at = site(i as u64, i as u64 + 1);
+        assert_eq!(ls.sites[&at].reasons, BTreeSet::from([reason]));
+        assert_eq!(ls.sites[&at].number(), 0);
+        assert!(!ls.advance(&at));
+    }
+}
+
+#[test]
+fn wp462_contested_keep_and_outer_keep_are_silent_and_copies_rebase() {
+    let mut p = Proposals::default();
+    let mut e = reader();
+    e.claims =
+        vec![claim(1, 15, Stance::Keep, Reason::None), claim(2, 7, Stance::Keep, Reason::None)];
+    p.extend(&e, 1);
+    let mut c = claim(2, 7, Stance::Replace, Reason::None);
+    c.pieces.push(Local::Copy(Place { file: 0, lo: 3, hi: 4 }));
+    e.claims = vec![c];
+    p.extend(&e, 1);
+    e.files.insert(0, FileRef { path: b"/s.h".to_vec(), size: 100, content: key(8) });
+    e.claims[0].file = 1;
+    e.claims[0].pieces = vec![Local::Copy(Place { file: 1, lo: 3, hi: 4 })];
+    p.extend(&e, 1);
+    let ls = p.reduce(terminal);
+    assert_eq!(ls.sites.len(), 1);
+    assert_eq!(ls.sites[&site(2, 7)].rungs().len(), 2);
+    assert_eq!(ls.sites[&site(2, 7)].number(), 1);
+}
+
+#[test]
+fn wp462_units_join_on_shared_site_even_with_different_text() {
+    let mut a = reader();
+    for lo in [1, 3] {
+        let mut c = claim(lo, lo + 1, Stance::Replace, Reason::None);
+        c.pieces.push(Local::Literal(b"x".to_vec()));
+        a.claims.push(c);
+    }
+    a.groups.push(vec![0, 1]);
+    let mut b = reader();
+    b.claims.push(a.claims[1].clone());
+    b.claims[0].pieces = vec![Local::Literal(b"y".to_vec())];
+    let token = TokenRange { lo: 6, hi: 7 };
+    b.insertions.push(InsertClaim {
+        file: 0,
+        at: 6,
+        side: Side::Before,
+        rank: 1,
+        stance: InsertStance::Insert,
+        token: Some(token),
+        pieces: vec![Local::Literal(b"::".to_vec())],
+        subjects: vec![key(3)],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    });
+    b.insert_groups.push(vec![GroupMember::Replace(0), GroupMember::Insert(0)]);
+    let run = |first, second| {
+        let mut p = Proposals::default();
+        p.extend(first, 1);
+        p.extend(second, 1);
+        p.add(offer(&site(9, 10), 1, b"independent", 3));
+        p.reduce(terminal)
+    };
+    let mut ls = run(&a, &b);
+    assert_eq!(ls, run(&b, &a));
+    assert_eq!(ls.units.len(), 1);
+    let insert =
+        Site::Insert(Insertion { path: b"/t.h".to_vec(), at: 6, side: Side::Before, rank: 1 });
+    assert!(matches!(ls.sites[&insert].chosen(),Rung::Write {token:Some(t),..} if *t==token));
+    assert!(!ls.advance(&site(3, 4)));
+    ls.undo(&insert);
+    for s in [site(1, 2), site(3, 4), insert] {
+        assert_eq!(ls.sites[&s].number(), 0);
+    }
+    assert_eq!(ls.sites[&site(9, 10)].number(), 1);
+}
+
+#[test]
+fn wp462_crossing_drops_only_the_lower_ranked_group_and_releases_its_ranges() {
+    let mut p = Proposals::default();
+    let mut grouped = offer(&site(1, 4), 2, b"a", 1);
+    grouped.unit.push(site(9, 12));
+    p.add(grouped);
+    for (lo, hi, priority) in [(9, 12, 2), (10, 14, 1), (2, 5, 3), (10, 13, 3), (14, 16, 4)] {
+        p.add(offer(&site(lo, hi), priority, b"y", 1));
+    }
+    let ls = p.reduce(terminal);
+    assert_eq!(ls.dropped, BTreeMap::from([(site(9, 12), site(10, 14))]));
+    for at in [site(1, 4), site(9, 12)] {
+        assert_eq!(ls.sites[&at].number(), 0);
+    }
+    for at in [site(10, 14), site(10, 13), site(2, 5), site(14, 16)] {
+        assert_eq!(ls.sites[&at].number(), 1);
+    }
+}

@@ -1,0 +1,406 @@
+//! Pass-local proposal reduction (WP-462). A reader has no vote against
+//! another reader's proposal. It will judge the same image as that reader.
+//! Coordinates and copies use paths in one checked base, never map indices.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use slip_model::Digest;
+use slip_model::edits::{Edits, GroupMember, InsertStance, Reason, Stance, TokenRange};
+
+use crate::groups::Ties;
+use crate::pass1::kpieces;
+pub use crate::records::{ISite as Insertion, KPiece as Piece, Site as Range};
+use crate::records::{insert_variant, variant};
+
+/// Which bytes are at stake. The insertion's bound token belongs to the
+/// candidate, so two different anchors at one slot still compete.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Site {
+    Range(Range),
+    Insert(Insertion),
+}
+
+impl Site {
+    // A unit joins *places*, irrespective of the pieces an observer chose.
+    fn id(&self) -> Digest {
+        match self {
+            Self::Range(s) => variant(s, Stance::Replace, &[]),
+            Self::Insert(s) => insert_variant(s, InsertStance::Insert, None, &[]),
+        }
+    }
+}
+
+/// Rung zero is distinct even from an edit deleting the whole range.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Rung {
+    Base,
+    Write { pieces: Vec<Piece>, token: Option<TokenRange> },
+}
+
+impl Rung {
+    pub fn replace(pieces: Vec<Piece>) -> Self {
+        Self::Write { pieces, token: None }
+    }
+
+    // Compare actual spelling before record tags or keys. Copies are
+    // symbolic until layout, so compare each by its base path and bounds.
+    fn spelling(&self) -> Vec<Atom<'_>> {
+        let mut out = Vec::new();
+        if let Self::Write { pieces, .. } = self {
+            for piece in pieces {
+                match piece {
+                    Piece::Copy(range) => out.push(Atom::Copy(range)),
+                    Piece::Literal(text)
+                    | Piece::Spelled { text, .. }
+                    | Piece::Identifier { text, .. }
+                    | Piece::Dependent { text, .. } => {
+                        out.extend(text.iter().copied().map(Atom::Byte));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Atom<'a> {
+    Byte(u8),
+    Copy(&'a Range),
+}
+
+/// One observer's offer. Lower ranks come first. A unit can also be
+/// supplied separately via `tie` when reading atomic groups from a shard.
+#[derive(Debug)]
+pub struct Proposal {
+    pub site: Site,
+    pub rungs: Vec<(u32, Rung)>,
+    pub subjects: Vec<Digest>,
+    pub unit: Vec<Site>,
+}
+
+#[derive(Debug, Default)]
+struct Entry {
+    candidates: BTreeMap<Rung, u32>,
+    subjects: BTreeSet<Digest>,
+    reasons: BTreeSet<Reason>,
+}
+
+/// Collects proposals in any observer order, keeping one copy of a rung.
+#[derive(Debug, Default)]
+pub struct Proposals {
+    entries: BTreeMap<Site, Entry>,
+    ties: Ties,
+}
+
+impl Proposals {
+    pub fn add(&mut self, proposal: Proposal) {
+        let Proposal { site, rungs, subjects, unit } = proposal;
+        if !unit.is_empty() {
+            self.tie(std::iter::once(&site).chain(&unit));
+        }
+        let entry = self.entries.entry(site).or_default();
+        entry.subjects.extend(subjects);
+        for (rank, rung) in rungs {
+            entry.candidates.entry(rung).and_modify(|r| *r = (*r).min(rank)).or_insert(rank);
+        }
+    }
+
+    /// A comparison point with no proposed write. This is evidence for
+    /// the judge, never a competing stance or a geometry obstacle.
+    pub fn observe(&mut self, site: Site, subjects: &[Digest], reason: Reason) {
+        let entry = self.entries.entry(site).or_default();
+        entry.subjects.extend(subjects);
+        if reason != Reason::None {
+            entry.reasons.insert(reason);
+        }
+    }
+
+    /// Join unit memberships across observers, including mixed insertions.
+    pub fn tie<'a>(&mut self, sites: impl IntoIterator<Item = &'a Site>) {
+        let ids: Vec<_> = sites
+            .into_iter()
+            .map(|site| {
+                self.entries.entry(site.clone()).or_default();
+                site.id()
+            })
+            .collect();
+        self.ties.tie(&ids);
+    }
+
+    /// Read a validated edits section. Silent keeps do not accumulate in
+    /// the table. The judge reads unchanged input independently. The pass
+    /// can add further alternatives from its own records via `add`.
+    pub fn add_shard(&mut self, shard: &slip_model::Shard, rank: u32) -> Result<(), String> {
+        shard.validate()?;
+        if let Some(edits) = &shard.edits {
+            self.extend(edits, rank);
+        }
+        Ok(())
+    }
+
+    fn extend(&mut self, edits: &Edits, rank: u32) {
+        let range = |c: &slip_model::edits::Claim| {
+            Site::Range(Range {
+                path: edits.files[c.file as usize].path.clone(),
+                lo: c.lo,
+                hi: c.hi,
+            })
+        };
+        let insert = |c: &slip_model::edits::InsertClaim| {
+            Site::Insert(Insertion {
+                path: edits.files[c.file as usize].path.clone(),
+                at: c.at,
+                side: c.side,
+                rank: c.rank,
+            })
+        };
+        for c in &edits.claims {
+            match c.stance {
+                Stance::Replace => self.add(Proposal {
+                    site: range(c),
+                    rungs: vec![(rank, Rung::replace(kpieces(edits, &c.pieces)))],
+                    subjects: c.subjects.clone(),
+                    unit: Vec::new(),
+                }),
+                Stance::Refuse | Stance::Unresolved => {
+                    self.observe(range(c), &c.subjects, c.reason);
+                }
+                Stance::Keep => (),
+            }
+        }
+        for c in &edits.insertions {
+            match c.stance {
+                InsertStance::Insert => self.add(Proposal {
+                    site: insert(c),
+                    rungs: vec![(
+                        rank,
+                        Rung::Write { pieces: kpieces(edits, &c.pieces), token: c.token },
+                    )],
+                    subjects: c.subjects.clone(),
+                    unit: Vec::new(),
+                }),
+                InsertStance::Refuse | InsertStance::Unresolved => {
+                    self.observe(insert(c), &c.subjects, c.reason);
+                }
+                InsertStance::Keep => (),
+            }
+        }
+        for group in &edits.groups {
+            self.ties.tie(
+                &group.iter().map(|&i| range(&edits.claims[i as usize]).id()).collect::<Vec<_>>(),
+            );
+        }
+        for group in &edits.insert_groups {
+            self.ties.tie(
+                &group
+                    .iter()
+                    .map(|member| match *member {
+                        GroupMember::Replace(i) => range(&edits.claims[i as usize]).id(),
+                        GroupMember::Insert(i) => insert(&edits.insertions[i as usize]).id(),
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+
+    /// The pass ranks base independently at every site, after seeing all
+    /// observations. A start at base can also skip earlier candidates.
+    pub fn reduce(mut self, base: impl Fn(&Site, &BTreeSet<Reason>) -> Base) -> Ladders {
+        let mut sites = BTreeMap::new();
+        let mut units: BTreeMap<Digest, Vec<Site>> = BTreeMap::new();
+        for (site, entry) in self.entries {
+            let Entry { mut candidates, subjects, reasons } = entry;
+            let Base { rank, start } = base(&site, &reasons);
+            candidates.insert(Rung::Base, rank);
+            let mut rungs: Vec<_> = candidates.into_iter().map(|(r, p)| (p, r)).collect();
+            rungs.sort_unstable_by(|(pa, a), (pb, b)| {
+                pa.cmp(pb).then_with(|| a.spelling().cmp(&b.spelling())).then_with(|| a.cmp(b))
+            });
+            let unit = self.ties.find(&site.id());
+            if let Some(id) = unit {
+                units.entry(id).or_default().push(site.clone());
+            }
+            let mut ladder = Ladder { rungs, subjects, reasons, unit, current: 0 };
+            if start {
+                ladder.reset();
+            }
+            sites.insert(site, ladder);
+        }
+        let mut result = Ladders { sites, units, dropped: BTreeMap::new() };
+        // A unit that cannot start together stays together.
+        for members in result.units.values() {
+            if members.iter().any(|s| result.sites[s].chosen() == &Rung::Base) {
+                for site in members {
+                    if let Some(ladder) = result.sites.get_mut(site) {
+                        ladder.reset();
+                    }
+                }
+            }
+        }
+        result.resolve_crossings();
+        result
+    }
+}
+
+/// Position of the implicit base rung, and whether to start on it.
+#[derive(Debug)]
+pub struct Base {
+    pub rank: u32,
+    pub start: bool,
+}
+
+/// The order is fixed for the whole pass. The cursor only moves forward
+/// except for a forced return to the original bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ladder {
+    rungs: Vec<(u32, Rung)>,
+    pub subjects: BTreeSet<Digest>,
+    pub reasons: BTreeSet<Reason>,
+    pub unit: Option<Digest>,
+    current: usize,
+}
+
+impl Ladder {
+    pub fn rungs(&self) -> &[(u32, Rung)] {
+        &self.rungs
+    }
+
+    pub fn chosen(&self) -> &Rung {
+        &self.rungs[self.current].1
+    }
+
+    /// Rung zero always denotes the original bytes, regardless of rank.
+    pub fn number(&self) -> usize {
+        if self.chosen() == &Rung::Base {
+            0
+        } else {
+            self.rungs[..=self.current].iter().filter(|(_, r)| r != &Rung::Base).count()
+        }
+    }
+
+    fn reset(&mut self) {
+        self.current =
+            self.rungs.iter().position(|(_, r)| r == &Rung::Base).expect("implicit base rung");
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ladders {
+    pub sites: BTreeMap<Site, Ladder>,
+    pub units: BTreeMap<Digest, Vec<Site>>,
+    /// Lower-ranked crossing site to the incompatible retained site.
+    pub dropped: BTreeMap<Site, Site>,
+}
+
+impl Ladders {
+    /// False hands the site to repair. Never advance one member of a unit.
+    pub fn advance(&mut self, site: &Site) -> bool {
+        let Some(ladder) = self.sites.get_mut(site) else { return false };
+        if ladder.unit.is_some()
+            || self.dropped.contains_key(site)
+            || ladder.current + 1 == ladder.rungs.len()
+        {
+            return false;
+        }
+        ladder.current += 1;
+        true
+    }
+
+    /// Undo all joined members together. No changes to subjects or pins.
+    pub fn undo(&mut self, site: &Site) {
+        if let Some(id) = self.sites.get(site).and_then(|l| l.unit) {
+            for member in &self.units[&id] {
+                if let Some(ladder) = self.sites.get_mut(member) {
+                    ladder.reset();
+                }
+            }
+        } else if let Some(ladder) = self.sites.get_mut(site) {
+            ladder.reset();
+        }
+    }
+
+    fn resolve_crossings(&mut self) {
+        // Reserve the ranges with reachable writes, including writes
+        // after a mid-ladder base. Adjacent, equal-ended or contained
+        // intervals never cross. An insertion is a point.
+        let mut order = Vec::new();
+        for (site, ladder) in &self.sites {
+            if let Some(id) = ladder.unit {
+                let members = &self.units[&id];
+                if members.first() == Some(site) && ladder.chosen() != &Rung::Base {
+                    // A group competes once, at its weakest rank. Commit
+                    // its reservations together or roll all of them back.
+                    let rank = members
+                        .iter()
+                        .map(|s| {
+                            let l = &self.sites[s];
+                            l.rungs[l.current].0
+                        })
+                        .max();
+                    if let Some(rank) = rank {
+                        order.push((rank, site.clone()));
+                    }
+                }
+            } else if matches!(site, Site::Range(_))
+                && let Some((priority, _)) =
+                    ladder.rungs[ladder.current..].iter().find(|(_, r)| r != &Rung::Base)
+            {
+                order.push((*priority, site.clone()));
+            }
+        }
+        order.sort_unstable();
+        let mut accepted: BTreeMap<Vec<u8>, Endpoints> = BTreeMap::new();
+        for (_, site) in order {
+            let members = self.sites[&site]
+                .unit
+                .map_or_else(|| std::slice::from_ref(&site), |id| self.units[&id].as_slice());
+            let mut conflict = None;
+            for (i, member) in members.iter().enumerate() {
+                let Site::Range(range) = member else { continue };
+                let intervals = accepted.entry(range.path.clone()).or_default();
+                if let Some(other) = intervals.crossing(range) {
+                    conflict = Some((member.clone(), Site::Range(other.clone())));
+                    for previous in &members[..i] {
+                        if let Site::Range(r) = previous
+                            && let Some(index) = accepted.get_mut(&r.path)
+                        {
+                            index.start.remove(&(r.lo, r.hi));
+                            index.end.remove(&(r.hi, r.lo));
+                        }
+                    }
+                    break;
+                }
+                intervals.start.insert((range.lo, range.hi), range.clone());
+                intervals.end.insert((range.hi, range.lo), range.clone());
+            }
+            if let Some((member, other)) = conflict {
+                self.undo(&site);
+                self.dropped.insert(member, other);
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct Endpoints {
+    start: BTreeMap<(u64, u64), Range>,
+    end: BTreeMap<(u64, u64), Range>,
+}
+
+impl Endpoints {
+    fn crossing(&self, r: &Range) -> Option<&Range> {
+        if r.lo >= r.hi {
+            return None;
+        }
+        let inside = (r.lo + 1, 0)..(r.hi, 0);
+        self.start
+            .range(inside.clone())
+            .find(|(_, other)| other.hi > r.hi)
+            .or_else(|| self.end.range(inside).find(|(_, other)| other.lo < r.lo))
+            .map(|(_, other)| other)
+    }
+}
+
+#[cfg(test)]
+mod tests;
