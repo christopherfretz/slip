@@ -1337,7 +1337,7 @@ fn wp288_limit_control_the_declared_change_alone() {
 /// holds `a`. One unit, compiled as `std` (`-std=c++17` or later).
 fn site_tree(name: &str, std: &str, lib: &str, a: &str) -> Tree {
     let t = Tree::new(name);
-    let decls = if lib.contains(" foo(") {
+    let decls = if lib.contains(" foo(int") {
         String::new()
     } else {
         "int foo(int a, int b);\nint bar(int a, int b);\n".to_owned()
@@ -1423,7 +1423,7 @@ const PARALLEL_USE: &str = "int ua() {\n  int x[6] = {};\n  \
 fn wp291_the_reduced_parallel_shape_is_accepted_by_outcome_with_its_site() {
     let t = site_tree("wp291-parallel", "c++17", PARALLEL, PARALLEL_USE);
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:39", 1)], "lib::each");
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:46", 1)], "lib::each");
 }
 
 /// WP-291, wrong twin w1: the declared swap plus an undeclared edit in the
@@ -1486,8 +1486,10 @@ fn wp291_w3_a_conversion_at_the_hole_edge_is_refused() {
 }
 
 /// WP-291, wrong twin w4: the declared site's new content instantiates a
-/// specialisation the pre-image does not have (`twice<long>`). The new
-/// derived unit has no counterpart: refused, whatever the hole says.
+/// specialisation the pre-image does not have (`twice<long>`). Step 3
+/// counts the new derived key (`verify.derived.only_post`) and reports no
+/// finding for it; condition 5 refuses every site of the observer while
+/// such a key exists (08 §9.2: no hole excuses it).
 #[test]
 fn wp291_w4_a_specialisation_on_one_side_only_is_refused() {
     let lib = "int foo(int a, int b);\nint bar(int a, int b);\n\
@@ -1510,7 +1512,7 @@ fn wp291_w4_a_specialisation_on_one_side_only_is_refused() {
     let s = site_run(&t, &x);
     assert!(s.check.has_line("state not_verified"), "{s:?}");
     assert_eq!(s.check.code(), Some(1), "{s:?}");
-    assert!(s.check.stdout.contains("twice<long>"), "{}", s.check.stdout);
+    assert_eq!(site_refused(&t, "one_sided_specialisation"), 1);
 }
 
 /// WP-291, wrong twin w5: the site is inside a fold's pattern, expanded
@@ -1570,7 +1572,7 @@ fn wp291_w7_a_partial_specialisation_without_the_site_is_refused() {
 fn wp291_w8_a_declared_place_shifted_by_one_token_is_refused() {
     let t = site_tree("wp291-w8", "c++17", PARALLEL, PARALLEL_USE);
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:39", 1)], "lib::each");
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:46", 1)], "lib::each");
     let mut set = s.set.clone();
     assert_eq!(set.changed.len(), 1, "{set:?}");
     set.changed[0].place.lo += "foo".len() as u64;
@@ -1670,7 +1672,7 @@ fn wp291_variant_nested_lambdas() {
                return reduce(r, [](int a, int b) { return [&] { return foo(a, b); }(); }, g);\n}\n";
     let t = site_tree("wp291-nested", "c++17", lib, PARALLEL_USE);
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:61", 1)], "lib::each");
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:59", 1)], "lib::each");
 }
 
 /// WP-291 variant: the site in a function template's default argument.
@@ -1708,7 +1710,7 @@ fn wp291_variant_constexpr_if_branch() {
                return int(x);\n}\n";
     let t = site_tree("wp291-constexpr-if", "c++17", lib, "int ua() { return lib::each(2); }\n");
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(&t, &s, 1, &[("src/lib.h:6:12", 1)], "lib::each");
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:7:12", 1)], "lib::each");
 }
 
 /// WP-291 variant: two declared sites in one lambda body.
@@ -1724,7 +1726,7 @@ fn wp291_variant_two_sites_in_one_body() {
         &t,
         &s,
         1,
-        &[("src/lib.h:9:39", 1), ("src/lib.h:9:51", 1)],
+        &[("src/lib.h:9:46", 1), ("src/lib.h:9:58", 1)],
         "lib::each",
     );
 }

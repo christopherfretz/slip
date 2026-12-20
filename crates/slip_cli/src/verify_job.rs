@@ -376,7 +376,11 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         }
         _ => None,
     };
-    let decided = crate::verify_sites::decide(&pre_image.sites, post_sites.as_ref());
+    let decided = crate::verify_sites::decide(
+        &pre_image.sites,
+        post_sites.as_ref(),
+        comparison.only_pre + comparison.only_post,
+    );
     drop(post_sites);
     let (accepted, rest) = crate::verify_sites::split(&comparison.findings, &decided);
     // Step 5 of §4 (WP-342): the tier, from every finding, before the

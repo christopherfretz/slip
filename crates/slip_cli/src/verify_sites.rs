@@ -35,6 +35,10 @@ pub const SPECIALISATION_BUDGET: usize = 256;
 /// The cause of a by-outcome key Rule S accepted (section 49, `waived`).
 pub const DECLARED_SITE: &str = "declared_site";
 
+/// The refusal of condition 5 when the observer's derived keys differ in
+/// their set (a specialisation on one side only; [`decide`]).
+pub const ONE_SIDED: &str = "one_sided_specialisation";
+
 /// The declared sites of a run: each in the pre-image's and the
 /// post-image's coordinates, by index.
 #[derive(Clone, Debug, Default)]
@@ -275,7 +279,14 @@ pub type PostSites = (Vec<(Digest, Result<SiteSide, NoSide>)>, Vec<Result<(), Pl
 /// (§7.4): its only difference is inside a declared site, though Rule S
 /// cannot vouch for what the site's new content does there. A difference
 /// outside the hole, or a refused comparison, is never labelled.
-pub fn decide(pre: &PreSites, post: Option<&PostSites>) -> Decided {
+///
+/// `one_sided` is the observer's count of derived keys on one side only
+/// (§4 step 3, `verify.derived.only_pre` plus `only_post`): condition 5.
+/// An edit that makes the observer instantiate a specialisation it did
+/// not, or stop instantiating one, is no finding of step 3 unless the
+/// unit is emitted, and no hole excuses it (08 §9.2), so while it is not
+/// 0 nothing is accepted (`one_sided_specialisation`, never labelled).
+pub fn decide(pre: &PreSites, post: Option<&PostSites>, one_sided: u64) -> Decided {
     let mut d = Decided::default();
     let Some((post_sides, post_places)) = post else {
         return d;
@@ -320,6 +331,10 @@ pub fn decide(pre: &PreSites, post: Option<&PostSites>) -> Decided {
             }
             TreeVerdict::Aligned => match place {
                 Some(p) => p.name().to_owned(),
+                None if one_sided > 0 => {
+                    *d.refused.entry(ONE_SIDED.to_owned()).or_default() += 1;
+                    continue;
+                }
                 None if d.accepted.len() >= SPECIALISATION_BUDGET => "budget".to_owned(),
                 None => {
                     let held: Vec<usize> = pre_side.held.iter().map(|&(i, _)| i).collect();
@@ -508,7 +523,7 @@ mod tests {
             pre_sites(input, tokens, &derived_parts(input), &sites.pre)
         });
         let q = parsed(post, |input, tokens| post_sides(input, tokens, &p, &sites));
-        decide(&p, Some(&q))
+        decide(&p, Some(&q), 0)
     }
 
     /// [`post_sites`] with the identity offset map.
@@ -542,6 +557,24 @@ mod tests {
         assert_eq!(d.consequences, Vec::<Digest>::new());
     }
 
+    /// Condition 5: the same pair, in an observer whose derived keys
+    /// differ in their set (a specialisation on one side only), is not
+    /// accepted, and not labelled.
+    #[test]
+    fn rule_s_refuses_while_a_specialisation_is_on_one_side_only() {
+        let post = LAMBDA.replace("foo(a, b)", "bar(b, a)");
+        let (pre_site, post_site) = (site(LAMBDA, "foo(a, b)"), site(&post, "bar(b, a)"));
+        let sites = Sites { pre: vec![pre_site], post: vec![post_site] };
+        let p = parsed(LAMBDA, |input, tokens| {
+            pre_sites(input, tokens, &derived_parts(input), &sites.pre)
+        });
+        let q = parsed(&post, |input, tokens| post_sides(input, tokens, &p, &sites));
+        let d = decide(&p, Some(&q), 1);
+        assert!(d.accepted.is_empty(), "{d:?}");
+        assert_eq!(d.refused.get(ONE_SIDED), Some(&1), "{d:?}");
+        assert_eq!(d.consequences, Vec::<Digest>::new());
+    }
+
     /// Mutant "accept Mispaired": the post side is the pre-image's own
     /// side (one image on both sides). Refused, `mispaired`.
     #[test]
@@ -551,7 +584,7 @@ mod tests {
             pre_sites(input, tokens, &derived_parts(input), &sites.pre)
         });
         let q = parsed(LAMBDA, |input, tokens| post_sides(input, tokens, &p, &sites));
-        let d = decide(&p, Some(&q));
+        let d = decide(&p, Some(&q), 0);
         assert!(d.accepted.is_empty(), "{d:?}");
         assert_eq!(d.refused.get("mispaired"), Some(&1), "{d:?}");
     }

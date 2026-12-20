@@ -2148,7 +2148,11 @@ The observer is **verified** when there is no finding.
    (`model.md` §8, id 49) with the counters of §7.2. The rules, checked in
    the order R5, R1, R2, R3, R4, each failing closed:
    - **R1. Findings.** Every finding is `derived_indeterminate` and has a
-     key; no other kind (so none of the emitted rule's `derived_only_pre`
+     key, or is a `derived_changed` that Rule S accepted (§4.5: those are
+     taken out before R1 to R5 run over the others, and waived under
+     the cause `declared_site`; the run's fold checks that every
+     `derived_changed` finding of a shard with the section is one,
+     `verify.sites.accepted` of them); no other kind (so none of the emitted rule's `derived_only_pre`
      and `derived_only_post`). A difference on a using-directive or a
      namespace alias is never waived (WP-250): what the nomination brings
      into lookup reaches readers this comparison does not see
@@ -2900,9 +2904,9 @@ the rule is inert.
 accepted by Rule S when all five hold:
 
 1. D is the `definition` unit of an entity instantiated from a pattern
-   (a specialisation), on both images, and its definition tree holds
-   the same declared sites on both (each by its exact written extent,
-   in the tree's file and bounds).
+   (a specialisation), and its definition tree holds the same declared
+   sites on both images (each by its exact written extent, in the
+   tree's file and bounds).
 2. Each site is one written node of the definition tree, of exactly
    the site's extent (never a list run, never a narrower range: `locate`
    tie rules, `digest.md` §15.5), on both images.
@@ -2921,10 +2925,19 @@ accepted by Rule S when all five hold:
    a pack expression; and the definition's extent holds no `sizeof...`
    and no pack index expression (Kiln gives the instantiated forms of
    those an extent that is only a prefix of the pattern's).
-5. Within the budget: at most 256 specialisations accepted per
-   observer (`08` §9.2 "A budget per site"); past it, `budget`.
+5. **A specialisation on both sides** (`08` §9.2 "A specialisation on
+   one side only"): D is such a unit on both images, and the observer
+   has no derived key on one side only (`verify.derived.only_pre` and
+   `verify.derived.only_post` are 0). Step 3 reports such a key only
+   when it is emitted, and an edit that makes the observer instantiate
+   a specialisation it did not (the site's new content naming
+   `twice<long>`, say), or stop instantiating one, changes what the
+   program is made of; no hole excuses it, so while one exists the rule
+   accepts nothing in the observer (`one_sided_specialisation`).
 
-Anything else keeps the finding. The pre-image's answer comes from step
+Within the budget: at most 256 specialisations are accepted per
+observer (`08` §9.2 "A budget per site"); past it, `budget`. Anything
+else keeps the finding. The pre-image's answer comes from step
 4's parse; the post-image's from a parse of its own through the same
 entries as step 1's, whose inputs must equal step 1's (G3); a parse
 that differs gives no post answer and the rule accepts nothing. A
@@ -4398,7 +4411,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
 | `verify.sites.accepted` | of a `mismatch`'s `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
-| `verify.sites.refused.<reason>` | the specialisations holding a declared site that Rule S did not accept, by reason: `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `pack_query`, `budget`, `one_side`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
+| `verify.sites.refused.<reason>` | the specialisations holding a declared site that Rule S did not accept, by reason: `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `pack_query`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
