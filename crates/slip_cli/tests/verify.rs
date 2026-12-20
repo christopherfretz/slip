@@ -5551,3 +5551,46 @@ fn verify_rejects_inline_flip() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+// A second worker can request entirely different groups and locations.
+// Neither the compare nor the finding trace can be taken from the cache.
+#[test]
+fn wp483_new_detail_and_interrupted_snapshot() {
+    let f = two_units("wp483-replay");
+    let plan = f.parse();
+    let (o, _) = f.observers(&plan)[0].clone();
+    let mut s = Vec::new();
+    let mut args = image(&f, &mut s);
+    args.extend(["--only", "u0"]);
+    let run = |hit| {
+        let out = f.verify(&plan, &args);
+        let record = Fixture::run_record(&out);
+        let job = record.jobs.iter().rfind(|j| j.observer == o).unwrap();
+        let work = job.verify.unwrap();
+        assert_eq!(work.pre_cached, hit, "{out:?}");
+        assert_eq!(work.frontend_runs, if hit { 1 } else { 2 });
+        let (shard, id) = f.shard(&plan, "verify", 0, &o);
+        assert_eq!(counter(&shard, "verify.reparsed"), Some(1));
+        assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(job.shard, Some(id));
+        shard
+    };
+    f.write("post/u0.cpp", &U0.replace("h(1)", "h('1')"));
+    let first = run(false);
+    assert_eq!(first.to_bytes(), run(true).to_bytes());
+    f.write("post/u0.cpp", U0);
+    f.write("post/a.h", &HEADER.replace("int g(", "long g("));
+    let second = run(true);
+    assert_ne!(first.verdict, second.verdict);
+    assert!(second.verdict.as_ref().unwrap().findings.iter().any(|f| f.location.is_some()));
+    let path =
+        std::fs::read_dir(f.path("store/verify-pre")).unwrap().next().unwrap().unwrap().path();
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+    assert_eq!(second.to_bytes(), run(false).to_bytes());
+    let mut broken = std::fs::read(&path).unwrap();
+    broken[0] ^= 1;
+    std::fs::write(&path, broken).unwrap();
+    assert_eq!(second.to_bytes(), run(false).to_bytes());
+    assert_eq!(second.to_bytes(), run(true).to_bytes());
+}
