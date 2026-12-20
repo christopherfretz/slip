@@ -160,7 +160,7 @@ impl Oracle<'_> {
         fold.add(&self.prior[i], &e.first, e.observers, e.votes);
     }
 
-    fn node(&self, node: usize, inline: &BTreeMap<usize, bool>, fold: &mut Fold) {
+    fn own(&self, node: usize, inline: &BTreeMap<usize, bool>, fold: &mut Fold) {
         let (subjects, tiers, site, notes, first, observers, votes) = if node < self.pass.edits() {
             let e = self.pass.edit(node);
             (&e.subjects, e.tiers, &e.macro_site, &e.notes, &e.first, e.observers, e.votes)
@@ -180,6 +180,10 @@ impl Oracle<'_> {
             observers,
             votes,
         );
+    }
+
+    fn node(&self, node: usize, inline: &BTreeMap<usize, bool>, fold: &mut Fold) {
+        self.own(node, inline, fold);
         let mut taken = BTreeSet::new();
         let mut children = BTreeSet::new();
         for ci in self.pass.copy_indices_of(node) {
@@ -236,6 +240,64 @@ impl Oracle<'_> {
     }
 }
 
+// Every source byte of an empty copy must have been removed. Label it
+// with the outermost *properly* contained replacement at that byte. Walk
+// that replacement's own pieces too. An enclosing edit at the source's
+// home, an equal-range edit, and a neighbouring deletion cannot qualify.
+// This deliberately does not use the production carried-node traversal.
+fn removals(pass: &Layout<'_>, node: usize, owners: &mut BTreeSet<usize>) -> Result<(), String> {
+    for piece in pass.pieces_of(node) {
+        let Piece::Copy(c) = piece else { return Err("R1 missing nonempty insertion".into()) };
+        for pos in c.lo..c.hi {
+            let (owner, _) = pass
+                .set
+                .edits
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| {
+                    e.file == c.file
+                        && c.lo <= e.lo
+                        && e.hi <= c.hi
+                        && (e.lo, e.hi) != (c.lo, c.hi)
+                        && e.lo <= pos
+                        && pos < e.hi
+                })
+                .max_by_key(|(_, e)| e.hi - e.lo)
+                .ok_or_else(|| format!("R1 missing source byte {c:?} at {pos}"))?;
+            if owners.insert(owner) {
+                removals(pass, owner, owners)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cancellations(
+    oracle: &Oracle<'_>,
+    roots: &[Vec<RootFacts>],
+) -> Result<Vec<(u64, u64, EditProvenance)>, String> {
+    let mut rows = Vec::new();
+    for (file, nodes) in oracle.pass.root_inserts.iter().enumerate() {
+        for &node in nodes {
+            if roots[file].iter().any(|(_, emitted, _)| emitted.contains(&node)) {
+                continue;
+            }
+            let mut owners = BTreeSet::new();
+            removals(&oracle.pass, node, &mut owners)?;
+            let (_, _, inline) =
+                roots[file].first().ok_or("R1 missing insertion token's settled span")?;
+            let mut fold = Fold::default();
+            oracle.own(node, inline, &mut fold);
+            for owner in owners {
+                oracle.own(owner, inline, &mut fold);
+            }
+            let insert = oracle.pass.insert_edit(node);
+            rows.push((oracle.files[file], insert.at, fold.finish(None)?));
+        }
+    }
+    Ok(rows)
+}
+
 pub(super) fn check(
     base: &EditSet,
     set: &EditSet,
@@ -264,6 +326,7 @@ pub(super) fn check(
         |path: &[u8]| set.file_index(path).map_or(&[][..], |f| roots[f as usize].as_slice());
     let mut cancelled: Vec<_> = section.cancelled.iter().map(|r| r.remap_files(&remap)).collect();
     let mut erased = BTreeSet::new();
+    let mut added = Vec::new();
     for (&path, labels) in &oracle.labels {
         let raw = roots_for(path);
         let replacing = set.file_index(path).map_or(&[][..], |file| {
@@ -287,10 +350,13 @@ pub(super) fn check(
                     |n, a, b, _| n < oracle.pass.edits() && a < hi && lo < b,
                     &mut fold,
                 );
-                cancelled.push(fold.finish(None)?);
+                added.push((remap[e.file as usize], lo, fold.finish(None)?));
             }
         }
     }
+    added.extend(cancellations(&oracle, &roots)?);
+    added.sort_by_key(|(file, at, _)| (*file, *at));
+    cancelled.extend(added.into_iter().map(|(_, _, row)| row));
     let out = flat.flat.as_ref().unwrap();
     if out.cancelled != cancelled {
         return Err(format!("R1 cancelled {:?}, expected {cancelled:?}", out.cancelled));
