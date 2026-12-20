@@ -275,6 +275,7 @@ pub(super) struct ResultOfPass {
     pub report: Value,
     pub explain: String,
     pub gate: Option<publication::Verdict>,
+    pub refutations: Vec<super::issues::Issue>,
     pub frozen: Vec<slip_reduce::fold::FrozenObserver>,
     pub withdrawn: BTreeSet<Digest>,
 }
@@ -731,6 +732,7 @@ impl Projection {
         let mut counts = Counts { joined: self.ladders.sites.len() as u64, ..Counts::default() };
         let mut winner = None;
         let mut gate = None;
+        let mut refutations = Vec::new();
         let mut stop = "verify_rejected";
         let complete = basis.selected.len() == basis.plan.observers.len()
             && basis
@@ -930,6 +932,7 @@ impl Projection {
                 && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
             self.last_round = round;
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
+            refutations.append(&mut blame.refutations);
             let fresh = progress.observe(&self.ladders, &blame, &verdict);
             let replay = transition.compare(&mut self, &blame.failures, context.table, choosing);
             let decision = gate.insert(verdict);
@@ -1029,6 +1032,7 @@ impl Projection {
             withdrawn: std::mem::take(&mut self.withdrawal.entities),
             frozen: self.withdrawal.frozen(),
             explain: self.explain,
+            refutations,
             gate,
         })
     }

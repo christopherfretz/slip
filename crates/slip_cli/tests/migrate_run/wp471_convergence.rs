@@ -157,6 +157,9 @@ fn wp471_merge_refutes_the_made_unit_despite_confirmed_slots() {
     assert_eq!(get_u64(evidence.get("made").unwrap(), "line"), Some(1));
     assert_eq!(get_u64(evidence.get("fixed").unwrap(), "column"), Some(22));
     assert_eq!(rows(sweep, "pins")[0].get("key"), issue.get("target"));
+    let [record] = rows(&summary, "refutations") else { panic!() };
+    assert_eq!(get_str(record, "cause"), Some("ownership_merge"));
+    assert_eq!(record.get("pin"), issue.get("target"));
     assert_eq!(last.get("run_wide"), Some(&Value::Null));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
     assert_eq!(get_u64(summary.get("stayer_census").unwrap(), "movers"), Some(1));

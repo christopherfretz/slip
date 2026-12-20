@@ -397,6 +397,7 @@ pub(super) struct Round {
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
+    pub refutations: Vec<super::issues::Issue>,
     rows: Vec<Value>,
     counts: BTreeMap<String, u64>,
 }
@@ -454,7 +455,7 @@ impl Round {
             return;
         }
         let index = Index::new(survey, image, ladders, movers);
-        self.issues(&index, &rejected.issues);
+        self.issues(&index, &rejected.issues, rejected.verify_round);
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {

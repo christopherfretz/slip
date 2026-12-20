@@ -28,12 +28,24 @@ impl Index<'_> {
 }
 
 impl Round {
-    pub(super) fn issues(&mut self, index: &Index<'_>, issues: &[Issue]) {
+    pub(super) fn issues(&mut self, index: &Index<'_>, issues: &[Issue], verify_round: u64) {
         for issue in issues {
             let target = index.issue(&issue.source);
             if target == Target::Unattributed {
                 self.unplaced.insert(if issue.ownership() { "ownership" } else { "spelling" });
             }
+            let mut record = issue.clone();
+            if let Value::Object(fields) = &mut record.evidence {
+                fields.push(("verify_round".into(), json_u64(verify_round)));
+                match &target {
+                    Target::Unit(key) => record.entity = Some(*key),
+                    Target::Edited(site) | Target::Unedited(site) => {
+                        fields.push(("site".into(), location(site)))
+                    }
+                    Target::Unattributed => {}
+                }
+            }
+            self.refutations.push(record);
             self.add(None, issue.cause, target, issue.evidence.clone());
         }
     }
