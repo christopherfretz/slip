@@ -617,3 +617,27 @@ fn zz_r291_site_in_a_generic_lambda() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// Control for the widened-place finding: the same undeclared `h(1)` ->
+/// `h(1L)` beside the declared swap, in a NON-template function. No Rule S
+/// is involved: what does the entity-level exemption of the declared
+/// changed key do with an undeclared edit in the same entity?
+#[test]
+fn zz_r291_control_undeclared_edit_beside_a_declared_one_in_a_plain_function() {
+    let lib = "int h(int);\nint h(long);\ninline int k(int a, int b) { return foo(a, b) + h(1); }\n";
+    let t = site_tree("zz291-plain", "c++17", lib, "int ua() { return lib::k(1, 2); }\n");
+    let x = site_transform(
+        &t,
+        "w1",
+        "  for (slip::info e : slip::lookup(\"lib::h\"))\n    \
+         if (slip::is_function(e))\n      \
+         for (slip::info call : slip::calls_to(e))\n        \
+         slip::replace(slip::extent_of(call), slip::text(\"h(1L)\"));",
+    );
+    let s = site_run(&t, &x);
+    show("plain-function control", &t, &s.check);
+    let after = std::fs::read_to_string(t.path("src/lib.h")).unwrap();
+    eprintln!("-- lib.h after apply:\n{after}");
+    assert!(after.contains("bar(b, a) + h(1L)"), "{after}");
+    assert!(s.check.has_line("state verified"), "{}", s.check.stdout);
+}
