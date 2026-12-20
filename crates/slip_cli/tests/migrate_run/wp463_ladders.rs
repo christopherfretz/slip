@@ -1037,11 +1037,11 @@ int main() { return XX(legacy::f()); }
 
     // Prove we used the placement lane. Only the strict survey carries
     // the cover records attesting the original input.
-    let path = root.join("store");
+    let store_path = root.join("store");
     let plan = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
-    let basis = BasisRoot::from_bytes(&fs::read(path.join("basis.1")).unwrap()).unwrap();
+    let basis = BasisRoot::from_bytes(&fs::read(store_path.join("basis.1")).unwrap()).unwrap();
     let [observer] = basis.observers.as_slice() else { panic!("expected one reader") };
-    let store = Store::open(&path, Access::Shared).unwrap();
+    let store = Store::open(&store_path, Access::Shared).unwrap();
     let shard = |round| {
         let bytes = store.read_shard(&plan, Phase::Map, round, observer).unwrap().unwrap();
         slip_model::Shard::from_bytes(&bytes).unwrap()
