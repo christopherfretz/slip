@@ -3160,6 +3160,16 @@ the other findings: an observer with another finding the tier refuses
 stays `not_accepted`.
 
 **What a reader must trust** (the trusted-base addition of Rule S).
+The error guard assumes Kiln’s contract that in a complete unit with
+zero error diagnostics no error-marked expression or error type is
+reachable from a root the client digests (Kiln WP-5476). Kiln’s
+`Ast::reachable_exprs()` covers the roots specified in Kiln
+`spec/ast.md` §5.1, including declarations created in failed trials.
+Any reachable `RecoveryExpr` or expression carrying `ExprDeps::ERROR`
+still makes every tree indeterminate, even without a diagnostic.
+An orphan in the append-only expression arena supplies no evidence
+about those trees. The invalid-declaration guard is unchanged.
+
 The declaration producer and the checked DECL tag preserve the form
 of the declaration. The comparison keeps site keys out of
 `Exemptions::list_for` and the judge binds each direct tree to its

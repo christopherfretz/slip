@@ -697,7 +697,10 @@ pub(crate) fn unmarked_invalid(ast: &Ast) -> u64 {
     n
 }
 
-/// True when the AST holds an erroneous expression: one whose dependence
+/// Kiln's append-only arena can retain failed substitution trials with
+/// no path from a root. Use its full root set, including declarations
+/// allocated during trials (Kiln `spec/ast.md` §5.1).
+/// True when the AST holds a reachable erroneous expression whose dependence
 /// carries `ExprDeps::ERROR`, or a `RecoveryExpr` (`spec/digest.md` §10).
 /// With [`unmarked_invalid`], this is what makes a TU an error TU for trees
 /// (§15.1): every flat `Cause::Error` comes from an invalid declaration, an
@@ -705,7 +708,11 @@ pub(crate) fn unmarked_invalid(ast: &Ast) -> u64 {
 /// last only under one of the first two.
 pub(crate) fn holds_error_expr(ast: &Ast) -> bool {
     use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind};
+    let reachable = ast.reachable_exprs();
     (1..=ast.exprs.len()).any(|i| {
+        if !reachable[i] {
+            return false;
+        }
         let n = ast.exprs.get(slip_kiln::kiln::ast::ExprId::new(i as u32));
         n.deps().contains(ExprDeps::ERROR) || n.kind() == ExprKind::RecoveryExpr
     })

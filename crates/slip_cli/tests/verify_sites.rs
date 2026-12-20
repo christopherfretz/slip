@@ -22,6 +22,15 @@ fn parsed_in<R: Send>(
     source: &str,
     f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
 ) -> R {
+    parse_site_image(std, source, false, f)
+}
+
+fn parse_site_image<R: Send>(
+    std: &str,
+    source: &str,
+    expect_error: bool,
+    f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send,
+) -> R {
     let files = [("main.cpp", source)];
     let snippet =
         slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
@@ -51,7 +60,7 @@ fn parsed_in<R: Send>(
         (r, p.errors)
     })
     .expect("the snippet parses");
-    assert_eq!(errors, 0, "{source}");
+    assert_eq!(errors != 0, expect_error, "{source}");
     r
 }
 
@@ -339,3 +348,25 @@ fn wp291_checks_the_pack_guard_on_each_image() {
 
 #[path = "verify_sites/packs.rs"]
 mod packs;
+
+/// A live recovery in an unrelated body still poisons every site's tree.
+/// Exercise the judge directly since the map rejects this diagnosed unit.
+#[test]
+fn wp478_reachable_recovery_still_refuses_the_swap() {
+    let pre = format!("{LAMBDA}int bad(int x) {{ return x.no_such_method(); }}\n");
+    let post = pre.replace("foo(a, b)", "bar(b, a)");
+    let sites = Sites {
+        pre: vec![site(&pre, "foo(a, b)")],
+        post: vec![site(&post, "bar(b, a)")],
+        ..Sites::default()
+    };
+    let p = parse_site_image("c++20", &pre, true, |input, tokens| {
+        pre_sites(input, tokens, &derived_parts(input), &sites.pre)
+    });
+    let q = parse_site_image("c++20", &post, true, |input, tokens| {
+        post_sides(input, tokens, &p, &sites)
+    });
+    let d = decide(&p, Some(&q), 0);
+    assert!(d.accepted.is_empty(), "{d:?}");
+    assert_eq!(d.refused.get("indeterminate"), Some(&1), "{d:?}");
+}

@@ -4713,7 +4713,12 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   (WP-191 fix round 5) (the predicates by which the flat walk refuses the
   whole TU, shared, not copied), then `Cause::Error` in an error TU (a
   declaration Kiln found invalid without a substitution-failure mark, or an
-  erroneous expression: `ExprDeps::ERROR` or `RecoveryExpr`). Kiln's
+  erroneous expression reachable from a Kiln AST root, with
+  `ExprDeps::ERROR` or kind `RecoveryExpr`). The tree context checks
+  Kiln’s one-based `Ast::reachable_exprs()` bitmap once for the unit.
+  Its roots include all declarations, even those allocated during a
+  failed trial. Arena-only expressions can be left behind by SFINAE,
+  constraint and type-trait probes (Kiln `spec/ast.md` §5.1). Kiln's
   recovery may change what other declarations mean, and two entities that
   share a key (`struct S { int x; int x; }`) have one flat unit but a tree
   each. Every key whose flat unit is indeterminate has an indeterminate

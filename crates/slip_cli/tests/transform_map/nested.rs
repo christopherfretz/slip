@@ -738,3 +738,148 @@ pub(super) fn direct_pack_twins(std: &str, lib: &str) {
         }
     }
 }
+
+fn shared_header(t: &Tree) {
+    // Three observers share a template that one of them instantiates.
+    // Each also sees a failed candidate while resolving an unrelated call.
+    t.write(
+        "src/lib.h",
+        r"
+template<class T> auto end(T &x) -> decltype(x.end());
+void end(...);
+inline void probe() { int a; end(a); }
+namespace std { template<class T> T&& move(T& x){ return static_cast<T&&>(x); } }
+namespace llvm {
+struct Error { Error(); Error(Error&&); Error(const Error&)=delete; ~Error(); explicit operator bool() const; };
+struct A{}; struct B{};
+Error joinErrors(Error,Error);
+template<class T, class... Args> Error make_error(Args...);
+using Ref = Error*;
+Ref wrap(Error);
+Error unwrap(Ref);
+template<class R, class F, class G> Ref reduce(R &&r, F f, G g) {
+  return f(g(r[0]), g(r[5]));
+}
+template<class R, class G> Error each(R &&r, G g) {
+  return unwrap(reduce(r, [](Ref Lhs, Ref Rhs) {
+    return wrap(joinErrors(unwrap(Lhs), unwrap(Rhs)));
+  }, [&](auto &&v) { return wrap(g(v)); }));
+}
+Error moves();
+Error createFileError(const char*, Error);
+}
+",
+    );
+}
+
+#[test]
+fn wp478_shared_and_nested_argument_swaps_with_failed_substitution() {
+    let t = Tree::new("nested-hub");
+    shared_header(&t);
+    t.write(
+        "src/m.cpp",
+        r#"
+#include "lib.h"
+using namespace llvm;
+#define TEST(S,N) struct S##N { void TestBody(); }; void S##N::TestBody()
+#define CHECK(E) do { (void)(E); } while(0)
+TEST(Err, same){Error e=joinErrors(make_error<A>(0), make_error<A>(1)); CHECK(e);}
+TEST(Err, types){Error e=joinErrors(make_error<A>(0), make_error<B>(1)); CHECK(e);}
+TEST(Err, counts){
+  Error e=joinErrors(make_error<A>(42,7), make_error<B>(42)); CHECK(e);
+  {
+    Error f = joinErrors(
+          joinErrors(make_error<A>(7),
+                     make_error<B>(42,7)),
+          make_error<A>(12));
+  }
+  {
+    Error g = joinErrors(
+          make_error<A>(12),
+          joinErrors(make_error<A>(7),
+                     make_error<B>(42,7)));
+  }
+  {
+    Error i=joinErrors(
+           joinErrors(
+                make_error<A>(7),
+                make_error<A>(7)),
+           joinErrors(
+                make_error<A>(7),
+                make_error<A>(7)));
+  }
+}
+TEST(Err, files) {
+  Error e = joinErrors(createFileError("first", make_error<A>(41)),
+                       createFileError("second", make_error<A>(42)));
+  CHECK(e);
+}
+TEST(Err, details) {
+  auto e = joinErrors(make_error<B>(1, "details"), make_error<B>(2));
+  CHECK(e);
+}
+TEST(Err,nested){unwrap(wrap(joinErrors(make_error<A>(1,2),make_error<B>(1))));}
+"#,
+    );
+    t.write(
+        "src/o.cpp",
+        r#"
+#include "lib.h"
+using namespace llvm;
+Error llvm::moves(){
+ if(Error E = Error()){
+   if(Error DiscardError = Error()) return joinErrors(std::move(E),std::move(DiscardError));
+   return E;
+ }
+ return Error();
+}
+"#,
+    );
+    t.write(
+        "src/p.cpp",
+        r#"
+#include "lib.h"
+int test(){int nums[6] = {}; llvm::each(nums, [](int) { return llvm::Error(); }); return 0;}
+"#,
+    );
+    t.db(&[("src/m.cpp", "-std=c++17"), ("src/o.cpp", "-std=c++17"), ("src/p.cpp", "-std=c++17")]);
+    let dir = t.path("times");
+    std::fs::create_dir_all(&dir).unwrap();
+    let s = t.run(
+        &example("swap_arguments.cpp"),
+        &[r#"-DSWAP_PAIRS={"llvm::joinErrors","llvm::joinErrors"}"#],
+        "16",
+        &dir,
+    );
+    assert_eq!(s.set.edits.len(), 45);
+    assert!(
+        s.check.has_line("edit 45 in 3 file(s); shared 3; most observers 3; nested 12"),
+        "{}",
+        s.check.stdout
+    );
+    assert!(
+        s.check.has_line("tier by_outcome: strict 0, by_outcome 3, not_accepted 0"),
+        "{}",
+        s.check.stdout
+    );
+    assert!(s.check.has_line("state verified_by_outcome"), "{}", s.check.stdout);
+}
+
+#[test]
+fn wp478_declared_swap_beside_failed_substitution() {
+    for (name, trial) in [
+        ("scalar", "void end(...); void test() { int a; end(a); }"),
+        (
+            "array",
+            "template<class T> T *end(T (&x)[2]) { return x+2; } void test() { int a[2]; end(a); }",
+        ),
+    ] {
+        let source = format!(
+            "template<class T> auto end(T &x) -> decltype(x.end()); {trial}\nint h(int); int h(long); int k(){{return foo(1,2) + h(1);}}\n"
+        );
+        let t = fixture(name, &source);
+        let set = swap(&t, false);
+        accepted(&t, &set, 1);
+        overload_twin(&t, &set, &t.read("src/lib.h"));
+    }
+}
