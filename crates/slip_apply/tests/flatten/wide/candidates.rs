@@ -187,3 +187,40 @@ fn empty_insert_expansion_does_not_lose_an_origin() {
             .any(|o| o.insertion.is_some())
     );
 }
+
+// The copy of "aa" carries an insertion whose own copy reads a third
+// file. Losing that last edge leaves the inserted text but drops its writer.
+#[test]
+fn carried_insertion_inherits_the_writers_of_its_own_copy() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"aa"), (b"/b", b"bb"), (b"/c", b"cc")]);
+    let prior = make_set(
+        1,
+        vec![t0.file_ref(b"/c")],
+        vec![make_edit(0, 0, 2, vec![Piece::Literal(b"X".to_vec())])],
+        vec![],
+    );
+    let base = settle_to_flat(&prior, 1, &t0).unwrap();
+    let t1 = MemFiles(image(&base, &t0));
+    let pass = make_set(
+        2,
+        t1.0.keys().map(|p| t1.file_ref(p)).collect(),
+        vec![make_edit(1, 0, 2, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 2 })])],
+        vec![make_insert(
+            0,
+            0,
+            Side::Before,
+            0,
+            TokenRange { lo: 0, hi: 2 },
+            vec![Piece::Copy(Place { file: 2, lo: 0, hi: 1 })],
+        )],
+    );
+    let flat = flatten(&base, &pass, 2, &t0).unwrap();
+    let output = image(&flat, &t0);
+    assert_eq!(output, image(&pass, &t1), "I4");
+    assert_eq!(output[b"/b".as_slice()], b"X aa");
+    let b = flat.file_index(b"/b").unwrap();
+    let i = flat.edits.iter().position(|e| e.file == b).unwrap();
+    let origins = &flat.flat.as_ref().unwrap().provenance[i].origins;
+    assert!(origins.iter().any(|o| o.pass == 2 && o.insertion.is_some()));
+    assert!(origins.iter().any(|o| o.pass == 1 && flat.files[o.file as usize].path == b"/c"));
+}
