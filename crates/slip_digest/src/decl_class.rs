@@ -331,6 +331,8 @@ pub(crate) const PATTERN_IDENT: Cause = Cause::Unsupported("PatternMemInitId/Ide
 
 /// Kiln §8.6 distinguishes a pattern (including an empty one) by the
 /// record itself. A declaration with no body promises no resolved list.
+/// The caller must have excluded diagnosed units. A failed initializer
+/// can leave a body and an empty list without setting INVALID.
 /// Use this same decision in the stream and the tree.
 pub(crate) enum CtorLists<'a> {
     Absent,
@@ -1908,6 +1910,40 @@ mod tests {
             assert_eq!(&q_bytes[..3], &[0, 1, 1], "Q::Q(): the empty list, 1, one initializer");
             assert!(!q_bytes.starts_with(&plain.1), "the forms share no prefix");
         });
+    }
+
+    // Pin the reason the walk requires an error-free translation unit.
+    // Inspect the recovered AST only. It is not input to the digest.
+    #[test]
+    fn wp475_failed_mem_initializer_can_leave_a_body_without_a_list() {
+        let files = [("main.cpp", "struct IV2 { int x; IV2(int) : y(1) {} };")];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert!(p.errors > 0);
+                let d = p
+                    .ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        let n = p.ast.decls.get(d);
+                        n.kind() == DeclKind::CXXConstructor && !n.has(DeclFlags::IMPLICIT)
+                    })
+                    .expect("the written constructor");
+                assert!(p.ast.decls.function(d).unwrap().body.is_some());
+                assert!(!p.ast.decls.get(d).has(DeclFlags::INVALID));
+                assert!(p.ast.pattern_mem_inits(d).is_none());
+                assert!(p.ast.ctor_inits(d).next().is_none());
+            },
+        )
+        .expect("Kiln recovers the definition");
     }
 
     // The implicit constructor has been declared in an unevaluated

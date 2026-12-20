@@ -197,3 +197,42 @@ fn wp475_deferred_local_destructor_stays_indeterminate() {
     let finding = &super::get(&report, "findings.groups").as_array().unwrap()[0];
     assert_eq!(super::str_at(finding, "cause"), "unsupported local/deferred-exception-spec");
 }
+
+/// Kiln can leave an empty list and a body on a constructor with a failed
+/// initializer. The diagnostic must prevent either image from using that list.
+#[test]
+fn wp475_failed_mem_initializer_never_proves_an_empty_list() {
+    const EMPTY: &str = "struct IV2 { int x; IV2(int) {} };";
+    const BAD: &str = "struct IV2 { int x; IV2(int) : y(1) {} };";
+    const OTHER: &str = "struct IV2 { int x; IV2(int) : z(2) {} };";
+    for (label, pre, post, verdict, state) in [
+        ("empty", EMPTY, EMPTY, "verified", "verified"),
+        ("bad-post", EMPTY, BAD, "not_verified", "not_parsed"),
+        ("bad-pre", BAD, EMPTY, "incomplete", "unverifiable"),
+        ("bad-both", BAD, OTHER, "incomplete", "never_parsed"),
+        ("bad-same", BAD, BAD, "incomplete", "never_parsed"),
+    ] {
+        let f = Fixture::new(&format!("wp475-iv2-{label}"));
+        f.write("s/r.cpp", pre);
+        f.write("post/r.cpp", post);
+        f.db(&["r.cpp"]);
+        let plan = f.parse();
+        let (out, report) = f.verify_report(
+            &plan,
+            &["--root", &Fixture::text(&f.path("s")), "--post", &Fixture::text(&f.path("post"))],
+        );
+        assert_verdict(&out, &report, verdict);
+        assert_eq!(super::u64_at(&report, &format!("observers.{state}")), 1, "{label}: {out:?}");
+        let id = f.observers(&plan)[0].0;
+        for (phase, src) in [("map", pre), ("verify", post)] {
+            let (shard, _) = f.shard(&plan, phase, 0, &id);
+            if src == EMPTY {
+                assert_eq!(shard.outcome.errors, 0, "{label}: {phase}");
+                assert!(shard.digests.is_some(), "{label}: {phase}");
+            } else {
+                assert!(shard.outcome.errors > 0, "{label}: {phase}");
+                assert!(shard.digests.is_none() && shard.verdict.is_none(), "{label}: {phase}");
+            }
+        }
+    }
+}
