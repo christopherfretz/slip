@@ -1574,6 +1574,7 @@ fn wp291_w5_a_site_in_a_pack_expansion_is_refused() {
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed lib::each<");
     assert_eq!(site_refused(&t, "pack"), 1);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [0]);
 }
 
 /// WP-291, wrong twin w6 (`08` §9.2 "The place"): the site sits under an
@@ -1738,6 +1739,7 @@ fn wp291_d1_a_body_with_sizeof_pack_is_refused() {
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_refused(&t, &s, "finding derived_changed lib::each<");
     assert_eq!(site_refused(&t, "pack"), 1);
+    assert_eq!(verify_counters(&t, "verify.findings.consequence"), [1]);
 }
 
 /// D2. A sibling lambda indexes a function parameter pack.
