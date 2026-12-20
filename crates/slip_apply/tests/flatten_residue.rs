@@ -124,6 +124,8 @@ fn m4_project_repeated_residue_across_a_length_change() {
     es.residue[0].lo = 6;
     es.residue[0].hi = 10;
     es.residue[0].observers = vec![key_id(3)];
+    es.residue[0].reasons = vec!["pasted".to_owned()];
+    es.refusals[0].reason = Reason::Pasted;
     es.refusals[0].lo = 6;
     es.refusals[0].hi = 10;
     es.refusals[0].first = vec![key_id(3)];
@@ -132,6 +134,7 @@ fn m4_project_repeated_residue_across_a_length_change() {
     assert_eq!(flat.refusals.len(), 1);
     assert_eq!((flat.refusals[0].lo, flat.refusals[0].hi), (1, 5));
     first.residue[0].observers.push(key_id(3));
+    first.residue[0].reasons.push("pasted".to_owned());
     assert_eq!(flat.residue, first.residue);
     assert_eq!(build_flat(&flat, &files).unwrap().overlay.residue, first.residue);
 }
@@ -165,12 +168,31 @@ fn m4_insertion_residue_inside_new_text_anchors_at_original_start() {
     });
     let flat = flatten(&base, &es, 2, &files).unwrap();
     assert_i4(&base, &es, &flat, &files).unwrap();
-    es.residue[0].lo = 1;
-    es.residue[0].hi = 1;
-    es.insertions.refusals[0].at = 1;
-    assert_eq!(flat.residue, es.residue);
-    assert_eq!(flat.insertions.refusals, es.insertions.refusals);
-    assert_eq!(build_flat(&flat, &files).unwrap().overlay.residue, es.residue);
+    let mut expected = es.residue.clone();
+    expected[0].lo = 1;
+    expected[0].hi = 1;
+    let mut refusals = es.insertions.refusals.clone();
+    refusals[0].at = 1;
+    assert_eq!(flat.residue, expected);
+    assert_eq!(flat.insertions.refusals, refusals);
+    assert_eq!(build_flat(&flat, &files).unwrap().overlay.residue, expected);
+
+    // Two independently admitted insertion sites can collapse onto the
+    // same original point and the same §6 refusal key. Keep both reasons.
+    let mut other = es.insertions.refusals[0].clone();
+    other.at = 8;
+    other.reason = Reason::Pasted;
+    es.insertions.refusals.push(other);
+    let mut site = es.residue[0].clone();
+    site.lo = 8;
+    site.hi = 8;
+    site.reasons = vec!["pasted".to_owned()];
+    es.residue.push(site);
+    let joined = flatten(&base, &es, 2, &files).unwrap();
+    assert_eq!(joined.insertions.refusals.len(), 1);
+    assert_eq!(joined.residue.len(), 1);
+    assert_eq!(joined.residue[0].reasons, ["macro_body", "pasted"]);
+    assert_eq!(build_flat(&joined, &files).unwrap().overlay.residue, joined.residue);
 }
 
 #[test]
