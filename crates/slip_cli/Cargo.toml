@@ -26,3 +26,8 @@ workspace = true
 [[bin]]
 name = "slip"
 path = "src/main.rs"
+
+[[test]]
+name = "wp463_retirement"
+path = "tests/wp463_retirement.rs"
+harness = false
