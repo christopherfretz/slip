@@ -681,6 +681,7 @@ fn deep_rewalk_keeps_class_rule_use() {
                         rule_use: true,
                         owned_lists: false,
                         reach_net: false,
+                        tokens: &[],
                     };
                     crate::digest(&input, &opts)
                 },
@@ -801,6 +802,7 @@ struct WrapAlias {
                     rule_use: false,
                     owned_lists: false,
                     reach_net: false,
+                    tokens: &[],
                 };
                 let out = crate::digest(&input, &opts);
                 assert!(out.causes.is_empty(), "unexpected causes: {:?}", out.causes);
@@ -974,6 +976,7 @@ fn first_too_deep_cause(input: &Input<'_>, rules: &RuleTable) -> Option<Cause> {
         rule_use: false,
         owned_lists: false,
         reach_net: false,
+        tokens: &[],
     };
     let out = crate::digest(input, &opts);
     out.causes.iter().find(|(_, c)| *c == TOO_DEEP).map(|(_, c)| *c)

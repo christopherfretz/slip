@@ -1,0 +1,7 @@
+RIGHT IMAGE (WP-299, the shape a1 stands in for, with libstdc++): `lib::message` holds a
+`std::unique_ptr<int>`, as a test framework's message does, and `use` streams a `std::string` into
+it. `outer::operator<<`, constrained with `std::enable_if_t`, `std::is_reference_v` and
+`std::is_base_of_v`, is tried and fails; Kiln's account of `std::is_base_of_v<raw_ostream,
+lib::message>` is incomplete through the unique_ptr's library units. Moving `use` out of `outer`
+leaves the attempt in the pre-image only. clang++-19: both compile, exit code 7 both. As a1, the
+attempt is decided through its holder and the observer is verified_by_outcome.

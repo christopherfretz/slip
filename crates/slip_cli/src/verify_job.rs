@@ -355,6 +355,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     comparison.notes = notes;
     post.relaxed = std::mem::take(&mut comparison.accepted);
     post.relaxed_stats = comparison.relaxed_stats;
+    post.indeterminate_attempts = std::mem::take(&mut comparison.indeterminate_attempts);
     for f in &comparison.findings {
         post.by_kind[kind_index(f.kind)] += 1;
     }
@@ -445,7 +446,17 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         let existing = params.declared.existing();
         let existing_local = params.declared.existing_local();
         let take = |input: &slip_digest::Input<'_>| {
-            locate::take(input, rules, files, existing, existing_local, &active_openings, &keys)
+            let tokens = params.declared.tokens();
+            locate::take(
+                input,
+                rules,
+                files,
+                existing,
+                existing_local,
+                &active_openings,
+                tokens,
+                &keys,
+            )
         };
         let again = post_again(params, through.as_ref(), observer, job.round, take);
         post.reparsed += 1;
@@ -490,6 +501,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
                     existing,
                     existing_local,
                     &active_openings,
+                    params.declared.tokens(),
                     &post_keys,
                 )
             };
@@ -747,6 +759,7 @@ fn post_walk(
                         names: false,
                         rule_use: !rules.is_empty(),
                         reach_net: false,
+                        tokens: params.declared.tokens(),
                         owned_lists: false,
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
@@ -941,6 +954,7 @@ fn overlay_walk<'o>(
                         names: false,
                         rule_use: !rules.is_empty(),
                         reach_net: false,
+                        tokens: params.declared.tokens(),
                         owned_lists: false,
                     };
                     let output = match tables {
@@ -1248,6 +1262,7 @@ fn pre_image(
         names: false,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
@@ -1369,7 +1384,7 @@ fn pre_image(
                                 keys.sort_unstable();
                                 keys.dedup();
                                 (!c.findings.is_empty() || !keys.is_empty()).then(|| {
-                                    locate::take(input, &no_rules, None, &[], &[], &[], &keys)
+                                    locate::take(input, &no_rules, None, &[], &[], &[], &[], &keys)
                                 })
                             }
                             _ => None,
@@ -1477,6 +1492,9 @@ struct Post {
     surplus: Option<Vec<Surplus>>,
     /// Section 34 (WP-144), when it is not empty.
     existing_use: Option<ExistingUse>,
+    /// Section 39 (WP-294): the homes of the declared tokens step 1's walk
+    /// compared mapped, when there is one.
+    token_homes: Option<Vec<slip_model::TokenHomes>>,
     /// Section 35 (WP-150 stage 2): the sorted ownership list blob ids and
     /// their five `verify.ownership.*` counters, when the rule table is not
     /// empty.
@@ -1491,6 +1509,9 @@ struct Post {
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
+    /// Step 3's one-sided indeterminate failed attempts whose attempt
+    /// decision holds (WP-299), ascending: read by step 5's R4 alone.
+    indeterminate_attempts: Vec<Digest>,
     /// Section 44 (WP-180 fix round 4, MF-D1): the skipped-group causes
     /// step 1's walk dropped because no rule matched a key of the unit,
     /// under a rule table that is not empty.
@@ -1652,6 +1673,7 @@ impl Post {
         let nominees = output.directive_nominees.clone();
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
+        let token_homes = (!output.token_homes.is_empty()).then_some(output.token_homes);
         let ownership_pending =
             output.ownership_pending.as_ref().filter(|_| counted).map(pending_section);
         let cmdline_skipped = if counted && !output.cmdline_skipped_groups.is_empty() {
@@ -1693,12 +1715,14 @@ impl Post {
             rebuilt_use: None,
             surplus,
             existing_use,
+            token_homes,
             ownership: None,
             relaxed_units: output.relaxed,
             attempts: output.attempts,
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
+            indeterminate_attempts: Vec::new(),
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
@@ -1752,12 +1776,14 @@ impl Post {
             rebuilt_use,
             surplus,
             existing_use,
+            token_homes,
             ownership,
             relaxed_units: _,
             attempts: _,
             relax_scope: _,
             relaxed,
             relaxed_stats,
+            indeterminate_attempts: _,
             ownership_pending,
             cmdline_skipped,
             cmdline_skipped_count,
@@ -1823,6 +1849,7 @@ impl Post {
         out.rebuilt_use = rebuilt_use;
         out.surplus = surplus;
         out.existing_use = existing_use;
+        out.token_homes = token_homes;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
         out.ownership_pending = ownership_pending;
@@ -2077,6 +2104,7 @@ fn tier(
         TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
         TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
         post.relaxed.len(),
+        &post.indeterminate_attempts,
     )
 }
 
@@ -2095,6 +2123,7 @@ fn not_waived(
         TierSide { digests: &pre.digests, keys: &pre.keys, counters: pre_counters },
         TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
         post.relaxed.len(),
+        &post.indeterminate_attempts,
     )
 }
 
@@ -2105,11 +2134,12 @@ fn not_waived_of(
     pre: TierSide<'_>,
     post: TierSide<'_>,
     relaxed: usize,
+    attempts: &[Digest],
 ) -> Vec<NotWaived> {
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    outcome::not_waived(findings, &pre, &post, relaxed)
+    outcome::not_waived(findings, &pre, &post, relaxed, attempts)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).
@@ -2131,13 +2161,15 @@ struct TierSide<'a> {
 
 /// [`tier`] over each image's [`TierSide`]: R4 reads every group of `g`
 /// (ascending by class and file) in each image; `relaxed` is the count of
-/// relaxed pairs step 2r accepted (WP-350's R2 operand rule).
+/// relaxed pairs step 2r accepted (WP-350's R2 operand rule); `attempts`
+/// the keys R4 waives as one-sided failed attempts (WP-299).
 fn tier_of(
     findings: &[Finding],
     g: &[(GroupClass, Vec<u8>)],
     pre: TierSide<'_>,
     post: TierSide<'_>,
     relaxed: usize,
+    attempts: &[Digest],
 ) -> Option<Result<ByOutcome, outcome::Refused>> {
     if findings.is_empty() {
         return None;
@@ -2145,7 +2177,7 @@ fn tier_of(
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    Some(outcome::by_outcome(findings, &pre, &post, relaxed))
+    Some(outcome::by_outcome(findings, &pre, &post, relaxed, attempts))
 }
 
 /// Section 44 of the walk's dropped skipped-group finding (`spec/model.md`
@@ -3343,6 +3375,7 @@ mod tests {
                 TierSide { digests: &pre_d, keys: &pre_facts, counters: &c },
                 TierSide { digests: &post_d, keys: &post_facts, counters: &c },
                 0,
+                &[],
             )
         }
 
@@ -3377,7 +3410,7 @@ mod tests {
             let facts = key_facts_of(&all, &keys);
             let (dg, c) = (digests(same()), preconditions());
             let side = || TierSide { digests: &dg, keys: &facts, counters: &c };
-            assert!(tier_of(&[], &g(), side(), side(), 0).is_none());
+            assert!(tier_of(&[], &g(), side(), side(), 0, &[]).is_none());
         }
 
         /// Every cause of a key reaches R3, not only its first (design
@@ -3490,6 +3523,7 @@ mod tests {
                     TierSide { digests: &pre_d, keys: &pre_facts, counters: &c },
                     TierSide { digests: &post_d, keys: &post_facts, counters: &c },
                     0,
+                    &[],
                 )
             };
             assert!(run(&[UNACC], &[UNACC], same(), same()).unwrap().is_ok());

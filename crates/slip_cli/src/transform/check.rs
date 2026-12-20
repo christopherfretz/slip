@@ -24,7 +24,7 @@ use slip_exec::store::{Access, Object, Store};
 use slip_exec::worker::{Post, PostImage};
 use slip_model::declared::Declared;
 use slip_model::editset::{EditSet, SetState};
-use slip_model::result::{Category, Residue, SCHEME, State, TransformResult};
+use slip_model::result::{Residue, SCHEME, State, TransformResult};
 use slip_model::transform::{Transform, TransformKind};
 use slip_model::transform_run::StepName;
 use slip_model::{Digest, Overlay, Phase, Plan, Shard, Status};
@@ -34,7 +34,7 @@ use slip_verify::run::{FileId, Header, Report};
 use super::lines::edit_set_summary;
 use super::map::{observers_at, pool_error, selection};
 use super::report::{Details, details, result_summary};
-use super::residue::{extensions, residue};
+use super::residue::{extensions, not_instantiated, residue};
 use super::run_record::{Clock, Record, install_signals, interrupted, run_id};
 use super::store::{
     DiskFiles, StoreBlobs, StoreShards, map_phase_finished, map_shard_of_round, request_of_round,
@@ -458,7 +458,7 @@ fn stored_result(
         spellings: c.spellings,
         residue,
         exempt: declared.map(|d| d.1.changed().to_vec()).unwrap_or_default(),
-        tokens: slip_model::result::Tokens::default(),
+        tokens: c.tokens,
         unwitnessed_patterns: c.unwitnessed_patterns,
         run_reasons: c.run_reasons,
         limits: c.limits,
@@ -471,6 +471,37 @@ fn stored_result(
 /// `state` line of §10.5. A refused set runs none of apply, verify and
 /// scan (§8.1). An interruption (`spec/exec.md` §7) skips verify and scan:
 /// the result is concluded without a report, `incomplete` (§10.6).
+/// The residue scan of a rename (`spec/edits.md` §8.4), then, WP-294,
+/// residue `not_instantiated` for the declared tokens no observer
+/// instantiates and no verified observer vouches (the run's cover check),
+/// at the pre-image site of each edit they landed from.
+fn scan(
+    input: &CheckInput<'_>,
+    pass: &Pass,
+    d: &Declared,
+    report: Option<&Report>,
+) -> Result<Vec<Residue>, CommandError> {
+    let set = input.set;
+    let mains: &[Vec<u8>] = if input.options.allow_unparsed { &pass.unparsed_mains } else { &[] };
+    let ext = extensions(input.options.residue_ext.as_deref());
+    let mut found = with_threads(input.tokens, |threads| {
+        residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
+    })
+    .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
+    let Some(r) = report else {
+        return Ok(found);
+    };
+    let tokens: Vec<u64> = r.not_instantiated_tokens().into_iter().map(|(t, _)| t).collect();
+    let more = not_instantiated(set, d.tokens(), &tokens)
+        .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
+    if !more.is_empty() {
+        found.extend(more);
+        found.sort_by(|a, b| (&a.file, a.lo).cmp(&(&b.file, b.lo)));
+        found.dedup_by(|a, b| a.file == b.file && a.lo == b.lo);
+    }
+    Ok(found)
+}
+
 pub fn check(
     input: &CheckInput<'_>,
     record: &mut Record,
@@ -516,13 +547,7 @@ pub fn check(
         }
         if report.is_some() && input.transform.kind == TransformKind::Rename && !interrupted() {
             let clock = Clock::start(StepName::Scan);
-            let mains: &[Vec<u8>] =
-                if input.options.allow_unparsed { &pass.unparsed_mains } else { &[] };
-            let ext = extensions(input.options.residue_ext.as_deref());
-            found = with_threads(input.tokens, |threads| {
-                residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
-            })
-            .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
+            found = scan(input, &pass, d, report.as_ref())?;
             record.steps.push(clock.end(None));
             scanned = true;
         }
@@ -569,7 +594,7 @@ pub fn check(
 /// `verified_with_residue` has (WP-284).
 pub fn status_of(result: &TransformResult, set: &EditSet, wrote: bool) -> u8 {
     let reason = || {
-        result.residue.iter().any(|r| r.category != Category::Mention)
+        result.residue.iter().any(|r| !r.is_label())
             || !result.unwitnessed_patterns.is_empty()
             || set.has_refusals()
             || result.tally.failed_runs != 0
@@ -578,7 +603,8 @@ pub fn status_of(result: &TransformResult, set: &EditSet, wrote: bool) -> u8 {
     match result.state {
         State::Incomplete => status::INCOMPLETE,
         State::Verified if wrote => status::OK,
-        State::VerifiedByOutcome if wrote && !reason() => status::OK,
+        // Only labels (WP-294): a token `not_instantiated` exits as a mention.
+        State::VerifiedWithResidue | State::VerifiedByOutcome if wrote && !reason() => status::OK,
         State::Verified
         | State::VerifiedWithResidue
         | State::VerifiedByOutcome

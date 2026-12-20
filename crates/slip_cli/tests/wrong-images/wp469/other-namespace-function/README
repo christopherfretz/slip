@@ -1,0 +1,7 @@
+WP-469: a using-declaration respelled with no key now also names a different function
+of the same name, `acme::f(long)`, which the new root already declared; `f(1L)`
+selects it: client::g returns 2, not 1.
+clang++-19 -std=c++20: pre and post both compile (a silent change).
+slip verify must reject it by the digest comparison alone.
+slip verify: `mismatch`, `changed client::g()` and `added client::<shadow acme::f(long)>`
+(the set gained a target), with the using-declaration's own removed/added pair.

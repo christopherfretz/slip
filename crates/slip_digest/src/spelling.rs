@@ -1618,6 +1618,7 @@ fn collisions(
         names: true,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     crate::walk::run_with(input, &options, |w, written, output| {
@@ -2022,6 +2023,7 @@ template<class T> int call",
                     names: false,
                     rule_use: false,
                     reach_net: false,
+                    tokens: &[],
                     owned_lists: false,
                 };
                 let parts = crate::walk::run_with(&input, &options, |_, written, _| {
