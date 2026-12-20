@@ -234,7 +234,53 @@ fn coordinates(at: &Site) -> (&[u8], u64, u64, Value) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct PinCause<'a> {
+    at: &'a Site,
+    round: u64,
+    rung: usize,
+    kind: &'a str,
+    reason: &'a str,
+}
+
+impl PinCause<'_> {
+    fn record(self, key: Digest) -> (Value, String) {
+        let Self { at, round, rung, kind, reason } = self;
+        let (path, lo, hi, slot) = coordinates(at);
+        let path = String::from_utf8_lossy(path);
+        let line = format!("adopted\t{key}\tjudge\t{round}\t{reason}\t{path}+{lo}..{hi}\t{kind}\n");
+        let record = json_obj(vec![
+            ("key", Value::Str(key.to_string())),
+            ("repair", Value::Str(kind.into())),
+            ("verify_round", json_u64(round)),
+            ("rung", json_u64(rung as u64)),
+            ("reason", Value::Str(reason.to_owned())),
+            ("path", Value::Str(path.into_owned())),
+            ("lo", json_u64(lo)),
+            ("hi", json_u64(hi)),
+            ("slot", slot),
+        ]);
+        (record, line)
+    }
+}
+
 impl Projection {
+    fn record_pin(&mut self, key: Digest, cause: PinCause<'_>) {
+        let (record, line) = cause.record(key);
+        self.evidence.push(record);
+        self.explain.push_str(&line);
+    }
+
+    // A withdrawal or abandoned pass resets the opening itself, without
+    // choosing a new repair at a refuted site.
+    fn settle_reset(&mut self, round: u64, kind: &str, reason: &str) -> usize {
+        let (removed, settled) = self.trials.settle_openings(&mut self.ladders);
+        for (key, at) in settled {
+            self.record_pin(key, PinCause { at: &at, round, rung: 0, kind, reason });
+        }
+        removed
+    }
+
     // Some implicit and dependent calls have a recorded point and no
     // spelling proposal. Compare that byte, without inventing a token.
     pub fn lookup_points(&mut self, table: &slip_reduce::fold::Physical) {
@@ -308,7 +354,7 @@ impl Projection {
             let number = l.number();
             self.history.entry(at.clone()).or_default().push((round, number, why));
             if l.unit.is_some() || number == 0 {
-                repairs.insert(at.clone());
+                repairs.insert(at);
             } else if limit {
                 self.ladders.undo(at);
                 changed = true;
@@ -316,12 +362,15 @@ impl Projection {
                 changed |= self.ladders.advance(at);
             }
         }
+        let mut adopted = BTreeMap::new();
+        let mut units = BTreeMap::new();
         for at in repairs {
-            let l = &self.ladders.sites[&at];
+            let l = &self.ladders.sites[at];
+            let unit = l.unit;
             let number = l.number();
             let members = l
                 .unit
-                .map_or_else(|| std::slice::from_ref(&at), |id| self.ladders.units[&id].as_slice());
+                .map_or_else(|| std::slice::from_ref(at), |id| self.ladders.units[&id].as_slice());
             let subjects: BTreeSet<_> = members
                 .iter()
                 .flat_map(|m| self.ladders.sites[m].subjects.intersection(movers).copied())
@@ -330,7 +379,7 @@ impl Projection {
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,
-                    &at,
+                    at,
                     subjects,
                     movers,
                     &self.pins,
@@ -345,55 +394,77 @@ impl Projection {
                 (subjects, "hard_pin")
             };
             changed |= number != 0;
+            let cause = PinCause { at, round, rung: number, kind, reason: failures[at] };
+            if let Some(id) = unit {
+                units.entry(id).or_insert(cause);
+            }
             for key in keys {
                 let added = self.pins.insert(key);
                 if added || (kind != "wrap" && self.trials.pending.remove(&key).is_some()) {
-                    let (path, lo, hi, slot) = coordinates(&at);
-                    let path = String::from_utf8_lossy(path);
-                    let reason = failures[&at];
-                    let line = format!(
-                        "adopted\t{key}\tjudge\t{round}\t{reason}\t{path}+{lo}..{hi}\t{kind}\n"
-                    );
-                    let record = json_obj(vec![
-                        ("key", Value::Str(key.to_string())),
-                        ("repair", Value::Str(kind.into())),
-                        ("verify_round", json_u64(round)),
-                        ("rung", json_u64(number as u64)),
-                        ("reason", Value::Str(reason.to_owned())),
-                        ("path", Value::Str(path.into_owned())),
-                        ("lo", json_u64(lo)),
-                        ("hi", json_u64(hi)),
-                        ("slot", slot),
-                    ]);
+                    adopted.insert(key, cause);
                     if kind == "wrap" {
-                        self.trials.pending.insert(key, (record, line));
+                        self.trials.pending.insert(key, cause.record(key));
                     } else {
-                        self.evidence.push(record);
-                        self.explain.push_str(&line);
+                        self.record_pin(key, cause);
                     }
                     changed |= added;
                 }
             }
-            self.ladders.undo(&at);
+            self.ladders.undo(at);
         }
         if !self.pins.is_empty() {
-            let affected: Vec<_> = self
-                .ladders
-                .sites
-                .iter()
-                .filter(|(s, l)| {
-                    l.number() != 0
-                        && l.subjects.intersection(&self.pins).any(|k| !self.trials.preserves(s, k))
-                })
-                .map(|(s, _)| s.clone())
-                .collect();
-            for s in affected {
-                self.ladders.undo(&s);
-            }
-            self.trials.settle_openings(&mut self.ladders);
+            self.undo_pinned(round, &adopted, units);
         }
         self.steps += u64::from(changed);
         changed
+    }
+
+    fn undo_pinned<'a>(
+        &mut self,
+        round: u64,
+        adopted: &BTreeMap<Digest, PinCause<'a>>,
+        mut units: BTreeMap<Digest, PinCause<'a>>,
+    ) {
+        let affected: Vec<_> = self
+            .ladders
+            .sites
+            .iter()
+            .filter(|(_, l)| l.number() != 0)
+            .filter_map(|(s, l)| {
+                let key =
+                    l.subjects.intersection(&self.pins).find(|k| !self.trials.preserves(s, k))?;
+                Some((s.clone(), *key))
+            })
+            .collect();
+        // A pin can undo an opening through a sibling in its atomic
+        // unit. Credit the first repair that returned it to base.
+        let mut restored = BTreeMap::new();
+        for (s, key) in &affected {
+            if let Some(&cause) = adopted.get(key) {
+                if let Some(id) = self.ladders.sites[s].unit {
+                    units.entry(id).or_insert(cause);
+                } else if !self.trials.pending.is_empty() {
+                    restored.insert(s, cause);
+                }
+            }
+            self.ladders.undo(s);
+        }
+        let (_, settled) = self.trials.settle_openings(&mut self.ladders);
+        for (key, at) in settled {
+            let cause = self.ladders.sites[&at]
+                .unit
+                .and_then(|id| units.get(&id))
+                .or_else(|| restored.get(&at))
+                .copied()
+                .unwrap_or(PinCause {
+                    at: &at,
+                    round,
+                    rung: 0,
+                    kind: "step_back",
+                    reason: "opening",
+                });
+            self.record_pin(key, cause);
+        }
     }
 
     fn report(&self, passes: u64, terminal: Option<u64>) -> Value {
@@ -717,18 +788,29 @@ impl Projection {
                 break;
             }
         }
+        Ok(self.finish(winner, stop, counts, terminal, gate))
+    }
+
+    fn finish(
+        mut self,
+        winner: Option<Winner>,
+        stop: &str,
+        counts: Counts,
+        terminal: Option<u64>,
+        gate: Option<publication::Verdict>,
+    ) -> ResultOfPass {
         if winner.is_none() {
             // No speculative write is the pass result after abandonment.
             // A failed last comparison describes the attempted image only.
             self.ladders.reset_all();
-            self.trials.settle_openings(&mut self.ladders);
+            self.settle_reset(gate.as_ref().map_or(0, |v| v.verify_round), "abandoned", stop);
         }
         for (_, (record, line)) in std::mem::take(&mut self.trials.pending) {
             self.evidence.push(record);
             self.explain.push_str(&line);
         }
         let report = self.report(counts.passes.len() as u64, terminal);
-        Ok(ResultOfPass {
+        ResultOfPass {
             created: winner.as_ref().map(|w| self.trials.created(&w.set)).unwrap_or_default(),
             winner,
             stop: stop.into(),
@@ -739,7 +821,7 @@ impl Projection {
             frozen: self.withdrawal.frozen(),
             explain: self.explain,
             gate,
-        })
+        }
     }
 
     /// Use the judge's direct finding keys and post-image coordinates.

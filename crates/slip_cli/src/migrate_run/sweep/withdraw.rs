@@ -286,7 +286,7 @@ impl Projection {
         }
         // Withdrawing a different key can return a shared opening to base.
         // Settle its trial before the next projection and count both halves.
-        let settled = self.trials.settle_openings(&mut self.ladders);
+        let settled = self.settle_reset(verdict.verify_round, "withdrawal", "opening");
         for f in &affected {
             for id in &files[f] {
                 let reader = self.withdrawal.readers.get_mut(id).unwrap();

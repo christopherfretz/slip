@@ -1,22 +1,110 @@
 use super::*;
 
-/// Returning the opening to base retains the pin without crediting
-/// the removed wrap in the pin ledger.
-#[test]
-fn wp466_settled_wrap_drops_the_pending_record() {
+fn wrapped() -> (Projection, Physical) {
     let (mut p, table) = shared_opening();
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
-    let cx = Some(Context { table: &table, rule: &rule });
     let movers = BTreeSet::from([MOVING, OTHER]);
-    let opening = site(FILE, 10, 16);
     let failed = BTreeMap::from([(site(FILE, 42, 43), "diagnostic")]);
-    assert!(p.step(&failed, 1, false, &movers, cx));
+    assert!(p.step(&failed, 1, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert_eq!(p.trials.pending[&MOVING].0.get("repair").unwrap().as_str(), Some("wrap"));
+    assert!(p.trials.preserves(&site(FILE, 10, 16), &MOVING));
+    (p, table)
+}
+
+#[test]
+fn wp466_abandoned_pass_removes_the_live_wrap_from_the_final_ledger() {
+    let (p, _) = wrapped();
+    let gate = publication::Verdict { verify_round: 2, ..Default::default() };
+    let result = p.finish(None, "verify_rejected", Counts::default(), Some(2), Some(gate));
+    assert!(result.winner.is_none());
+    let rows = |name| result.report.get(name).unwrap().as_array().unwrap();
+    assert!(rows("sites").iter().all(|s| s.get("rung") == Some(&json_u64(0))));
+    assert_eq!(rows("repairs")[0].get("kind").unwrap().as_str(), Some("wrap"));
+    assert_eq!(result.pins, BTreeSet::from([MOVING]));
+    let [pin] = rows("pins") else { panic!("{:?}", result.report) };
+    assert_eq!(pin.get("key"), Some(&Value::Str(MOVING.to_string())));
+    assert_eq!(pin.get("repair").unwrap().as_str(), Some("abandoned"));
+    assert_eq!(pin.get("reason").unwrap().as_str(), Some("verify_rejected"));
+    assert_eq!(pin.get("verify_round"), Some(&json_u64(2)));
+    assert_eq!(
+        result.explain,
+        format!("adopted\t{MOVING}\tjudge\t2\tverify_rejected\t/src/n.cpp+10..16\tabandoned\n")
+    );
+}
+
+#[test]
+fn wp466_refutation_in_another_file_or_after_the_close_keeps_the_wrap() {
+    for at in [site(b"/src/other.cpp", 42, 43), site(FILE, 120, 126)] {
+        let (mut p, _) = wrapped();
+        let mut failed = BTreeMap::from([(at.clone(), "binding")]);
+        assert!(!p.trials.rejected_trials(&mut p.ladders, &mut failed, &mut p.pins), "{at:?}");
+        assert_eq!(failed, BTreeMap::from([(at, "binding")]));
+        assert!(p.trials.preserves(&site(FILE, 10, 16), &MOVING));
+        assert!(p.pins.contains(&MOVING));
+        assert!(p.trials.pending.contains_key(&MOVING));
+    }
+}
+
+#[test]
+fn wp466_settled_wrap_pin_credits_the_repair_that_restored_the_opening() {
+    let (mut p, table) = wrapped();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER]);
     let failed = BTreeMap::from([(site(FILE, 60, 61), "binding")]);
-    assert!(p.step(&failed, 2, false, &movers, cx));
-    assert_eq!(p.ladders.sites[&opening].number(), 0);
+    assert!(p.step(&failed, 2, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert_eq!(p.ladders.sites[&site(FILE, 10, 16)].number(), 0);
     assert!(p.ladders.sites.iter().all(|(s, l)| !matches!(s, Site::Insert(_)) || l.number() == 0));
-    assert!(p.pins.contains(&MOVING));
-    assert!(!p.trials.pending.contains_key(&MOVING));
+    assert_eq!(p.pins, movers);
+    assert!(p.trials.pending.is_empty());
+    assert_eq!(p.evidence.len(), movers.len());
+    assert_eq!(p.explain.lines().count(), movers.len());
+    for key in movers {
+        let pin =
+            p.evidence.iter().find(|r| r.get("key") == Some(&Value::Str(key.to_string()))).unwrap();
+        assert_eq!(pin.get("repair").unwrap().as_str(), Some("hard_pin"));
+        assert_eq!(pin.get("verify_round"), Some(&json_u64(2)));
+        assert_eq!(pin.get("reason").unwrap().as_str(), Some("binding"));
+        assert_eq!(pin.get("lo"), Some(&json_u64(60)));
+        assert_eq!(pin.get("hi"), Some(&json_u64(61)));
+        assert!(p.explain.contains(&format!(
+            "adopted\t{key}\tjudge\t2\tbinding\t/src/n.cpp+60..61\thard_pin\n"
+        )));
+    }
+}
+
+/// A refutation outside the opening can still restore it by pinning
+/// another member. An unrelated hard pin in the same round gets no credit.
+#[test]
+fn wp466_co_location_settles_only_its_own_opening() {
+    let (mut p, mut table) = wrapped();
+    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+    let movers = BTreeSet::from([MOVING, OTHER, HELD]);
+    let mut proposals = Proposals::default();
+    proposals.observe(site(FILE, 140, 141), &[OTHER], Reason::None);
+    proposals.observe(site(FILE, 150, 151), &[HELD], Reason::None);
+    p.ladders.sites.extend(proposals.reduce(|_, _| Base { rank: 0, start: true }).sites);
+    table.lookups.entry(FILE.to_vec()).or_default().insert(
+        140,
+        vec![HoldRow {
+            class: HoldClass::HDep,
+            site: 140,
+            holder: Some(UnitRef::Keyed(OTHER)),
+            routes: vec![HoldRoute { found: UnitRef::Keyed(MOVING), kind: RouteKind::OrdNs }],
+        }],
+    );
+    let mut failed =
+        BTreeMap::from([(site(FILE, 140, 141), "binding"), (site(FILE, 150, 151), "diagnostic")]);
+    assert!(!p.trials.rejected_trials(&mut p.ladders, &mut failed, &mut p.pins));
+    assert!(p.step(&failed, 2, false, &movers, Some(Context { table: &table, rule: &rule })));
+    assert_eq!(p.pins, movers);
+    assert_eq!(p.evidence.len(), movers.len());
+    for key in movers {
+        let pin =
+            p.evidence.iter().find(|r| r.get("key") == Some(&Value::Str(key.to_string()))).unwrap();
+        let (repair, lo) = if key == HELD { ("hard_pin", 150) } else { ("co_location", 140) };
+        assert_eq!(pin.get("repair").unwrap().as_str(), Some(repair));
+        assert_eq!(pin.get("lo"), Some(&json_u64(lo)));
+    }
 }
 
 /// Two live wraps close over the same key (a declaration and the definition
@@ -210,10 +298,19 @@ fn wp466_withdrawal_settles_both_halves_before_the_next_judge() {
     assert!(p.step(&failed, 1, false, &movers, Some(Context { table: &table, rule: &rule })));
     let mut slots = withdraw::Refuted::default();
     slots.keys.insert(OTHER);
-    assert!(p.withdraw(&[], &publication::Verdict::default(), &table, &movers, 1, slots));
+    let verdict = publication::Verdict { verify_round: 2, ..Default::default() };
+    assert!(p.withdraw(&[], &verdict, &table, &movers, 1, slots));
     assert!(p.trials.pending.is_empty());
     assert!(p.pins.contains(&MOVING));
     assert!(p.ladders.sites.values().all(|l| l.number() == 0));
+    let [pin] = p.evidence.as_slice() else { panic!("{:?}", p.evidence) };
+    assert_eq!(pin.get("key"), Some(&Value::Str(MOVING.to_string())));
+    assert_eq!(pin.get("repair").unwrap().as_str(), Some("withdrawal"));
+    assert_eq!(pin.get("verify_round"), Some(&json_u64(2)));
+    assert_eq!(
+        p.explain,
+        format!("adopted\t{MOVING}\tjudge\t2\topening\t/src/n.cpp+10..16\twithdrawal\n")
+    );
     let events = p.withdrawal.json();
     let event = &events.get("events").unwrap().as_array().unwrap()[0];
     assert_eq!(event.get("writes"), Some(&json_u64(4)));

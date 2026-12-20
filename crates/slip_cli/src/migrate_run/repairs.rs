@@ -86,17 +86,20 @@ impl Trials {
             .any(|w| w.closed.contains(key) && (&w.opening == at || w.halves.contains(at)))
     }
 
-    // Returning an opening to its original namespace makes the matching
-    // close/reopen pair redundant. Leaving the second half would move the
-    // rest of the block back to the destination.
-    pub fn settle_openings(&mut self, ladders: &mut Ladders) -> usize {
+    // Restoring the original namespace makes all its close/reopen pairs
+    // redundant. Return each still-tentative pin once, so its ledger row
+    // can credit the operation that actually restored the opening.
+    pub fn settle_openings(&mut self, ladders: &mut Ladders) -> (usize, Vec<(Digest, Site)>) {
         let mut removed = 0;
+        let mut settled = Vec::new();
         self.wraps.retain(|_, w| {
             if ladders.sites[&w.opening].number() != 0 {
                 return true;
             }
             for key in &w.closed {
-                self.pending.remove(key);
+                if self.pending.remove(key).is_some() {
+                    settled.push((*key, w.opening.clone()));
+                }
             }
             removed += w.halves.iter().filter(|at| ladders.sites[*at].number() != 0).count();
             for half in &w.halves {
@@ -105,7 +108,7 @@ impl Trials {
             }
             false
         });
-        removed
+        (removed, settled)
     }
 
     /// A diagnostic may land between sites. Use the applied namespace
