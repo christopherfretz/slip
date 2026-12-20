@@ -158,6 +158,7 @@ mod tests {
         BodyUse {
             lo,
             hi: lo + 6,
+            replacement: (lo, lo + 6),
             name: "DECL".into(),
             invocation: path.to_vec(),
             offset: 8,
@@ -168,9 +169,18 @@ mod tests {
         }
     }
     fn join(file: &[u8], rows: &[Vec<BodyUse>], readings: &[ReadInstance]) -> Bodies {
+        join_to(file, rows, readings, vec![b"acme".to_vec()])
+    }
+
+    fn join_to(
+        file: &[u8],
+        rows: &[Vec<BodyUse>],
+        readings: &[ReadInstance],
+        to: Vec<Vec<u8>>,
+    ) -> Bodies {
         let mut facts = macro_openings::Facts::default();
         let mut bodies = Bodies::default();
-        let rule = MigrateRule { from: vec![b"legacy".to_vec()], to: vec![b"acme".to_vec()] };
+        let rule = MigrateRule { from: vec![b"legacy".to_vec()], to };
         let ownership = Ownership {
             owned: vec![b"/src".to_vec()],
             readonly: vec![b"/dep".to_vec()],
@@ -254,6 +264,32 @@ mod tests {
             assert_eq!(body.owned_invocations.len(), 1);
             assert!(!bodies.writes(b"/src/a", 8));
             assert_eq!(bodies.writes(b"/src/c", 8), file == "/src/h");
+        }
+    }
+
+    #[test]
+    fn wp468_separate_end_generated_invocation_and_multi_component_destination() {
+        let opening = Delivery::Opening(BTreeSet::from([Digest([1; 32])]));
+        let owned = use_at(22, b"/src/a", opening.clone());
+        let separate = use_at(22, b"/src/b", Delivery::Begin);
+        let generated = use_at(22, b"/gen/b", opening);
+        let file = b"/src/defs.h";
+        let reads = [ReadInstance::default(), ReadInstance::default()];
+        let multi = join_to(
+            file,
+            &[vec![owned.clone()]],
+            &reads[..1],
+            vec![b"acme".to_vec(), b"v2".to_vec()],
+        );
+        let pair = |other| join(file, &[vec![owned.clone()], vec![other]], &reads);
+        for (result, why) in [
+            (pair(separate), "separate_end"),
+            (pair(generated), "generated_invocation"),
+            (multi, "multi_component_rule"),
+        ] {
+            let body = result.sites.values().next().unwrap();
+            assert_eq!(body.reason.as_deref(), Some(why));
+            assert!(result.openings.is_empty());
         }
     }
 }

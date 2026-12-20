@@ -92,6 +92,10 @@ pub(super) fn collect(
         {
             continue;
         }
+        let mut tokens = rec.def.body();
+        let Some(first) = tokens.next() else { continue };
+        let last = tokens.last().unwrap_or(first);
+        let extent = sm.offset_of(first.span.lo).zip(sm.offset_of(last.span.hi));
         for token in rec.def.body() {
             let TokKind::Identifier(sym) = token.kind else { continue };
             if ast.symbols().as_str(sym).as_bytes() != root {
@@ -111,6 +115,14 @@ pub(super) fn collect(
             let mut base = BodyUse {
                 lo: lo.into(),
                 hi: hi.into(),
+                replacement: match extent {
+                    Some(((start, a), (end, b)))
+                        if start == file && end == file && a <= lo && hi <= b =>
+                    {
+                        (a.into(), b.into())
+                    }
+                    _ => (lo.into(), hi.into()),
+                },
                 name: ast.symbols().as_str(rec.def.name()).to_string(),
                 invocation: vec![],
                 offset: 0,

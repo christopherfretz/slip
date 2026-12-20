@@ -17,6 +17,8 @@ pub enum Delivery {
 pub struct BodyUse {
     pub lo: u64,
     pub hi: u64,
+    /// First and last replacement-list token boundaries from Kiln.
+    pub replacement: (u64, u64),
     pub name: String,
     pub invocation: Vec<u8>,
     pub offset: u64,
@@ -34,6 +36,8 @@ impl BodyUse {
         for r in rows {
             e.uv(r.lo)
                 .uv(r.hi)
+                .uv(r.replacement.0)
+                .uv(r.replacement.1)
                 .str(&r.name)
                 .bytes(&r.invocation)
                 .uv(r.offset)
@@ -73,15 +77,13 @@ impl BodyUse {
         let mut rows = vec![];
         for _ in 0..d.count()? {
             let at = d.offset();
-            let (lo, hi, name, invocation, offset, line, column) = (
-                d.uv()?,
-                d.uv()?,
-                d.str()?.to_owned(),
-                d.bytes()?.to_vec(),
-                d.uv()?,
-                d.uv()?,
-                d.uv()?,
-            );
+            let (lo, hi) = (d.uv()?, d.uv()?);
+            let replacement = (d.uv()?, d.uv()?);
+            if replacement.0 > lo || hi > replacement.1 {
+                return Err(malformed(at, "token outside replacement list"));
+            }
+            let (name, invocation, offset, line, column) =
+                (d.str()?.to_owned(), d.bytes()?.to_vec(), d.uv()?, d.uv()?, d.uv()?);
             if lo >= hi || name.is_empty() || (!invocation.is_empty() && !is_file_path(&invocation))
             {
                 return Err(malformed(at, "invalid definition token or invocation"));
@@ -122,7 +124,18 @@ impl BodyUse {
             {
                 return Err(malformed(at, "delivery needs a source location"));
             }
-            let row = Self { lo, hi, name, invocation, offset, line, column, names, delivery };
+            let row = Self {
+                lo,
+                hi,
+                replacement,
+                name,
+                invocation,
+                offset,
+                line,
+                column,
+                names,
+                delivery,
+            };
             if rows.last().is_some_and(|prev| prev >= &row) {
                 return Err(malformed(at, "unordered macro body uses"));
             }

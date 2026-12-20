@@ -41,6 +41,7 @@ pub(super) struct Sweep {
     bodies: BTreeMap<Range, Digest>,
     tokens: BTreeMap<Vec<u8>, BTreeMap<u64, u64>>,
     writes: Vec<slip_reduce::ladder::Proposal>,
+    replacements: BTreeSet<(Site, Range)>,
     definitions: Vec<Value>,
     survey: blame::Survey,
     stringized: BTreeSet<Site>,
@@ -98,11 +99,12 @@ impl Sweep {
         &mut self,
         table: &slip_reduce::fold::Physical,
         to: &[u8],
-        stayers: &[Digest],
+        stays: impl Fn(&Digest) -> bool,
     ) -> Result<()> {
         use slip_model::migrate::body::Delivery;
         use slip_reduce::ladder::{Piece, Proposal, Rung};
         let text = |v: &[u8]| Value::Str(String::from_utf8_lossy(v).into_owned());
+        let mut by_primary = BTreeMap::<Digest, Vec<Site>>::new();
         for (range, body) in &table.bodies.sites {
             if body
                 .observations
@@ -112,7 +114,7 @@ impl Sweep {
                 self.tokens.entry(range.path.clone()).or_default().insert(range.lo, range.hi);
             }
             let mut reason = body.reason.as_deref();
-            if reason.is_none() && body.subjects.iter().any(|k| stayers.binary_search(k).is_ok()) {
+            if reason.is_none() && body.subjects.iter().any(&stays) {
                 reason = Some("physical_stay");
             }
             let at = Site::Range(range.clone());
@@ -123,6 +125,9 @@ impl Sweep {
                     .get(&range.path)
                     .ok_or_else(|| Failure::Input("missing body definition reader".into()))?;
                 self.bodies.insert(range.clone(), *owner);
+                for key in body.subjects.difference(&body.owned_entities) {
+                    by_primary.entry(*key).or_default().push(at.clone());
+                }
                 self.writes.push(Proposal {
                     site: at.clone(),
                     rungs: vec![(0, Rung::replace(vec![Piece::Literal(to.to_vec())]))],
@@ -137,6 +142,9 @@ impl Sweep {
                 if reason.is_none()
                     && matches!(row.delivery, Delivery::Opening(_) | Delivery::Declarator(_))
                 {
+                    let (lo, hi) = row.replacement;
+                    self.replacements
+                        .insert((at.clone(), Range { path: range.path.clone(), lo, hi }));
                     let locations = self.survey.body_locations.entry(at.clone()).or_default();
                     locations.insert((
                         row.invocation.clone(),
@@ -159,6 +167,14 @@ impl Sweep {
                 ("path", text(&range.path)),
                 ("lo", json_u64(range.lo)),
                 ("hi", json_u64(range.hi)),
+                (
+                    "replacement_lo",
+                    json_u64(body.observations.first().map_or(range.lo, |r| r.replacement.0)),
+                ),
+                (
+                    "replacement_hi",
+                    json_u64(body.observations.first().map_or(range.hi, |r| r.replacement.1)),
+                ),
                 ("reason", Value::Str(reason.unwrap_or("proposed").into())),
                 ("invocations", Value::Array(invocations)),
                 ("owned_invocations", json_u64(body.owned_invocations.len() as u64)),
@@ -169,6 +185,7 @@ impl Sweep {
                 ),
             ]));
         }
+        self.proposals.join_primaries(&table.root_names, &by_primary);
         Ok(())
     }
 
@@ -177,6 +194,14 @@ impl Sweep {
         self.proposals.reserve_definitions(&self.tokens);
         for write in self.writes {
             self.proposals.add(write);
+        }
+        for (at, extent) in self.replacements {
+            let comparisons = self.proposals.join_body(&at, &extent);
+            self.survey
+                .body_locations
+                .entry(at)
+                .or_default()
+                .extend(comparisons.into_iter().map(|r| (r.path, r.lo, r.hi)));
         }
         let mut ladders = self.proposals.reduce(|at, reasons| Base {
             rank: u32::MAX,
@@ -328,6 +353,33 @@ impl Projection {
         self.ladders.sites.extend(points.reduce(|_, _| Base { rank: u32::MAX, start: true }).sites);
     }
 
+    // Keep the exact failing site in the judge evidence. Record the same
+    // failure on each live definition whose entire unit it withdraws.
+    fn body_repair(
+        &mut self,
+        at: &Site,
+        round: u64,
+        failures: &BTreeMap<Site, &'static str>,
+    ) -> Site {
+        let Some(id) = self.ladders.sites[at].unit else { return at.clone() };
+        let mut target = None;
+        for member in &self.ladders.units[&id] {
+            if let Site::Range(r) = member
+                && self.ladders.bodies.contains_key(r)
+            {
+                target.get_or_insert(member);
+                let rung = self.ladders.sites[member].number();
+                if rung != 0 && !failures.contains_key(member) {
+                    let history = self.history.entry(member.clone()).or_default();
+                    if history.last().is_none_or(|event| event.0 != round) {
+                        history.push((round, rung, failures[at]));
+                    }
+                }
+            }
+        }
+        target.unwrap_or(at).clone()
+    }
+
     // Collect first, then change all cursors together. An independent
     // step-back does not touch the stay set. Only a refutation (never
     // missing coverage) can trigger a hard repair.
@@ -355,6 +407,7 @@ impl Projection {
             }
         }
         for at in repairs {
+            let target = self.body_repair(&at, round, failures);
             let l = &self.ladders.sites[&at];
             let number = l.number();
             let members = l
@@ -368,7 +421,7 @@ impl Projection {
                 let choice = self.trials.choose(
                     cx,
                     &mut self.ladders,
-                    &at,
+                    &target,
                     subjects,
                     movers,
                     &self.pins,
@@ -915,7 +968,7 @@ mod tests {
         });
         pass.proposals.observe(wider.clone(), &[], Reason::MacroBody);
         pass.readers.insert(range.path.clone(), first);
-        pass.bodies(&table, b"acme", &[]).unwrap();
+        pass.bodies(&table, b"acme", |_| false).unwrap();
         let mut projection = pass.finish(&Offers::default(), &ContestTally::default());
         let claims: Vec<_> =
             [first, second].into_iter().flat_map(|id| projection.ladders.body_claims(id)).collect();
@@ -938,8 +991,60 @@ mod tests {
             let b = table.bodies.sites.get_mut(&range).unwrap();
             b.reason = blocked.then(|| "pasted".into());
             let stayers = if blocked { vec![] } else { vec![second] };
-            pass.bodies(&table, b"acme", &stayers).unwrap();
+            pass.bodies(&table, b"acme", |k| stayers.contains(k)).unwrap();
             assert!(pass.bodies.is_empty());
+        }
+    }
+
+    #[test]
+    fn wp468_primary_and_body_writes_rollback_together() {
+        let primary = Digest([3; 32]);
+        let member = Digest([4; 32]);
+        let path = b"/defs.h";
+        let root = Range { path: path.to_vec(), lo: 2, hi: 8 };
+        let definition = Range { path: path.to_vec(), lo: 22, hi: 28 };
+        let at = Site::Range(definition.clone());
+        let opening = Site::Range(root.clone());
+        let name = site(path, 34, 40);
+        let qualifier = site(path, 45, 51);
+        let outside = site(path, 60, 66);
+        for refuted in [&opening, &qualifier, &at] {
+            let mut pass = Sweep::default();
+            for target in [&opening, &qualifier, &outside] {
+                pass.proposals.add(Proposal {
+                    site: target.clone(),
+                    rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
+                    subjects: vec![primary],
+                    unit: vec![],
+                });
+            }
+            pass.proposals.observe(name.clone(), &[primary], Reason::MacroBody);
+            let mut table = slip_reduce::fold::Physical::default();
+            table.root_names.insert(root.clone());
+            let mut body = slip_reduce::fold::Body::default();
+            body.subjects.extend([primary, member]);
+            body.owned_entities.insert(member);
+            table.bodies.sites.insert(definition.clone(), body);
+            pass.readers.insert(path.to_vec(), member);
+            pass.replacements.insert((at.clone(), Range { path: path.to_vec(), lo: 15, hi: 60 }));
+            pass.bodies(&table, b"acme", |_| false).unwrap();
+            let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+            let id = p.ladders.sites[&at].unit.unwrap();
+            assert_eq!(p.ladders.units[&id], [opening.clone(), at.clone(), qualifier.clone()]);
+            assert!(p.ladders.sites[&outside].unit.is_none());
+            assert!(p.ladders.sites[&name].reasons.is_empty());
+            assert_eq!(p.survey.body_locations[&at], BTreeSet::from([(path.to_vec(), 34, 40)]));
+            let movers = BTreeSet::from([primary, member]);
+            assert!(p.step(
+                &BTreeMap::from([(refuted.clone(), "diagnostic")]),
+                8,
+                false,
+                &movers,
+                None
+            ));
+            assert_eq!(p.history[&at], [(8, 1, "diagnostic")]);
+            assert_eq!(p.pins, movers);
+            assert!(p.ladders.units[&id].iter().all(|m| p.ladders.sites[m].number() == 0));
         }
     }
 
@@ -949,8 +1054,9 @@ mod tests {
         let member = site(b"/x.h", 1, 2);
         let other = site(b"/x.h", 3, 4);
         let independent = site(b"/x.h", 5, 6);
+        let declined = site(b"/x.h", 7, 8);
         pass.proposals.tie([&member, &other]);
-        for at in [&member, &other, &independent] {
+        for at in [&member, &other, &independent, &declined] {
             pass.proposals.add(Proposal {
                 site: at.clone(),
                 rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"acme".to_vec())]))],
@@ -959,11 +1065,13 @@ mod tests {
             });
         }
         pass.proposals.observe(member.clone(), &[], Reason::SpellRejected);
+        pass.proposals.observe(declined.clone(), &[], Reason::SpellRejected);
         pass.stringized.extend([other.clone(), independent.clone()]);
         let projection = pass.finish(&Offers::default(), &ContestTally::default());
         assert_eq!(projection.ladders.sites[&member].number(), 1);
         assert_eq!(projection.ladders.sites[&other].number(), 1);
         assert_eq!(projection.ladders.sites[&independent].number(), 0);
+        assert_eq!(projection.ladders.sites[&declined].number(), 0);
         assert!(projection.pins.is_empty());
     }
 

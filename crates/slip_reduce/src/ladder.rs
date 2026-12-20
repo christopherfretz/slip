@@ -112,6 +112,51 @@ impl Proposals {
         }
     }
 
+    /// A comparison-only name consumes no bytes. Attribute it to the
+    /// shared write without inventing a replacement or an unwritable rung.
+    /// Real writes in this same replacement list move as one unit.
+    pub fn join_body(&mut self, definition: &Site, extent: &Range) -> Vec<Range> {
+        let mut comparisons = Vec::new();
+        let start = Site::Range(Range { path: extent.path.clone(), lo: extent.lo, hi: extent.lo });
+        for (at, entry) in self.entries.range_mut(start..) {
+            let Site::Range(r) = at else { break };
+            if r.path != extent.path || r.lo >= extent.hi {
+                break;
+            }
+            if r.hi > extent.hi || at == definition {
+                continue;
+            }
+            entry.reasons.remove(&Reason::MacroBody);
+            if entry.candidates.is_empty() {
+                comparisons.push(r.clone());
+            } else {
+                self.ties.union(definition.id(), at.id());
+            }
+        }
+        comparisons
+    }
+
+    /// A primary may live in a nested namespace. The map's root claim
+    /// already carries the movers of its entire subtree.
+    pub fn join_primaries(
+        &mut self,
+        roots: &BTreeSet<Range>,
+        by_key: &BTreeMap<Digest, Vec<Site>>,
+    ) {
+        if by_key.is_empty() {
+            return;
+        }
+        for root in roots {
+            let at = Site::Range(root.clone());
+            let Some(entry) = self.entries.get(&at) else { continue };
+            for key in &entry.subjects {
+                for definition in by_key.get(key).into_iter().flatten() {
+                    self.ties.union(definition.id(), at.id());
+                }
+            }
+        }
+    }
+
     pub fn add(&mut self, proposal: Proposal) {
         let Proposal { site, rungs, subjects, unit } = proposal;
         if !unit.is_empty() {

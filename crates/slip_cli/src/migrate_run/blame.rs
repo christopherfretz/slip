@@ -545,13 +545,17 @@ impl Round {
         checked: &slip_verify::run::migration::MigrationReport,
         report: &slip_verify::run::Report,
     ) -> Value {
+        self.json_with_evidence(round, overlay, run_wide(checked, report))
+    }
+
+    fn json_with_evidence(&mut self, round: u64, overlay: &Digest, evidence: Value) -> Value {
         for class in ["edited", "unit", "unedited", "unattributed"] {
             self.counts.entry(class.into()).or_default();
         }
         json_obj(vec![
             ("verify_round", json_u64(round)),
             ("overlay", digest(overlay)),
-            ("run_wide", run_wide(checked, report)),
+            ("run_wide", evidence),
             ("counts", map_to_json(&self.counts)),
             ("sites_refuted", json_u64(self.failures.len() as u64)),
             ("units_refuted", json_u64(self.units.len() as u64)),
@@ -827,7 +831,7 @@ mod tests {
             assert_eq!(round.rows.len(), 4);
             assert_eq!(round.no_verdict, BTreeSet::from([READER]));
             assert!(!round.can_accept());
-            let report = round.json(1, &KEY, Value::Null);
+            let report = round.json_with_evidence(1, &KEY, Value::Null);
             assert!(!round.can_accept());
             assert!(round.retry(false));
             report

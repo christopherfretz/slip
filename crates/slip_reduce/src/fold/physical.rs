@@ -3,6 +3,7 @@
 //! alternative for the judge at its recorded site, never an edge of that graph.
 
 use super::{BlockAcc, EntityInfo, choose_row_repair, row_is_alive};
+use crate::ladder::Range;
 use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
@@ -14,6 +15,9 @@ type Links = BTreeMap<Digest, BTreeSet<Digest>>;
 #[derive(Clone, Debug, Default)]
 pub struct Physical {
     pub bodies: super::Bodies,
+    /// File-written root openings, distinct from ordinary references to
+    /// the same subjects. Used to join a primary to a body specialisation.
+    pub root_names: BTreeSet<Range>,
     links: Links,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
@@ -90,6 +94,9 @@ impl Physical {
                         macros.insert(role.open);
                     }
                 }
+            }
+            for &(lo, hi) in names.values().flatten() {
+                self.root_names.insert(Range { path: file.clone(), lo, hi });
             }
             for (&open, b) in openings {
                 if !b.views.iter().any(|(path, _)| path.starts_with(&rule.from)) {

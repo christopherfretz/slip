@@ -33,6 +33,7 @@ fn wp468_yaml() {
     );
     assert!(p.contains("IMPL(T) namespace acme"), "{s:?}");
     assert!(p.contains("SPEC(acme::A)"));
+    assert!(get_field(get_field(report(&s), "counts").unwrap(), "macro_body").is_none());
     let defs = rows(report(&s), "macro_definitions");
     assert_eq!(defs.len(), 1);
     assert_eq!(get_u64(&defs[0], "owned_entities"), Some(2));
@@ -295,4 +296,217 @@ FUNCTION()
         &[],
     );
     assert!(p.contains("acme::Trait<T>") && p.contains("acme::f()"), "{p} {:?}", report(&s));
+}
+
+/// Two outer macros rescan `LLVM_YAML_IS_SEQUENCE_VECTOR_IMPL`. The
+/// `static_assert` and one argument already qualify names with the root.
+#[test]
+fn wp468_real_yaml_shape() {
+    let header = r#"namespace legacy { struct StringRef {}; namespace yaml {
+template<class T> struct SequenceElementTraits {};
+template<class A, class B> struct is_same { static const bool value = false; };
+template<class A> struct is_same<A, A> { static const bool value = true; };
+} }
+#define SEQ_IMPL(TYPE, FLOW) \
+  namespace legacy { \
+  namespace yaml { \
+  static_assert(!is_same<TYPE, legacy::StringRef>::value, "types you control"); \
+  template <> struct SequenceElementTraits<TYPE> { \
+    static const bool flow = FLOW; \
+  }; \
+  } \
+  }
+#define SEQ(type) SEQ_IMPL(type, false)
+#define SEQ_FLOW(type) SEQ_IMPL(type, true)
+"#;
+    let (s, p) = fixture(
+        "wp468-real-yaml",
+        "#include \"traits.h\"\nnamespace legacy { struct Arg {}; }\nSEQ(legacy::Arg)\n",
+        &[
+            ("traits.h", header),
+            (
+                "b.cpp",
+                "#include \"traits.h\"\nstruct Local {};\nSEQ_FLOW(Local)\n\
+                 bool use() { return legacy::yaml::SequenceElementTraits<Local>::flow; }\n",
+            ),
+        ],
+    );
+    let defs = rows(report(&s), "macro_definitions");
+    assert!(
+        defs.iter()
+            .any(|d| get_str(d, "name") == Some("SEQ_IMPL")
+                && get_str(d, "reason") == Some("proposed")),
+        "{defs:?}"
+    );
+    assert!(p.contains("namespace acme"), "{p}\n{defs:?}");
+    // The specialisation name is a comparison point on this definition.
+    assert!(p.contains("+  namespace acme {") && p.contains("::acme::StringRef"), "{p}");
+    let counts = get_field(report(&s), "counts").unwrap();
+    let held: Vec<_> = rows(report(&s), "sites")
+        .iter()
+        .filter(|r| rows(r, "classes").iter().any(|v| v.as_str() == Some("macro_body")))
+        .collect();
+    assert!(get_field(counts, "macro_body").is_none(), "{counts:?}\n{held:?}\n{p}");
+}
+
+/// `LLVM_INSTANTIATE_REGISTRY` defines static members out of line and
+/// explicitly instantiates them.
+#[test]
+fn wp468_real_registry_shape() {
+    let header = r"namespace legacy {
+template <typename T> class Registry {
+public:
+  struct node { node *Next = nullptr; };
+  static node *Head, *Tail;
+  static void add_node(node *N);
+};
+}
+#define INST(REGISTRY_CLASS) \
+  namespace legacy { \
+  template<typename T> typename Registry<T>::node *Registry<T>::Head = nullptr; \
+  template<typename T> typename Registry<T>::node *Registry<T>::Tail = nullptr; \
+  template<typename T> \
+  void Registry<T>::add_node(typename Registry<T>::node *N) { \
+    if (Tail) Tail->Next = N; else Head = N; Tail = N; \
+  } \
+  template Registry<REGISTRY_CLASS>::node *Registry<REGISTRY_CLASS>::Head; \
+  template void Registry<REGISTRY_CLASS>::add_node(Registry<REGISTRY_CLASS>::node *); \
+  }
+";
+    let (s, p) = fixture(
+        "wp468-real-registry",
+        "#include \"reg.h\"\nstruct Plugin {};\nINST(Plugin)\n",
+        &[("reg.h", header)],
+    );
+    let defs = rows(report(&s), "macro_definitions");
+    assert!(
+        defs.iter()
+            .any(|d| get_str(d, "name") == Some("INST") && get_str(d, "reason") == Some("proposed")),
+        "{defs:?}"
+    );
+    assert!(p.contains("INST(REGISTRY_CLASS)") && p.contains("namespace acme"), "{p}\n{defs:?}");
+}
+
+/// The disagreeing expansion is reached only through an outer macro's rescan.
+#[test]
+fn wp468_rescan_only_disagreement_is_listed() {
+    let header = "#define IMPL(T) namespace legacy { struct T {}; }\n#define OUT(T) IMPL(T)\n";
+    let (s, p) = fixture(
+        "wp468-rescan-disagree",
+        "#include \"defs.h\"\nIMPL(A)\n",
+        &[("defs.h", header), ("b.cpp", "#include \"defs.h\"\nnamespace shadow { OUT(B) }\n")],
+    );
+    assert!(!p.contains("IMPL(T) namespace acme"), "{p}");
+    let defs = rows(report(&s), "macro_definitions");
+    let d = defs.iter().find(|d| get_str(d, "name") == Some("IMPL")).unwrap();
+    assert_eq!(get_str(d, "reason"), Some("other_namespace shadow::legacy"), "{d:?}");
+    let at = rows(d, "invocations")
+        .iter()
+        .find(|i| get_field(i, "disagrees") == Some(&Value::Bool(true)))
+        .unwrap();
+    assert!(get_str(at, "path").unwrap().ends_with("b.cpp"), "{at:?}");
+    assert_eq!(get_u64(at, "line"), Some(2), "{at:?}");
+}
+
+/// The same definition expanded by a second command whose flags make the
+/// root's spelling an object-like macro there.
+#[test]
+fn wp468_other_flags_command_disagrees() {
+    let root = test_root("wp468-flags-macro");
+    let s = wp438_judge::run_configured(
+        &root,
+        "4",
+        "#include \"defs.h\"\nDECL(A)\n",
+        "",
+        &[
+            ("defs.h", "#define DECL(T) namespace legacy { struct T {}; }\n"),
+            ("b.cpp", "#include \"defs.h\"\nDECL(B)\n"),
+        ],
+        &["--site-ladders"],
+        |db| {
+            let raw = fs::read_to_string(db).unwrap();
+            let at = raw.rfind("\"-std=c++20\"").unwrap();
+            let mut out = raw.clone();
+            out.insert_str(at + "\"-std=c++20\"".len(), ", \"-Dlegacy=elsewhere\"");
+            fs::write(db, out).unwrap();
+        },
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("DECL(T) namespace acme"), "{patch}");
+    let defs = rows(report(&s), "macro_definitions");
+    let d = defs.iter().find(|d| get_str(d, "name") == Some("DECL")).unwrap();
+    assert_eq!(get_str(d, "reason"), Some("invoked"), "{d:?}");
+}
+
+/// A BEGIN/END pair: the close is in another invocation, so the opening is
+/// not enclosed and the definition stays on the file-cut path (brief (i)).
+#[test]
+fn wp468_begin_end_pair_is_not_a_definition_write() {
+    let (s, p) = fixture(
+        "wp468-begin-end",
+        "#include \"ns.h\"\nNS_BEGIN\nstruct A {};\nNS_END\nint use() { return sizeof(legacy::A); }\n",
+        &[("ns.h", "#define NS_BEGIN namespace legacy {\n#define NS_END }\n")],
+    );
+    assert!(!p.contains("NS_BEGIN namespace acme"), "{p}");
+    let defs = rows(report(&s), "macro_definitions");
+    assert!(
+        !defs
+            .iter()
+            .any(|d| get_str(d, "name") == Some("NS_BEGIN")
+                && get_str(d, "reason") == Some("proposed")),
+        "{defs:?}"
+    );
+}
+
+#[test]
+fn wp468_yaml_specialisation_collision_refutes_the_definition() {
+    let (s, patch) = fixture(
+        "wp468-yaml-collision",
+        r"namespace acme { namespace yaml {
+template<class T> struct Traits;
+template<> struct Traits<int> {};
+} }
+namespace legacy { namespace yaml { template<class T> struct Traits {}; } }
+#define IMPL(T) namespace legacy { namespace yaml { template<> struct Traits<T> {}; } }
+#define SPEC(T) IMPL(T)
+SPEC(int)
+",
+        &[],
+    );
+    let result = report(&s);
+    let def = &rows(result, "macro_definitions")[0];
+    assert_eq!(get_str(def, "reason"), Some("proposed"));
+    assert_eq!(rows(def, "subjects").len(), 2);
+    assert!(patch.is_empty(), "{patch}");
+    let at = rows(result, "sites").iter().find(|r| get_u64(r, "lo") == get_u64(def, "lo")).unwrap();
+    assert_eq!(get_u64(at, "rung"), Some(0));
+    assert_eq!(get_u64(&rows(at, "refutations")[0], "rung"), Some(1), "{result:?}");
+    let pins = rows(result, "pins");
+    assert_eq!(pins.len(), 2, "{result:?}");
+    assert!(pins.iter().all(|pin| get_str(pin, "repair") == Some("macro_body")), "{result:?}");
+}
+
+#[test]
+fn wp468_dependency_primary_keeps_all_expansions() {
+    let (s, patch) = fixture(
+        "wp468-dependency-primary",
+        "#include \"dep/primary.h\"\n#include \"defs.h\"\nSPEC(int)\nSPEC(long)\n",
+        &[
+            (
+                "dep/primary.h",
+                "namespace legacy { namespace yaml { template<class T> struct Traits {}; } }\n",
+            ),
+            (
+                "defs.h",
+                "#define SPEC(T) namespace legacy { namespace yaml { template<> struct Traits<T> {}; } }\n",
+            ),
+        ],
+    );
+    let result = report(&s);
+    let def = &rows(result, "macro_definitions")[0];
+    assert_eq!(get_str(def, "reason"), Some("physical_stay"), "{result:?}");
+    assert_eq!(get_u64(def, "owned_entities"), Some(2));
+    assert_eq!(rows(def, "subjects").len(), 3);
+    assert!(patch.is_empty(), "{patch}");
+    assert!(rows(result, "pins").is_empty());
 }

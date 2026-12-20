@@ -8643,7 +8643,11 @@ fn wp468_rescan_keeps_invocation_and_specialisation_identity() {
     assert_eq!(body.name, "IMPL");
     assert_eq!(body.reason, None);
     assert_eq!(body.owned_invocations.len(), 2);
-    assert_eq!(body.subjects.len(), 2);
+    assert_eq!(body.owned_entities.len(), 2);
+    assert_eq!(body.subjects.len(), 3);
+    let primary = *body.subjects.difference(&body.owned_entities).next().unwrap();
+    assert_eq!(table.names[&primary].1.spelling, b"Traits");
+    assert!(table.close([primary]).is_superset(&body.owned_entities));
     assert!(body.subjects.iter().all(|k| folded.mover_units.contains(k)));
     assert!(
         body.observations
@@ -8700,4 +8704,19 @@ FUN()
         assert!(b.reason.is_none() && !b.subjects.is_empty(), "{b:?}");
     }
     assert!(bodies.openings.is_empty());
+}
+
+#[test]
+fn wp468_joined_opening_emits_no_per_invocation_claim() {
+    let fx = Fixture::build(
+        "wp468-no-map-claim",
+        &[("m.cpp", "#define DECL(T) namespace legacy { struct T {}; }\nDECL(Item)\n")],
+        &[("m.cpp", &[])],
+    );
+    let mut opts = fx.opts();
+    opts.physical_only = true;
+    let out = fx.fold_with(&mut opts).unwrap();
+    assert_eq!(out.physical.as_ref().unwrap().bodies.openings.len(), 1);
+    let plan = fx.plan_observer("m.cpp", &[], &out.basis, &out.parts_bytes).unwrap();
+    assert!(plan.edits.claims.is_empty(), "{:?}", plan.edits);
 }

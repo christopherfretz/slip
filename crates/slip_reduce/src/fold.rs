@@ -2026,6 +2026,19 @@ fn fold_from_summary(
         bodies.join(options, &file_readings, &macro_opening_facts, |file| {
             incomplete_observers.is_empty() && !unvouched.contains(file)
         });
+        // Join each specialisation to its primary before adding the edges
+        // between different expansions. A primary is a subject of this
+        // write, not another entity declared by the invocation.
+        for body in bodies.sites.values_mut() {
+            let primaries: BTreeSet<_> = body
+                .subjects
+                .iter()
+                .filter_map(|key| dependent_to_primaries.get(key))
+                .flatten()
+                .copied()
+                .collect();
+            body.subjects.extend(primaries);
+        }
         for body in bodies.sites.values().filter(|b| b.reason.is_none()) {
             // A single name controls every enclosed declaration. Keep this
             // physical link distinct from lookup holds.

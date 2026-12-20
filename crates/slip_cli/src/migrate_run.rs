@@ -938,7 +938,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let mut offers = judge_offers.take().unwrap_or_default();
             offers.add_readers(&tracks);
             let table = fold_out.physical.as_ref().expect("ladder fold");
-            pass.bodies(table, &rule.to[0], &fold_out.stayer_units)?;
+            // The owned census omits dependency primaries. Consult the
+            // complete physical stay set for a shared definition.
+            pass.bodies(table, &rule.to[0], |key| fold_out.stay_set.contains(key))?;
             let mut projection = pass.finish(&offers, &tally);
             projection.lookup_points(table);
             let (id, first, _) = sweep::project(
