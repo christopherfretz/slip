@@ -20,6 +20,7 @@ fn checked() -> MigrationReport {
         unattributed: BTreeSet::new(),
         ambiguity_candidates: BTreeSet::new(),
         parsed_readers: BTreeSet::from([READER]),
+        failed_spellings: BTreeSet::new(),
         unparsed_files: BTreeSet::new(),
     }
 }
@@ -72,4 +73,12 @@ fn wp463_reader_without_a_post_parse_needs_unchanged_evidence() {
     assert!(!allowed(&result));
     result.observers[0].tier = MigrationTier::Unchanged;
     assert!(allowed(&result));
+}
+
+#[test]
+fn wp471_ownership_blocks_publication_even_when_every_slot_is_confirmed() {
+    let mut result = checked();
+    assert!(allowed(&result));
+    result.observers[0].reasons.insert(MigrationReason::Ownership);
+    assert!(!allowed(&result));
 }

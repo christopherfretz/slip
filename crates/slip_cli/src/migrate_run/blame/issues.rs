@@ -1,0 +1,47 @@
+//! WP-471. Route the same WP-477 findings to the ladder's physical sites
+//! and units. No second reading of the ownership lists or spelling votes.
+use super::*;
+use crate::migrate_run::issues::{Issue, Source};
+
+impl Index<'_> {
+    pub(super) fn issue(&self, source: &Source) -> Target {
+        let moving = |key| self.survey.unit(key).filter(|u| self.movers.contains(u));
+        match source {
+            Source::Missing => Target::Unattributed,
+            Source::Made { file, key } => {
+                if self.content(file, true).is_none() {
+                    return Target::Unattributed;
+                }
+                moving(*key).map_or(Target::Unattributed, Target::Unit)
+            }
+            Source::Spelling { file, lo, hi, key } => {
+                let mut found = Matches::default();
+                let path = &self.image.files[*file].path;
+                self.add(&mut found, Address { path, lo: *lo, hi: *hi, post: true }, 0);
+                if found.edited.is_empty() && found.unchanged.is_empty() {
+                    found.units.extend(moving(*key));
+                }
+                found.resolve()
+            }
+        }
+    }
+}
+
+impl Round {
+    pub(super) fn issues(&mut self, index: &Index<'_>, issues: &[Issue]) {
+        for issue in issues {
+            let target = index.issue(&issue.source);
+            if target == Target::Unattributed {
+                self.unplaced.insert(if issue.ownership() { "ownership" } else { "spelling" });
+            }
+            self.add(None, issue.cause, target, issue.evidence.clone());
+        }
+    }
+
+    pub(in crate::migrate_run) fn issue_stop(&self) -> Option<&'static str> {
+        crate::migrate_run::issues::unplaced(
+            self.unplaced.contains("ownership"),
+            self.unplaced.contains("spelling"),
+        )
+    }
+}

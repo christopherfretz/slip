@@ -1,6 +1,8 @@
 //! WP-465. Join each piece of judge evidence independently against the exact
 //! image the worker read. No tokenization or lookup is done here.
 
+mod issues;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_apply::Blobs as _;
@@ -351,6 +353,12 @@ fn diagnostic_detail(d: &Diagnostic) -> Value {
     json_obj(vec![("message", Value::Str(d.message.clone())), ("sites", Value::Array(sites))])
 }
 
+fn has_run_issues(checked: &slip_verify::run::migration::MigrationReport) -> bool {
+    use slip_verify::run::migration::MigrationReason;
+    !checked.failed_spellings.is_empty()
+        || checked.observers.iter().any(|o| o.reasons.contains(&MigrationReason::Ownership))
+}
+
 /// Preserve verify's run-wide evidence separately from site and unit
 /// refutations. In particular, a C-linkage stayer can be unfit even when
 /// its spelling held and every reader parsed the intended image.
@@ -358,7 +366,7 @@ fn run_wide(
     checked: &slip_verify::run::migration::MigrationReport,
     report: &slip_verify::run::Report,
 ) -> Value {
-    if !checked.run_wide_failure {
+    if !checked.run_wide_failure && !has_run_issues(checked) {
         return Value::Null;
     }
     let reasons: BTreeSet<_> =
@@ -388,6 +396,7 @@ pub(super) struct Round {
     pub units: BTreeMap<Digest, &'static str>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
+    unplaced: BTreeSet<&'static str>,
     rows: Vec<Value>,
     counts: BTreeMap<String, u64>,
 }
@@ -441,10 +450,11 @@ impl Round {
         evidence: &Evidence,
     ) {
         self.coverage(evidence);
-        if rejected.rejected.is_empty() {
+        if rejected.accepts() {
             return;
         }
         let index = Index::new(survey, image, ladders, movers);
+        self.issues(&index, &rejected.issues);
         for &id in rejected.rejected.keys() {
             let before = self.rows.len();
             if let Some(unit) = evidence.get(&id) {
@@ -879,5 +889,17 @@ mod tests {
         next.coverage(&Evidence::new());
         assert!(next.can_accept());
         assert!(!next.retry(false));
+    }
+
+    #[test]
+    fn wp471_spelling_uses_the_post_slot_before_its_expected_unit() {
+        use crate::migrate_run::issues::Source;
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let target = |lo, hi, key| index.issue(&Source::Spelling { file: 0, lo, hi, key });
+        assert_eq!(target(7, 9, KEY), Target::Edited(range(4)));
+        assert_eq!(target(5, 6, KEY), Target::Unedited(range(2)));
+        assert_eq!(target(10, 11, KEY), Target::Unit(KEY));
+        assert_eq!(target(10, 11, READER), Target::Unattributed);
     }
 }

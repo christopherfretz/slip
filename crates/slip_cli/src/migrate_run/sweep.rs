@@ -290,11 +290,12 @@ fn publishable(
     use slip_verify::run::migration::MigrationReason;
     checked.sites.len() == slots
         && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
-        && verdict.rejected.is_empty()
+        && verdict.accepts()
         && checked.observers.len() == observers
         && checked.observers.iter().all(|o| {
             !o.reasons.contains(&MigrationReason::Coverage)
                 && !o.reasons.contains(&MigrationReason::Spelling)
+                && !o.reasons.contains(&MigrationReason::Ownership)
                 && (o.tier == MigrationTier::Unchanged
                     || checked.parsed_readers.contains(&o.observer))
         })
@@ -878,7 +879,8 @@ impl Projection {
                 Some(&mut evidence),
                 err,
             )?;
-            let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
+            let verdict =
+                publication::verdict_of(&report, &checked, &overlay, round, BTreeSet::new());
             let mut base_readers = report.migration_base_readers();
             for track in basis.tracks {
                 if track.inputs.iter().any(|path| {
@@ -921,9 +923,9 @@ impl Projection {
                 &report,
                 &evidence,
             );
-            // WP-250 gates publication on definite reader rejections. A
-            // run-wide verdict (e.g. an unfit kept C-linkage key) is
-            // separate evidence. It cannot refute a site or trigger a pin.
+            // Ownership and unconditional spellings have independent
+            // evidence even when every candidate reader agrees. An unfit
+            // C-linkage keep still does not identify a broken choice.
             let clean = blame.can_accept()
                 && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
             self.last_round = round;
@@ -933,6 +935,10 @@ impl Projection {
             let decision = gate.insert(verdict);
             if choosing {
                 record(&mut counts, &checked, round, cpu, overlay_id, &blame);
+            }
+            if let Some(reason) = blame.issue_stop() {
+                stop = reason;
+                break;
             }
             if clean {
                 self.summarize(self.evidence.len(), self.trials.records.len());
@@ -993,6 +999,13 @@ impl Projection {
             // never inherits the old verdict, even in unshared files.
             if !self.withdraw(basis.tracks, decision, context.table, &movers, basis.round, refuted)
             {
+                use slip_verify::run::migration::MigrationReason;
+                if checked.observers.iter().any(|v| v.reasons.contains(&MigrationReason::Ownership))
+                {
+                    stop = "unresolved_ownership";
+                } else if !checked.failed_spellings.is_empty() {
+                    stop = "unresolved_spelling";
+                }
                 break;
             }
         }

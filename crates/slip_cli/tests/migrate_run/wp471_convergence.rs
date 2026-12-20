@@ -133,3 +133,72 @@ void yaml::IO::set(int x) { (void)x; }
         &patch,
     );
 }
+
+#[test]
+fn wp471_merge_refutes_the_made_unit_despite_confirmed_slots() {
+    let root = test_root("wp471-merge");
+    let src = "namespace legacy { int hook(int x){return x;} }\nnamespace legacy { int spare(){return 0;} }\n";
+    let files =
+        [("b.cpp", "#include \"dep/d.h\"\n"), ("dep/d.h", "namespace acme { int hook(int); }\n")];
+    let summary = run_with_options(&root, "10", src, "", &files, &["--site-ladders"]);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(!patch.contains("+namespace acme { int hook"), "{patch}");
+    assert!(patch.contains("+namespace acme { int spare"), "{patch}");
+    let sweep = report(&summary);
+    let [first, last] = rows(sweep, "blame") else { panic!("{sweep:?}") };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+    assert_eq!(get_u64(first, "units_refuted"), Some(1));
+    let [issue] = rows(first, "refutations") else { panic!() };
+    assert_eq!(get_str(issue, "reason"), Some("ownership_merge"));
+    let evidence = issue.get("evidence").unwrap();
+    assert_eq!(get_str(evidence, "kind"), Some("merge"));
+    assert_eq!(issue.get("target"), evidence.get("made_key"));
+    assert_ne!(issue.get("target"), evidence.get("key"));
+    assert_eq!(get_u64(evidence.get("made").unwrap(), "line"), Some(1));
+    assert_eq!(get_u64(evidence.get("fixed").unwrap(), "column"), Some(22));
+    assert_eq!(rows(sweep, "pins")[0].get("key"), issue.get("target"));
+    assert_eq!(last.get("run_wide"), Some(&Value::Null));
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(summary.get("stayer_census").unwrap(), "movers"), Some(1));
+    wp343_compile_image(
+        "wp471-merge",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp", "b.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp471_unattributed_ownership_names_the_issue_and_publishes_nothing() {
+    // This read-only opener records a pending ownership cause. It has
+    // no moving declaration to blame. Both commands parse successfully.
+    let root = test_root("wp471-unplaced");
+    let files = [
+        ("b.cpp", "#define Y_H 1\n#include \"dep/d.h\"\nint user2(){return 2;}\n"),
+        (
+            "dep/d.h",
+            "#ifdef Y_H\n#define DEP_SKIP_Y 1\n#endif\n#ifndef DEP_SKIP_Y\n#include \"missing.h\"\nnamespace depns { int off(); }\n#endif\nnamespace depns { void consume(int); }\n",
+        ),
+    ];
+    let summary = run_with_options(
+        &root,
+        "10",
+        "namespace legacy { int spare(){return 1;} }\n",
+        "",
+        &files,
+        &["--site-ladders"],
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("unattributed_ownership"));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+    assert!(get_str(&summary, "overlay").is_none());
+    let sweep = report(&summary);
+    let [first] = rows(sweep, "blame") else { panic!() };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+    assert_eq!(get_u64(first, "units_refuted"), Some(0));
+    let [issue] = rows(first, "refutations") else { panic!() };
+    assert_eq!(get_str(issue, "reason"), Some("ownership_pending"));
+    assert_eq!(get_str(issue, "blame"), Some("unattributed"));
+    assert_eq!(get_str(issue.get("evidence").unwrap(), "kind"), Some("pending"));
+    assert!(rows(sweep, "pins").is_empty());
+}
