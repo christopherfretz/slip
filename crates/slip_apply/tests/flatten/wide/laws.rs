@@ -152,7 +152,7 @@ fn compare_extra(
     fresh: bool,
 ) -> Result<(), String> {
     let mut before = canonical(old.clone(), t0);
-    let mut after = canonical(plus.clone(), t0);
+    let mut after = canonical(plus, t0);
     let old_rows = before.flat.take().unwrap();
     let new_rows = after.flat.take().unwrap();
     let old_edits = std::mem::take(&mut before.edits);
