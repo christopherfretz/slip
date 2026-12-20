@@ -1,6 +1,7 @@
 //! Normal form, route independence, irrelevance and units.
 use super::*;
 use slip_apply::flatten::flatten_materialized;
+use slip_model::edits::PinSite;
 use slip_model::editset::ProvenanceSite;
 use slip_model::landings::{landings, layout};
 
@@ -43,7 +44,59 @@ fn canonical(mut set: EditSet, t0: &MemFiles) -> EditSet {
             push_coalesced(&mut e.pieces, p);
         }
     }
+    // A source named solely by a Copy disappears when written out.
+    // Compare all file numbers in the common sorted T(0) path table.
+    let map: Vec<_> = set.files.iter().map(|f| path_number(t0, &f.path)).collect();
+    let number = |x: &mut u64| *x = map[*x as usize];
+    for e in &mut set.edits {
+        number(&mut e.file);
+    }
+    let flat = set.flat.as_mut().unwrap();
+    for row in flat.provenance.iter_mut().chain(&mut flat.cancelled) {
+        for origin in &mut row.origins {
+            number(&mut origin.file);
+        }
+    }
+    for r in &mut set.changed {
+        number(&mut r.place.file);
+    }
+    for r in &mut set.reports {
+        if let Some(p) = &mut r.report.place {
+            number(&mut p.file);
+        }
+    }
+    for r in &mut set.instances {
+        number(&mut r.instance.place.file);
+    }
+    for r in &mut set.refusals {
+        if let Some(file) = &mut r.file {
+            number(file);
+        }
+        if let Some(p) = &mut r.other {
+            number(&mut p.file);
+        }
+    }
+    for r in &mut set.insertions.refusals {
+        number(&mut r.file);
+        if let Some(p) = &mut r.other {
+            number(&mut p.file);
+        }
+        if let Some(p) = &mut r.other_insert {
+            number(&mut p.file);
+        }
+    }
+    for p in &mut set.pins {
+        match &mut p.site {
+            PinSite::Range(p) => number(&mut p.file),
+            PinSite::Insert(p) => number(&mut p.file),
+        }
+    }
+    set.files = t0.0.keys().map(|p| t0.file_ref(p)).collect();
     set
+}
+
+fn path_number(t0: &MemFiles, path: &[u8]) -> u64 {
+    t0.0.keys().position(|p| p == path).expect("T(0) file") as u64
 }
 
 pub(super) fn routes(
@@ -63,8 +116,9 @@ pub(super) fn routes(
     if image(&written, t0) != image(flat, t0) {
         return Err("I4 forced bytes differ".into());
     }
-    if landings(flat) != landings(&written) || canonical(written, t0) != canonical(flat.clone(), t0)
-    {
+    let sliced = canonical(flat.clone(), t0);
+    let written = canonical(written, t0);
+    if landings(&sliced) != landings(&written) || written != sliced {
         return Err("R2b writing out every destination changed the records or landings".into());
     }
     Ok(())
@@ -103,11 +157,12 @@ fn compare_extra(
     let new_rows = after.flat.take().unwrap();
     let old_edits = std::mem::take(&mut before.edits);
     let new_edits = std::mem::take(&mut after.edits);
-    if fresh {
-        after.files.pop();
-    }
+
     if before != after {
         return Err(format!("R3 set records changed (fresh={fresh})"));
+    }
+    if !new_rows.provenance.iter().chain(&new_rows.cancelled).any(|row| names(row, x)) {
+        return Err(format!("R3 extra origin missing {x:?}"));
     }
     let older = || old_edits.iter().zip(&old_rows.provenance);
     let newer = || new_edits.iter().zip(&new_rows.provenance);
@@ -145,9 +200,7 @@ pub(super) fn irrelevant(
     t0: &MemFiles,
     previous: &MemFiles,
 ) -> Result<(), String> {
-    // An appended path preserves every existing file number. The existing
-    // file twin also preserves the file table. Require path equality before
-    // comparing rows including every origin's file index.
+    // Append to keep input file numbers stable. Compare output rows by path.
     let mut extra = t0.clone();
     let path = b"/s/z.cc";
     extra.0.insert(path.to_vec(), b"z".to_vec());
@@ -166,7 +219,7 @@ pub(super) fn irrelevant(
     plus.insertions.edits.push(insert);
     let augmented =
         flatten(base, &plus, set.round, &extra).map_err(|e| format!("R3 fresh {e:?}"))?;
-    x.file = augmented.file_index(path).ok_or("R3 missing fresh file")?;
+    x.file = path_number(&extra, path);
     compare_extra(flat, augmented, x, &extra, true)?;
     if set.files.is_empty() {
         return Ok(());
@@ -209,7 +262,7 @@ pub(super) fn irrelevant(
         let augmented =
             flatten(base, &plus, set.round, t0).map_err(|e| format!("R3 existing {e:?}"))?;
         assert_i4(base, &plus, &augmented, t0).map_err(|e| format!("I4 extra: {e:?}"))?;
-        x.file = augmented.file_index(&src.path).ok_or("R3 missing existing file")?;
+        x.file = path_number(t0, &src.path);
         compare_extra(flat, augmented, x, t0, false)?;
     }
     Ok(())
