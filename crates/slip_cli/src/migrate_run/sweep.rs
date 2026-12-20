@@ -22,6 +22,7 @@ use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
 use slip_verify::run::migration::{MigrationReport, MigrationTier, SiteAnswer};
 
+mod census;
 mod withdraw;
 
 use super::blame;
@@ -39,6 +40,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
 pub(super) struct Sweep {
     proposals: Proposals,
     survey: blame::Survey,
+    declarations: census::Declarators,
     stringized: BTreeSet<Site>,
 }
 
@@ -71,6 +73,7 @@ impl Sweep {
         // Keep comparison coordinates even when the planner emitted no
         // spelling at all. Never interpret a proposal string as C++.
         for s in sites {
+            self.declarations.observe(s);
             let subjects: Vec<_> = s
                 .found
                 .iter()
@@ -107,6 +110,7 @@ impl Sweep {
             .cloned()
             .collect();
         Projection {
+            declarations: self.declarations,
             ladders,
             survey: self.survey,
             stringized: self.stringized,
@@ -172,6 +176,7 @@ pub(super) struct Trace {
 }
 
 pub(super) struct ResultOfPass {
+    census: census::Census,
     pub winner: Option<Winner>,
     pub stop: String,
     pub pins: BTreeSet<Digest>,
@@ -273,6 +278,7 @@ pub(super) struct Projection {
     trace: Trace,
     withdrawal: withdraw::Withdrawal,
     shared_writes: BTreeSet<Digest>,
+    declarations: census::Declarators,
     pub ladders: Ladders,
     survey: blame::Survey,
     stringized: BTreeSet<Site>,
@@ -803,7 +809,12 @@ impl Projection {
             self.ladders.reset_all();
         }
         let report = self.report(counts.passes.len() as u64, terminal);
+        let image =
+            winner.as_ref().and_then(|w| w.final_image.as_ref()).map(|(_, o, _)| o.as_ref());
+        let mut census = census::Census::measure(table, &self.declarations, &self.ladders, image);
+        census.applied.retain(|k| movers.contains(k));
         Ok(Outcome::Done(Box::new(ResultOfPass {
+            census,
             winner,
             stop: stop.into(),
             counts,
@@ -913,17 +924,19 @@ fn original(
 // remains immutable. On abandonment the banked image is the original tree.
 pub(super) fn record_sides(
     fold: &mut slip_reduce::fold::FoldOutput,
-    pins: &BTreeSet<Digest>,
-    withdrawn: &BTreeSet<Digest>,
-    shared_writes: &BTreeSet<Digest>,
-    moved: bool,
-    identity: bool,
+    result: &ResultOfPass,
     pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
-) {
+) -> std::result::Result<(), String> {
+    let pins = &result.pins;
+    let withdrawn = &result.withdrawn;
+    let identity = result.stop == "base_verified";
+    let moved = result.winner.is_some() && !identity;
+    let owned = fold.mover_units.iter().chain(&fold.stayer_units).copied().collect();
     for &key in &fold.mover_units {
         let pinned = pins.contains(&key);
         let frozen = withdrawn.contains(&key);
-        if moved && !pinned && !frozen && !shared_writes.contains(&key) {
+        let held = result.census.held.get(&key);
+        if moved && !pinned && !frozen && !result.shared_writes.contains(&key) && held.is_none() {
             continue;
         }
         if pinned {
@@ -942,12 +955,14 @@ pub(super) fn record_sides(
                 "pin"
             } else if frozen {
                 "verify_rejected"
-            } else if shared_writes.contains(&key) {
+            } else if result.shared_writes.contains(&key) {
                 "shared_write"
+            } else if result.winner.is_none() {
+                "abandoned"
             } else if identity {
                 "base"
             } else {
-                "abandoned"
+                held.expect("unselected declaration")
             }
             .into(),
             via: Vec::new(),
@@ -958,8 +973,13 @@ pub(super) fn record_sides(
     fold.stayer_units.sort_unstable();
     fold.stay_why.sort_unstable_by_key(|w| w.key);
     fold.mover_units.retain(|key| {
-        moved && !pins.contains(key) && !withdrawn.contains(key) && !shared_writes.contains(key)
+        moved
+            && !pins.contains(key)
+            && !withdrawn.contains(key)
+            && !result.shared_writes.contains(key)
+            && !result.census.held.contains_key(key)
     });
+    census::check(&fold.mover_units, &result.census.applied, &fold.stayer_units, &owned)
 }
 
 #[cfg(test)]

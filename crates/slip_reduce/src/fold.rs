@@ -44,7 +44,7 @@ use crate::directives::U1Directives;
 mod frozen;
 mod macro_openings;
 mod physical;
-pub use physical::Physical;
+pub use physical::{DeclarationRoot, Physical};
 
 use frozen::{BlobSeeds, explain_observer, unvouched_files};
 pub use frozen::{FrozenExplain, FrozenFile, FrozenMapFailure, FrozenObserver};
@@ -1244,6 +1244,7 @@ fn fold_from_summary(
     let mut legacy_virtual_members = BTreeSet::new();
     // WA3: every unit key recorded in at least one `MembersFact`, as a member of an
     // opening or (MF3) as a unit written outside every opening (`outside_opening`).
+    let mut outside = BTreeMap::<Vec<u8>, BTreeSet<Digest>>::new();
     let mut all_member_units: HashSet<Digest> = HashSet::new();
     // SF2': per-blob declared-only members and incomplete flags so `incomplete` applies
     // ONLY per observer to the declared-only members that observer saw.
@@ -1611,6 +1612,9 @@ fn fold_from_summary(
                         FoldError::BadBlob { blob: blob_id, detail: format!("members row: {e}") }
                     })?;
                     all_member_units.extend(fact.outside.iter().copied());
+                    if options.capture_physical && !fact.outside.is_empty() {
+                        outside.entry(blob.file.clone()).or_default().extend(fact.outside);
+                    }
                     if !has_reading && !fact.openings.is_empty() {
                         return Err(FoldError::MissingReading {
                             observer: None,
@@ -2173,8 +2177,11 @@ fn fold_from_summary(
             prov.entry((key, StayReason::S3Policy)).or_insert_with(|| Prov::arm("outside_only"));
         }
     }
-    let physical = options.capture_physical.then(|| {
-        Physical::record(&options.rule, &blocks_by_file, &entities, &primary_to_dependents)
+    let mut physical = options.capture_physical.then(|| {
+        let mut table =
+            Physical::record(&options.rule, &blocks_by_file, &entities, &primary_to_dependents);
+        table.outside = outside;
+        table
     });
 
     // S6: pins from earlier rounds.
@@ -3236,6 +3243,37 @@ fn fold_from_summary(
                     .collect();
                 let first_cut =
                     macro_cut[r].filter(|_| !block_refused[r] && !subtree_movers[r].is_empty());
+                // The census needs *every* declaration, including a root
+                // where no reader will propose a write. A nested namespace
+                // moves with the outer component selected by the rule.
+                if let Some(table) = &mut physical
+                    && !subtree_movers[r].is_empty()
+                {
+                    let (open, acc) = ordered[r];
+                    let sites = if let Some(at) = first_cut {
+                        BTreeSet::from([(at, at)])
+                    } else {
+                        let mut names = BTreeSet::new();
+                        for (rf, _) in file_readings.get(file).into_iter().flatten() {
+                            for reading in &rf.instances {
+                                for role in reading.roles_at(open) {
+                                    if rf.path_of(role) == options.rule.from
+                                        && let Some(name) = role.name
+                                    {
+                                        names.insert(name);
+                                    }
+                                }
+                            }
+                        }
+                        names
+                    };
+                    table.roots.entry(file.clone()).or_default().push(DeclarationRoot {
+                        open,
+                        end: acc.close_offset,
+                        sites,
+                        units: subtree_movers[r].clone(),
+                    });
+                }
                 if blocks.is_empty() && first_cut.is_none() {
                     continue;
                 }

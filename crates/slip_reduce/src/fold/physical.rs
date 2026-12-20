@@ -7,8 +7,22 @@ type Links = BTreeMap<Digest, BTreeSet<Digest>>;
 #[derive(Clone, Debug, Default)]
 pub struct Physical {
     links: Links,
+    /// Owned declarations grouped by the physical root whose name (or
+    /// leading cut) moves them. A refused opening remains in this inventory.
+    pub roots: BTreeMap<Vec<u8>, Vec<DeclarationRoot>>,
+    /// Units with a file-scope qualified declaration outside any root.
+    pub outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     pub declarations: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     pub names: BTreeMap<Digest, String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeclarationRoot {
+    pub open: u64,
+    pub end: u64,
+    /// Kiln's name ranges, or the empty interval of a leading macro cut.
+    pub sites: BTreeSet<(u64, u64)>,
+    pub units: BTreeSet<Digest>,
 }
 
 impl Physical {

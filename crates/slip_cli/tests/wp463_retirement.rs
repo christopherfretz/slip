@@ -241,6 +241,13 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
         Some(if stopped { "pass_abandoned" } else { "refusal_free" })
     );
     assert_eq!(patch.is_empty(), stopped);
+    if stopped {
+        let census = result.get("stayer_census").unwrap();
+        assert_eq!(census.get("movers").unwrap().as_u64(), Some(0));
+        assert!(rows(result.get("sides").unwrap(), "movers").is_empty());
+        assert_eq!(rows(result, "rounds")[0].get("movers").unwrap().as_u64(), Some(0));
+        assert_eq!(census.get("by_rule").unwrap().get("-:abandoned").unwrap().as_u64(), Some(1));
+    }
     if mode.ends_with("_map") {
         assert_eq!(events.len(), 1);
         assert!(events[0].get("base_only").is_none());

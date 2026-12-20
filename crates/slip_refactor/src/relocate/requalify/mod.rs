@@ -105,6 +105,8 @@ pub struct SiteProposal {
     /// `spell_<side> <namespace path>` with the path's inline and unnamed
     /// components removed.
     pub proposal: String,
+    /// Namespace-scope unit declared at this written name, if any.
+    pub declaration: Option<Digest>,
     /// The original binding of an emitted identifier keep.
     pub retained_spelling: Option<Digest>,
     /// Whether a declaration P0 found here breaks H in this observer (its π is
@@ -524,7 +526,12 @@ fn claim_sites(
         found.sort_unstable();
         found.dedup();
         let found_refused = found_decls.iter().any(|&d| world.in_refused(d));
+        let declaration = ast.written_refs.declared(row.terminal).and_then(|d| {
+            let u = namespace_scope_unit(ast, keys, d);
+            unit_key(ast, unit.sm(), keys, file_cache, u)
+        });
         sites.push(SiteProposal {
+            declaration,
             path,
             lo,
             hi,
@@ -1097,6 +1104,7 @@ mod tests {
             lo,
             hi: lo + 1,
             proposal: proposal.to_owned(),
+            declaration: None,
             retained_spelling: None,
             found_breaks_h,
             found: Vec::new(),
