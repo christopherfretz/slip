@@ -158,6 +158,7 @@ fn walked(no_t6: bool) -> Walked {
                         names: true,
                         rule_use: false,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     };
                     crate::walk::run_with(&input, &options, |w, _, o| read(w, &o))

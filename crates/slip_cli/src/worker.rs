@@ -577,6 +577,7 @@ fn map_shard_with_reach_net(
         names: false,
         rule_use: false,
         reach_net,
+        tokens: &[],
         owned_lists: false,
     };
     let identity = |path: &[u8]| path.to_vec();

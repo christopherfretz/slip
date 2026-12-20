@@ -72,6 +72,7 @@ mod result;
 mod run;
 mod shard;
 mod spellings;
+mod token_homes;
 mod token_use;
 mod transform;
 mod transform_run;

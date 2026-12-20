@@ -17,6 +17,8 @@ slip_digest.workspace = true
 # WP-193's in-process migration case driver.
 slip_reduce.workspace = true
 slip_apply.workspace = true
+# WP-294: the run's cover check of a declared token with no row.
+slip_verify.workspace = true
 
 [lints]
 workspace = true

@@ -1296,6 +1296,13 @@ wrong_images! {
     wp299_indeterminate_candidate_left => "wp299/a1-indeterminate-candidate-left";
     wp299_indeterminate_callee_changed => "wp299/w1-indeterminate-callee-changed";
     wp299_std_indeterminate_candidate_left => "wp299/a2-std-indeterminate-candidate-left";
+    // WP-469: a using-declaration of an overload set is respelled with no key,
+    // so the digest comparison alone carries what its set denotes.
+    wp469_set_lost => "wp469/set-lost";
+    wp469_set_whole_right => "wp469/set-whole-right";
+    wp469_other_namespace_function => "wp469/other-namespace-function";
+    wp469_type_and_function_type_lost => "wp469/type-and-function-type-lost";
+    wp469_type_and_function_right => "wp469/type-and-function-right";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):
@@ -1376,6 +1383,7 @@ fn check_tu_non_matching_rule(
             existing: &[],
             existing_local: &[],
             existing_openings: &[],
+            tokens: &[],
             detail: Detail::All,
             names: true,
             rule_use,

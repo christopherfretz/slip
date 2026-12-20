@@ -432,15 +432,8 @@ pub fn edit_set_exempt_details(
     let _ = writeln!(
         out,
         "instances: {n_edited} edited, {} refused; a specialisation made only outside the run is \
-         not checked{}",
+         not checked",
         at.len() - n_edited,
-        if n_edited > 0 {
-            // `spec/edits.md` §10.5: the holder of an edited dependent
-            // name differs until dependent names are compared mapped.
-            "; the run cannot verify a name edited here until dependent names are compared mapped"
-        } else {
-            ""
-        }
     );
     let instances = set.instances.iter().map(|s| {
         let i = &s.instance;
