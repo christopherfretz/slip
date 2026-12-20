@@ -4,5 +4,9 @@
 # entry is the friend unit's, not the befriending class's.
 exact derived
 removed lib::make(lib::X)
-derived-changed FN::<friend ftn<int>(int)>::<operands>
+changed FN
+added FN::<friend ftn<int>(int)>
+removed FN::<friend ftn<int>(int)>
+derived-added FN::<friend ftn<int>(int)>::<operands>
+derived-removed FN::<friend ftn<int>(int)>::<operands>
 derived-added make<lib::X>(lib::X)
