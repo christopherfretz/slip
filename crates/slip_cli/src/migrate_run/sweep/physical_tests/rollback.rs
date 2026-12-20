@@ -223,3 +223,40 @@ fn wp471_unrelated_refutation_leaves_both_wrap_halves_live() {
     assert!(p.trials.rejected_trials(&mut p.ladders, &mut origin, &mut p.pins));
     assert!(p.pins.is_empty());
 }
+
+#[test]
+fn wp471_unobserved_only_advances_an_independent_write_with_budget() {
+    let [trial, confirmed, left, right] = [1, 3, 5, 7].map(|lo| site(FILE, lo, lo + 1));
+    for (limit, next) in [(false, 2), (true, 0)] {
+        let mut pass = Sweep::default();
+        pass.proposals.tie([&left, &right]);
+        for at in [&trial, &confirmed, &left, &right] {
+            pass.proposals.add(Proposal {
+                site: at.clone(),
+                rungs: [b'x', b'y']
+                    .into_iter()
+                    .map(|b| (0, Rung::replace(vec![Piece::Literal(vec![b])])))
+                    .collect(),
+                subjects: vec![MOVING],
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        p.blame.push(json_obj(vec![]));
+        p.checked_slots.insert(confirmed.clone(), SiteAnswer::Confirmed);
+        p.checked_slots.insert(left.clone(), SiteAnswer::Unobserved);
+        // No independent unobserved write yet. In particular the last
+        // choice must not undo both members of an atomic unit.
+        assert!(!p.discard_unobserved(limit));
+        p.checked_slots.insert(trial.clone(), SiteAnswer::Unobserved);
+        assert!(p.discard_unobserved(limit));
+        assert_eq!(p.steps, 1);
+        assert_eq!(p.ladders.sites[&trial].number(), next);
+        for at in [&confirmed, &left, &right] {
+            assert_eq!(p.ladders.sites[at].number(), 1);
+        }
+        let expected = Value::Array(vec![blame::location(&trial)]);
+        assert_eq!(p.blame[0].get("unobserved_writes"), Some(&expected));
+        assert!(p.pins.is_empty() && p.history.is_empty());
+    }
+}
