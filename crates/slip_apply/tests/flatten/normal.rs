@@ -99,3 +99,41 @@ fn m4_flat_cannot_be_a_next_pass() {
     assert!(matches!(settle_to_flat(&base, 2, &t0), Err(slip_apply::ApplyError::Invalid(_))));
     assert!(matches!(flatten(&base, &next, 2, &t0), Err(slip_apply::ApplyError::Invalid(_))));
 }
+
+#[test]
+fn m4_cancellation_takes_only_the_replacing_nodes() {
+    // Adjacent deletions form one overlay span. Only the first one
+    // replaces F's inserted bytes, so only its origin is cancelled.
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abc")]);
+    let base = make_flat_set(
+        1,
+        vec![t0.file_ref(b"/a")],
+        vec![make_edit(0, 0, 0, vec![Piece::Literal(b"X".to_vec())])],
+    );
+    let next = make_set(
+        2,
+        post_file_refs(&base, &t0).unwrap(),
+        vec![make_edit(0, 0, 1, vec![]), make_edit(0, 1, 2, vec![])],
+        vec![],
+    );
+    let flat = flatten(&base, &next, 2, &t0).unwrap();
+    assert_i4(&base, &next, &flat, &t0).unwrap();
+    let records = flat.flat.unwrap();
+    assert_eq!(records.cancelled.len(), 1);
+    let cancelled: Vec<_> =
+        records.cancelled[0].origins.iter().map(|o| (o.pass, o.lo, o.hi)).collect();
+    assert_eq!(cancelled, [(1, 0, 0), (2, 0, 1)]);
+}
+
+#[test]
+fn m4_an_empty_step_does_not_legalize_a_malformed_pass() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abc")]);
+    let base = make_flat_set(1, vec![t0.file_ref(b"/a")], vec![make_edit(0, 0, 1, vec![])]);
+    let mut empty = make_set(2, vec![], vec![], vec![]);
+    assert!(empty.validate().is_err());
+    let composed = flatten(&base, &empty, 2, &t0).unwrap();
+    assert_eq!(composed.edits, base.edits);
+    assert_eq!(composed.flat, base.flat);
+    empty.files.push(t0.file_ref(b"/a"));
+    assert!(matches!(flatten(&base, &empty, 2, &t0), Err(slip_apply::ApplyError::Invalid(_))));
+}
