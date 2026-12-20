@@ -1894,7 +1894,7 @@ fn blame_section(
     };
     let mut classes: BTreeMap<String, u64> = BTreeMap::new();
     for f in determinate {
-        let detail = reason(f).map(|r| r.reason).unwrap_or_else(|| locate::field(f, pre, post));
+        let detail = reason(f).map_or_else(|| locate::field(f, pre, post), |r| r.reason);
         let kind = KINDS[kind_index(f.kind)].1;
         *classes.entry(format!("{kind} {detail}")).or_default() += 1;
     }
@@ -3620,6 +3620,7 @@ mod tests {
         #[test]
         fn wp287_the_blame_section_classes_every_determinate_finding() {
             use FindingKind::*;
+            use slip_verify::compare::Unproven;
             let all = [
                 finding(Changed, 1, true),
                 finding(Indeterminate, 2, true),
@@ -3630,7 +3631,6 @@ mod tests {
             ];
             let determinate: Vec<Finding> =
                 all.iter().filter(|f| f.kind != Indeterminate).cloned().collect();
-            use slip_verify::compare::Unproven;
             let unproven = [
                 (d(3), Unproven { reason: HOLDER_DIFFERS, holder: Some(d(8)), outer: None }),
                 (d(6), Unproven { reason: OUTER_UNPROVEN, holder: None, outer: Some(d(9)) }),

@@ -282,8 +282,8 @@ pub(super) fn decode_attempts(d: &mut Decoder<'_>, b: &mut Blame, o: &mut Offset
     b.attempts = dec_list(d, Some(&mut o.attempts), |d| {
         Ok(AttemptBlame {
             finding: d.uv()?,
-            holder: dec_opt(d, |d| d.digest())?,
-            outer: dec_opt(d, |d| d.digest())?,
+            holder: dec_opt(d, Decoder::digest)?,
+            outer: dec_opt(d, Decoder::digest)?,
         })
     })?;
     Ok(())
