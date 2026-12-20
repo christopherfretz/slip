@@ -52,6 +52,7 @@ fn digest_with(src: &str, std: &str, rules: RuleTable) -> (Output, u64) {
                             names: true,
                             rule_use: false,
                             reach_net: false,
+                            tokens: &[],
                             owned_lists: false,
                         },
                     );

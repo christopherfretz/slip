@@ -1279,7 +1279,7 @@ wrong_images! {
     wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";
     wp345_converting_constructor_candidate_left => "wp345/a2-converting-ctor-candidate-left";
     wp345_operator_callee_changed => "wp345/w3-operator-callee-changed";
-    wp345_range_for_candidate_left_refused_since_kiln_wp5102 => "wp345/a4-range-for-candidate-left";
+    wp345_range_for_candidate_left_by_outcome_since_wp299 => "wp345/a4-range-for-candidate-left";
     wp345_template_dependent_callee_changed => "wp345/w5-template-dependent-callee-changed";
     wp345_template_range_for_callee_changed => "wp345/w6-template-range-for-callee-changed";
     // WP-391: an attempt made inside another substitution is compared
@@ -1293,6 +1293,16 @@ wrong_images! {
     wp298_function_to_builtin => "wp298/w2-function-to-builtin";
     wp298_spec_builtin_candidate_gained => "wp298/a2-spec-builtin-candidate-gained";
     wp298_spec_builtin_to_function => "wp298/w3-spec-builtin-to-function";
+    wp299_indeterminate_candidate_left => "wp299/a1-indeterminate-candidate-left";
+    wp299_indeterminate_callee_changed => "wp299/w1-indeterminate-callee-changed";
+    wp299_std_indeterminate_candidate_left => "wp299/a2-std-indeterminate-candidate-left";
+    // WP-469: a using-declaration of an overload set is respelled with no key,
+    // so the digest comparison alone carries what its set denotes.
+    wp469_set_lost => "wp469/set-lost";
+    wp469_set_whole_right => "wp469/set-whole-right";
+    wp469_other_namespace_function => "wp469/other-namespace-function";
+    wp469_type_and_function_type_lost => "wp469/type-and-function-type-lost";
+    wp469_type_and_function_right => "wp469/type-and-function-right";
 }
 
 /// WP-238 (FD-1) and WP-241 (Kiln WP-4018, #1079, pin `647e2d61f`):
@@ -1373,6 +1383,7 @@ fn check_tu_non_matching_rule(
             existing: &[],
             existing_local: &[],
             existing_openings: &[],
+            tokens: &[],
             detail: Detail::All,
             names: true,
             rule_use,

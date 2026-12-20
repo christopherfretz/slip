@@ -1,0 +1,7 @@
+WP-469 (spec/migrate.md §11.5): a using-declaration of an overload set respelled with
+no key whose set lost a target. `legacy::f(long)` stays; `using ::acme::f;` names
+`f(int)` alone, so `f(1L)` selects it: main returns 1, not 2.
+clang++-19 -std=c++20: pre and post both compile (a silent change).
+slip verify must reject it by the digest comparison alone (no spelling obligation).
+slip verify: `mismatch`, `changed client::g()` (the call's selection) and
+`removed client::<shadow legacy::f(long)>` (the set lost a target).

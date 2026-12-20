@@ -1460,6 +1460,7 @@ mod tests {
                             existing_openings: &[],
                             owned_lists: false,
                             reach_net: false,
+                            tokens: &[],
                         };
                         let collect = |reverse: bool| {
                             let mut w = Walk::new(&input, &rules);

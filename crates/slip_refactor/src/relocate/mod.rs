@@ -159,6 +159,7 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
         names: false,
         rule_use: true,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     }
 }

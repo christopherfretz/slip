@@ -24,7 +24,7 @@ use slip_model::declared::Declared;
 use slip_model::edits::Piece;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::formats::content_id;
-use slip_model::result::{State, TransformResult};
+use slip_model::result::{State, TokenSummary, Tokens, TransformResult};
 use slip_model::transform_run::StepName::{Apply, Conclude, Map, Reduce, Scan, Verify, Write};
 use slip_model::transform_run::{StepName, TransformRun};
 use slip_model::{Digest, Phase, Plan, Shard};
@@ -2215,26 +2215,24 @@ fn rename_dependent(t: &Tree, extra: &[&str]) -> Out {
 // `spec/edits.md` §10.1, §10.5, §9.4 (WP-139 item 4, `docs/wp/WP-076.md`
 // second fix round): `rename --dependent offer` edits the dependent name
 // bound by every instantiation to the subject. The report has the
-// `instances:` heading, which says the run cannot verify the name, and
-// one `instance edited` line; the holder differs until dependent names are
-// compared mapped (WP-154), so the state is `not_verified`, status 1.
+// `instances:` heading and one `instance edited` line; the edited name is a
+// declared token and its holder is compared with the name mapped
+// (`spec/digest.md` §8.2, WP-294), so the state is `verified`, status 0.
 #[test]
 fn s10_1_rename_dependent_offer_edits_an_instance() {
     let t = dependent_tree("dependent-offer");
     let before = t.snapshot();
     let out = rename_dependent(&t, &["--dependent", "offer"]);
-    assert_eq!(out.code(), Some(1), "{out:?}");
-    assert_eq!(last_state(&out), Some("not_verified"), "{out:?}");
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(last_state(&out), Some("verified"), "{out:?}");
     assert!(out.has_line("edit 2 in 1 file(s);"), "{out:?}");
-    // The holder `call` differs (WP-154 turns it around).
-    assert!(out.has_line("verify: verified 0, unchanged 0, mismatch 1,"), "{out:?}");
-    assert!(out.has_line("finding changed template <class> int call("), "{out:?}");
+    assert!(out.has_line("verify: verified 1, unchanged 0, mismatch 0,"), "{out:?}");
+    assert!(!out.has_line("finding "), "{out:?}");
     assert!(out.has_line("kept 0; unresolved 0"), "{out:?}");
     assert!(
         out.has_line(
             "instances: 1 edited, 0 refused; a specialisation made only outside the run is not \
-             checked; the run cannot verify a name edited here until dependent names are \
-             compared mapped"
+             checked"
         ),
         "{out:?}"
     );
@@ -2246,10 +2244,9 @@ fn s10_1_rename_dependent_offer_edits_an_instance() {
         ),
         "{out:?}"
     );
-    // §10.5: the instance lines come right after the finding (no exempt line here).
+    // §10.5: the instance lines come right after the heading.
     let lines: Vec<&str> = out.stdout.lines().collect();
     let heading = lines.iter().position(|l| l.starts_with("instances:")).unwrap();
-    assert!(lines[heading - 1].starts_with("finding changed "), "{out:?}");
     assert!(lines[heading + 1].starts_with("instance edited "), "{out:?}");
     assert!(out.has_line("residue: dependent 0,"), "{out:?}");
     assert_eq!(t.snapshot(), before, "nothing written without `--write`");
@@ -2269,7 +2266,7 @@ fn s10_1_rename_dependent_default_offers_and_leave_reports_residue() {
     assert!(default_out.has_line("kept 0; unresolved 0"), "{default_out:?}");
     assert!(default_out.has_line("residue: dependent 0,"), "{default_out:?}");
     assert!(
-        default_out.has_line("verify: verified 0, unchanged 0, mismatch 1, not_parsed 0,"),
+        default_out.has_line("verify: verified 1, unchanged 0, mismatch 0, not_parsed 0,"),
         "{default_out:?}"
     );
 
@@ -2777,33 +2774,26 @@ fn wp247_rename_and_check_print_the_cmdline_once_guard_note() {
 #[allow(clippy::too_many_lines, reason = "checks 4 N-E2 refusal cause paths end to end")]
 #[test]
 fn wp180_ne2_refusal_names_cause_across_paths() {
-    // 1. Residue (`verified_with_residue` without `--allow-residue`).
-    let dep_tree = dependent_tree("ne2-residue");
-    let dep_plan = dep_tree.plan("store");
-    let out = dep_tree.slip(&[
-        "rename",
-        "--plan",
-        &dep_plan,
-        "--from",
-        "m::h",
-        "--to",
-        "k",
-        "--owned",
-        "src",
-        "--store",
-        "store",
-        "--dependent",
-        "offer",
-        "--write",
+    // 1. Residue (`verified_with_residue` without `--allow-residue`): a
+    // dependent name no instantiation decides is residue `dependent`. (A
+    // dependent name every instantiation binds to the subject is edited and
+    // verified since WP-294, so it no longer gives a refused state.)
+    let res_tree = Tree::new("ne2-residue");
+    res_tree.write(
+        "src/main.cpp",
+        "namespace m { struct A { int h() { return 1; } }; }\ntemplate <class T> int call(T t) { \
+         return t.h(); }\nint u() { return m::A().h(); }\n",
+    );
+    res_tree.db(&["src/main.cpp"]);
+    let res_plan = res_tree.plan("store");
+    let out = res_tree.slip(&[
+        "rename", "--plan", &res_plan, "--from", "m::A::h", "--to", "k", "--owned", "src",
+        "--store", "store", "--write",
     ]);
     assert_eq!(out.code(), Some(1), "{out:?}");
-    assert!(
-        out.stderr.contains("its state `verified_with_residue` (residue ")
-            || out.stderr.contains("its state `not_verified` ("),
-        "{}",
-        out.stderr
-    );
+    assert!(out.stderr.contains("its state `verified_with_residue` (residue "), "{}", out.stderr);
     // Dependent-leave produces `not_verified` with `not_parsed 1`.
+    let dep_tree = dependent_tree("ne2-leave");
     let out_leave = rename_dependent(&dep_tree, &["--dependent", "leave", "--write"]);
     assert_eq!(out_leave.code(), Some(1), "{out_leave:?}");
     assert!(
@@ -2949,14 +2939,20 @@ fn s9_4_class_template_ctor_unqualified_dependent_call() {
         t.slip(&args)
     };
 
+    // The dependent name is a declared token, and its holder (the
+    // constructor's pattern) is compared with the name mapped: verified in
+    // both observers (`spec/digest.md` §8.2, WP-294).
     let offered = run(&[]);
     assert!(offered.has_line("edit 2 in 2 file(s);"), "{offered:?}");
     assert!(offered.has_line("residue: dependent 0,"), "{offered:?}");
     assert!(
-        offered.has_line("verify: verified 0, unchanged 0, mismatch 2, not_parsed 0,"),
+        offered.has_line("verify: verified 2, unchanged 0, mismatch 0, not_parsed 0,"),
         "{offered:?}"
     );
+    assert!(offered.has_line("state verified"), "{offered:?}");
     assert!(!offered.has_line("not_parsed at residue"), "{offered:?}");
+    // Both observers instantiate the constructor: no token without rows.
+    assert!(!offered.stdout.contains("token without rows"), "{offered:?}");
 
     let left = run(&["--dependent", "leave"]);
     assert_eq!(left.code(), Some(1), "{left:?}");
@@ -3013,16 +3009,379 @@ fn s9_4_row1_class_template_ctor_uninstantiated_dependent_call() {
 
     let u_offered = run(&[]);
     assert!(u_offered.has_line("edit 3 in 3 file(s);"), "{u_offered:?}");
-    assert!(u_offered.has_line("residue: dependent 0,"), "{u_offered:?}");
     assert!(
-        u_offered.has_line("verify: verified 0, unchanged 0, mismatch 1, not_parsed 0,"),
+        u_offered.has_line("verify: verified 1, unchanged 0, mismatch 0, not_parsed 0,"),
         "{u_offered:?}"
     );
     assert!(!u_offered.has_line("instances:"), "{u_offered:?}");
+    // No observer of the run instantiates the constructor (WP-294, the
+    // WP-154 §6.7 ruling): the edit is written, and the token is residue
+    // `not_instantiated`, listed at the edit's site; the state is
+    // `verified_with_residue` and the exit status is a mention's.
+    assert!(
+        u_offered.has_line("residue: dependent 1 (not_instantiated 1), not_compiled 0,"),
+        "{u_offered:?}"
+    );
+    assert!(
+        u_offered.has_line("residue dependent: src/set.h:7:28 (not_instantiated)"),
+        "{u_offered:?}"
+    );
+    assert!(u_offered.has_line("state verified_with_residue"), "{u_offered:?}");
+    assert!(
+        u_offered.has_line("dependent tokens: compared mapped 1, not instantiated 1 ("),
+        "{u_offered:?}"
+    );
+    let listed: Vec<&str> = u_offered
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("token not instantiated: #0 in "))
+        .collect();
+    assert!(listed.len() == 1 && listed[0].ends_with("src/direct.cpp"), "{u_offered:?}");
+    assert_eq!(u_offered.code(), Some(0), "{u_offered:?}");
 
     let u_left = run(&["--dependent", "leave"]);
     assert!(u_left.has_line("edit 2 in 2 file(s);"), "{u_left:?}");
     assert!(u_left.has_line("residue dependent: src/set.h:7:28"), "{u_left:?}");
+}
+
+// WP-294 cover (WP-154 §6.7): an observer that instantiates nothing at the
+// edited dependent name (`direct.cpp`) is covered by another observer of
+// the run (`a.cpp`) that vouches the same copy of the constructor's
+// pattern (the same unit key, digest and ordinal): verified, no residue.
+// Mutants: the run's fold reads no `token_homes` (the token is
+// `not_instantiated`), or the walk records no home (the same).
+#[test]
+fn wp294_another_observer_covers_an_observer_without_rows() {
+    let t = Tree::new("ctor-dep-mixed");
+    t.write("src/math.h", CTOR_DEP_MATH_H);
+    t.write("src/set.h", CTOR_DEP_SET_H);
+    t.write(
+        "src/a.cpp",
+        "#include \"set.h\"\nunsigned use_a() { ns::Holder<unsigned> h(4u); return h.get(); }\n",
+    );
+    t.write(
+        "src/direct.cpp",
+        "#include \"set.h\"\nunsigned use_direct() { return ns::compute_ceil(3u); }\n",
+    );
+    t.db(&["src/a.cpp", "src/direct.cpp"]);
+    let plan = t.plan("store");
+    let out = t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "ns::compute_ceil",
+        "--to",
+        "ceil_pow2",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--relative-to",
+        ".",
+    ]);
+    assert!(out.has_line("verify: verified 2, unchanged 0, mismatch 0, not_parsed 0,"), "{out:?}");
+    assert!(out.stdout.contains("\nstate verified\n"), "{out:?}");
+    assert!(out.has_line("residue: dependent 0, not_compiled 0,"), "{out:?}");
+    assert!(
+        out.stdout.lines().any(|l| l == "dependent tokens: compared mapped 1, not instantiated 0"),
+        "{out:?}"
+    );
+    assert!(!out.has_line("token not instantiated:"), "{out:?}");
+    assert_eq!(out.code(), Some(0), "{out:?}");
+}
+
+/// The shapes of WP-294's first review (WP-139's second review, §1.2): a
+/// dependent name no observer of the run instantiates. Each run writes the
+/// edit and lists the token as residue `not_instantiated`, never
+/// `verified`: a class added later (`q::Big` with its own `k`) can make the
+/// name bind elsewhere.
+const WP294_NOT_INSTANTIATED_A: &str = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n  if constexpr (sizeof(T) > 100) return f(t);\n  else return 0;\n}\n}\n";
+const WP294_NOT_INSTANTIATED_B: &str = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t, int d = f(T())) { return d; }\n}\n";
+const WP294_NOT_INSTANTIATED_C: &str = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n#ifdef B_SIDE\n  return f(t);\n#else\n  return 0;\n#endif\n}\n}\n";
+
+/// Renames `n::f` to `k` over `units` of `t` (owned `src`), with `extra`.
+fn wp294_rename_f(t: &Tree, units: &[&str], extra: &[&str]) -> Out {
+    t.db(units);
+    let plan = t.plan("store");
+    let mut args = vec![
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "n::f",
+        "--to",
+        "k",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--relative-to",
+        ".",
+    ];
+    args.extend_from_slice(extra);
+    t.slip(&args)
+}
+
+/// The residue lines of a token no observer instantiates, at `site`, in
+/// the observers `mains` (WP-294).
+fn assert_not_instantiated(out: &Out, site: &str, mains: &[&str]) {
+    assert!(out.has_line("residue: dependent 1 (not_instantiated 1), not_compiled 0,"), "{out:?}");
+    assert!(out.has_line(&format!("residue dependent: {site} (not_instantiated)")), "{out:?}");
+    assert!(out.has_line("state verified_with_residue"), "{out:?}");
+    let listed: Vec<&str> =
+        out.stdout.lines().filter(|l| l.starts_with("token not instantiated: #0 in ")).collect();
+    assert_eq!(listed.len(), mains.len(), "{out:?}");
+    for (l, m) in listed.iter().zip(mains) {
+        assert!(l.ends_with(m), "{out:?}");
+    }
+    assert_eq!(out.code(), Some(0), "{out:?}");
+}
+
+// Read the published RSLT, independently of the text report. The two
+// WP-294 review cases exercise each side of the same-copy cover check.
+fn assert_token_summaries(t: &Tree, out: &Out, expected: &[[u64; 5]]) {
+    let id = out.id("result");
+    let bytes = std::fs::read(t.path("store").join("results").join(format!("{id}.rslt"))).unwrap();
+    let result = TransformResult::from_bytes(&bytes).unwrap();
+    let tokens = expected
+        .iter()
+        .map(|&[token, read, vouched, covered, not_instantiated]| TokenSummary {
+            token,
+            read,
+            vouched,
+            covered,
+            not_instantiated,
+            outcome_only: 0,
+            reason: String::new(),
+        })
+        .collect();
+    assert_eq!(result.tokens, Tokens { tokens, failed: vec![] });
+}
+
+// (a) A discarded `if constexpr` branch: `call<n::A>` keeps only `return
+// 0`, so the name has no row. Written with `--write` and no
+// `--allow-residue`: the residue is a label. Mutants: the run's cover
+// check counts an entry with no row as vouched (state `verified`);
+// `permits` reads the label as residue (nothing written, status 1);
+// `status_of` exits 1 on it.
+#[test]
+fn wp294_discarded_if_constexpr_branch_is_not_instantiated() {
+    let t = Tree::new("wp294-na-a");
+    t.write("src/t.h", WP294_NOT_INSTANTIATED_A);
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp"], &["--write"]);
+    assert_not_instantiated(&out, "src/t.h:5:41", &["src/a.cpp"]);
+    assert_token_summaries(&t, &out, &[[0, 1, 0, 0, 1]]);
+    assert!(out.has_line("written 1 file(s)"), "{out:?}");
+    assert!(t.read("src/t.h").contains("return k(t);"), "{out:?}");
+}
+
+// (b) A default argument no call uses: `n::call(n::A(), 3)` instantiates
+// no default argument. Mutant: residue `not_instantiated` not added at
+// its call site in `check` (state `verified`).
+#[test]
+fn wp294_unused_default_argument_is_not_instantiated() {
+    let t = Tree::new("wp294-na-b");
+    t.write("src/t.h", WP294_NOT_INSTANTIATED_B);
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A(), 3); }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp"], &[]);
+    assert_not_instantiated(&out, "src/t.h:4:42", &["src/a.cpp"]);
+}
+
+// (c) A branch only an observer that instantiates nothing sees: `b.cpp`
+// defines `B_SIDE` and calls nothing; `a.cpp` calls `call` and sees
+// `return 0`. Mutant: the cover check does not exclude the observer
+// itself (no other observer vouches either way: the run's fold reading no
+// `token_homes` is the mutant that fails it, state `verified`).
+#[test]
+fn wp294_branch_only_a_non_instantiating_observer_sees_is_not_instantiated() {
+    let t = Tree::new("wp294-na-c");
+    t.write("src/t.h", WP294_NOT_INSTANTIATED_C);
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    t.write("src/b.cpp", "#define B_SIDE\n#include \"t.h\"\nint v() { return 0; }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"], &[]);
+    assert_not_instantiated(&out, "src/t.h:6:10", &["src/b.cpp"]);
+}
+
+// Another observer's evidence covers only the same copy (WP-154 §6.7:
+// the same key, digest and ordinal): `a.cpp` instantiates `call<n::A>`
+// and vouches its copy of the pattern; `b.cpp` reads a different copy
+// (`extra` is 2) and instantiates nothing. Its entry is not covered.
+// Mutant: the cover check compares homes by key alone (state
+// `verified`).
+#[test]
+fn wp294_another_observers_different_copy_is_not_covered() {
+    let t = Tree::new("wp294-na-copy");
+    t.write(
+        "src/t.h",
+        "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n#ifdef B_SIDE\n  int extra = 2;\n#else\n  int extra = 1;\n#endif\n\
+  return f(t) + extra;\n}\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    t.write("src/b.cpp", "#define B_SIDE\n#include \"t.h\"\nint v() { return 0; }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"], &[]);
+    assert_not_instantiated(&out, "src/t.h:10:8", &["src/b.cpp"]);
+}
+
+// Only a `verified` observer's rows vouch (WP-154 §6.7): the same copy
+// in both observers, but the set given to `check` also changes `n::f`'s
+// body, so `a.cpp`, whose rows are at the token, is `mismatch` (and so is
+// `b.cpp`). `b.cpp`'s entry is not covered. Mutants: the run's fold reads
+// every observer as `verified` (`b.cpp` covered, no line); the second
+// parse of the post-image (step 6, locating the findings) given no token
+// (its digests differ from step 1's: both `unverifiable`).
+#[test]
+fn wp294_a_mismatching_observer_covers_nothing() {
+    let t = Tree::new("wp294-na-mismatch");
+    let header = "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n  return f(t) + 1;\n}\n}\n";
+    t.write("src/t.h", header);
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    t.write("src/b.cpp", "#include \"t.h\"\nint v() { return 0; }\n");
+    t.db(&["src/a.cpp", "src/b.cpp"]);
+    let plan = t.plan("store");
+    let out = t.slip(&[
+        "rename", "--plan", &plan, "--from", "n::f", "--to", "k", "--owned", "src", "--store",
+        "store",
+    ]);
+    assert!(out.stdout.contains("\nstate verified\n"), "{out:?}");
+    let mut set = edit_set(&t, "store", &out.id("edits"));
+    let mut wrong = set.edits[0].clone();
+    let at = u64::try_from(header.find("return 1;").unwrap() + "return ".len()).unwrap();
+    wrong.lo = at;
+    wrong.hi = at + 1;
+    wrong.pieces = vec![Piece::Literal(b"2".to_vec())];
+    set.edits.push(wrong);
+    set.edits.sort_by_key(|e| (e.file, e.lo));
+    let out = check_with(&t, &plan, &set, "wrong.edts");
+    // Both observers `mismatch`, not `unverifiable`: the second parse that
+    // locates the findings is given the tokens too.
+    assert!(out.has_line("verify: verified 0, unchanged 0, mismatch 2,"), "{out:?}");
+    assert!(out.stdout.lines().any(|l| l == "state not_verified"), "{out:?}");
+    let listed: Vec<&str> =
+        out.stdout.lines().filter(|l| l.starts_with("token not instantiated: #0 in ")).collect();
+    assert!(listed.len() == 1 && listed[0].ends_with("src/b.cpp"), "{out:?}");
+    assert_token_summaries(&t, &out, &[[0, 2, 1, 0, 1]]);
+}
+
+// The control of the case above: the same copy in both observers (no
+// `#ifdef`), so `a.cpp`'s rows cover `b.cpp`'s entry: verified.
+#[test]
+fn wp294_another_observers_same_copy_is_covered() {
+    let t = Tree::new("wp294-na-same");
+    t.write(
+        "src/t.h",
+        "namespace n {\nstruct A {};\nint f(A) { return 1; }\n\
+template <class T> int call(T t) {\n  return f(t) + 1;\n}\n}\n",
+    );
+    t.write("src/a.cpp", "#include \"t.h\"\nint w() { return n::call(n::A()); }\n");
+    t.write("src/b.cpp", "#include \"t.h\"\nint v() { return 0; }\n");
+    let out = wp294_rename_f(&t, &["src/a.cpp", "src/b.cpp"], &[]);
+    assert!(out.stdout.contains("\nstate verified\n"), "{out:?}");
+    assert!(
+        out.stdout.lines().any(|l| l == "dependent tokens: compared mapped 1, not instantiated 0"),
+        "{out:?}"
+    );
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_token_summaries(&t, &out, &[[0, 2, 1, 1, 0]]);
+}
+
+// §8.5 records every compared token in declaration order. An observer
+// can vouch for the first call while leaving the second uninstantiated.
+#[test]
+fn wp294_result_distinguishes_two_tokens_of_one_rename() {
+    let t = Tree::new("wp294-two-tokens");
+    t.write(
+        "src/a.cpp",
+        "namespace n {
+struct A {};
+int f(A) { return 1; }
+template<class T> int call(T t) { return f(t); }
+template<class T> int unused(T t) { return f(t); }
+}
+int w() { return n::call(n::A()); }
+",
+    );
+    let out = wp294_rename_f(&t, &["src/a.cpp"], &[]);
+    assert!(out.has_line("state verified_with_residue"), "{out:?}");
+    assert_token_summaries(&t, &out, &[[0, 1, 1, 0, 0], [1, 1, 0, 0, 1]]);
+}
+
+// WP-294: the image form reads the tokens too. The rename's declared
+// changes given to `slip verify` with the written tree as the post image
+// (the tree form's walk, not the overlay's): the constructor patterns are
+// compared with the name mapped, and the run verifies. Mutant "the tree
+// form's walk is given no token" (at its call site in the verify job):
+// both observers `mismatch`.
+#[test]
+fn wp294_tree_image_verify_reads_the_tokens() {
+    let t = Tree::new("ctor-dep-tree");
+    t.write("src/math.h", CTOR_DEP_MATH_H);
+    t.write("src/set.h", CTOR_DEP_SET_H);
+    t.write(
+        "src/a.cpp",
+        "#include \"set.h\"\nunsigned use_a() { ns::Holder<unsigned> h(4u); return h.get(); }\n",
+    );
+    t.write(
+        "src/b.cpp",
+        "#include \"set.h\"\nunsigned use_b() { ns::Holder<unsigned short> h(8); return h.get(); }\n",
+    );
+    t.db(&["src/a.cpp", "src/b.cpp"]);
+    // `parse` maps round 0, the pre image `slip verify` compares against.
+    let parsed = t.slip(&["parse", "--db", "cdb.json", "--store", "store"]);
+    assert_eq!(parsed.code(), Some(0), "{parsed:?}");
+    let plan = parsed.value("plan").unwrap().to_owned();
+    let out = t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        "ns::compute_ceil",
+        "--to",
+        "ceil_pow2",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--relative-to",
+        ".",
+    ]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let declared = t.path(&format!("store/declared/{}.decl", out.id("declared")));
+    let declared = declared.to_str().unwrap().to_owned();
+    let before = t.snapshot();
+    let apply = t.slip(&["apply", "--result", &out.id("result"), "--write", "--store", "store"]);
+    assert_eq!(apply.code(), Some(0), "{apply:?}");
+    // The written tree becomes the post image; the root goes back.
+    for (rel, text) in t.snapshot() {
+        t.write(&format!("post/{}", rel.strip_prefix("src/").unwrap()), &text);
+    }
+    assert_ne!(t.read("post/set.h"), CTOR_DEP_SET_H);
+    for (rel, text) in &before {
+        t.write(rel, text);
+    }
+    let root = t.path("src").to_str().unwrap().to_owned();
+    let post = t.path("post").to_str().unwrap().to_owned();
+    let v = t.slip(&[
+        "verify",
+        "--plan",
+        &plan,
+        "--store",
+        "store",
+        "--declared",
+        &declared,
+        "--root",
+        &root,
+        "--post",
+        &post,
+    ]);
+    assert_eq!(v.code(), Some(0), "{v:?}");
+    assert!(v.has_line("observer verified 2"), "{v:?}");
 }
 
 // Row 1 in an observer that does not instantiate `t` (replace) and row 2 in
@@ -3252,3 +3611,18 @@ fn wp284_by_outcome_with_not_compiled_residue_needs_allow_residue() {
 
 #[path = "rename/wp284_wrong_images.rs"]
 mod wp284_wrong_images;
+
+// Coverage is independent of the comparison tier. An observer accepted
+// by outcome can also have an edited call which no instance reaches.
+#[test]
+fn wp294_uninstantiated_token_beside_a_by_outcome_rename() {
+    let t = by_outcome_tree("wp294-outcome-token", false);
+    let mut src = t.read("src/a.cpp");
+    src.push_str("template<class T> int unused(T t) { return make(t); }\n");
+    t.write("src/a.cpp", &src);
+    let out = rename_make(&t, &t.plan("store"), &["--write"]);
+    assert!(out.has_line("state verified_by_outcome"), "{out:?}");
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert!(t.read("src/a.cpp").contains("return made(t);"), "{out:?}");
+    assert_token_summaries(&t, &out, &[[0, 1, 0, 0, 1]]);
+}
