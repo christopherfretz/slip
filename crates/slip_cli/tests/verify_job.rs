@@ -5014,11 +5014,14 @@ fn wp187_step4_parse_options_and_production_invariance() {
             false,
         );
         assert!(
-            !p.written && !p.pp_record,
+            !p.written && !p.written_refs && !p.decl_extents_only && !p.pp_record,
             "job_parse_options_for(false) leaves recording off (B6)"
         );
         let s4 = slip_cli::verify_job::step4_parse_options_for(decl, false);
-        assert!(!s4.written && !s4.pp_record, "with no site kind on, step4 leaves recording off");
+        assert!(
+            !s4.written && !s4.written_refs && !s4.decl_extents_only && !s4.pp_record,
+            "with no site kind on, step4 leaves recording off"
+        );
     }
 
     // With a site kind enabled (`sites_enabled == true`): on iff namespace rule present.
@@ -5030,28 +5033,33 @@ fn wp187_step4_parse_options_and_production_invariance() {
         slip_kiln::ParseOptions::default(),
         true,
     );
-    assert!(!e_none.written && !e_none.pp_record);
+    assert!(
+        !e_none.written && !e_none.written_refs && !e_none.decl_extents_only && !e_none.pp_record
+    );
     let e_ns = slip_cli::verify_job::job_parse_options_for(
         &ns_decl,
         slip_kiln::ParseOptions::default(),
         true,
     );
-    assert!(e_ns.written && e_ns.pp_record);
+    assert!(!e_ns.written && !e_ns.decl_extents_only && e_ns.written_refs && e_ns.pp_record);
     let e_cls = slip_cli::verify_job::job_parse_options_for(
         &cls_decl,
         slip_kiln::ParseOptions::default(),
         true,
     );
-    assert!(!e_cls.written && !e_cls.pp_record);
+    assert!(!e_cls.written && !e_cls.written_refs && !e_cls.decl_extents_only && !e_cls.pp_record);
 
-    // Production (`set_sites_enabled() == true`, WP-189): step 4 records iff a
+    // Production (`set_sites_enabled() == true`, WP-189; WP-482 drops unused
+    // `decl_extents`): step 4 records `written_refs` and `pp_record` iff a
     // namespace rule is present.
     let p_none = slip_cli::verify_job::step4_parse_options(&empty);
-    assert!(!p_none.written && !p_none.pp_record);
+    assert!(
+        !p_none.written && !p_none.written_refs && !p_none.decl_extents_only && !p_none.pp_record
+    );
     let p_ns = slip_cli::verify_job::step4_parse_options(&ns_decl);
-    assert!(p_ns.written && p_ns.pp_record);
+    assert!(!p_ns.written && !p_ns.decl_extents_only && p_ns.written_refs && p_ns.pp_record);
     let p_cls = slip_cli::verify_job::step4_parse_options(&cls_decl);
-    assert!(!p_cls.written && !p_cls.pp_record);
+    assert!(!p_cls.written && !p_cls.written_refs && !p_cls.decl_extents_only && !p_cls.pp_record);
 
     // End-to-end verify job with a namespace rule, a StringLiteral (so B7's
     // forced `relax_on = true` in `post_walk` with `pp_record = false` emits
