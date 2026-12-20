@@ -867,3 +867,12 @@ fn m4_cancelled_insertion_keeps_both_passes_and_rungs() {
     assert_eq!(history.len(), 1);
     assert!(history[0].origins.iter().all(|o| f3.files[o.file as usize].path == b"/s/a.cc"));
 }
+
+#[path = "wide/candidates.rs"]
+mod candidates;
+
+fn empty_base() -> EditSet {
+    let mut base=make_flat_set(0,vec![],vec![]);
+    base.basis=slip_model::editset::basis_id(&[]);
+    base
+}

@@ -1,0 +1,189 @@
+//! Small witnesses for the record laws. Always check the bytes before
+//! comparing representations, so a failed I4 is reported separately.
+use super::*;
+use slip_apply::flatten::flatten_materialized;
+
+fn copied_writer(piece: Piece) -> (EditSet, EditSet) {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"a b")]);
+    let mut writer = make_edit(0, 0, 1, vec![piece]);
+    writer.observers = 2;
+    writer.votes = 3;
+    writer.first = vec![d(21), d(22)];
+    let source = make_set(1, vec![t0.file_ref(b"/a")], vec![writer], vec![]);
+    let one = settle_to_flat(&source, 1, &t0).unwrap();
+    let t1 = MemFiles(image(&one, &t0));
+    let two = make_set(
+        2,
+        vec![t1.file_ref(b"/a")],
+        vec![make_edit(0, 2, 3, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 1 })])],
+        vec![],
+    );
+    let flat = flatten(&one, &two, 2, &t0).unwrap();
+    let written = flatten_materialized(&one, &two, 2, &t0).unwrap();
+    for set in [&flat, &written] {
+        assert_eq!(image(set, &t0), image(&two, &t1), "I4");
+    }
+    (flat, written)
+}
+
+#[test]
+fn copied_writer_contributes_counts_and_first_observers() {
+    let (flat, written) = copied_writer(Piece::Literal(b"z".to_vec()));
+    for set in [flat, written] {
+        let e = &set.edits[1];
+        assert_eq!((e.observers, e.votes), (2, 3));
+        assert_eq!(e.first, [d(0x11), d(21)]);
+    }
+}
+
+#[test]
+fn copied_spelled_writer_keeps_its_landing() {
+    let (flat, written) = copied_writer(Piece::Spelled { key: d(1), text: b"z".to_vec() });
+    for set in [flat, written] {
+        assert!(matches!(&set.edits[1].pieces[..],[Piece::Spelled{key,..}] if *key==d(1)));
+    }
+}
+
+#[test]
+fn touching_deletions_are_one_overlay_row() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abc")]);
+    for across in [false, true] {
+        let mut edits = vec![make_edit(0, 0, 1, vec![])];
+        if !across {
+            edits.push(make_edit(0, 1, 2, vec![]));
+        }
+        let first = make_set(1, vec![t0.file_ref(b"/a")], edits, vec![]);
+        let mut flat = settle_to_flat(&first, 1, &t0).unwrap();
+        if across {
+            let second = make_set(
+                2,
+                post_file_refs(&flat, &t0).unwrap(),
+                vec![make_edit(0, 0, 1, vec![])],
+                vec![],
+            );
+            flat = flatten(&flat, &second, 2, &t0).unwrap();
+        }
+        assert_eq!(image(&flat, &t0)[b"/a".as_slice()], b"c");
+        assert_eq!(flat.edits.len(), 1);
+        assert_eq!(flat.flat.unwrap().provenance[0].origins.len(), 2);
+    }
+}
+
+#[test]
+fn settling_a_carried_edit_matches_empty_base_composition() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abc z")]);
+    let set = make_set(
+        1,
+        vec![t0.file_ref(b"/a")],
+        vec![
+            make_edit(0, 0, 3, vec![]),
+            make_edit(0, 1, 2, vec![Piece::Literal(b"Q".to_vec())]),
+            make_edit(0, 4, 5, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 3 })]),
+        ],
+        vec![],
+    );
+    let a = settle_to_flat(&set, 1, &t0).unwrap();
+    let b = flatten(&empty_base(), &set, 1, &t0).unwrap();
+    assert_eq!(image(&a, &t0), image(&set, &t0));
+    assert_eq!(image(&b, &t0), image(&set, &t0));
+    assert_eq!(a, b);
+}
+
+#[test]
+fn erasing_insertion_with_neighbour_cancels_only_the_insertion() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"a b")]);
+    let first = make_set(
+        1,
+        vec![t0.file_ref(b"/a")],
+        vec![],
+        vec![make_insert(
+            0,
+            0,
+            Side::Before,
+            0,
+            TokenRange { lo: 0, hi: 1 },
+            vec![Piece::Literal(b"x;".to_vec())],
+        )],
+    );
+    let one = settle_to_flat(&first, 1, &t0).unwrap();
+    let t1 = MemFiles(image(&one, &t0));
+    let hi = t1.0[b"/a".as_slice()].len() as u64 - 2;
+    let second = make_set(2, vec![t1.file_ref(b"/a")], vec![make_edit(0, 0, hi, vec![])], vec![]);
+    let flat = flatten(&one, &second, 2, &t0).unwrap();
+    assert_eq!(image(&flat, &t0), image(&second, &t1));
+    assert_eq!(flat.insertion_count(), 0);
+    let section = flat.flat.unwrap();
+    assert_eq!(section.cancelled.len(), 1);
+    assert_eq!(section.cancelled[0].origins.len(), 2);
+    assert!(section.provenance[0].origins.iter().all(|o| o.insertion.is_none()));
+}
+
+#[test]
+fn deleted_writer_attribution_is_path_independent() {
+    let t0 = MemFiles::from_pairs(&[
+        (b"/s/a.cc", b"aa bb cc\n"),
+        (b"/s/b.cc", b"zz\n"),
+        (b"/s/c.cc", b"yy\n"),
+    ]);
+    let mut del = make_edit(0, 3, 6, vec![]);
+    del.subjects = vec![d(0x55)];
+    let first = make_set(1, vec![t0.file_ref(b"/s/a.cc")], vec![del], vec![]);
+    let one = settle_to_flat(&first, 1, &t0).unwrap();
+    let t1 = MemFiles(image(&one, &t0));
+    let ins = make_insert(
+        2,
+        0,
+        Side::Before,
+        0,
+        TokenRange { lo: 0, hi: 2 },
+        vec![Piece::Literal(b"int ".to_vec())],
+    );
+    for (lo, hi, inside) in [(0, 5, true), (0, 3, false), (3, 5, false)] {
+        for inserts in [vec![], vec![ins.clone()]] {
+            let mut dest = make_edit(1, 0, 2, vec![Piece::Copy(Place { file: 0, lo, hi })]);
+            dest.subjects = vec![d(0x77)];
+            let second =
+                make_set(2, t1.0.keys().map(|p| t1.file_ref(p)).collect(), vec![dest], inserts);
+            let flat = flatten(&one, &second, 2, &t0).unwrap();
+            assert_eq!(image(&flat, &t0), image(&second, &t1));
+            let b = flat.file_index(b"/s/b.cc").unwrap();
+            let i = flat.edits.iter().position(|e| e.file == b).unwrap();
+            let row = &flat.flat.as_ref().unwrap().provenance[i];
+            let origins: Vec<_> = row.origins.iter().map(|o| (o.pass, o.lo, o.hi)).collect();
+            assert_eq!(origins, if inside { vec![(1, 3, 6), (2, 0, 2)] } else { vec![(2, 0, 2)] });
+            assert_eq!(row.subjects, if inside { vec![d(0x55), d(0x77)] } else { vec![d(0x77)] });
+            assert_eq!(flat.edits[i].subjects, row.subjects);
+        }
+    }
+}
+
+#[test]
+fn empty_insert_expansion_does_not_lose_an_origin() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"xy"), (b"/b", b"z")]);
+    let pass = make_set(
+        1,
+        vec![t0.file_ref(b"/a"), t0.file_ref(b"/b")],
+        vec![make_edit(0, 0, 1, vec![]), make_edit(0, 1, 2, vec![]), make_edit(1, 0, 1, vec![])],
+        vec![make_insert(
+            1,
+            0,
+            Side::Before,
+            0,
+            TokenRange { lo: 0, hi: 1 },
+            vec![Piece::Copy(Place { file: 0, lo: 0, hi: 2 })],
+        )],
+    );
+    pass.validate().unwrap();
+    let expected = image(&pass, &t0);
+    let flat = settle_to_flat(&pass, 1, &t0).unwrap();
+    assert_eq!(image(&flat, &t0), expected);
+    let section = flat.flat.unwrap();
+    assert!(
+        section
+            .provenance
+            .iter()
+            .chain(&section.cancelled)
+            .flat_map(|p| &p.origins)
+            .any(|o| o.insertion.is_some())
+    );
+}
