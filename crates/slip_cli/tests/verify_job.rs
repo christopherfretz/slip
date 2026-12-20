@@ -6123,3 +6123,6 @@ mod case_scratch;
 
 #[path = "verify_job/default_arguments.rs"]
 mod default_arguments;
+
+#[path = "verify_job/zz_wp486_probes.rs"]
+mod zz_wp486_probes;

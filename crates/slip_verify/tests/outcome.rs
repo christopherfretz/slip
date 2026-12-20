@@ -931,3 +931,6 @@ fn wp486_pending_never_waives_a_second_cause_or_another_unit_change() {
     c.pre[0].kinds.push(KeyKind::Alias);
     still_refused(&c);
 }
+
+#[path = "zz_wp486_outcome.rs"]
+mod zz_wp486_outcome;
