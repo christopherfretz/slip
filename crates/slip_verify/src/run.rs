@@ -1057,6 +1057,19 @@ struct RelaxedFold {
     overlay_has_spans: bool,
 }
 
+impl RelaxedFold {
+    fn new(declared: &Declared) -> Self {
+        let namespace_rules: Vec<bool> = declared
+            .rules()
+            .rules()
+            .iter()
+            .map(|r| r.kind == slip_model::keys::KeyKind::Namespace)
+            .collect();
+        let has_namespace_rule = namespace_rules.iter().any(|&b| b);
+        Self { namespace_rules, has_namespace_rule, overlay_has_spans: false }
+    }
+}
+
 /// Folded G-pat witness state for one `(pattern, index)` across the run
 /// (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
 #[derive(Clone, Debug)]
@@ -1422,24 +1435,13 @@ impl Report {
             .map(|&k| (k, 0))
             .collect();
         let rules = declared.rules().rules().len();
-        let namespace_rules: Vec<bool> = declared
-            .rules()
-            .rules()
-            .iter()
-            .map(|r| r.kind == slip_model::keys::KeyKind::Namespace)
-            .collect();
-        let has_namespace_rule = namespace_rules.iter().any(|&b| b);
         let entries = declared.files().map(|f| f.rebuilt.clone()).unwrap_or_default();
         let rebuilt =
             RebuiltFold { relied: vec![0; entries.len()], entries, ..RebuiltFold::default() };
         Report {
             header,
             rules,
-            relaxed_fold: RelaxedFold {
-                namespace_rules,
-                has_namespace_rule,
-                overlay_has_spans: false,
-            },
+            relaxed_fold: RelaxedFold::new(declared),
             used_rules: vec![false; rules],
             rule_use_folded: 0,
             kept: declared.kept().to_vec(),
