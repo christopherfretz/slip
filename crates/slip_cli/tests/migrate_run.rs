@@ -3145,3 +3145,6 @@ mod wp463_withdraw;
 
 #[path = "migrate_run/wp469_using_overload_set.rs"]
 mod wp469_using_overload_set;
+
+#[path = "migrate_run/zz_review320_friend.rs"]
+mod zz_review320_friend;

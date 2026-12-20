@@ -1569,6 +1569,10 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
 use crate::case_scratch;
 
 #[cfg(test)]
+#[path = "zz_review320_discover_diff.rs"]
+mod zz_review320_discover_diff;
+
+#[cfg(test)]
 mod tests {
     //! `spec/model.md` §8.5 "The walk" and "The shard": the map task's
     //! composition of the parse task and the walk.
