@@ -159,6 +159,54 @@ impl Reason {
     }
 }
 
+/// The name of the limit [`Limit::OpenConfiguration`] in the output.
+pub const OPEN_CONFIGURATION: &str = "open_configuration";
+
+/// What the run reports and does not check (§7.4, §9.3): never a tier,
+/// never a reason. Stored in the result (`spec/edits.md` §8.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// An observer's shard has section 44 and the declaration has no
+    /// namespace rule ([`super::ownership_pending_blocks`], WP-290): a
+    /// read-only file skipped a group that holds an inclusion, and another
+    /// configuration (the dependency's own build) may enter it. Located by
+    /// its opener.
+    OpenConfiguration {
+        /// The observer's plan position.
+        position: u64,
+        observer: Digest,
+        main: Vec<u8>,
+        pending: slip_model::ownership::Pending,
+    },
+}
+
+impl Limit {
+    /// Its name in the output.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Limit::OpenConfiguration { .. } => OPEN_CONFIGURATION,
+        }
+    }
+
+    pub(super) fn to_json(&self) -> Value {
+        match self {
+            Limit::OpenConfiguration { position, observer, main, pending } => obj(vec![
+                ("limit", Value::Str(self.name().to_owned())),
+                ("position", uv(*position)),
+                ("observer", digest(observer)),
+                ("main", bytes(main)),
+                (
+                    "causes",
+                    Value::Array(pending.causes.iter().map(|c| Value::Str(c.clone())).collect()),
+                ),
+                ("file", bytes(&pending.file)),
+                ("line", uv(pending.line)),
+                ("column", uv(pending.column)),
+            ]),
+        }
+    }
+}
+
 /// One observer's acceptance (§7.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObserverAcceptance {
@@ -183,6 +231,9 @@ pub struct Acceptance {
     /// A `strict` run may have one (`partial`): the strict verdict is
     /// [`Report::verdict`]'s.
     pub reasons: Vec<RunReason>,
+    /// What the run reports and does not check (§9.3, WP-290), in plan
+    /// order: no tier and no reason reads them.
+    pub limits: Vec<Limit>,
 }
 
 impl Acceptance {
@@ -218,7 +269,19 @@ impl Acceptance {
             line.push_str("; run reasons ");
             line.push_str(&names.join(" "));
         }
+        let open = self.open_configurations();
+        if open > 0 {
+            line.push_str("; limits ");
+            line.push_str(OPEN_CONFIGURATION);
+            line.push(' ');
+            line.push_str(&open.to_string());
+        }
         line
+    }
+
+    /// The number of [`Limit::OpenConfiguration`] limits.
+    pub fn open_configurations(&self) -> usize {
+        self.limits.iter().filter(|l| matches!(l, Limit::OpenConfiguration { .. })).count()
     }
 
     /// The lines a consumer prints after [`Acceptance::tier_line`] when an
@@ -255,6 +318,7 @@ impl Acceptance {
     /// The JSON form (§7.4).
     pub fn to_json(&self) -> Value {
         let [strict, by_outcome, not_accepted] = self.counts();
+        let limits = self.limits.iter().map(Limit::to_json).collect::<Vec<_>>();
         let observers = self
             .observers
             .iter()
@@ -269,7 +333,7 @@ impl Acceptance {
                 ])
             })
             .collect();
-        obj(vec![
+        let mut json = obj(vec![
             ("run", Value::Str(self.run.name().to_owned())),
             (
                 "counts",
@@ -286,7 +350,15 @@ impl Acceptance {
                 ),
             ),
             ("observers", Value::Array(observers)),
-        ])
+        ]);
+        // Only when a limit applies, so every other acceptance keeps its
+        // bytes (WP-290).
+        if !limits.is_empty()
+            && let Value::Object(members) = &mut json
+        {
+            members.push(("limits".to_owned(), Value::Array(limits)));
+        }
+        json
     }
 }
 
@@ -322,9 +394,11 @@ impl Report {
                 extra.entry(*first as u64).or_default().push(Reason::Spelling { obligation: i });
             }
         }
-        for &pos in self.ownership_pending.keys() {
+        // §9.3 (WP-290): a reason only under a namespace rule; else a limit.
+        for &pos in self.ownership_pending.keys().filter(|_| self.pending_blocks) {
             extra.entry(pos).or_default().push(Reason::OwnershipPending);
         }
+        let limits = self.limits();
         let positions = self.accepted.keys().chain(self.not_verified.keys());
         let mut positions: Vec<u64> = positions.copied().collect();
         positions.sort_unstable();
@@ -392,7 +466,7 @@ impl Report {
         if self.ownership.as_ref().is_some_and(|o| o.issue_count() > 0) {
             reasons.push(RunReason::OwnershipConflict);
         }
-        if !self.ownership_pending.is_empty() {
+        if self.ownership_pending().next().is_some() {
             reasons.push(RunReason::OwnershipPending);
         }
         if !self.closed_world_complete()
@@ -415,7 +489,23 @@ impl Report {
         } else {
             Tier::NotAccepted
         };
-        Acceptance { run, observers, reasons }
+        Acceptance { run, observers, reasons, limits }
+    }
+}
+
+impl Report {
+    /// The limits of the run (§9.3, WP-290), in plan order: one
+    /// `open_configuration` per observer whose section 44 does not bar
+    /// the run ([`Report::open_configurations`]).
+    pub fn limits(&self) -> Vec<Limit> {
+        self.open_configurations()
+            .map(|(pos, p)| Limit::OpenConfiguration {
+                position: pos,
+                observer: p.observer,
+                main: p.main.clone(),
+                pending: p.pending.clone(),
+            })
+            .collect()
     }
 }
 
