@@ -591,7 +591,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         assert_eq!(*pre, post, "source file {} was mutated!", p.display());
     }
 
-    // Verify 2 rounds ran: round 1 refused `stay_not_honoured` and pinned; round 2 was refusal-free.
+    // Round 1 refuses `stay_not_honoured` and pins. Round 2 reaches the publication gate.
     assert!(rounds_dir.join("round-1.json").is_file());
     assert!(rounds_dir.join("round-2.json").is_file());
     let r1 = json::parse(&fs::read(rounds_dir.join("round-1.json")).unwrap()).unwrap();
@@ -604,11 +604,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert!(get_u64(&r1, "pins_added").unwrap_or(0) >= 1);
     // WP-249: the requalifier writes the reroot the survey proposes, so nothing is
     // unemitted and round 2 is refusal-free (it was `rq_unemitted` before it).
-    // WP-250: its stop verifies the image first. The two units it breaks are
-    // rejected and frozen, and round 3 publishes the rest. WP-255:
-    // `certified_tu.cpp`'s only direct finding is its namespace alias (`route`,
-    // kept on the split `legacy::vfs`), which no witness clears: it is rejected
-    // and frozen too (`revisit7/s3`).
+    // WP-474: the gate can name legacy::route for certified_tu.cpp.
+    // Try that pin first. Its alias still points into the split namespace
+    // in round 3, so the reader joins the two already frozen in round 2.
     assert_eq!(get_str(&r2, "stop_reason"), Some("continue"));
     assert_eq!(get_u64(&r2, "stay_not_honoured"), Some(0));
     let gate = get_field(&r2, "publication").expect("round 2's stop was gated");
@@ -619,11 +617,21 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
         .collect();
     rejected.sort_unstable();
     assert_eq!(rejected, ["certified_tu.cpp", "clang_rejected_tu.cpp", "verify_rejected_tu.cpp"]);
-    assert_eq!(get_u64(gate, "frozen_added"), Some(3), "{gate:?}");
+    assert_eq!(get_u64(gate, "frozen_added"), Some(2), "{gate:?}");
+    assert_eq!(get_u64(gate, "pins_added"), Some(1), "{gate:?}");
     assert_eq!(get_u64(gate, "nomination_only"), Some(0), "{gate:?}");
     let r3 = json::parse(&fs::read(rounds_dir.join("round-3.json")).unwrap()).unwrap();
-    assert_eq!(get_str(&r3, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_str(&r3, "stop_reason"), Some("continue"));
     let gate = get_field(&r3, "publication").expect("round 3's stop was gated");
+    let Some(Value::Array(rejected)) = get_field(gate, "rejected") else { panic!("{gate:?}") };
+    assert_eq!(rejected.len(), 1);
+    assert!(get_str(&rejected[0], "main").unwrap().ends_with("/certified_tu.cpp"));
+    assert_eq!(get_u64(gate, "frozen_added"), Some(1));
+    let r4 = json::parse(&fs::read(rounds_dir.join("round-4.json")).unwrap()).unwrap();
+    assert_eq!(get_str(&r4, "stop_reason"), Some("refusal_free"));
+    assert_eq!(get_u64(&r4, "movers"), Some(2));
+    assert_eq!(get_u64(&r4, "stayers"), Some(8));
+    let gate = get_field(&r4, "publication").expect("round 4's stop was gated");
     assert_eq!(get_field(gate, "rejected"), Some(&Value::Array(vec![])), "{gate:?}");
     // WP-295 (conv-plan-2 §2): round 1's H-F root is its one refused site, and the
     // pin it offers is H-F's alone; round 2 refuses nothing.
@@ -646,10 +654,23 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     assert_eq!(get_u64(&vfs_val, "version"), Some(0));
 
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
-    assert_eq!(get_u64(&summary, "rounds_run"), Some(3));
+    assert_eq!(get_u64(&summary, "rounds_run"), Some(4));
     let Some(Value::Array(frozen)) = get_field(&summary, "frozen_observers") else {
         panic!("{summary:?}")
     };
+    let route = frozen
+        .iter()
+        .flat_map(|row| get_field(row, "pins").unwrap().as_array().unwrap())
+        .find(|pin| get_str(pin, "name") == Some("legacy::route"))
+        .unwrap();
+    let key = get_str(route, "key").unwrap();
+    let pins = fs::read_to_string(migrate_store.join("pins-explain.2")).unwrap();
+    assert!(
+        pins.contains(&format!(
+            "adopted\t{key}\tverify_rejected\tsource=verify_gate\tsubject={key}\t"
+        )),
+        "{pins}"
+    );
     assert_eq!(frozen.len(), 3, "{summary:?}");
     assert!(frozen.iter().all(|row| get_str(row, "cause") == Some("verify_rejected")));
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
@@ -2399,8 +2420,9 @@ mod case_scratch;
 /// post-image does not compile (`dep/impl.h:2:43: error: no template named 'V'`).
 /// Before WP-250 the run published it and Clang and `slip verify` caught it.
 /// WP-250's publication gate verifies the image first: the unit is `not_parsed`
-/// at a point no edit wrote, so it is frozen and nothing is published.
-/// WP-311 makes `V` stay; this test then changes to the unedited outcome.
+/// at a point no edit wrote, so it is frozen. WP-474 checks the resulting
+/// base and publishes its empty overlay. Neither file of the reader nor
+/// the read-only definition may acquire a replacement.
 #[test]
 fn p13_mover_defined_in_read_only_file_is_caught_by_the_publication_gate() {
     let root = test_root("p13");
@@ -2421,6 +2443,8 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_the_publication_gate() {
     let u = src.join("u.cpp");
     fs::write(&u, "#include \"h.h\"\nint f() { legacy::V<int> v; return v.get() + v.k(); }\n")
         .unwrap();
+    let files = [src.join("h.h"), dep.join("impl.h"), u.clone()];
+    let before = files.each_ref().map(|p| fs::read(p).unwrap());
     let clangxx = oracle::oracle();
     let cdb = write_cdb(&src, clangxx.as_command_word(), &["u.cpp"]);
     let migrate_store = root.join("migrate-store");
@@ -2445,8 +2469,19 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_the_publication_gate() {
     let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
     assert_eq!(code, 0, "stdout={stdout}\nstderr={stderr}");
     let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
-    assert_ne!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert_eq!(get_field(&summary, "overlay"), Some(&Value::Null), "{summary:?}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{summary:?}");
+    assert_eq!(files.each_ref().map(|p| fs::read(p).unwrap()), before);
+    let id = Digest::from_hex(get_str(&summary, "overlay").unwrap()).unwrap();
+    let store = Store::open(&migrate_store, Access::Shared).unwrap();
+    let bytes = store.read_object(Object::Overlay, &id).unwrap().unwrap();
+    let overlay = Overlay::from_bytes(&bytes).unwrap();
+    let [only] = overlay.files.as_slice() else { panic!("{overlay:?}") };
+    assert_eq!(only.path, u.as_os_str().as_bytes());
+    assert_eq!(only.pre, only.post);
+    assert_eq!(only.pre.content, content_digest(&before[2]));
+    assert!(only.spans.is_empty());
+    let vfs = json::parse(&fs::read(&vfs_path).unwrap()).unwrap();
+    assert_eq!(get_field(&vfs, "roots"), Some(&Value::Array(vec![])));
     let u_unit = unit(&summary, "/u.cpp");
     assert_eq!(get_field(u_unit, "edited"), Some(&Value::Bool(false)), "{summary:?}");
     assert_eq!(get_field(u_unit, "frozen"), Some(&Value::Bool(true)), "{summary:?}");
@@ -2457,6 +2492,11 @@ fn p13_mover_defined_in_read_only_file_is_caught_by_the_publication_gate() {
     assert_eq!(rejected.len(), 1, "{gate:?}");
     assert_eq!(get_str(&rejected[0], "observer"), Some(observer), "{gate:?}");
     assert_eq!(get_u64(gate, "frozen_added"), Some(1), "{gate:?}");
+    assert_eq!(rounds.len(), 2);
+    let final_gate = get_field(&rounds[1], "publication").unwrap();
+    assert_eq!(get_field(final_gate, "checked"), Some(&Value::Bool(true)));
+    assert_eq!(get_field(final_gate, "rejected"), Some(&Value::Array(vec![])));
+    assert_eq!(get_u64(final_gate, "unverified"), Some(0));
 }
 
 #[path = "migrate_run/wp329_retained_spelling.rs"]
