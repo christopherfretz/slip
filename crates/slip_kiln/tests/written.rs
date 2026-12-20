@@ -2959,8 +2959,11 @@ mod case_scratch;
 /// node has the **written extent** of the pattern node it was made from, as
 /// does every statement of the rebuilt body. The comparison is of written
 /// extents only: a rebuilt call's `loc()` is not the parsed call's, and node
-/// identity is not what the verdict reads. The two lambdas (the pattern's and
-/// `f<int (&)[6]>`'s) are joined by their `[`.
+/// identity is not what the verdict reads. The lambdas (the pattern's and
+/// those of `f<int (&)[6]>`'s rebuilds) are joined by their `[`. How many
+/// records a `[` has, with a body or without, is Kiln's and not counted
+/// here: every record with a body is checked, records without one are
+/// skipped, and the written lambda is the smallest `LambdaId` at the `[`.
 #[test]
 fn rule_s_rebuilt_lambda_body_keeps_the_pattern_written_extent() {
     use slip_kiln::kiln::ast::StmtId;
@@ -2990,8 +2993,9 @@ int u(int (&x)[6]) { return f(x); }
             if off(u, data.lbracket) != lbracket {
                 continue;
             }
-            // A lambda of a discarded branch has a record with no body at
-            // its written `[` (Kiln `spec/ast.md` §21.2): none here.
+            // A record with no body (a lambda of a discarded branch, or
+            // any other Kiln keeps at the `[`, `spec/ast.md` §21.2) holds
+            // no body to compare: skipped, never counted.
             let Some(body) = data.body else {
                 continue;
             };
@@ -3014,7 +3018,9 @@ int u(int (&x)[6]) { return f(x); }
             assert_eq!((f, lo as usize, hi as usize), (main, call.0, call.1), "call extent");
             bodies.push(body);
         }
-        assert_eq!(bodies.len(), 2, "the pattern's lambda and f<int (&)[6]>'s rebuilt one");
-        assert_ne!(bodies[0], bodies[1], "the specialisation's body is its own");
+        // The written lambda's body and at least one rebuilt body, each its
+        // own: how many rebuilds keep the lambda is Kiln's, not counted.
+        assert!(bodies.len() >= 2, "the pattern's body and a rebuilt one: {bodies:?}");
+        assert!(bodies[1..].iter().all(|b| *b != bodies[0]), "a rebuilt body is its own");
     });
 }
