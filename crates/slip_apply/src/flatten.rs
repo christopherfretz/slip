@@ -947,3 +947,18 @@ pub fn settled_roots(set: &EditSet, files: &dyn Files) -> Result<Vec<Vec<RootFac
     }
     Ok(facts)
 }
+
+/// R1's empty-expansion control also needs the inline facts when the
+/// destination has no post-image spans to which they could be attached.
+#[doc(hidden)]
+pub fn settled_inline(
+    set: &EditSet,
+    files: &dyn Files,
+    file: usize,
+) -> Result<BTreeMap<usize, bool>, ApplyError> {
+    let lay = layout_for_settle(set).map_err(map_layout_err)?;
+    if !matches!(lay.post_sizes.get(file), Some(Some(_))) {
+        return Err(ApplyError::Invalid("expected an edited destination".into()));
+    }
+    Ok(Work::new(&lay).post_image_settled(file, files)?.inline_inserts)
+}
