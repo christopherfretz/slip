@@ -1748,3 +1748,17 @@ fn wp291_variant_macro_argument_site() {
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert!(s.check.has_line("state "), "{s:?}");
 }
+
+/// D2 on a non-type template parameter pack (a Kiln extent gap at the
+/// pin): `a + xs...[0]` instantiates cut to `a + xs`, the index ending the
+/// expression. A body whose pattern holds a pack index is refused
+/// (`pack_query`).
+#[test]
+fn wp291_d2_a_body_with_an_nttp_pack_index_is_refused() {
+    let lib = "template <int... xs> int each(int a) {\n  \
+               return [](int a, int b) { return foo(a, b); }(1, 2) + (a + xs...[0]);\n}\n";
+    let t = site_tree("wp291-d2-nttp", "c++2c", lib, "int ua() { return lib::each<1, 2>(3); }\n");
+    let s = site_run(&t, &example("swap_arguments.cpp"));
+    assert_site_refused(&t, &s, "finding derived_changed lib::each<");
+    assert_eq!(site_refused(&t, "pack_query"), 1);
+}

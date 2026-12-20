@@ -421,3 +421,191 @@ pub fn split(findings: &[Finding], decided: &Decided) -> (u64, Vec<Finding>) {
     let n = findings.iter().filter(|f| is(f)).count() as u64;
     (n, findings.iter().filter(|f| !is(f)).cloned().collect())
 }
+
+#[cfg(test)]
+mod tests {
+    //! Rule S's decision at the call site in verify ([`decide`]), on
+    //! parsed snippets: the pre-image and the post-image of one edit.
+
+    use super::*;
+    use slip_digest::Input;
+    use slip_kiln::Tokens;
+
+    /// Parses `source` as `main.cpp` and gives `f` the input and its
+    /// tokens on a stack the walk can use.
+    fn parsed<R: Send>(source: &str, f: impl FnOnce(&Input<'_>, Tokens<'_>) -> R + Send) -> R {
+        let files = [("main.cpp", source)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
+        let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            let paths: Vec<Vec<u8>> = p
+                .sm
+                .file_ids()
+                .map(|f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default())
+                .collect();
+            let (ast, sm, inclusions, tokens) = (p.ast, p.sm, p.inclusions(), p.unit().tokens());
+            let r = std::thread::scope(|scope| {
+                std::thread::Builder::new()
+                    .stack_size(slip_digest::STACK_SIZE)
+                    .spawn_scoped(scope, || {
+                        let subject_path =
+                            |file: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                                paths.get(file.index()).cloned().unwrap_or_default()
+                            };
+                        let input =
+                            Input { ast, sm, subject_path: &subject_path, inclusions: Some(inclusions) };
+                        f(&input, tokens)
+                    })
+                    .expect("a thread for the walk")
+                    .join()
+                    .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+            });
+            (r, p.errors)
+        })
+        .expect("the snippet parses");
+        assert_eq!(errors, 0, "{source}");
+        r
+    }
+
+    /// The site of `needle` (its first occurrence) in `source`.
+    fn site(source: &str, needle: &str) -> DeclaredSite {
+        let lo = u32::try_from(source.find(needle).expect("the needle")).unwrap();
+        let hi = lo + u32::try_from(needle.len()).unwrap();
+        DeclaredSite { file: b"main.cpp".to_vec(), lo, hi }
+    }
+
+    /// Every derived part key of `input`'s walk, ascending.
+    fn derived_parts(input: &Input<'_>) -> Vec<Digest> {
+        let rules = slip_model::keys::RuleTable::empty();
+        let units = slip_digest::query::walk_units(
+            input,
+            &rules,
+            slip_digest::ReadOnly::EVERY_FILE,
+            &[],
+            &[],
+            &[],
+        );
+        let mut keys: Vec<Digest> =
+            units.iter().filter(|u| u.derived && u.part).map(|u| u.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    /// Rule S's decision for the edit `pre` -> `post`, the declared site
+    /// being `from` in `pre` and `to` in `post` (each of the same length
+    /// and at the same offset, so the offset map is the identity).
+    fn decided(pre: &str, from: &str, post: &str, to: &str) -> Decided {
+        let (pre_site, post_site) = (site(pre, from), site(post, to));
+        assert_eq!((pre_site.lo, pre_site.hi), (post_site.lo, post_site.hi), "an identity map");
+        let sites = Sites { pre: vec![pre_site], post: vec![post_site] };
+        let p = parsed(pre, |input, tokens| {
+            pre_sites(input, tokens, &derived_parts(input), &sites.pre)
+        });
+        let q = parsed(post, |input, tokens| post_sides(input, tokens, &p, &sites));
+        decide(&p, Some(&q))
+    }
+
+    /// [`post_sites`] with the identity offset map.
+    fn post_sides(input: &Input<'_>, tokens: Tokens<'_>, pre: &PreSites, sites: &Sites) -> PostSites {
+        let keys: Vec<Digest> = pre.sides.iter().filter(|(_, s)| s.is_ok()).map(|(k, _)| *k).collect();
+        let bases: BTreeMap<Digest, (u32, u32)> = pre
+            .sides
+            .iter()
+            .filter_map(|(k, s)| {
+                s.as_ref().ok().map(|s| (*k, (s.entity.base_offset, s.definition.base_offset)))
+            })
+            .collect();
+        let back = |_: &[u8], p: u32| p;
+        let sides = site_sides(input, tokens, &keys, &sites.post, Some((&back, &bases)));
+        let places = sites.post.iter().map(|s| site_place(input, tokens, s)).collect();
+        (sides, places)
+    }
+
+    const LAMBDA: &str = "int foo(int a, int b);\nint bar(int a, int b);\n\
+                          template <class T> int each(T x) {\n  \
+                          return [](int a, int b) { return foo(a, b); }(1, 2) + int(x);\n}\n\
+                          int ua() { return each(2); }\n";
+
+    /// The control: the swap in a lambda of a function template is
+    /// accepted for the one specialisation.
+    #[test]
+    fn rule_s_accepts_a_specialisation_that_differs_only_at_the_site() {
+        let post = LAMBDA.replace("foo(a, b)", "bar(b, a)");
+        let d = decided(LAMBDA, "foo(a, b)", &post, "bar(b, a)");
+        assert_eq!(d.accepted.len(), 1, "{d:?}");
+        assert_eq!(d.consequences, Vec::<Digest>::new());
+    }
+
+    /// Mutant "accept Mispaired": the post side is the pre-image's own
+    /// side (one image on both sides). Refused, `mispaired`.
+    #[test]
+    fn rule_s_refuses_a_side_paired_with_itself() {
+        let sites = Sites { pre: vec![site(LAMBDA, "foo(a, b)")], post: vec![site(LAMBDA, "foo(a, b)")] };
+        let p = parsed(LAMBDA, |input, tokens| {
+            pre_sites(input, tokens, &derived_parts(input), &sites.pre)
+        });
+        let q = parsed(LAMBDA, |input, tokens| post_sides(input, tokens, &p, &sites));
+        let d = decide(&p, Some(&q));
+        assert!(d.accepted.is_empty(), "{d:?}");
+        assert_eq!(d.refused.get("mispaired"), Some(&1), "{d:?}");
+    }
+
+    /// A difference outside the hole: refused, `holed_differs`, no label.
+    #[test]
+    fn rule_s_refuses_a_difference_outside_the_hole() {
+        let post = LAMBDA.replace("foo(a, b)", "bar(b, a)").replace("(1, 2)", "(1, 3)");
+        let d = decided(LAMBDA, "foo(a, b)", &post, "bar(b, a)");
+        assert!(d.accepted.is_empty(), "{d:?}");
+        assert_eq!(d.refused.get("holed_differs"), Some(&1), "{d:?}");
+        assert!(d.consequences.is_empty(), "{d:?}");
+    }
+
+    /// Mutant "drop condition 4": a site under a dependent expression is
+    /// aligned, but its place refuses; labelled, never accepted.
+    #[test]
+    fn rule_s_refuses_a_site_under_a_dependent_expression() {
+        let pre = "int foo(int a, int b);\nint bar(int a, int b);\n\
+                   template <class T> int g(T, int) { return 0; }\n\
+                   template <class T> int each(T t) { return g(t, foo(1, 2)); }\n\
+                   int ua() { return each(2); }\n";
+        let post = pre.replace("foo(1, 2)", "bar(2, 1)");
+        let d = decided(pre, "foo(1, 2)", &post, "bar(2, 1)");
+        assert!(d.accepted.is_empty(), "{d:?}");
+        assert_eq!(d.refused.get("under_dependent"), Some(&1), "{d:?}");
+        assert_eq!(d.consequences.len(), 1, "{d:?}");
+    }
+
+    /// Mutant "drop condition 3": a specialisation whose tree is
+    /// indeterminate (a constructor of a class template with a
+    /// mem-initializer: the tree has no node for it). Refused, never
+    /// labelled.
+    #[test]
+    fn rule_s_refuses_an_indeterminate_specialisation() {
+        let pre = "int foo(int a, int b);\nint bar(int a, int b);\n\
+                   template <class T> struct box {\n  int v;\n  \
+                   box() : v(1) { v = [](int a, int b) { return foo(a, b); }(1, 2); }\n};\n\
+                   int ua() { return box<int>().v; }\n";
+        let post = pre.replace("foo(a, b)", "bar(b, a)");
+        let d = decided(pre, "foo(a, b)", &post, "bar(b, a)");
+        assert!(d.accepted.is_empty(), "{d:?}");
+        assert_eq!(d.refused.get("indeterminate"), Some(&1), "{d:?}");
+        assert!(d.consequences.is_empty(), "{d:?}");
+    }
+
+    /// Mutant "drop condition 5": the specialisation that holds the site
+    /// exists on the pre-image only (the caller now instantiates
+    /// `each<long>`). Refused.
+    #[test]
+    fn rule_s_refuses_a_specialisation_on_one_side_only() {
+        let post = LAMBDA.replace("foo(a, b)", "bar(b, a)").replace("each(2)", "each(2L)");
+        let d = decided(LAMBDA, "foo(a, b)", &post, "bar(b, a)");
+        assert!(d.accepted.is_empty(), "{d:?}");
+        assert_eq!(d.refused.get("not_definition"), Some(&1), "{d:?}");
+    }
+}
