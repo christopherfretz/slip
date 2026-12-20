@@ -3,6 +3,9 @@
 //! (`spec/model.md` §8, §8.4, `spec/exec.md` §5.1). Work packages WP-010,
 //! WP-025; the preprocessing record on request, WP-101; an overlay, WP-066.
 
+mod verify_snapshot;
+pub use verify_snapshot::with_verify_snapshot;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1196,7 +1199,8 @@ pub fn parse_with_migration_diagnostics<R: Send>(
 /// declaration (`crate::main_file::exposed_by`); a path not known is refused.
 fn main_exposure_of(
     given: &Result<Vec<u8>, &'static str>,
-    fe: &FrontEnd<'_, '_>,
+    main_file: Option<FileId>,
+    ast: &Ast,
     buffers: &[(FileId, usize)],
     inputs: &[FileRef],
 ) -> Option<&'static str> {
@@ -1204,12 +1208,12 @@ fn main_exposure_of(
         Ok(given) => given.as_slice(),
         Err(why) => return Some(why),
     };
-    let real = fe.main_file.and_then(|m| {
+    let real = main_file.and_then(|m| {
         let at = buffers.binary_search_by_key(&m, |&(f, _)| f).ok()?;
         Some(inputs[buffers[at].1].path.as_slice())
     });
     let paths: Vec<&[u8]> = real.map_or_else(Vec::new, |real| vec![given, real]);
-    crate::main_file::exposed_by(&paths, crate::main_file::main_kind(fe.ast))
+    crate::main_file::exposed_by(&paths, crate::main_file::main_kind(ast))
 }
 
 /// [`parse_observer_with`] with a hook run on the finished front end
@@ -1268,7 +1272,7 @@ fn parse_observer_hooked<R: Send>(
         let inclusions = fe.pp.record().map(|rec| {
             crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
         });
-        let main_exposure = main_exposure_of(&main_given, fe, &buffers, &inputs);
+        let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
@@ -1821,6 +1825,53 @@ mod tests {
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         }
+    }
+
+    #[test]
+    fn verify_snapshot_keeps_miss_frames_and_preprocessing() {
+        let root = test_dir("completed");
+        let src = r"
+            template<class T> struct Pick { using type = T; };
+            template<class T> using pick_t = typename Pick<T>::type;
+            template<class T> void pick(T, pick_t<T> *) {}
+            void pick(...) {}
+            #define ARG 1
+            void use() { pick(0, ARG); }
+            template<class...> using Void = void;
+            template<class T> T &&dv();
+            struct Agg { using X = Agg; };
+            template<class T, class = void> struct P {};
+            template<class T> struct P<T, Void<decltype(dv<T *>()->~X())>> {};
+            P<int> probe;
+        ";
+        std::fs::write(root.join("main.cpp"), src).unwrap();
+        let o = test_observer(&root, &["clang++", "-std=c++20", "main.cpp"]);
+        let options = ParseOptions { pp_record: true, written: true, ..Default::default() };
+        let (shard, value) = super::parse_observer_with(&o, Phase::Map, 0, options, |unit| {
+            let refs = &unit.ast().written_refs;
+            assert!(refs.subst_discard_marked_len() > 0);
+            assert!(
+                refs.spec_misses()
+                    .iter()
+                    .any(|m| m.frame == kiln_ast::written_refs::SpecMissFrame::DiscardedNoKey)
+            );
+            (unit.verify_snapshot().unwrap(), refs.spec_misses().to_vec(), unit.private_main_file())
+        })
+        .unwrap();
+        let (bytes, misses, main) = value.unwrap();
+        let inputs = shard.inputs.unwrap();
+        let loaded = super::with_verify_snapshot(&o, &inputs, &bytes, |unit| {
+            assert_eq!(unit.ast().written_refs.spec_misses(), misses);
+            assert_eq!(unit.private_main_file(), main);
+            assert_eq!(unit.real_path(main.unwrap()), Some(inputs[0].path.as_slice()));
+            assert!(unit.pp_record().is_some());
+            // No comparison reads the independent discarded-only marks (§18.14.14).
+        });
+
+        assert!(loaded.is_some());
+        assert!(
+            super::with_verify_snapshot(&o, &inputs, &bytes[..bytes.len() - 1], |_| ()).is_none()
+        );
     }
 
     #[test]
