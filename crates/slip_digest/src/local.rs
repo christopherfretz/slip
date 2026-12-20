@@ -1913,6 +1913,7 @@ mod tests {
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             Some(crate::walk::run_with(&input, &options, |w, u, o| f(w, u, &o)))
@@ -2365,6 +2366,7 @@ mod tests {
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {
@@ -2462,6 +2464,7 @@ mod tests {
                                 names: false,
                                 rule_use: false,
                                 reach_net: false,
+                                tokens: &[],
                                 owned_lists: false,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {
@@ -3019,6 +3022,7 @@ mod tests {
                         names: true,
                         rule_use: false,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     };
                     RESCAN_TYPES.with(|c| c.set(rescan));

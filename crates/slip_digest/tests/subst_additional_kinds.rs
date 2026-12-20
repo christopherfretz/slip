@@ -161,6 +161,7 @@ fn inspect(src: &str, rules: &RuleTable, traces: bool, edit: Option<&dyn Fn(&mut
             names: true,
             rule_use: false,
             reach_net: false,
+            tokens: &[],
             owned_lists: false,
         };
         let output = digest(&input, &opts);

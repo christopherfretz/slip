@@ -68,6 +68,7 @@ fn run_once(
                         names: true,
                         rule_use: false,
                         reach_net: false,
+                        tokens: &[],
                         owned_lists: false,
                     };
                     (slip_digest::digest(&input, &options), ast.decls.len())
