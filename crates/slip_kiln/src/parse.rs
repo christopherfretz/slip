@@ -1875,6 +1875,50 @@ mod tests {
         }
     }
 
+    /// WP-491. The command and the preprocessing lookup log cannot identify a
+    /// placement result across runs. A lazy read of a skipped header can depend
+    /// on a nested header outside both the log and the unit's input files.
+    #[test]
+    fn wp491_nested_skipped_header_is_not_an_opened_input() {
+        let root = test_dir("skipped-twin");
+        let src = "#ifdef ALT\n#include \"a.h\"\n#endif\nint before_legacy();\nnamespace legacy {\nint move();\nint stay();\n}\n";
+        std::fs::write(root.join("main.cpp"), src).unwrap();
+        std::fs::write(root.join("a.h"), "#include \"b.h\"\n").unwrap();
+        let observer = test_observer(&root, &["clang++", "-std=c++20", "-UALT", "main.cpp"]);
+        let probe = |nested: &str| {
+            std::fs::write(root.join("b.h"), nested).unwrap();
+            let mut log = None;
+            let opts = ParseOptions {
+                pp_record: true,
+                decl_extents_only: true,
+                resolve_skipped_includes: true,
+                lookups: true,
+                ..Default::default()
+            };
+            let (shard, decision) = parse_observer_hooked(
+                &observer,
+                Phase::Map,
+                0,
+                opts,
+                |unit| {
+                    let at = u32::try_from(src.find("int stay();").unwrap()).unwrap();
+                    unit.placement_admissible(unit.main_file.unwrap(), at)
+                },
+                |fe| log = fe.lookups.cloned(),
+                None,
+            )
+            .unwrap();
+            assert_eq!(shard.outcome.status, Status::Ok);
+            (shard.inputs.unwrap(), log.unwrap(), decision.unwrap())
+        };
+        let good = probe("int external();\n");
+        let bad = probe("namespace extra {\n");
+        assert_eq!(good.0, bad.0);
+        assert_eq!(good.1, bad.1);
+        assert!(good.2.is_ok(), "{:?}", good.2);
+        assert!(bad.2.is_err(), "{:?}", bad.2);
+    }
+
     #[test]
     fn verify_snapshot_keeps_miss_frames_and_preprocessing() {
         let root = test_dir("completed");

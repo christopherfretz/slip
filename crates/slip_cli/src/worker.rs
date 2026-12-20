@@ -2187,6 +2187,56 @@ int use() { return hdr_a() + hdr_b(); }
             crate::verify_job::pre_image_parse_options(&ns_decl, &[]).effective_recording(),
             rec(true, true, false, true, false, false, true)
         );
+
+        // WP-491. Read the actual document rather than duplicating its flags.
+        let table = include_str!("../../../docs/wp/WP-491.md");
+        let check = |name: &str, options: slip_kiln::ParseOptions<'_>| {
+            let EffectiveRecording {
+                written_refs,
+                written_ref_keys,
+                decl_extents,
+                pp_record,
+                resolve_skipped_includes,
+                odr_uses,
+                lookups,
+            } = options.effective_recording();
+            let flags: String = "WKDPSOL"
+                .chars()
+                .zip([
+                    written_refs,
+                    written_ref_keys,
+                    decl_extents,
+                    pp_record,
+                    resolve_skipped_includes,
+                    odr_uses,
+                    lookups,
+                ])
+                .map(|(c, on)| if on { c } else { '-' })
+                .collect();
+            let row = table.lines().find(|line| line.starts_with(&format!("| {name} |"))).unwrap();
+            assert_eq!(row.split('|').nth(4).unwrap().trim(), flags, "{name}");
+        };
+        check("Strict survey", super::survey_plan_parse_options(None, None));
+        check("Survey discovery", super::survey_discover_parse_options(&place, Some(&policy)));
+        check("Placement check", super::placement_check_parse_options());
+        check("Qualified survey", super::survey_plan_parse_options(Some(&place), None));
+        check("Round discovery", super::round_discover_parse_options(&place, Some(&policy)));
+        check("Plan without placement", super::round_plan_parse_options(true, None, None, None));
+        check(
+            "Plan with placement",
+            super::round_plan_parse_options(true, Some(&place), None, None),
+        );
+        check("Judge map", super::map_parse_options(true, false, false, false, false));
+        check("Audit map", super::map_parse_options(true, false, true, false, false));
+        check(
+            "Post without obligations",
+            crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_plain, &[]),
+        );
+        check(
+            "Post with obligations",
+            crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_ob, &[]),
+        );
+        check("Verify pre", crate::verify_job::pre_image_parse_options(&ns_decl, &[]));
     }
 
     /// WP-482 item B: survey discover (`Pass::Discover` and `Pass::Rediscover`)
