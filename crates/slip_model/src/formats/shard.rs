@@ -18,7 +18,7 @@ use super::{
     cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
     names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending, pins,
     read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
-    token_use, verdict, watched,
+    token_homes, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -39,6 +39,7 @@ const REBUILT_USE: u64 = rebuilt_use::ID;
 const EXISTING_USE: u64 = existing_use::ID;
 const OWNERSHIP: u64 = ownership::ID;
 const TOKEN_USE: u64 = token_use::ID;
+const TOKEN_HOMES: u64 = token_homes::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 const INSERTIONS: u64 = insertions::ID;
 const FACTS: u64 = facts::ID;
@@ -82,6 +83,7 @@ enum Loc {
     ExistingUse(existing_use::Loc),
     Ownership(ownership::Loc),
     TokenUse(token_use::Loc),
+    TokenHomes(token_homes::Loc),
     WatchedRows(watched::Loc),
     Insertions(insertions::Loc),
     Facts(facts::Loc),
@@ -123,6 +125,7 @@ impl Loc {
             Loc::ExistingUse(l) => l.path(),
             Loc::Ownership(l) => l.path(),
             Loc::TokenUse(l) => l.path(),
+            Loc::TokenHomes(l) => l.path(),
             Loc::WatchedRows(l) => l.path(),
             Loc::Insertions(l) => l.path(),
             Loc::Facts(l) => l.path(),
@@ -273,6 +276,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         && let Some((l, what)) = token_use::violation(t, phase, status)
     {
         return Some((Loc::TokenUse(l), what));
+    }
+    // WP-294: section 39 (`token_homes`), after `token_use`.
+    if let Some(t) = &s.token_homes
+        && let Some((l, what)) = token_homes::violation(t, phase, status)
+    {
+        return Some((Loc::TokenHomes(l), what));
     }
     if let Some(w) = &s.watched_rows
         && let Some((l, what)) = watched::violation(w, phase, status)
@@ -439,6 +448,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (TOKEN_USE, section(s.token_use.as_ref(), token_use::encode)),
         (WATCHED_ROWS, section(s.watched_rows.as_ref(), watched::encode)),
         (INSERTIONS, section(s.edits.as_ref().filter(|e| e.has_insertions()), insertions::encode)),
+        (TOKEN_HOMES, section(s.token_homes.as_ref(), token_homes::encode)),
         (FACTS, section(s.facts.as_ref(), facts::encode)),
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
@@ -513,6 +523,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             TOKEN_USE,
             WATCHED_ROWS,
             INSERTIONS,
+            TOKEN_HOMES,
             FACTS,
             CONSULTED,
             OWNED_LISTS,
@@ -554,6 +565,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         token_use,
         watched_rows,
         insertions_sec,
+        token_homes,
         facts,
         consulted,
         owned_lists,
@@ -749,6 +761,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (token_homes, token_homes_at) = match token_homes {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = token_homes::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (watched_rows, watched_rows_at) = match watched_rows {
         None => (None, None),
         Some(mut d) => {
@@ -883,6 +903,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         existing_use,
         ownership,
         token_use,
+        token_homes,
         watched_rows,
         facts,
         consulted,
@@ -957,6 +978,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a token_use violation without token_use"),
                 |o| o.of(l),
             ),
+            Loc::TokenHomes(l) => token_homes_at.as_ref().map_or_else(
+                || unreachable!("a token_homes violation without token_homes"),
+                |o| o.of(l),
+            ),
             Loc::WatchedRows(l) => watched_rows_at.as_ref().map_or_else(
                 || unreachable!("a watched_rows violation without watched_rows"),
                 |o| o.of(l),
@@ -1024,7 +1049,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 34] = [
+const SECTION_NAMES: [SectionName; 35] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1042,6 +1067,7 @@ const SECTION_NAMES: [SectionName; 34] = [
     SectionName { id: EXISTING_USE, name: "existing_use", required: false },
     SectionName { id: OWNERSHIP, name: "ownership", required: false },
     SectionName { id: TOKEN_USE, name: "token_use", required: false },
+    SectionName { id: TOKEN_HOMES, name: "token_homes", required: false },
     SectionName { id: WATCHED_ROWS, name: "watched_rows", required: false },
     SectionName { id: INSERTIONS, name: "insertions", required: false },
     SectionName { id: FACTS, name: "facts", required: false },
@@ -1133,6 +1159,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.token_use {
         sections.push(("token_use", token_use::render(x)));
     }
+    if let Some(x) = &s.token_homes {
+        sections.push(("token_homes", token_homes::render(x)));
+    }
     if let Some(x) = &s.watched_rows {
         sections.push(("watched_rows", watched::render(x)));
     }
@@ -1214,6 +1243,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         existing_use,
         ownership,
         token_use,
+        token_homes,
         watched_rows,
         insertions_sec,
         facts,
@@ -1311,6 +1341,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         ownership.map(|v| ownership::read(v, &sections.key("ownership"))).transpose()?;
     let token_use =
         token_use.map(|v| token_use::read(v, &sections.key("token_use"))).transpose()?;
+    let token_homes =
+        token_homes.map(|v| token_homes::read(v, &sections.key("token_homes"))).transpose()?;
     let watched_rows =
         watched_rows.map(|v| watched::read(v, &sections.key("watched_rows"))).transpose()?;
     let facts = facts.map(|v| facts::read(v, &sections.key("facts"))).transpose()?;
@@ -1359,6 +1391,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         existing_use,
         ownership,
         token_use,
+        token_homes,
         watched_rows,
         facts,
         consulted,

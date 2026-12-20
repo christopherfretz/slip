@@ -3137,3 +3137,6 @@ mod requal_chains;
 
 #[path = "migrate_run/wp276_reader_veto.rs"]
 mod wp276_reader_veto;
+
+#[path = "migrate_run/wp469_using_overload_set.rs"]
+mod wp469_using_overload_set;

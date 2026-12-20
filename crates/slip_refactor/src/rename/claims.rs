@@ -31,11 +31,15 @@ pub(crate) enum Written {
     Literal,
     /// `spelled(K, new)`, `K` the key id of the referent's origin.
     Spelled(KeyId),
+    /// `dependent(new, old)`: a dependent name (§9.4), which the
+    /// verification compares with the old name mapped
+    /// (`spec/landed/edits/WP-154.md`, `spec/digest.md` §8.2).
+    Dependent,
 }
 
 impl Written {
-    /// Two derivations of one token: one key stays spelled, anything else
-    /// is a literal.
+    /// Two derivations of one token: one key stays spelled, a dependent
+    /// name stays dependent, anything else is a literal.
     fn join(self, other: Written) -> Written {
         if self == other { self } else { Written::Literal }
     }
@@ -263,6 +267,9 @@ impl Claims {
             let pieces = match (d.stance, pieces.get(&(file, lo, hi))) {
                 (Stance::Replace, Some(Written::Spelled(key))) => {
                     vec![Piece::Spelled { key: *key, text: self.new.clone() }]
+                }
+                (Stance::Replace, Some(Written::Dependent)) => {
+                    vec![Piece::Dependent { text: self.new.clone(), was: self.old.clone() }]
                 }
                 (Stance::Replace, _) => vec![Piece::Literal(self.new.clone())],
                 _ => Vec::new(),

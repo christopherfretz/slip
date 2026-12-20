@@ -459,7 +459,17 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         let existing = params.declared.existing();
         let existing_local = params.declared.existing_local();
         let take = |input: &slip_digest::Input<'_>| {
-            locate::take(input, rules, files, existing, existing_local, &active_openings, &keys)
+            let tokens = params.declared.tokens();
+            locate::take(
+                input,
+                rules,
+                files,
+                existing,
+                existing_local,
+                &active_openings,
+                tokens,
+                &keys,
+            )
         };
         let again = post_again(params, through.as_ref(), observer, job.round, take);
         post.reparsed += 1;
@@ -522,6 +532,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
                     existing,
                     existing_local,
                     &active_openings,
+                    params.declared.tokens(),
                     &post_keys,
                 )
             };
@@ -779,6 +790,7 @@ fn post_walk(
                         names: false,
                         rule_use: !rules.is_empty(),
                         reach_net: false,
+                        tokens: params.declared.tokens(),
                         owned_lists: false,
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
@@ -973,6 +985,7 @@ fn overlay_walk<'o>(
                         names: false,
                         rule_use: !rules.is_empty(),
                         reach_net: false,
+                        tokens: params.declared.tokens(),
                         owned_lists: false,
                     };
                     let output = match tables {
@@ -1280,6 +1293,7 @@ fn pre_image(
         names: false,
         rule_use: false,
         reach_net: false,
+        tokens: &[],
         owned_lists: false,
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
@@ -1401,7 +1415,7 @@ fn pre_image(
                                 keys.sort_unstable();
                                 keys.dedup();
                                 (!c.findings.is_empty() || !keys.is_empty()).then(|| {
-                                    locate::take(input, &no_rules, None, &[], &[], &[], &keys)
+                                    locate::take(input, &no_rules, None, &[], &[], &[], &[], &keys)
                                 })
                             }
                             _ => None,
@@ -1516,6 +1530,9 @@ struct Post {
     surplus: Option<Vec<Surplus>>,
     /// Section 34 (WP-144), when it is not empty.
     existing_use: Option<ExistingUse>,
+    /// Section 39 (WP-294): the homes of the declared tokens step 1's walk
+    /// compared mapped, when there is one.
+    token_homes: Option<Vec<slip_model::TokenHomes>>,
     /// Section 35 (WP-150 stage 2): the sorted ownership list blob ids and
     /// their five `verify.ownership.*` counters, when the rule table is not
     /// empty.
@@ -1694,6 +1711,7 @@ impl Post {
         let nominees = output.directive_nominees.clone();
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
+        let token_homes = (!output.token_homes.is_empty()).then_some(output.token_homes);
         let ownership_pending =
             output.ownership_pending.as_ref().filter(|_| counted).map(pending_section);
         let cmdline_skipped = if counted && !output.cmdline_skipped_groups.is_empty() {
@@ -1735,6 +1753,7 @@ impl Post {
             rebuilt_use: None,
             surplus,
             existing_use,
+            token_homes,
             ownership: None,
             relaxed_units: output.relaxed,
             attempts: output.attempts,
@@ -1795,6 +1814,7 @@ impl Post {
             rebuilt_use,
             surplus,
             existing_use,
+            token_homes,
             ownership,
             relaxed_units: _,
             attempts: _,
@@ -1867,6 +1887,7 @@ impl Post {
         out.rebuilt_use = rebuilt_use;
         out.surplus = surplus;
         out.existing_use = existing_use;
+        out.token_homes = token_homes;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
         out.ownership_pending = ownership_pending;

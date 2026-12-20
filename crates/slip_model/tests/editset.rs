@@ -1806,6 +1806,35 @@ fn result_v5_verified_by_outcome_and_older_results_keep_their_bytes() {
     );
 }
 
+// §8.5 rows 4 and 5 (WP-294). The by-outcome state carries the
+// not-instantiated label. An unlisted gap or outcome-only entry is
+// still rejected, as is an unvouched token in a strict verified result.
+#[test]
+fn wp294_by_outcome_records_the_not_instantiated_label() {
+    use slip_model::result::{TokenSummary, residue_reasons};
+
+    let mut result = result_v5();
+    result.tokens.tokens.push(TokenSummary {
+        token: 0,
+        read: 1,
+        vouched: 0,
+        covered: 0,
+        not_instantiated: 1,
+        outcome_only: 0,
+        reason: String::new(),
+    });
+    assert!(result.validate().unwrap_err().contains("not vouched or covered"));
+    result.residue[0].reasons = residue_reasons::NOT_INSTANTIATED;
+    result.validate().unwrap();
+    assert_eq!(TransformResult::from_bytes(&result.to_bytes()).unwrap(), result);
+    assert_eq!(TransformResult::from_json(&result.to_json()).unwrap(), result);
+
+    let t = &mut result.tokens.tokens[0];
+    t.outcome_only = 1;
+    t.reason = "no witness".into();
+    assert!(result.validate().unwrap_err().contains("not vouched or covered"));
+}
+
 /// A result with a limit (`spec/edits.md` §8.5, WP-290): version 6, of
 /// state `state`.
 fn result_v6(state: State) -> TransformResult {
