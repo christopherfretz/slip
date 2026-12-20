@@ -36,12 +36,26 @@ fn copied_writer_contributes_counts_and_first_observers() {
     }
 }
 
+fn tagged_writer(piece: Piece) {
+    let (flat, written) = copied_writer(piece.clone());
+    for set in [flat, written] {
+        assert_eq!(set.edits[1].pieces, std::slice::from_ref(&piece));
+    }
+}
+
 #[test]
 fn copied_spelled_writer_keeps_its_landing() {
-    let (flat, written) = copied_writer(Piece::Spelled { key: d(1), text: b"z".to_vec() });
-    for set in [flat, written] {
-        assert!(matches!(&set.edits[1].pieces[..],[Piece::Spelled{key,..}] if *key==d(1)));
-    }
+    tagged_writer(Piece::Spelled { key: d(1), text: b"z".to_vec() });
+}
+
+#[test]
+fn copied_identifier_writer_keeps_its_tag() {
+    tagged_writer(Piece::Identifier { key: Some(d(2)), text: b"z".to_vec() });
+}
+
+#[test]
+fn copied_dependent_writer_keeps_its_landing() {
+    tagged_writer(Piece::Dependent { was: b"a".to_vec(), text: b"z".to_vec() });
 }
 
 #[test]
