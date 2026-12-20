@@ -2965,8 +2965,7 @@ fn wp290_dep_with_our_api_is_a_limit() {
     let ran = run(shape("wp290_dep_cmd_text", false, CMDLINE));
     let line = ran.text.lines().find(|l| l.starts_with("limit open_configuration at ")).unwrap();
     assert!(
-        line.contains(&format!("/dep/dep.h:1:1 in "))
-            && line.contains(&format!("/u2.cpp: {ROWS} (")),
+        line.contains("/dep/dep.h:1:1 in ") && line.contains(&format!("/u2.cpp: {ROWS} (")),
         "{line}"
     );
     // The same shape under a namespace rule: barred, as before WP-290.
