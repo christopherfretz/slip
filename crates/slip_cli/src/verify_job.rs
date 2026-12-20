@@ -36,7 +36,7 @@ use slip_digest::{
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
-use slip_kiln::{Lookups, ParseOptions};
+use slip_kiln::{Lookups, ParseOptions, observer_frontend_runs};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
@@ -212,8 +212,19 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let sums: Vec<GroupSum> =
         pre_digests.map(|d| d.groups.iter().map(Group::sum).collect()).unwrap_or_default();
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
-    let walk = VerifyWalk { store, params, observer, pre, active_openings: &active_openings };
+    let mut work = slip_model::VerifyWork::default();
+    let walk = VerifyWalk {
+        store,
+        params,
+        observer,
+        pre,
+        active_openings: &active_openings,
+        work: &mut work,
+    };
+    let before = observer_frontend_runs();
     let (mut shard, judged) = step_1(store, walk, job.round, detail, diagnostics)?;
+    work.frontend_runs += observer_frontend_runs() - before;
+    slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
@@ -225,6 +236,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     if !params.declared.rules().is_empty() {
         post.ownership = Some(publish_ownership_lists(store, &made, &fixed, published)?);
     }
+    post.counters.append(&mut shard.counters);
     Ok(post.finish(&mut shard, verdict))
 }
 
@@ -236,6 +248,7 @@ struct VerifyWalk<'a> {
     observer: &'a Observer,
     pre: Option<Pre>,
     active_openings: &'a [ExistingOpening],
+    work: &'a mut slip_model::VerifyWork,
 }
 
 struct Judged {
@@ -256,7 +269,11 @@ impl VerifyWalk<'_> {
         let lookups = unit.lookups().ok_or("the front end recorded no lookup log")?;
         let made = std::mem::take(&mut output.made);
         let fixed = std::mem::take(&mut output.fixed);
+        // Kiln runs this callback on its own thread. Count nested calls
+        // here, separately from the worker thread's post loading loop.
+        let before = observer_frontend_runs();
         let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
+        self.work.frontend_runs += observer_frontend_runs() - before;
         Ok(Judged { post, verdict, made, fixed })
     }
 }
@@ -342,8 +359,9 @@ fn compare_live(
     post.differing = g.len() as u64;
 
     // Record the post lookup bindings before doing the pre-image work.
-    let witness =
-        (params.locate > 0).then(|| PostWitness::capture(params, observer, post_inputs, lookups));
+    let witness = (params.locate > 0).then(|| {
+        PostWitness::capture(params.image.command(&observer.command), post_inputs, lookups)
+    });
 
     // Step 4: the pre-image, and R1, G2, R2.
     let ns_used =
@@ -364,7 +382,7 @@ fn compare_live(
     }
     let parsed = pre_image(
         walk.store,
-        &mut false,
+        &mut walk.work.pre_cached,
         observer,
         params,
         &pre,
@@ -463,33 +481,25 @@ fn compare_live(
             wanted,
         );
         (*side.tu() == post.digests.tu
-            && witness
-                .as_ref()
-                .is_some_and(|w| w.matches(params, observer, post_inputs, through.as_ref())))
+            && witness.as_ref().is_some_and(|w| {
+                w.matches(&params.image.command(&observer.command), post_inputs, through.as_ref())
+            }))
         .then_some(side)
     };
     if v.total > 0 && locate_n > 0 {
-        match trace(&keys) {
-            Some(post_side) => {
-                locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
-                locate::fill_one_sided(
-                    &mut one_sided,
-                    locate_n,
-                    pre_side.as_ref(),
-                    Some(&post_side),
-                );
-                (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
-                sides = (pre_side, Some(post_side));
-            }
-            None => {
-                post.by_kind = [0; 8];
-                post.outcome = None;
-                post.not_waived.clear();
-                post.finding_causes.clear();
-                post.operands_one_sided = 0;
-                one_sided.clear();
-                v = unverifiable("post-image: changed during the job", pre.id, rules_id);
-            }
+        if let Some(post_side) = trace(&keys) {
+            locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
+            locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), Some(&post_side));
+            (post.unstable, post.panicked) = locate::unplaced(pre_side.as_ref(), &post_side);
+            sides = (pre_side, Some(post_side));
+        } else {
+            post.by_kind = [0; 8];
+            post.outcome = None;
+            post.not_waived.clear();
+            post.finding_causes.clear();
+            post.operands_one_sided = 0;
+            one_sided.clear();
+            v = unverifiable("post-image: changed during the job", pre.id, rules_id);
         }
     } else if !one_sided.is_empty() && locate_n > 0 {
         let post_keys = locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post);
@@ -809,7 +819,7 @@ type LoopParse = (Vec<usize>, Option<Result<Judged, String>>);
 /// hook (`Image::with_loading_limit`) stops at. In it, after the walk and on
 /// the same input, the checks of §10.2 over the obligations of the overlay
 /// files the unit read, with the declared rules and the walk's read-only
-/// files. The number of parses is in nothing returned.
+/// files. Only the run record counts the loading retries.
 ///
 /// The parse is the observer's own command with the overlay given, Kiln's
 /// written-reference tables when the overlay has obligations, and the
@@ -1005,13 +1015,7 @@ struct PostWitness {
 }
 
 impl PostWitness {
-    fn capture(
-        params: &Params,
-        observer: &Observer,
-        inputs: &[FileRef],
-        lookups: &Lookups,
-    ) -> Self {
-        let command = params.image.command(&observer.command);
+    fn capture(command: Command, inputs: &[FileRef], lookups: &Lookups) -> Self {
         let found =
             negatives::record(negatives::found_places(&command.directory, lookups), inputs).ok();
         let missed = negatives::places(&command.directory, lookups);
@@ -1020,14 +1024,13 @@ impl PostWitness {
 
     fn matches(
         &self,
-        params: &Params,
-        observer: &Observer,
+        command: &Command,
         inputs: &[FileRef],
         through: Option<&Through<'_>>,
     ) -> bool {
         let Some(found) = &self.found else { return false };
         let places = found.places.iter().map(|p| p.path.clone()).collect();
-        if self.command != params.image.command(&observer.command)
+        if &self.command != command
             || negatives::record(places, inputs).as_ref() != Ok(found)
             || self.missed.iter().any(|p| negatives::exists(p))
         {
@@ -1200,137 +1203,127 @@ fn pre_image(
     // L0: the digest's ledger of written names reads the table (`image::parse_with`).
     base.written = true;
     let parse_opts = parse_options_with_edits(&params.declared, base, edits);
-    let parsed = pre_cache::run(store, observer, params, pre, parse_opts, cached,
-            |unit, subject| {
-                (unit.errors() == 0).then(|| {
-                    let tables = relax_on.then(|| RelaxTables::from_unit(unit));
-                    with_input(unit, subject, |input| {
-                        let out = match (tables, post_relax_scope) {
-                            (Some(t), Some(scope)) => {
-                                // Classify every pre-image buffer against the run's ownership so
-                                // G-pat's post-walk `scoped_of_entity` distinguishes owned movers
-                                // from read-only source members (WP-189 FR1 MF1 / WA1). Strict
-                                // digests remain invariant because `rules` is empty and
-                                // `owned_lists` is false.
-                                let classify_path =
-                                    |file| unit.real_path(file).map(subject).unwrap_or_default();
-                                let ro_files = ReadOnlyFiles::new(
-                                    params.declared.files(),
-                                    input.sm,
-                                    &classify_path,
-                                );
-                                let pre_opts =
-                                    Options { read_only: ReadOnly::files(&ro_files), ..options };
-                                digest_relaxed(
-                                    input,
-                                    &pre_opts,
-                                    &[],
-                                    Relax::for_pre(t, scope, edits)
-                                        .with_main(unit.private_main_file()),
-                                )
-                            }
-                            (Some(t), None) => digest_relaxed(
+    let parsed =
+        pre_cache::run(store, observer, params, pre, parse_opts, cached, |unit, subject| {
+            (unit.errors() == 0).then(|| {
+                let tables = relax_on.then(|| RelaxTables::from_unit(unit));
+                with_input(unit, subject, |input| {
+                    let out = match (tables, post_relax_scope) {
+                        (Some(t), Some(scope)) => {
+                            // Classify every pre-image buffer against the run's ownership so
+                            // G-pat's post-walk `scoped_of_entity` distinguishes owned movers
+                            // from read-only source members (WP-189 FR1 MF1 / WA1). Strict
+                            // digests remain invariant because `rules` is empty and
+                            // `owned_lists` is false.
+                            let classify_path =
+                                |file| unit.real_path(file).map(subject).unwrap_or_default();
+                            let ro_files = ReadOnlyFiles::new(
+                                params.declared.files(),
+                                input.sm,
+                                &classify_path,
+                            );
+                            let pre_opts =
+                                Options { read_only: ReadOnly::files(&ro_files), ..options };
+                            digest_relaxed(
                                 input,
-                                &options,
+                                &pre_opts,
                                 &[],
-                                Relax::for_strings(t, RelaxSide::Pre, edits)
-                                    .with_main(unit.private_main_file()),
-                            ),
-                            (None, _) => digest(input, &options),
-                        };
-                        let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
-                        let post_alts =
-                            post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-                        // The context is built for every comparison
-                        // (WP-289): step 3 decides a failed attempt through
-                        // the selection it fed with or without a relaxed
-                        // site kind or a namespace rule. Its string claims
-                        // hold only where relaxed recording is on.
-                        let (pre_held, string_qualified) = if relax_on {
-                            let mut pre_held = check_pre_string_claims(unit, input, edits);
-                            // Without a namespace rule, the pre range too
-                            // is exactly the name (WP-285).
-                            if !has_ns_rule {
-                                let exact = exact_name_claims(unit, input, edits, RelaxSide::Pre);
-                                pre_held.retain(|idx| exact.contains(idx));
-                            }
-                            // A qualified reference's name in a stringized
-                            // argument never holds without a namespace rule:
-                            // count the sites it marks (WP-285).
-                            let string_qualified = if has_ns_rule {
-                                0
-                            } else {
-                                let mut q = qualified_name_claims(unit, input, edits);
-                                q.retain(|id| !pre_held.contains(id));
-                                qualified_string_sites(&out.relaxed, &q)
-                            };
-                            (pre_held, string_qualified)
+                                Relax::for_pre(t, scope, edits).with_main(unit.private_main_file()),
+                            )
+                        }
+                        (Some(t), None) => digest_relaxed(
+                            input,
+                            &options,
+                            &[],
+                            Relax::for_strings(t, RelaxSide::Pre, edits)
+                                .with_main(unit.private_main_file()),
+                        ),
+                        (None, _) => digest(input, &options),
+                    };
+                    let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
+                    let post_alts =
+                        post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+                    // The context is built for every comparison
+                    // (WP-289): step 3 decides a failed attempt through
+                    // the selection it fed with or without a relaxed
+                    // site kind or a namespace rule. Its string claims
+                    // hold only where relaxed recording is on.
+                    let (pre_held, string_qualified) = if relax_on {
+                        let mut pre_held = check_pre_string_claims(unit, input, edits);
+                        // Without a namespace rule, the pre range too
+                        // is exactly the name (WP-285).
+                        if !has_ns_rule {
+                            let exact = exact_name_claims(unit, input, edits, RelaxSide::Pre);
+                            pre_held.retain(|idx| exact.contains(idx));
+                        }
+                        // A qualified reference's name in a stringized
+                        // argument never holds without a namespace rule:
+                        // count the sites it marks (WP-285).
+                        let string_qualified = if has_ns_rule {
+                            0
                         } else {
-                            (HashSet::new(), 0)
+                            let mut q = qualified_name_claims(unit, input, edits);
+                            q.retain(|id| !pre_held.contains(id));
+                            qualified_string_sites(&out.relaxed, &q)
                         };
-                        let claim_holds =
-                            |id: u64| post_held.contains(&id) && pre_held.contains(&id);
-                        let pre_alts =
-                            out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
-                        let rcx = RelaxedContext {
-                            pre: &out.relaxed,
-                            post: post_relaxed,
-                            pre_alternates: pre_alts,
-                            has_namespace_rule: has_ns_rule,
-                            namespace_rule_used,
-                            closed_world: params
-                                .closed_world
-                                .then(|| params.declared.files())
-                                .flatten(),
-                            claim_holds: &claim_holds,
-                            pre_attempts: &out.attempts,
-                            post_attempts,
-                        };
-                        let comparison = compare_groups_full(
-                            &pre_g,
-                            &post_g,
-                            post_alts,
-                            &exemptions,
-                            Some(&rcx),
-                        );
-                        let side = match &comparison {
-                            Ok(c) if locate_n > 0 => {
-                                let mut keys = locate::traced(&c.findings, limit, locate_n);
-                                let kept_one_sided =
-                                    &c.one_sided_derived[..c.one_sided_derived.len().min(limit)];
-                                keys.extend(locate::wanted_one_sided(
-                                    kept_one_sided,
-                                    locate_n,
-                                    OneSidedSide::Pre,
-                                ));
-                                keys.sort_unstable();
-                                keys.dedup();
-                                (!c.findings.is_empty() || !keys.is_empty()).then(|| {
-                                    locate::take(input, &no_rules, None, &[], &[], &[], &[], &keys)
-                                })
-                            }
-                            _ => None,
-                        };
-                        let consequences = match &comparison {
-                            Ok(c) => {
-                                consequence_keys(&c.findings, params.declared.changed(), |k| {
-                                    slip_digest::query::Keys::new(input).derived_from_keys(k)
-                                })
-                            }
-                            Err(_) => Vec::new(),
-                        };
-                        let keys = (
-                            key_facts(&out),
-                            out.nomination_keys,
-                            out.directive_nominees,
-                            string_qualified,
-                            consequences,
-                        );
-                        (out.digests, comparison, side, keys)
-                    })
+                        (pre_held, string_qualified)
+                    } else {
+                        (HashSet::new(), 0)
+                    };
+                    let claim_holds = |id: u64| post_held.contains(&id) && pre_held.contains(&id);
+                    let pre_alts =
+                        out.digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+                    let rcx = RelaxedContext {
+                        pre: &out.relaxed,
+                        post: post_relaxed,
+                        pre_alternates: pre_alts,
+                        has_namespace_rule: has_ns_rule,
+                        namespace_rule_used,
+                        closed_world: params
+                            .closed_world
+                            .then(|| params.declared.files())
+                            .flatten(),
+                        claim_holds: &claim_holds,
+                        pre_attempts: &out.attempts,
+                        post_attempts,
+                    };
+                    let comparison =
+                        compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx));
+                    let side = match &comparison {
+                        Ok(c) if locate_n > 0 => {
+                            let mut keys = locate::traced(&c.findings, limit, locate_n);
+                            let kept_one_sided =
+                                &c.one_sided_derived[..c.one_sided_derived.len().min(limit)];
+                            keys.extend(locate::wanted_one_sided(
+                                kept_one_sided,
+                                locate_n,
+                                OneSidedSide::Pre,
+                            ));
+                            keys.sort_unstable();
+                            keys.dedup();
+                            (!c.findings.is_empty() || !keys.is_empty()).then(|| {
+                                locate::take(input, &no_rules, None, &[], &[], &[], &[], &keys)
+                            })
+                        }
+                        _ => None,
+                    };
+                    let consequences = match &comparison {
+                        Ok(c) => consequence_keys(&c.findings, params.declared.changed(), |k| {
+                            slip_digest::query::Keys::new(input).derived_from_keys(k)
+                        }),
+                        Err(_) => Vec::new(),
+                    };
+                    let keys = (
+                        key_facts(&out),
+                        out.nomination_keys,
+                        out.directive_nominees,
+                        string_qualified,
+                        consequences,
+                    );
+                    (out.digests, comparison, side, keys)
                 })
-            },
-        )?;
+            })
+        })?;
     let (pre_parsed, comparison, pre_side, pre_keys) = match parsed {
         Ok(value) => value,
         Err(reason) => return Ok(Err(reason)),
@@ -1560,7 +1553,7 @@ fn verdict_counters(
 
 impl Post {
     /// Step 1's walk counters include every counter the tier reads.
-    /// The parse's input and token counters join them in `finish`.
+    /// The parse's input and token counters join them before `finish`.
     fn new(output: Output, rules_id: Digest, counted: bool) -> Post {
         let counters = walk_counters(&output);
         let outcome_keys = key_facts(&output);
@@ -1696,7 +1689,6 @@ impl Post {
             finding_causes,
             blame,
         } = self;
-        counters.append(&mut shard.counters);
         counters.extend(verdict_counters(&v, differing, reparsed, &by_kind));
         push_optional_counters(
             &mut counters,
@@ -2965,6 +2957,54 @@ mod tests {
             &Exemptions::from_declared(&Declared::none()),
         );
         assert!(compared(ok, &observer).is_ok());
+    }
+
+    // A second path now selects another previously-read input with the
+    // same bytes. Checking just the set of inputs would miss the switch.
+    #[test]
+    fn g3_rechecks_lookup_routes_misses_and_content() {
+        let root = case_scratch::Scratch::in_test_root_or("wp483-g3", test_target_tmp)
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        let command = Command {
+            directory: root.as_os_str().as_bytes().to_vec(),
+            argv: vec![b"c++".to_vec()],
+            env: Vec::new(),
+        };
+        let inputs = ["a.h", "b.h"].map(|name| {
+            let path = root.join(name);
+            std::fs::write(&path, b"abc").unwrap();
+            FileRef {
+                path: path.into_os_string().into_vec(),
+                size: 3,
+                content: content_digest(b"abc"),
+            }
+        });
+        let alias = root.join("which.h");
+        std::os::unix::fs::symlink("a.h", &alias).unwrap();
+        let lookups = Lookups {
+            found: vec![(".".into(), "which.h".into())],
+            missed: vec![(".".into(), "missing.h".into())],
+            ..Lookups::default()
+        };
+        let w = PostWitness::capture(command.clone(), &inputs, &lookups);
+        let unchanged = || w.matches(&command, &inputs, None);
+        assert!(unchanged());
+        let mut different = command.clone();
+        different.argv.push(b"-DOTHER".to_vec());
+        assert!(!w.matches(&different, &inputs, None));
+        std::fs::write(root.join("missing.h"), b"").unwrap();
+        assert!(!unchanged());
+        std::fs::remove_file(root.join("missing.h")).unwrap();
+        assert!(unchanged());
+        std::fs::write(root.join("b.h"), b"def").unwrap();
+        assert!(!unchanged());
+        std::fs::write(root.join("b.h"), b"abc").unwrap();
+        assert!(unchanged());
+        std::fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink("b.h", &alias).unwrap();
+        assert!(!unchanged());
     }
 
     // §2.1 (WP-164 fix round 1): `still_there` carries non-not-found

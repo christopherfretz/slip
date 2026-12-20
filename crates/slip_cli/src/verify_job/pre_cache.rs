@@ -13,7 +13,13 @@ use super::{Image, Params, Pre, PreParse, Side, negatives, negatives_guards, sti
 /// The order of the input list also identifies the buffer indices in the
 /// snapshot. Use the lookup facts themselves, not the containing shard's
 /// round or its unrelated digest and ownership sections.
-fn key(observer: &Observer, pre: &Pre, tool: Digest, rules: Digest, opts: ParseOptions<'_>) -> Option<Digest> {
+fn key(
+    observer: &Observer,
+    pre: &Pre,
+    tool: Digest,
+    rules: Digest,
+    opts: ParseOptions<'_>,
+) -> Option<Digest> {
     let mut expected = ParseOptions::default();
     expected.written = true;
     expected.lookups = true;
@@ -92,7 +98,9 @@ pub(super) fn run(
         && let Ok(Some(bytes)) = store.read_verify_pre(&id)
         && current(pre)
         && let Some(parsed) = slip_kiln::with_verify_snapshot(
-            observer, pre.shard.inputs.as_deref().unwrap_or_default(), &bytes,
+            observer,
+            pre.shard.inputs.as_deref().unwrap_or_default(),
+            &bytes,
             |unit| walk(unit, &<[u8]>::to_vec),
         )
     {
@@ -100,7 +108,12 @@ pub(super) fn run(
         return Ok(Ok(parsed.ok_or("the saved pre-image walk did not run")??));
     }
     let (shard, ran) = params.image.parse_unit(
-        observer, Side::Pre, Phase::Map, params.pre, opts, None,
+        observer,
+        Side::Pre,
+        Phase::Map,
+        params.pre,
+        opts,
+        None,
         |unit, subject| (walk(unit, subject), key.and_then(|_| capture(unit, observer, pre))),
     )?;
     let (ran, bytes) = ran.unwrap_or_default();
@@ -108,7 +121,8 @@ pub(super) fn run(
     if shard.outcome.status != Status::Ok {
         return Ok(Err(format!(
             "pre-image: no longer parses ({}): {}",
-            shard.outcome.status.name(), shard.outcome.message
+            shard.outcome.status.name(),
+            shard.outcome.message
         )));
     }
     let parsed = parsed.ok_or("the pre-image parsed without error and the walk did not run")?;
@@ -116,7 +130,10 @@ pub(super) fn run(
         shard.inputs.as_deref().unwrap_or_default(),
         pre.shard.inputs.as_deref().unwrap_or_default(),
     ) {
-        return Ok(Err(format!("pre-image: {} changed since the map phase", super::show_path(path))));
+        return Ok(Err(format!(
+            "pre-image: {} changed since the map phase",
+            super::show_path(path)
+        )));
     }
     if let (Some(id), Some(snapshot)) = (key, bytes) {
         // A full disk or a read-only store loses the optimisation alone.
