@@ -1,0 +1,4 @@
+declare ok
+states mismatch
+finding changed client::g()
+finding added client::<shadow template <class> int acme::f(type-parameter-0-0)>

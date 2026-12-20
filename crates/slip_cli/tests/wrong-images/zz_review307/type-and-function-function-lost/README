@@ -1,0 +1,1 @@
+Review probe (review-307): type-and-function-function-lost. clang++-19 -std=c++20: pre and post both compile.

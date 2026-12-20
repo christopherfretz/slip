@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+existing template <class> int acme::f(type-parameter-0-0)

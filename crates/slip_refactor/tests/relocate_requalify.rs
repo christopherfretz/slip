@@ -7658,3 +7658,6 @@ fn wp469_a_macro_body_using_declarator_keeps_its_key() {
     assert_eq!(c.tiers & 4, 4, "{c:?}\n{d}");
     assert_eq!(c.anchor_keyed, Some(true), "{c:?}\n{d}");
 }
+
+#[path = "relocate_requalify/zz_review307.rs"]
+mod zz_review307;
