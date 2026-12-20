@@ -2966,10 +2966,12 @@ observer is never strict.
 observer's section 49 (`ByOutcome`) under the cause `declared_site`,
 one entry per site with its place as the kind (`<path>:<line>:<column>`
 of the pre-image, 1-based, by bytes) and the keys it accepted; the
-patterns are its `templates` (by display name). `check` and `rename`
-print them as `waived declared_site <path>:<line>:<column> <keys>` and
-`template <keys> <name>` under the observer's `verified_by_outcome`
-line, and §7.4 lists the observer with the reason `declared_site { n }`.
+patterns are its `templates` (by display name). The run's text (§7.1,
+`slip verify`) prints them as `waived declared_site
+<path>:<line>:<column> <keys>` and `template <keys> <name>` under the
+observer's `verified_by_outcome` line, and §7.4 lists the observer with
+the reason `declared_site { n }` (the JSON report of `verify`, `check`
+and `rename`).
 The counters are `verify.sites.accepted` and
 `verify.sites.refused.<reason>` (§7.2). The tier of §4 step 5 runs over
 the other findings: an observer with another finding the tier refuses

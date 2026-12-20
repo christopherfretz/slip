@@ -1440,8 +1440,20 @@ const PARALLEL_USE: &str = "int ua() {\n  int x[6] = {};\n  \
 #[test]
 fn wp291_the_reduced_parallel_shape_is_accepted_by_outcome_with_its_site() {
     let t = site_tree("wp291-parallel", "c++17", PARALLEL, PARALLEL_USE);
+    let pre = std::fs::read(t.path("src/lib.h")).unwrap();
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:46", 1)], "lib::each");
+    // The run applied the accepted edits (the result is
+    // `verified_by_outcome`).
+    let applied = s.apply.as_ref().expect("applied");
+    assert_eq!(applied.code(), Some(0), "{applied:?}");
+    assert_ne!(std::fs::read(t.path("src/lib.h")).unwrap(), pre);
+    // §7.4: the JSON report lists the observer with `declared_site`.
+    std::fs::write(t.path("src/lib.h"), &pre).unwrap();
+    let out = check_again(&t, &s, &["--report", "r.json"]);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let report = std::fs::read_to_string(t.path("r.json")).unwrap();
+    assert!(report.contains("\"declared_site\""), "{report}");
 }
 
 /// WP-291, wrong twin w1 (mutants "widen the hole by one node" and "read
@@ -1626,8 +1638,12 @@ fn wp291_w9_a_derived_unit_that_differs_outside_the_tree_is_refused() {
 #[test]
 fn wp291_w8_a_declared_place_shifted_by_one_token_is_refused() {
     let t = site_tree("wp291-w8", "c++17", PARALLEL, PARALLEL_USE);
+    let pre = std::fs::read(t.path("src/lib.h")).unwrap();
     let s = site_run(&t, &example("swap_arguments.cpp"));
     assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:46", 1)], "lib::each");
+    // The run applied the accepted edits; the check below is of the
+    // pre-image again.
+    std::fs::write(t.path("src/lib.h"), &pre).unwrap();
     let mut set = s.set.clone();
     assert!(!set.changed.is_empty(), "{set:?}");
     for c in &mut set.changed {
@@ -1644,6 +1660,10 @@ fn wp291_w8_a_declared_place_shifted_by_one_token_is_refused() {
     );
     assert!(check.has_line("state not_verified"), "{check:?}");
     assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
+    // Two verify shards now: the first check's (accepted) and this one's.
+    let mut accepted = verify_counters(&t, "verify.sites.accepted");
+    accepted.sort_unstable();
+    assert_eq!(accepted, [0, 1]);
 }
 
 /// `08` §9.2 `alignment-dependent-place-unaligned` (review 4's
