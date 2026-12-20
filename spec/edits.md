@@ -2979,7 +2979,10 @@ cases (`m4_settle_after_insertion_at_copy_lo`,
 `settle_to_flat(ES, pass)` means `flatten(F(0), ES, pass)` with the empty
 flat set of that plan, transform and scheme. A raw base is first lifted by
 the same operation. An already-flat next argument is an internal consistency
-error (`Invalid`), since the history cannot serve as a new pass.
+error (`Invalid`), since the history cannot serve as a new pass
+(`m4_flat_cannot_be_a_next_pass`). R6 alone also admits a mathematical
+empty step, an accepted argument with no files, edits or other rows.
+This gives composition a unit without admitting an empty one-pass EDTS.
 
 **One representation decision per destination (R2b, R3).** Settle each
 destination with its token bindings. Write out a root from settled bytes
@@ -3019,7 +3022,9 @@ nodes that replaced its bytes. Remove that member from the live fold even
 if the same cluster consumes neighbouring original bytes. An overwritten
 nonempty pre range, including a pure deletion, remains live. A cancelled
 row has no footprint, landing or live insertion count, joins no cluster and
-travels unchanged through later passes except for file numbering. These
+travels unchanged through later passes except for file numbering. An
+insertion with an empty expansion and no output span is also cancelled
+(`empty_insert_expansion_does_not_lose_an_origin`). These
 rules are also checked by `m4_overwriting_a_move_keeps_nested_and_root_provenance`
 and `m4_cancelled_insertion_keeps_both_passes_and_rungs`.
 
@@ -3081,7 +3086,9 @@ composition:
 root span of its overlay, by file and equal pre range. All edits are
 roots and all copies read raw `T(0)` bytes without carrying an edit or
 insertion. Merge touching edits that both write nothing, as well as the
-zero-width adjacencies above. The N oracle compares the root spans built
+zero-width adjacencies above. The flat validator rejects each of those violations
+(`m4_flat_rejects_nested_edits`, `m4_flat_rejects_carrying_copies`,
+`m4_flat_rejects_touching_deletions`). The N oracle compares the root spans built
 by apply with the live edit ranges and checks the flat layout.
 
 **Footprints and segments (R1).** For a row `R` of `F`, its pre range
@@ -3115,9 +3122,12 @@ this fold for every output row, including the cancelled folds above.
 
 **Set records (R5).** The following table is exhaustive. Project only
 the incoming pass's places through the range and point rule above
-(`to_t0`), including refusal references `other` and `other_insert`.
-A place inside wholly inserted text can collapse to its original
-anchor (L4). Existing records stay in original coordinates. Copies
+(`to_t0`), including refusal references `other`. An `other_insert` requires
+`with_group`, which cannot be admitted. A place inside wholly inserted
+text can collapse to its original anchor (L4). Only flat sets allow a
+point `changed` claim. It preserves the record with `in_force = false`
+and grants no permission to the judge or Declared. Existing records stay
+in original coordinates. Copies
 do not duplicate placed records at destinations. The R5 oracle maps
 the pass positions independently by applying the base, compares each
 kind below and validates the complete result.

@@ -1,0 +1,101 @@
+//! Normal form, domain of composition and the L3 permission limit (§8.7).
+use super::*;
+
+#[test]
+fn m4_materialized_destination_loses_only_permission() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"old bb cc\n")]);
+    let first = make_set(
+        1,
+        vec![t0.file_ref(b"/a")],
+        vec![make_edit(
+            0,
+            0,
+            3,
+            vec![Piece::Dependent { text: b"ren".to_vec(), was: b"old".to_vec() }],
+        )],
+        vec![],
+    );
+    let base = settle_to_flat(&first, 1, &t0).unwrap();
+    for inline in [false, true] {
+        // The copy of "ren bb" carries an insertion bound to bb only in
+        // the second run. Both copies contain the same dependent token.
+        let insert = make_insert(
+            0,
+            4,
+            Side::Before,
+            0,
+            TokenRange { lo: 4, hi: 6 },
+            vec![Piece::Literal(b"ns::".to_vec())],
+        );
+        let next = make_set(
+            2,
+            post_file_refs(&base, &t0).unwrap(),
+            vec![make_edit(0, 7, 9, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 6 })])],
+            if inline { vec![insert] } else { vec![] },
+        );
+        let flat = flatten(&base, &next, 2, &t0).unwrap();
+        assert_i4(&base, &next, &flat, &t0).unwrap();
+        let image = apply_map(&flat, &t0);
+        let bytes = &image[b"/a".as_slice()];
+        assert_eq!(bytes.windows(3).filter(|s| *s == b"ren").count(), 2);
+        let tokens = dependent_landings(&flat).unwrap();
+        let sites: Vec<_> = tokens
+            .iter()
+            .map(|t| {
+                assert_eq!(t.was, b"old");
+                assert_eq!(&bytes[t.lo as usize..t.hi as usize], b"ren");
+                (t.lo, t.hi)
+            })
+            .collect();
+        // A materialized destination loses its permission. This never
+        // grants a different range permission or changes the source.
+        assert_eq!(sites, if inline { vec![(0, 3)] } else { vec![(0, 3), (7, 10)] });
+    }
+}
+
+#[test]
+fn m4_flat_rejects_nested_edits() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abcdef")]);
+    let nested = vec![
+        make_edit(0, 0, 5, vec![Piece::Copy(Place { file: 0, lo: 1, hi: 4 })]),
+        make_edit(0, 2, 3, vec![Piece::Literal(b"C".to_vec())]),
+    ];
+    let raw = make_set(1, vec![t0.file_ref(b"/a")], nested.clone(), vec![]);
+    raw.validate().unwrap();
+    assert!(make_flat_set(1, vec![t0.file_ref(b"/a")], nested).validate().is_err());
+}
+
+#[test]
+fn m4_flat_rejects_carrying_copies() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abcdef")]);
+    let copy = make_edit(0, 4, 5, vec![Piece::Copy(Place { file: 0, lo: 1, hi: 3 })]);
+    for (lo, hi, ok) in [(1, 2, false), (1, 1, false), (3, 3, true), (3, 4, true)] {
+        let set = make_flat_set(
+            1,
+            vec![t0.file_ref(b"/a")],
+            vec![copy.clone(), make_edit(0, lo, hi, vec![Piece::Literal(b"X".to_vec())])],
+        );
+        assert_eq!(set.validate().is_ok(), ok, "{lo}..{hi}");
+    }
+}
+
+#[test]
+fn m4_flat_rejects_touching_deletions() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abcdef")]);
+    let rows = vec![make_edit(0, 1, 2, vec![]), make_edit(0, 2, 4, vec![])];
+    let raw = make_set(1, vec![t0.file_ref(b"/a")], rows.clone(), vec![]);
+    raw.validate().unwrap();
+    assert!(make_flat_set(1, vec![t0.file_ref(b"/a")], rows).validate().is_err());
+}
+
+#[test]
+fn m4_flat_cannot_be_a_next_pass() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abcdef")]);
+    let base = make_flat_set(1, vec![t0.file_ref(b"/a")], vec![make_edit(0, 1, 2, vec![])]);
+    let next =
+        make_flat_set(2, post_file_refs(&base, &t0).unwrap(), vec![make_edit(0, 2, 3, vec![])]);
+    base.validate().unwrap();
+    next.validate().unwrap();
+    assert!(matches!(settle_to_flat(&base, 2, &t0), Err(slip_apply::ApplyError::Invalid(_))));
+    assert!(matches!(flatten(&base, &next, 2, &t0), Err(slip_apply::ApplyError::Invalid(_))));
+}
