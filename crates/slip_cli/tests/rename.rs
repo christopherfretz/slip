@@ -2455,6 +2455,88 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
     assert_eq!(t.read("src/a.cpp"), "#include \"h.h\"\nint renamed(int x) { return x + 1; }\n");
 }
 
+/// WP-290 (`spec/verify.md` §9.3): the dependency header of the stated
+/// limit, end to end. Read-only `dep/dep.h` calls owned `owned::f` under
+/// `#ifdef DEP_WITH_OUR_API`; `b.cpp`'s command line defines and then
+/// undefines the macro, so the walk holds `kiln/skipped-include-rows` for
+/// the group. `slip rename --write` renames `owned::f`, the run is
+/// verified, and the limit line names the opener `dep/dep.h:1:1` and
+/// `b.cpp`; `slip apply` of the stored result prints the same line.
+/// Without the command line no input reads the macro: no cause and no
+/// limit line (limit (iii) of §2.1).
+#[test]
+fn wp290_rename_dep_with_our_api_prints_the_limit() {
+    for flags in ["-DDEP_WITH_OUR_API -UDEP_WITH_OUR_API", ""] {
+        let name = if flags.is_empty() { "wp290-dep-api-plain" } else { "wp290-dep-api-cmd" };
+        let t = Tree::new(name);
+        t.write("src/owned/api.h", "#pragma once\nnamespace owned { int f(int); }\n");
+        t.write("src/a.cpp", "#include \"owned/api.h\"\nint owned::f(int x) { return x + 1; }\n");
+        t.write(
+            "src/dep/dep.h",
+            "#ifdef DEP_WITH_OUR_API\n#include \"../owned/api.h\"\n\
+             inline int g() { return owned::f(1); }\n#endif\nint dep_other();\n",
+        );
+        t.write("src/b.cpp", "#include \"dep/dep.h\"\nint user() { return dep_other(); }\n");
+        let dir = t.root.to_str().unwrap().to_owned();
+        let items: Vec<String> = [("src/a.cpp", ""), ("src/b.cpp", flags)]
+            .iter()
+            .map(|(u, f)| {
+                format!(
+                    "{{\"directory\": \"{dir}\", \"file\": \"{u}\", \"command\": \"clang++ \
+                     -std=c++17 {f} -c {u}\"}}"
+                )
+            })
+            .collect();
+        t.write("cdb.json", &format!("[\n{}\n]\n", items.join(",\n")));
+        let plan = t.plan("store");
+        let out = t.slip(&[
+            "rename",
+            "--plan",
+            &plan,
+            "--from",
+            "owned::f",
+            "--to",
+            "renamed",
+            "--owned",
+            "src",
+            "--readonly",
+            "src/dep",
+            "--store",
+            "store",
+            "-j",
+            "2",
+            "--write",
+        ]);
+        assert_eq!(out.code(), Some(0), "{out:?}");
+        assert_eq!(last_state(&out), Some("verified"), "{out:?}");
+        assert!(!out.stdout.contains("ownership pending"), "{}", out.stdout);
+        assert_eq!(
+            t.read("src/a.cpp"),
+            "#include \"owned/api.h\"\nint owned::renamed(int x) { return x + 1; }\n"
+        );
+        assert!(t.read("src/dep/dep.h").contains("owned::f(1)"), "the dependency is not edited");
+        let app = t.slip(&[
+            "apply",
+            "--result",
+            &out.id("result"),
+            "--patch",
+            "p.patch",
+            "--store",
+            "store",
+        ]);
+        if flags.is_empty() {
+            assert!(!out.stdout.contains("limit open_configuration"), "{}", out.stdout);
+            assert!(!app.stdout.contains("limit open_configuration"), "{}", app.stdout);
+        } else {
+            let limit = wp290_limit_line(&out.stdout, "kiln/skipped-include-rows", "src/b.cpp");
+            assert_eq!(
+                wp290_limit_line(&app.stdout, "kiln/skipped-include-rows", "src/b.cpp"),
+                limit
+            );
+        }
+    }
+}
+
 /// WP-290: `slip apply` names `ownership pending <n>` as a cause only under
 /// a namespace rule (`spec/edits.md` §10.5). The witness of
 /// [`wp180_sf_e3_and_ne2_rename_witness_pending_names_cause`] with `a.cpp`'s

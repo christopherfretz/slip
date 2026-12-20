@@ -1631,8 +1631,8 @@ fn result_v3() -> TransformResult {
     x
 }
 
-// spec/edits.md §8.5 (WP-111, WP-154, WP-284): `RSLT` reads versions 2
-// to 5; version 1 and version 6 are refused, from bytes (`UnsupportedVersion` at
+// spec/edits.md §8.5 (WP-111, WP-154, WP-284, WP-290): `RSLT` reads versions 2
+// to 6; version 1 and version 7 are refused, from bytes (`UnsupportedVersion` at
 // the version field) and from JSON (at `version`).
 #[test]
 fn result_version_1_is_refused() {
@@ -1640,7 +1640,7 @@ fn result_version_1_is_refused() {
     assert_eq!(&bytes[12..16], &[2, 0, 0, 0]);
     TransformResult::from_bytes(&bytes).unwrap();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 6] {
+    for v in [1u32, 7] {
         let mut w = Writer::new(*b"RSLT", v);
         w.section(1, payload);
         let old = w.finish();
@@ -1650,7 +1650,7 @@ fn result_version_1_is_refused() {
             "{v}"
         );
     }
-    for v in [1i128, 6] {
+    for v in [1i128, 7] {
         let mut j = small_result().to_json();
         set(&mut j, &["version"], Value::Int(v));
         let e = TransformResult::from_json(&j).unwrap_err();
@@ -1822,8 +1822,16 @@ fn result_v6(state: State) -> TransformResult {
         column: line,
     };
     x.limits = vec![
-        Limit { kind: LimitKind::OpenConfiguration, observer: d(0x31), pending: pending("/s/dep/dep.h", 1) },
-        Limit { kind: LimitKind::OpenConfiguration, observer: d(0x32), pending: pending("/s/dep/other.h", 0) },
+        Limit {
+            kind: LimitKind::OpenConfiguration,
+            observer: d(0x31),
+            pending: pending("/s/dep/dep.h", 1),
+        },
+        Limit {
+            kind: LimitKind::OpenConfiguration,
+            observer: d(0x32),
+            pending: pending("/s/dep/other.h", 0),
+        },
     ];
     x
 }
@@ -1875,7 +1883,11 @@ fn result_v6_limits_and_older_results_keep_their_bytes() {
         "sections.result.limits[1]",
         "limits are not strictly ascending by kind and observer",
     );
-    bad(|y| y.limits[0].pending.causes.clear(), "sections.result.limits[0]", "a limit with no cause");
+    bad(
+        |y| y.limits[0].pending.causes.clear(),
+        "sections.result.limits[0]",
+        "a limit with no cause",
+    );
     bad(
         |y| y.limits[1].pending.causes[1] = String::new(),
         "sections.result.limits[1].causes[1]",
@@ -1903,7 +1915,10 @@ fn result_v6_limits_and_older_results_keep_their_bytes() {
     );
     let mut refused = result_in(State::Refused);
     refused.limits = result_v6(State::Verified).limits;
-    assert_eq!(rejected(&refused, "sections.result.limits[0]"), "a result without a verdict has a limit");
+    assert_eq!(
+        rejected(&refused, "sections.result.limits[0]"),
+        "a result without a verdict has a limit"
+    );
 
     // A limit cannot be written below version 6, and a version 6
     // container has one.

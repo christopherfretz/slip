@@ -1644,10 +1644,6 @@ fn s9_3_wp290_policy_is_the_declarations() {
         assert_eq!(r.verdict(), want, "{rules:?}");
         let (c, _) = outcome_result(&s, &r, false, &[]);
         assert_eq!(c.limits.len(), usize::from(!blocks), "{rules:?}");
-        assert_eq!(
-            c.state,
-            if blocks { State::NotVerified } else { State::Verified },
-            "{rules:?}"
-        );
+        assert_eq!(c.state, if blocks { State::NotVerified } else { State::Verified }, "{rules:?}");
     }
 }

@@ -5249,11 +5249,7 @@ fn short(d: &Digest) -> String {
 /// Where a section 44 opener is: `<file>:<line>:<column>`, or the file
 /// alone when the record gave it no line (§9.4).
 fn opener_at(p: &slip_model::ownership::Pending) -> String {
-    if p.line == 0 {
-        path(&p.file)
-    } else {
-        format!("{}:{}:{}", path(&p.file), p.line, p.column)
-    }
+    if p.line == 0 { path(&p.file) } else { format!("{}:{}:{}", path(&p.file), p.line, p.column) }
 }
 
 /// The line of one `open_configuration` limit (§9.4, WP-290), for the
