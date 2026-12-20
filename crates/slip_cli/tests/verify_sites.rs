@@ -100,9 +100,9 @@ fn post_sides(input: &Input<'_>, tokens: Tokens<'_>, pre: &PreSites, sites: &Sit
         })
         .collect();
     let back = |_: &[u8], p: u32| p;
-    let sides = site_sides(input, tokens, &keys, &sites.post, Some((&back, &bases)));
+    let found = site_sides(input, tokens, &keys, &sites.post, Some((&back, &bases)));
     let places = sites.post.iter().map(|s| site_place(input, tokens, s)).collect();
-    (sides, places)
+    (found, places)
 }
 
 const LAMBDA: &str = "int foo(int a, int b);\nint bar(int a, int b);\n\

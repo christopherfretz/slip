@@ -1585,8 +1585,8 @@ fn wp291_w7_a_partial_specialisation_without_the_site_is_refused() {
     let lib = "int lt(int a, int b);\n\
                template <class T> struct box { int get() { return foo(1, 2); } };\n\
                template <class T> struct box<T *> { int get() { return lt(3, 4); } };\n";
-    let a = "int ua() { return lib::box<int>().get() + lib::box<int *>().get(); }\n";
-    let t = site_tree("wp291-w7", "c++17", lib, a);
+    let user = "int ua() { return lib::box<int>().get() + lib::box<int *>().get(); }\n";
+    let t = site_tree("wp291-w7", "c++17", lib, user);
     let x = site_transform(
         &t,
         "w7",
