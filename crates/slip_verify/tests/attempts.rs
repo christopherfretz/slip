@@ -1112,3 +1112,32 @@ fn wp299_without_the_relaxed_context_nothing_is_listed() {
     assert_indeterminate_kept(&c);
     assert!(c.indeterminate_attempts.is_empty(), "{:?}", c.indeterminate_attempts);
 }
+
+/// WP-299: step 2r can have a context even without a namespace rule.
+/// The equal holder and complete feed alone must not qualify the key for R4.
+#[test]
+fn wp299_no_namespace_rule_not_listed() {
+    let declared = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre = group(GroupClass::Derived, b"a.cpp", vec![indeterminate_attempt(ATTEMPT, 2)]);
+    let post = group(GroupClass::Derived, b"a.cpp", vec![]);
+    let cx = RelaxedContext {
+        pre: &[],
+        post: &[],
+        pre_alternates: &[],
+        has_namespace_rule: false,
+        namespace_rule_used: false,
+        closed_world: None,
+        claim_holds: &|_| false,
+        pre_attempts: &[feed(ATTEMPT, 2, Ok(vec![CALLER]))],
+        post_attempts: &[],
+    };
+    let c = compare_groups_relaxed(
+        &[&declared, &pre],
+        &[&declared, &post],
+        &Exemptions::none(),
+        Some(&cx),
+    )
+    .expect("comparison");
+    assert_indeterminate_kept(&c);
+    assert!(c.indeterminate_attempts.is_empty(), "{:?}", c.indeterminate_attempts);
+}
