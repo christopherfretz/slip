@@ -1143,6 +1143,8 @@ mod tests {
             assert_eq!(checked.sites[bad as usize], SiteAnswer::Refuted);
             assert_eq!(checked.sites[1 - bad as usize], SiteAnswer::Confirmed);
             assert!(checked.run_wide_failure);
+            assert_eq!(report.migration_base_readers(), BTreeSet::from([reader]));
+            assert_eq!(report.migration_refuted_bindings()[&bad][&reader], Digest([42; 32]));
         }
     }
 

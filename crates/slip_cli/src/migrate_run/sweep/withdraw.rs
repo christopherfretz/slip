@@ -10,6 +10,7 @@ pub(super) struct Withdrawal {
     pub(super) entities: BTreeSet<Digest>,
     pub(super) rechecks: Vec<u64>,
     events: Vec<Value>,
+    pub(super) retired: BTreeMap<Site, BTreeSet<Digest>>,
 }
 
 fn path(at: &Site) -> &[u8] {
@@ -66,6 +67,39 @@ impl Withdrawal {
 pub(super) struct Refuted {
     pub(super) keys: BTreeSet<Digest>,
     pub(super) readers: BTreeSet<Digest>,
+    pub(super) base: BTreeMap<Site, BTreeSet<Digest>>,
+}
+
+impl Refuted {
+    /// Only a failed answer to this reader's exact slot names its target.
+    /// A different reading at the same location is independent evidence.
+    pub(super) fn observe(
+        &mut self,
+        at: &Site,
+        candidate: &slip_verify::run::migration::CandidateSite,
+        bindings: &BTreeMap<u64, BTreeMap<Digest, Digest>>,
+        base_readers: &BTreeSet<Digest>,
+        at_zero: bool,
+    ) {
+        use slip_verify::run::migration::{CandidateReading, SlotUse};
+        let (Some(slots), Some(readings)) = (&candidate.ordinary, &candidate.readers) else {
+            return;
+        };
+        for (&id, reading) in readings {
+            let CandidateReading::Slot(index) = *reading else { continue };
+            let Some(&key) = bindings.get(&(index as u64)).and_then(|found| found.get(&id)) else {
+                continue;
+            };
+            self.readers.insert(id);
+            self.keys.insert(key);
+            if at_zero
+                && base_readers.contains(&id)
+                && slots.indices.get(&index) == Some(&SlotUse::CandidateOnly)
+            {
+                self.base.entry(at.clone()).or_default().insert(id);
+            }
+        }
+    }
 }
 
 impl Projection {
@@ -137,7 +171,32 @@ impl Projection {
                 return true;
             }
         }
-        false
+        // A frozen reader with the exact original inputs has no candidate
+        // left to try. Retire only its failed candidate-only reading, once.
+        // Rebuild the overlay and judge all unconditional claims again.
+        let mut retired = BTreeSet::new();
+        for (at, readers) in slots.base {
+            for reader in readers {
+                if self.withdrawal.readers.contains_key(&reader)
+                    && self.withdrawal.retired.entry(at.clone()).or_default().insert(reader)
+                {
+                    retired.insert(reader);
+                }
+            }
+        }
+        if retired.is_empty() {
+            return false;
+        }
+        self.withdrawal.events.push(json_obj(vec![
+            ("verify_round", json_u64(verdict.verify_round)),
+            ("rejected_readers", ids(verdict.rejected.keys().copied())),
+            ("readers", ids(retired.into_iter())),
+            ("entities", Value::Array(Vec::new())),
+            ("writes", json_u64(0)),
+            ("files", Value::Array(Vec::new())),
+            ("base_only", Value::Bool(true)),
+        ]));
+        true
     }
 
     fn remove_writes(
@@ -217,6 +276,7 @@ impl Projection {
         }
         self.withdrawal.events.push(json_obj(vec![
             ("verify_round", json_u64(verdict.verify_round)),
+            ("rejected_readers", ids(verdict.rejected.keys().copied())),
             (
                 "readers",
                 ids(files.values().flatten().copied().collect::<BTreeSet<_>>().into_iter()),
@@ -242,6 +302,69 @@ impl Projection {
 mod tests {
     use super::*;
     use slip_reduce::ladder::{Piece, Proposal, Rung};
+
+    #[test]
+    fn wp463_refuted_unedited_slot_with_no_rejected_reader_withdraws_then_freezes() {
+        let [target, other, survivor, reader] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+        let at = site(b"/a", 1, 2);
+        let local = site(b"/a", 3, 4);
+        let unrelated = site(b"/b", 1, 2);
+        let slot = site(b"/a", 5, 6);
+        let mut pass = Sweep::default();
+        pass.proposals.observe(slot.clone(), &[], Reason::None);
+        for (site, key) in [(&at, target), (&local, other), (&unrelated, survivor)] {
+            pass.proposals.add(Proposal {
+                site: site.clone(),
+                rungs: vec![(0, Rung::replace(vec![Piece::Literal(b"x".to_vec())]))],
+                subjects: vec![key],
+                unit: vec![],
+            });
+        }
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
+        assert_eq!(p.ladders.sites[&slot].number(), 0);
+        let mut table = Physical::default();
+        let path = b"/a".to_vec();
+        table.declarations.insert(path.clone(), BTreeSet::from([target, other]));
+        let tracks = [UnitTrack {
+            observer: reader,
+            main_path: path.clone(),
+            round0_status: Status::Ok,
+            inputs: BTreeSet::from([path]),
+            refusal_reasons: BTreeSet::new(),
+            proposed_edits_last_round: false,
+            survey_indeterminate: BTreeMap::new(),
+            paired_routes: 0,
+            udir_witness: BTreeMap::new(),
+            rounds: vec![],
+        }];
+        let movers = BTreeSet::from([target, other, survivor]);
+        let verdict = publication::Verdict::default();
+        let refuted = || Refuted {
+            keys: BTreeSet::from([target]),
+            readers: BTreeSet::from([reader]),
+            ..Refuted::default()
+        };
+        assert!(p.withdraw(&tracks, &verdict, &table, &movers, 1, refuted()));
+        assert!(p.withdrawal.readers.is_empty());
+        assert_eq!(p.withdrawal.entities, BTreeSet::from([target]));
+        assert_eq!(p.ladders.sites[&at].number(), 0);
+        assert_eq!(p.ladders.sites[&local].number(), 1);
+        // A further refutation of the already staying binding has no live key.
+        assert!(p.withdraw(&tracks, &verdict, &table, &movers, 1, refuted()));
+        assert!(p.withdrawal.readers.contains_key(&reader));
+        assert_eq!(p.withdrawal.entities, BTreeSet::from([target, other]));
+        assert_eq!(p.ladders.sites[&local].number(), 0);
+        assert_eq!(p.ladders.sites[&unrelated].number(), 1);
+        assert!(!p.withdraw(&tracks, &verdict, &table, &movers, 1, refuted()));
+        let base = || Refuted {
+            base: BTreeMap::from([(slot.clone(), BTreeSet::from([reader]))]),
+            ..refuted()
+        };
+        assert!(p.withdraw(&tracks, &verdict, &table, &movers, 1, base()));
+        assert!(p.withdrawal.retired[&slot].contains(&reader));
+        assert!(!p.withdraw(&tracks, &verdict, &table, &movers, 1, base()));
+        assert_eq!(p.ladders.sites[&unrelated].number(), 1);
+    }
 
     #[test]
     fn wp463_withdrawing_a_dependent_undoes_its_primary_in_another_file() {
