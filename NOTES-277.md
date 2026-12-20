@@ -390,18 +390,168 @@ not_forced class.
   `m4_identifier_using_overlay_verifies_every_landing` ("no image") and
   `s2_linkage_defined_provider_in_closed_world_moves_both_and_links` fail;
   with it, both pass.
-- In progress: (5). The closure run's r5 stop is one `contested` site with
-  pins=0, the type-id of an explicit conversion-function call
-  `return operator ArrayRef<EltTy>();` in a member template of a moved
-  class template. Local fixture inv5 reproduces it in both forced and
-  unforced runs (`pin_none` in round 1, nothing published). The refusal is
-  not `outcome::site`'s contested. It is `set.rs` `geometry`: a live
-  edit whose span lies in a blocking (kept/unresolved) range is rejected
-  `contested`, and that rejection carries no pins. Next: name the
-  blocking range, then the general rule (the refused piece steps back,
-  the rest publishes and is judged).
-- Left: (5) code, tests and call-site mutants; (6) lines; full suites
-  again; push; freeze; report.
+- Done: (5) code (step back) and (6) code (contested and the
+  judge-decidable kept classes forced), pushed as WIP. Fixtures: see "(5)"
+  and "(6)" below.
+- In progress: the (5)/(6) permanent tests (wp277_forced.rs:
+  `wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes`,
+  `wp277_a_contested_site_is_forced_and_judged`; slip_reduce outcome.rs
+  unit test `wp277_the_classes_forcing_keeps_are_the_judge_decidable_ones`),
+  the call-site mutants, and the (6) round-2 analysis (hub queries 1 to 4).
+- Left: full suites; push; freeze; report.
+
+### (5) a refusal with no pin candidate steps back
+
+- The closure run's r5 stop: one `contested` site, pins=0, the type name
+  inside `return operator ArrayRef<EltTy>();` in a member template of a
+  moved class template (TinyPtrVector.h:159), with `ArrayRef` staying.
+  Local fixture inv5 reproduces it (`pin_none` in round 1, nothing
+  published). It is `set.rs` `geometry`, not `outcome::site`: the inner
+  edit lies in the conversion-function-id the observers keep (blocking),
+  and that rejection has no pins.
+- Rule (general): `Rung::Back` (3) on the force ladder. When a forced run
+  would stop `pin_none`, every pin-none refusal site
+  (`RefusalPins::pin_none_sites`) goes to `Back`, and the run continues
+  (a gate round). At `Back`, `outcome::site`/`insert_site` turn any live or
+  rejected outcome into `Kept` (no edits), and the site's observers keep.
+  The site's subject is remembered (`back_subjects`). If a reader's error 0
+  then falls on a stepped-back site and the ordinary repair finds no edit
+  there, the gate pins that subject (cause `stepped_back`).
+- Reported: round file `forced.stepped_back` (class, path, lo, hi);
+  summary `forced.stepped_back` (class -> sites);
+  `refutation_pins.stepped_back`; `refusals_by_rung` `stepped_back`;
+  publication `blamed_from: stepped_back`.
+- inv5 forced: r1 contested forced and refuted (below), r2
+  `at_step_2:contested` refused with no pin, so it steps back; r3 the readers
+  fail `no template named 'ArrayRef'` under the stepped-back site and
+  TinyPtrVector is pinned (`stepped_back`); r4 refusal_free; `Other`
+  moved; final verify 3/3. Unforced: unchanged (`pin_none`, nothing).
+
+### (6) the not_forced classes
+
+The rule (general, no per-shape case): a class is forced when the
+post-image judge decides it. Either the kept bytes still find what they
+found, or a reader fails to parse or verifies `changed`. A class is not
+forced when the evidence that would refute it lies outside every image the
+run builds, or when forcing would break a rule no image can show
+(slip_reduce outcome.rs `kept_by_force`, set.rs `forces_past_contest`).
+Origin columns come from the closure store (hub queries 1 to 4, round 1 vs
+round 2). "Pins" means r1's pins: between r1 and r2 only pins changed
+(fallback_added 0, frozen_added 0, pins 94; stayers 32 -> 1724).
+
+- contested: FORCED (judge-decidable). Both forms:
+  - claim form (one replacement, some observers keep: outcome.rs `site`)
+    writes the candidate;
+  - geometry form (a live edit inside a kept range: set.rs `geometry`)
+    writes the inner edit past the blocking range.
+  An insertion inside a replaced range (`contested_inserts`) stays
+  refused: two edits on one byte span is a physical limit, like overlap.
+  Origin: none in r1. r2 has 187, all new: 1 geometry (the TinyPtrVector
+  conversion-function-id) and 186 claim form, 185 of them kept by every
+  observer in r1. Subjects are movers, never stayers; nothing declared in
+  APFloat.h or IR/Type.h stays in r1 or r2. So these appear only after
+  pins. Mechanism: in r2 both forward declarations `struct fltSemantics;`
+  (APFloat.h:36, obs 20; IR/Type.h:30, obs 27) get a p0 tag_declares
+  chain, and the plain uses in `struct APFloatBase` are kept by 32
+  observers and replaced by the rest. The link from r1's pins to that is
+  open (QUERY 5 asks whether the headers' openings are still renamed in
+  r2). A local fixture with two forward-declaring headers and the subject
+  staying does NOT reproduce it (each forward declaration is wrapped into
+  a `namespace legacy { struct Sem; }` island).
+- pasted: FORCED by keeping (a name no text spells; the judge reads the
+  kept bytes). r2 54/54 name a new r2 stayer: a consequence of pins.
+- tag_declares: FORCED by keeping (a qualified `class T` declares
+  nothing, so the only candidate is the bytes as written; the judge
+  decides). r1: 2, both naming a new stayer. r2: 31, no subject a stayer
+  in either round (the fltSemantics forward declarations above, and
+  DbgVariableRecord's). These appear only after pins; the mechanism is
+  shared with contested and still open.
+- unnamed_view: FORCED by keeping (no spelling can write an unnamed
+  namespace; the kept name is judged). r2: 2, PassTimingInfo.cpp
+  `legacy::PassTimingInfo` in an anonymous namespace (obs 1), subject not
+  a stayer. Appears only after pins; mechanism not traced (2 sites).
+- uses_disagree: FORCED by keeping. r2 67/67 name a new r2 stayer: a
+  consequence of pins.
+- found_split: FORCED by keeping. r2 20/20 name a new r2 stayer: a
+  consequence of pins (the inv2 shape: a set split by a staying overload).
+- shadow_declined: FORCED by keeping (a name trusted through a declined
+  using-declaration; the judge reads it). r1: 113, so it exists with zero
+  pins.
+- linkage_identity: NOT forced. Hard limit: the broken link is against an
+  unseen provider (a declared-only staying entity whose mangled name
+  changes), outside every image the run builds, so no judge here can
+  refute it. r1: 29 (28 of their site units pinned in r1); exists with
+  zero pins.
+- stay_not_honoured: NOT forced. Hard limit: renaming the root opening
+  would move a stayer no stayer run covers, and one opening cannot both
+  move and keep the block. The judge would not see a stay rule broken,
+  since the stay comes from policy or rules, not from the image. r1: 1.
+  r2: 10, at `namespace` tokens of openings (BitmaskEnum.h, Comdat.h,
+  LLVMContext.h, Metadata.h, Module.h, Operator.h), subjects movers
+  (`unwrap(...)`, `llvm::any`, `AShrOperator`), none a stayer. They
+  appear only after pins: an opening whose block gained a stayer from
+  r1's pins (PhysicalFriend 778, S4 ADL 352+80, S7 415, S6 pin 94 are the
+  new r2 stayers) that no stayer run covers.
+
+Verdict on the hypothesis "round-2 classes are mostly consequences of
+round-1 pins":
+- Holds for pasted, uses_disagree and found_split (every site names a new
+  stayer).
+- Holds in timing for contested, tag_declares, unnamed_view and
+  stay_not_honoured: none exists in r1 at those sites, and only pins
+  changed. But their sites name no stayer, so the link is indirect (the
+  block or opening), and for contested/tag_declares it is still open.
+- Classes that exist with zero pins: linkage_identity (29),
+  shadow_declined (113), spell_rejected (8), stay_not_honoured (1),
+  tag_declares (2).
+
+### The digest finding (trusted base; recorded, not fixed here)
+
+Minimal program (inv5, `--from legacy --to acme`, aref.h read-only):
+
+    // aref.h
+    namespace legacy {
+    template <typename T> class ArrayRef { public: ArrayRef() {}
+      template <typename U> ArrayRef(const ArrayRef<U> &) {} };
+    }
+    // tiny.h
+    #include <type_traits>
+    #include "aref.h"
+    namespace legacy {
+    template <typename EltTy> class TinyPtrVector { public:
+      operator ArrayRef<EltTy>() const { return ArrayRef<EltTy>(); }
+      template <typename U, std::enable_if_t<std::is_convertible<
+          ArrayRef<EltTy>, ArrayRef<U>>::value, bool> = false>
+      operator ArrayRef<U>() const { return operator ArrayRef<EltTy>(); }
+    };
+    }
+    // a.cpp: legacy::TinyPtrVector<int *> v; legacy::ArrayRef<int *const> r = v;
+    // b.cpp: the same with legacy::ArrayRef<int *>
+
+Forced, the inner edit writes `return operator legacy::ArrayRef<EltTy>();`
+inside the moved class. Both readers compile. Verify finds `changed` on the
+conversion function template. `--locate` puts it at the
+`CXXDependentScopeMemberExpr` (tiny.h:13:12).
+
+What differs (instrumented in a scratch build):
+- The name word (`expr_dep::decl_name`, `Name::Conversion`) is identical
+  before and after. Kiln interns a conversion DeclName by its canonical
+  type, so Kiln's row does give the denoted type entity (the ArrayRef
+  template and its argument, canonical).
+- The written qualifier is carried only by the conversion operand: Kiln's
+  `ColdExprData::conv_written_type` (cold flag `COLD_CONV_WRITTEN`),
+  hashed by slip_digest `Walk::write_conversion_written_type`
+  (types.rs).
+  - Before, the written type is `TemplateSpecialization`.
+  - After, it is `Elaborated { nns: legacy:: }` around it.
+  - The Elaborated arm writes the `ELABORATED` tag and `opt(false)` (a
+    namespace qualifier writes no operands). The level writes its own
+    qualifier flag word.
+- A scratch mutant confirms it: a namespace-qualified (or unqualified)
+  Elaborated level made transparent there turns that image's verify into
+  3/3 verified with 0 findings.
+- Not fixed on this branch, by direction. The run counts it: the site steps
+  back (cause `stepped_back`), and the subject is pinned.
 
 ### Done (code)
 

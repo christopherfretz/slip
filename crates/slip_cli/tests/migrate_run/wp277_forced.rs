@@ -823,6 +823,20 @@ fn harness_run(
     units: &[&str],
     env: &[(&str, &str)],
 ) -> HarnessRun {
+    harness_run_refuting(tag, files, readonly, units, env, &[])
+}
+
+/// [`harness_run`] with `SLIP_FORCE_REFUTED` naming `refuted`, each a file
+/// of `files` and the byte range of a site in it. A run that publishes
+/// nothing (no overlay) has no final verify: its report is null.
+fn harness_run_refuting(
+    tag: &str,
+    files: &[(&str, &str)],
+    readonly: &[&str],
+    units: &[&str],
+    env: &[(&str, &str)],
+    refuted: &[(&str, usize, usize)],
+) -> HarnessRun {
     let root = test_root(tag);
     let mut scope = Vec::new();
     for (name, text) in files {
@@ -830,6 +844,18 @@ fn harness_run(
         let flag = if readonly.contains(name) { "--readonly" } else { "--owned" };
         scope.extend([OsString::from(flag), root.join(name).into()]);
     }
+    let rows: String = refuted
+        .iter()
+        .map(|(name, lo, hi)| format!("{}\t{lo}\t{hi}\n", root.join(name).display()))
+        .collect();
+    let tsv = root.join("refuted.tsv");
+    fs::write(&tsv, rows).unwrap();
+    let tsv = tsv.to_string_lossy().into_owned();
+    let mut env = env.to_vec();
+    if !refuted.is_empty() {
+        env.push(("SLIP_FORCE_REFUTED", tsv.as_str()));
+    }
+    let env = env.as_slice();
     let policy = root.join("policy");
     fs::write(&policy, "").unwrap();
     let cdb = write_cdb(&root, oracle::oracle().as_command_word(), units);
@@ -851,6 +877,9 @@ fn harness_run(
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    if get_str(&summary, "overlay").is_none() {
+        return HarnessRun { summary, patch, report: Value::Null };
+    }
 
     let verify_store = root.join("verify-store");
     let mut args = os(&["parse", "-j", "1"]);
@@ -1049,5 +1078,139 @@ fn wp277_a_failed_spelling_obligation_pins_an_unforced_edit() {
     assert_eq!(rejected.len(), 2, "{first:?}");
     let kept = run.patch.lines().filter(|l| l.contains("pick(1).v")).collect::<Vec<_>>();
     assert_eq!(kept, ["   return legacy::pick(1).v;"], "{}", run.patch);
+    run.assert_final_verified(tag);
+}
+
+/// The nested shape of WP-277 (5)/(6): `TinyPtrVector` moves and the
+/// read-only `ArrayRef` stays. Its template conversion function calls
+/// `operator ArrayRef<EltTy>()`: the type name inside it needs the
+/// qualifier `legacy::`, but the observers keep the conversion-function-id
+/// around it, so set-level geometry refuses the inner edit `contested`
+/// with no pin candidate. Unforced, that refusal ends the run with nothing
+/// published (`pin_none`). `other.h` moves independently.
+const NESTED_AREF: &str = "#pragma once\nnamespace legacy {\n\
+    template <typename T> class ArrayRef {\npublic:\n  ArrayRef() {}\n\
+    template <typename U> ArrayRef(const ArrayRef<U> &) {}\n};\n} // namespace legacy\n";
+
+const NESTED_TINY: &str = "#pragma once\n#include <type_traits>\n#include \"aref.h\"\n\
+    namespace legacy {\ntemplate <typename EltTy> class TinyPtrVector {\npublic:\n\
+    operator ArrayRef<EltTy>() const { return ArrayRef<EltTy>(); }\n\
+    template <\n      typename U,\n\
+    std::enable_if_t<std::is_convertible<ArrayRef<EltTy>, ArrayRef<U>>::value,\n\
+    bool> = false>\n  operator ArrayRef<U>() const {\n\
+    return operator ArrayRef<EltTy>();\n  }\n};\n} // namespace legacy\n";
+
+const NESTED_A: &str = "#include \"tiny.h\"\nint use_a() {\n\
+    legacy::TinyPtrVector<int *> v;\n  legacy::ArrayRef<int *const> r = v;\n  (void)r;\n\
+    return 1;\n}\n";
+
+const NESTED_B: &str = "#include \"tiny.h\"\nint use_b() {\n\
+    legacy::TinyPtrVector<int *> v;\n  legacy::ArrayRef<int *> r = v;\n  (void)r;\n\
+    return 2;\n}\n";
+
+const NESTED_OTHER: &str = "#pragma once\nnamespace legacy {\nstruct Other {\n  int v = 3;\n};\n\
+    } // namespace legacy\n";
+
+const NESTED_C: &str =
+    "#include \"other.h\"\nint use_c() {\n  legacy::Other o;\n  return o.v;\n}\n";
+
+fn nested_files() -> [(&'static str, &'static str); 6] {
+    [
+        ("aref.h", NESTED_AREF),
+        ("tiny.h", NESTED_TINY),
+        ("a.cpp", NESTED_A),
+        ("b.cpp", NESTED_B),
+        ("other.h", NESTED_OTHER),
+        ("c.cpp", NESTED_C),
+    ]
+}
+
+/// The inner `ArrayRef` of `return operator ArrayRef<EltTy>();`.
+fn nested_site() -> (&'static str, usize, usize) {
+    let call = "return operator ArrayRef<EltTy>();";
+    let lo = NESTED_TINY.find(call).unwrap() + "return operator ".len();
+    ("tiny.h", lo, lo + "ArrayRef".len())
+}
+
+fn stepped_back_by_class(summary: &Value) -> Option<u64> {
+    get_field(forced(summary), "stepped_back").and_then(|m| get_u64(m, "contested"))
+}
+
+/// WP-277 (5): a forced run whose refused piece has no pin candidate does
+/// not stop with nothing. The nested site, listed refuted, is refused with
+/// no pin: the run steps it back (`forced.stepped_back` in the round file,
+/// the summary's `stepped_back`), publishes the rest and judges it. The
+/// readers' error under the stepped-back site pins its subject (cause
+/// `stepped_back`), `Other` moves, and the final image verifies. Unforced,
+/// the same shape still ends `pin_none` with nothing published.
+#[test]
+fn wp277_a_refusal_with_no_pin_steps_back_and_the_rest_publishes() {
+    let files = nested_files();
+    let units = ["a.cpp", "b.cpp", "c.cpp"];
+    let tag = "wp277-5-step-back";
+    let run = harness_run_refuting(tag, &files, &["aref.h"], &units, STEP2, &[nested_site()]);
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{:?}", run.summary);
+    let backed: Vec<_> = run
+        .rounds()
+        .iter()
+        .filter_map(|r| get_field(get_field(r, "forced")?, "stepped_back")?.as_array())
+        .flatten()
+        .collect();
+    assert_eq!(backed.len(), 1, "{:?}", run.summary);
+    assert_eq!(get_str(backed[0], "class"), Some("contested"));
+    let (_, lo, hi) = nested_site();
+    assert_eq!(
+        (get_u64(backed[0], "lo"), get_u64(backed[0], "hi")),
+        (Some(lo as u64), Some(hi as u64))
+    );
+    assert!(get_str(backed[0], "path").unwrap().ends_with("tiny.h"));
+    assert_eq!(stepped_back_by_class(&run.summary), Some(1), "{:?}", forced(&run.summary));
+    let pins = get_field(forced(&run.summary), "refutation_pins").unwrap();
+    assert_eq!(get_u64(pins, "stepped_back"), Some(1), "{pins:?}");
+    let blamed = run.rounds().iter().any(|r| {
+        get_field(r, "publication")
+            .and_then(|g| get_field(g, "rejected"))
+            .and_then(Value::as_array)
+            .is_some_and(|v| v.iter().any(|x| get_str(x, "blamed_from") == Some("stepped_back")))
+    });
+    assert!(blamed, "{:?}", run.summary);
+    assert!(run.patch.contains("+namespace acme {"), "{}", run.patch);
+    assert!(run.patch.contains("+  acme::Other o;"), "{}", run.patch);
+    assert!(!run.patch.contains("acme::TinyPtrVector"), "{}", run.patch);
+    run.assert_final_verified(tag);
+
+    let tag = "wp277-5-unforced";
+    let run = harness_run(tag, &files, &["aref.h"], &units, &[]);
+    assert_eq!(get_str(&run.summary, "stop_reason"), Some("pin_none"), "{:?}", run.summary);
+    assert!(get_field(&run.summary, "forced").is_none());
+    assert!(run.patch.is_empty(), "{}", run.patch);
+}
+
+/// WP-277 (6): `contested` is judge-decidable, so forcing writes the
+/// nested edit past set-level geometry (`forced.sites` class `contested`,
+/// reported in the round). The judge refutes it today by verify's
+/// `changed` on the conversion function template (its digest keeps the
+/// written qualifier of the dependent conversion name); the refuted site
+/// has no pin, so it steps down, then back, its subject is pinned, and
+/// the final image verifies.
+#[test]
+fn wp277_a_contested_site_is_forced_and_judged() {
+    let files = nested_files();
+    let tag = "wp277-6-contested";
+    let run = harness_run(tag, &files, &["aref.h"], &["a.cpp", "b.cpp", "c.cpp"], STEP2);
+    let first = get_field(&run.rounds()[0], "forced").unwrap();
+    let sites = get_field(first, "sites").and_then(Value::as_array).unwrap();
+    let contested: Vec<_> =
+        sites.iter().filter(|s| get_str(s, "class") == Some("contested")).collect();
+    assert_eq!(contested.len(), 1, "{first:?}");
+    let (_, lo, hi) = nested_site();
+    assert_eq!(get_u64(contested[0], "lo"), Some(lo as u64), "{first:?}");
+    assert_eq!(get_u64(contested[0], "hi"), Some(hi as u64), "{first:?}");
+    if get_str(contested[0], "verdict") == Some("refuted") {
+        assert_eq!(stepped_back_by_class(&run.summary), Some(1), "{:?}", forced(&run.summary));
+        let pins = get_field(forced(&run.summary), "refutation_pins").unwrap();
+        assert_eq!(get_u64(pins, "stepped_back"), Some(1), "{pins:?}");
+    }
+    assert!(run.patch.contains("+  acme::Other o;"), "{}", run.patch);
     run.assert_final_verified(tag);
 }
