@@ -821,12 +821,10 @@ pub(super) fn record_sides(
                 "verify_rejected"
             } else if result.winner.is_none() {
                 "abandoned"
-            } else if let Some(reason) = held {
-                reason
             } else if identity {
                 "base"
             } else {
-                "rung_zero"
+                held.expect("unselected declaration")
             }
             .into(),
             via: Vec::new(),

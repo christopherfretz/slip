@@ -52,7 +52,7 @@ impl Census {
         let mut result = Self::default();
         let mut complete = BTreeMap::new();
         let mut require = |key: Digest, path: &[u8], alternatives: &Spans| {
-            if !chosen.get(path).is_some_and(|writes| !writes.is_disjoint(alternatives)) {
+            if chosen.get(path).is_none_or(|writes| writes.is_disjoint(alternatives)) {
                 result.held.insert(key, reasons.get(&key).copied().unwrap_or("rung_zero"));
             }
             let covered =
@@ -117,4 +117,23 @@ pub(super) fn check(
         first(owned.difference(&accounted)),
         first(accounted.difference(owned))
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wp495_corrupt_movers_are_an_internal_error_even_at_equal_counts() {
+        let (a, b) = (Digest([1; 32]), Digest([2; 32]));
+        let owned = BTreeSet::from([a, b]);
+        let applied = BTreeSet::from([b]);
+        check(&[b], &applied, &[a], &owned).unwrap();
+        let error = check(&[a], &applied, &[b], &owned).unwrap_err();
+        assert!(error.contains("internal error: 1 reported movers, 1 moved by image"));
+        assert!(error.contains(&format!("report-only {a}, image-only {b}")));
+        assert!(check(&[b], &applied, &[b], &owned).is_err());
+        assert!(check(&[b, b], &applied, &[a], &owned).is_err());
+        assert!(check(&[b], &applied, &[], &owned).is_err());
+    }
 }

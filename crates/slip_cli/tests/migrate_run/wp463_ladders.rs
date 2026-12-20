@@ -246,6 +246,7 @@ namespace legacy { int other() { return 1; } }
     assert_eq!(pins.len(), 1);
     assert_ne!(get_u64(&pins[0], "verify_round"), Some(terminal));
     assert_eq!(get_u64(&pins[0], "rung"), Some(0));
+    wp495_census::check(&summary, 1, 1, 50.0, &[("S6:pin", 1)]);
     let patch = fs::read_to_string(root.join("final.patch")).unwrap();
     assert!(
         patch.contains("+namespace acme { int other") && !patch.contains("+namespace acme { int f"),
@@ -307,6 +308,7 @@ fn withdraw_contested(shared: bool) {
     assert!(get_str(&frozen[0], "main_path").unwrap().ends_with("/m.cpp"));
     assert_eq!(get_u64(&frozen[0], "marginal_units"), Some(2));
     assert_eq!(rows(withdrawn, "entities").len(), 2);
+    wp495_census::check(&summary, 1, 2, 33.3, &[("S8:verify_rejected", 2)]);
     let checks = rows(withdrawn, "recheck_rounds");
     assert_eq!(checks.len(), if shared { 2 } else { 1 });
     assert_eq!(withdrawn.get("multiple_rechecks"), Some(&Value::Bool(shared)));

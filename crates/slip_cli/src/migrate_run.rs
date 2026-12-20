@@ -1656,7 +1656,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let (m, s) = (fold.mover_units.len(), fold.stayer_units.len());
         share = format!(", {m} movers, {s} stayers");
         if let Value::Float(p) = moved_pct_json(m as u64, s as u64) {
-            share.push_str(&format!(", {p:.1}% moved"));
+            use std::fmt::Write as _;
+            let _ = write!(share, ", {p:.1}% moved");
         }
     }
     let _ = writeln!(

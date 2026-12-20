@@ -2465,6 +2465,8 @@ mod wp218_split_lookup;
 mod wp438_judge;
 #[path = "migrate_run/wp463_ladders.rs"]
 mod wp463_ladders;
+#[path = "migrate_run/wp495_census.rs"]
+mod wp495_census;
 
 #[path = "migrate_run/wp438_diagnostics.rs"]
 mod wp438_diagnostics;
