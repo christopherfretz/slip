@@ -245,7 +245,10 @@ impl Acceptance {
         }
         let open = self.open_configurations();
         if open > 0 {
-            line.push_str(&format!("; limits {OPEN_CONFIGURATION} {open}"));
+            line.push_str("; limits ");
+            line.push_str(OPEN_CONFIGURATION);
+            line.push(' ');
+            line.push_str(&open.to_string());
         }
         line
     }
