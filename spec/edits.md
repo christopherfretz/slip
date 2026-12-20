@@ -2975,10 +2975,22 @@ never qualifies. The insertion offset alone cannot distinguish these
 cases (`m4_settle_after_insertion_at_copy_lo`,
 `m4_insertion_count_carried_insertion`, `m4_copy_hi_uses_the_bound_token`).
 
-Settle each destination while the layout still has the bindings. When
-there are insertions, materialize copied text from that destination's
-settled bytes and keep the intact spelling, identifier and dependent
-tags. After settling, a later pass copies the selected bytes of its
+**One entry (R2a, R5).** For a raw accepted pass `ES`,
+`settle_to_flat(ES, pass)` means `flatten(F(0), ES, pass)` with the empty
+flat set of that plan, transform and scheme. A raw base is first lifted by
+the same operation. An already-flat next argument is an internal consistency
+error (`Invalid`), since the history cannot serve as a new pass.
+
+**One representation decision per destination (R2b, R3).** Settle each
+destination with its token bindings. Write out a root from settled bytes
+only if that root's settled span holds an insertion mark. Other roots
+retain their pieces through slicing, including intact spelling, identifier
+and dependent tags. An unrelated insertion cannot change those landings.
+A materialized destination can lose a prior tag when the settler has only
+the resulting bytes. This can remove a permission, never grant one (L3,
+`m4_materialized_destination_loses_only_permission`).
+
+After settling, a later pass copies the selected bytes of its
 input image, which may include any part of an earlier insertion. Expand
 the carried edits of each pass in layout dependency order. Preserve raw
 `T(0)` slices as copies only where applying the resulting flat set cannot
@@ -3000,16 +3012,16 @@ Ordering at one byte offset is deterministic:
 - A zero-width edit whose pieces become empty (e.g. a later pass deletes a
   pass-1 insertion) is pruned (`m4_cond7_three_pass_bridge_prelude_dependent_rename_respell_delete_prelude`).
 
-**Cancellation.** Pruning removes a byte range only. If a later pass
-erases the entire output of a zero-width site, append a `cancelled`
-entry to section 5. It is an `EditProvenance` union of all contributors
-including the removed site and the removing edit, with their original
-passes, sites and rungs. There must be origins from at least two passes.
-Preserve these records through further passes and file-number changes.
-A cancelled record has no landing and contributes no live insertion to
-the guard or counts. Overwriting a nonempty original range keeps every
-origin on the resulting edit, including those of nested writes inside
-a moved range (`m4_overwriting_a_move_keeps_nested_and_root_provenance`).
+**Cancellation (R1, R4).** Consider each absorbed base row independently.
+A row that only inserted (empty pre range) and whose entire post interval
+the pass replaces contributes a cancelled row. Fold that row with the pass
+nodes that replaced its bytes. Remove that member from the live fold even
+if the same cluster consumes neighbouring original bytes. An overwritten
+nonempty pre range, including a pure deletion, remains live. A cancelled
+row has no footprint, landing or live insertion count, joins no cluster and
+travels unchanged through later passes except for file numbering. These
+rules are also checked by `m4_overwriting_a_move_keeps_nested_and_root_provenance`
+and `m4_cancelled_insertion_keeps_both_passes_and_rungs`.
 
 The binary section starts with the live provenance list in edit order.
 Append the cancellation list in composition order, with new records in
@@ -3065,16 +3077,75 @@ composition:
 (`m4_property_invariant_i4_deterministic_with_shrinker`,
 `m4_wide_i4_with_insertions`, `m4_wide_i4_without_insertions`,
 `m4_cond7_three_pass_bridge_prelude_dependent_rename_respell_delete_prelude`).
-The wide tests use seed `0x5eed` and accept `SLIP_I4_TRIALS` for the
-trial count. They check every valid pass against sequential apply and
-look for all source origins in active or cancelled rows. At each copy
-destination, also check the origins and subjects of every prior writer
-whose bytes it takes. This applies equally when settlement materializes
-the copy. A carried edit contributes its own sources in place of the
-bytes it replaces (`m4_copy_of_pass1_text_keeps_writer_provenance`).
-Invalid input layouts are discarded before flattening. A composition
-error fails a trial. The failure report shrinks the failing pass under
-the same input.
+**Normal form (N).** Each live flat edit corresponds to exactly one
+root span of its overlay, by file and equal pre range. All edits are
+roots and all copies read raw `T(0)` bytes without carrying an edit or
+insertion. Merge touching edits that both write nothing, as well as the
+zero-width adjacencies above. The N oracle compares the root spans built
+by apply with the live edit ranges and checks the flat layout.
+
+**Footprints and segments (R1).** For a row `R` of `F`, its pre range
+belongs to `T(0)` and its post interval to `T(k-1)`. The segments of a
+pass copy are its source range minus the replace ranges it carries.
+A segment `[lo, hi)` takes exactly the rows satisfying
+`R.post_hi > lo && R.post_lo < hi`. Taking even one byte takes the whole
+row (L1). A deletion strictly inside a segment is therefore an origin,
+allowing final-gate repair to step back that deletion. A deletion at
+either edge of the copy or a carried replacement is excluded (L2).
+An overwritten source contributes via the carried node's own copies.
+The R1 oracle labels bytes and deletion seams independently of the piece
+representation (`m4_copy_of_pass1_text_keeps_writer_provenance`,
+`m4_carried_overwrite_does_not_name_the_replaced_writer`).
+
+**Contributors (R1).** A cluster records the base rows and pass root
+nodes it absorbed. Visit live member rows in original order, then pass
+nodes in ascending origin order. Each visited node contributes its own
+site, rung and records, followed by the rows taken by its copy segments
+and recursively by every carried edit and insertion. A copied insertion's
+`inline` comes from settling at that destination. The R1 oracle checks
+this fold for every output row, including the cancelled folds above.
+
+| Per-edit record (R1) | Fold |
+|---|---|
+| Origins and subjects | Sorted unions, with the same subjects on the edit |
+| Tiers | Bitwise union |
+| Macro sites and notes | Sorted unions with no cap on provenance. The edit takes the first macro site and the first `FIRST_MAX` notes |
+| Observers and votes | Independent maxima with votes at least observers |
+| First | First-seen order up to `min(FIRST_MAX, observers)` |
+
+**Set records (R5).** The following table is exhaustive. Project only
+the incoming pass's places through the range and point rule above
+(`to_t0`), including refusal references `other` and `other_insert`.
+A place inside wholly inserted text can collapse to its original
+anchor (L4). Existing records stay in original coordinates. Copies
+do not duplicate placed records at destinations. The R5 oracle maps
+the pass positions independently by applying the base, compares each
+kind below and validates the complete result.
+
+| Class (R5) | Fields and rule |
+|---|---|
+| Tables | Require equal `plan`, `transform`, `scheme`. Union `subjects` by id with equal entries on overlap. Take the nonempty `rules` table or the common table. A conflict is `Invalid` |
+| Changes | Union `changed` by key, projected place and reason. Recompute `in_force` on the surviving flat edits |
+| Reports and instances | Union projected `reports` by report. Keep projected `instances` within a flat edit or at a retained refusal site |
+| Admitted records | Add all `residue`, `refusals`, `insertions.refusals` and `pins` of a pass with residue, and none from a pass without it. Union by each kind's key. Combine the evidence for equal residue sites and keep the earlier refusal on equal keys. The correspondence between residue and refusal sites remains exact |
+| Last pass | Take its `basis`, `unparsed` and `counters`, and the maximum `round` |
+| Per-pass outcomes | Omit `kept`, `unresolved`, `unresolved_reasons`, `insertions.kept`, `insertions.unresolved` and `failures`. The pass's edit set retains these outcomes and any unadmitted refusals or pins |
+| Emptied | `groups`, `insertions.edits` and `insertions.groups` are empty |
+
+**Wide oracles beside I4.** Both `m4_wide_i4_with_insertions` and
+`m4_wide_i4_without_insertions` use seed `0x5eed`, three files and three
+passes, with `SLIP_I4_TRIALS` controlling the trial count. Discard invalid
+input layouts before composition. A composition error is a failure. Shrink
+and print a failing pass on its original input. Besides sequential bytes
+(I4), check N, R1 and R5 above and the following laws on every valid case.
+
+| Oracle | Observable equality |
+|---|---|
+| R2a | Compare every field after settling pass 1 and after composing it with the empty flat set |
+| R2b | Force writing out every destination and compare ranges, bytes, spelled and dependent landings, live and cancelled records, edit fields and set records. Only the literal or copy representation can differ |
+| R3 | Add an unrelated insertion in a fresh file and a valid extra edit or insertion in an existing file. Compare by path. A row without the added origin must have an equal old row. A displaced old row must lie inside a row naming the addition. Compare set records after excluding the new file |
+| R4 | Find every previous live or cancelled origin and every new edit or insertion in the resulting live or cancelled rows |
+| R6 | Composing an empty pass preserves the whole base except for the last-pass fields |
 
 `cargo xtask corpus target run <target> --assert-flatten-i4` forwards
 the flag through corpus migration to `slip migrate run`. The first
