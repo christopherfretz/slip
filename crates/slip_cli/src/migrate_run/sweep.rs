@@ -279,6 +279,30 @@ pub(super) struct ResultOfPass {
     pub withdrawn: BTreeSet<Digest>,
 }
 
+/// A confirmed slot answers only the corresponding binding. A kept
+/// spelling or missing parse can still block the whole image (WP-250).
+fn publishable(
+    checked: &MigrationReport,
+    verdict: &publication::Verdict,
+    slots: usize,
+    observers: usize,
+) -> bool {
+    use slip_verify::run::migration::MigrationReason;
+    checked.sites.len() == slots
+        && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
+        && verdict.rejected.is_empty()
+        && checked.observers.len() == observers
+        && checked.observers.iter().all(|o| {
+            !o.reasons.contains(&MigrationReason::Coverage)
+                && !o.reasons.contains(&MigrationReason::Spelling)
+                && (o.tier == MigrationTier::Unchanged
+                    || checked.parsed_readers.contains(&o.observer))
+        })
+}
+
+#[cfg(test)]
+mod publication_tests;
+
 /// A different diagnostic for the same spelling is not a new choice.
 /// Compare reader identities: one may clear while another starts failing.
 #[derive(Default)]
@@ -682,14 +706,15 @@ impl Projection {
         mut self,
         basis: &Basis<'_>,
         first_id: Digest,
-        offers: &Offers,
+        offers: &mut Offers,
         movers: &[Digest],
         context: Context<'_>,
         declare: impl Fn(&BTreeSet<Digest>, &BTreeSet<Digest>) -> Result<Declared>,
         driver: &mut Driver,
         err: &mut dyn Write,
     ) -> Result<ResultOfPass> {
-        let movers = movers.iter().copied().collect();
+        let movers: BTreeSet<_> = movers.iter().copied().collect();
+        let mut previous_stays = BTreeSet::new();
         let mut counts = Counts { joined: self.ladders.sites.len() as u64, ..Counts::default() };
         let mut winner = None;
         let mut gate = None;
@@ -740,6 +765,30 @@ impl Projection {
                 stop = "pass_abandoned";
                 break;
             }
+            let stays = self.pins.union(&self.withdrawal.entities).copied().collect();
+            let applied = if unchanged { &movers } else { &stays };
+            if applied != &previous_stays {
+                let delta: BTreeSet<_> =
+                    applied.symmetric_difference(&previous_stays).copied().collect();
+                let affected = basis
+                    .tracks
+                    .iter()
+                    .filter(|t| {
+                        t.inputs.iter().any(|path| {
+                            context.table.declarations.get(path).is_some_and(|keys| {
+                                keys.iter().any(|row| !row.keys.is_disjoint(&delta))
+                            })
+                        })
+                    })
+                    .map(|t| t.observer)
+                    .collect();
+                let live = movers.difference(applied).copied().collect();
+                if !offers.recheck_definitions(basis, context.rule, &live, &affected)? {
+                    stop = "pass_abandoned";
+                    break;
+                }
+                previous_stays.clone_from(applied);
+            }
             let actions = offers.sweep_actions(&self.ladders);
             let choices = offers.sweep_choices(&actions);
             let mut kept = kept_spellings(&set, basis.retained.clone())?;
@@ -774,8 +823,7 @@ impl Projection {
             // declaration must agree that *all* keys stayed, including any
             // sharing the opening undone for a different, pinned subject.
             let created = self.trials.created(&set);
-            let stays = self.pins.union(&self.withdrawal.entities).copied().collect();
-            let declared = declare(if unchanged { &movers } else { &stays }, &created)?;
+            let declared = declare(applied, &created)?;
             let declared_id =
                 basis.store.publish_declared(&declared.to_bytes()).map_err(problem)?;
             let round = if recheck {
@@ -801,11 +849,23 @@ impl Projection {
             let verdict = publication::verdict_of(&report, &checked, round, BTreeSet::new());
             self.tag_diagnostics(context.table, &verdict, &overlay, &evidence);
             let mut blame = blame::Round::default();
+            let mut refuted = withdraw::Refuted::default();
             self.checked_slots.clear();
-            for (at, answer) in choices.keys().zip(&checked.sites) {
+            let bindings = report.migration_refuted_bindings();
+            for ((at, candidate), answer) in choices.keys().zip(&sites).zip(&checked.sites) {
                 self.checked_slots.insert(at.physical(), *answer);
                 if *answer == SiteAnswer::Refuted {
                     blame.binding(at.physical(), self.ladders.sites[&at.physical()].number() != 0);
+                    // A slot can refute the image without a direct unit
+                    // mismatch. Its actual target can itself be a mover.
+                    if let Some(slots) = &candidate.ordinary {
+                        for index in slots.indices.keys() {
+                            if let Some(found) = bindings.get(&(*index as u64)) {
+                                refuted.keys.extend(found.values());
+                                refuted.readers.extend(found.keys());
+                            }
+                        }
+                    }
                 }
             }
             blame.attribute(
@@ -821,20 +881,7 @@ impl Projection {
             // run-wide verdict (e.g. an unfit kept C-linkage key) is
             // separate evidence. It cannot refute a site or trigger a pin.
             let clean = blame.can_accept()
-                && checked.sites.len() == choices.len()
-                && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
-                && verdict.rejected.is_empty()
-                && checked.observers.len() == basis.plan.observers.len()
-                // WP-250 keeps evidence-only rows visible. Require actual
-                // parse coverage or an unchanged reader, and apply the
-                // existing definite-rejection and spelling rules above.
-                && checked.observers.iter().all(|o| {
-                    use slip_verify::run::migration::MigrationReason;
-                    !o.reasons.contains(&MigrationReason::Coverage)
-                        && !o.reasons.contains(&MigrationReason::Spelling)
-                        && (o.tier == MigrationTier::Unchanged
-                            || checked.parsed_readers.contains(&o.observer))
-                });
+                && publishable(&checked, &verdict, choices.len(), basis.plan.observers.len());
             self.last_round = round;
             self.blame.push(blame.json(round, &overlay_id, &checked, &report));
             let fresh = progress.observe(&self.ladders, &blame, &verdict);
@@ -900,7 +947,8 @@ impl Projection {
             }
             // The default publication gate may freeze a reader. A subset
             // never inherits the old verdict, even in unshared files.
-            if !self.withdraw(basis.tracks, decision, context.table, &movers, basis.round) {
+            if !self.withdraw(basis.tracks, decision, context.table, &movers, basis.round, refuted)
+            {
                 break;
             }
         }

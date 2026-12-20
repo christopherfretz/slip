@@ -972,7 +972,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let mut result = projection.run(
                 &basis,
                 id,
-                &offers,
+                &mut offers,
                 &fold_out.mover_units,
                 repairs::Context { table, rule: &rule },
                 |extra, created| {

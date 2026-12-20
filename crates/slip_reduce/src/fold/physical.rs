@@ -67,8 +67,7 @@ impl Physical {
         }
         for (&a, bs) in links {
             for &b in bs {
-                self.links.entry(a).or_default().insert(b);
-                self.links.entry(b).or_default().insert(a);
+                self.tie(a, b);
             }
         }
         for (file, row) in holds {
@@ -169,6 +168,12 @@ impl Physical {
             &|k| self.labels.get(k).cloned().unwrap_or_default(),
             true,
         )
+    }
+
+    /// Record the same-side constraint of a primary and its dependent.
+    pub fn tie(&mut self, primary: Digest, dependent: Digest) {
+        self.links.entry(primary).or_default().insert(dependent);
+        self.links.entry(dependent).or_default().insert(primary);
     }
 
     /// Close a single judge repair without consulting any other site's ties.
