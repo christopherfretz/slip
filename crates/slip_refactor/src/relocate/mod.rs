@@ -345,7 +345,7 @@ pub fn extract_facts_from_digest(
 
 /// Runs only the member and wrap-directive placement queries needed for
 /// round-0 placement discovery (WP-482): skips the semantic digest, ownership,
-/// defined, friend/keyless ties, holds, primaries, existing, destination,
+/// defined, keyless ties, holds, primaries, existing, destination,
 /// readings, macro-opening, and survey row writers, and constructs neither
 /// `slip_digest::Output` nor [`ObserverFacts`].
 ///
@@ -359,6 +359,15 @@ pub fn discover_survey_placements(
     ownership: &Ownership,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> Result<(), String> {
+    discover_members(unit, rule, ownership, subject_path).map(drop)
+}
+
+fn discover_members(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<BTreeMap<Vec<u8>, slip_model::migrate::MembersFact>, String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
     if !unit.ast().decl_extents.is_on() {
         return Err(
@@ -375,10 +384,13 @@ pub fn discover_survey_placements(
     let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro_files));
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
-    let mut ties = FriendTies::default();
+    // A friend introduced inside a class has no separate namespace
+    // member span. The census needs the same class-to-friend links as
+    // extract_facts_from_digest, even when no raw facts are emitted.
+    let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache)?;
     let rd = slip_kiln::readings::Readings::of(unit);
     let mut pp_barrier_checks = 0u64;
-    let _ = members::collect(
+    let (members, _) = members::collect(
         unit,
         &rd,
         &mut keys,
@@ -387,8 +399,11 @@ pub fn discover_survey_placements(
         &mut ties,
         &mut pp_barrier_checks,
     )?;
-    Ok(())
+    Ok(members)
 }
+
+#[cfg(test)]
+mod discovery_tests;
 
 type FactBlobMap = BTreeMap<Digest, (FactBlob, Vec<u8>)>;
 
