@@ -2951,3 +2951,70 @@ fn wp245_directive_paths_on_every_row_kind() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// The Kiln contract the edit verdict of a specialisation rests on
+/// (`spec/verify.md` "Declared sites in specialisations", Kiln `spec/ast.md`
+/// §21.2 "Instantiated expressions", "Lambdas"): a call inside a lambda's
+/// body inside an instantiated function template is rebuilt, and the rebuilt
+/// node has the **written extent** of the pattern node it was made from, as
+/// does every statement of the rebuilt body. The comparison is of written
+/// extents only: a rebuilt call's `loc()` is not the parsed call's, and node
+/// identity is not what the verdict reads. The two lambdas (the pattern's and
+/// `f<int (&)[6]>`'s) are joined by their `[`.
+#[test]
+fn rule_s_rebuilt_lambda_body_keeps_the_pattern_written_extent() {
+    use slip_kiln::kiln::ast::expr::ExprKind;
+    use slip_kiln::kiln::ast::ids::{ExprId, LambdaId};
+    use slip_kiln::kiln::ast::stmt::StmtKind;
+    use slip_kiln::kiln::ast::StmtId;
+    use slip_kiln::kiln::parse::{ExprExtents, StmtExtents};
+    let src = "\
+int g(int, int);
+template <class A, class F> int h(A &&a, F fn) { return fn(a[0], a[5]); }
+template <class R> int f(R &&r) { return h(r, [](int a, int b) { return g(a, b); }); }
+int u(int (&x)[6]) { return f(x); }
+";
+    with_unit("rule-s-lambda-extent", src, |u| {
+        let ast = u.ast();
+        let ee = ExprExtents::new(ast, u.sm(), u.tokens().interner(), u.tokens().lex_options());
+        let se = StmtExtents::new(ast, u.sm(), u.tokens().interner(), u.tokens().lex_options());
+        let main = u.main_file().expect("a main file");
+        let call = at(src, "return g(a, b); }); }", "g");
+        let call = (call.0, call.0 + "g(a, b)".len());
+        let ret = (call.0 - "return ".len(), call.1 + 1);
+        let lbracket = src.find("[](int a, int b)").unwrap();
+        let mut bodies = Vec::new();
+        for i in 1..=ast.exprs.lambdas.len() {
+            let l = LambdaId::try_new(u32::try_from(i).unwrap()).unwrap();
+            let data = ast.exprs.lambdas.get(l);
+            if off(u, data.lbracket) != lbracket {
+                continue;
+            }
+            // A lambda of a discarded branch has a record with no body at
+            // its written `[` (Kiln `spec/ast.md` §21.2): none here.
+            let Some(body) = data.body else {
+                continue;
+            };
+            let stmts: Vec<StmtId> = ast.lists.iter(ast.stmts.compound_body(body)).collect();
+            assert_eq!(stmts.len(), 1, "one statement in the body");
+            let r = stmts[0];
+            assert_eq!(ast.stmts.get(r).kind(), StmtKind::ReturnStmt);
+            let (f, lo, hi) = se.written_range(r).expect("the return statement has an extent");
+            assert_eq!((f, lo as usize, hi as usize), (main, ret.0, ret.1), "return extent");
+            let mut calls: Vec<ExprId> = Vec::new();
+            let mut stack = vec![ast.stmts.return_value(r).expect("an operand")];
+            while let Some(e) = stack.pop() {
+                if ast.exprs.get(e).kind() == ExprKind::CallExpr {
+                    calls.push(e);
+                }
+                stack.extend(ast.exprs.children(e, &ast.lists));
+            }
+            assert_eq!(calls.len(), 1, "one call in the body");
+            let (f, lo, hi) = ee.written_range(calls[0]).expect("the call has a written extent");
+            assert_eq!((f, lo as usize, hi as usize), (main, call.0, call.1), "call extent");
+            bodies.push(body);
+        }
+        assert_eq!(bodies.len(), 2, "the pattern's lambda and f<int (&)[6]>'s rebuilt one");
+        assert_ne!(bodies[0], bodies[1], "the specialisation's body is its own");
+    });
+}
