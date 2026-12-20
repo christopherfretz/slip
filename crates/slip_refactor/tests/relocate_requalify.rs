@@ -159,6 +159,8 @@ struct Claims {
 /// One claim of the requalifier (WP-249), as a test reads it.
 #[derive(Debug, Clone)]
 struct ClaimView {
+    /// Offset of the claimed text in the original file.
+    lo: u64,
     /// The file's base name and the claimed text.
     file: String,
     text: String,
@@ -620,6 +622,7 @@ fn claim_views(edits: &Edits, pins: &[PinEntry]) -> Vec<ClaimView> {
             pinned.sort();
             pinned.dedup();
             ClaimView {
+                lo: c.lo,
                 file,
                 text,
                 stance: c.stance,
@@ -7602,7 +7605,7 @@ fn wp389_every_textless_instance_takes_its_patterns_side() {
 const WP469_USINGS: &str = "namespace legacy { namespace a {\n\
     struct T { int k = 3; };\ninline int f() { return 1; }\ninline int f(int) { return 2; }\n\
     inline int g() { return 3; }\ntemplate <class U> int t(U) { return 4; }\ninline int v = 5;\n\
-    enum E { red };\nenum class C { x };\nstruct N { int k = 6; };\ninline int N(int) { return 7; }\n\
+    enum E { red };\nenum class C { x, y };\nstruct N { int k = 6; };\ninline int N(int) { return 7; }\n\
     struct W { int k = 9; };\ninline int W = 10;\n\
     struct B {\n  B() {}\n  B(int) {}\n  int m() { return 8; }\n};\n} }\n\
     namespace client {\nusing legacy::a::T;\nusing legacy::a::f;\nusing legacy::a::g;\n\
@@ -7657,4 +7660,63 @@ fn wp469_a_macro_body_using_declarator_keeps_its_key() {
     let c = s.claim("a.cpp", "legacy::a::f");
     assert_eq!(c.tiers & 4, 4, "{c:?}\n{d}");
     assert_eq!(c.anchor_keyed, Some(true), "{c:?}\n{d}");
+}
+
+#[test]
+fn wp469_directives_keep_their_namespace_claims() {
+    const SOURCE: &str = r"namespace legacy { namespace a {
+    enum class C { x, y };
+    template <class T> struct CT { T v{}; };
+    template <class T> using AT = CT<T>;
+    template <class T> inline T vt = T(3);
+    struct S { int k = 1; };
+    inline bool operator==(S, S) { return true; }
+    inline bool operator==(S, int) { return false; }
+} }
+namespace client {
+    using namespace legacy::a;
+    using legacy::a::CT;
+    using legacy::a::AT;
+    using legacy::a::vt;
+    using legacy::a::operator==;
+    using enum legacy::a::C;
+    inline int h() {
+        using namespace legacy;
+        using namespace legacy::a;
+        AT<int> a0; CT<int> c0; S s;
+        return a0.v + c0.v + vt<int> + int(x) + (s == s) + (s == 1);
+    }
+}
+int main() { return client::h(); }
+";
+    let s = one("wp469-directives", &[("a.cpp", SOURCE)], None, "");
+    let d = dump(&s);
+    for text in ["legacy::a::CT", "legacy::a::AT", "legacy::a::vt", "legacy::a::C"] {
+        let c = s.claim("a.cpp", text);
+        assert_eq!(c.stance, Stance::Replace, "{text}: {c:?}\n{d}");
+        assert_eq!(c.anchor_keyed, Some(true), "{text}: {c:?}\n{d}");
+    }
+
+    // Locate the directive tokens separately from the namespace opening,
+    // which also has a replacement claim over the text `legacy`.
+    let directives: Vec<_> = SOURCE.match_indices("using namespace ").collect();
+    assert_eq!(directives.len(), 3);
+    for ((start, prefix), (line, target)) in
+        directives.into_iter().zip([(11, "legacy::a"), (18, "legacy"), (19, "legacy::a")])
+    {
+        assert_eq!(s.row(line, target).role, "using-directive", "{d}");
+        let lo = (start + prefix.len()) as u64;
+        let claims: Vec<_> = s.claims().iter().filter(|c| c.lo == lo).collect();
+        if target == "legacy" {
+            // A bare namespace terminal has a prefix row but no claim.
+            assert!(claims.is_empty(), "{claims:?}\n{d}");
+        } else {
+            // At either scope only the root qualifier changes, without a key.
+            let [c] = claims.as_slice() else { panic!("{claims:?}\n{d}") };
+            assert_eq!(c.text, "legacy", "{c:?}\n{d}");
+            assert_eq!(c.stance, Stance::Replace, "{c:?}\n{d}");
+            assert_eq!(c.image, "acme", "{c:?}\n{d}");
+            assert_eq!(c.anchor_keyed, Some(false), "{c:?}\n{d}");
+        }
+    }
 }
