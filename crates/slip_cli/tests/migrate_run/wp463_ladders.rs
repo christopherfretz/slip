@@ -166,3 +166,117 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     assert!(!rows(result, "sites").is_empty());
     assert_eq!(get_u64(&summary, "pins_added"), Some(rows(result, "pins").len() as u64));
 }
+
+#[test]
+fn wp466_two_counts_and_an_adl_repair_after_the_judge() {
+    let root = test_root("wp466-repair");
+    let src = r"namespace legacy { struct T {}; }
+namespace legacy { int operator+(T,T) { return 3; } }
+namespace legacy { int other(); int other() { return 2; } }
+int main() { legacy::T t; return t + t - legacy::other() - 1; }
+";
+    let summary = run_with_options(&root, "4", src, "stay legacy::T\n", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    let census = get_field(&summary, "stayer_census").unwrap();
+    let written = get_field(census, "written_declarations").unwrap();
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+
+    assert_eq!(get_u64(census, "movers").unwrap() + get_u64(census, "stayers").unwrap(), 3);
+    assert_eq!(get_u64(written, "movers").unwrap() + get_u64(written, "stayers").unwrap(), 4);
+    assert_eq!(get_field(census, "moved_pct"), Some(&Value::Float(66.7)));
+    assert_eq!(get_field(written, "moved_pct"), Some(&Value::Float(75.0)));
+    assert!(patch.contains("using ::acme::operator+;") && !patch.contains("using namespace"));
+    assert_eq!(get_u64(result, "judge_rounds"), Some(2));
+    assert!(rows(result, "pins").is_empty());
+    let repairs = rows(result, "repairs");
+    assert_eq!(repairs.len(), 1);
+    assert_eq!(get_str(&repairs[0], "kind"), Some("forwarder"));
+    assert_eq!(rows(&repairs[0], "created").len(), 2);
+    wp343_compile_image(
+        "wp466-repair",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
+
+#[test]
+fn wp466_ordinary_lookup_and_instantiated_friends() {
+    for (tag, src, policy) in [
+        (
+            "ordinary",
+            r"namespace legacy { inline int f(int x) {return x;} }
+namespace legacy { template<class T> inline int call(T x) { return f(x); } }
+namespace legacy { int unrelated() { return 3; } }
+int main() { return legacy::call(3) - legacy::unrelated(); }
+",
+            "stay legacy::call\n",
+        ),
+        (
+            "wrap",
+            r"namespace legacy { struct S; }
+namespace legacy { int f(struct S *p) {return p ? 1 : 0;} int other() { return 3; } }
+int main() { return legacy::f(nullptr) + legacy::other() - 3; }
+",
+            "stay legacy::S\n",
+        ),
+        (
+            "friends",
+            r"namespace legacy { template<class T> struct C { friend int f(C) { return 0; } }; }
+int main() {return f(legacy::C<int>{}) + f(legacy::C<long>{}); }
+",
+            "",
+        ),
+    ] {
+        let root = test_root(&format!("wp466-{tag}"));
+        let summary = run_with_options(&root, "4", src, policy, &[], &["--site-ladders"]);
+        let result = report(&summary);
+        let census = get_field(&summary, "stayer_census").unwrap();
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+        let repairs = rows(result, "repairs");
+        match tag {
+            "ordinary" => {
+                assert_eq!(get_u64(result, "judge_rounds"), Some(2));
+                assert_eq!(repairs.len(), 1);
+                assert_eq!(get_str(&repairs[0], "kind"), Some("forwarder"));
+                assert!(patch.contains("using ::acme::f;"));
+                assert!(patch.contains("+namespace acme { int unrelated()"));
+            }
+            "wrap" => {
+                assert!(repairs.is_empty());
+                assert!(patch.contains("struct ::legacy::S *p"));
+            }
+            _ => {
+                assert_eq!(get_u64(census, "movers"), Some(4));
+                let written = get_field(census, "written_declarations").unwrap();
+                assert_eq!(get_u64(written, "movers"), Some(2));
+                assert_eq!(get_u64(written, "stayers"), Some(0));
+            }
+        }
+        assert!(rows(result, "pins").is_empty());
+        wp343_compile_image(tag, &root.join("src"), &root.join("vfs.json"), &["m.cpp"], &patch);
+    }
+}
+
+#[test]
+fn wp466_forwarder_overload_change_is_refuted() {
+    let root = test_root("wp466-overload");
+    let src = r"namespace acme { inline int f(int) {return 9;} }
+namespace legacy { inline int f(long x) {return x;} }
+namespace legacy { template<class T> inline int call(T x) { return f(x); } }
+namespace legacy { int unrelated() { return 3; } }
+int main() { return legacy::call(3) - legacy::unrelated(); }
+";
+    let summary =
+        run_with_options(&root, "5", src, "stay legacy::call\n", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    let repairs = rows(result,"repairs");
+    assert_eq!(get_str(&repairs[0], "kind"), Some("forwarder"));
+    assert_eq!(get_u64(result, "judge_rounds"), Some(2));
+    assert_eq!(get_str(&summary,"stop_reason"), Some("verify_rejected"), "{summary:?}");
+    assert!(patch.is_empty(), "{patch}");
+    assert_eq!(get_u64(get_field(&summary,"stayer_census").unwrap(), "movers"), Some(0));
+}
