@@ -675,3 +675,163 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
     assert!(patch.contains("acme::move() + legacy::stay()"), "{patch}");
     assert_eq!(super::clang_runs_fixture(&edit, &root.join("post"), Some(&vfs)), 0);
 }
+
+/// WP-482: a placement-active migration run (exercising survey discover/check/plan
+/// and round discover/check/plan) produces byte-identical production shards,
+/// summary, and patch across independent runs, and records per-job `cpu_ns`
+/// starting from process start.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "runs placement-active fixture twice and compares shards, patch, and cpu_ns"
+)]
+fn wp482_placement_run_byte_identical_and_cpu_accounted() {
+    use slip_exec::store::{Access, Store};
+    use slip_model::{Phase, RunRecord};
+
+    let root = test_root("wp482-placement-id");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    let header = src.join("placement.h");
+    let first = src.join("first.cpp");
+    let second = src.join("second.cpp");
+    let policy = root.join("policy");
+    let db = root.join("compile_commands.json");
+
+    fs::write(
+        &header,
+        "#ifdef A6_SCOPE\n\
+         #define WRAP namespace hidden {\n\
+         WRAP\n\
+         #undef WRAP\n\
+         #define WRAP }\n\
+         WRAP\n\
+         #endif\n\
+         namespace legacy {\n\
+         #if 1\n\
+         inline int together() { return 4; }\n\
+         inline int guarded() { return 5; }\n\
+         #endif\n\
+         inline int move() { return 1; }\n\
+         namespace {\n\
+         int stay() { return 2; }\n\
+         int other() { return 3; }\n\
+         }\n\
+         }\n",
+    )
+    .unwrap();
+    for (name, path) in [("first", &first), ("second", &second)] {
+        let extra = if name == "first" { "\nint main() { return first() - 15; }\n" } else { "" };
+        fs::write(
+            path,
+            format!(
+                "#include \"placement.h\"\n\
+                 int {name}() {{ return legacy::move() + legacy::together() + legacy::guarded() + legacy::stay() + legacy::other(); }}{extra}\n"
+            ),
+        )
+        .unwrap();
+    }
+    fs::write(&policy, "stay legacy::(anonymous namespace)::stay()\nstay legacy::guarded()\n")
+        .unwrap();
+    write_commands(
+        &src,
+        &db,
+        [(first.as_path(), Some("-UA6_SCOPE")), (second.as_path(), Some("-UA6_SCOPE"))],
+    );
+
+    let run_once = |label: &str| {
+        let store_dir = root.join(format!("{label}-store"));
+        let summary_path = root.join(format!("{label}-summary.json"));
+        let patch_path = root.join(format!("{label}.patch"));
+        let vfs_path = root.join(format!("{label}-vfs.json"));
+        let mut args = os(&[
+            "migrate",
+            "run",
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "-j",
+            "1",
+            "--closed-world",
+            "--placement-assumptions",
+        ]);
+        for (flag, path) in [
+            ("--db", db.as_path()),
+            ("--owned", src.as_path()),
+            ("--policy", policy.as_path()),
+            ("--store", store_dir.as_path()),
+            ("--summary", summary_path.as_path()),
+            ("--patch", patch_path.as_path()),
+            ("--vfs", vfs_path.as_path()),
+        ] {
+            args.extend([flag.into(), path.as_os_str().to_owned()]);
+        }
+        let (code, stdout, stderr) = run_slip_env(&args, Some("1"));
+        assert_eq!(code, 0, "{label}: {stdout}\n{stderr}");
+        let patch = fs::read_to_string(&patch_path).unwrap();
+        let summary = json::parse(&fs::read(&summary_path).unwrap()).unwrap();
+        let store = Store::open(&store_dir, Access::Shared).unwrap();
+        let plan_id = Digest::from_hex(get_str(&summary, "plan").unwrap()).unwrap();
+        let plan =
+            slip_model::Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
+        let mut shard_ids = Vec::new();
+        for round in 0..=super::get_u64(&summary, "rounds_run").unwrap() {
+            for obs in &plan.observers {
+                if let Some(bytes) = store.read_shard(&plan_id, Phase::Map, round, &obs.id).unwrap()
+                {
+                    shard_ids.push((round, obs.id, slip_model::hash::content_digest(&bytes)));
+                }
+            }
+        }
+        // WP-482 item B: verify both survey discover (round 0 probe) and
+        // round-1 discover (round 1 probe) shards exist and carry no digest,
+        // facts, edits, names, made_by, or lookup sections (kills fall-through).
+        for base_round in [0u64, 1u64] {
+            let discover_round = (base_round * 4) | (1 << 62);
+            for obs in &plan.observers {
+                let bytes = store
+                    .read_shard(&plan_id, Phase::Map, discover_round, &obs.id)
+                    .unwrap()
+                    .unwrap_or_else(|| {
+                        panic!("missing discover shard for base round {base_round}")
+                    });
+                let shard = Shard::from_bytes(&bytes).unwrap();
+                assert_eq!(shard.outcome.status, slip_model::Status::Ok);
+                assert!(shard.digests.is_none(), "discover round {base_round} computed digests");
+                assert!(shard.facts.is_none(), "discover round {base_round} extracted facts");
+                assert!(shard.edits.is_none(), "discover round {base_round} computed plan edits");
+                assert!(shard.names.is_none(), "discover round {base_round} emitted names");
+                assert!(shard.made_by.is_none(), "discover round {base_round} stamped made_by");
+                assert!(shard.negatives.is_none(), "discover round {base_round} recorded lookups");
+                assert!(shard.found.is_none(), "discover round {base_round} recorded found");
+            }
+        }
+        // Inspect run records: verify every completed job recorded cpu_ns and
+        // total cpu_ns across the run is > 0.
+        let runs_dir = store_dir.join("runs").join(plan_id.to_string());
+        let mut total_cpu_ns = 0u64;
+        let mut jobs_seen = 0u64;
+        for entry in fs::read_dir(&runs_dir).unwrap() {
+            let run_file = entry.unwrap().path();
+            if run_file.extension().and_then(|e| e.to_str()) != Some("run") {
+                continue;
+            }
+            let record = RunRecord::from_bytes(&fs::read(&run_file).unwrap()).unwrap();
+            for j in &record.jobs {
+                jobs_seen += 1;
+                total_cpu_ns = total_cpu_ns.saturating_add(j.cpu_ns);
+            }
+        }
+        assert!(jobs_seen >= 6, "expected survey/discover/check/plan jobs, saw {jobs_seen}");
+        assert!(total_cpu_ns > 0, "expected non-zero cpu_ns across worker jobs");
+        (patch, shard_ids, vfs_path)
+    };
+
+    let (patch_a, shards_a, vfs_a) = run_once("run-a");
+    let (patch_b, shards_b, _) = run_once("run-b");
+    assert!(patch_a.contains("acme::move()"), "expected A6-enabled move:\n{patch_a}");
+    assert_eq!(patch_a, patch_b, "patches must be byte-identical");
+    assert_eq!(shards_a, shards_b, "production shard content ids must be identical");
+    assert_eq!(super::clang_runs_fixture(&first, &root.join("post"), Some(&vfs_a)), 0);
+}

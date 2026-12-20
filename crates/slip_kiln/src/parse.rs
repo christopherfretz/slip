@@ -71,6 +71,13 @@ pub struct ParseOptions<'a> {
     /// without its declaration-extent table (§19). Plain `slip parse` and
     /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
     pub written_refs: bool,
+    /// Record Kiln's declaration-extent table (`FrontEndOptions::decl_extents`)
+    /// without turning on `written_refs` or `written_ref_keys` (WP-482).
+    pub decl_extents_only: bool,
+    /// Suppress Kiln's substitution-key recording (`FrontEndOptions::written_ref_keys`)
+    /// even when `written` or `written_refs` is enabled (WP-482). Use only on passes
+    /// that read `written_refs` but never read `subst_keys` / `subst_rows`.
+    pub no_written_ref_keys: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -1489,6 +1496,37 @@ fn resolve_work_dir(directory: &[u8]) -> Result<PathBuf, String> {
     Ok(work_dir.dir().unwrap_or(&dir).to_path_buf())
 }
 
+/// The effective Kiln front-end recording switches derived from [`ParseOptions`]
+/// (WP-482). Used both by [`fe_options`] and by recording-table tests so the
+/// two cannot drift.
+#[allow(clippy::struct_excessive_bools, reason = "mirrors Kiln FrontEndOptions recording switches")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EffectiveRecording {
+    pub written_refs: bool,
+    pub written_ref_keys: bool,
+    pub decl_extents: bool,
+    pub pp_record: bool,
+    pub resolve_skipped_includes: bool,
+    pub odr_uses: bool,
+    pub lookups: bool,
+}
+
+impl ParseOptions<'_> {
+    /// Returns the exact Kiln recording flags [`fe_options`] sets for `self`.
+    pub const fn effective_recording(&self) -> EffectiveRecording {
+        let written_refs = self.written || self.written_refs;
+        EffectiveRecording {
+            written_refs,
+            written_ref_keys: written_refs && !self.no_written_ref_keys,
+            decl_extents: self.written || self.decl_extents_only,
+            pp_record: self.pp_record,
+            resolve_skipped_includes: self.resolve_skipped_includes,
+            odr_uses: self.odr_uses,
+            lookups: self.lookups,
+        }
+    }
+}
+
 /// Kiln's options for `options`, with `overlay` (that of
 /// `options.overlay`) and the run's `working_directory`.
 ///
@@ -1501,23 +1539,20 @@ fn fe_options(
     overlay: Option<Arc<Overlay>>,
     working_directory: PathBuf,
 ) -> FrontEndOptions {
+    let rec = options.effective_recording();
     let mut fe = FrontEndOptions::default();
     fe.response_files = false;
-    fe.pp_record = options.pp_record;
-    fe.pp_record_resolve_skipped = options.resolve_skipped_includes;
+    fe.pp_record = rec.pp_record;
+    fe.pp_record_resolve_skipped = rec.resolve_skipped_includes;
     // WP-180's `macro_walk` requires macro definitions, `#undef`s, push/pop
     // events, and condition reads, which `PpRecordScope::Structure` omits
     // (Kiln #976 / WP-3729). Request `-fkiln-pp-record=full` explicitly.
     fe.pp_record_scope = kiln_pp::PpRecordScope::Full;
-    fe.written_refs = options.written || options.written_refs;
-    // The substitution keys and roots (Kiln spec/ast.md §18.14, WP-3540)
-    // ride on every written-reference table Slip asks for (WP-267): the
-    // digest writes a unit per committed partial-match key from them
-    // (`spec/digest.md` §2.3).
-    fe.written_ref_keys = fe.written_refs;
-    fe.decl_extents = options.written;
-    fe.odr_uses = options.odr_uses;
-    fe.record_lookups = options.lookups;
+    fe.written_refs = rec.written_refs;
+    fe.written_ref_keys = rec.written_ref_keys;
+    fe.decl_extents = rec.decl_extents;
+    fe.odr_uses = rec.odr_uses;
+    fe.record_lookups = rec.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
     fe.own_thread = !options.on_calling_thread;

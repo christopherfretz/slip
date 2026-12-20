@@ -21,7 +21,7 @@ fn key(
     opts: ParseOptions<'_>,
 ) -> Option<Digest> {
     let mut expected = ParseOptions::default();
-    expected.written = true;
+    expected.written_refs = true;
     expected.lookups = true;
     expected.pp_record = opts.pp_record;
     if opts != expected {
@@ -169,7 +169,7 @@ mod tests {
     fn options() -> ParseOptions<'static> {
         let mut opts = ParseOptions::default();
         opts.lookups = true;
-        opts.written = true;
+        opts.written_refs = true;
         opts
     }
 
@@ -301,8 +301,8 @@ mod tests {
         unsupported(other);
         for change in [
             (|p: &mut ParseOptions<'_>| p.lookups = false) as fn(&mut ParseOptions<'_>),
-            |p| p.written = false,
-            |p| p.written_refs = true,
+            |p| p.written_refs = false,
+            |p| p.written = true,
             |p| p.odr_uses = true,
             |p| p.resolve_skipped_includes = true,
             |p| p.on_calling_thread = true,

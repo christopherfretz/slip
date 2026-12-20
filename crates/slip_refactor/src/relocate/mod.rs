@@ -343,6 +343,53 @@ pub fn extract_facts_from_digest(
     })
 }
 
+/// Runs only the member and wrap-directive placement queries needed for
+/// round-0 placement discovery (WP-482): skips the semantic digest, ownership,
+/// defined, friend/keyless ties, holds, primaries, existing, destination,
+/// readings, macro-opening, and survey row writers, and constructs neither
+/// `slip_digest::Output` nor [`ObserverFacts`].
+///
+/// # Errors
+///
+/// Returns `Err` if `rule` is invalid, if the unit was not parsed with
+/// declaration extents (`decl_extents`), or if `members::collect` fails.
+pub fn discover_survey_placements(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<(), String> {
+    rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
+    if !unit.ast().decl_extents.is_on() {
+        return Err(
+            "discover_survey_placements requires a unit parsed with decl_extents".to_owned()
+        );
+    }
+    let ro_files = ReadOnlyFiles::new(Some(ownership), unit.sm(), subject_path);
+    let input = slip_digest::Input {
+        ast: unit.ast(),
+        sm: unit.sm(),
+        subject_path,
+        inclusions: unit.inclusions(),
+    };
+    let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro_files));
+    let mut ns_cache = NsCache::new(rule);
+    let mut file_cache = FileCache::new(ownership, subject_path);
+    let mut ties = FriendTies::default();
+    let rd = slip_kiln::readings::Readings::of(unit);
+    let mut pp_barrier_checks = 0u64;
+    let _ = members::collect(
+        unit,
+        &rd,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &mut ties,
+        &mut pp_barrier_checks,
+    )?;
+    Ok(())
+}
+
 type FactBlobMap = BTreeMap<Digest, (FactBlob, Vec<u8>)>;
 
 fn build_fact_blobs(
