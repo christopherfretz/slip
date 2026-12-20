@@ -302,6 +302,7 @@ pub(crate) fn pool_options(a: &RunArgs, jobs: usize, err: &mut dyn Write) -> Opt
     options.tool_slip = slip;
     options.tool_kiln = kiln;
     options.worker_jobs = a.worker_jobs;
+    options.image_identity = crate::survey_key::coordinator_image_identity();
     if let Some(seconds) = a.observer_timeout {
         options.observer_timeout = (seconds > 0).then(|| Duration::from_secs(seconds));
     }

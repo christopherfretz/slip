@@ -1407,3 +1407,177 @@ fn wp255_census_counts_directive_witnesses_by_reason() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+/// WP-482 item A: a worker launched from a different binary (or a binary
+/// replaced on disk mid-run) refuses a coordinator's `(dev, ino, digest)` hint
+/// when its own `/proc/self/exe` has a different `(dev, ino)`, hashes itself
+/// locally instead, and produces a shard stamped with its own digest rather
+/// than the coordinator's — so the coordinator detects `"workers ran another
+/// slip binary"` and never reuses a stale store made by another binary.
+#[cfg(target_os = "linux")]
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "runs end-to-end distinct-binary worker and stale-store reuse checks"
+)]
+fn wp482_different_worker_binary_and_stale_store_are_refused() {
+    use std::io::Write as _;
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    use slip_exec::admission::Config;
+    use slip_exec::jobserver::Pool;
+    use slip_exec::pool::{self, JobExtra, Options, WorkerCommand};
+    use slip_exec::process::ProcSampler;
+    use slip_exec::worker::ImageIdentity;
+    use slip_model::transform::Ownership;
+
+    let root = test_root("wp482-other-bin");
+    let src = root.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a.cpp"), "namespace legacy { int f() { return 1; } }\n").unwrap();
+    let db = write_cdb(&src, &["a.cpp"]);
+    let store_dir = root.join("store");
+
+    // 1. Seed the store with `slip_bin()` to get the plan and observer id.
+    let (code, out, err) = run_slip(&[
+        "migrate".into(),
+        "survey".into(),
+        "--db".into(),
+        db.clone().into(),
+        "--owned".into(),
+        src.clone().into(),
+        "--from".into(),
+        "legacy".into(),
+        "--to".into(),
+        "acme".into(),
+        "--store".into(),
+        store_dir.clone().into(),
+        "-j".into(),
+        "1".into(),
+    ]);
+    assert_eq!(code, 0, "{err}\n{out}");
+    let (plan_id, observers) = plan_of(&store_dir);
+    assert_eq!(observers.len(), 1);
+    let obs_id = observers[0].0;
+
+    let orig_path = slip_bin();
+    let orig_meta = fs::metadata(&orig_path).unwrap();
+    let orig_bytes = fs::read(&orig_path).unwrap();
+    let orig_digest = slip_model::hash::content_digest(&orig_bytes);
+
+    // Confirm `slip_bin()` stamped the round-0 shard with its own digest.
+    let store = Store::open(&store_dir, Access::Exclusive).unwrap();
+    let shard_orig =
+        Shard::from_bytes(&store.read_shard(&plan_id, Phase::Map, 0, &obs_id).unwrap().unwrap())
+            .unwrap();
+    assert_eq!(shard_orig.made_by.expect("made_by").tool, orig_digest);
+
+    // 2. Create a distinct executable `slip_other` (different inode and digest:
+    //    ELF ignores a trailing byte, while BLAKE3 and `(dev, ino)` both change).
+    let other_path = root.join("slip_other");
+    fs::copy(&orig_path, &other_path).unwrap();
+    {
+        let mut f = fs::OpenOptions::new().append(true).open(&other_path).unwrap();
+        f.write_all(b"\0").unwrap();
+    }
+    let mut perms = fs::metadata(&other_path).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&other_path, perms).unwrap();
+    let other_digest = slip_model::hash::content_digest(&fs::read(&other_path).unwrap());
+    assert_ne!(other_digest, orig_digest);
+
+    // 3. Drive `slip_other __worker` while sending `orig_path`'s `(dev, ino, digest)`
+    //    as `ToWorker::Image` (simulating a worker running another binary or a
+    //    binary replaced on disk mid-run). `slip_other` MUST reject the hint and
+    //    hash itself locally, stamping `other_digest` instead of `orig_digest`.
+    let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().unwrap()).unwrap();
+    let ownership = Ownership {
+        owned: vec![src.to_str().unwrap().as_bytes().to_vec()],
+        readonly: vec![],
+        rebuilt: vec![],
+    };
+    let files_id = store.publish_blob(&ownership.to_bytes()).unwrap();
+    let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+    let mut opts = Options::new(1, Config::with_budget(0));
+    opts.image_identity =
+        Some(ImageIdentity { dev: orig_meta.dev(), ino: orig_meta.ino(), digest: orig_digest });
+    let worker = WorkerCommand {
+        program: other_path.clone(),
+        args: vec![
+            "__worker".into(),
+            "--worker-jobs".into(),
+            "1".into(),
+            "--worker-stack".into(),
+            (64u64 << 20).to_string().into(),
+            "--survey-from".into(),
+            "legacy".into(),
+            "--survey-to".into(),
+            "acme".into(),
+        ],
+        env_remove: vec![],
+    };
+    let tokens = Pool::none().with_jobs(1);
+    let summary = pool::run_with(
+        &store,
+        &plan_id,
+        &plan.observers,
+        Phase::Map,
+        0,
+        &extra,
+        &worker,
+        &opts,
+        &tokens,
+        &ProcSampler,
+    )
+    .unwrap();
+    assert_eq!(summary.statuses[slip_model::Status::Ok as usize], 1);
+    let shard_other =
+        Shard::from_bytes(&store.read_shard(&plan_id, Phase::Map, 0, &obs_id).unwrap().unwrap())
+            .unwrap();
+    assert_eq!(
+        shard_other.made_by.expect("made_by").tool,
+        other_digest,
+        "worker from another binary must reject coordinator's (dev, ino) hint and hash locally"
+    );
+    drop(store);
+
+    // 4. Stale store made by `slip_other` must NOT be reused by `slip_bin()`
+    //    (even if a bogus environment variable is set).
+    let runs_before = map_runs(&store_dir, &plan_id);
+    let out = proc::program(slip_bin())
+        .env("SLIP_IMAGE_DIGEST", other_digest.to_string())
+        .args([
+            "migrate",
+            "survey",
+            "--db",
+            db.to_str().unwrap(),
+            "--owned",
+            src.to_str().unwrap(),
+            "--from",
+            "legacy",
+            "--to",
+            "acme",
+            "--store",
+            store_dir.to_str().unwrap(),
+            "-j",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        map_runs(&store_dir, &plan_id),
+        runs_before + 1,
+        "stale shard from another binary must be remapped, not reused"
+    );
+    let store = Store::open(&store_dir, Access::Shared).unwrap();
+    let shard_remapped =
+        Shard::from_bytes(&store.read_shard(&plan_id, Phase::Map, 0, &obs_id).unwrap().unwrap())
+            .unwrap();
+    assert_eq!(shard_remapped.made_by.expect("made_by").tool, orig_digest);
+}

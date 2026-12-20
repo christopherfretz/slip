@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_input};
 use slip_digest::{Cause, Detail, Options, ReadOnlyFiles};
 use slip_exec::store::{Access, Store};
-use slip_exec::worker::{Job, Post, PostImage, ServeOptions, Task, serve};
+use slip_exec::worker::{ImageIdentity, Job, Post, PostImage, ServeOptions, Task, serve};
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::declared::Declared;
 use slip_model::edits::Edits;
@@ -292,6 +292,10 @@ fn publish_owned_lists<S: BuildHasher>(
 }
 
 impl Task for MapTask {
+    fn coordinator_image(&mut self, image: ImageIdentity) {
+        let _ = crate::survey_key::accept_coordinator_image(image);
+    }
+
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         if job.phase != Phase::Map {
             return Err(format!(
@@ -1206,6 +1210,10 @@ fn make_params(
 }
 
 impl Task for VerifyTask {
+    fn coordinator_image(&mut self, image: ImageIdentity) {
+        let _ = crate::survey_key::accept_coordinator_image(image);
+    }
+
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         if job.phase != Phase::Verify {
             return Err(format!(
@@ -1280,6 +1288,10 @@ impl PhaseTask {
 }
 
 impl Task for PhaseTask {
+    fn coordinator_image(&mut self, image: ImageIdentity) {
+        let _ = crate::survey_key::accept_coordinator_image(image);
+    }
+
     fn run(&mut self, job: &Job) -> Result<Shard, String> {
         match job.phase {
             Phase::Map => self.map.run(job),
@@ -1340,10 +1352,6 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
         ),
         _ => (None, args.migrate_sites_dir.clone().zip(placement)),
     };
-    if survey_rule.is_some() {
-        // Design 254r2 §1.2: the image is read once, at process start.
-        let _ = crate::survey_key::running_image();
-    }
     let mut task = PhaseTask::with_migrate(args.findings, args.locate, survey_rule, migrate_plan);
     task.map.survey_cover_records = args.survey_cover_records;
     task.map.survey_placement = survey_placement;
