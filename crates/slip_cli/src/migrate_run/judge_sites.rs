@@ -657,7 +657,8 @@ mod tests {
         let mut union = Offers::default();
         union.by_site.insert(site.clone(), offers.clone());
         union.readers.insert(site.file.path.clone(), readers.clone());
-        let pass = super::super::sweep::Sweep::default().finish(&union, &Default::default());
+        let pass = super::super::sweep::Sweep::default()
+            .finish(&union, &slip_refactor::relocate::requalify::ContestTally::default());
         let actions = union.sweep_actions(&pass.ladders);
         let choices = union.sweep_choices(&actions);
         let first = &choices[&site].joined;

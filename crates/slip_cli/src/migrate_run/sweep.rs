@@ -640,9 +640,9 @@ mod tests {
         let a = site(b"/x.h", 1, 2);
         let b = site(b"/x.h", 4, 5);
         let c = site(b"/y.h", 1, 2);
-        let x = Digest([1; 32]);
-        let y = Digest([2; 32]);
-        let movers = BTreeSet::from([x, y]);
+        let first_key = Digest([1; 32]);
+        let second_key = Digest([2; 32]);
+        let movers = BTreeSet::from([first_key, second_key]);
         let run = |order: [(&Site, Digest); 3]| {
             let mut pass = Sweep::default();
             for (at, key) in order {
@@ -669,15 +669,18 @@ mod tests {
             assert_eq!(p.ladders.sites[&c].number(), 1);
             assert!(p.pins.is_empty());
             // A new judge sweep refutes the original bytes. Only now is
-            // the other write on x withdrawn. The change on y survives.
+            // the other write on first_key withdrawn. The change on second_key survives.
             assert!(p.step(&failed, 3, true, &movers));
-            assert_eq!(p.pins, BTreeSet::from([x]));
+            assert_eq!(p.pins, BTreeSet::from([first_key]));
             assert_eq!(p.ladders.sites[&c].number(), 0);
             assert_eq!(p.ladders.sites[&b].number(), 2);
             assert!(!p.step(&failed, 4, true, &movers));
             assert_eq!(p.evidence.len(), 1);
             p.report(3, Some(4))
         };
-        assert_eq!(run([(&a, x), (&b, y), (&c, x)]), run([(&c, x), (&b, y), (&a, x)]));
+        assert_eq!(
+            run([(&a, first_key), (&b, second_key), (&c, first_key)]),
+            run([(&c, first_key), (&b, second_key), (&a, first_key)])
+        );
     }
 }
