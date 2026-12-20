@@ -642,6 +642,7 @@ impl World {
                             by_outcome: None,
                             causes: None,
                             blame: None,
+                            one_sided_derived: None,
                         };
                         let sh_bytes = sh.to_bytes();
                         let sh_id = id(&sh_bytes);
@@ -816,6 +817,7 @@ impl World {
                 by_outcome: None,
                 causes: None,
                 blame: None,
+                one_sided_derived: None,
             };
             let bytes = sh.to_bytes();
             let sid = id(&bytes);
@@ -2084,6 +2086,7 @@ fn s6_5_coverage_lists_at_most_ten() {
             by_outcome: None,
             causes: None,
             blame: None,
+            one_sided_derived: None,
         };
         let bytes = sh.to_bytes();
         let sid = id(&bytes);
@@ -2396,6 +2399,7 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         by_outcome: None,
         causes: None,
         blame: None,
+        one_sided_derived: None,
     }
 }
 

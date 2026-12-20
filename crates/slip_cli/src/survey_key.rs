@@ -447,6 +447,7 @@ mod tests {
             by_outcome: None,
             causes: None,
             blame: None,
+            one_sided_derived: None,
         }
     }
 
