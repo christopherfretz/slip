@@ -653,7 +653,18 @@ impl Walk<'_> {
             Role::Entity(kind) => kind,
             Role::Content(kind) => {
                 let (parent, parent_cause) = self.parent_in(e, view)?;
-                let h = self.content_hash(e);
+                // The canonical stream alone can merge two assertions
+                // whose written operands name different entities. Keep
+                // one operand key per owner, including for exact repeats.
+                let content = self.content_parts(e);
+                let h = if let Some(op) = content.operands {
+                    let mut s = Stream::new();
+                    s.digest(&content.unit.digest).absorb(content.unit.cause);
+                    s.digest(&op.digest).absorb(op.cause);
+                    self.hashed(s.finish("slip.content-operands.v1"))
+                } else {
+                    content.unit
+                };
                 let key = Key { kind, parent, name: Name::Content, disc: Some(h.digest) };
                 return Ok((key, merge(parent_cause, h.cause), false));
             }
