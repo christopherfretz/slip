@@ -128,7 +128,7 @@ pub struct Target {
     pub why: Option<String>,
     pub until: Option<String>,
     pub max_rounds: u64,
-    pub residue_budget: u64,
+    pub residue_budget: Option<u64>,
     pub jobs: Option<u64>,
     /// A policy file, relative to the repository root.
     pub policy: Option<String>,
@@ -397,7 +397,7 @@ fn build(name: &str, m: &Merged) -> Result<Target, Vec<Problem>> {
     };
     let (max_rounds, jobs, budget_minutes, budget_rss_gb) =
         (count("max_rounds"), count("jobs"), count("budget_minutes"), count("budget_rss_gb"));
-    let residue_budget = count("residue_budget").unwrap_or(0);
+    let residue_budget = count("residue_budget");
     let line_of = |key: &str| m.keys.get(key).map_or(m.line, |e| e.line);
     if !tier.is_empty() && !TIERS.contains(&tier.as_str()) {
         problems.push(Problem::new(
@@ -1841,9 +1841,9 @@ mod tests {
         let options = |name| {
             migrate_options(Path::new("/repo"), target(&targets, name), &RunOptions::default())
         };
-        assert_eq!(options("root").residue_budget, 0);
-        assert_eq!(options("root.inherit").residue_budget, 2);
-        assert_eq!(options("root.strict").residue_budget, 0);
+        assert_eq!(options("root").residue_budget, None);
+        assert_eq!(options("root.inherit").residue_budget, Some(2));
+        assert_eq!(options("root.strict").residue_budget, Some(0));
         assert!(parse(&text.replace("residue_budget = 2", "residue_budget = -2")).is_err());
     }
 

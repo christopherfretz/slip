@@ -1968,7 +1968,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - a set with a blocking refusal is never applied.
 
   The target registry can supply an inherited integer `residue_budget`,
-  with 0 as the default. With admitted residue, verify considers every
+  including explicit zero. An absent budget leaves the flag omitted and
+  allows bounded rollback. Explicit zero preserves strict refusal.
+  With admitted residue, verify considers every
   selected observer, including those whose main file was not edited.
   The result reports the site list and its count beside moved percentages
   and judge counts. Observers that see residue have outcome
