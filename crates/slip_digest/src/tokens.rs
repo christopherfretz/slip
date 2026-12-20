@@ -73,9 +73,9 @@ pub(crate) struct Respell {
     /// entity or binds something no rule renames from `was` to `now`.
     pub(crate) rows_failed: u64,
     /// Of the nodes respelled, those whose entry has no row in this parse
-    /// (this observer instantiates nothing that depends on the name, so
-    /// the evidence is another observer's rows): counted so the report can
-    /// list the observers (`digest.tokens.without_rows`).
+    /// (this observer instantiates nothing that depends on the name):
+    /// a count only (`digest.tokens.without_rows`); whether such an entry
+    /// verifies is the run's cover check (`slip_verify::tokens`).
     pub(crate) without_rows: u64,
     /// Whether the walk was given tokens (the counters are written then).
     pub(crate) declared: bool,
