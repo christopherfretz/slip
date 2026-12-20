@@ -106,6 +106,12 @@ rule without `created acme` rejected the right image too, with the same finding)
   wider than the name, whitespace or a comment outside the mark, a qualifier in the post or the
   pre mark, a changed written piece of a concatenated literal, a claim no parse can hold, a
   claim of another entity).
+- wp298: a failed attempt placed where the built-in operator was selected
+  (`spec/landed/verify/WP-298.md`), the `BitmaskEnum.h` shape. `a1-builtin-candidate-left`
+  (an operator row) and `a2-spec-builtin-candidate-gained` (a specialisation's `SPEC_BUILTIN` row)
+  are accepted through the holder; `w1-builtin-to-function`, `w2-function-to-builtin` and
+  `w3-spec-builtin-to-function` change the selection and keep the attempt's finding
+  (`holder/differs`). All observe at `-fclang-compat=19`.
 - gstr-attempt: a failed substitution attempt whose holder step 2r accepted through a changed
   string site (WP-289, spec/verify.md §4 step 3); each probe is a `slip rename` of `f` to
   `renamed`, tested in `verify_wrong_images/wp289.rs`. The ASSERT_NO_ERROR shape streams a
