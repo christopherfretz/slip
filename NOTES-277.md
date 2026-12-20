@@ -376,11 +376,32 @@ steps once (one rung), not once per reader.
 
 ## STATUS (head after b073d1d95: obligation feedback, keyless using anchor)
 
-RESUMED (permanent stream). Code for all five items, unit tests and
-integration tests are committed and pass; mutants done (below). Running:
-fmt --check, xtask lint, clippy -D warnings, the full suites. Left: fix
-what they find, push, freeze, report.
-Order of the brief: (1c), (1b), (4), (2), (3).
+RESUMED (permanent stream). Order: (1c), (1b), (4), (2), (3), then the
+two items the coordinator added after the closure run: (5) a refusal with
+no pin candidate must not end the run with nothing; (6) one line per
+not_forced class.
+
+- Done: (1c)(1b)(4)(2)(3) code, unit and integration tests, mutants
+  (below). fmt, lint and clippy were clean at 99ddc80c36.
+- The suites found one regression of (1b), now fixed at 99ddc80c36: a
+  macro body's using anchor keeps its key. Its landings combine by key
+  into one edit of the body. Unkeyed, the body was refused `macro_body`
+  and its uses became `shadow_declined`. Evidence: without the tier check,
+  `m4_identifier_using_overlay_verifies_every_landing` ("no image") and
+  `s2_linkage_defined_provider_in_closed_world_moves_both_and_links` fail;
+  with it, both pass.
+- In progress: (5). The closure run's r5 stop is one `contested` site with
+  pins=0, the type-id of an explicit conversion-function call
+  `return operator ArrayRef<EltTy>();` in a member template of a moved
+  class template. Local fixture inv5 reproduces it in both forced and
+  unforced runs (`pin_none` in round 1, nothing published). The refusal is
+  not `outcome::site`'s contested. It is `set.rs` `geometry`: a live
+  edit whose span lies in a blocking (kept/unresolved) range is rejected
+  `contested`, and that rejection carries no pins. Next: name the
+  blocking range, then the general rule (the refused piece steps back,
+  the rest publishes and is judged).
+- Left: (5) code, tests and call-site mutants; (6) lines; full suites
+  again; push; freeze; report.
 
 ### Done (code)
 
