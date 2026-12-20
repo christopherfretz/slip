@@ -5544,3 +5544,5 @@ fn verify_rejects_inline_flip() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+#[path = "verify/zz_review305.rs"]
+mod zz_review305;

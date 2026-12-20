@@ -184,3 +184,36 @@ fn zz_r305_alias_in_a_qualifier_prefix_is_kept() {
         assert_ne!(d(conv), d(&conv.replace("T::conv", "T::missing")), "{conv}");
     }
 }
+
+/// Levels Kiln gives only as a written form the walk cannot key (decltype,
+/// a function type, an array) fail closed.
+#[test]
+fn zz_r305_unkeyed_levels_fail_closed() {
+    let u = zz_observe("decltype(T::f()) *");
+    assert!(u.causes.contains(&Cause::Unaccounted("spelling/conversion-name")), "{u:?}");
+    let source = "template<class T> struct H {\n\
+          typedef void (*F)(typename T::conv);\n\
+          void f(T t) { (void)t.operator F(); }\n\
+        };\n";
+    let units = units(source);
+    let (_, u) = units.iter().find(|(n, _)| n.ends_with("::f(type-parameter-0-0)")).unwrap();
+    assert!(u.causes.contains(&Cause::Unaccounted("spelling/conversion-name")), "{u:?}");
+}
+
+/// Non-dependent: a declaration of a conversion to a same-spelled type in
+/// another namespace differs.
+#[test]
+fn zz_r305_non_dependent_other_namespace_differs() {
+    let d = |t: &str| {
+        let source = format!(
+            "namespace a {{ template<class> struct A {{}}; }} namespace b {{ template<class> struct A {{}}; }}\n\
+             struct H {{ operator a::A<int>() const; operator b::A<int>() const; }};\n\
+             int use(const H &h) {{ (void)h.operator {t}(); return 0; }}\n"
+        );
+        let units = units(&source);
+        let (_, u) = units.iter().find(|(n, _)| n.contains("use(")).unwrap_or_else(|| panic!("{:?}", units.keys()));
+        assert!(u.causes.is_empty(), "{t}: {u:?}");
+        u.digest
+    };
+    assert_ne!(d("a::A<int>"), d("b::A<int>"));
+}
