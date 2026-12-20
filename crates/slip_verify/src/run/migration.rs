@@ -621,7 +621,9 @@ impl Report {
                 if stale_observers.contains(&position) {
                     reasons.insert(MigrationReason::Stale);
                 }
-                if self.ownership_pending.contains_key(&position) {
+                // §9.3 (WP-290): only under a namespace rule, which the
+                // migration always has; else a limit, as for every consumer.
+                if self.pending_blocks && self.ownership_pending.contains_key(&position) {
                     reasons.insert(MigrationReason::Ownership);
                 }
                 for &(site, answer) in sites.rejected_by_reader.get(&observer).into_iter().flatten()

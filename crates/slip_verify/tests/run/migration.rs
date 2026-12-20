@@ -784,6 +784,24 @@ fn pending_ownership_vetoes_only_its_observer() {
     assert_observer_tiers(&rows, [Some(MigrationReason::Ownership), None]);
 }
 
+/// §9.3 (WP-290): the twin of [`pending_ownership_vetoes_only_its_observer`]
+/// under a rename rule only. Section 44 is then the limit
+/// `open_configuration`: the migration's verdicts read the declaration as
+/// every consumer does, and no observer is vetoed.
+#[test]
+fn pending_ownership_under_a_rename_rule_vetoes_nothing() {
+    let declared = super::acceptance::rename_declared();
+    let mut first = rule_shard(1, &declared);
+    first.ownership_pending = Some(Pending {
+        causes: vec!["unsupported ownership/skipped-group-reads-owned-macro".into()],
+        file: FILE.to_vec(),
+        line: 1,
+        column: 1,
+    });
+    let rows = compare_rule_shards(&declared, first, 0);
+    assert_observer_tiers(&rows, [None, None]);
+}
+
 #[test]
 fn stale_rule_use_vetoes_only_its_observer() {
     let declared = existing_declared(&[], &[]);
