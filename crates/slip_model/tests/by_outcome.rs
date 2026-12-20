@@ -99,6 +99,7 @@ fn verify_shard(by_outcome: Option<ByOutcome>) -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        token_homes: None,
         by_outcome,
         causes: None,
         blame: None,

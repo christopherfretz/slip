@@ -849,6 +849,7 @@ fn shard(observer: Digest, phase: Phase, round: u64, c: Vec<Counter>) -> Shard {
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
+        token_homes: None,
         by_outcome: None,
         causes: None,
         blame: None,

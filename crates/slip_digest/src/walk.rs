@@ -108,6 +108,10 @@ pub(crate) struct UnitState {
     /// Non-zero inside an unevaluated operand (`sizeof`, `alignof`, `noexcept`,
     /// `typeid(expr)`, `requires`-expression, `decltype`, `typeof(expr)`).
     pub s6_unevaluated: u32,
+    /// The dependent name nodes this unit's stream wrote respelled
+    /// (`tokens.rs`), moved to the walk's record when the unit's stream is
+    /// hashed ([`Walk::respell_unit`]).
+    pub respelled: Vec<slip_kiln::kiln::ast::ExprId>,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -265,7 +269,9 @@ impl UnitState {
             s6_lambda_requires,
             s6_generic_lambda_body,
             s6_unevaluated,
+            respelled,
         } = self;
+        respelled.clear();
         if locals.capacity() > 256 {
             *locals = FastMap::default();
         } else {
@@ -2144,6 +2150,7 @@ fn run_decided<R>(
         w.subject_path,
     );
     let existing_use = existing_use(&w, options);
+    let token_homes = w.token_homes(&written);
     let finished = crate::rule_use::finish(counting, &|e| crate::names::display_name(w.ast, e));
     // The decision: no route below maps a key (`Walk::note_match` asserts it).
     w.rule_decided.set(true);
@@ -2190,6 +2197,7 @@ fn run_decided<R>(
         fixed,
         rebuilt,
         existing_use,
+        token_homes,
         skipped_group_opener: w.owned_state.skipped_group_opener.clone(),
         relaxed: Vec::new(),
         attempts: Vec::new(),

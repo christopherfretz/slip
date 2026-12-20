@@ -1263,6 +1263,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         // The unit's stream ends before its operand unit's begins (an
         // armed stream module records one stream at a time, `trace.rs`).
         let (h, causes) = s.finish_unit(UNIT_TAG);
+        w.respell_unit(h.digest);
         // The operand unit, in the unit's state (`operands.rs`, S6).
         w.pending_operands = crate::operands::finish(w);
         w.restore_unit(saved);
@@ -1562,6 +1563,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
     let mut s = Stream::new();
     crate::order::write(w, &mut s);
     let (h, causes) = s.finish_unit(UNIT_TAG);
+    w.respell_unit(h.digest);
     let h = w.hashed(h);
     let key = w.map_rule(key);
     let bytes = key.to_bytes();

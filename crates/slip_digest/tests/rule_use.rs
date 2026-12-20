@@ -159,6 +159,7 @@ fn same_but_rule_use(on: &Output, off: &Output) -> Result<(), String> {
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
+        token_homes: Vec::new(),
         ..on.clone()
     };
     if cleared != *off {

@@ -18,14 +18,26 @@
 //!    and ownership, through a rule that applies to it and that renames
 //!    `was` to `now` (its `name` is `now`, its `to_name` is `was`): each
 //!    instantiated use denotes a renamed subject. An entry with no row
-//!    passes (no instantiation of this observer depends on the name); such
-//!    a node is counted (`digest.tokens.without_rows`), and the run's
-//!    report lists the observers that have one.
+//!    is compared mapped too (no instantiation of this observer depends on
+//!    the name), counted (`digest.tokens.without_rows`), and left to the
+//!    run: it is verified only where another observer vouches the same
+//!    copy of the pattern, else it is residue `not_instantiated`
+//!    (`slip_verify::tokens`);
 //!
 //! and only where the name is written straight into a unit's own stream
 //! (not inside a key, a type or a profile, where one spelling stands for
 //! several uses). Anything else is written as before, so a token the rule
 //! does not reach leaves its holder different: a `changed` finding.
+//!
+//! **Homes.** For the run's cover check each entry respelled is given its
+//! homes (`token_homes`, shard section 39): the determinate units whose
+//! stream wrote the name, as `(key, digest, ordinal)`, the ordinal being
+//! the entry's rank among the token's entries with that unit as a home in
+//! the order of their name locations. The walk notes each node it writes
+//! respelled in the unit being written, and the unit's stream, when it is
+//! hashed, gives the digest; the digest names the unit. An entry is
+//! `complete` only when every write of its name was traced to exactly one
+//! determinate unit; one that is not is never covered and covers nothing.
 //!
 //! Everything else of the holder is compared as before: a name beside the
 //! token that binds another entity, the found set of an unqualified call
@@ -33,15 +45,19 @@
 //! reference by its mapped key). With no token nothing here runs and no
 //! byte moves.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::written_refs::{PatternNode, WrittenRefId};
 use slip_kiln::kiln::ast::{DeclId, ExprId};
 use slip_kiln::kiln::source::FileId;
+use slip_model::Digest;
 use slip_model::declared::Token;
 use slip_model::keys::Name;
+use slip_model::token_homes::{EntryHomes, TokenHomes};
+use slip_model::token_use::Home;
 
+use crate::units::Written;
 use crate::walk::Walk;
 
 /// The nodes the walk respells, with their counts.
@@ -63,6 +79,15 @@ pub(crate) struct Respell {
     pub(crate) without_rows: u64,
     /// Whether the walk was given tokens (the counters are written then).
     pub(crate) declared: bool,
+    /// Each node respelled: its entry, the token's index, and the entry's
+    /// rows with an entity.
+    entry_of: HashMap<ExprId, (WrittenRefId, u64, u64)>,
+    /// How many times the walk wrote each node respelled, outside the
+    /// numbering mode (whose bytes are no digest's).
+    hits: HashMap<ExprId, u64>,
+    /// Each write traced to the unit stream that held it, by the digest of
+    /// that stream.
+    homed: Vec<(Digest, ExprId)>,
 }
 
 impl Respell {
@@ -89,10 +114,13 @@ impl Walk<'_> {
             return;
         }
         self.respell.declared = true;
-        let by_place: HashMap<(&[u8], u64), &Token> =
-            tokens.iter().map(|t| ((t.file.as_slice(), t.lo), t)).collect();
+        let by_place: HashMap<(&[u8], u64), (u64, &Token)> = tokens
+            .iter()
+            .enumerate()
+            .map(|(i, t)| ((t.file.as_slice(), t.lo), (i as u64, t)))
+            .collect();
         let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
-        let mut candidates: Vec<(ExprId, WrittenRefId, &Token)> = Vec::new();
+        let mut candidates: Vec<(ExprId, WrittenRefId, u64, &Token)> = Vec::new();
         let ast = self.ast;
         for (node, entry) in ast.written_refs.pattern_nodes() {
             let PatternNode::Expr(e) = node else { continue };
@@ -105,7 +133,7 @@ impl Walk<'_> {
             if path.is_empty() {
                 continue;
             }
-            let Some(&token) = by_place.get(&(path.as_slice(), u64::from(off))) else {
+            let Some(&(index, token)) = by_place.get(&(path.as_slice(), u64::from(off))) else {
                 continue;
             };
             let named = matches!(
@@ -113,19 +141,19 @@ impl Walk<'_> {
                 Some((Name::Identifier(text), None)) if text == token.now
             );
             if named {
-                candidates.push((e, entry, token));
+                candidates.push((e, entry, index, token));
             }
         }
         // In node order, so that the keys asked for below are asked for in
         // one order whatever order the table's map iterates in.
-        candidates.sort_by_key(|&(e, entry, _)| (e, entry));
+        candidates.sort_by_key(|&(e, entry, _, _)| (e, entry));
         // One answer per entry: several nodes can share one (Kiln §18.9.4).
-        // (passes, has no row).
-        let mut decided: HashMap<WrittenRefId, (bool, bool)> = HashMap::new();
+        // (passes, rows with an entity).
+        let mut decided: HashMap<WrittenRefId, (bool, u64)> = HashMap::new();
         let mut rows: Option<HashMap<WrittenRefId, Vec<Option<DeclId>>>> = None;
-        for (e, entry, token) in candidates {
+        for (e, entry, index, token) in candidates {
             self.respell.at_token += 1;
-            let (passes, rowless) = if let Some(&p) = decided.get(&entry) {
+            let (passes, n) = if let Some(&p) = decided.get(&entry) {
                 p
             } else {
                 let by_entry = rows.get_or_insert_with(|| {
@@ -139,15 +167,17 @@ impl Walk<'_> {
                 let p = entities
                     .iter()
                     .all(|d| d.is_some_and(|d| self.renamed_by_rule(d, &token.was, &token.now)));
-                decided.insert(entry, (p, entities.is_empty()));
-                (p, entities.is_empty())
+                let n = entities.len() as u64;
+                decided.insert(entry, (p, n));
+                (p, n)
             };
             if passes {
                 self.respell.respelled += 1;
-                if rowless {
+                if n == 0 {
                     self.respell.without_rows += 1;
                 }
                 self.respell.nodes.insert(e, token.was.clone());
+                self.respell.entry_of.insert(e, (entry, index, n));
             } else {
                 self.respell.rows_failed += 1;
             }
@@ -169,11 +199,113 @@ impl Walk<'_> {
     }
 
     /// The old spelling of dependent name node `e`, when the walk respells
-    /// it here: in a unit's own stream, in full.
-    pub(crate) fn respelled_name(&self, e: ExprId) -> Option<Vec<u8>> {
+    /// it here: in a unit's own stream, in full. The write is noted in the
+    /// unit being written, for its homes, unless the numbering mode is on.
+    pub(crate) fn respelled_name(&mut self, e: ExprId) -> Option<Vec<u8>> {
         if !self.unit_level() || self.unit.expr.profile.is_some() {
             return None;
         }
-        self.respell.of(e).map(<[u8]>::to_vec)
+        let was = self.respell.of(e).map(<[u8]>::to_vec)?;
+        if !crate::local::numbering_mode(self) {
+            *self.respell.hits.entry(e).or_default() += 1;
+            self.unit.respelled.push(e);
+        }
+        Some(was)
+    }
+
+    /// The unit being written was hashed to `digest`: the respelled writes
+    /// of its stream have that unit as their home.
+    pub(crate) fn respell_unit(&mut self, digest: Digest) {
+        if self.unit.respelled.is_empty() {
+            return;
+        }
+        let nodes = std::mem::take(&mut self.unit.respelled);
+        self.respell.homed.extend(nodes.into_iter().map(|e| (digest, e)));
+    }
+
+    /// Each token's respelled entries with their homes, from the units the
+    /// walk wrote (the module's "Homes"); empty when nothing was respelled.
+    pub(crate) fn token_homes(&self, written: &[Written]) -> Vec<TokenHomes> {
+        let r = &self.respell;
+        if r.entry_of.is_empty() {
+            return Vec::new();
+        }
+        // The units by digest: a home is a digest that names exactly one
+        // unit, and that unit is determinate.
+        let mut by_digest: HashMap<Digest, Vec<&Written>> = HashMap::new();
+        for u in written {
+            by_digest.entry(u.digest).or_default().push(u);
+        }
+        let mut homed: HashMap<ExprId, u64> = HashMap::new();
+        // Per entry: (token, rows, units by key and digest).
+        let mut entries: BTreeMap<WrittenRefId, (u64, u64, BTreeSet<(Digest, Digest)>)> =
+            BTreeMap::new();
+        let mut incomplete: BTreeSet<WrittenRefId> = BTreeSet::new();
+        for (&e, &(entry, token, rows)) in &r.entry_of {
+            entries.entry(entry).or_insert_with(|| (token, rows, BTreeSet::new()));
+            if r.hits.get(&e).copied().unwrap_or(0) == 0 {
+                // Never written into a unit's stream: no home, nothing to
+                // cover it with.
+                incomplete.insert(entry);
+            }
+        }
+        for &(digest, e) in &r.homed {
+            let Some(&(entry, _, _)) = r.entry_of.get(&e) else { continue };
+            match by_digest.get(&digest).map(Vec::as_slice) {
+                Some([u]) if u.cause().is_none() && !u.collided => {
+                    *homed.entry(e).or_default() += 1;
+                    if let Some(x) = entries.get_mut(&entry) {
+                        x.2.insert((u.key, u.digest));
+                    }
+                }
+                _ => {
+                    incomplete.insert(entry);
+                }
+            }
+        }
+        for (e, &n) in &r.hits {
+            if homed.get(e).copied().unwrap_or(0) != n
+                && let Some(&(entry, _, _)) = r.entry_of.get(e)
+            {
+                incomplete.insert(entry);
+            }
+        }
+        // The ordinals: per token and unit, the entries in the order of
+        // their name locations.
+        let ast = self.ast;
+        let mut ranked: BTreeMap<(u64, Digest, Digest), Vec<WrittenRefId>> = BTreeMap::new();
+        for (&entry, (token, _, units)) in &entries {
+            for &(key, digest) in units {
+                ranked.entry((*token, key, digest)).or_default().push(entry);
+            }
+        }
+        let mut ordinal: HashMap<(WrittenRefId, Digest, Digest), u64> = HashMap::new();
+        for ((_, key, digest), mut list) in ranked {
+            list.sort_by_key(|&x| (ast.written_refs.get(x).range.lo, x));
+            for (i, x) in list.into_iter().enumerate() {
+                ordinal.insert((x, key, digest), i as u64);
+            }
+        }
+        let mut by_token: BTreeMap<u64, Vec<(WrittenRefId, EntryHomes)>> = BTreeMap::new();
+        for (entry, (token, rows, units)) in entries {
+            let complete = !incomplete.contains(&entry) && !units.is_empty();
+            let mut homes: Vec<Home> = units
+                .into_iter()
+                .map(|(key, digest)| Home {
+                    key,
+                    digest,
+                    ordinal: ordinal.get(&(entry, key, digest)).copied().unwrap_or(0),
+                })
+                .collect();
+            homes.sort_by_key(|h| (h.key, h.digest, h.ordinal));
+            by_token.entry(token).or_default().push((entry, EntryHomes { rows, complete, homes }));
+        }
+        by_token
+            .into_iter()
+            .map(|(token, mut list)| {
+                list.sort_by_key(|&(x, _)| (ast.written_refs.get(x).range.lo, x));
+                TokenHomes { token, entries: list.into_iter().map(|(_, h)| h).collect() }
+            })
+            .collect()
     }
 }

@@ -488,6 +488,10 @@ pub struct Output {
     /// section 34); empty when `rule_use` is not asked for or the table is
     /// empty.
     pub existing_use: slip_model::ExistingUse,
+    /// Where the walk wrote each declared dependent token it compared
+    /// mapped (`spec/digest.md` §8.2, shard section 39, WP-294); empty
+    /// without tokens or when nothing was respelled.
+    pub token_homes: Vec<slip_model::TokenHomes>,
     /// When `<order>` is indeterminate with
     /// `ownership/skipped-group-in-tainted-file` (WP-180 fix round 1, W1) or
     /// `ownership/skipped-group-reads-owned-macro` (WP-180 fix round 2,

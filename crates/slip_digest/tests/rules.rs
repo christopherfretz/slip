@@ -856,6 +856,7 @@ fn post_side(
                 rebuilt: RebuiltOutput::default(),
                 namespace_surplus: Vec::new(),
                 existing_use: slip_model::ExistingUse::default(),
+                token_homes: Vec::new(),
                 // WP-255: Kiln's witnesses for the moved set the rules made.
                 nomination_witnesses: Vec::new(),
                 ..first.clone()

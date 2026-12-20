@@ -35,6 +35,7 @@ fn map_shard(facts: bool, made_by: Option<MadeBy>) -> Shard {
         existing_use: None,
         ownership: None,
         token_use: None,
+        token_homes: None,
         watched_rows: None,
         relaxed: None,
         owned_lists: None,

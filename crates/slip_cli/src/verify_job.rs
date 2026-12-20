@@ -1338,6 +1338,9 @@ struct Post {
     surplus: Option<Vec<Surplus>>,
     /// Section 34 (WP-144), when it is not empty.
     existing_use: Option<ExistingUse>,
+    /// Section 39 (WP-294): the homes of the declared tokens step 1's walk
+    /// compared mapped, when there is one.
+    token_homes: Option<Vec<slip_model::TokenHomes>>,
     /// Section 35 (WP-150 stage 2): the sorted ownership list blob ids and
     /// their five `verify.ownership.*` counters, when the rule table is not
     /// empty.
@@ -1480,6 +1483,7 @@ impl Post {
         let nominees = output.directive_nominees.clone();
         let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
+        let token_homes = (!output.token_homes.is_empty()).then_some(output.token_homes);
         let ownership_pending =
             output.ownership_pending.as_ref().filter(|_| counted).map(pending_section);
         let cmdline_skipped = if counted && !output.cmdline_skipped_groups.is_empty() {
@@ -1521,6 +1525,7 @@ impl Post {
             rebuilt_use: None,
             surplus,
             existing_use,
+            token_homes,
             ownership: None,
             relaxed_units: output.relaxed,
             attempts: output.attempts,
@@ -1579,6 +1584,7 @@ impl Post {
             rebuilt_use,
             surplus,
             existing_use,
+            token_homes,
             ownership,
             relaxed_units: _,
             attempts: _,
@@ -1654,6 +1660,7 @@ impl Post {
         out.rebuilt_use = rebuilt_use;
         out.surplus = surplus;
         out.existing_use = existing_use;
+        out.token_homes = token_homes;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
         out.ownership_pending = ownership_pending;

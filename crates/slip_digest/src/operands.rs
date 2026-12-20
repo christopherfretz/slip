@@ -2230,6 +2230,7 @@ pub(crate) fn finish(w: &mut Walk<'_>) -> Option<(Hashed, Causes)> {
     let h = if total > 0 {
         crate::own_spelling::write_unit_list(w, &mut s);
         let (h, causes) = s.finish_unit(UNIT_TAG);
+        w.respell_unit(h.digest);
         Some((w.hashed(h), causes))
     } else {
         None
@@ -3148,6 +3149,7 @@ pub(crate) fn order(w: &mut Walk<'_>, parent: &Written) -> Option<Written> {
         return None;
     }
     let (h, causes) = s.finish_unit(UNIT_TAG);
+    w.respell_unit(h.digest);
     let h = w.hashed(h);
     Some(unit_of(w, None, parent, (h, causes)))
 }
