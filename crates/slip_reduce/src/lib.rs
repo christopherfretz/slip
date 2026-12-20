@@ -499,8 +499,10 @@ fn first_pass_run(
                 entries.push(BasisEntry { observer: ctx.shards.observer(index), shard: None });
             }
             Ok(r) => {
-                if let Some(img) = r.base_image {
-                    joined.record_base_image(index, img);
+                match r.base_image {
+                    pass1::ObservedImage::Absent => {}
+                    pass1::ObservedImage::Base => joined.record_base_image(index, None),
+                    pass1::ObservedImage::Image(id) => joined.record_base_image(index, Some(id)),
                 }
                 if r.shard.is_none() && !ctx.shards.claim_alternatives(index).is_empty() {
                     least.offer(index, "a judge alternative has no checked map shard".into());

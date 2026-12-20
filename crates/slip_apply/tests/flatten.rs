@@ -410,9 +410,8 @@ fn m4_cond2_single_settling_no_re_settling() {
     let f1 = settle_to_flat(&es1, 1, &t0).unwrap();
     assert!(f1.insertions.edits.is_empty(), "settled flat set has empty insertions.edits");
     assert_eq!(f1.edits.len(), 1);
-    assert_eq!(
-        f1.flat.as_ref().unwrap().provenance[0].origins[0].insertion.unwrap().inline,
-        false,
+    assert!(
+        !f1.flat.as_ref().unwrap().provenance[0].origins[0].insertion.unwrap().inline,
         "multi-line insertion must settle non-inline"
     );
     let t1 = apply_map(&f1, &t0)[b"/s/a.cc".as_slice()].clone();
@@ -460,9 +459,8 @@ fn m4_cond3_mixed_same_offset_insertions_deterministic_order() {
         )],
     );
     let f1 = settle_to_flat(&es1, 1, &t0).unwrap();
-    assert_eq!(
-        f1.flat.as_ref().unwrap().provenance[0].origins[0].insertion.unwrap().inline,
-        false,
+    assert!(
+        !f1.flat.as_ref().unwrap().provenance[0].origins[0].insertion.unwrap().inline,
         "pass 1 multi-line insertion must be non-inline"
     );
     let t1 = apply_map(&f1, &t0)[b"/s/a.cc".as_slice()].clone();
@@ -494,9 +492,9 @@ fn m4_cond3_mixed_same_offset_insertions_deterministic_order() {
     let origins = &f2.flat.as_ref().unwrap().provenance[0].origins;
     assert_eq!(origins.len(), 2);
     assert_eq!(origins[0].pass, 1);
-    assert_eq!(origins[0].insertion.unwrap().inline, false);
+    assert!(!origins[0].insertion.unwrap().inline);
     assert_eq!(origins[1].pass, 2);
-    assert_eq!(origins[1].insertion.unwrap().inline, true);
+    assert!(origins[1].insertion.unwrap().inline);
 }
 
 #[test]
@@ -1116,6 +1114,7 @@ fn shrink_case(mut failing: PropCase) -> PropCase {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn m4_property_invariant_i4_deterministic_with_shrinker() {
     let mut rng = Rng(0x4d34_4934_5750_4634);
     let paths: [&[u8]; 3] = [b"/s/a.cc", b"/s/b.cc", b"/s/c.h"];
@@ -1187,7 +1186,7 @@ fn m4_property_invariant_i4_deterministic_with_shrinker() {
         tested += 1;
 
         // Every 4th valid trial, compose a 3rd pass `F(2) -> F(3)` and verify I4!
-        if tested % 4 == 0 {
+        if tested.is_multiple_of(4) {
             let f2 = flatten(&f1, &es2, 2, &mem).unwrap();
             let t2_refs = post_file_refs(&f2, &mem).unwrap();
             let t2_overlay = apply_map(&f2, &mem);

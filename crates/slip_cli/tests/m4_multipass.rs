@@ -389,7 +389,7 @@ fn m4_cond4_flat_insertions_readers_guard_and_counts() {
     mod_plan.observers[0].command.argv.push(b"-fmodules".to_vec());
 
     let path = tree.path("a.cpp");
-    let raw = std::fs::read(&tree.subject.join("a.cpp")).unwrap();
+    let raw = std::fs::read(tree.subject.join("a.cpp")).unwrap();
     let fref =
         FileRef { path, size: raw.len() as u64, content: slip_model::hash::content_digest(&raw) };
 

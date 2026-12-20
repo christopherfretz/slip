@@ -156,25 +156,7 @@ pub fn settle_to_flat_with_rungs(
 
     // Retain nested replace edits that are still carried by a surviving copy
     // piece (reachability from surviving edits).
-    let mut carried_keep: BTreeSet<usize> = BTreeSet::new();
-    let mut stack: Vec<usize> = Vec::new();
-    for (e, _) in &combined {
-        for p in &e.pieces {
-            if let Piece::Copy(place) = p {
-                collect_carried_replaces(&lay, *place, &mut carried_keep, &mut stack);
-            }
-        }
-    }
-    while let Some(m) = stack.pop() {
-        for ci in lay.copy_indices_of(m) {
-            for &child in lay.carried(&lay.copies[ci]) {
-                if carried_keep.insert(child) {
-                    stack.push(child);
-                }
-            }
-        }
-    }
-    for m in carried_keep {
+    for m in reachable_carried_replaces(&lay, combined.iter().map(|(e, _)| e)) {
         if !kept_root_edit_indices.contains(&m) {
             let e = set.edits[m].clone();
             let p = EditProvenance::from_edit(pass, edit_rungs[m], &e);
@@ -555,40 +537,57 @@ fn slice_settled_pieces(
     out
 }
 
+fn reachable_carried_replaces<'a>(
+    lay: &Layout<'_>,
+    roots: impl IntoIterator<Item = &'a Edit>,
+) -> BTreeSet<usize> {
+    let mut keep: BTreeSet<usize> = BTreeSet::new();
+    let mut stack: Vec<usize> = Vec::new();
+    for e in roots {
+        for p in &e.pieces {
+            if let Piece::Copy(place) = p {
+                collect_carried_replaces(lay, *place, &mut keep, &mut stack);
+            }
+        }
+    }
+    while let Some(m) = stack.pop() {
+        for ci in lay.copy_indices_of(m) {
+            for &child in lay.carried(&lay.copies[ci]) {
+                if keep.insert(child) {
+                    stack.push(child);
+                }
+            }
+        }
+    }
+    keep
+}
+
 fn collect_carried_replaces(
     lay: &Layout<'_>,
     place: Place,
     keep: &mut BTreeSet<usize>,
     stack: &mut Vec<usize>,
 ) {
-    let f = place.file as usize;
     let ed = &lay.set.edits;
     let start = ed.partition_point(|e| e.file < place.file);
     let end = ed.partition_point(|e| e.file <= place.file);
-    for idx in start..end {
-        let e = &ed[idx];
+    for (offset, e) in ed[start..end].iter().enumerate() {
+        let idx = start + offset;
         if place.lo <= e.lo
             && e.lo < place.hi
             && e.hi <= place.hi
             && (e.lo, e.hi) != (place.lo, place.hi)
+            && keep.insert(idx)
         {
-            if keep.insert(idx) {
-                stack.push(idx);
-            }
+            stack.push(idx);
         }
     }
-    let _ = f;
 }
 
 // ---------------------------------------------------------------------------
 // Step B: composing two flat edit sets (`F` in T(0), `ES` in T(k-1))
 
-fn compose_flat(
-    base: &EditSet,
-    next: &EditSet,
-    t0_files: &dyn Files,
-) -> Result<EditSet, ApplyError> {
-    // 1. Unify canonical file table in T(0) coordinates.
+fn unify_files(base: &EditSet, next: &EditSet) -> (Vec<FileRef>, Vec<u64>, Vec<u64>) {
     let mut files_by_path: BTreeMap<Vec<u8>, FileRef> = BTreeMap::new();
     for f in &base.files {
         files_by_path.insert(f.path.clone(), f.clone());
@@ -604,35 +603,68 @@ fn compose_flat(
     };
     let base_remap: Vec<u64> = base.files.iter().map(|f| idx_of(&f.path)).collect();
     let next_remap: Vec<u64> = next.files.iter().map(|f| idx_of(&f.path)).collect();
+    (unified_files, base_remap, next_remap)
+}
 
-    // Remap `base` into `unified_files` so its layout uses unified T(0) file indices.
+fn materialize_conflicting_copies(
+    base_u: &EditSet,
+    base_lay: &Layout<'_>,
+    base_prov: &[EditProvenance],
+    final_edits: &mut [Edit],
+    final_prov: &mut [EditProvenance],
+    touched_files: &BTreeSet<usize>,
+    t0_files: &dyn Files,
+) -> Result<(), ApplyError> {
+    let mut t0_cache: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
+    let changed_ranges_by_file = build_changed_ranges_by_file(base_u, final_edits, touched_files);
+    for (edit, prov) in final_edits.iter_mut().zip(final_prov.iter_mut()) {
+        let pieces = std::mem::take(&mut edit.pieces);
+        let mut new_pieces = Vec::with_capacity(pieces.len());
+        for p in pieces {
+            match p {
+                Piece::Copy(c) if copy_conflicts_with_next(c, &changed_ranges_by_file) => {
+                    materialize_base_copy(
+                        base_lay,
+                        base_prov,
+                        c,
+                        t0_files,
+                        &mut t0_cache,
+                        &mut new_pieces,
+                        prov,
+                    )?;
+                }
+                other => push_piece(&mut new_pieces, other),
+            }
+        }
+        edit.pieces = new_pieces;
+    }
+    Ok(())
+}
+
+fn compose_flat(
+    base: &EditSet,
+    next: &EditSet,
+    t0_files: &dyn Files,
+) -> Result<EditSet, ApplyError> {
+    let (unified_files, base_remap, next_remap) = unify_files(base, next);
     let base_u = remap_editset_files(base, &unified_files, &base_remap);
     let base_prov = base_u.flat.as_ref().expect("base is flat").provenance.as_slice();
     let base_lay = layout(&base_u).map_err(map_layout_err)?;
 
     let next_prov = next.flat.as_ref().expect("next is flat").provenance.as_slice();
     let next_lay = layout(next).map_err(map_layout_err)?;
-
-    // Remap `next`'s provenance origins into unified file indices as well.
     let next_prov_u: Vec<EditProvenance> =
         next_prov.iter().map(|p| p.remap_files(&next_remap)).collect();
 
-    // 2. For each file `f` in `unified_files`, compute the root edits of `F`
-    //    with their T(k-1) post-intervals, and compose with `ES`'s root edits
-    //    for that file.
     let mut root_edits: Vec<(Edit, EditProvenance)> = Vec::new();
     let mut touched_files: BTreeSet<usize> = BTreeSet::new();
-
-    for f in 0..unified_files.len() {
+    for (f, ufile) in unified_files.iter().enumerate() {
         let f_roots = &base_lay.children[base_lay.root(f)];
         let f_spans = build_root_post_spans(&base_lay, f_roots);
-
-        let next_file_idx = next.file_index(&unified_files[f].path);
-        let e_roots: &[usize] = match next_file_idx {
+        let e_roots: &[usize] = match next.file_index(&ufile.path) {
             Some(nf) => &next_lay.children[next_lay.root(nf as usize)],
             None => &[],
         };
-
         if e_roots.is_empty() {
             for &r in f_roots {
                 root_edits.push((base_u.edits[r].clone(), base_prov[r].clone()));
@@ -640,8 +672,6 @@ fn compose_flat(
             continue;
         }
         touched_files.insert(f);
-
-        // Pre-translate every root edit of `ES` in this file into T(0) pieces + provenance.
         let translated_es: Vec<TranslatedEs> = e_roots
             .iter()
             .map(|&ei| {
@@ -665,7 +695,6 @@ fn compose_flat(
                 }
             })
             .collect();
-
         compose_file_roots(
             f as u64,
             &base_u,
@@ -677,64 +706,21 @@ fn compose_flat(
         );
     }
 
-    // 3. Normalize zero-width adjacency before checking Copy-source conflicts.
     root_edits.sort_by_key(|(e, _)| (e.file, e.lo, e.hi));
     let (mut final_edits, mut final_prov) = normalize_zero_width_adjacency(root_edits);
+    materialize_conflicting_copies(
+        &base_u,
+        &base_lay,
+        base_prov,
+        &mut final_edits,
+        &mut final_prov,
+        &touched_files,
+        t0_files,
+    )?;
 
-    // 4. Handle Copy-source conflicts: if any surviving `Piece::Copy(c)` in
-    //    `final_edits` copies a range of file `c.file` that `next` modified
-    //    (either overlapping/crossing `(c.lo, c.hi)` or a zero-width edit at
-    //    `c.lo <= p < c.hi`), materialize that `Copy` from `base`'s T(0) bytes
-    //    + `base`'s carried edits so pass 2's edit to the source file never
-    //    leaks into pass 1's copied destination and never causes a crossing.
-    let mut t0_cache: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
-    let changed_ranges_by_file =
-        build_changed_ranges_by_file(&base_u, &final_edits, &touched_files);
-    for i in 0..final_edits.len() {
-        let pieces = std::mem::take(&mut final_edits[i].pieces);
-        let mut new_pieces = Vec::with_capacity(pieces.len());
-        for p in pieces {
-            match p {
-                Piece::Copy(c) if copy_conflicts_with_next(c, &changed_ranges_by_file) => {
-                    materialize_base_copy(
-                        &base_lay,
-                        base_prov,
-                        c,
-                        t0_files,
-                        &mut t0_cache,
-                        &mut new_pieces,
-                        &mut final_prov[i],
-                    )?;
-                }
-                other => push_piece(&mut new_pieces, other),
-            }
-        }
-        final_edits[i].pieces = new_pieces;
-    }
-
-    // 5. Retain any nested edits of `base_u` still carried by a surviving
-    //    `Piece::Copy` (and not already present as a root edit), ensuring
-    //    every nested edit is effective and no nested edit conflicts.
     let existing_keys: BTreeSet<(u64, u64, u64)> =
         final_edits.iter().map(|e| (e.file, e.lo, e.hi)).collect();
-    let mut keep_nested: BTreeSet<usize> = BTreeSet::new();
-    let mut stack: Vec<usize> = Vec::new();
-    for e in &final_edits {
-        for p in &e.pieces {
-            if let Piece::Copy(c) = p {
-                collect_carried_replaces(&base_lay, *c, &mut keep_nested, &mut stack);
-            }
-        }
-    }
-    while let Some(m) = stack.pop() {
-        for ci in base_lay.copy_indices_of(m) {
-            for &child in base_lay.carried(&base_lay.copies[ci]) {
-                if keep_nested.insert(child) {
-                    stack.push(child);
-                }
-            }
-        }
-    }
+    let keep_nested = reachable_carried_replaces(&base_lay, final_edits.iter());
     let mut combined: Vec<(Edit, EditProvenance)> =
         final_edits.into_iter().zip(final_prov).collect();
     for m in keep_nested {
@@ -743,15 +729,18 @@ fn compose_flat(
             combined.push((e.clone(), base_prov[m].clone()));
         }
     }
-    // Drop any zero-width root edit whose pieces became empty (e.g. pass 3
-    // deleted a pass-1 bridge insertion completely). Root edits were already
-    // normalized at step 3 before adding nested edits.
     combined.retain(|(e, _)| !(e.lo == e.hi && e.pieces.is_empty()));
     combined.sort_by_key(|(e, _)| (e.file, e.lo, e.hi));
     let (edits, provenance): (Vec<_>, Vec<_>) = combined.into_iter().unzip();
+    assemble_flat_set(base_u, next, edits, provenance)
+}
 
-    // 6. Assemble the flat EditSet in T(0) coordinates.
-    let mut out = base_u;
+fn assemble_flat_set(
+    mut out: EditSet,
+    next: &EditSet,
+    edits: Vec<Edit>,
+    provenance: Vec<EditProvenance>,
+) -> Result<EditSet, ApplyError> {
     out.round = next.round.max(out.round);
     out.basis = next.basis;
     out.edits = edits;
@@ -759,22 +748,18 @@ fn compose_flat(
     out.insertions.edits.clear();
     out.insertions.groups.clear();
     out.flat = Some(FlatSet { provenance });
-    // Union subjects from `next` (keeping `base`'s entry on equal id).
     for s in &next.subjects {
         if let Err(pos) = out.subjects.binary_search_by_key(&s.id, |x| x.id) {
             out.subjects.insert(pos, s.clone());
         }
     }
-    // §4.2: `Declared.rules` are pass 1's; identity passes add none. If `base`
-    // had no rules and `next` has rules, take `next.rules`.
     if out.rules.is_empty() && !next.rules.is_empty() {
-        out.rules = next.rules.clone();
+        out.rules.clone_from(&next.rules);
     }
     recompute_changed_in_force(&mut out);
     prune_unmatched_instances(&mut out);
     prune_unused_files(&mut out);
     out.validate().map_err(ApplyError::Invalid)?;
-    // Verify layout (acyclic, effective, size bounds).
     let _ = layout(&out).map_err(map_layout_err)?;
     Ok(out)
 }
@@ -959,100 +944,111 @@ fn compose_file_roots(
             }
         }
 
-        // Compute the cluster's exact pre and post boundaries.
-        let first_r = f_spans[r_start];
-        let last_r = f_spans[r_end - 1];
-        let first_e = &es[e_start];
-        let last_e = &es[e_end - 1];
-
-        let cluster_post_lo = first_r.post_lo.min(first_e.lo);
-        let cluster_post_hi = last_r.post_hi.max(last_e.hi);
-        let cluster_pre_lo = if first_e.lo < first_r.post_lo {
-            post_to_pre_in_gap(f_spans, first_e.lo, false)
-        } else {
-            first_r.pre_lo
-        };
-        let cluster_pre_hi = if last_e.hi > last_r.post_hi {
-            post_to_pre_in_gap(f_spans, last_e.hi, true)
-        } else {
-            last_r.pre_hi
-        };
-
-        // Sweep `[cluster_post_lo, cluster_post_hi)` across `es[e_start..e_end]`.
-        let mut pieces = Vec::new();
-        let mut prov = EditProvenance::default();
-        let mut observers = 0u64;
-        let mut votes = 0u64;
-        let mut first = Vec::new();
-
-        // Union provenance of ALL absorbed `R`s (never lose provenance even if
-        // `E` overwrites every byte of an `R`).
-        for r in &f_spans[r_start..r_end] {
-            let re = &base_u.edits[r.edit_idx];
-            prov.merge(&base_prov[r.edit_idx]);
-            observers = observers.max(re.observers);
-            votes = votes.max(re.votes);
-            merge_first(&mut first, &re.first);
-        }
-
-        let mut cur = cluster_post_lo;
-        for e in &es[e_start..e_end] {
-            if cur < e.lo {
-                slice_t1_range(
-                    base_lay,
-                    base_prov,
-                    f_spans,
-                    file,
-                    cur,
-                    e.lo,
-                    &mut pieces,
-                    &mut prov,
-                );
-            }
-            for p in &e.pieces {
-                push_piece(&mut pieces, p.clone());
-            }
-            prov.merge(&e.prov);
-            observers = observers.max(e.observers);
-            votes = votes.max(e.votes);
-            merge_first(&mut first, &e.first);
-            cur = e.hi;
-        }
-        if cur < cluster_post_hi {
-            slice_t1_range(
-                base_lay,
-                base_prov,
-                f_spans,
-                file,
-                cur,
-                cluster_post_hi,
-                &mut pieces,
-                &mut prov,
-            );
-        }
-
-        if !(cluster_pre_lo == cluster_pre_hi && pieces.is_empty()) {
-            if prov.tiers == 0 {
-                prov.tiers = tiers::T0;
-            }
-            observers = observers.max(1);
-            votes = votes.max(observers);
-            first.truncate(FIRST_MAX.min(observers as usize));
-            let edit = edit_from_provenance(
-                file,
-                cluster_pre_lo,
-                cluster_pre_hi,
-                pieces,
-                &prov,
-                observers,
-                votes,
-                first,
-            );
-            out.push((edit, prov));
-        }
+        // Emit the connected cluster `[r_start..r_end)` + `[e_start..e_end)`.
+        emit_root_cluster(
+            file,
+            base_u,
+            base_lay,
+            base_prov,
+            f_spans,
+            &f_spans[r_start..r_end],
+            &es[e_start..e_end],
+            out,
+        );
 
         ri = r_end;
         ei = e_end;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_root_cluster(
+    file: u64,
+    base_u: &EditSet,
+    base_lay: &Layout<'_>,
+    base_prov: &[EditProvenance],
+    f_spans: &[RootPostSpan],
+    base_cluster: &[RootPostSpan],
+    next_cluster: &[TranslatedEs],
+    out: &mut Vec<(Edit, EditProvenance)>,
+) {
+    let first_r = base_cluster[0];
+    let last_r = base_cluster[base_cluster.len() - 1];
+    let first_e = &next_cluster[0];
+    let last_e = &next_cluster[next_cluster.len() - 1];
+
+    let cluster_post_lo = first_r.post_lo.min(first_e.lo);
+    let cluster_post_hi = last_r.post_hi.max(last_e.hi);
+    let cluster_pre_lo = if first_e.lo < first_r.post_lo {
+        post_to_pre_in_gap(f_spans, first_e.lo, false)
+    } else {
+        first_r.pre_lo
+    };
+    let cluster_pre_hi = if last_e.hi > last_r.post_hi {
+        post_to_pre_in_gap(f_spans, last_e.hi, true)
+    } else {
+        last_r.pre_hi
+    };
+
+    let mut pieces = Vec::new();
+    let mut prov = EditProvenance::default();
+    let mut observers = 0u64;
+    let mut votes = 0u64;
+    let mut first = Vec::new();
+
+    for r in base_cluster {
+        let re = &base_u.edits[r.edit_idx];
+        prov.merge(&base_prov[r.edit_idx]);
+        observers = observers.max(re.observers);
+        votes = votes.max(re.votes);
+        merge_first(&mut first, &re.first);
+    }
+
+    let mut cur = cluster_post_lo;
+    for e in next_cluster {
+        if cur < e.lo {
+            slice_t1_range(base_lay, base_prov, f_spans, file, cur, e.lo, &mut pieces, &mut prov);
+        }
+        for p in &e.pieces {
+            push_piece(&mut pieces, p.clone());
+        }
+        prov.merge(&e.prov);
+        observers = observers.max(e.observers);
+        votes = votes.max(e.votes);
+        merge_first(&mut first, &e.first);
+        cur = e.hi;
+    }
+    if cur < cluster_post_hi {
+        slice_t1_range(
+            base_lay,
+            base_prov,
+            f_spans,
+            file,
+            cur,
+            cluster_post_hi,
+            &mut pieces,
+            &mut prov,
+        );
+    }
+
+    if !(cluster_pre_lo == cluster_pre_hi && pieces.is_empty()) {
+        if prov.tiers == 0 {
+            prov.tiers = tiers::T0;
+        }
+        observers = observers.max(1);
+        votes = votes.max(observers);
+        first.truncate(FIRST_MAX.min(observers as usize));
+        let edit = edit_from_provenance(
+            file,
+            cluster_pre_lo,
+            cluster_pre_hi,
+            pieces,
+            &prov,
+            observers,
+            votes,
+            first,
+        );
+        out.push((edit, prov));
     }
 }
 
@@ -1383,9 +1379,9 @@ fn materialize_base_copy(
     prov: &mut EditProvenance,
 ) -> Result<(), ApplyError> {
     let f = c.file as usize;
-    if !t0_cache.contains_key(&f) {
+    if let std::collections::btree_map::Entry::Vacant(e) = t0_cache.entry(f) {
         let bytes = read_checked(base_lay.set, f, t0_files)?;
-        t0_cache.insert(f, bytes);
+        e.insert(bytes);
     }
     // Find base edits properly inside `c` at top-most level inside `c`.
     let ed = &base_lay.set.edits;
@@ -1483,7 +1479,7 @@ fn normalize_zero_width_adjacency(
                 }
                 prev.hi = prev.hi.max(e.hi);
                 prev_p.merge(&p);
-                prev.subjects = prev_p.subjects.clone();
+                prev.subjects.clone_from(&prev_p.subjects);
                 prev.tiers = prev_p.tiers;
                 prev.macro_site = prev_p.macro_sites.first().cloned();
                 prev.notes = prev_p.notes.iter().take(FIRST_MAX).cloned().collect();

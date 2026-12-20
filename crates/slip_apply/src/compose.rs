@@ -48,6 +48,9 @@ pub(crate) struct SettledSpan {
     pub has_insertions: bool,
 }
 
+/// Internal return tuple of [`Work::post_image_inner`].
+type PostImageInner = (Expansion, Vec<SettledSpan>, BTreeMap<usize, bool>);
+
 /// Settled post-image of one file with preserved piece tags and span origins,
 /// produced by [`Work::post_image_settled`] through the exact [`settle`] path.
 #[derive(Clone, Debug)]
@@ -1293,7 +1296,7 @@ impl<'a, 'b> Work<'a, 'b> {
         f: usize,
         files: &dyn Files,
         track_pieces: bool,
-    ) -> Result<(Expansion, Vec<SettledSpan>, BTreeMap<usize, bool>), ApplyError> {
+    ) -> Result<PostImageInner, ApplyError> {
         self.track_pieces = track_pieces;
         let lay = self.lay;
         self.epoch += 1;

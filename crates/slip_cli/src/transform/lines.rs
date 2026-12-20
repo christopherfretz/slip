@@ -68,9 +68,9 @@ fn edit_counts(set: &EditSet) -> (usize, usize, usize, u64, usize) {
         ranges.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
         let mut reach: Option<u64> = None;
         for (lo, hi) in ranges {
-            if lo < hi && reach.is_some_and(|r| r >= hi) {
-                nested += 1;
-            } else if lo == hi && reach.is_some_and(|r| r > lo) {
+            if (lo < hi && reach.is_some_and(|r| r >= hi))
+                || (lo == hi && reach.is_some_and(|r| r > lo))
+            {
                 nested += 1;
             }
             if lo < hi {

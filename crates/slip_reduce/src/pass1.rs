@@ -156,14 +156,40 @@ fn kpieces(edits: &Edits, pieces: &[Piece]) -> Vec<KPiece> {
         .collect()
 }
 
+/// What base image (if any) a decoded shard observed (`spec/edits.md` §8.7.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObservedImage {
+    /// No shard was present for this observer.
+    Absent,
+    /// Decoded shard observed `T(0)` (`shard.base_image == None`).
+    Base,
+    /// Decoded shard observed image `id` (`shard.base_image == Some(id)`).
+    Image(Digest),
+}
+
+impl ObservedImage {
+    fn from_shard(base_image: Option<Digest>) -> Self {
+        match base_image {
+            None => Self::Base,
+            Some(id) => Self::Image(id),
+        }
+    }
+}
+
 /// A shard read and checked: its basis entry, and the shard if it is `ok`,
 /// counted as held (`reduce.peak.sections`) while it is.
 pub(crate) struct Read<'a> {
     pub entry: BasisEntry,
     pub shard: Option<Shard>,
-    /// `Some(shard.base_image)` whenever a shard was decoded; `None` if absent.
-    pub base_image: Option<Option<Digest>>,
+    /// Base image observed by this shard, or [`ObservedImage::Absent`].
+    pub base_image: ObservedImage,
     pub _held: Option<Held<'a>>,
+}
+
+impl Read<'_> {
+    fn unparsed(observer: Digest, base_image: ObservedImage) -> Self {
+        Self { entry: BasisEntry { observer, shard: None }, shard: None, base_image, _held: None }
+    }
 }
 
 /// Decodes the bytes a store gave for a shard, and their content id: the
@@ -182,16 +208,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<(Shard, Digest), String> {
 /// an `Input` error naming the shard's observer.
 pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> {
     let observer = ctx.shards.observer(index);
-    let unparsed = Read {
-        entry: BasisEntry { observer, shard: None },
-        shard: None,
-        base_image: None,
-        _held: None,
-    };
     let Some(bytes) =
         ctx.shards.open(index).map_err(|e| format!("the shard cannot be read: {e}"))?
     else {
-        return Ok(unparsed);
+        return Ok(Read::unparsed(observer, ObservedImage::Absent));
     };
     let (shard, id) = decode(&bytes)?;
     let held = ctx.meter.sections.hold();
@@ -205,14 +225,9 @@ pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> 
     if shard.round != ctx.round {
         return Err(format!("the shard is of round {}, not {}", shard.round, ctx.round));
     }
-    let observed_base_image = shard.base_image;
+    let observed_base_image = ObservedImage::from_shard(shard.base_image);
     if shard.outcome.status != Status::Ok {
-        return Ok(Read {
-            entry: BasisEntry { observer, shard: None },
-            shard: None,
-            base_image: Some(observed_base_image),
-            _held: None,
-        });
+        return Ok(Read::unparsed(observer, observed_base_image));
     }
     let Some(edits) = &shard.edits else {
         return Err("an ok shard has no edits section".into());
@@ -287,7 +302,7 @@ pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> 
     Ok(Read {
         entry: BasisEntry { observer, shard: Some(id) },
         shard: Some(shard),
-        base_image: Some(observed_base_image),
+        base_image: observed_base_image,
         _held: Some(held),
     })
 }
