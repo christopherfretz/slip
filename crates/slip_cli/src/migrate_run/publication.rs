@@ -513,6 +513,26 @@ pub(super) const UNPLACED: &str = "first_error_unplaced";
 /// obligation it failed placed its refutation.
 pub(super) const SPELLING: &str = "spelling";
 
+/// WP-277 (5): a rejected reader's `blamed_from`, and its pins' cause, when
+/// its error 0 fell in a stepped-back site.
+pub(super) const STEPPED_BACK: &str = "stepped_back";
+
+/// WP-277 (5): the subjects of the stepped-back sites (`given.back`) one of
+/// `rejection`'s error-0 places falls in.
+fn back_subjects(given: Forcing<'_>, rejection: &Rejection, overlay: &Overlay) -> BTreeSet<Digest> {
+    let mut out = BTreeSet::new();
+    for (path, range, _) in
+        blame::first_places(rejection).into_iter().filter_map(|p| blame::place_range(overlay, p))
+    {
+        for (key, subject) in given.back {
+            if key.0 == path && blame::meets((key.1, key.2), range) {
+                out.insert(*subject);
+            }
+        }
+    }
+    out
+}
+
 /// A forced site: its file's path and its pre-image range.
 pub(super) type SiteKey = (Vec<u8>, u64, u64);
 
@@ -555,6 +575,9 @@ pub(super) struct Forcing<'a> {
     pub fold: &'a [ForcedFold],
     pub ladder: &'a SiteLadder,
     pub inputs: &'a BTreeMap<Digest, &'a BTreeSet<Vec<u8>>>,
+    /// (5): the sites a stop for want of a pin stepped back, each with its
+    /// refusal's subject (the unit whose move needed the site's edit).
+    pub back: &'a BTreeMap<SiteKey, Digest>,
 }
 
 static NO_FILES: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -565,7 +588,8 @@ impl Forcing<'static> {
     pub fn none() -> Self {
         static NO_LADDER: SiteLadder = BTreeMap::new();
         static NO_INPUTS: BTreeMap<Digest, &BTreeSet<Vec<u8>>> = BTreeMap::new();
-        Forcing { on: false, fold: &[], ladder: &NO_LADDER, inputs: &NO_INPUTS }
+        static NO_BACK: BTreeMap<SiteKey, Digest> = BTreeMap::new();
+        Forcing { on: false, fold: &[], ladder: &NO_LADDER, inputs: &NO_INPUTS, back: &NO_BACK }
     }
 }
 
@@ -727,7 +751,18 @@ pub(super) fn repairs(
         }
         let main = mains.get(observer).filter(|_| !frozen.contains_key(observer));
         let points = rejection.gate_points(forcing);
-        let under = open(&mut edits_at(set, overlay, &points));
+        let mut under = open(&mut edits_at(set, overlay, &points));
+        // WP-277 (5): error 0 in a stepped-back site with no edit under it:
+        // the bytes the site kept broke the reader, so the site's subject
+        // (the unit whose move needed its edit) is pinned, not the reader.
+        if forcing && under.is_empty() {
+            for key in back_subjects(given, rejection, overlay) {
+                if !adopted.contains(&key) && stay_set.get(&key).is_none() {
+                    out.causes.entry(key).or_insert_with(|| STEPPED_BACK.to_owned());
+                    under.insert(key);
+                }
+            }
+        }
         // WP-264: verify's finding names a unit holding a name kept past a
         // bringer. That keep was optimistic: the unit reverts to WP-398.
         let revert: BTreeSet<Digest> = if under.is_empty() {
@@ -756,7 +791,14 @@ pub(super) fn repairs(
             }
         } else if !under.is_empty() {
             if forcing {
-                record.blamed_from = if rejection.by_spelling() { SPELLING } else { "first_error" };
+                record.blamed_from = if rejection.by_spelling() {
+                    SPELLING
+                } else if under.iter().any(|k| out.causes.get(k).is_some_and(|c| c == STEPPED_BACK))
+                {
+                    STEPPED_BACK
+                } else {
+                    "first_error"
+                };
                 for &key in &under {
                     out.causes.entry(key).or_insert_with(|| "verify_point".to_owned());
                 }
@@ -1084,7 +1126,7 @@ mod tests {
             &BTreeMap::new(),
             (&mains(), &BroughtKeeps::new()),
             (2, false),
-            Forcing { on: true, fold: &[], ladder, inputs: &inputs },
+            Forcing { on: true, fold: &[], ladder, inputs: &inputs, back: &BTreeMap::new() },
         )
     }
 

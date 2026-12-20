@@ -1225,6 +1225,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // down; each round plans with it (`slip_model::force::set_ladder`, and
     // the map workers' `--migrate-force-ladder`).
     let mut ladder = publication::SiteLadder::new();
+    // WP-277 (5): the stepped-back sites, each with its refusal's subject.
+    let mut back_subjects: BTreeMap<publication::SiteKey, Digest> = BTreeMap::new();
     // WP-277: the readers the gate froze while a forced site of their files
     // was still above its own refusal (`Repairs::frozen_forced_left`).
     let mut forced_left: BTreeSet<Digest> = BTreeSet::new();
@@ -1777,6 +1779,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         fold: &fold_out.forced,
                         ladder: &ladder,
                         inputs: &inputs,
+                        back: &back_subjects,
                     },
                 );
                 if slip_model::force::propose() {
@@ -1977,6 +1980,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let mut stepped_back = Vec::new();
         if stop_reason == "pin_none" && slip_model::force::propose() {
             stepped_back = step_back(&mut ladder, &edit_set, &refusal_pins.pin_none_sites);
+            for (key, _, subject) in &stepped_back {
+                if let Some(subject) = subject {
+                    back_subjects.insert(key.clone(), *subject);
+                }
+            }
             if !stepped_back.is_empty() {
                 gate_rounds += 1;
                 "continue".clone_into(&mut stop_reason);
@@ -2050,6 +2058,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         fold: &fold_out.forced,
                         ladder: &ladder,
                         inputs: &inputs,
+                        back: &back_subjects,
                     },
                 );
                 let record = gate_record(verdict, &mut tracks, (&store, plan_id, &checked.image.1));
@@ -2217,7 +2226,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     .with_fold(&fold_out.forced)
                     .with_refusals(&edit_set)
                     .with_repairs(forced_repairs)
-                    .with_stepped_back(stepped_back)
+                    .with_stepped_back(stepped_back.into_iter().map(|(k, c, _)| (k, c)).collect())
             }),
             wall_ns: elapsed_ns(round_start),
             peaks: round_peaks,
@@ -2603,12 +2612,12 @@ fn cut_unread(tracks: &[UnitTrack], cut: &BTreeMap<Digest, BTreeSet<Vec<u8>>>) -
 /// on `ladder` ([`slip_model::force::Rung::Back`]) unless it is there
 /// already: a range by its file's path and pre-image range, an insertion by
 /// its point. Returns the sites it stepped, each with its refusal's class
-/// (a site refusal's reason, else its cause).
+/// (a site refusal's reason, else its cause) and subject.
 fn step_back(
     ladder: &mut publication::SiteLadder,
     set: &EditSet,
     sites: &[PinSite],
-) -> Vec<(publication::SiteKey, String)> {
+) -> Vec<(publication::SiteKey, String, Option<Digest>)> {
     use slip_model::force::Rung;
     let class = |cause: Cause, reason: slip_model::edits::Reason| {
         if cause == Cause::SiteRefused { reason.name() } else { cause.name() }.to_owned()
@@ -2621,21 +2630,21 @@ fn step_back(
                 .refusals
                 .iter()
                 .find(|r| r.file == Some(at.file) && (r.lo, r.hi) == (at.lo, at.hi))
-                .map(|r| (at.file, at.lo, at.hi, class(r.cause, r.reason))),
+                .map(|r| (at.file, at.lo, at.hi, class(r.cause, r.reason), r.subject)),
             PinSite::Insert(at) => set
                 .insertions
                 .refusals
                 .iter()
                 .find(|r| (r.file, r.at, r.side, r.rank) == (at.file, at.at, at.side, at.rank))
-                .map(|r| (at.file, at.at, at.at, class(r.cause, r.reason))),
+                .map(|r| (at.file, at.at, at.at, class(r.cause, r.reason), r.subject)),
         };
-        let Some((file, lo, hi, class)) = found else { continue };
+        let Some((file, lo, hi, class, subject)) = found else { continue };
         let Some(f) = path(file) else { continue };
         let key = (f.path.clone(), lo, hi);
         let rung = ladder.entry(key.clone()).or_insert(Rung::Forced);
         if *rung < Rung::Back {
             *rung = Rung::Back;
-            out.push((key, class));
+            out.push((key, class, subject));
         }
     }
     out

@@ -54,11 +54,30 @@ pub(crate) struct SiteOut {
 }
 
 /// WP-277 (`slip_model::force`): refusals a site with no candidate of its
-/// own is forced past by keeping its bytes as written.
+/// own is forced past by keeping its bytes as written. Each is one whose
+/// kept bytes the post-image judge decides: the name either still finds
+/// what it found, or a reader of it fails to parse or verifies `changed`
+/// (6): a name no text spells (`macro_body`, `pasted`, `crossing`,
+/// `rebuilt`, `unnamed_view`), a declaring `class T` no qualified form
+/// keeps declaring (`tag_declares`), uses that need different text
+/// (`uses_disagree`), a found set no one spelling keeps (`found_split`), a
+/// name trusted through a declined using-declaration (`shadow_declined`),
+/// and a directive whose visibility is unknown. Not `linkage_identity`
+/// (the provider it breaks against is outside every image the run builds)
+/// nor `stay_not_honoured` (one opening cannot both move and keep a block).
 fn kept_by_force(reason: Reason) -> bool {
     matches!(
         reason,
-        Reason::MacroBody | Reason::DirectiveVisibilityUnknown | Reason::Rebuilt | Reason::Crossing
+        Reason::MacroBody
+            | Reason::DirectiveVisibilityUnknown
+            | Reason::Rebuilt
+            | Reason::Crossing
+            | Reason::Pasted
+            | Reason::TagDeclares
+            | Reason::UnnamedView
+            | Reason::UsesDisagree
+            | Reason::FoundSplit
+            | Reason::ShadowDeclined
     )
 }
 
@@ -219,15 +238,17 @@ pub(crate) fn site(
         Outcome::Nothing
     };
 
-    // WP-277: a refused or divergent site with a candidate writes it (the
-    // first by claim order); one with none keeps its bytes when its refusal
-    // is of a class forcing keeps. Neither pins. On the undo ladder's first
-    // step ([`Rung::Keep`]) the site keeps its bytes, pinning nothing.
+    // WP-277: a refused, divergent or contested site with a candidate
+    // writes it (the first by claim order); one with none keeps its bytes
+    // when its refusal is of a class forcing keeps. Neither pins. On the
+    // undo ladder's first step ([`Rung::Keep`]) the site keeps its bytes,
+    // pinning nothing. (6): a contested site (some observers keep its bytes,
+    // one writes them) is one whose candidate's image the judge decides.
     let mut forced = None;
     if forcing && let Outcome::Rejected { cause, reason, .. } = &outcome {
         let (cause, reason) = (*cause, *reason);
         let class = match cause {
-            Cause::Divergent => Some("divergent".to_owned()),
+            Cause::Divergent | Cause::Contested => Some(cause.name().to_owned()),
             Cause::SiteRefused if !replaces.is_empty() || kept_by_force(reason) => {
                 Some(reason.name().to_owned())
             }
@@ -427,7 +448,7 @@ pub(crate) fn insert_site(
     if forcing && let InsertOutcome::Rejected { cause, reason, .. } = &outcome {
         let (cause, reason) = (*cause, *reason);
         let class = match cause {
-            Cause::Divergent => Some("divergent".to_owned()),
+            Cause::Divergent | Cause::Contested => Some(cause.name().to_owned()),
             Cause::SiteRefused if !inserts.is_empty() || kept_by_force(reason) => {
                 Some(reason.name().to_owned())
             }
@@ -455,4 +476,34 @@ pub(crate) fn insert_site(
     }
 
     InsertSiteOut { outcome, least_subject, edits, forced }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WP-277 (6): the classes forcing keeps as written are the ones whose
+    /// kept bytes the judge decides; `linkage_identity` and
+    /// `stay_not_honoured` are not among them.
+    #[test]
+    fn wp277_the_classes_forcing_keeps_are_the_judge_decidable_ones() {
+        let kept = [
+            Reason::MacroBody,
+            Reason::DirectiveVisibilityUnknown,
+            Reason::Rebuilt,
+            Reason::Crossing,
+            Reason::Pasted,
+            Reason::TagDeclares,
+            Reason::UnnamedView,
+            Reason::UsesDisagree,
+            Reason::FoundSplit,
+            Reason::ShadowDeclined,
+        ];
+        for reason in kept {
+            assert!(kept_by_force(reason), "{}", reason.name());
+        }
+        for reason in [Reason::LinkageIdentity, Reason::StayNotHonoured, Reason::SpellRejected] {
+            assert!(!kept_by_force(reason), "{}", reason.name());
+        }
+    }
 }

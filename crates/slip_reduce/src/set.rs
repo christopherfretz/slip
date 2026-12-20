@@ -574,6 +574,26 @@ impl Builder {
         (0..self.live_inserts.len()).filter(|&i| self.live_inserts[i].alive()).collect()
     }
 
+    /// WP-277 (6): whether forced proposals write the live edit at
+    /// `[lo, hi)` of file `pid` although it shares bytes with the blocking
+    /// range `b` (a site its observers keep as written, or leave
+    /// unresolved): its site is at [`Rung::Forced`]. The judge decides the
+    /// image of both readings; the site carries a `forced contested` report
+    /// (unless a report of its own forcing is there already), and steps down
+    /// the undo ladder when refuted.
+    fn forces_past_contest(&mut self, pid: u32, lo: u64, hi: u64, b: usize) -> bool {
+        let path = &self.paths[pid as usize];
+        if !slip_model::force::forces(path, lo, hi) {
+            return false;
+        }
+        let at = Some((pid, lo, hi));
+        if !self.forced.iter().any(|r| r.0 == at) {
+            let note = slip_model::force::note(Cause::Contested.name());
+            self.forced.push((at, Severity::Note, note, false, self.blocking[b].1.clone()));
+        }
+        true
+    }
+
     /// §5.4's geometry, rule by rule, each over the live sites the rules
     /// before it left: `contested` by another range, `overlap`, `cyclic`.
     #[allow(clippy::too_many_lines)]
@@ -583,6 +603,10 @@ impl Builder {
         let spans: Vec<Span> = self.live.iter().map(Live::span).collect();
         for (i, hit) in least_sharing(&blocking, &spans).into_iter().enumerate() {
             if let Some(b) = hit {
+                let (pid, lo, hi) = (self.live[i].pid, self.live[i].lo, self.live[i].hi);
+                if self.forces_past_contest(pid, lo, hi, b) {
+                    continue;
+                }
                 self.live[i].rejected = Some(Rejection {
                     cause: Cause::Contested,
                     other: Some(self.blocking[b].0),
@@ -594,6 +618,10 @@ impl Builder {
             let points: Vec<u128> = self.live_inserts.iter().map(LiveInsert::pos).collect();
             for (i, hit) in least_strictly_containing(&blocking, &points).into_iter().enumerate() {
                 if let Some(b) = hit {
+                    let PSite { pid, at, .. } = self.live_inserts[i].site;
+                    if self.forces_past_contest(pid, at, at, b) {
+                        continue;
+                    }
                     self.live_inserts[i].rejected = Some(Rejection {
                         cause: Cause::Contested,
                         other: Some(self.blocking[b].0),
