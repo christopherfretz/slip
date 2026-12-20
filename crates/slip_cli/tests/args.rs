@@ -217,6 +217,7 @@ fn s8_4_worker_options() {
             migrate_sites_dir: None,
             migrate_judge_sites: false,
             migrate_census: false,
+            migrate_physical: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
         }))
@@ -237,6 +238,7 @@ fn s8_4_worker_options() {
             migrate_sites_dir: None,
             migrate_judge_sites: false,
             migrate_census: false,
+            migrate_physical: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
         }))
@@ -257,6 +259,7 @@ fn s8_4_worker_options() {
             migrate_sites_dir: None,
             migrate_judge_sites: false,
             migrate_census: false,
+            migrate_physical: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
         }))
@@ -277,6 +280,7 @@ fn s8_4_worker_options() {
             migrate_sites_dir: None,
             migrate_judge_sites: false,
             migrate_census: false,
+            migrate_physical: false,
             verify_diagnostics_dir: None,
             verify_ladders: false,
         }))

@@ -15,6 +15,27 @@ use crate::stream::{FlagWord, Stream};
 use crate::tables::{overloaded_operator, ref_qual};
 use crate::walk::{TOO_DEEP, Walk};
 
+/// Mapped declaration and shadow keys of a namespace-scope forwarder
+/// `using ::source::name;` with one imported entity. Both the new parent
+/// and the qualifier refer to their pre-image namespace after migration.
+/// These are the same two discriminator streams as `Walk::disc`.
+pub fn forwarder_keys(parent: Digest, source: Digest, name: &Name, target: Digest) -> [Digest; 2] {
+    let make = |kind, stream: Stream| {
+        Key {
+            kind,
+            parent: Parent::Unit(parent),
+            name: name.clone(),
+            disc: Some(stream.finish(DISC_TAG).digest),
+        }
+        .id()
+    };
+    let mut decl = Stream::new();
+    decl.opt(true).tag(crate::tables::nns::NAMESPACE).uv(crate::refs::REF_UNIT).digest(&source);
+    let mut shadow = Stream::new();
+    shadow.uv(crate::refs::REF_UNIT).digest(&target);
+    [make(KeyKind::UsingDeclaration, decl), make(KeyKind::UsingShadow, shadow)]
+}
+
 /// What a declaration kind is in the walk (`spec/digest-kinds.md` §5.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Role {
