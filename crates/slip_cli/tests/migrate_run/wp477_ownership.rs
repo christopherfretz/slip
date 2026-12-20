@@ -390,3 +390,54 @@ fn wp477_every_conflict_is_repaired_beyond_the_display_limit() {
     }
     assert_eq!(get_u64(&summary, "pins_added"), Some(n as u64));
 }
+
+#[test]
+fn wp477_an_ambiguous_macro_edit_stops_before_pinning_a_separate_merge() {
+    // A would move hook and write two targets in one macro. B reads
+    // that definition while skipping a group. C sees hook's collision.
+    // No single edit can take responsibility for B's changed evidence.
+    let writer = "namespace legacy { int target(){return 1;} }
+namespace legacy { int other(){return 2;} }
+namespace legacy { int hook(int x){return x;} }
+#include \"hook.h\"
+int use(){return Y_H;}
+";
+    let reader = "#include \"hook.h\"\n#include \"dep/d.h\"\nint observe(){return 1;}\n";
+    let dep = "#ifndef Y_H
+#include \"nested.h\"
+#endif
+#ifdef THIRD
+namespace acme { int hook(int); }
+#endif
+";
+    let (patch, summary) = run_with_reader(
+        "ambiguous",
+        writer,
+        reader,
+        dep,
+        Some("#define Y_H (legacy::target() + legacy::other())\n"),
+        Some("#define THIRD 1\n#include \"dep/d.h\"\n"),
+    );
+    assert_eq!(get_str(&summary, "stop_reason"), Some("unattributed_ownership"));
+    assert_eq!(rounds_of(&summary).len(), 1);
+    assert_eq!(get_u64(&summary, "pins_added"), Some(0));
+    assert!(get_str(&summary, "overlay").is_none());
+    assert!(patch.is_empty(), "{patch}");
+    let issues = rows(&summary, "refutations");
+    assert_eq!(issues.len(), 2);
+    for issue in issues {
+        assert_eq!(issue.get("pin"), Some(&Value::Null));
+        match get_str(issue, "cause") {
+            Some("ownership_merge") => {
+                assert!(get_str(issue, "made_key").is_some());
+                assert_eq!(issue.get("entity"), issue.get("made_key"));
+            }
+            Some("ownership_pending") => {
+                assert_eq!(issue.get("entity"), Some(&Value::Null));
+                assert_eq!(issue.get("observer"), unit(&summary, "/b.cpp").get("observer"));
+            }
+            _ => panic!("{issue:?}"),
+        }
+    }
+    assert_ne!(issues[0].get("cause"), issues[1].get("cause"));
+}
