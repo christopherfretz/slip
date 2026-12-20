@@ -1904,18 +1904,18 @@ fn rounds_of(summary: &Value) -> &[Value] {
 
 /// R-loop (WP-295): a round whose refusals include a `pin none` site and that
 /// still offers a new pin joins it and plans again (the loop stopped at round 1
-/// before). Round 2 offers nothing new and stops `pin_none`.
+/// before). Round 2 has no new pin and holds its reader for the final check.
 #[test]
 fn loop_pin_none_with_new_pins_continues() {
     let fixture = r_loop_shared();
     let (summary, _) = &fixture.continuing;
     let rounds = rounds_of(summary);
     let stops: Vec<&str> = rounds.iter().filter_map(|r| get_str(r, "stop_reason")).collect();
-    assert_eq!(stops, ["continue", "pin_none"], "{summary:?}");
+    assert_eq!(stops, ["continue", "continue", "base_verified"], "{summary:?}");
     assert_eq!(get_u64(&rounds[0], "pins_added"), Some(1));
     assert_eq!(get_u64(&rounds[1], "pins_added"), Some(0));
     assert_eq!(get_u64(&rounds[1], "pins_total"), Some(1));
-    assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"));
+    assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"));
     assert_eq!(get_u64(summary, "pins_added"), Some(1));
     // WP-295 (conv-plan-2 §2): round 1 refuses `m()` (one per-use pin) and `s()`
     // (`pin none`); round 2, with `m` pinned, keeps both sites as its floor. The plain
@@ -1963,28 +1963,31 @@ fn loop_pin_none_with_new_pins_continues() {
     }
 }
 
-/// R-loop (WP-295): a round with a `pin none` site and no new pin stops `pin_none`
-/// at once.
+/// The reader is bounded even when the first round has no pin.
 #[test]
-fn loop_pin_none_without_new_pins_stops() {
+fn loop_pin_none_without_new_pins_withholds_the_reader() {
     let (summary, _) = &r_loop_shared().stopping;
     let rounds = rounds_of(summary);
-    assert_eq!(rounds.len(), 1, "{summary:?}");
-    assert_eq!(get_str(&rounds[0], "stop_reason"), Some("pin_none"));
+    assert_eq!(rounds.len(), 2, "{summary:?}");
+    assert_eq!(get_str(&rounds[0], "stop_reason"), Some("continue"));
     assert_eq!(get_u64(&rounds[0], "pins_added"), Some(0));
-    assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"));
-    assert_eq!(get_str(summary, "plan_state"), Some("refused"));
+    assert_eq!(get_u64(&rounds[0], "frozen_added"), Some(1));
+    assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"));
+    assert_eq!(get_str(summary, "plan_state"), Some("partial"));
 }
 
-/// R-loop (WP-295): a set with a blocking refusal is never applied, after either
-/// stop: no overlay, no changed file, an empty patch, and the tree as it was.
+/// A blocking refusal is never applied. Verify reads the original tree as
+/// a fresh candidate after the sole reader was withheld.
 #[test]
 fn loop_never_applies_refused_set() {
     let fixture = r_loop_shared();
     for (tag, (summary, patch)) in [("continue", &fixture.continuing), ("stop", &fixture.stopping)]
     {
-        assert_eq!(get_str(summary, "stop_reason"), Some("pin_none"), "{tag}");
-        assert_eq!(get_field(summary, "overlay"), Some(&Value::Null), "{tag}");
+        assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{tag}");
+        assert!(get_str(summary, "overlay").is_some(), "{tag}");
+        let gate = get_field(rounds_of(summary).last().unwrap(), "publication").unwrap();
+        assert_eq!(get_field(gate, "checked"), Some(&Value::Bool(true)));
+        assert_eq!(get_field(gate, "rejected"), Some(&Value::Array(vec![])));
         assert_eq!(get_field(summary, "changed_files"), Some(&Value::Array(vec![])), "{tag}");
         assert_eq!(fs::read(patch).unwrap(), b"", "{tag}");
         for (path, bytes) in &fixture.tree {
@@ -3137,3 +3140,6 @@ mod requal_chains;
 
 #[path = "migrate_run/wp276_reader_veto.rs"]
 mod wp276_reader_veto;
+
+#[path = "migrate_run/wp474_rollback.rs"]
+mod wp474_rollback;

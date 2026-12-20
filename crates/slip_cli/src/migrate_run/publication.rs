@@ -16,7 +16,7 @@ use slip_apply::{Blobs as _, LineCounts};
 use slip_exec::store::Object;
 use slip_model::Digest;
 use slip_model::declared::Declared;
-use slip_model::editset::{Edit, EditSet};
+use slip_model::editset::EditSet;
 use slip_model::migrate::StaySetPart;
 use slip_model::overlay::Overlay;
 use slip_reduce::fold::FrozenMapFailure;
@@ -126,18 +126,25 @@ impl Basis<'_> {
         &self,
         set_id: Digest,
         set: &EditSet,
+        original: bool,
         make_declared: impl FnOnce() -> Result<Declared>,
         driver: &mut Driver,
         err: &mut dyn Write,
     ) -> Result<Publication> {
         let blobs = StoreBlobs(self.store);
-        let kept = kept_spellings(set, self.retained.clone())?;
-        let heads = head_obligations(set, self.heads)?;
-        let (overlay, counts) =
+        let (overlay, counts) = if set.state == slip_model::editset::SetState::Accepted {
+            let kept = kept_spellings(set, self.retained.clone())?;
+            let heads = head_obligations(set, self.heads)?;
             slip_apply::build_counted(set, set_id, &DiskFiles, &kept, &heads, &mut |_, bytes| {
                 blobs.put(bytes).map(|_| ())
             })
-            .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?;
+            .map_err(|e| Failure::Input(format!("migrate run: build overlay: {e:?}")))?
+        } else if original {
+            // NoEdit after rollback. Never apply or change the refused EDTS.
+            (super::rollback::original(set_id, self.selected, &blobs)?, LineCounts::default())
+        } else {
+            return Err(Failure::Input("refused set without a bounded rollback".into()));
+        };
         let store_failure = |e| commands::store_failure(self.store.root(), &e);
         let overlay_id = self
             .store
@@ -209,6 +216,10 @@ pub(super) fn verdict_of(
     definite.rejected.retain(|observer| !no_pre_image.contains(observer));
     definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
     let mut points = report.migration_error_points();
+    // Only readers already rejected by the publication gate are repaired.
+    // A parsed mismatch has no parse-error points, but can have a failed
+    // spelling tied to the exact bytes of the edit that broke it.
+    points.extend(report.migration_refuted_spellings());
     let mut files = report.migration_post_files();
     let mut units = report.migration_finding_keys();
     let rejected: BTreeMap<_, _> = definite
@@ -241,6 +252,9 @@ pub(super) fn verdict_of(
 /// What one gate does about its rejected readers.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Repairs {
+    /// Readers withdrawn after a definite rejection, including a last-round
+    /// freeze. A pre-image gap alone never authorizes an identity image.
+    pub withdrawn: BTreeSet<Digest>,
     /// Subjects of the edits under the readers' error points.
     pub pins: BTreeSet<Digest>,
     pub frozen: BTreeMap<Digest, FrozenMapFailure>,
@@ -278,9 +292,10 @@ pub(super) fn repairs(
     (round, last_round): (u64, bool),
 ) -> Repairs {
     let (adopted, stay_set) = settled;
-    let open = |edits: &mut dyn Iterator<Item = &Edit>| -> BTreeSet<Digest> {
+    let open = |edits: &mut dyn Iterator<Item = &[Digest]>| -> BTreeSet<Digest> {
         edits
-            .flat_map(|edit| edit.subjects.iter().copied())
+            .flatten()
+            .copied()
             .filter(|key| !adopted.contains(key) && stay_set.get(key).is_none())
             .collect()
     };
@@ -297,7 +312,13 @@ pub(super) fn repairs(
     }
     for (observer, rejection) in &verdict.rejected {
         let main = mains.get(observer).filter(|_| !frozen.contains_key(observer));
-        let under = open(&mut edits_at(set, overlay, &rejection.points));
+        let mut under = open(&mut edits_at(set, overlay, &rejection.points));
+        // A direct finding can also name a moved entity itself. Never
+        // infer an entity from a display name or a line and column.
+        if under.is_empty() && !rejection.units.is_empty() {
+            let named = open(&mut edits_in(set, overlay, &rejection.files));
+            under.extend(named.intersection(&rejection.units));
+        }
         // WP-264: verify's finding names a unit holding a name kept past a
         // bringer. That keep was optimistic: the unit reverts to WP-398.
         let revert: BTreeSet<Digest> = if under.is_empty() {
@@ -307,6 +328,7 @@ pub(super) fn repairs(
             BTreeSet::new()
         };
         if let Some(main) = main.filter(|_| (under.is_empty() && revert.is_empty()) || last_round) {
+            out.withdrawn.insert(*observer);
             let failure =
                 FrozenMapFailure { main_file: main.clone(), round, cause: FROZEN_CAUSE.to_owned() };
             out.frozen.insert(*observer, failure);
@@ -326,7 +348,7 @@ fn edits_at<'a>(
     set: &'a EditSet,
     overlay: &Overlay,
     points: &[(usize, u64)],
-) -> impl Iterator<Item = &'a Edit> {
+) -> impl Iterator<Item = &'a [Digest]> {
     let mut hit = BTreeSet::new();
     for &(file, offset) in points {
         let Some(file) = overlay.files.get(file) else { continue };
@@ -336,15 +358,23 @@ fn edits_at<'a>(
             continue;
         };
         let Some(index) = set.files.iter().position(|f| f.path == file.path) else { continue };
-        for (i, edit) in set.edits.iter().enumerate() {
+        if span.pre_lo == span.pre_hi {
+            for edit in &set.insertions.edits {
+                if edit.file == index as u64 && edit.at == span.pre_lo {
+                    hit.insert(edit.subjects.as_slice());
+                }
+            }
+            continue;
+        }
+        for edit in &set.edits {
             let inside = edit.lo <= span.pre_lo && span.pre_hi <= edit.hi;
             let overlaps = edit.lo < span.pre_hi && span.pre_lo < edit.hi;
             if edit.file == index as u64 && (inside || overlaps) {
-                hit.insert(i);
+                hit.insert(edit.subjects.as_slice());
             }
         }
     }
-    hit.into_iter().map(|i| &set.edits[i])
+    hit.into_iter()
 }
 
 /// The edits in the overlay files `files`.
@@ -352,14 +382,15 @@ fn edits_in<'a>(
     set: &'a EditSet,
     overlay: &Overlay,
     files: &BTreeSet<usize>,
-) -> impl Iterator<Item = &'a Edit> {
+) -> impl Iterator<Item = &'a [Digest]> {
     let indices: BTreeSet<u64> = files
         .iter()
         .filter_map(|&file| overlay.files.get(file))
         .filter_map(|file| set.files.iter().position(|f| f.path == file.path))
         .map(|index| index as u64)
         .collect();
-    set.edits.iter().filter(move |edit| indices.contains(&edit.file))
+    super::rollback::Rollback::writes(set)
+        .filter_map(move |(file, subjects)| indices.contains(&file).then_some(subjects))
 }
 
 #[cfg(test)]
@@ -440,6 +471,67 @@ mod tests {
     }
 
     #[test]
+    fn wp474_only_the_named_subject_in_a_read_file_can_be_pinned() {
+        let mut set = golden_set();
+        let key = set.edits[0].subjects[0];
+        let other = Digest([71; 32]);
+        set.edits[0].subjects.push(other);
+        let mut at = rejected(vec![]);
+        let run = |at: &Verdict| {
+            repairs(
+                &set,
+                &image(&set),
+                at,
+                (&BTreeSet::new(), &StaySetPart::default()),
+                &BTreeMap::new(),
+                (&mains(), &BroughtKeeps::new()),
+                (2, false),
+            )
+        };
+        let subjectless = run(&at);
+        assert_eq!(subjectless.withdrawn, BTreeSet::from([READER]));
+        at.rejected.get_mut(&READER).unwrap().units.insert(key);
+        let named = run(&at);
+        assert_eq!(named.pins, BTreeSet::from([key]));
+        assert!(named.frozen.is_empty());
+        at.rejected.get_mut(&READER).unwrap().files.clear();
+        let elsewhere = run(&at);
+        assert!(elsewhere.pins.is_empty());
+        assert_eq!(elsewhere.withdrawn, BTreeSet::from([READER]));
+    }
+
+    #[test]
+    fn wp474_inserted_bytes_pin_the_insertion_only() {
+        use slip_model::edits::{Piece, Side, TokenRange, tiers};
+        let mut set = golden_set();
+        let mut overlay = image(&set);
+        let span = &mut overlay.files[0].spans[0];
+        span.pre_hi = span.pre_lo;
+        let at = span.pre_lo;
+        let key = Digest([88; 32]);
+        set.insertions.edits.push(slip_model::editset::InsertEdit {
+            file: set.edits[0].file,
+            at,
+            rank: 0,
+            side: Side::Before,
+            token: TokenRange { lo: at, hi: at + 1 },
+            pieces: vec![Piece::Literal(vec![b'x'])],
+            subjects: vec![key],
+            observers: 1,
+            votes: 1,
+            first: vec![READER],
+            tiers: tiers::T0,
+            macro_site: None,
+            notes: vec![],
+        });
+        assert_eq!(
+            edits_at(&set, &overlay, &[(0, at)]).flatten().copied().collect::<Vec<_>>(),
+            [key]
+        );
+        assert!(edits_in(&set, &overlay, &BTreeSet::from([0])).flatten().any(|k| *k == key));
+    }
+
+    #[test]
     fn wp250_the_last_round_freezes_where_it_would_pin() {
         let set = golden_set();
         let at = rejected(vec![(0, set.edits[0].lo + 1)]);
@@ -457,6 +549,7 @@ mod tests {
         let frozen = &out.frozen[&READER];
         assert_eq!((frozen.round, frozen.cause.as_str()), (4, FROZEN_CAUSE));
         assert_eq!(frozen.main_file, b"/src/main.cpp");
+        assert_eq!(out.withdrawn, BTreeSet::from([READER]));
     }
 
     #[test]

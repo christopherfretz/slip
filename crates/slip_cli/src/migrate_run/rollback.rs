@@ -1,0 +1,414 @@
+//! WP-474. A run can finish at its verified pre-image after withdrawing
+//! the last write. Keep the reducer's refusal and the actual image distinct.
+use super::*;
+use slip_apply::Files as _;
+use slip_model::overlay::{Content, Overlay, OverlayFile};
+
+#[derive(Default)]
+pub(super) struct Rollback {
+    pub readers: BTreeSet<Digest>,
+    pub repaired: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Retry {
+    pub pins: BTreeMap<Digest, &'static str>,
+    pub readers: BTreeMap<Digest, &'static str>,
+    pub shared: bool,
+}
+
+impl Rollback {
+    pub fn record(&mut self, repairs: &publication::Repairs) {
+        self.repaired |= !repairs.pins.is_empty() || !repairs.withdrawn.is_empty();
+        self.readers.extend(&repairs.withdrawn);
+    }
+
+    // The untouched base is a candidate only after a bounded repair, once
+    // every mover has stayed. If there were no contributing maps, require
+    // proof that the run itself withdrew every selected reader.
+    pub fn identity(
+        &self,
+        set: &EditSet,
+        movers: &[Digest],
+        withheld: &BTreeSet<Digest>,
+        tracks: &[UnitTrack],
+    ) -> bool {
+        self.repaired
+            && set.state == SetState::Refused
+            && movers.is_empty()
+            && set.edits.is_empty()
+            && set.insertions.edits.is_empty()
+            && set.insertions.refusals.is_empty()
+            && set.refusals.iter().any(|r| r.cause == Cause::NoEdit)
+            && set.refusals.iter().all(|r| {
+                r.cause == Cause::NoEdit
+                    || (r.cause == Cause::NoObserver
+                        && !tracks.is_empty()
+                        && tracks.iter().all(|t| withheld.contains(&t.observer)))
+            })
+    }
+
+    /// Unverified side evidence may be reported on an ordinary image. A
+    /// rollback must actually validate the result before release.
+    pub fn holds(&self, verdict: &publication::Verdict) -> bool {
+        !self.repaired
+            || (verdict.checked
+                && verdict.rejected.is_empty()
+                && verdict.no_pre_image.is_empty()
+                && verdict.unverified == 0)
+    }
+
+    fn observes(&self, path: &[u8], tracks: &[UnitTrack]) -> bool {
+        !self.readers.is_empty()
+            && tracks.iter().any(|t| self.readers.contains(&t.observer) && t.inputs.contains(path))
+    }
+
+    pub fn observed_write(&self, set: &EditSet, tracks: &[UnitTrack]) -> bool {
+        Self::writes(set).any(|(file, _)| self.observes(&set.files[file as usize].path, tracks))
+    }
+
+    pub fn writes(set: &EditSet) -> impl Iterator<Item = (u64, &[Digest])> {
+        set.edits
+            .iter()
+            .map(|e| (e.file, e.subjects.as_slice()))
+            .chain(set.insertions.edits.iter().map(|e| (e.file, e.subjects.as_slice())))
+    }
+
+    // Called only at a fixed point. A named live subject wins over reader
+    // withdrawal. Never infer a reader from a sample of the first eight or
+    // from another input in a translation unit.
+    pub fn retry(
+        &self,
+        set: &EditSet,
+        tracks: &[UnitTrack],
+        movers: &[Digest],
+        step: &Step,
+        (pair, stringized): (bool, bool),
+        adopted: &BTreeSet<Digest>,
+    ) -> Option<Retry> {
+        use slip_refactor::relocate::harness::guarded_directive_pair_origins;
+        let mut retry = Retry::default();
+        let mut sites = BTreeMap::new();
+        let mut unbounded = false;
+        let live = |key: &Digest| movers.binary_search(key).is_ok() && !adopted.contains(key);
+        match step {
+            Step::Stop("pin_none" | "stuck") => {
+                for (cause, reason, file, subject, count, first) in set
+                    .refusals
+                    .iter()
+                    .map(|r| (r.cause, r.reason, r.file, r.subject, r.observers, &r.first))
+                    .chain(set.insertions.refusals.iter().map(|r| {
+                        (r.cause, r.reason, Some(r.file), r.subject, r.observers, &r.first)
+                    }))
+                {
+                    if cause == Cause::NoEdit {
+                        continue;
+                    }
+                    let why =
+                        if cause == Cause::SiteRefused { reason.name() } else { cause.name() };
+                    if let Some(key) = subject.filter(live) {
+                        retry.pins.insert(key, why);
+                    } else if count > 0 && count == first.len() as u64 {
+                        // The whole reader set is recorded. A sample alone
+                        // cannot justify excluding unlisted readers.
+                        for observer in first {
+                            if !tracks.iter().any(|t| &t.observer == observer) {
+                                unbounded = true;
+                            } else if !self.readers.contains(observer) {
+                                retry.readers.insert(*observer, why);
+                            }
+                        }
+                    } else if let Some(file) = file {
+                        sites.insert(file, why);
+                    } else {
+                        unbounded = true;
+                    }
+                }
+                if pair {
+                    for e in &set.insertions.edits {
+                        if guarded_directive_pair_origins(e).next().is_some() {
+                            sites.insert(e.file, "directive_visibility_unknown");
+                        }
+                    }
+                }
+                if stringized {
+                    for e in judge::stringized_splits(set) {
+                        sites.insert(e.file, "stringized_argument_unverified");
+                    }
+                }
+            }
+            Step::Stop("refusal_free" | "rq_unemitted") if !self.readers.is_empty() => {
+                for (file, subjects) in Self::writes(set) {
+                    if self.observes(&set.files[file as usize].path, tracks) {
+                        retry.shared = true;
+                        sites.insert(file, "shared_with_held_reader");
+                        for &key in subjects {
+                            if live(&key) {
+                                retry.pins.insert(key, "shared_with_held_reader");
+                            }
+                        }
+                    }
+                }
+            }
+            _ => return None,
+        }
+        if !retry.pins.is_empty() {
+            retry.readers.clear();
+            return Some(retry);
+        }
+        if unbounded {
+            return None;
+        }
+        for (file, cause) in sites {
+            let path = &set.files.get(file as usize)?.path;
+            let mut found = false;
+            for track in tracks.iter().filter(|t| t.inputs.contains(path)) {
+                found = true;
+                if !self.readers.contains(&track.observer) {
+                    retry.readers.insert(track.observer, cause);
+                }
+            }
+            if !found {
+                return None;
+            }
+        }
+        (!retry.readers.is_empty()).then_some(retry)
+    }
+}
+
+// The last reader may have been withheld. In that case the reduction
+// contains no file table. The plan's main files still bind the base.
+pub(super) fn original(
+    id: Digest,
+    selected: &[Observer],
+    blobs: &StoreBlobs<'_>,
+) -> Result<Overlay> {
+    let mut files = BTreeMap::new();
+    for main in selected.iter().map(|o| &o.main) {
+        if files.contains_key(&main.path) {
+            continue;
+        }
+        let bytes = DiskFiles.read(&main.path).map_err(|e| Failure::Input(e.to_string()))?;
+        if bytes.len() as u64 != main.size || content_digest(&bytes) != main.content {
+            return Err(Failure::Input("migration base changed during rollback".into()));
+        }
+        blobs.put(&bytes).map_err(|e| Failure::Input(e.to_string()))?;
+        let pre = Content { size: main.size, content: main.content };
+        files.insert(
+            main.path.clone(),
+            OverlayFile { path: main.path.clone(), pre, post: pre, spans: vec![] },
+        );
+    }
+    let image = Overlay {
+        edits: id,
+        files: files.into_values().collect(),
+        spellings: vec![],
+        heads: vec![],
+        spelling_roles: vec![],
+        residue: vec![],
+    };
+    image.validate().map_err(Failure::Input)?;
+    Ok(image)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::track;
+    use super::*;
+    use slip_model::edits::Reason;
+    use slip_model::editset::Refusal;
+
+    fn refused(cause: Cause) -> EditSet {
+        let json =
+            json::parse(include_bytes!("../../../slip_model/tests/golden/editset.json")).unwrap();
+        let mut set = EditSet::from_json(&json).unwrap();
+        set.state = SetState::Refused;
+        set.refusals = vec![Refusal {
+            cause,
+            file: None,
+            subject: None,
+            display: None,
+            reason: Reason::None,
+            macro_site: None,
+            other: None,
+            observers: 0,
+            first: vec![],
+            lo: 0,
+            hi: 0,
+        }];
+        set
+    }
+
+    #[test]
+    fn wp474_only_a_bounded_empty_reduction_can_verify_base() {
+        let mut set = refused(Cause::NoEdit);
+        let tracks = [track()];
+        let held = BTreeSet::from([tracks[0].observer]);
+        let mut rollback = Rollback::default();
+        let write = set.edits[0].clone();
+        set.edits.clear();
+        assert!(!rollback.identity(&set, &[], &held, &tracks));
+        rollback.repaired = true;
+        assert!(rollback.identity(&set, &[], &held, &tracks));
+        assert!(!rollback.identity(&set, &[Digest([1; 32])], &held, &tracks));
+        set.refusals.push(Refusal { cause: Cause::NoObserver, ..set.refusals[0].clone() });
+        assert!(!rollback.identity(&set, &[], &BTreeSet::new(), &tracks));
+        assert!(!rollback.identity(&set, &[], &held, &[]));
+        assert!(rollback.identity(&set, &[], &held, &tracks));
+        set.refusals[1].cause = Cause::FileDiffers;
+        assert!(!rollback.identity(&set, &[], &held, &tracks));
+        set.refusals.pop();
+        set.edits.push(write);
+        assert!(!rollback.identity(&set, &[], &held, &tracks));
+        set.edits.clear();
+        set.refusals.clear();
+        assert!(!rollback.identity(&set, &[], &held, &tracks));
+    }
+
+    #[test]
+    fn wp474_final_check_must_hold_after_rollback() {
+        let rollback = Rollback { repaired: true, ..Rollback::default() };
+        let mut verdict = publication::Verdict::default();
+        assert!(!rollback.holds(&verdict));
+        verdict.checked = true;
+        assert!(rollback.holds(&verdict));
+        verdict.unverified = 1;
+        assert!(!rollback.holds(&verdict));
+        verdict.unverified = 0;
+        verdict.no_pre_image.insert(track().observer);
+        assert!(!rollback.holds(&verdict));
+        verdict.no_pre_image.clear();
+        verdict.rejected.insert(track().observer, publication::Rejection::default());
+        assert!(!rollback.holds(&verdict));
+    }
+
+    #[test]
+    fn wp474_subject_then_reader_then_unbounded() {
+        let mut set = refused(Cause::NameTaken);
+        let mut first = track();
+        let other = Digest([28; 32]);
+        first.inputs.insert(set.files[0].path.clone());
+        let mut second = track();
+        second.observer = other;
+        let tracks = [first, second];
+        let key = Digest([30; 32]);
+        let rollback = Rollback::default();
+        let run = |set: &EditSet, step| {
+            rollback.retry(
+                set,
+                &tracks,
+                &[key],
+                &Step::Stop(step),
+                (false, false),
+                &BTreeSet::new(),
+            )
+        };
+        assert!(run(&set, "pin_none").is_none());
+        set.refusals[0].file = Some(0);
+        set.refusals[0].subject = Some(key);
+        for step in ["pin_none", "stuck"] {
+            let retry = run(&set, step).unwrap();
+            assert_eq!(retry.pins, BTreeMap::from([(key, "name_taken")]));
+            assert!(retry.readers.is_empty());
+        }
+        assert!(run(&set, "max_rounds").is_none());
+        set.refusals[0].subject = None;
+        assert_eq!(
+            run(&set, "stuck").unwrap().readers,
+            BTreeMap::from([(tracks[0].observer, "name_taken")])
+        );
+        set.refusals[0].file = None;
+        set.refusals[0].first = vec![other];
+        set.refusals[0].observers = 2;
+        assert!(run(&set, "pin_none").is_none());
+        set.refusals[0].observers = 1;
+        assert_eq!(run(&set, "pin_none").unwrap().readers, BTreeMap::from([(other, "name_taken")]));
+    }
+
+    #[test]
+    fn wp474_guarded_pair_and_stringized_floors_retain_their_reader() {
+        use slip_model::edits::{Piece, Side, TokenRange, tiers};
+        use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
+        let mut set = refused(Cause::NoEdit);
+        set.state = SetState::Accepted;
+        set.refusals.clear();
+        let edit = &set.edits[0];
+        let mut reader = track();
+        reader.inputs.insert(set.files[edit.file as usize].path.clone());
+        let id = reader.observer;
+        set.reports[0].report.place = Some(Place { file: edit.file, lo: edit.lo, hi: edit.hi });
+        set.reports[0].report.message = STRINGIZED_SPLIT_NOTE.to_vec();
+        set.insertions.edits.push(slip_model::editset::InsertEdit {
+            file: edit.file,
+            at: 10,
+            rank: 0,
+            side: Side::After,
+            token: TokenRange { lo: 9, hi: 10 },
+            pieces: vec![Piece::Literal(vec![b'x'])],
+            subjects: vec![],
+            observers: 1,
+            votes: 1,
+            first: vec![id],
+            tiers: tiers::T0,
+            macro_site: None,
+            notes: vec![b"guarded_directive_pair: 3".to_vec()],
+        });
+        let tracks = [reader];
+        let run = |guards| {
+            Rollback::default().retry(
+                &set,
+                &tracks,
+                &[],
+                &Step::Stop("stuck"),
+                guards,
+                &BTreeSet::new(),
+            )
+        };
+        assert!(run((false, false)).is_none());
+        assert_eq!(
+            run((true, false)).unwrap().readers,
+            BTreeMap::from([(id, "directive_visibility_unknown")])
+        );
+        assert_eq!(
+            run((false, true)).unwrap().readers,
+            BTreeMap::from([(id, "stringized_argument_unverified")])
+        );
+    }
+
+    #[test]
+    fn wp474_a_shared_write_cannot_reenter_a_held_reader() {
+        let mut set = refused(Cause::NoEdit);
+        set.edits.truncate(1);
+        let edit = &set.edits[0];
+        let key = edit.subjects[0];
+        let mut first = track();
+        first.inputs.insert(set.files[edit.file as usize].path.clone());
+        let mut second = track();
+        second.observer = Digest([22; 32]);
+        second.inputs = first.inputs.clone();
+        let tracks = [first, second];
+        let mut rollback = Rollback::default();
+        assert!(!rollback.observed_write(&set, &tracks));
+        rollback.readers.insert(tracks[0].observer);
+        assert!(rollback.observed_write(&set, &tracks));
+        let run = |movers: &[Digest]| {
+            rollback
+                .retry(
+                    &set,
+                    &tracks,
+                    movers,
+                    &Step::Stop("refusal_free"),
+                    (false, false),
+                    &BTreeSet::new(),
+                )
+                .unwrap()
+        };
+        let pin = run(&[key]);
+        assert!(pin.shared && pin.readers.is_empty());
+        assert_eq!(pin.pins, BTreeMap::from([(key, "shared_with_held_reader")]));
+        assert_eq!(
+            run(&[]).readers,
+            BTreeMap::from([(tracks[1].observer, "shared_with_held_reader")])
+        );
+    }
+}
