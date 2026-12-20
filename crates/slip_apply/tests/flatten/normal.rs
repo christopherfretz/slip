@@ -254,3 +254,39 @@ fn m4_empty_copy_whose_source_is_also_cancelled() {
             .all(|o| history[0].origins.contains(o))
     );
 }
+
+#[test]
+fn cancelled_insert_is_the_only_destination_of_nested_deletions() {
+    let t0 = MemFiles::from_pairs(&[(b"/a", b"abc"), (b"/b", b"z")]);
+    let raw = make_set(
+        1,
+        vec![t0.file_ref(b"/a"), t0.file_ref(b"/b")],
+        vec![
+            make_edit(0, 0, 1, vec![]),
+            make_edit(0, 0, 3, vec![Piece::Literal(b"q".to_vec())]),
+            make_edit(0, 1, 2, vec![]),
+            make_edit(1, 0, 1, vec![]),
+        ],
+        vec![make_insert(
+            1,
+            0,
+            Side::Before,
+            0,
+            TokenRange { lo: 0, hi: 1 },
+            vec![Piece::Copy(Place { file: 0, lo: 0, hi: 2 })],
+        )],
+    );
+    raw.validate().unwrap();
+    let image = apply_map(&raw, &t0);
+    assert_eq!(image[b"/a".as_slice()], b"q");
+    assert_eq!(image[b"/b".as_slice()], b"");
+    let flat = settle_to_flat(&raw, 1, &t0).unwrap();
+    let section = flat.flat.as_ref().unwrap();
+    assert_eq!(section.cancelled.len(), 1);
+    assert_eq!(
+        section.cancelled[0].origins.iter().map(|o| (o.file, o.lo, o.hi)).collect::<Vec<_>>(),
+        [(0, 0, 1), (0, 1, 2), (1, 0, 0)]
+    );
+    assert_eq!(section.provenance[0].origins.len(), 1);
+    assert_i4(&EditSet::original_image(raw.plan, raw.transform), &raw, &flat, &t0).unwrap();
+}
