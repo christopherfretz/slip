@@ -200,32 +200,34 @@ fn check(mode: &str, flags: &[&str]) {
     }
     if ladder {
         let [round] = rounds else { panic!("a ladder has one plan round") };
+        assert!(!result.get("judge_passes").unwrap().as_array().unwrap().is_empty());
         check_ladder(round.get("site_ladders").unwrap(), mode, gate);
     } else if mode == "retry" {
         assert_eq!(rounds.len(), 2);
         let first = rounds[0].get("publication").unwrap();
         assert_eq!(first.get("checked"), Some(&Value::Bool(true)));
         assert_eq!(first.get("pins_added").unwrap().as_u64(), Some(1));
-    }
-    if ladder {
-        assert!(!result.get("judge_passes").unwrap().as_array().unwrap().is_empty());
     } else if !flags.is_empty() {
-        // The partial comparison must not drive a fallback or another pass.
-        assert_eq!(rounds.len(), 1);
-        assert_eq!(result.get("m4.rq.judge.passes").unwrap().as_u64(), Some(1));
-        assert_eq!(result.get("judge_passes").unwrap().as_array().unwrap().len(), 1);
-        for counter in [
-            "pins_added",
-            "m4.rq.judge.unobserved",
-            "m4.rq.judge.pair_fallback",
-            "m4.rq.judge.pair_pins",
-        ] {
-            assert_eq!(result.get(counter).unwrap().as_u64(), Some(0), "{counter}");
-        }
-        assert_eq!(rounds[0].get("pins_added").unwrap().as_u64(), Some(0));
-        assert_eq!(rounds[0].get("fallback_added").unwrap().as_u64(), Some(0));
-        assert_eq!(gate.get("pins_added").unwrap().as_u64(), Some(0));
+        check_judge(&result, rounds, gate);
     }
+}
+
+fn check_judge(result: &Value, rounds: &[Value], gate: &Value) {
+    // The partial comparison must not drive a fallback or another pass.
+    assert_eq!(rounds.len(), 1);
+    assert_eq!(result.get("m4.rq.judge.passes").unwrap().as_u64(), Some(1));
+    assert_eq!(result.get("judge_passes").unwrap().as_array().unwrap().len(), 1);
+    for counter in [
+        "pins_added",
+        "m4.rq.judge.unobserved",
+        "m4.rq.judge.pair_fallback",
+        "m4.rq.judge.pair_pins",
+    ] {
+        assert_eq!(result.get(counter).unwrap().as_u64(), Some(0), "{counter}");
+    }
+    assert_eq!(rounds[0].get("pins_added").unwrap().as_u64(), Some(0));
+    assert_eq!(rounds[0].get("fallback_added").unwrap().as_u64(), Some(0));
+    assert_eq!(gate.get("pins_added").unwrap().as_u64(), Some(0));
 }
 
 fn check_ladder(ladder: &Value, mode: &str, gate: &Value) {
