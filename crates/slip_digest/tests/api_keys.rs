@@ -2434,3 +2434,78 @@ fn wp237_fr1_class_explicit_inst_vs_own_explicit_inst_qualifiers() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+/// `spec/verify.md` §7.4 `consequence` (WP-288): `derived_from_keys`
+/// gives the derived keys Kiln's instantiation links reach from the
+/// entities whose own unit is one of the keys: `derived(e)` of each. A key
+/// of a derived unit names no entity, so it reaches nothing (a transform
+/// cannot name derived keys into the label), and neither does a key of no
+/// unit. Closures inside an instantiated function template are reached.
+#[test]
+fn wp288_derived_from_keys_reaches_only_from_declared_entities() {
+    let src = "template <class T> T tf(T t) { return t; }\n\
+               int a = tf(1);\n\
+               long b = tf(2L);\n\
+               template <class T> int each(T x) { auto l = [](int y) { return y; }; return l(1) + int(x); }\n\
+               int c = each(2);\n\
+               int plain() { return 1; }\n";
+    snippet(src, |input| {
+        let ast = input.ast;
+        let out = digest(input, &RuleTable::empty());
+        let names = names(&out);
+        let mut keys = Keys::new(input);
+        let tf = one(ast, "tf", DeclKind::FunctionTemplate);
+        let each = one(ast, "each", DeclKind::FunctionTemplate);
+        let tf_key = keys.unit_id(tf).unwrap();
+        let each_key = keys.unit_id(each).unwrap();
+        let plain_key = keys.unit_id(one(ast, "plain", DeclKind::Function)).unwrap();
+        let from_tf = keys.derived(tf);
+        assert!(!from_tf.is_empty());
+        assert_eq!(keys.derived_from_keys(&[tf_key]), from_tf);
+        let mut both = vec![tf_key, each_key, plain_key];
+        both.sort();
+        let reached = keys.derived_from_keys(&both);
+        let mut union: Vec<Digest> = from_tf.iter().copied().chain(keys.derived(each)).collect();
+        union.sort();
+        union.dedup();
+        assert_eq!(reached, union);
+        let reached_names: Vec<&str> =
+            reached.iter().filter_map(|k| names.get(k).map(String::as_str)).collect();
+        assert!(reached_names.contains(&"each<int>(int)::<definition>"), "{reached_names:?}");
+        // A derived key, or one of no unit, names no entity: nothing.
+        let mut derived = from_tf.clone();
+        derived.sort();
+        assert_eq!(keys.derived_from_keys(&derived), Vec::<Digest>::new());
+        assert_eq!(keys.derived_from_keys(&[plain_key]), Vec::<Digest>::new());
+        assert_eq!(keys.derived_from_keys(&[]), Vec::<Digest>::new());
+    });
+}
+
+/// `Keys::derived_from_keys` names a declared entity by a unit that is
+/// neither derived nor a part. Every part unit the walk writes (resolved,
+/// `default_argument`, operand, substitution) is in a derived group, so
+/// `!u.part` adds nothing to `!u.derived` there: this holds that premise
+/// on a snippet with each kind of part, and that a part's key, like any
+/// derived key, reaches nothing.
+#[test]
+fn wp288_every_part_unit_is_derived() {
+    let src = "template <class T> T tf(T t) { return t; }\n\
+               int a = tf(1);\n\
+               int da(int x = 3);\n\
+               int b = da();\n\
+               template <class T> struct box { T v; int f(int y = 2) { return y; } };\n\
+               int c = box<int>().f();\n\
+               template <class T> int each(T x) { auto l = [](int y) { return y; }; return l(1) + int(x); }\n\
+               int e = each(2);\n";
+    snippet(src, |input| {
+        let empty = RuleTable::empty();
+        let units = walk_units(input, &empty, ReadOnly::NO_FILE, &[], &[], &[]);
+        let parts: Vec<&WalkUnit> = units.iter().filter(|u| u.part).collect();
+        assert!(!parts.is_empty(), "{units:?}");
+        assert!(parts.iter().all(|u| u.derived), "{parts:?}");
+        let mut keys = Keys::new(input);
+        for u in parts {
+            assert_eq!(keys.derived_from_keys(&[u.key]), Vec::<Digest>::new(), "{u:?}");
+        }
+    });
+}

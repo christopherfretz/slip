@@ -786,7 +786,7 @@ pub(crate) fn main(
     err: &mut dyn Write,
 ) -> commands::Result<u8> {
     let store = open_store(&a.run.store, Access::Exclusive)?;
-    let published = install_signals(&store, || {});
+    let published = install_signals(&store, super::apply::remove_patch_tmp);
     let mut record = Record::new();
     let (plan, plan_id) = commands::load_plan_for_kiln(&store, &a.plan)?;
     let selected = selected_of_round(&store, plan_id, &plan, a.round).map_err(failure)?;
@@ -849,6 +849,13 @@ pub(crate) fn main(
     };
     let checked = check(&input, &mut record, out, err);
     let published_record = record.publish(&store, plan_id, a.round, transform_id);
+    // §8.6: the candidate changes no state and not the status.
+    if let (Ok(c), Some(file)) = (&checked, &a.candidate_patch)
+        && !interrupted()
+    {
+        let relative_to = a.options.relative_to.as_deref();
+        super::apply::write_candidate(&store, c.result_id, file, relative_to, out, err);
+    }
     drop(published);
     let checked = checked.map_err(failure)?;
     published_record.map_err(failure)?;

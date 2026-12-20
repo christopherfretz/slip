@@ -30,8 +30,10 @@ pub const FINDING_GROUPS_MAX: usize = 64;
 /// finished (a verdict).
 ///
 /// `report`, the verify phase's, gives the `tier` line after the
-/// `verify:` line (`spec/verify.md` §7.4, WP-284), the `note: stringised
-/// argument changed` lines after the `identical:` line (WP-285), and the `rebuilt`,
+/// `verify:` line (`spec/verify.md` §7.4, WP-284), the `not accepted:`
+/// line after it when an observer has a consequence, the `note:
+/// stringised argument changed` lines after the `identical:` line
+/// (WP-285), and the `rebuilt`,
 /// `unused rebuilt`, `rebuilt file` and `hint:` lines after the
 /// `agreement:` line (WP-118, `spec/verify.md` §9.4): the result does not
 /// record them (limit L9).
@@ -57,7 +59,11 @@ pub fn result_summary(
             t.failed
         );
         if let Some(r) = report {
-            let _ = writeln!(out, "{}", r.acceptance().tier_line());
+            let acceptance = r.acceptance();
+            let _ = writeln!(out, "{}", acceptance.tier_line());
+            if let Some(line) = acceptance.consequence_line() {
+                let _ = writeln!(out, "{line}");
+            }
         }
         let _ = writeln!(
             out,
@@ -285,6 +291,9 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         let mut cover = String::new();
         r.token_cover_text(&mut cover);
         let _ = out.write_all(cover.as_bytes());
+        let mut one_sided = String::new();
+        r.one_sided_derived_text(&mut one_sided);
+        let _ = out.write_all(one_sided.as_bytes());
     }
     let mains: HashMap<Digest, &[u8]> =
         d.plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();
@@ -620,6 +629,7 @@ mod tests {
             by_outcome: None,
             causes: None,
             blame: None,
+            one_sided_derived: None,
         }
     }
 

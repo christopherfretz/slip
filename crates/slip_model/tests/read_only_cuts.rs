@@ -49,6 +49,7 @@ fn verify_shard(read_only_cuts: Option<ReadOnlyCuts>) -> Shard {
         by_outcome: None,
         causes: None,
         blame: None,
+        one_sided_derived: None,
     }
 }
 

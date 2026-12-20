@@ -577,6 +577,17 @@ impl Walk<'_> {
         e: DeclId,
         view: Option<bool>,
     ) -> Result<(Key, Option<Cause>), Option<Cause>> {
+        self.compute_key_tracked(e, view).map(|(key, cause, _)| (key, cause))
+    }
+
+    /// [`Walk::compute_key_in`], also reporting whether a rule changed the
+    /// returned key's `name` along `e`'s pattern, template, or binding path
+    /// (`spec/digest.md` §3.4).
+    fn compute_key_tracked(
+        &mut self,
+        e: DeclId,
+        view: Option<bool>,
+    ) -> Result<(Key, Option<Cause>, bool), Option<Cause>> {
         // A key names one entity of the parse: a name-derived value in it
         // (a `std::source_location` template argument) is its bytes, or
         // two specializations would have one key (digest §9).
@@ -586,12 +597,12 @@ impl Walk<'_> {
         r
     }
 
-    /// [`Walk::compute_key_in`], with [`Walk::by_value`] raised.
+    /// [`Walk::compute_key_tracked`], with [`Walk::by_value`] raised.
     fn compute_key_by_value(
         &mut self,
         e: DeclId,
         view: Option<bool>,
-    ) -> Result<(Key, Option<Cause>), Option<Cause>> {
+    ) -> Result<(Key, Option<Cause>, bool), Option<Cause>> {
         let ast = self.ast;
         let n = ast.decls.get(e);
         let kind_info = info(n.kind());
@@ -623,7 +634,7 @@ impl Walk<'_> {
                 let (parent, parent_cause) = self.parent_in(e, view)?;
                 let h = self.content_hash(e);
                 let key = Key { kind, parent, name: Name::Content, disc: Some(h.digest) };
-                return Ok((key, merge(parent_cause, h.cause)));
+                return Ok((key, merge(parent_cause, h.cause), false));
             }
             Role::Unsupported(what) => return Err(Some(Cause::Unsupported(what))),
             Role::Nothing | Role::Transparent | Role::Root | Role::Local | Role::InParent => {
@@ -634,7 +645,7 @@ impl Walk<'_> {
         let kind = if decomposition { KeyKind::Decomposition } else { kind };
         let (parent, parent_cause) = self.parent_in(e, view)?;
         let mut cause;
-        let name = if decomposition {
+        let (name, name_changed) = if decomposition {
             let first =
                 ast.decls.decomp_bindings(e).and_then(|l| ast.lists.iter::<DeclId>(l).next());
             match first.map(|b| (b, self.plain_name(b))) {
@@ -643,14 +654,17 @@ impl Walk<'_> {
                 // decomposition with it.
                 Some((b, Ok(Some((name, c))))) => {
                     cause = c;
-                    self.mapped_name(b).unwrap_or(name)
+                    match self.pattern_mapped_name(b) {
+                        Some((mapped, true)) => (mapped, true),
+                        _ => (name, false),
+                    }
                 }
                 Some((_, Ok(None) | Err(_))) | None => return Err(Some(BAD_NAME)),
             }
         } else {
             let (name, c) = self.entity_name(e)?;
             cause = c;
-            name
+            (name, false)
         };
         if let Err(what) = name.validate() {
             return Err(Some(Cause::Unaccounted(what)));
@@ -671,7 +685,7 @@ impl Walk<'_> {
                 return self.follow_patterns(e, &patterns, key, cause, view);
             }
         }
-        Ok((key, cause))
+        Ok((key, cause, name_changed))
     }
 
     /// The members of patterns that `e`'s entity was instantiated from,
@@ -728,7 +742,7 @@ impl Walk<'_> {
     /// the key is indeterminate (`key/rule-on-instantiated-member`).
     ///
     /// Under ownership (WP-110) the name is the pattern's as its own
-    /// ownership maps it (`mapped_name`), and the check of a rule on the
+    /// ownership maps it (`pattern_mapped_name`), and the check of a rule on the
     /// member is made only for an owned member: a rule matches no
     /// dependency entity (rule 1).
     ///
@@ -748,34 +762,47 @@ impl Walk<'_> {
         key: Key,
         cause: Option<Cause>,
         view: Option<bool>,
-    ) -> Result<(Key, Option<Cause>), Option<Cause>> {
+    ) -> Result<(Key, Option<Cause>, bool), Option<Cause>> {
         let mut name: Option<Name> = None;
+        let mut any_changed = false;
         for &p in patterns {
-            let Some(n) = self.mapped_name(p) else { continue };
+            let Some((p_name, p_changed)) = self.pattern_mapped_name(p) else { continue };
+            // Replace the instance's own name only where a rule actually
+            // changed the name along the pattern path (`spec/digest.md` §3.4).
+            // When no rule changed the pattern's name, keep the instance's own
+            // name so a pattern whose unmapped name legitimately differs from
+            // its instantiation's (e.g. a dependent inheriting-constructor
+            // `using` declaration) never drifts under an unrelated rule table.
+            let eff = if p_changed {
+                any_changed = true;
+                p_name
+            } else {
+                key.name.clone()
+            };
             match &name {
-                Some(prev) if *prev != n => return Err(Some(PATTERNS_DISAGREE)),
+                Some(prev) if *prev != eff => return Err(Some(PATTERNS_DISAGREE)),
                 Some(_) => {}
-                None => name = Some(n),
+                None => name = Some(eff),
             }
         }
         let Some(name) = name else {
-            return Ok((key, cause));
+            return Ok((key, cause, false));
         };
         let followed = Key { name, ..key.clone() };
         if !self.rule_applies(e, view) {
-            return Ok((followed, cause));
+            return Ok((followed, cause, any_changed));
         }
         match self.map_rule_traced(key.clone()) {
             // A rule on the plain key that gives exactly the followed key
             // (parent, kind, name and discriminator: a rule keeps kind and
             // discriminator, so parent and name) says what the pattern says
             // (WP-119 item 1). The plain key is returned: the one mapping
-            // the caller applies (`Walk::key_in`, `mapped_name`, `key_bytes`)
-            // gives the followed key through that rule, which counts the
-            // member in its `via` (`spec/verify.md` §9.1), and a rule on
-            // the followed key is not applied after it (a table maps a key
-            // once, `spec/verify.md` §2.1: the swap of item 2).
-            (mapped, Some(_)) if mapped == followed => Ok((key, cause)),
+            // the caller applies (`Walk::key_in`, `pattern_mapped_name`,
+            // `key_bytes`) gives the followed key through that rule, which
+            // counts the member in its `via` (`spec/verify.md` §9.1), and a
+            // rule on the followed key is not applied after it (a table maps a
+            // key once, `spec/verify.md` §2.1: the swap of item 2).
+            (mapped, Some(_)) if mapped == followed => Ok((key, cause, any_changed)),
             // Any other rule on the plain key: another name, or the
             // pattern's name under another parent.
             (_, Some(_)) => Err(Some(RULE_ON_INSTANTIATED_MEMBER)),
@@ -785,7 +812,7 @@ impl Walk<'_> {
             (_, None) if self.map_rule_traced(followed.clone()).1.is_some() => {
                 Err(Some(RULE_ON_INSTANTIATED_MEMBER))
             }
-            (_, None) => Ok((followed, cause)),
+            (_, None) => Ok((followed, cause, any_changed)),
         }
     }
 
@@ -796,7 +823,7 @@ impl Walk<'_> {
         template: DeclId,
         params: Option<slip_kiln::kiln::ast::TemplateParamListId>,
         args: slip_kiln::kiln::ast::ArgListId,
-    ) -> Result<(Key, Option<Cause>), Option<Cause>> {
+    ) -> Result<(Key, Option<Cause>, bool), Option<Cause>> {
         let (parent, template_cause) = match self.key(template) {
             KeyRes::Key { id, cause, .. } => (Parent::Unit(id), cause),
             KeyRes::None(c) => return Err(Some(c.unwrap_or(BAD_PARENT))),
@@ -804,8 +831,12 @@ impl Walk<'_> {
         let (name, mut cause) = self.entity_name(self.entity(template))?;
         // The name is the template's as the rules map it, as the parent
         // is (`spec/digest.md` §3.4, WP-103): a rule that renames a
-        // template renames its specialisations with it.
-        let name = self.mapped_name(template).unwrap_or(name);
+        // template renames its specialisations with it. Replace only where a
+        // rule actually changed the template's name.
+        let (name, name_changed) = match self.pattern_mapped_name(template) {
+            Some((mapped, true)) => (mapped, true),
+            _ => (name, false),
+        };
         cause = merge(cause, template_cause);
         let mut s = Stream::new();
         let kind = if let Some(p) = params {
@@ -818,20 +849,26 @@ impl Walk<'_> {
         let h = s.finish(DISC_TAG);
         let h = self.hashed(h);
         cause = merge(cause, h.cause);
-        Ok((Key { kind, parent, name, disc: Some(h.digest) }, cause))
+        Ok((Key { kind, parent, name, disc: Some(h.digest) }, cause, name_changed))
     }
 
-    /// The name of `d`'s entity in its mapped key: `None` under no rule
-    /// (the plain name), and where the key cannot be formed (the caller
-    /// has the error already). Mapped as the entity's own key is
-    /// (`map_key`): a dependency entity's name is its plain name.
-    fn mapped_name(&mut self, d: DeclId) -> Option<Name> {
+    /// The name of `d`'s entity in its mapped key, paired with whether a rule
+    /// actually changed that name directly on `d` or along `d`'s
+    /// pattern/template/binding chain (`spec/digest.md` §3.4): `None` under
+    /// an empty table or where the key cannot be formed (the caller has the
+    /// error already). Mapped as the entity's own key is (`map_key`): a
+    /// dependency entity's name is its plain name (`changed == false`).
+    fn pattern_mapped_name(&mut self, d: DeclId) -> Option<(Name, bool)> {
         if self.rules.is_empty() {
             return None;
         }
         let e = self.entity(d);
-        let (key, _) = self.compute_key(self.representative(e)).ok()?;
-        Some(self.map_key(e, None, key).name)
+        let (key, _, followed_changed) =
+            self.compute_key_tracked(self.representative(e), None).ok()?;
+        let before_name = key.name.clone();
+        let mapped = self.map_key(e, None, key);
+        let direct_changed = mapped.name != before_name;
+        Some((mapped.name, followed_changed || direct_changed))
     }
 
     /// The parent of entity `e` (`spec/digest.md` §3), with the cause its

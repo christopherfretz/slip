@@ -103,6 +103,7 @@ fn verify_shard(blame: Option<Blame>) -> Shard {
         by_outcome: None,
         causes: None,
         blame,
+        one_sided_derived: None,
     }
 }
 

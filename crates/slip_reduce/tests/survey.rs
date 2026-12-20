@@ -111,6 +111,7 @@ fn make_shard(observer: Digest, mut facts: Facts, counters: Vec<Counter>) -> Vec
         by_outcome: None,
         causes: None,
         blame: None,
+        one_sided_derived: None,
     }
     .to_bytes()
 }

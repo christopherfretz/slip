@@ -350,6 +350,7 @@ fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
         by_outcome: None,
         causes: None,
         blame: None,
+        one_sided_derived: None,
     }
 }
 
@@ -400,6 +401,7 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
                     findings: vec![],
                     only_pre: 0,
                     only_post: 0,
+                    one_sided_derived: vec![],
                     used: vec![],
                     operands_one_sided: 0,
                     notes: vec![],
@@ -590,6 +592,7 @@ fn s4_4_through_groups() {
             findings: vec![finding(FindingKind::Changed, 1, ah, dp, dq)],
             only_pre: 0,
             only_post: 0,
+            one_sided_derived: vec![],
             used: vec![],
             operands_one_sided: 0,
             notes: vec![],

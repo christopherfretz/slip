@@ -2475,8 +2475,11 @@ must be a failed attempt whose places that image's walk proves
 links the key to (Kiln §18.14.12, WP-4790) is the head row of the
 construct that performed the selection (a call's or member access's
 name, an operator, a converting constructor's or conversion function's
-token-less row, a range-for's implicit call) and names the function it
-selected, and its holder
+token-less row, a range-for's implicit call) and records what it
+selected: it names the function, or it is Kiln's record of a built-in
+operator (a well-formed `REF_BUILTIN` operator row, or a
+specialisation's `SPEC_BUILTIN` row of an operator entry; WP-298,
+`spec/landed/verify/WP-298.md`), and its holder
 (the row's enclosing declaration, a specialisation's row's
 specialisation; a template's pattern is held by the template) has a
 unit the walk wrote. Then every unit of every
@@ -2490,10 +2493,16 @@ construct selected. A key
 Kiln flags `PLACE_INCOMPLETE` (an `unswept:*` site, all its places rows
 that record no selected function, an exemption) proves nothing; so
 does a key with no place, a place that is a specialisation's own
-entry, and a place whose row records no selected
-function (a type row, an on-demand token-less row, a row that names
-nothing or what is not a function: its entity is an equal tag at
-operand site 9 and in G-pat's `sel`, whatever was selected). The
+entry, and a place whose row records no selection
+(a type row, an on-demand token-less row, a row that names nothing
+and is no built-in operator's record, or names what is not a
+function: its entity is an equal tag at operand site 9 and in G-pat's
+`sel`, whatever was selected). A built-in operator's row proves
+because its holder writes the built-in operator and a selected
+function differently (another expression, and no callee; a
+specialisation's row is written `builtin` against an entity), so a
+change between them, or of the operand's conversion, changes the
+holder. The
 finding then stays, and it is `derived_changed`, which step 5's R1
 never waives. An attempt made inside another substitution, linked to
 that substitution's key (`subst:<outer key>`), proves when every such
@@ -2521,7 +2530,8 @@ the key's unmatched digests, pre-image first:
   renames): `place/incomplete` (Kiln's `PLACE_INCOMPLETE`),
   `place/unswept` (an `unswept:*` site), `place/none` (no place),
   `place/no-construct` (a specialisation's own entry),
-  `place/no-selection` (a row that records no selected function),
+  `place/no-selection` (a row that records no selection: no function
+  and no built-in operator),
   `place/no-holder-unit` (a holder without a unit the walk wrote),
   `place/no-outer-unit` (an outer substitution without a unit the walk
   wrote), `place/not-selection` (neither a selection attempt nor a
@@ -2754,8 +2764,9 @@ pub enum AtSums { Equal, Differing(Vec<(GroupClass, Vec<u8>)>) }
 pub fn at_sums(pre: &Digests, post: &Digests) -> AtSums;                    // §4.1
 
 pub struct Comparison { pub findings: Vec<Finding>, pub only_pre: u64, pub only_post: u64,
+                        pub one_sided_derived: Vec<OneSidedDerived>,
                         pub used: Vec<Digest>, pub notes: Vec<Digest> }   // notes: §4.4
-                        // only_pre, only_post: the unmarked one-sided keys of step 3
+                        // only_pre, only_post, one_sided_derived: the unmarked one-sided keys of step 3 (sorted by (side, file, key))
 pub enum CompareError {   // every variant: { class: GroupClass, file: Vec<u8>, post: bool }
     MissingUnits, UnitsNotAscending, BadFlags, CountMismatch, IndeterminateMismatch,
     DigestMismatch, DuplicateGroup,
@@ -3390,16 +3401,33 @@ changed files from the store, leaving the files on disk untouched.
    is a defect of the walk, not a fact about the subject: the job fails
    (`spec/exec.md` §5.4), it gives no verdict.
 6. If there is a finding and `locate` is not 0, name and localise the
-   first `locate` findings (§6.1). This parses the post-image once more.
+   first `locate` findings (§6.1) and the first `locate` entries of
+   `one_sided_derived` (the `only_pre` entries from step 4's pre-image
+   parse, the `only_post` entries from step 6's post-image parse). This
+   parses the post-image once more (`verify.reparsed` incremented).
+   Otherwise, if there are no findings (a `verified` verdict),
+   `one_sided_derived` is not empty, and `locate` is not 0: `only_pre`
+   entries are named and located from step 4's pre-image parse, and if
+   any of the first `locate` entries is `only_post`, step 6 parses the
+   post-image once more (`verify.reparsed` incremented, so 2 on a
+   `verified` shard) to name and locate those `only_post` entries. Because
+   `one_sided_derived` is report-only, if the post-image changed during
+   this `verified`-with-`only_post` second parse (failing G3's check that
+   the parse is `ok` with the same `inputs` and `tu` digest as step 1),
+   step 6 omits the post-side names and sites rather than withdrawing the
+   `verified` verdict to `unverifiable`.
 
 The parses of a job run one after another; no two are in memory together.
 A job whose observer verifies at the sums parses once; one that does not
-parses twice, or three times when it localises.
+parses twice, or three times when step 6 parses the post-image again
+(either to localise findings or to name `only_post` one-sided derived keys
+on a `verified` verdict with `locate` not 0).
 
 Steps 0 to 5 decide the verdict's `kind`, `total`, counts and `used`, and
 each finding's `kind`, `key`, `file`, `pre` and `post`. Step 6 fills
-`name` and `where` and can change nothing else, with one exception that
-only withdraws: guard G3.
+`name` and `where` (and the informational `one_sided_derived` names and
+first-mark positions) and can change nothing else, with one exception that
+only withdraws on the finding path: guard G3.
 
 ### 5.3 Guards and reasons
 
@@ -3425,7 +3453,7 @@ only withdraws: guard G3.
 | R1 | step 4: the pre-image parse is `ok` | `pre-image: no longer parses (<status>): <message>` |
 | G2 | step 4: its `inputs` are the pre shard's `inputs`, entry for entry | `pre-image: <path> changed since the map phase` (the first path, in path order, whose entry is not the same in both lists or is in one only) |
 | R2 | step 4: its `digests`, unit lists apart, equal the pre shard's | `pre-image: its digests are not those of the map shard` |
-| G3 | step 6: the second parse of the post-image is `ok` and gives the `inputs` and the `tu` digest of the first | `post-image: changed during the job` |
+| G3 | step 6 (finding path): the second parse of the post-image is `ok` and gives the `inputs` and the `tu` digest of the first (on the report-only `verified`-with-`only_post` path, failing this check omits post-side `one_sided_derived` names and sites instead of withdrawing the `verified` verdict) | `post-image: changed during the job` |
 
 `<status>` is the name of the status (`diagnosed`, `rejected`, `failed`);
 `<message>` the outcome's message; a path is written as its bytes where
@@ -3949,11 +3977,15 @@ from the chain and not from `file`.
 **When they are made.** The pre-image's names, traces and causes are taken
 while the parse of step 4 is in memory, after the comparison (which needs
 no syntax tree) has said which keys are wanted (the traced keys, `traced`
-below, which add the keys step 5's blame reads, WP-287). The post-image's need its
+below, which add the keys step 5's blame reads, WP-287, plus the first
+`locate` `only_pre` keys of `one_sided_derived`). The post-image's need its
 syntax tree again: step 6 parses the post-image a second time, digests it
 as step 1 did with detail `none`, checks guard G3 (§5.3), and takes its
-names, traces and causes. With `locate` 0 there is no second parse and no
-finding has a name.
+names, traces and causes (and on a `verified` verdict with `only_post`
+keys in the first `locate` entries of `one_sided_derived`, does the same
+for those `only_post` keys, omitting post-side names and sites rather
+than withdrawing `verified` if G3 does not hold). With `locate` 0 there
+is no second parse and no finding or one-sided entry has a name.
 
 **Interface.**
 
@@ -4086,8 +4118,16 @@ only when it applies.
   "identical": { "unchanged": <n>, "rule_matched": <n>,              Rule U (§5.5): only when one of
                  "verify.unchanged.walks_differ": <n>,                the first two is not 0
                  "walks_differ": [ <main path>, … ] },
+  "one_sided_derived": { "only_pre": <n>, "only_post": <n>,           only when only_pre > 0 or
+                         "listed": [ <OneSidedDerived>, … ] },        only_post > 0 or listed non-empty
   "run": <path of the run record>
 }
+
+OneSidedDerived := { "side": "only_pre" | "only_post", "key": <id>, "name": <str>,
+                     "file": <path>,
+                     "site": { "file": <path>, "line": <n>, "column": <n> } | null,
+                     "observers": <n>,
+                     "first": <main file of the first of them in plan order> }
 
 NotWaived    := { "rule": <str>, "cause": <str>, "kind": <str>, "keys": <n> }
 
@@ -4212,6 +4252,18 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `mismatch` shard is a finding of kind `strings_changed`, ranked with
   `names_changed`, turning the observer into `mismatch` and the run into
   `not_verified`.
+- `one_sided_derived` (`model.md` §8, section 68): present only when
+  `only_pre > 0`, `only_post > 0`, or at least one accepted compared shard
+  carries section 68 (`one_sided_derived`). `only_pre` and `only_post` sum
+  `Verdict.only_pre` and `Verdict.only_post` across accepted compared
+  shards. `listed` folds section 68 entries across those shards by
+  `(side, key)`, sorted by `(side, file, name, key)`: `observers` counts
+  the shards carrying the entry, `first` is the earliest observer's main
+  file in plan order, and `name`, `file` and `site` (`null` when both
+  `site_file` is empty and `line` is 0) come from the earliest observer
+  with a non-empty `name`, else the earliest observer (independent of
+  shard arrival order). Report-only: none of it reaches a state, a count
+  or the verdict.
 
 The text, on standard output:
 
@@ -4247,6 +4299,11 @@ defect: unmarked invalid declarations: <decls> in <observers> observer(s)   only
 verified_by_outcome <main file> keys <n>         per tier observer, at most 100, then `verified_by_outcome: <n> more`
   waived <cause> <kind> <n>                      each of its section's waived entries
   template <n> <name>                            each listed template, then `  templates: <n> more`
+one_sided_derived <only_pre|only_post> <key, first 16 digits> observers <n> <name>   at most 100 groups, in report order (when `one_sided_derived` is present)
+  first <main file>
+  at <file>:<line>:<column>                      first-mark site (or `at <file>` when line is 0 or site absent)
+one_sided_derived: <n> more                      when more than 100 groups
+one_sided_derived: <pre> only_pre, <post> only_post, <groups> group(s)
 wall <seconds, three decimals>
 peak_rss <bytes> <main file>                     as `parse` prints it (spec/exec.md §8.2)
 run <path of the run record>
@@ -4281,7 +4338,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.derived.only_pre`, `verify.derived.only_post` | derived keys counted by §4 step 3: one-sided and not marked |
 | `verify.derived.only_pre.emitted`, `verify.derived.only_post.emitted` | one-sided derived keys that step 3 found marked (WP-155): the findings `derived_only_pre` and `derived_only_post`, as the two counters by kind; present with every verdict |
 | `verify.exemptions.used` | exemptions that prevented a finding |
-| `verify.reparsed` | parses after the first: 0, 1 (the pre-image) or 2 (and the post-image again) |
+| `verify.reparsed` | parses after the first: 0, 1 (the pre-image) or 2 (and the post-image again, for findings or for `only_post` entries of `one_sided_derived` on a `verified` verdict with `locate` not 0) |
 | `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1; the traced keys, which include the keys step 5's blame reads, WP-287); present only when not 0 |
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
@@ -4294,6 +4351,8 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nominations_clear` | of `verify.findings.nominations`, the findings of dropped nominations (§4 step 5 R1: a removed and added using-directive pair of one scope and nominee whose post-image reading is not whole, §2.1, `Output::namespace_parts`, or a `changed` using-directive), when Kiln's answer for every post-image directive of the key is exact with no witness reaching a moved declaration (an owned entity whose key a rule made; Kiln `spec/ast.md` §18.16.7, `slip_digest` `Output::nomination_witnesses`), WP-255: the publication gate does not reject a reader whose only direct findings these are; only when not 0 |
 | `verify.findings.nominations_witnessed` | of the findings of dropped nominations, those whose post-image directives have witnesses reaching a moved declaration, WP-255; only when not 0 |
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
+| `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: the derived key is one Kiln's instantiation links reach from an entity whose own unit is a declared, in-force `changed` key (§7.4 `consequence`, WP-288); a label, read by no verdict, no tier and no gate; only when not 0 |
+| `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 | `verify.strings.qualified_name` | without a namespace rule, the pre-image's string sites with a mark whose claim's pre range is exactly the name of a reference written qualified (`::f`, `n::f`) and does not hold (§4.4, WP-285): the reason `string_qualified_name` of §7.4; only when not 0 |
@@ -4400,7 +4459,9 @@ Per observer, in plan order, a **tier** with its **reasons**:
 - `not_accepted`: every other observer.
 
 The reasons, a closed list, each once, in this order: `finding` (kind,
-n: the findings by kind of a `mismatch` outside the tier), `notes` (n:
+n: the findings by kind of a `mismatch` outside the tier, its
+`derived_changed` less its consequences), `consequence` (n, only: below),
+`notes` (n:
 strict findings from notes, `--strict-names`, `--strict-strings`),
 `tier_rule` (the rule of `verify.outcome.refused.<rule>`, §7.2),
 `coverage` (the state, for `not_parsed`, `unverifiable`, `never_parsed`,
@@ -4460,15 +4521,63 @@ own rows for them (`edits.md` §8.5). Nothing here widens what R1 to R5
 accept: the outcome set is §4 step 5's, and the closed-world waiver
 §9.3's.
 
+**`consequence`** (WP-288; design `verify-general-acceptance` §5.3,
+until the site-level rule lands). A determinate `derived_changed` finding
+on key D is an expected consequence of a declared change when D is one
+of the derived keys Kiln's instantiation links (`instantiated_from` and
+the specialisation records, with the member and closure edges a derived
+unit is keyed by, `slip_digest::query::Keys::derived`) reach from an
+entity whose own (not derived) unit key is a `changed` key in force in
+the job's declared changes (§5.2). The verify job decides it on its
+pre-image, with the reader that made the walk and nothing more; a
+declared key that is itself derived names no entity here, so a
+transform cannot name derived keys into it. Such findings are counted
+(`verify.findings.consequence`, §7.2) and listed as
+`consequence { n, only }` instead of `finding { derived_changed }`;
+`only` is true when no other reason but `tier_rule` applies to the
+observer (no other finding, determinate or not, no `notes`,
+`strings_changed`, `string_qualified_name`, `stale`, `spelling`,
+`ownership_pending` or `pattern_residue`; it is settled once all of
+them are known) and the tier would waive every finding that is
+not a consequence (`verify.outcome.consequence_only`).
+It is a **label**: it never accepts. No exemption reaches a derived key
+(§4 step 3 is unchanged), the observer stays `not_accepted`, the result
+stays where §4 and §7 put it, and `permits` (`edits.md` §8.5) is false.
+A `derived_changed` whose derived key is not reached from a declared
+change keeps `finding`. The build and the tests judge the candidate
+(`edits.md` §8.6).
+
+*Limit.* The label names entities, not edits: D is reached from the
+entity whose unit holds a declared change, whatever else changed in that
+entity. An undeclared change beside the declared site in the same body
+(a plain `replace` that declares nothing) changes the same derived unit,
+and its finding is labelled `consequence` too, `only` included. The
+label says "differences only in entities holding a declared change",
+never "only the declared change". Narrowing it to the edit places is a
+later rule; until then the build and the tests are the judge, and the
+label decides nothing.
+
 `rename` and `check` print one line after `verify:`:
 
 ```
 tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …]
 ```
 
+and, only when some observer has a `consequence`, three more:
+
+```
+not accepted: <n> observer(s)
+  <n> with differences only in entities holding a declared change (build and tests judge)
+  <n> with other differences
+```
+
+the first count over `not_accepted` observers whose reasons are
+`consequence` with `only` (and `tier_rule`), the second over the others.
+
 ```rust
 pub enum Tier { Strict, ByOutcome, NotAccepted }
-pub enum Reason { Finding { kind: FindingKind, n: u64 }, Notes { n: u64 }, TierRule { rule: String },
+pub enum Reason { Finding { kind: FindingKind, n: u64 }, Consequence { n: u64, only: bool },
+                  Notes { n: u64 }, TierRule { rule: String },
                   Coverage { state: State }, Residue, Stale { rule: u64 }, Spelling { obligation: u64 },
                   OwnershipPending, PatternResidue { sites: u64 }, StringsChanged { n: u64 },
                   StringQualifiedName { sites: u64 } }
@@ -4480,6 +4589,7 @@ impl Acceptance {
     pub fn counts(&self) -> [u64; 3];          // per tier, in Tier's order
     pub fn mismatch_by_outcome(&self) -> u64;  // the result's tally.by_outcome
     pub fn tier_line(&self) -> String;
+    pub fn consequence_line(&self) -> Option<String>;
     pub fn to_json(&self) -> slip_model::json::Value;
 }
 impl Report { pub fn acceptance(&self) -> Acceptance; }

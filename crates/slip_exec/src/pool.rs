@@ -1186,6 +1186,7 @@ impl Coordinator<'_> {
             by_outcome: None,
             causes: None,
             blame: None,
+            one_sided_derived: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,

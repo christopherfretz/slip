@@ -517,6 +517,7 @@ fn map_shard() -> Shard {
         by_outcome: None,
         causes: None,
         blame: None,
+        one_sided_derived: None,
     }
 }
 
@@ -642,6 +643,7 @@ fn verify_shard() -> Shard {
         by_outcome: None,
         causes: None,
         blame: None,
+        one_sided_derived: None,
     }
 }
 
@@ -909,6 +911,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         by_outcome: None,
         causes: None,
         blame: None,
+        one_sided_derived: None,
     }
 }
 

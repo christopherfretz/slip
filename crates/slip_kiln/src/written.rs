@@ -77,7 +77,7 @@ use crate::kiln::ast::types::{Nns, TemplateName, TypeView};
 pub use crate::kiln::ast::written_refs::WrittenRefId;
 use crate::kiln::ast::written_refs::{
     QualLink, REF_BUILTIN, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefUdirPath,
-    UdirPath, WrittenRef as Entry, WrittenRefs,
+    SPEC_BUILTIN, SpecRef, UdirPath, WrittenRef as Entry, WrittenRefs,
 };
 use crate::kiln::ast::{Ast, DeclId, QualType};
 use crate::kiln::lex::{LexMode, LexOptions, Lexer, Punct, TokKind};
@@ -580,13 +580,27 @@ fn written_refs_in(unit: &Unit<'_>, order: Order) -> Vec<WrittenRef> {
 /// Whether `e` is a well-formed Kiln built-in operator entry (`REF_BUILTIN`,
 /// `how == Lookup::Builtin`, `role == Role::Operator`, no entity; Kiln WP-3701,
 /// `spec/ast.md` §18.13).
-pub(crate) fn is_builtin_operator_entry(e: &Entry) -> bool {
+pub fn is_builtin_operator_entry(e: &Entry) -> bool {
     e.entity.is_none()
         && e.found.is_none()
         && e.role == Role::Operator
         && e.how == Lookup::Builtin
         && (e.flags & REF_BUILTIN != 0)
         && (e.flags & (REF_DEPENDENT | REF_UNRESOLVED) == 0)
+}
+
+/// Whether `r`, a specialisation's row of the pattern entry `entry`, is a
+/// well-formed Kiln built-in operator resolution: the entry is an operator,
+/// and in this specialisation overload resolution chose a built-in
+/// candidate (`SPEC_BUILTIN`, `how == Lookup::Builtin`, no entity, no
+/// `found`, not unresolved; Kiln `spec/ast.md` §18.13.6).
+pub fn is_builtin_operator_spec_row(entry: &Entry, r: &SpecRef) -> bool {
+    entry.role == Role::Operator
+        && r.entity.is_none()
+        && r.found.is_none()
+        && r.how == Lookup::Builtin
+        && (r.flags & SPEC_BUILTIN != 0)
+        && (r.flags & REF_UNRESOLVED == 0)
 }
 
 /// The entries of `table` that have a referent, deduplicated, in the

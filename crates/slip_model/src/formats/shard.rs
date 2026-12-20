@@ -16,9 +16,9 @@ use super::common::{
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
     cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
-    names, negatives, open, owned_lists, ownership, ownership_pending, pins, read_container,
-    read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings, token_homes,
-    token_use, verdict, watched,
+    names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending, pins,
+    read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
+    token_homes, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -53,6 +53,7 @@ const READ_ONLY_CUTS: u64 = read_only_cuts::ID;
 const MADE_BY: u64 = made_by::ID;
 const CAUSES: u64 = causes::ID;
 const BLAME: u64 = blame::ID;
+const ONE_SIDED_DERIVED: u64 = one_sided_derived::ID;
 const BY_OUTCOME: u64 = by_outcome::ID;
 const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 
@@ -100,6 +101,7 @@ enum Loc {
     ByOutcome(by_outcome::Loc),
     Causes(causes::Loc),
     Blame(blame::Loc),
+    OneSidedDerived(one_sided_derived::Loc),
 }
 
 impl Loc {
@@ -139,6 +141,7 @@ impl Loc {
             Loc::ByOutcome(l) => l.path(),
             Loc::Causes(l) => l.path(),
             Loc::Blame(l) => l.path(),
+            Loc::OneSidedDerived(l) => l.path(),
         }
     }
 }
@@ -362,17 +365,23 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::ReadOnlyCuts(l), what));
     }
-    // `made_by`, id 65 (ignorable; design 254r2 §1.2): last.
+    // `made_by`, id 65 (ignorable; design 254r2 §1.2).
     if let Some((l, what)) = made_by::violation(s) {
         return Some((Loc::MadeBy(l), what));
     }
-    // `causes`, id 66 (ignorable; WP-279): last.
+    // `causes`, id 66 (ignorable; WP-279).
     if let Some((l, what)) = causes::violation(s) {
         return Some((Loc::Causes(l), what));
     }
-    // `blame`, id 67 (ignorable; WP-287): last.
+    // `blame`, id 67 (ignorable; WP-287).
     if let Some((l, what)) = blame::violation(s) {
         return Some((Loc::Blame(l), what));
+    }
+    // `one_sided_derived`, id 68 (ignorable): last.
+    if let Some(o) = &s.one_sided_derived
+        && let Some((l, what)) = one_sided_derived::violation(o, phase, status, s.verdict.as_ref())
+    {
+        return Some((Loc::OneSidedDerived(l), what));
     }
     None
 }
@@ -468,6 +477,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
         (BLAME, section(s.blame.as_ref(), blame::encode)),
+        (ONE_SIDED_DERIVED, section(s.one_sided_derived.as_ref(), one_sided_derived::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -528,6 +538,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             MADE_BY,
             CAUSES,
             BLAME,
+            ONE_SIDED_DERIVED,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -569,6 +580,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         made_by,
         causes_sec,
         blame_sec,
+        one_sided_derived_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -861,6 +873,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (one_sided_derived, one_sided_derived_at) = match one_sided_derived_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = one_sided_derived::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -897,6 +917,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         by_outcome,
         causes,
         blame,
+        one_sided_derived,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -1015,6 +1036,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             Loc::Blame(l) => blame_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a blame violation without blame"), |o| o.of(l)),
+            Loc::OneSidedDerived(l) => one_sided_derived_at.as_ref().map_or_else(
+                || unreachable!("a one_sided_derived violation without one_sided_derived"),
+                |o| o.of(l),
+            ),
         };
         return Err(malformed(at, what));
     }
@@ -1024,7 +1049,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 34] = [
+const SECTION_NAMES: [SectionName; 35] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1059,6 +1084,7 @@ const SECTION_NAMES: [SectionName; 34] = [
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
     SectionName { id: BLAME, name: "blame", required: false },
+    SectionName { id: ONE_SIDED_DERIVED, name: "one_sided_derived", required: false },
 ];
 
 #[allow(
@@ -1186,6 +1212,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.blame {
         sections.push(("blame", blame::render(x)));
     }
+    if let Some(x) = &s.one_sided_derived {
+        sections.push(("one_sided_derived", one_sided_derived::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
 
@@ -1231,6 +1260,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         made_by,
         causes_sec,
         blame_sec,
+        one_sided_derived_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1336,6 +1366,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
     let causes = causes_sec.map(|v| causes::read(v, &sections.key("causes"))).transpose()?;
     let blame = blame_sec.map(|v| blame::read(v, &sections.key("blame"))).transpose()?;
+    let one_sided_derived = one_sided_derived_sec
+        .map(|v| one_sided_derived::read(v, &sections.key("one_sided_derived")))
+        .transpose()?;
 
     let shard = Shard {
         observer,
@@ -1372,6 +1405,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         by_outcome,
         causes,
         blame,
+        one_sided_derived,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
