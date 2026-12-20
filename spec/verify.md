@@ -2199,7 +2199,12 @@ The observer is **verified** when there is no finding.
      of `G` (§4.1), as multisets of `(digest, flags)`, are not empty and
      are equal in the two images. A key on one side only, or with another
      digest or flag, fails. (Groups outside `G` hold the same units in
-     both images.)
+     both images.) One exception (WP-299): a key that step 3 lists as an
+     indeterminate failed attempt it decided, whose units are in one image
+     only and are each a failed attempt (flag bit 3), holds R4. The
+     decision is the evidence that the selection the attempt fed is the
+     same in both images; R4 reads the flags again rather than trust the
+     list alone.
    - **R5. Preconditions**, on both shards: the counters
      `digest.instantiated.unheld` and `digest.operands.names.unclaimed`
      are present and 0, and no key of either walk carries a sentinel cause
@@ -2510,6 +2515,20 @@ outer key is the same in both images or is itself proven, up the chain
 Kiln records (WP-391, `spec/landed/verify/WP-391.md`). The rule needs
 step 2r's context (`RelaxedContext`): a comparison without it keeps every
 unmatched attempt a finding.
+
+**An indeterminate attempt on one side only** (WP-299,
+`spec/landed/verify/WP-299.md`). Indeterminacy still takes precedence: a
+key with an indeterminate unit is a `derived_indeterminate` finding,
+which this rule never removes, and it counts in neither
+`verify.relaxed.attempts_*` counter. When the key's units are all in one
+image and every one is a failed attempt (flag bit 3; Kiln's account of
+the attempt is what is incomplete), the comparison decides it as above
+all the same: its places, its holders and its outer keys, with no rule of
+its own. When the decision holds, the key is listed
+(`Comparison::indeterminate_attempts`, ascending). Step 5's R4 alone reads
+the list; the finding stays, so the verdict, and the strict count, do not
+move. A key in both images, or with a unit that is no failed attempt, is
+never listed.
 
 **Why an attempt is unproven** (WP-287). Each attempt the rule keeps as
 a finding names one reason, from a closed list of sixteen

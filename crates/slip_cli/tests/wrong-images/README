@@ -112,3 +112,10 @@ rule without `created acme` rejected the right image too, with the same finding)
   are accepted through the holder; `w1-builtin-to-function`, `w2-function-to-builtin` and
   `w3-spec-builtin-to-function` change the selection and keep the attempt's finding
   (`holder/differs`). All observe at `-fclang-compat=19`.
+- wp299: a failed attempt that Kiln's account leaves indeterminate, on one side only
+  (`spec/landed/verify/WP-299.md`), the `testing::Message() << str` shape. `a1-indeterminate-
+  candidate-left` (a message whose member stands in for `std::unique_ptr`) and `a2-std-
+  indeterminate-candidate-left` (libstdc++'s `std::string` and `std::unique_ptr`) keep their
+  `derived_indeterminate` finding and are verified_by_outcome: R4 waives the attempt the
+  comparison decided through its holder. `w1-indeterminate-callee-changed` changes the
+  selection: the holder differs, and R4 still refuses the attempt.
