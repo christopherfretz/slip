@@ -57,10 +57,8 @@ pub struct SiteSide {
     /// The display name of the pattern the specialisation is
     /// instantiated from ([`crate::display_name`]): for a person.
     pub template: String,
-    /// [`PlaceRefusal::PackQuery`] when the definition's written extent
-    /// holds a `sizeof...` or a pack index expression (by Kiln's kind and
-    /// written extent, the pattern's own or an instance's). Also refuses
-    /// lambdas combined with packs anywhere in this definition.
+    /// Definition-wide checks for lambdas with pack captures or
+    /// parameters, expansions and folds.
     pub body: Result<(), PlaceRefusal>,
 }
 
@@ -103,16 +101,10 @@ pub enum PlaceRefusal {
     /// its full-expression.
     UnderDependent,
     /// The site is in a pack expansion, a fold, or a lambda that one
-    /// expands or whose body expands one (Kiln has not stated extents for
-    /// lambdas and packs together).
+    /// expands or whose body expands one.
     Pack,
     /// The site is in a generic lambda, or one that captures a pack.
     GenericLambda,
-    /// The specialisation's pattern body holds a `sizeof...` or a pack
-    /// index: Kiln gives the instantiated forms of those a written extent
-    /// that is only a prefix of the pattern's, so no instance extent of
-    /// that body is trusted (`unaligned`; Kiln gaps D1 and D2 of WP-291).
-    PackQuery,
 }
 
 impl PlaceRefusal {
@@ -124,22 +116,27 @@ impl PlaceRefusal {
             PlaceRefusal::UnderDependent => "under_dependent",
             PlaceRefusal::Pack => "pack",
             PlaceRefusal::GenericLambda => "generic_lambda",
-            PlaceRefusal::PackQuery => "pack_query",
         }
     }
 }
 
-/// Whether an expression kind expands or names a pack.
+/// Kiln §21.2 gives a substituted pack query and its parents their
+/// pattern extents, including in lambdas. An expansion or fold can
+/// instead produce multiple nodes with the same written extent.
+fn expands_pack(k: ExprKind) -> bool {
+    matches!(k, ExprKind::PackExpansionExpr | ExprKind::CXXFoldExpr)
+}
+
+/// At the site itself, a query or reference to a pack still matters.
 fn packish(k: ExprKind) -> bool {
-    matches!(
-        k,
-        ExprKind::PackExpansionExpr
-            | ExprKind::CXXFoldExpr
-            | ExprKind::SizeOfPackExpr
-            | ExprKind::PackIndexingExpr
-            | ExprKind::SubstNonTypeTemplateParmPackExpr
-            | ExprKind::FunctionParmPackExpr
-    )
+    expands_pack(k)
+        || matches!(
+            k,
+            ExprKind::SizeOfPackExpr
+                | ExprKind::PackIndexingExpr
+                | ExprKind::SubstNonTypeTemplateParmPackExpr
+                | ExprKind::FunctionParmPackExpr
+        )
 }
 
 /// The file of `input` whose subject path is `path`.
@@ -162,8 +159,7 @@ fn file_of(input: &Input<'_>, path: &[u8]) -> Option<FileId> {
 ///   every enclosing expression.
 /// - Around a lambda that holds the site: no enclosing expression expands
 ///   a pack, no lambda body on the way holds a pack expansion, and no such
-///   lambda is generic or captures a pack (lambdas and packs together are
-///   not yet stated by Kiln: `unaligned`).
+///   lambda is generic or captures a pack.
 ///
 /// An enclosing expression is found by its extent: that over-approximates
 /// the ancestors (an expression from a macro may span more), which only
@@ -187,7 +183,7 @@ pub fn site_place(
     let mut exact = false;
     // Enclosing expressions: (lo, hi, id).
     let mut around: Vec<(u32, u32, ExprId)> = Vec::new();
-    // Pack expressions anywhere in the file, by extent, for the lambda test.
+    // Expansions and folds anywhere in the file, by extent, for the lambda test.
     let mut packs: Vec<(u32, u32)> = Vec::new();
     for i in 1..=ast.exprs.len() {
         let Some(e) = u32::try_from(i).ok().and_then(ExprId::try_new) else {
@@ -200,7 +196,7 @@ pub fn site_place(
             continue;
         }
         let node = ast.exprs.get(e);
-        if packish(node.kind()) {
+        if expands_pack(node.kind()) {
             packs.push((start, end));
         }
         if start == lo && end == hi {
@@ -273,12 +269,10 @@ pub fn site_place(
     Ok(())
 }
 
-/// Kiln has not guaranteed rebuilt extents for pack queries or for
-/// lambdas combined with packs. Index these by written position, including
-/// shapes in siblings of the declared expression.
+/// Index lambda captures, parameters, folds and expansions by written
+/// position, including siblings of the declared expression.
 #[derive(Default)]
 struct PackHazards {
-    queries: Vec<(FileId, u32)>,
     captures_or_parameters: Vec<(FileId, u32)>,
     nested: Vec<(FileId, u32)>,
 }
@@ -294,13 +288,10 @@ impl PackHazards {
         {
             let node = ast.exprs.get(e);
             let lambda = node.kind() == ExprKind::LambdaExpr;
-            if !lambda && !packish(node.kind()) {
+            if !lambda && !expands_pack(node.kind()) {
                 continue;
             }
             let Some((file, lo, hi)) = ee.written_range(e) else { continue };
-            if matches!(node.kind(), ExprKind::SizeOfPackExpr | ExprKind::PackIndexingExpr) {
-                hazards.queries.push((file, lo));
-            }
             if lambda {
                 let data = ast.exprs.lambdas.get(LambdaId::try_new(node.a()).expect("lambda id"));
                 let own_pack = data
@@ -320,7 +311,7 @@ impl PackHazards {
             ranges.push((file, lo, hi, lambda));
         }
         // Sweep in start order. Overlap in either direction covers both
-        // a fold around a lambda and a pack expression inside a lambda.
+        // a fold around a lambda and an expansion inside a lambda.
         // A macro's imprecise overlap can only refuse more.
         ranges.sort_unstable();
         let mut ends = [None; 2];
@@ -331,7 +322,6 @@ impl PackHazards {
             let end = &mut ends[usize::from(lambda)];
             *end = (*end).max(Some((file, hi)));
         }
-        hazards.queries.sort_unstable();
         hazards.captures_or_parameters.sort_unstable();
         hazards
     }
@@ -341,9 +331,7 @@ impl PackHazards {
             let i = starts.partition_point(|&q| q < (file, lo));
             starts.get(i).is_some_and(|&(f, offset)| f == file && offset < hi)
         };
-        if holds(&self.queries) {
-            Err(PlaceRefusal::PackQuery)
-        } else if holds(&self.captures_or_parameters) {
+        if holds(&self.captures_or_parameters) {
             Err(PlaceRefusal::GenericLambda)
         } else if holds(&self.nested) {
             Err(PlaceRefusal::Pack)

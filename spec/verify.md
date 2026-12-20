@@ -2992,11 +2992,13 @@ accepted by Rule S when all five hold:
    expansion, fold, `sizeof...` or pack index; no lambda that holds the
    site is generic. Anywhere in the definition, even in a sibling of
    the site, a lambda with a pack capture or parameter, a lambda in
-   a fold or expansion, or a pack expression inside a lambda refuses
+   a fold or expansion, or a fold or expansion inside a lambda refuses
    the definition. A generic sibling without a pack is allowed.
-   The definition's extent also holds no `sizeof...`
-   and no pack index expression (Kiln gives the instantiated forms of
-   those an extent that is only a prefix of the pattern's).
+   A `sizeof...` or pack index outside the site and its enclosing
+   expressions does not by itself refuse the definition, even in a
+   lambda. Kiln §21.2 (WP-5465) gives the substituted query and its
+   parents the pattern's written extents. The same exact-node and
+   one-write checks apply (WP-473).
 5. **A specialisation on both sides** (`08` §9.2 "A specialisation on
    one side only"): D is such a unit on both images, and the observer
    has no derived key on one side only (`verify.derived.only_pre` and
@@ -4542,7 +4544,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.findings.nomination_gap.<reason>` | of the findings of dropped nominations, those whose post-image directives Kiln cannot answer exactly, by each reason of its gaps (`not_using_directive`, `not_recorded`, `unrecorded_source`, `incomplete_routes`, `fail_closed_path`, `no_route_evidence`, `dependent_name`, `unresolved_name`, `unkeyable`, `implicit_lookup`, `unrecorded_candidates`), WP-255; only when not 0 |
 | `verify.findings.consequence` | of a `mismatch`'s `derived_changed` findings, the expected consequences of declared changes: a specialisation's definition that holds a declared site, compared holed at it and aligned, that Rule S did not accept (§4.5, §7.4 `consequence`, WP-288, WP-291); a label, read by no verdict, no tier and no gate; only when not 0 |
 | `verify.sites.accepted` | of a `mismatch`'s `changed` and `derived_changed` findings, those Rule S accepted by outcome (§4.5, WP-291); only when not 0 |
-| `verify.sites.refused.<reason>` | the units holding a declared site that Rule S did not accept, by reason: `unmappable_place`, `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `pack_query`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
+| `verify.sites.refused.<reason>` | the units holding a declared site that Rule S did not accept, by reason: `unmappable_place`, `holed_differs`, `derived_differs`, `unaligned`, `out_of_bounds`, `indeterminate`, `mispaired`, `tree`, `no_node`, `dependent`, `under_dependent`, `pack`, `generic_lambda`, `budget`, `one_side`, `one_sided_specialisation`, `not_definition`, `not_specialisation`, `no_tree`, `no_site` (§4.5); only when not 0 |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
