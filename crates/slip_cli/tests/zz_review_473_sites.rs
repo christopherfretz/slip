@@ -401,3 +401,37 @@ fn zz_review_473_r2_template_for_plain_local_control() {
     eprintln!("template-for plain control: {d:?}");
     assert_eq!(d.accepted.len(), 1, "template-for plain control: {d:?}");
 }
+
+/// A `sizeof...(T)` query, then a type-only expansion of the same pack
+/// (`P<T...>`, no expression node) inside the site's lambda. The
+/// WP-291 written-reference hazard must still see the later reference:
+/// the operand skip covers the query's own extent only.
+#[test]
+fn zz_review_473_r2_query_then_type_only_pack_in_the_site_lambda() {
+    let pre = format!(
+        "{DECLS}template <class... T> struct P {{}};\n\
+         template <class... T> int each(T... ts) {{\n  \
+         return int(sizeof...(T)) + [](int a, int b) {{ P<T...> p; (void)p; return foo(a, b); }}(1, 2);\n}}\n\
+         int ua() {{ return each(1, 2); }}\n"
+    );
+    let swap = pre.replacen("foo(a, b)", "bar(b, a)", 1);
+    let d = decided("c++17", &pre, &swap);
+    eprintln!("query-then-type-only: {d:?}");
+    assert!(d.accepted.is_empty(), "{d:?}");
+    assert_eq!(d.refused.get("pack"), Some(&1), "{d:?}");
+}
+
+/// Control: the type-only expansion alone, no query before it (WP-291).
+#[test]
+fn zz_review_473_r2_type_only_pack_in_the_site_lambda_control() {
+    let pre = format!(
+        "{DECLS}template <class... T> struct P {{}};\n\
+         template <class... T> int each(T... ts) {{\n  \
+         return int(sizeof(ts...[0])) + [](int a, int b) {{ P<T...> p; (void)p; return foo(a, b); }}(1, 2);\n}}\n\
+         int ua() {{ return each(1, 2); }}\n"
+    );
+    let swap = pre.replacen("foo(a, b)", "bar(b, a)", 1);
+    let d = decided("c++26", &pre, &swap);
+    eprintln!("type-only control: {d:?}");
+    assert!(d.accepted.is_empty(), "{d:?}");
+}
