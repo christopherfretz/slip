@@ -27,7 +27,7 @@ use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
 
-use super::build::TreeContext;
+use super::build::{TreeContext, children_bounds_of};
 use super::extents::pattern_origin;
 use super::locate::locate_in_tree;
 use super::merkle::{ByteRange, EntityTree, Hole, TreeError};
@@ -386,7 +386,10 @@ pub fn site_sides(
                     return Err(NoSide::NoSite);
                 }
                 let template = crate::display_name(input.ast, pattern_origin(input.ast, e));
-                let body = match (definition.base_file, definition.root.bounds) {
+                // The root itself can span the whole template declaration.
+                // Only its children enter the definition being holed.
+                let bounds = children_bounds_of(&definition.root.children);
+                let body = match (definition.base_file, bounds) {
                     (Some(f), Some((lo, hi))) => {
                         let (lo, hi) = (
                             definition.base_offset.saturating_add(lo),

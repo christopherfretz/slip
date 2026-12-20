@@ -4712,7 +4712,7 @@ fn write_local_place(s: &mut Stream, place: LocalPlace) {
     }
 }
 
-fn children_bounds_of(children: &[TreeNode]) -> Option<(u32, u32)> {
+pub(super) fn children_bounds_of(children: &[TreeNode]) -> Option<(u32, u32)> {
     let mut bounds: Option<(u32, u32)> = None;
     for c in children {
         bounds = union_bounds(bounds, c.bounds);
