@@ -1597,6 +1597,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             &tool,
             &rule,
             a.max_rounds,
+            a.site_ladders,
             &final_stop_reason,
             plan_state,
             overlay_id,
@@ -3004,6 +3005,7 @@ fn render_summary_json(
     tool: &slip_cdb::plan::Tool,
     rule: &MigrateRule,
     max_rounds: u64,
+    site_ladders: bool,
     stop_reason: &str,
     plan_state: &str,
     overlay_id: Option<Digest>,
@@ -3113,6 +3115,10 @@ fn render_summary_json(
             }
         }
         total.passes.extend(final_passes);
+        if site_ladders {
+            fields.push(("site_ladders", Value::Bool(true)));
+            fields.push(("judge_rounds", json_u64(total.passes.len() as u64)));
+        }
         fields.extend(judge_fields(&total));
     }
     json_obj(fields)

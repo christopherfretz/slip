@@ -5,7 +5,10 @@ use super::*;
 fn report(summary: &Value) -> &Value {
     let rounds = get_field(summary, "rounds").and_then(Value::as_array).unwrap();
     assert_eq!(rounds.len(), 1);
-    get_field(&rounds[0], "site_ladders").unwrap()
+    let ladders = get_field(&rounds[0], "site_ladders").unwrap();
+    assert_eq!(get_field(summary, "site_ladders"), Some(&Value::Bool(true)));
+    assert_eq!(get_u64(summary, "judge_rounds"), get_u64(ladders, "judge_rounds"));
+    ladders
 }
 
 fn rows<'a>(object: &'a Value, name: &str) -> &'a [Value] {
