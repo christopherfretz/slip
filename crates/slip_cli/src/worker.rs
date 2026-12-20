@@ -2210,8 +2210,69 @@ int use() { return hdr_a() + hdr_b(); }
         );
 
         // WP-491. Read the actual document rather than duplicating its flags.
+        let dir = super::case_scratch::Scratch::in_test_root_or_temp("wp491-records")
+            .unwrap()
+            .canonicalized()
+            .unwrap();
+        std::fs::write(dir.join("read.h"), "namespace legacy { int external(int); }\n").unwrap();
+        std::fs::write(dir.join("other.h"), "int skipped();\n").unwrap();
+        std::fs::write(
+            dir.join("a.cpp"),
+            r#"
+#include "read.h"
+#if 0
+#include "other.h"
+#endif
+template<class T> auto pick(T t) -> decltype(legacy::external(t)) { return legacy::external(t); }
+template<class T> auto size(T t) -> decltype(t.size());
+int size(...);
+int use() { return pick(42) + size(1); }
+"#,
+        )
+        .unwrap();
+        let observer = Observer {
+            id: Digest([9; 32]),
+            command: Command {
+                directory: dir.to_str().unwrap().as_bytes().to_vec(),
+                argv: ["clang++", "-std=c++20", "-c", "a.cpp"]
+                    .iter()
+                    .map(|a| a.as_bytes().to_vec())
+                    .collect(),
+                env: Vec::new(),
+            },
+            language: Language::Cxx,
+            main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        // Check real, non-empty records. A builder flag alone does not prove
+        // that Kiln delivered the requested data to the pass.
+        let counts = |opts: super::ParseOptions<'_>| {
+            let (shard, result) =
+                super::parse_observer_with(&observer, super::Phase::Map, 0, opts, |unit| {
+                    let ast = unit.ast();
+                    let refs = &ast.written_refs;
+                    [
+                        refs.iter().count(),
+                        refs.subst_keys().map(|(id, _)| refs.subst_rows(id).len()).sum(),
+                        ast.decl_extents.len(),
+                        unit.pp_record().map_or(0, |p| p.skipped_inclusions().len()),
+                        usize::from(
+                            unit.pp_record().is_some_and(|p| p.skipped_include_lookup().is_some()),
+                        ),
+                        ast.odr_uses.len(),
+                        unit.lookups().map_or(0, |l| l.tried.len()),
+                    ]
+                })
+                .unwrap();
+            assert_eq!(shard.outcome.status, Status::Ok);
+            result.unwrap()
+        };
+        let reference = counts(super::survey_plan_parse_options(Some(&place), None).0);
+        assert!(reference.iter().all(|n| *n > 0), "{reference:?}");
         let table = include_str!("../../../docs/wp/WP-491.md");
-        let check = |name: &str, options: EffectiveRecording| {
+        let check = |name: &str, parse: super::ParseOptions<'_>| {
+            let options = parse.effective_recording();
             let EffectiveRecording {
                 written_refs,
                 written_ref_keys,
@@ -2236,33 +2297,34 @@ int use() { return hdr_a() + hdr_b(); }
                 .collect();
             let row = table.lines().find(|line| line.starts_with(&format!("| {name} |"))).unwrap();
             assert_eq!(row.split('|').nth(4).unwrap().trim(), flags, "{name}");
+            let actual = counts(parse);
+            for (index, flag) in flags.chars().enumerate() {
+                if flag != '-' {
+                    assert_eq!(actual[index], reference[index], "{name} {flag}");
+                }
+            }
         };
-        macro_rules! check {
-            ($name:expr, $options:expr $(,)?) => {
-                check($name, $options.effective_recording())
-            };
-        }
-        check!("Strict survey", super::survey_plan_parse_options(None, None));
-        check!("Survey discovery", super::survey_discover_parse_options(&place, Some(&policy)));
-        check!("Placement check", super::placement_check_parse_options());
-        check!("Qualified survey", super::survey_plan_parse_options(Some(&place), None));
-        check!("Round discovery", super::round_discover_parse_options(&place, Some(&policy)));
-        check!("Plan without placement", super::round_plan_parse_options(true, None, None, None));
-        check!(
+        check("Strict survey", super::survey_plan_parse_options(None, None).0);
+        check("Survey discovery", super::survey_discover_parse_options(&place, Some(&policy)).0);
+        check("Placement check", super::placement_check_parse_options().0);
+        check("Qualified survey", super::survey_plan_parse_options(Some(&place), None).0);
+        check("Round discovery", super::round_discover_parse_options(&place, Some(&policy)).0);
+        check("Plan without placement", super::round_plan_parse_options(true, None, None, None).0);
+        check(
             "Plan with placement",
-            super::round_plan_parse_options(true, Some(&place), None, None),
+            super::round_plan_parse_options(true, Some(&place), None, None).0,
         );
-        check!("Judge map", super::map_parse_options(true, false, false, false, false));
-        check!("Audit map", super::map_parse_options(true, false, true, false, false));
-        check!(
+        check("Judge map", super::map_parse_options(true, false, false, false, false));
+        check("Audit map", super::map_parse_options(true, false, true, false, false));
+        check(
             "Post without obligations",
             crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_plain, &[]),
         );
-        check!(
+        check(
             "Post with obligations",
             crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_ob, &[]),
         );
-        check!("Verify pre", crate::verify_job::pre_image_parse_options(&ns_decl, &[]));
+        check("Verify pre", crate::verify_job::pre_image_parse_options(&ns_decl, &[]));
     }
 
     /// WP-482 item B: survey discover (`Pass::Discover` and `Pass::Rediscover`)
