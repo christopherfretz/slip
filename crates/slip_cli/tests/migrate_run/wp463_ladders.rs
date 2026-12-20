@@ -494,3 +494,111 @@ fn wp463_unit_order_and_parallelism_preserve_the_judged_image() {
     };
     assert_eq!(run("1", &["a.cpp", "b.cpp"]), run("2", &["b.cpp", "a.cpp"]));
 }
+
+#[test]
+fn wp465_cut_reader_retries_the_same_image_once_before_withdrawal() {
+    let root = test_root("wp465-cut-reader");
+    let src = root.join("src");
+    let dep = src.join("dep");
+    fs::create_dir_all(&dep).unwrap();
+    // Moving both definitions removes legacy. Stop at the first error in
+    // the read-only header, where there is no choice to repair.
+    fs::write(
+        src.join("m.cpp"),
+        "namespace legacy { int f(int) { return 2; } }\n\
+         namespace legacy { int spare() { return 4; } }\n\
+         #include \"dep/d.h\"\n",
+    )
+    .unwrap();
+    fs::write(dep.join("d.h"), "int a = legacy::f(1);\n").unwrap();
+    let db = write_cdb(&src, oracle::oracle().as_command_word(), &["m.cpp"]);
+    let command = fs::read_to_string(&db).unwrap();
+    fs::write(&db, command.replace("\"-c\"", "\"-Wfatal-errors\", \"-c\"")).unwrap();
+    let mut args = os(&[
+        "migrate",
+        "run",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "-j",
+        "1",
+        "--judge-rounds",
+        "4",
+        "--site-ladders",
+    ]);
+    let summary_path = root.join("summary.json");
+    for (flag, path) in [
+        ("--db", db),
+        ("--owned", src.clone()),
+        ("--readonly", dep),
+        ("--store", root.join("store")),
+        ("--summary", summary_path.clone()),
+        ("--relative-to", src),
+        ("--patch", root.join("final.patch")),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 0, "{out}\n{err}");
+    let summary = json::parse(&fs::read(summary_path).unwrap()).unwrap();
+    let result = report(&summary);
+    assert_eq!(get_u64(result, "judge_rounds"), Some(2));
+    assert_eq!(get_u64(result, "step_back_rounds"), Some(0));
+    assert_eq!(result.get("terminal_verify_round"), Some(&Value::Null));
+    assert!(rows(result, "pins").is_empty());
+    let [first, retry, recheck] = rows(result, "blame") else { panic!("{result:?}") };
+    let stopped = rows(first, "no_verdict");
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(rows(retry, "no_verdict"), stopped);
+    for pass in [first, retry] {
+        assert_eq!(get_u64(pass, "sites_refuted"), Some(0));
+        assert_eq!(get_u64(pass, "units_refuted"), Some(0));
+    }
+    assert_ne!(first.get("verify_round"), retry.get("verify_round"));
+    assert_eq!(first.get("overlay"), retry.get("overlay"));
+    let withdrawal = result.get("withdrawal").unwrap();
+    assert_eq!(rows(withdrawal, "readers"), stopped);
+    let [event] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
+    assert_eq!(event.get("verify_round"), retry.get("verify_round"));
+    let [round] = rows(withdrawal, "recheck_rounds") else { panic!("{withdrawal:?}") };
+    assert_eq!(recheck.get("verify_round"), Some(round));
+    assert_ne!(recheck.get("overlay"), retry.get("overlay"));
+    assert!(rows(recheck, "no_verdict").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+    assert!(fs::read(root.join("final.patch")).unwrap().is_empty());
+}
+
+#[test]
+fn wp465_terminal_unit_refutation_cannot_add_a_pin() {
+    let root = test_root("wp465-terminal-unit");
+    // The stringized argument pins legacy::f in the only choosing pass.
+    // Now g in acme finds ::f, whose result cannot be passed to h(int).
+    // The candidate declaration blames a different unit at the terminal check.
+    let source = r#"const char* f(int) { return "a"; }
+namespace legacy { int f(int) { return 2; } }
+namespace legacy { int h(int) { return 0; } }
+namespace legacy { int g() { return h(f(1)); } }
+#define XX(x) (#x, x)
+int a() { return XX(legacy::f(1)); }
+"#;
+    let summary = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    assert_eq!(get_u64(result, "judge_rounds"), Some(1));
+    let [first, terminal, recheck] = rows(result, "blame") else { panic!("{result:?}") };
+    assert_eq!(get_u64(first, "sites_refuted"), Some(1));
+    assert_eq!(get_u64(first, "units_refuted"), Some(0));
+    assert_eq!(terminal.get("verify_round"), result.get("terminal_verify_round"));
+    assert_eq!(get_u64(terminal, "sites_refuted"), Some(0));
+    assert_eq!(get_u64(terminal, "units_refuted"), Some(1));
+    let [unit] = rows(terminal, "refutations") else { panic!("{terminal:?}") };
+    assert_eq!(get_str(unit, "reason"), Some("diagnostic"));
+    assert_eq!(get_str(unit, "blame"), Some("unit"));
+    assert_eq!(get_u64(&summary, "pins_added"), Some(1));
+    let [pin] = rows(result, "pins") else { panic!("{result:?}") };
+    assert_eq!(pin.get("verify_round"), first.get("verify_round"));
+    assert_eq!(get_u64(pin, "lo"), Some(source.find("legacy::f").unwrap() as u64));
+    assert_ne!(get_str(pin, "key").unwrap(), get_str(unit, "target").unwrap());
+    assert!(rows(recheck, "refutations").is_empty());
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"));
+}
