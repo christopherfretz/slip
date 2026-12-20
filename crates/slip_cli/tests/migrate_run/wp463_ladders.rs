@@ -166,3 +166,34 @@ fn wp463_contested_shared_header_has_no_pre_judge_pin() {
     assert!(!rows(result, "sites").is_empty());
     assert_eq!(get_u64(&summary, "pins_added"), Some(rows(result, "pins").len() as u64));
 }
+
+#[test]
+fn wp463_one_choice_requires_a_terminal_comparison_before_publication() {
+    let root = test_root("wp463-terminal");
+    let source = r"namespace legacy { int f() { return 0; } }
+#define XX(x) (#x, x)
+int main() { return XX(legacy::f()); }
+namespace legacy { int other() { return 1; } }
+";
+    let summary = run_with_options(&root, "1", source, "", &[], &["--site-ladders"]);
+    let result = report(&summary);
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{result:?}");
+    assert_eq!(get_u64(result, "judge_rounds"), Some(1));
+    let terminal = get_u64(result, "terminal_verify_round").unwrap();
+    let pins = rows(result, "pins");
+    assert_eq!(pins.len(), 1);
+    assert_ne!(get_u64(&pins[0], "verify_round"), Some(terminal));
+    assert_eq!(get_u64(&pins[0], "rung"), Some(0));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+    assert!(
+        patch.contains("+namespace acme { int other") && !patch.contains("+namespace acme { int f"),
+        "{patch}"
+    );
+    wp343_compile_image(
+        "wp463-terminal",
+        &root.join("src"),
+        &root.join("vfs.json"),
+        &["m.cpp"],
+        &patch,
+    );
+}
