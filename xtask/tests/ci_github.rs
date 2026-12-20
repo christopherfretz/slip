@@ -2397,3 +2397,73 @@ fn rebalance_shards_script_generates_valid_table_and_fails_closed() {
     let (ok, _, stderr) = run_rebalance(f_miss.root(), &[]);
     assert!(!ok && stderr.contains("missing from slip-ci-times.json"), "{stderr}");
 }
+
+/// WP-485: when a split binary's named over-60-second tests exceed the
+/// binary's own wall time, the generated binary weight respects the floor
+/// `named_sum + MIN_BINARY_SECONDS * unnamed_cnt` (kills `w = w`).
+#[test]
+fn rebalance_shards_split_binary_floor() {
+    let f = Fixture::empty("rebalance-split-floor");
+    write_rebalance_fixture(f.root(), false);
+    // `slip_cli::test::small_concurrent#1/2` has wall = 220.0s, 2 over-60s
+    // tests (`slow` = 220.0s, `med` = 60.0 + 0.15 * 160.0 = 84.0s) and 1
+    // unnamed test (`early` = 0.1s). Named + unnamed floor = 304.1s > 220.0s.
+    let (ok, stdout, stderr) = run_rebalance(f.root(), &[]);
+    assert!(ok, "{stderr}");
+    let t = CostTable::parse(&stdout).unwrap();
+    let named_sum = t.tests["slip_cli::test::small_concurrent::slow"]
+        + t.tests["slip_cli::test::small_concurrent::med"];
+    let want_floor = named_sum + 0.1;
+    assert!(want_floor > 220.0, "fixture must trigger floor: named_sum={named_sum}");
+    let got = t.binaries["slip_cli::test::small_concurrent"];
+    assert!(
+        (got - want_floor).abs() < 0.05,
+        "split binary weight {got} must equal named+unnamed floor {want_floor} (not raw wall 220.0)"
+    );
+}
+
+/// WP-485: boolean `exit_status: false` (which equals `0` in Python) and
+/// negative durations in `slip-ci-times.json` are both rejected fail-closed.
+#[test]
+fn rebalance_shards_rejects_boolean_exit_status_and_negative_duration() {
+    let f_bool = Fixture::empty("rebalance-bool-exit");
+    write_rebalance_fixture(f_bool.root(), false);
+    std::fs::write(
+        f_bool.path("gate-kiln-1/record.json"),
+        r#"{"job": "kiln-1", "exit_status": false, "steps": {"kiln": 400.0}, "cpu_seconds": 1750.0, "host": {"nproc": 4}}"#,
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_rebalance(f_bool.root(), &[]);
+    assert!(!ok && stderr.contains("did not exit 0"), "boolean exit_status must fail: {stderr}");
+
+    let f_neg = Fixture::empty("rebalance-neg-duration");
+    write_rebalance_fixture(f_neg.root(), false);
+    std::fs::write(
+        f_neg.path("gate-test/slip-ci-times.json"),
+        r#"{"xtask::test::ci_github": -0.5, "slip_model::test::keys": 0.0}"#,
+    )
+    .unwrap();
+    let (ok, _, stderr) = run_rebalance(f_neg.root(), &[]);
+    assert!(!ok && stderr.contains("invalid duration"), "negative duration must fail: {stderr}");
+}
+
+/// WP-485: when `runner-timing` is absent and no `--run-id` is given, the
+/// generator fails closed instead of writing `Measured: GitHub run unknown`;
+/// passing `--run-id` yields a named header.
+#[test]
+fn rebalance_shards_requires_run_identity() {
+    let f = Fixture::empty("rebalance-missing-run-id");
+    write_rebalance_fixture(f.root(), false);
+    std::fs::remove_dir_all(f.path("runner-timing")).unwrap();
+
+    let (ok, stdout, stderr) = run_rebalance(f.root(), &[]);
+    assert!(
+        !ok && stderr.contains("missing run identity"),
+        "missing runner-timing without --run-id must fail closed: ok={ok} out={stdout} err={stderr}"
+    );
+
+    let (ok, stdout, stderr) = run_rebalance(f.root(), &["--run-id", "50651096629"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Measured: GitHub run 50651096629"), "{stdout}");
+    assert!(!stdout.contains("GitHub run unknown"), "{stdout}");
+}
