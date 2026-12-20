@@ -2,7 +2,10 @@
 # Kiln WP-4236 attaches the enum qualifier row to the UsingEnum declaration.
 exact derived
 removed lib::make(lib::X)
-derived-changed <using_enum QE<4>::E>::<operands>
+added <using_enum QE<4>::E>
+removed <using_enum QE<4>::E>
+derived-added <using_enum QE<4>::E>::<operands>
+derived-removed <using_enum QE<4>::E>::<operands>
 derived-changed O<4>::I::s::<operands>
 derived-changed Pl::s::<operands>
 derived-changed Q2<int>::s::<operands>

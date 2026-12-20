@@ -37,9 +37,19 @@ pub struct HistoryPoint {
     pub movers_final: u64,
     /// A `--plan-only` target run: no judge ran.
     pub plan_only: bool,
+    /// WP-463. Absent on historical and default runs.
+    pub site_ladders: Option<bool>,
+    pub judge_rounds: Option<u64>,
 }
 
 impl HistoryPoint {
+    pub(super) fn judge_label(&self) -> String {
+        self.site_ladders.map_or_else(String::new, |enabled| {
+            let used = self.judge_rounds.map_or_else(|| "-".into(), |n| n.to_string());
+            format!(" site_ladders={enabled} judge_rounds={used}")
+        })
+    }
+
     #[allow(clippy::cast_precision_loss, reason = "display percentage over TU counts")]
     pub fn pct(&self, count: u64) -> f64 {
         if self.totals.total == 0 {
@@ -165,6 +175,8 @@ pub fn parse_history_jsonl(text: &str) -> Result<Vec<HistoryPoint>, String> {
             movers_round1: get_u64(&val, "movers_round1").unwrap_or(0),
             movers_final: get_u64(&val, "movers_final").unwrap_or(0),
             plan_only: matches!(get_field(&val, "plan_only"), Some(Value::Bool(true))),
+            site_ladders: val.get("site_ladders").and_then(Value::as_bool),
+            judge_rounds: get_u64(&val, "judge_rounds"),
         });
     }
     Ok(points)
@@ -198,7 +210,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
         let short_commit: String = p.commit.chars().take(10).collect();
         let _ = writeln!(
             out,
-            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5} {:>5} {:>8.2} {:>8.1}",
+            "{:<20} {:<10} {:>3} {:>6} {:>5} {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5.1}% {:>5} {:>5} {:>8.2} {:>8.1}{}",
             p.date,
             short_commit,
             p.rounds,
@@ -215,6 +227,7 @@ pub fn render_table(corpus: &str, points: &[HistoryPoint]) -> String {
             p.totals.indeterminate,
             p.wall_secs(),
             p.peak_rss_mib(),
+            p.judge_label(),
         );
     }
     out

@@ -254,8 +254,6 @@ instantiation_copy pattern_copy_same_loc rules/subst/relocate-nothing-moves (B) 
 instantiation_copy pattern_copy_same_loc rules/subst/relocate-nothing-moves (B) main.cpp:10:57 DependentScopeDeclRefExpr
 instantiation_copy pattern_copy_same_loc rules/subst/relocate-nothing-moves (B) main.cpp:8:67 UnresolvedLookupExpr
 instantiation_copy pattern_copy_same_loc rules/subst/relocate-nothing-moves (B) main.cpp:8:79 UnresolvedLookupExpr
-instantiation_copy pattern_copy_same_loc rules/wp158/class-tmpl-member-default-lambda (A) main.cpp:3:73 CXXDependentScopeMemberExpr
-instantiation_copy pattern_copy_same_loc rules/wp158/class-tmpl-member-default-lambda (B) main.cpp:3:73 CXXDependentScopeMemberExpr
 instantiation_copy pattern_copy_same_loc rules/wp158/requires-clause-lambda (A) main.cpp:3:59 CXXDependentScopeMemberExpr
 instantiation_copy pattern_copy_same_loc rules/wp158/requires-clause-lambda (B) main.cpp:3:59 CXXDependentScopeMemberExpr
 not_part_of_program error_recovery differ/_/operands-one-location-two-entities (B) main.cpp:13:50 UnresolvedLookupExpr
@@ -3018,6 +3016,18 @@ read_elsewhere unit_already_indeterminate indeterminate/_/spelling-bit-int-first
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-bit-int-first-spelling (B) main.cpp:3:47 CXXUnresolvedConstructExpr
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-bit-int-first-spelling (B) main.cpp:8:44 UnresolvedLookupExpr
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-bit-int-first-spelling (B) main.cpp:8:46 CXXUnresolvedConstructExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-body (A) main.cpp:7:67 UnresolvedLookupExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-body (A) main.cpp:7:69 CXXUnresolvedConstructExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-body (B) main.cpp:7:67 UnresolvedLookupExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-body (B) main.cpp:7:69 CXXUnresolvedConstructExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-decltype (A) main.cpp:8:77 UnresolvedLookupExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-decltype (A) main.cpp:8:79 CXXUnresolvedConstructExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-decltype (B) main.cpp:8:77 UnresolvedLookupExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-decltype (B) main.cpp:8:79 CXXUnresolvedConstructExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-qualified (A) main.cpp:7:78 UnresolvedLookupExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-qualified (A) main.cpp:7:80 CXXUnresolvedConstructExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-qualified (B) main.cpp:7:78 UnresolvedLookupExpr
+read_elsewhere unit_already_indeterminate indeterminate/_/spelling-conversion-name-qualified (B) main.cpp:7:80 CXXUnresolvedConstructExpr
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-pseudo-destructor-qualifier (A) main.cpp:9:61 UnresolvedLookupExpr
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-pseudo-destructor-qualifier (B) main.cpp:7:61 UnresolvedLookupExpr
 read_elsewhere unit_already_indeterminate indeterminate/_/spelling-pseudo-destructor-qualifier-generic-lambda (A) main.cpp:9:62 UnresolvedLookupExpr
