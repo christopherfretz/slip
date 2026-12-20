@@ -2416,7 +2416,7 @@ fn run_plan_map(
         tool: options.image_identity,
         pass: reuse::Work::base(requests, plan.is_none()),
     };
-    let run = index.run(store, selected, round, inputs, Some(sites_dir), &options, &tokens);
+    let run = index.run(store, selected, round, &inputs, Some(sites_dir), &options, &tokens);
     let summary = match run {
         Ok(s) => s,
         Err(PoolError::Cancelled) => return Err(Failure::Interrupted),

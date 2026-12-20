@@ -520,25 +520,50 @@ pub(crate) fn map_parse_options(
     parse
 }
 
+/// The survey and planning jobs in the migration index can only parse
+/// the invocation's immutable base. A post-image belongs to verify, whose
+/// request identifies the entire overlay (including lazy skipped headers).
+pub(crate) struct BaseParse<'a>(ParseOptions<'a>);
+
+impl<'a> BaseParse<'a> {
+    fn new(options: ParseOptions<'a>) -> Self {
+        assert!(options.overlay.is_empty());
+        Self(options)
+    }
+
+    pub(crate) const fn effective_recording(&self) -> slip_kiln::EffectiveRecording {
+        self.0.effective_recording()
+    }
+
+    fn run<R: Send>(
+        self,
+        observer: &Observer,
+        round: u64,
+        f: impl FnOnce(&slip_kiln::Unit<'_>) -> R + Send,
+    ) -> Result<(Shard, Option<R>), String> {
+        parse_observer_with(observer, Phase::Map, round, self.0, f)
+    }
+}
+
 /// Kiln recording options for survey placement discover / rediscover (WP-482).
 pub(crate) fn survey_discover_parse_options<'a>(
     options: &'a PlacementOptions,
     checks: Option<&'a Policy<'a>>,
-) -> ParseOptions<'a> {
+) -> BaseParse<'a> {
     let mut parse = ParseOptions::default();
     parse.placement = Some(options);
     parse.resolve_skipped_includes = true;
     parse.placement_checks = checks;
     parse.decl_extents_only = true;
     parse.pp_record = true;
-    parse
+    BaseParse::new(parse)
 }
 
 /// Kiln recording options for strict or qualified round-0 survey (WP-482).
 pub(crate) fn survey_plan_parse_options<'a>(
     options: Option<&'a PlacementOptions>,
     checks: Option<&'a Policy<'a>>,
-) -> ParseOptions<'a> {
+) -> BaseParse<'a> {
     let mut parse = ParseOptions::default();
     parse.placement = options;
     parse.resolve_skipped_includes = options.is_some();
@@ -547,22 +572,22 @@ pub(crate) fn survey_plan_parse_options<'a>(
     parse.written = true;
     parse.pp_record = true;
     parse.odr_uses = true;
-    parse
+    BaseParse::new(parse)
 }
 
 /// Kiln recording options for placement check / recheck (WP-482).
-pub(crate) fn placement_check_parse_options() -> ParseOptions<'static> {
+pub(crate) fn placement_check_parse_options() -> BaseParse<'static> {
     let mut parse = ParseOptions::default();
     parse.pp_record = true;
     parse.resolve_skipped_includes = true;
-    parse
+    BaseParse::new(parse)
 }
 
 /// Kiln recording options for round >= 1 placement discover / rediscover (WP-482).
 pub(crate) fn round_discover_parse_options<'a>(
     options: &'a PlacementOptions,
     checks: Option<&'a Policy<'a>>,
-) -> ParseOptions<'a> {
+) -> BaseParse<'a> {
     let mut parse = ParseOptions::default();
     parse.placement = Some(options);
     parse.resolve_skipped_includes = true;
@@ -570,7 +595,7 @@ pub(crate) fn round_discover_parse_options<'a>(
     parse.written = true;
     parse.no_written_ref_keys = true;
     parse.pp_record = true;
-    parse
+    BaseParse::new(parse)
 }
 
 /// Kiln recording options for round >= 1 plan map (WP-482).
@@ -579,7 +604,7 @@ pub(crate) fn round_plan_parse_options<'a>(
     placement: Option<&'a PlacementOptions>,
     checks: Option<&'a Policy<'a>>,
     fact_placement: Option<slip_kiln::PlacementPolicy<'a>>,
-) -> ParseOptions<'a> {
+) -> BaseParse<'a> {
     let mut parse = ParseOptions::default();
     parse.placement = placement;
     parse.resolve_skipped_includes = placement.is_some() || fact_placement.is_some();
@@ -589,7 +614,7 @@ pub(crate) fn round_plan_parse_options<'a>(
     parse.written = true;
     parse.pp_record = true;
     parse.odr_uses = true;
-    parse
+    BaseParse::new(parse)
 }
 
 fn map_shard_with_reach_net(
@@ -761,7 +786,7 @@ fn map_survey_discover(
     let options = pass.options();
     let checks = pass.policy();
     let parse = survey_discover_parse_options(&options, checks.as_ref());
-    let (shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+    let (shard, ran) = parse.run(observer, round, |unit| {
         let discovered = (unit.errors() == 0).then(|| {
             let classify_path = |file| -> Vec<u8> {
                 if let Some(real) = unit.real_path(file) {
@@ -822,7 +847,7 @@ fn map_shard_survey(
     let checks = placement.and_then(|(_, pass)| pass.policy());
     let parse = survey_plan_parse_options(options.as_ref(), checks.as_ref());
     let directory = &observer.command.directory;
-    let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+    let (mut shard, ran) = parse.run(observer, round, |unit| {
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
         });
@@ -1069,8 +1094,7 @@ fn map_placement_check(
     pass: &placement::Pass,
 ) -> Result<Shard, String> {
     let parse = placement_check_parse_options();
-    let (shard, evidence) =
-        parse_observer_with(observer, Phase::Map, round, parse, |unit| pass.evidence(unit))?;
+    let (shard, evidence) = parse.run(observer, round, |unit| pass.evidence(unit))?;
     if shard.outcome.status == Status::Ok
         && let Some((dir, evidence)) = dir.zip(evidence)
     {
@@ -1098,7 +1122,7 @@ fn map_migrate_plan_discover(
     let placement_options = pass.options();
     let placement_checks = pass.policy();
     let parse = round_discover_parse_options(&placement_options, placement_checks.as_ref());
-    let (shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+    let (shard, ran) = parse.run(observer, round, |unit| {
         let discovered = (unit.errors() == 0).then(|| {
             let classify_path = |file| -> Vec<u8> {
                 if let Some(real) = unit.real_path(file) {
@@ -1192,7 +1216,7 @@ fn map_shard_migrate_plan(
     );
     let directory = &observer.command.directory;
     let transform_id = mp.transform_id;
-    let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+    let (mut shard, ran) = parse.run(observer, round, |unit| {
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
         });
@@ -2187,7 +2211,7 @@ int use() { return hdr_a() + hdr_b(); }
 
         // WP-491. Read the actual document rather than duplicating its flags.
         let table = include_str!("../../../docs/wp/WP-491.md");
-        let check = |name: &str, options: slip_kiln::ParseOptions<'_>| {
+        let check = |name: &str, options: EffectiveRecording| {
             let EffectiveRecording {
                 written_refs,
                 written_ref_keys,
@@ -2196,7 +2220,7 @@ int use() { return hdr_a() + hdr_b(); }
                 resolve_skipped_includes,
                 odr_uses,
                 lookups,
-            } = options.effective_recording();
+            } = options;
             let flags: String = "WKDPSOL"
                 .chars()
                 .zip([
@@ -2213,27 +2237,32 @@ int use() { return hdr_a() + hdr_b(); }
             let row = table.lines().find(|line| line.starts_with(&format!("| {name} |"))).unwrap();
             assert_eq!(row.split('|').nth(4).unwrap().trim(), flags, "{name}");
         };
-        check("Strict survey", super::survey_plan_parse_options(None, None));
-        check("Survey discovery", super::survey_discover_parse_options(&place, Some(&policy)));
-        check("Placement check", super::placement_check_parse_options());
-        check("Qualified survey", super::survey_plan_parse_options(Some(&place), None));
-        check("Round discovery", super::round_discover_parse_options(&place, Some(&policy)));
-        check("Plan without placement", super::round_plan_parse_options(true, None, None, None));
-        check(
+        macro_rules! check {
+            ($name:expr, $options:expr $(,)?) => {
+                check($name, $options.effective_recording())
+            };
+        }
+        check!("Strict survey", super::survey_plan_parse_options(None, None));
+        check!("Survey discovery", super::survey_discover_parse_options(&place, Some(&policy)));
+        check!("Placement check", super::placement_check_parse_options());
+        check!("Qualified survey", super::survey_plan_parse_options(Some(&place), None));
+        check!("Round discovery", super::round_discover_parse_options(&place, Some(&policy)));
+        check!("Plan without placement", super::round_plan_parse_options(true, None, None, None));
+        check!(
             "Plan with placement",
             super::round_plan_parse_options(true, Some(&place), None, None),
         );
-        check("Judge map", super::map_parse_options(true, false, false, false, false));
-        check("Audit map", super::map_parse_options(true, false, true, false, false));
-        check(
+        check!("Judge map", super::map_parse_options(true, false, false, false, false));
+        check!("Audit map", super::map_parse_options(true, false, true, false, false));
+        check!(
             "Post without obligations",
             crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_plain, &[]),
         );
-        check(
+        check!(
             "Post with obligations",
             crate::verify_job::overlay_walk_parse_options(&ns_decl, &loaded_ob, &[]),
         );
-        check("Verify pre", crate::verify_job::pre_image_parse_options(&ns_decl, &[]));
+        check!("Verify pre", crate::verify_job::pre_image_parse_options(&ns_decl, &[]));
     }
 
     /// WP-482 item B: survey discover (`Pass::Discover` and `Pass::Rediscover`)

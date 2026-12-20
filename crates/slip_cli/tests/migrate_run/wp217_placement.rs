@@ -686,6 +686,8 @@ fn placement_a6_rediscovery_replaces_unknown_a5_provisional_arm() {
     reason = "runs placement-active fixture twice and compares shards, patch, and cpu_ns"
 )]
 fn wp482_placement_run_byte_identical_and_cpu_accounted() {
+    use std::fmt::Write as _;
+
     use slip_exec::store::{Access, Store};
     use slip_model::{Phase, RunRecord};
 
@@ -738,6 +740,14 @@ fn wp482_placement_run_byte_identical_and_cpu_accounted() {
         &db,
         [(first.as_path(), Some("-UA6_SCOPE")), (second.as_path(), Some("-UA6_SCOPE"))],
     );
+
+    // Linux reports CPU in clock ticks. Give one worker enough frontend
+    // work to cross a tick even on fast hosts with the binary hash removed.
+    let mut load = String::new();
+    for i in 0..256 {
+        writeln!(load, "int cpu_probe_{i}(int);").unwrap();
+    }
+    fs::write(&second, fs::read_to_string(&second).unwrap() + &load).unwrap();
 
     let run_once = |label: &str| {
         let store_dir = root.join(format!("{label}-store"));

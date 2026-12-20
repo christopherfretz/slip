@@ -219,26 +219,21 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     })
 }
 
-/// Runs the verifier on an already-bound plan and image. The caller owns the
-/// store and has checked map provenance and that this round can store verify
-/// shards.
+/// Dispatch only. The standalone harness never receives a migration index.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn verify_pass(
+fn run_verify_pool(
     a: &VerifyArgs,
     store: &Store,
-    (plan, plan_id): (&slip_model::Plan, Digest),
+    plan_id: Digest,
     (declared, declared_id): (&Declared, Digest),
     image: &Image,
     selected: &[Observer],
     pre_round: u64,
+    closed_world: bool,
     migration: bool,
     reuse: Option<&mut reuse::Index>,
     err: &mut dyn Write,
-) -> Result<(pool::Summary, Report)> {
-    let closed_world = plan.closed_world
-        && !a.strict_patterns
-        && selected.len() == plan.observers.len()
-        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+) -> Result<(pool::Summary, Option<PathBuf>)> {
     let tokens = commands::token_pool(a.run.jobs);
     let mut options = commands::pool_options(&a.run, tokens.jobs(), err);
     options.image_identity = crate::survey_key::cached_coordinator_image_identity();
@@ -271,7 +266,7 @@ pub(crate) fn verify_pass(
                 diagnostics: diagnostics.is_some(),
             },
         };
-        index.run(store, selected, a.round, inputs, diagnostics.as_deref(), &options, &tokens)
+        index.run(store, selected, a.round, &inputs, diagnostics.as_deref(), &options, &tokens)
     } else {
         worker.args.extend(output_args);
         pool::run_with(
@@ -296,6 +291,42 @@ pub(crate) fn verify_pass(
             unreachable!("verify gives every job a post and no transform: {what}")
         }
     };
+    Ok((summary, diagnostics))
+}
+
+/// Runs the verifier on an already-bound plan and image. The caller owns the
+/// store and has checked map provenance and that this round can store verify
+/// shards.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_pass(
+    a: &VerifyArgs,
+    store: &Store,
+    (plan, plan_id): (&slip_model::Plan, Digest),
+    (declared, declared_id): (&Declared, Digest),
+    image: &Image,
+    selected: &[Observer],
+    pre_round: u64,
+    migration: bool,
+    reuse: Option<&mut reuse::Index>,
+    err: &mut dyn Write,
+) -> Result<(pool::Summary, Report)> {
+    let closed_world = plan.closed_world
+        && !a.strict_patterns
+        && selected.len() == plan.observers.len()
+        && plan.excluded.iter().all(|x| x.reason == slip_model::Reason::NotACompile);
+    let (summary, diagnostics) = run_verify_pool(
+        a,
+        store,
+        plan_id,
+        (declared, declared_id),
+        image,
+        selected,
+        pre_round,
+        closed_world,
+        migration,
+        reuse,
+        err,
+    )?;
 
     // The report (§7.1), observer by observer in plan order.
     let header = Header {

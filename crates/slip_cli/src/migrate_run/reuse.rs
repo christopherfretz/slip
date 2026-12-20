@@ -92,7 +92,29 @@ struct Produced {
     shard: Digest,
     // Immutable bytes outside the shard needed by the placement report,
     // contest tally, judge offers and optional refusal-chain census.
-    sidecars: Vec<(&'static str, Digest)>,
+    sidecars: Vec<(String, Digest)>,
+}
+
+/// Each map batch has a fresh output directory. Preserve *every* worker
+/// file named {observer}.{kind}, including kinds introduced by later
+/// plan workers. Enumerate once per batch, excluding placement-request,
+/// placement-facts and unpublished temporaries.
+struct Sidecars<'a> {
+    dir: &'a Path,
+    names: HashMap<String, Vec<String>>,
+}
+
+impl<'a> Sidecars<'a> {
+    fn collect(dir: &'a Path) -> Option<Self> {
+        let mut names = HashMap::<String, Vec<String>>::new();
+        for entry in fs::read_dir(dir).ok()? {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            if let Some((observer, _)) = name.split_once('.') {
+                names.entry(observer.to_owned()).or_default().push(name);
+            }
+        }
+        Some(Self { dir, names })
+    }
 }
 
 impl Produced {
@@ -101,19 +123,13 @@ impl Produced {
         job: Job,
         round: u64,
         shard: Digest,
-        sites: Option<&Path>,
+        output: Option<&Sidecars<'_>>,
     ) -> Option<Self> {
         let mut sidecars = Vec::new();
-        if let Some(dir) = sites {
-            for kind in ["placement", "hazards", "sites", "judge", "chains"] {
-                match fs::read(dir.join(format!("{}.{kind}", job.observer.id))) {
-                    Ok(bytes) => sidecars.push((kind, store.publish_blob(&bytes).ok()?)),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(_) => return None,
-                }
-            }
-            if sidecars.is_empty() {
-                return None;
+        if let Some(files) = output {
+            for name in files.names.get(&job.observer.id.to_string())? {
+                let bytes = fs::read(files.dir.join(name)).ok()?;
+                sidecars.push((name.clone(), store.publish_blob(&bytes).ok()?));
             }
         }
         Some(Self { job, round, shard, sidecars })
@@ -170,9 +186,7 @@ impl Produced {
         let files = self
             .sidecars
             .iter()
-            .map(|(kind, id)| {
-                Some((sites?.join(format!("{}.{kind}", observer.id)), store.read_blob(id).ok()??))
-            })
+            .map(|(name, id)| Some((sites?.join(name), store.read_blob(id).ok()??)))
             .collect::<Option<Vec<(PathBuf, Vec<u8>)>>>()?;
         for (path, bytes) in files {
             fs::write(path, bytes).ok()?;
@@ -194,13 +208,25 @@ impl Index {
             })
     }
 
+    fn lookup(
+        &self,
+        store: &Store,
+        inputs: &Inputs,
+        observer: &Observer,
+        round: u64,
+        sites: Option<&Path>,
+    ) -> Option<Digest> {
+        let (_, batch) = self.batches.iter().find(|(key, _)| key == inputs)?;
+        batch.get(&observer.id)?.restore(store, inputs, observer, round, sites)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn run(
         &mut self,
         store: &Store,
         selected: &[Observer],
         round: u64,
-        inputs: Inputs,
+        inputs: &Inputs,
         output: Option<&Path>,
         options: &pool::Options,
         tokens: &jobserver::Pool,
@@ -218,13 +244,11 @@ impl Index {
             );
             worker.args.push(dir.into());
         }
-        let enabled = Self::enabled(&inputs);
+        let enabled = Self::enabled(inputs);
         let mut reused = HashMap::new();
-        if enabled && let Some((_, batch)) = self.batches.iter().find(|(key, _)| *key == inputs) {
+        if enabled {
             for observer in selected {
-                if let Some(old) = batch.get(&observer.id)
-                    && let Some(id) = old.restore(store, &inputs, observer, round, sites)
-                {
+                if let Some(id) = self.lookup(store, inputs, observer, round, sites) {
                     reused.insert(observer.id, id);
                 }
             }
@@ -242,13 +266,19 @@ impl Index {
             &ProcSampler,
             &reused,
         )?;
-        if enabled && Self::enabled(&inputs) && reused.len() < selected.len() {
-            let batch = match self.batches.iter().position(|(key, _)| *key == inputs) {
-                Some(i) => &mut self.batches[i].1,
-                None => {
-                    self.batches.push((inputs.clone(), HashMap::new()));
-                    &mut self.batches.last_mut().expect("just inserted").1
+        if enabled && Self::enabled(inputs) && reused.len() < selected.len() {
+            let output = match sites {
+                Some(dir) => {
+                    let Some(files) = Sidecars::collect(dir) else { return Ok(summary) };
+                    Some(files)
                 }
+                None => None,
+            };
+            let batch = if let Some(i) = self.batches.iter().position(|(key, _)| key == inputs) {
+                &mut self.batches[i].1
+            } else {
+                self.batches.push((inputs.clone(), HashMap::new()));
+                &mut self.batches.last_mut().expect("just inserted").1
             };
             let mut jobs = HashMap::new();
             for job in &summary.run.jobs {
@@ -261,13 +291,336 @@ impl Index {
                     && job.end == End::Completed
                     && job.attempt == 1
                     && let Some(id) = job.shard
-                    && let Some(result) =
-                        Produced::capture(store, inputs.job(store, observer), round, id, sites)
+                    && let Some(result) = Produced::capture(
+                        store,
+                        inputs.job(store, observer),
+                        round,
+                        id,
+                        output.as_ref(),
+                    )
                 {
                     batch.insert(observer.id, result);
                 }
             }
         }
         Ok(summary)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slip_exec::store::{Access, Object};
+    use slip_exec::worker::{Post, Task};
+    use slip_kiln::observer_frontend_runs;
+    use slip_model::declared::Declared;
+    use slip_model::hash::content_digest;
+    use slip_model::migrate::{BasisRoot, MigrateRule, PinsPart, Policy};
+    use slip_model::overlay::{Content, Overlay, OverlayFile};
+    use slip_model::{Command, FileRef, Language, Origin};
+    use std::collections::BTreeSet;
+
+    const HEADER: &[u8] = b"inline int f() { return 1; }\n";
+
+    struct Fixture {
+        store: Store,
+        observer: Observer,
+        map: Inputs,
+        root: crate::case_scratch::Scratch,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = crate::case_scratch::Scratch::in_test_root_or_temp("wp491-jobs")
+                .unwrap()
+                .canonicalized()
+                .unwrap();
+            let store = Store::open(&root.join("store"), Access::Shared).unwrap();
+            let main = b"#define HEADER \"only.h\"\n#include HEADER\n#ifdef OTHER\nint other();\n#endif\nint g() { return f(); }\n";
+            fs::write(root.join("only.h"), HEADER).unwrap();
+            fs::write(root.join("unit.cpp"), main).unwrap();
+            let path = root.join("unit.cpp").as_os_str().as_encoded_bytes().to_vec();
+            let command = Command {
+                directory: root.as_os_str().as_encoded_bytes().to_vec(),
+                argv: vec![b"clang++".to_vec(), b"-std=c++20".to_vec(), path.clone()],
+                env: Vec::new(),
+            };
+            let observer = Observer {
+                id: command.observer_id(),
+                command,
+                main: FileRef { path, size: main.len() as u64, content: content_digest(main) },
+                language: Language::Cxx,
+                cost_hint: 1,
+                origins: vec![Origin { configuration: 0, entry: 0 }],
+            };
+            let map = Inputs {
+                plan: Digest([1; 32]),
+                worker: WorkerCommand {
+                    program: std::env::current_exe().unwrap(),
+                    args: vec!["__worker".into()],
+                    env_remove: Vec::new(),
+                },
+                extra: JobExtra::default(),
+                pass: Work::base(Requests::default(), false),
+                tool: Some(ImageIdentity { dev: 1, ino: 2, digest: Digest([7; 32]) }),
+            };
+            Self { store, observer, map, root }
+        }
+
+        fn verify(&self, replacement: &[u8]) -> Inputs {
+            let path = self.root.join("only.h").as_os_str().as_encoded_bytes().to_vec();
+            let overlay = Overlay {
+                edits: Digest([3; 32]),
+                files: vec![OverlayFile {
+                    path,
+                    pre: Content { size: HEADER.len() as u64, content: content_digest(HEADER) },
+                    post: Content {
+                        size: replacement.len() as u64,
+                        content: self.store.publish_blob(replacement).unwrap(),
+                    },
+                    spans: vec![],
+                }],
+                spellings: vec![],
+                heads: vec![],
+                spelling_roles: vec![],
+                residue: vec![],
+            };
+            let id = self.store.publish_object(Object::Overlay, &overlay.to_bytes()).unwrap();
+            let declared = Declared::none();
+            let loaded = worker::post::Loaded::new(&overlay, id);
+            let pass = Work::Verify {
+                post: verify_job::overlay_walk_parse_options(&declared, &loaded, &[])
+                    .effective_recording(),
+                pre: verify_job::pre_image_parse_options(&declared, &[]).effective_recording(),
+                diagnostics: false,
+            };
+            let post = Post {
+                pre: 1,
+                image: PostImage::Overlay(id),
+                declared: self.store.publish_declared(&declared.to_bytes()).unwrap(),
+            };
+            Inputs {
+                extra: JobExtra { post: Some(post), ..JobExtra::default() },
+                pass,
+                ..self.map.clone()
+            }
+        }
+
+        // Exercise the production lookup and worker entry point. Only the
+        // process boundary is elided, so the invocation counter is visible.
+        fn query(
+            &self,
+            index: &Index,
+            inputs: &Inputs,
+            observer: &Observer,
+            round: u64,
+            hit: bool,
+        ) -> Shard {
+            let before = observer_frontend_runs();
+            let reused = index.lookup(&self.store, inputs, observer, round, None);
+            assert_eq!(reused.is_some(), hit, "{inputs:?}");
+            let mut job = inputs.job(&self.store, observer);
+            job.round = round;
+            let result = if reused.is_some() {
+                let bytes = self
+                    .store
+                    .read_shard(&job.plan, job.phase, round, &observer.id)
+                    .unwrap()
+                    .unwrap();
+                Shard::from_bytes(&bytes).unwrap()
+            } else {
+                let shard = worker::PhaseTask::new(64, 16).run(&job).unwrap();
+                self.store
+                    .publish_shard(&job.plan, job.phase, round, &observer.id, &shard.to_bytes())
+                    .unwrap();
+                shard
+            };
+            assert_eq!(observer_frontend_runs() - before, u64::from(!hit));
+            result
+        }
+
+        fn seed(&self, inputs: &Inputs, round: u64) -> (Index, Shard) {
+            let shard = self.query(&Index::default(), inputs, &self.observer, round, false);
+            assert_eq!(shard.outcome.status, Status::Ok);
+            let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+            let produced = Produced::capture(
+                &self.store,
+                inputs.job(&self.store, &self.observer),
+                round,
+                id,
+                None,
+            )
+            .unwrap();
+            (
+                Index {
+                    batches: vec![(inputs.clone(), HashMap::from([(self.observer.id, produced)]))],
+                },
+                shard,
+            )
+        }
+    }
+
+    #[test]
+    fn wp491_macro_include_flag_and_wrong_twin() {
+        let f = Fixture::new();
+        let (index, original) = f.seed(&f.map, 1);
+        let mut expected = original.clone();
+        expected.round = 2;
+        assert_eq!(f.query(&index, &f.map, &f.observer, 2, true), expected);
+        let mut changed = f.observer.clone();
+        changed.command.argv.push(b"-DOTHER".to_vec());
+        let flags = f.query(&index, &f.map, &changed, 3, false);
+        assert_ne!(flags.digests, original.digests);
+        fs::write(f.root.join("only.h"), b"inline int f() { return 2; }\n").unwrap();
+        let header = f.query(&index, &f.map, &f.observer, 4, false);
+        assert_ne!(header.digests, original.digests);
+        fs::write(f.root.join("only.h"), HEADER).unwrap();
+        // Correct plan, observer, phase, round, source keys, and even the
+        // same command id. This SHRD came from another set of flags.
+        let mut twin = flags;
+        twin.round = 1;
+        f.store
+            .publish_shard(&f.map.plan, Phase::Map, 1, &f.observer.id, &twin.to_bytes())
+            .unwrap();
+        let fresh = f.query(&index, &f.map, &f.observer, 5, false);
+        assert_eq!(fresh.digests, original.digests);
+    }
+
+    #[test]
+    fn wp491_basis_pin_binary_recording_ownership_and_placement() {
+        let f = Fixture::new();
+        let basis = |pins| {
+            let root = BasisRoot {
+                rule: MigrateRule::parse("legacy", "acme").unwrap(),
+                policy: Policy::empty(),
+                observers: vec![f.observer.id],
+                stay_set: Digest([1; 32]),
+                residents: Digest([2; 32]),
+                pins: content_digest(&PinsPart { pins }.to_bytes()),
+                files: vec![],
+                extensions: vec![],
+            };
+            content_digest(&root.to_bytes()).to_string()
+        };
+        let mut map = f.map.clone();
+        map.worker.args.extend(["--migrate-basis".into(), basis(vec![]).into()]);
+        let (index, _) = f.seed(&map, 1);
+        f.query(&index, &map, &f.observer, 2, true);
+        let miss = |inputs| f.query(&index, &inputs, &f.observer, 3, false);
+        let mut other = map.clone();
+        *other.worker.args.last_mut().unwrap() = basis(vec![Digest([9; 32])]).into();
+        miss(other);
+        let mut other = map.clone();
+        other.tool.as_mut().unwrap().digest = Digest([8; 32]);
+        miss(other);
+        let mut other = map.clone();
+        let Work::Base(_, rec) = &mut other.pass else { unreachable!() };
+        rec.written_ref_keys = false;
+        miss(other);
+        let mut other = map.clone();
+        let Work::Base(req, _) = &mut other.pass else { unreachable!() };
+        req.placement = Some(Pass::Rediscover(BTreeSet::from(["X".into()])));
+        miss(other);
+        let mut other = map.clone();
+        let Work::Base(req, _) = &mut other.pass else { unreachable!() };
+        req.facts = Some(Pass::Discover);
+        miss(other);
+        let mut other = map.clone();
+        other.worker.args.push("--migrate-judge-sites".into());
+        miss(other);
+        let mut other = map.clone();
+        other.worker.args.push("--migrate-census".into());
+        miss(other);
+        let mut other = map.clone();
+        let ownership = slip_model::transform::Ownership {
+            owned: vec![f.observer.command.directory.clone()],
+            readonly: vec![],
+            rebuilt: vec![],
+        };
+        other.extra.files = Some(f.store.publish_blob(&ownership.to_bytes()).unwrap());
+        miss(other);
+    }
+
+    #[test]
+    fn wp491_replays_new_worker_sidecars_without_a_kind_list() {
+        let f = Fixture::new();
+        let (_, original) = f.seed(&f.map, 1);
+        let id = slip_model::formats::content_id(&original.to_bytes()).unwrap();
+        let input = f.root.join("input");
+        let output = f.root.join("output");
+        fs::create_dir(&input).unwrap();
+        fs::create_dir(&output).unwrap();
+        let name = format!("{}.written", f.observer.id);
+        fs::write(input.join(&name), b"future sidecar").unwrap();
+        fs::write(input.join("placement-request"), b"request").unwrap();
+        fs::write(input.join("other.sites"), b"other").unwrap();
+        let files = Sidecars::collect(&input).unwrap();
+        let result =
+            Produced::capture(&f.store, f.map.job(&f.store, &f.observer), 1, id, Some(&files))
+                .unwrap();
+        fs::remove_dir_all(&input).unwrap();
+        result.restore(&f.store, &f.map, &f.observer, 2, Some(&output)).unwrap();
+        assert_eq!(fs::read(output.join(name)).unwrap(), b"future sidecar");
+        assert_eq!(fs::read_dir(output).unwrap().count(), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn wp491_verify_replay_publishes_a_completion_without_worker_or_parse() {
+        if std::env::var_os("SLIP_MIGRATE_REUSE").as_deref() == Some(std::ffi::OsStr::new("0")) {
+            return;
+        }
+        let f = Fixture::new();
+        f.seed(&f.map, 1);
+        let mut inputs = f.verify(HEADER);
+        inputs.tool = survey_key::coordinator_image_identity();
+        let (mut index, mut expected) = f.seed(&inputs, 2);
+        let before = observer_frontend_runs();
+        let options = pool::Options::new(1, slip_exec::admission::Config::with_budget(u64::MAX));
+        let summary = index
+            .run(
+                &f.store,
+                std::slice::from_ref(&f.observer),
+                3,
+                &inputs,
+                None,
+                &options,
+                &jobserver::Pool::none(),
+            )
+            .unwrap();
+        assert_eq!(observer_frontend_runs(), before);
+        let [job] = &summary.run.jobs[..] else { panic!("one verify result") };
+        assert_eq!(job.end, End::Completed);
+        assert_eq!((job.estimate, job.cpu_ns, job.wall_ns, job.peak_rss), (0, 0, 0, 0));
+        assert_eq!(job.verify.unwrap().frontend_runs, 0);
+        expected.round = 3;
+        let bytes =
+            f.store.read_shard(&inputs.plan, Phase::Verify, 3, &f.observer.id).unwrap().unwrap();
+        assert_eq!(bytes, expected.to_bytes());
+        assert_eq!(job.shard, Some(slip_model::formats::content_id(&bytes).unwrap()));
+    }
+
+    #[test]
+    fn wp491_verify_overlay_pre_shard_and_policy() {
+        let f = Fixture::new();
+        f.seed(&f.map, 1);
+        let inputs = f.verify(HEADER);
+        let (index, mut expected) = f.seed(&inputs, 2);
+        expected.round = 3;
+        assert_eq!(f.query(&index, &inputs, &f.observer, 3, true), expected);
+        let edited = f.verify(b"inline int f() { return 2; }\n");
+        let answer = f.query(&index, &edited, &f.observer, 4, false);
+        assert_ne!(answer.verdict, expected.verdict);
+        let mut strict = inputs.clone();
+        strict.worker.args.push("--closed-world".into());
+        f.query(&index, &strict, &f.observer, 5, false);
+        let mut other = inputs.clone();
+        let Work::Verify { pre, .. } = &mut other.pass else { unreachable!() };
+        pre.pp_record = !pre.pp_record;
+        f.query(&index, &other, &f.observer, 6, false);
+        let mut changed = f.observer.clone();
+        changed.command.argv.push(b"-DOTHER".to_vec());
+        f.query(&Index::default(), &f.map, &changed, 1, false);
+        f.query(&index, &inputs, &f.observer, 7, false);
     }
 }
