@@ -219,6 +219,31 @@ fn wp467_every_kind_of_conversion_name_respelled_with_a_qualifier_verifies() {
     assert_verified(&out, &report);
 }
 
+// An explicit instantiation or explicit specialisation naming another
+// conversion is a finding: its name is the canonical `DeclName`, as a
+// declaration's.
+#[test]
+fn wp467_explicit_instantiation_or_specialisation_of_another_conversion_is_refuted() {
+    let post = kinds("acme", "legacy::");
+    for (name, from, to) in [
+        (
+            "wp467-kinds-instantiation",
+            "template Tiny<int>::operator legacy::ArrayRef<int *>() const;",
+            "template Tiny<int>::operator legacy::ArrayRef<long *>() const;",
+        ),
+        (
+            "wp467-kinds-specialisation",
+            "Tiny<char>::operator legacy::ArrayRef<char>() const { return legacy::ArrayRef<char>(); }",
+            "Tiny<char>::operator legacy::ArrayRef<signed char>() const { return {}; }",
+        ),
+    ] {
+        assert!(post.contains(from), "{name}");
+        let (out, report) = verify_moved(name, &kinds("legacy", ""), &post.replace(from, to));
+        assert_verdict(&out, &report, "not_verified");
+        assert_eq!(states(&report), [0, 0, 1, 0, 0, 0, 0], "{out:?}");
+    }
+}
+
 /// A class template whose `pick()` names one of its conversion functions
 /// by `{target}`; every other `ArrayRef`, `Vec` and `Alloc2` is
 /// `{q}`-qualified. `use` names it the same way from outside.
