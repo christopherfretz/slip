@@ -36,6 +36,7 @@ class added no_pair observers 1 keys 1
 class changed CallExpr observers 1 keys 1
 class changed DeclRefExpr observers 1 keys 1
 class derived_changed place/unswept observers 1 keys 1
+declared whole_entity 1021000000000000
 exemption changed 1021000000000000 observers 2
 exemption created 1022000000000000 observers 1
 exemption removed 1021000000000000 observers 2
