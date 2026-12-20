@@ -279,3 +279,34 @@ namespace legacy { inline int f(){return 2;} }
     assert!(rows(&summary, "refutations").is_empty());
     carried_by_b(&summary, "/hook.h", &[4]);
 }
+
+#[test]
+fn wp477_edited_owned_definition_refutes_its_mover_before_the_row_can_be_carried() {
+    // The writer expands the macro. B only checks whether it is defined.
+    // Its conditional and causes are byte-for-byte the same either way.
+    let writer = "namespace legacy { int target(){return 1;} }
+#include \"hook.h\"
+int use(){return Y_H;}
+";
+    let reader = "#include \"hook.h\"\n#include \"dep/d.h\"\nint observe(){return 1;}\n";
+    let dep = "#ifndef Y_H\n#include \"nested.h\"\n#endif\n";
+    let (patch, summary) =
+        run("root-edit", writer, reader, dep, Some("#define Y_H legacy::target()\n"));
+    let [issue] = rows(&summary, "refutations") else { panic!("{summary:?}") };
+    assert_eq!(get_str(issue, "cause"), Some("ownership_pending"));
+    assert_eq!(get_u64(issue, "round"), Some(1));
+    assert!(get_str(issue, "entity").is_some());
+    assert_eq!(issue.get("pin"), issue.get("entity"));
+    assert_eq!(issue.get("observer"), unit(&summary, "/b.cpp").get("observer"));
+    assert!(!patch.contains("+namespace acme { int target"), "{patch}");
+    assert!(!patch.contains("+#define"), "{patch}");
+    assert!(patch.contains("+namespace acme { int spare"), "{patch}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+    carried_by_b(&summary, "/dep/d.h", &[1]);
+
+    let (patch, summary) = run("root-stable", writer, reader, dep, Some("#define Y_H 1\n"));
+    assert!(rows(&summary, "refutations").is_empty());
+    assert!(patch.contains("+namespace acme { int target"), "{patch}");
+    assert!(patch.contains("+namespace acme { int spare"), "{patch}");
+    carried_by_b(&summary, "/dep/d.h", &[1]);
+}
