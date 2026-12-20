@@ -2963,10 +2963,10 @@ mod case_scratch;
 /// `f<int (&)[6]>`'s) are joined by their `[`.
 #[test]
 fn rule_s_rebuilt_lambda_body_keeps_the_pattern_written_extent() {
+    use slip_kiln::kiln::ast::StmtId;
     use slip_kiln::kiln::ast::expr::ExprKind;
     use slip_kiln::kiln::ast::ids::{ExprId, LambdaId};
     use slip_kiln::kiln::ast::stmt::StmtKind;
-    use slip_kiln::kiln::ast::StmtId;
     use slip_kiln::kiln::parse::{ExprExtents, StmtExtents};
     let src = "\
 int g(int, int);

@@ -192,27 +192,27 @@ pub fn site_place(
         let Some(e) = u32::try_from(i).ok().and_then(ExprId::try_new) else {
             continue;
         };
-        let Some((f, a, b)) = ee.written_range(e) else {
+        let Some((in_file, start, end)) = ee.written_range(e) else {
             continue;
         };
-        if f != file {
+        if in_file != file {
             continue;
         }
-        let n = ast.exprs.get(e);
-        if packish(n.kind()) {
-            packs.push((a, b));
+        let node = ast.exprs.get(e);
+        if packish(node.kind()) {
+            packs.push((start, end));
         }
-        if a == lo && b == hi {
+        if start == lo && end == hi {
             exact = true;
-            if n.is_instantiation_dependent() || packish(n.kind()) {
+            if node.is_instantiation_dependent() || packish(node.kind()) {
                 return Err(PlaceRefusal::Dependent);
             }
-        } else if lo <= a && b <= hi {
-            if n.is_instantiation_dependent() || packish(n.kind()) {
+        } else if lo <= start && end <= hi {
+            if node.is_instantiation_dependent() || packish(node.kind()) {
                 return Err(PlaceRefusal::Dependent);
             }
-        } else if a <= lo && hi <= b {
-            around.push((a, b, e));
+        } else if start <= lo && hi <= end {
+            around.push((start, end, e));
         }
     }
     if !exact {
@@ -221,24 +221,25 @@ pub fn site_place(
     // The lambdas whose body holds the site, by their body's extent.
     let mut bodies: Vec<(u32, u32)> = Vec::new();
     for &(_, _, e) in &around {
-        let n = ast.exprs.get(e);
-        if n.kind() != ExprKind::LambdaExpr {
+        let node = ast.exprs.get(e);
+        if node.kind() != ExprKind::LambdaExpr {
             continue;
         }
-        let Some(l) = LambdaId::try_new(n.a()).filter(|l| l.index() as usize <= ast.exprs.lambdas.len())
+        let Some(lambda) =
+            LambdaId::try_new(node.a()).filter(|l| l.index() as usize <= ast.exprs.lambdas.len())
         else {
             return Err(PlaceRefusal::NoNode);
         };
-        let data = ast.exprs.lambdas.get(l);
+        let data = ast.exprs.lambdas.get(lambda);
         // A lambda of a discarded branch leaves a record with no body at
         // its written `[` (Kiln `spec/ast.md` §21.2): it holds nothing.
         let Some(body) = data.body else {
             continue;
         };
-        let Some((f, a, b)) = se.written_range(body) else {
+        let Some((in_file, start, end)) = se.written_range(body) else {
             return Err(PlaceRefusal::NoNode);
         };
-        if f != file || !(a <= lo && hi <= b) {
+        if in_file != file || !(start <= lo && hi <= end) {
             // The site is in the lambda's captures or parameters: the
             // lambda is an ordinary enclosing expression.
             continue;
@@ -247,10 +248,10 @@ pub fn site_place(
         if generic || data.captures.iter().any(|c| c.ellipsis.is_valid()) {
             return Err(PlaceRefusal::GenericLambda);
         }
-        if packs.iter().any(|&(pa, pb)| a <= pa && pb <= b) {
+        if packs.iter().any(|&(pa, pb)| start <= pa && pb <= end) {
             return Err(PlaceRefusal::Pack);
         }
-        bodies.push((a, b));
+        bodies.push((start, end));
     }
     // The innermost body holding the site bounds its full-expression.
     let inner = bodies.iter().copied().min_by_key(|&(a, b)| b - a);
@@ -294,6 +295,11 @@ struct Wanted {
     owner: Digest,
 }
 
+/// The post-image's map to the pre-image for [`site_sides`]: an offset in
+/// a file of the post-image (by subject path) to the pre-image's, and the
+/// pre side's tree bases (entity, definition) by key.
+pub type PostToPre<'a> = (&'a dyn Fn(&[u8], u32) -> u32, &'a BTreeMap<Digest, (u32, u32)>);
+
 /// For each key of `keys` (ascending), what `input` says of it for Rule S:
 /// the walk of `input` with no rule (the comparison's), the flat side of
 /// the unit's entity, and its trees, with the sites of `sites` (in this
@@ -308,7 +314,7 @@ pub fn site_sides(
     tokens: Tokens<'_>,
     keys: &[Digest],
     sites: &[DeclaredSite],
-    post_to_pre: Option<(&dyn Fn(&[u8], u32) -> u32, &BTreeMap<Digest, (u32, u32)>)>,
+    post_to_pre: Option<PostToPre<'_>>,
 ) -> Vec<(Digest, Result<SiteSide, NoSide>)> {
     debug_assert!(keys.is_sorted(), "keys ascending");
     let rules = RuleTable::empty();
@@ -467,8 +473,12 @@ pub fn site_verdict(pre: &SiteSide, post: &SiteSide) -> Verdict {
         flat: post_def_flat,
         definition: None,
     };
-    let pre_side =
-        Side { image: Image::Tree(&pre.entity), places: &[], flat: &pre.flat, definition: Some(&pre_def) };
+    let pre_side = Side {
+        image: Image::Tree(&pre.entity),
+        places: &[],
+        flat: &pre.flat,
+        definition: Some(&pre_def),
+    };
     let post_side = Side {
         image: Image::Tree(&post.entity),
         places: &[],

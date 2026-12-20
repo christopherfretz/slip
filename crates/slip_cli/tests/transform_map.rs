@@ -1394,7 +1394,10 @@ fn assert_site_accepted(t: &Tree, s: &Stages, n: u64, sites: &[(&str, u64)], tem
         let tail = format!("/{site}");
         assert!(declared.iter().any(|(p, n)| p.ends_with(&tail) && n == k), "{site}\n{section:?}");
     }
-    assert!(section.templates.iter().any(|x| x.name.starts_with(template)), "{template}\n{section:?}");
+    assert!(
+        section.templates.iter().any(|x| x.name.starts_with(template)),
+        "{template}\n{section:?}"
+    );
     assert_eq!(verify_counters(t, "verify.sites.accepted"), [n]);
     assert_eq!(verify_counters(t, "verify.findings.consequence"), [0]);
 }
@@ -1655,10 +1658,8 @@ fn wp291_w8_a_declared_place_shifted_by_one_token_is_refused() {
     std::fs::write(t.path("store").join("edits").join(format!("{id}.edts")), &bytes).unwrap();
     let plan = t.plan();
     let id = id.to_string();
-    let check = t.slip(
-        &["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"],
-        &[],
-    );
+    let check = t
+        .slip(&["check", "--plan", &plan, "--round", "1", "--edits", &id, "--store", "store"], &[]);
     assert!(check.has_line("state not_verified"), "{check:?}");
     assert!(check.has_line("finding derived_changed lib::each<"), "{}", check.stdout);
     // The observer's verify shard is this check's now: `(a, b)` is no
@@ -1817,13 +1818,7 @@ fn wp291_variant_two_sites_in_one_body() {
                return reduce(r, [](int a, int b) { return foo(a, b) + foo(b, a); }, g);\n}\n";
     let t = site_tree("wp291-two-sites", "c++17", lib, PARALLEL_USE);
     let s = site_run(&t, &example("swap_arguments.cpp"));
-    assert_site_accepted(
-        &t,
-        &s,
-        1,
-        &[("src/lib.h:9:46", 1), ("src/lib.h:9:58", 1)],
-        "lib::each",
-    );
+    assert_site_accepted(&t, &s, 1, &[("src/lib.h:9:46", 1), ("src/lib.h:9:58", 1)], "lib::each");
 }
 
 /// WP-291 variant: the site in a member function of a class template.

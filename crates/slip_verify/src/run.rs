@@ -2388,7 +2388,8 @@ impl Report {
         }
         // §7.4 `declared_site` (WP-291): the findings Rule S accepted.
         if state == State::Mismatch
-            && let Some(n) = ours.and_then(|s| counter(s, SITES_ACCEPTED_COUNTER)).filter(|&n| n > 0)
+            && let Some(n) =
+                ours.and_then(|s| counter(s, SITES_ACCEPTED_COUNTER)).filter(|&n| n > 0)
         {
             self.sites_by_outcome.insert(index, n);
         }
